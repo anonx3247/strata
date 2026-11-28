@@ -667,11 +667,13 @@ typedef struct Carrier {
   _Bool worker;                // a thread of the scheduler's own
   int64_t tasks;               // tasks living on it
   int64_t io_waits;            // contexts waiting for a descriptor
+  uint64_t polls;              // switches since it last looked at its kqueue, mod 64
   uint64_t switches, seen;     // for the ticker
   int64_t next_deadline;       // its first timer's, for the ticker (INT64_MAX: none)
   int64_t *heap;               // core.rt's `heap` block of this thread
   _Bool seeded;                // a test's: the next ready context is chosen by `rng`
   uint64_t rng;
+  uint64_t schedule_seed;       // where `rng` started: STRATA_SCHEDULE_SEED replays the order
   struct Carrier *next_all;
 } Carrier;
 
@@ -1062,6 +1064,8 @@ static void poll_carrier(Carrier *k, _Bool block) {
 static void after_switch(void);
 static void run_next(Carrier *k, Context *c) {
   for (;;) {
+    // a carrier that always has something to run still looks for input now and then
+    if (k->io_waits && (++k->polls & 63) == 0) poll_carrier(k, 0);
     Context *n = pop_ready(k);
     if (n) {
       n->state = CTX_RUNNING;
@@ -1514,7 +1518,9 @@ void *strata_run_begin(void) {
   h->outer_seeded = k->seeded;
   h->outer_rng = k->rng;
   k->seeded = 1;
-  k->rng = RS->test_seed * 0x9E3779B97F4A7C15ull + 1;
+  const char *replay = getenv("STRATA_SCHEDULE_SEED");
+  k->schedule_seed = replay ? (uint64_t)strtoull(replay, NULL, 10) : RS->test_seed;
+  k->rng = k->schedule_seed * 0x9E3779B97F4A7C15ull + 1;
   my_run = &h->trun;
   me = &h->trun.root;
   return h;
@@ -3018,7 +3024,8 @@ static _Bool stuck(void) {
   // what each task waits on, and where, and the copies of its channel's sender left
   size_t cap = 256, len = 0;
   char *m = malloc(cap);
-  len = (size_t)snprintf(m, cap, "deadlock: every task is waiting, so none can go on:");
+  if (r->test) len = (size_t)snprintf(m, cap, "deadlock (schedule seed %llu: STRATA_SCHEDULE_SEED=%llu replays it): every task is waiting, so none can go on:", (unsigned long long)CUR->carrier->schedule_seed, (unsigned long long)CUR->carrier->schedule_seed);
+  else len = (size_t)snprintf(m, cap, "deadlock: every task is waiting, so none can go on:");
   for (Waiter *w = r->first; w; w = w->next) {
     char *st = w->frames ? stack_from(w->frames, w->counts, *w->runs) : strdup("");
     const char *o = w->origin ? w->origin : "";
