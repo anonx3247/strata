@@ -1,0 +1,20 @@
+# `resolve` of a core module file left as text stores it as `--file core
+# edit` does: core's names are global, so its calls stay unqualified
+
+[[step]]
+run = ["sh", "-c", "cp -R $ROOT/core c && chmod -R u+w c"]
+
+[[step]]
+strata = ["--file", "c", "view", "fmt", "--proofs"]
+capture = "fmt.st"
+
+[[step]]
+run = ["cp", "fmt.st", "c/fmt.strata"]
+
+[[step]]
+strata = ["resolve", "c/fmt.strata"]
+has = ["c/fmt.strata: 2 definitions stored"]
+
+[[step]]
+strata = ["--file", "c", "view", "fmt", "--proofs"]
+out_file = "fmt.st"
