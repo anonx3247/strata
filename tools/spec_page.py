@@ -10,7 +10,7 @@ SECTIONS = [
     ("The tree", "draft"),
     ("Binary format and hashing", "draft"),
     ("Names and modules", "draft"),
-    ("Types", "to write"),
+    ("Types", "draft"),
     ("Semantics", "waits on lab trials 3, 4, 5"),
     ("Verification", "waits on kernel round 2"),
     ("Concurrency", "draft"),

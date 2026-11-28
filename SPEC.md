@@ -977,6 +977,150 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 - A key whose owning module has no such id any more is an error naming the old name: the definition was deleted or moved.
 - `rename` changes one name in its module's tables and nothing else. `move` gives the definition a new key in its new module and rewrites every reference to it in the package.
 
+## 6. Types
+
+Every type is an expression whose type is `Type` (section 3). `elaborate` checks each definition when it is stored and gives every node its type. A program the rules below don't type is refused at edit, with the reason at the node where it arises. Nothing is typed by a default that accepts anything (rule 10).
+
+### 6.1 The types
+
+| type | written | values |
+|---|---|---|
+| core's built-in types | `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`, `Int`, `Natural`, `Real`, `List[T]`, `Dict[K, V]`, `Set[T]`, `Option[T]`, `Result[T, E]` | section 12 |
+| a nominal record | `type Point = { x: f64, y: f64 }` | `Point { x: 1.0, y: 2.0 }` |
+| a structural record | `{ x: f64, y: f64 }` | `{ x: 1.0, y: 2.0 }` |
+| an open record | `{ x: f64, .. }` | any record with at least a field `x: f64` |
+| a tuple | `(s64, String)`; `()` has one value, `()` | `(1, "a")` |
+| a sum | `Circle { r: f64 } \| Square(f64) \| Empty`, `NotFound \| Denied` | a value of any member |
+| a function type | `(item: T) -> U` | functions and lambdas |
+| a refinement | `s64 where it > 0` | the base's values for which the predicate holds |
+| a distinct type | `distinct type Meters = f64` | `Meters(3.0)` |
+| a generic type applied | `List[s64]`, `Patch[User]`, `Matrix[3, 4]` | |
+| a trait used as a type | `Shape` where `Shape` is a trait | any value whose type implements it (section 6.6) |
+| `Type` | `Type` | the types |
+| `Never` | `Never` | none |
+
+- A `type` definition makes a new type with its own key. Two nominal records with the same fields are different types.
+- A `type` definition whose value is a type made elsewhere, with no `where` (`type Ids = List[Id]`), is an error: it would be a second name for one type. `distinct type` makes a new type with the same values, converted only by its constructor (`Meters(3.0)`) and its `.value`.
+- A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
+- `T?` is `Option[T]`, `[]T` is `List[T]` and `A ! E` is `Result[A, E]`: notations section 2 gives, chosen per reader. They never change the tree.
+- There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
+
+### 6.2 Subtyping
+
+`S <: T` (a value of `S` can stand where a `T` is expected) holds exactly when one of these rules gives it:
+
+1. `T <: T`, and `S <: U` with `U <: T` gives `S <: T`.
+2. A member of a sum is a subtype of the sum: `Circle <: Shape`, `NotFound <: NotFound | Denied`. A sum is a subtype of a sum holding all its members.
+3. `T where p <: T`. `T where p <: T where q` when `p` implies `q` (section 8); until that is proven, the place where it is needed holds an obligation.
+4. `Never <: T` for every `T`.
+5. A record with the fields of an open record, with field types that are subtypes, is a subtype of it: `Point <: { x: f64, .. }`. Two closed records are subtypes only when equal.
+6. `G[S1, …] <: G[T1, …]` when each argument pair agrees with that parameter's variance (section 6.3): `Si <: Ti` for covariant, `Ti <: Si` for contravariant, `Si == Ti` for invariant.
+7. `(a: A1) -> R1 <: (b: A2) -> R2` when `A2 <: A1` and `R1 <: R2`. Parameter names don't count. A `mut` parameter's type must be equal on both sides.
+8. A type implementing a trait used as a type is a subtype of it: `Circle <: Shape` when `impl Shape for Circle`.
+
+A `distinct` type is a subtype of nothing but itself.
+
+### 6.3 Variance
+
+Each type parameter of a type definition gets a variance, computed when the type is stored, from the positions it appears in:
+
+- A position in a field or a result is covariant. A position in a function type's parameter flips the variance around it. A `mut` parameter's position is invariant.
+- A parameter used in covariant positions only is covariant, in contravariant positions only contravariant, in both or in none invariant.
+- Through another generic type, a position composes with that type's own variance for the argument.
+- Core states its built-ins' variances: `List`, `Dict` (both parameters), `Set`, `Option`, `Result`, `Task` and `Receiver` are covariant; `Sender` is contravariant.
+- The variances are part of the type's interface. A change that allows fewer subtypes (covariant to invariant, for one) changes the `interface_hash` and is a breaking change.
+
+### 6.4 Checking
+
+- Checking is bidirectional. An expression is either checked against the type its place expects, or its type is inferred from its parts. Expected types flow down (into arguments, branches, elements, bodies), inferred types up.
+- Signatures are written: every parameter's type, and every function's result type, `()` included. Inference only fills the types inside a definition, with unification. A type variable that would contain itself is an error (the occurs check). At the end, every node's type is known, or the definition is refused with "write the type here".
+- **Literals.** An integer literal checked against a number type must fit it (`300` against `u8` is an error at edit). With no expected type it is an `Int`. A decimal literal against `Real` is exact; against a float type it is the nearest float, ties to even. With no expected type it is a `Real`. A text literal is a `String`.
+- **Constructors left out.** Where a place expects an `Option[T]` and gets a `T`, `elaborate` stores `Some`. Where it expects a `Result[T, E]` and gets a `T` or an `E`, it stores `Ok` or `Err`. This holds at every place with an expected type: results and returns, arguments, fields, typed bindings, assignments, list and dict elements, lambda bodies. Where the value fits both sides, or the layer is ambiguous (the inner `None` of a `T??`), the constructor must be written; `elaborate` reports where.
+- **Calls.** The callee is resolved first (section 6.6 for methods), then each argument is checked against its parameter's type. Arguments are named or unnamed as section 2 says. A function type's parameter names count for calls through it and for passing a named function where a function type is expected (its names must match, or a lambda wraps it), never for subtyping.
+
+### 6.5 Narrowing and exhaustiveness
+
+- In the part of the code an `is` test or a `match` arm covers (the table of section 5.4), the tested variable has the narrower type: in `if s is Circle { … }`, `s` is a `Circle`.
+- After an `if` one of whose branches always leaves the block (`return`, `break`, `continue`, a panic), the variable keeps the type the other branch narrowed it to, for the rest of the block: after `if !(s is Circle) { return }`, `s` is a `Circle`.
+- Narrowing ends at the first assignment to the variable.
+- Every `match` covers every value of its subject's type: each member of a sum, each atom, each value of a refinement's base the patterns leave. A `match` that doesn't is an error listing what is missing. An arm with a guard covers nothing for this count. An arm no value can reach is an error.
+
+### 6.6 Traits and impls
+
+```strata
+trait Shape {
+  fn area(self) -> f64
+  fn describe(self) -> String = f"a shape of area {self.area()}"
+}
+
+impl Shape for Circle {
+  fn area(self) -> f64 = 3.14159 * self.r * self.r
+}
+
+impl Circle {
+  fn diameter(self) -> f64 = 2.0 * self.r
+}
+```
+
+- A trait has type parameters, supertraits, and methods, each with or without a default body. It has no associated types: what varies per impl is a type argument (`Mul[Int, Money]`).
+- `impl Tr for T` gives `T` every method of `Tr`. It defines each method without a default, may replace a default, and must match each signature, parameter names included. It may add parameters with defaults; a call through a bound or a trait value passes their defaults.
+- `impl T { … }`, with no trait, gives `T` methods of its own. It is written only in `T`'s module.
+- **One meaning per method call.** `x.m(…)` on a value of a known type `T` takes `T`'s own `m`, or `m` of the one trait `T` implements that has an `m` and is visible. A type can't have its own `m` and a trait's `m` both (an error where the second is declared). Two traits giving `T` an `m` make `x.m(…)` an error naming both; `Tr.m(x, …)` says which. On a value whose type is a type parameter, `x.m(…)` takes `m` from the parameter's bounds (a `Bound` target). On a trait value, it is a `Dynamic` call.
+- **Coherence.** For a trait with its arguments and a type, there is at most one impl in the program. Two impls that could apply to one type are an error, wherever they are.
+- **The orphan rule.** An impl is written in the package of its trait or of its target type (for an applied generic, the generic's package). A blanket impl, `impl[T: Bound] Tr for T`, is written only in `Tr`'s package, and it is part of `Tr`'s interface.
+- Core's `Eq`, `Hash`, `Debug` and `Display` have a structural impl for every type. A type's own impl of one of them replaces it; this is the one replacement core allows.
+- A trait can be used as a type when its methods mention `Self` only as their receiver and have no type parameters of their own.
+
+### 6.7 Generics
+
+```strata
+fn largest[T: Ord](items: List[T]) -> Option[T] { … }
+
+type Patch[T: Record] = Record { fields: [for f in T.fields: Field { name: f.name, _type: Change[f._type], default: Keep }] }
+```
+
+- A function or type has type parameters, each with bounds (traits, or an open record). A value parameter (`R: s64`) takes an integer, `Bool` or atom.
+- Type arguments are never written at a call. They are inferred from the arguments and the expected type, and must all be known.
+- A generic function is checked once, for every type meeting its bounds: its body uses only the bounds' methods and fields. It is verified once the same way (section 8), and compiled once per type it is used with (section 10).
+- In generic code, value arguments are compared after normalizing linear arithmetic (`R + 1`, `2 * C`). Anything else is an error asking for a simpler form.
+- **Type functions.** A `type` definition with parameters whose value is an expression computes a type while compiling. It must be proven to terminate when it is stored (section 8). A type it makes is identified by the function's key and its arguments' keys: `Patch[User]` is the same type wherever it is written.
+- **`comptime`.** A `comptime` parameter is a value known while compiling. `comptime e` evaluates `e` while compiling; an expression that can't be is an error where it is. `comptime for` unrolls a loop over a list known while compiling.
+
+### 6.8 Errors
+
+- `Option[T]` and `Result[T, E]` are core's sums: `Some(T) | None` and `Ok(T) | Err(E)`.
+- The error side is usually a sum of error types: `Result[Config, NotFound | Denied | BadToml]`, written `Config ! NotFound | Denied | BadToml`. Equal types merge: `NotFound | NotFound` is `NotFound`.
+- `x!` gives `x`'s success value, or returns its error from the function; each of the error's types must be a member of the function's error type. `x?` does the same for `None` in a function returning an `Option`.
+- `x except { b }`, `x except e { b }` and `x except { Pattern => … }` handle errors (section 2). Arms that cover some of the error's types leave the rest as errors: the result is then a `Result` of what remains.
+- A pattern `e: NotFound` matches the member `NotFound` of an error sum and binds it narrowed.
+- An error type implementing core's `Error` carries a trace: the places it was raised and passed through, each `!` adding one, readable as `e.trace`.
+- A panic is not a value and has no type. Section 7 says what panics.
+
+### 6.9 Capabilities
+
+- A **capability** is a value whose type implements core's trait `Capability`, which has no methods: `trait Files: Capability { … }`.
+- Capabilities come from three places only: the runtime gives them to `main`'s and a test's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a `mock` of a capability trait makes one, in tests only. No other code makes one.
+- A capability is held only in parameters and locals. A named record can't hold one in a field. Several travel together only as a structural record holding nothing but capabilities: `cap io: { files: Files, net: Net }`.
+- A lambda can't capture a capability. A lambda that needs one takes it as a `cap` parameter. A function type is therefore always pure.
+- A `spawn` may use the capabilities in scope, each passed with its mark, as in any call.
+- **Marks.** A capability parameter is declared `cap name: T`, and is passed in place, as a `mut` parameter is (`cap` implies `mut`). A call passing one writes `cap x`; a call passing a `mut` parameter writes `mut x`. The marks are not stored: they are the callee's parameter modes. The printer always writes them, and `edit` refuses text that leaves one out or writes a wrong one.
+- **A capability passed must be used.** A function given a capability it never uses, itself or through a callee, is an error naming the parameter; `strata fix --dead` removes it. Each field of a record of capabilities counts on its own.
+- A function with no capability parameter, no call of an `extern`, and no `spawn` is pure. `view` shows which functions are.
+
+### 6.10 Mocks
+
+- `mock T`, in a test, makes a value implementing the trait `T` whose methods do nothing: each returns `()`, `None`, the `Err` of its error type's do-nothing member (the one the type names, else the first whose fields all have zeros), or the zero of its result type (numbers 0, `false`, `""`, empty collections, records of their defaults and zeros). A method whose result has no zero (a sum outside `Err`, a trait, a type parameter, a function, a refinement the zero doesn't meet) is an error naming it.
+- `mock T with model` simulates `T`'s models; `mock T with random` gives generated answers.
+- A test's capability parameters get a do-nothing mock of their type, unless the type is a concrete capability the runtime gives tests (`VirtualClock`, a temporary folder).
+- Each do-nothing method's contracts and the trait's laws are proven at the mock (section 8). One that fails is an error naming the method and the clause.
+
+### 6.11 Mutability
+
+- A binding is immutable unless declared `mut`. A `mut` parameter is passed in place: the callee's changes are made to the caller's variable. Its argument must be a place: a `mut` variable, a `mut` parameter, a field of one, or an element (`bump(mut xs[i])`).
+- Two `mut` arguments of one call can't overlap, and a `mut` argument can't overlap another argument of the call.
+- No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
+- **To try in the lab** (proposals from the memory trial): mutability belongs to the variable and reaches everything it holds, with no `mut` inside types; `Shared[T]` for several places in one task that must see each other's changes, with `Weak[T]` for links back, and a cycle of strong `Shared` links a type error.
+
 ## 9. Concurrency
 
 Tasks are structured and have no colour: any function can start tasks and wait for them, and no function is marked `async`. A task lives inside the `scope` that started it. Tasks talk through channels. No value is shared mutably between tasks, and no object is counted by two threads.
