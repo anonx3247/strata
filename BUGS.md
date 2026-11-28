@@ -293,6 +293,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A private std name imported while std is read as headers is "unknown variable".** With std read as precompiled headers (`edit` without `--as-given`), `from std.json use hex_digit` gives "unknown variable `hex_digit`": the header lacks the name, and `use_errors_from` drops "module `std.…` has no …". `strata check` names it as private.
   Where: resolve.use_errors_from, std headers. Source: PR #651. Confidence: sure.
 
+- [ ] **A comprehension over an iterator type-checks where a `List` is wanted.** `[b for b in s.bytes()]` is lazy (a `Mapped`), yet a record field of type `List[Int]` accepts it; the compiled code then crashes (signal 10/11) when the field is read as a list.
+  Where: compiler/check (comprehension over an iterator: its type). Source: PR process-output-bytes. Confidence: sure.
+
 ## Code generation
 
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. Node ids for sites would let it leave them out.
@@ -521,6 +524,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **`cli-tasks_port_checks_tests_and_verifies` fails on main.** `memory.MemQueue[P, E].claim`, `record`, `release` and `expire` are fuzzed, not proven ("needs a lemma: a fact about every element of a list is used where no position is named"), and `policy`/`entries` are skipped ("can't compile the fuzzing of `strata_verify_0_policy`").
   Where: compiler/smt, examples/tasks. Source: PR runtime-concurrency-strings (on origin/main cdbcbeaa). Confidence: sure.
+
+- [ ] **`cli-merge_file_follows_renames_and_type_checks` fails on main.** Step 4, `strata merge-file o.strata a.strata b.strata a.strata` after `strata rename area rect_area`: "can't merge: corrupt binary Strata file: `area` doesn't match its header entry".
+  Where: compiler/merge or rename (the renamed file's header). Source: PR process-output-bytes (on origin/main 1e56f3e4). Confidence: sure.
 
 ## From the old IDEAS.md, to reconcile
 
