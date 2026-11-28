@@ -568,6 +568,779 @@ static void print_stack(void) {
 // once (compile-time code in one, a test or fuzz case in another).
 static void catch_overflow(void);
 
+// ---- the scheduler: tasks as coroutines ----
+//
+// A task is a context: a stack of its own (reserved with a guard page below
+// it, committed by the system as it is touched) and the runtime state that
+// is per thread elsewhere. Contexts run on carriers: OS threads, each with
+// a ready list, a kqueue and timers. A thread running Strata code (the
+// program's, a test's) is a carrier, with its own code as its root context;
+// more carriers start when the thread's own code spawns, up to
+// STRATA_CARRIERS (default: the number of cores; 1 in a test). A task
+// stays on the carrier it starts on: compiled code may keep a thread-local
+// address across a call, and each thread has its own free lists.
+//
+// Every wait parks the running context (`park_now`), and the carrier runs
+// its next ready one, or waits in kqueue for a descriptor, a timer or
+// another thread's `unpark`. What wakes a context unparks it: a change to a
+// channel it waits on, the end of a task it awaits, a timer, a descriptor
+// ready, a helper thread's call done, a cancellation. A context waiting
+// isn't woken by anything else. Everything here is under `chan_lock`, which
+// passes from one context to the next with the switch.
+//
+// Time slices: a ticker thread looks at every carrier each 10 ms; one that
+// has run the same context since the last look, and has something else to
+// run, is asked to yield (`slice`, counted in `strata_cancel_any`). The
+// compiled code reads that word at its cancellation points, loop back edges
+// and function entries included, and yields in `strata_cancelled`.
+
+#include <sys/mman.h>
+#ifdef __APPLE__
+#include <sys/event.h>
+#endif
+
+struct Channel;
+struct Contained;
+struct Run;
+struct Waiter;
+struct TaskScope;
+struct Task;
+struct Carrier;
+
+// std.net's per-task results: a call's status and message, the bytes read.
+typedef struct NetState {
+  int status;
+  char msg[256];
+  char *reply;
+  uint8_t *bytes;
+  size_t bytes_len, bytes_cap;
+} NetState;
+
+enum { CTX_RUNNING, CTX_READY, CTX_PARKED, CTX_DEAD };
+
+typedef struct Context {
+  void *sp;                    // saved by `strata_context_swap` while it doesn't run
+  char *map;                   // its stack's mapping, guard page first (NULL: a thread's own stack)
+  size_t map_size;
+  int32_t state;
+  struct Context *next_ready;
+  struct Carrier *carrier;
+  void (*entry)(void *);
+  void *arg;
+  struct Task *freeing;        // its task, freed with it (handle gone)
+  // the runtime's state for the code it runs
+  char *t_stack_lo, *t_stack_hi;
+  struct Channel **t_held;
+  int64_t t_nheld, t_capheld;
+  struct Contained *t_contained;
+  struct Run *t_my_run;
+  struct Waiter *t_me;
+  char *t_task_origin;
+  struct TaskScope *t_open_scopes;
+  struct Task *t_self_task;
+  _Bool t_unwound;
+  NetState *net;
+  // core.rt's per-thread blocks, kept here while it doesn't run
+  RunState rs;
+  int64_t calls_runs, calls_cap;
+  Str **calls_frames;
+  int64_t *calls_counts;
+  int64_t heap_arena, heap_site;
+  // a timer or descriptor it waits on
+  int64_t timer_at, timer_index;
+  _Bool io_ready;
+} Context;
+
+typedef struct Carrier {
+  Context root;                // the thread's own code
+  Context *ready_first, *ready_last;
+  int64_t nready;
+  Context *dead;               // a context that ended, freed once the carrier is off its stack
+  Context **timers;            // a heap by `timer_at`
+  int64_t ntimers, captimers;
+  int kq;
+  int32_t sleeping;            // waiting in kqueue with nothing to run
+  int32_t slice;               // the ticker asked the running context to yield
+  _Bool worker;                // a thread of the scheduler's own
+  int64_t tasks;               // tasks living on it
+  int64_t io_waits;            // contexts waiting for a descriptor
+  uint64_t switches, seen;     // for the ticker
+  int64_t *heap;               // core.rt's `heap` block of this thread
+  _Bool seeded;                // a test's: the next ready context is chosen by `rng`
+  uint64_t rng;
+  struct Carrier *next_all;
+} Carrier;
+
+static pthread_mutex_t chan_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t carriers_lock = PTHREAD_MUTEX_INITIALIZER;
+static Carrier *all_carriers;  // under `carriers_lock`
+static _Thread_local Context *cur_context;
+int32_t strata_cancel_any = 0;
+
+// Cancellations pending (tasks told to stop, runs that panicked) and
+// carriers asked to yield. While it is 0, compiled code doesn't look
+// further (codegen's cancel points).
+
+static Context *thread_root(void);
+static inline Context *cur_ctx(void) {
+  Context *c = cur_context;
+  return c ? c : thread_root();
+}
+#define CUR (cur_ctx())
+#define held (CUR->t_held)
+#define nheld (CUR->t_nheld)
+#define capheld (CUR->t_capheld)
+#define contained (CUR->t_contained)
+#define my_run (CUR->t_my_run)
+#define me (CUR->t_me)
+#define task_origin (CUR->t_task_origin)
+#define open_scopes (CUR->t_open_scopes)
+#define self_task (CUR->t_self_task)
+#define unwound (CUR->t_unwound)
+#define stack_lo (CUR->t_stack_lo)
+#define stack_hi (CUR->t_stack_hi)
+
+static int64_t mono_ns(void);
+_Noreturn void strata_fault(int32_t kind, Str *msg);
+
+#ifdef STRATA_CORE_RT
+int64_t *strata_heap_words(void);
+#endif
+
+// The switch: saves the callee-saved registers on this stack and its
+// pointer in `*save`, then loads the other context's (arm64).
+void strata_context_swap(void **save, void *load);
+void strata_context_start(void);
+void strata_context_entry(Context *c);
+#if defined(__aarch64__)
+#ifdef __APPLE__
+#define CTX_SYM(x) "_" #x
+#else
+#define CTX_SYM(x) #x
+#endif
+__asm__(".text\n"
+        ".p2align 2\n"
+        ".globl " CTX_SYM(strata_context_swap) "\n" CTX_SYM(strata_context_swap) ":\n"
+        "  sub sp, sp, #160\n"
+        "  stp x19, x20, [sp, #0]\n"
+        "  stp x21, x22, [sp, #16]\n"
+        "  stp x23, x24, [sp, #32]\n"
+        "  stp x25, x26, [sp, #48]\n"
+        "  stp x27, x28, [sp, #64]\n"
+        "  stp x29, x30, [sp, #80]\n"
+        "  stp d8, d9, [sp, #96]\n"
+        "  stp d10, d11, [sp, #112]\n"
+        "  stp d12, d13, [sp, #128]\n"
+        "  stp d14, d15, [sp, #144]\n"
+        "  mov x9, sp\n"
+        "  str x9, [x0]\n"
+        "  mov sp, x1\n"
+        "  ldp x19, x20, [sp, #0]\n"
+        "  ldp x21, x22, [sp, #16]\n"
+        "  ldp x23, x24, [sp, #32]\n"
+        "  ldp x25, x26, [sp, #48]\n"
+        "  ldp x27, x28, [sp, #64]\n"
+        "  ldp x29, x30, [sp, #80]\n"
+        "  ldp d8, d9, [sp, #96]\n"
+        "  ldp d10, d11, [sp, #112]\n"
+        "  ldp d12, d13, [sp, #128]\n"
+        "  ldp d14, d15, [sp, #144]\n"
+        "  add sp, sp, #160\n"
+        "  ret\n"
+        ".p2align 2\n"
+        ".globl " CTX_SYM(strata_context_start) "\n" CTX_SYM(strata_context_start) ":\n"
+        "  mov x0, x19\n"
+        "  mov x29, #0\n"
+        "  bl " CTX_SYM(strata_context_entry) "\n"
+        "  brk #1\n");
+#else
+#error "green tasks need an arm64 context switch"
+#endif
+
+// The stack a task gets: STRATA_TASK_STACK_KB, else 8 MB, reserved; only
+// the pages it touches take memory.
+static size_t task_stack_size(void) {
+  static size_t size;
+  if (!size) {
+    const char *e = getenv("STRATA_TASK_STACK_KB");
+    size_t s = e && atol(e) > 0 ? (size_t)atol(e) * 1024 : (size_t)8 << 20;
+    size_t page = (size_t)getpagesize();
+    size = (s + page - 1) / page * page;
+  }
+  return size;
+}
+
+// Stacks of ended tasks, kept for the next ones (under `chan_lock`).
+#define STACKS_KEPT 256
+static char *kept_stacks[STACKS_KEPT];
+static int nkept_stacks;
+
+static Context *new_context(Carrier *k, void (*entry)(void *), void *arg) {
+  Context *c = calloc(1, sizeof *c);
+  if (!c) strata_fault(6, str_c("out of memory"));
+  size_t page = (size_t)getpagesize(), size = task_stack_size();
+  c->map_size = size + page;
+  pthread_mutex_lock(&chan_lock);
+  c->map = nkept_stacks ? kept_stacks[--nkept_stacks] : NULL;
+  pthread_mutex_unlock(&chan_lock);
+  if (!c->map) {
+    c->map = mmap(NULL, c->map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (c->map == MAP_FAILED) strata_fault(6, str_c("out of memory (no stack for a task)"));
+    mprotect(c->map, page, PROT_NONE);
+  }
+  c->t_stack_lo = c->map + page;
+  c->t_stack_hi = c->map + c->map_size;
+  uint64_t *frame = (uint64_t *)(void *)(c->t_stack_hi - 160);
+  memset(frame, 0, 160);
+  frame[0] = (uint64_t)(uintptr_t)c;
+  frame[11] = (uint64_t)(uintptr_t)strata_context_start;
+  c->sp = frame;
+  c->carrier = k;
+  c->entry = entry;
+  c->arg = arg;
+  c->timer_index = -1;
+  c->state = CTX_PARKED;
+  return c;
+}
+
+static void free_task(struct Task *t);
+
+// (holding `chan_lock`)
+static void free_context(Context *c) {
+  if (nkept_stacks < STACKS_KEPT) kept_stacks[nkept_stacks++] = c->map;
+  else munmap(c->map, c->map_size);
+  free(c->calls_frames);
+  free(c->calls_counts);
+  if (c->net) {
+    free(c->net->reply);
+    free(c->net->bytes);
+    free(c->net);
+  }
+  free(c->t_held);
+  free(c);
+}
+
+static void save_state(Context *c) {
+  memcpy(&c->rs, RS, sizeof(RunState));
+  __typeof__(CALLS) *cs = &CALLS;
+  int64_t n = cs->runs < FRAMES ? cs->runs : FRAMES;
+  if (n > c->calls_cap) {
+    c->calls_cap = n < 16 ? 16 : n * 2;
+    if (c->calls_cap > FRAMES) c->calls_cap = FRAMES;
+    c->calls_frames = realloc(c->calls_frames, (size_t)c->calls_cap * sizeof(Str *));
+    c->calls_counts = realloc(c->calls_counts, (size_t)c->calls_cap * sizeof(int64_t));
+  }
+  if (n > 0) {
+    memcpy(c->calls_frames, cs->frames, (size_t)n * sizeof(Str *));
+    memcpy(c->calls_counts, cs->counts, (size_t)n * sizeof(int64_t));
+  }
+  c->calls_runs = cs->runs;
+  Carrier *k = c->carrier;
+  if (k->heap) {
+    c->heap_arena = k->heap[37];
+    c->heap_site = k->heap[39];
+  }
+}
+
+static void load_state(Context *c) {
+  memcpy(RS, &c->rs, sizeof(RunState));
+  __typeof__(CALLS) *cs = &CALLS;
+  int64_t n = c->calls_runs < FRAMES ? c->calls_runs : FRAMES;
+  if (n > 0) {
+    memcpy(cs->frames, c->calls_frames, (size_t)n * sizeof(Str *));
+    memcpy(cs->counts, c->calls_counts, (size_t)n * sizeof(int64_t));
+  }
+  cs->runs = c->calls_runs;
+  Carrier *k = c->carrier;
+  if (k->heap) {
+    k->heap[37] = c->heap_arena;
+    k->heap[39] = c->heap_site;
+  }
+}
+
+static void wake_carrier(Carrier *k) {
+#ifdef __APPLE__
+  struct kevent e;
+  EV_SET(&e, 1, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
+  kevent(k->kq, &e, 1, NULL, 0, NULL);
+#endif
+}
+
+static void init_carrier(Carrier *k) {
+  k->root.carrier = k;
+  k->root.state = CTX_RUNNING;
+  k->root.timer_index = -1;
+#ifdef __APPLE__
+  k->kq = kqueue();
+  struct kevent e;
+  EV_SET(&e, 1, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
+  kevent(k->kq, &e, 1, NULL, 0, NULL);
+#endif
+  pthread_mutex_lock(&carriers_lock);
+  k->next_all = all_carriers;
+  all_carriers = k;
+  pthread_mutex_unlock(&carriers_lock);
+}
+
+// This thread's own context, made at its first use.
+static Context *thread_root(void) {
+  Carrier *k = calloc(1, sizeof *k);
+  if (!k) abort();
+  init_carrier(k);
+#ifdef STRATA_CORE_RT
+  k->heap = strata_heap_words();
+#endif
+  cur_context = &k->root;
+  return cur_context;
+}
+
+static void push_ready(Carrier *k, Context *c) {
+  c->next_ready = NULL;
+  if (k->ready_last) k->ready_last->next_ready = c;
+  else k->ready_first = c;
+  k->ready_last = c;
+  k->nready++;
+}
+
+// The next context to run: the first ready one, or in a test one chosen by
+// the test's numbers, so a seed replays an order.
+static Context *pop_ready(Carrier *k) {
+  if (!k->ready_first) return NULL;
+  Context **at = &k->ready_first, *prev = NULL;
+  if (k->seeded && k->nready > 1) {
+    k->rng = k->rng * 6364136223846793005ULL + 1442695040888963407ULL;
+    int64_t i = (int64_t)((k->rng >> 33) % (uint64_t)k->nready);
+    while (i-- > 0) {
+      prev = *at;
+      at = &(*at)->next_ready;
+    }
+  }
+  Context *c = *at;
+  *at = c->next_ready;
+  if (k->ready_last == c) k->ready_last = prev;
+  k->nready--;
+  c->next_ready = NULL;
+  return c;
+}
+
+static void waiter_woken(Context *c);
+
+// Makes a parked context ready (holding `chan_lock`); a no-op for one that isn't parked.
+static void unpark(Context *c) {
+  if (c->state != CTX_PARKED) return;
+  c->state = CTX_READY;
+  waiter_woken(c);
+  Carrier *k = c->carrier;
+  push_ready(k, c);
+  if (__atomic_load_n(&k->sleeping, __ATOMIC_RELAXED)) wake_carrier(k);
+}
+
+// ---- timers: a heap per carrier, by deadline ----
+
+static void timer_swap(Carrier *k, int64_t i, int64_t j) {
+  Context *a = k->timers[i];
+  k->timers[i] = k->timers[j];
+  k->timers[j] = a;
+  k->timers[i]->timer_index = i;
+  k->timers[j]->timer_index = j;
+}
+
+static void timer_up(Carrier *k, int64_t i) {
+  while (i > 0 && k->timers[(i - 1) / 2]->timer_at > k->timers[i]->timer_at) {
+    timer_swap(k, i, (i - 1) / 2);
+    i = (i - 1) / 2;
+  }
+}
+
+static void timer_down(Carrier *k, int64_t i) {
+  for (;;) {
+    int64_t l = 2 * i + 1, r = l + 1, m = i;
+    if (l < k->ntimers && k->timers[l]->timer_at < k->timers[m]->timer_at) m = l;
+    if (r < k->ntimers && k->timers[r]->timer_at < k->timers[m]->timer_at) m = r;
+    if (m == i) return;
+    timer_swap(k, i, m);
+    i = m;
+  }
+}
+
+static void timer_add(Carrier *k, Context *c, int64_t at) {
+  if (k->ntimers == k->captimers) k->timers = realloc(k->timers, (size_t)(k->captimers = k->captimers ? k->captimers * 2 : 16) * sizeof *k->timers);
+  c->timer_at = at;
+  c->timer_index = k->ntimers;
+  k->timers[k->ntimers++] = c;
+  timer_up(k, c->timer_index);
+}
+
+static void timer_remove(Carrier *k, Context *c) {
+  int64_t i = c->timer_index;
+  if (i < 0) return;
+  c->timer_index = -1;
+  k->ntimers--;
+  if (i == k->ntimers) return;
+  k->timers[i] = k->timers[k->ntimers];
+  k->timers[i]->timer_index = i;
+  timer_up(k, i);
+  timer_down(k, k->timers[i]->timer_index);
+}
+
+static void fire_timers(Carrier *k, int64_t now) {
+  while (k->ntimers && k->timers[0]->timer_at <= now) {
+    Context *c = k->timers[0];
+    timer_remove(k, c);
+    unpark(c);
+  }
+}
+
+// What is ready on this carrier's kqueue and timers (holding `chan_lock`,
+// let go meanwhile): waits for it when `block` and nothing is ready.
+static void poll_carrier(Carrier *k, _Bool block) {
+  fire_timers(k, mono_ns());
+  if (block && k->nready) return;
+  if (!block && !k->io_waits) return;
+#ifdef __APPLE__
+  struct timespec ts = {0, 0}, *tp = &ts;
+  if (block) {
+    if (k->ntimers) {
+      int64_t d = k->timers[0]->timer_at - mono_ns();
+      if (d < 0) d = 0;
+      ts.tv_sec = d / 1000000000;
+      ts.tv_nsec = d % 1000000000;
+    } else {
+      tp = NULL;
+    }
+    __atomic_store_n(&k->sleeping, 1, __ATOMIC_RELAXED);
+  }
+  pthread_mutex_unlock(&chan_lock);
+  struct kevent ev[64];
+  int n = kevent(k->kq, NULL, 0, ev, 64, tp);
+  pthread_mutex_lock(&chan_lock);
+  __atomic_store_n(&k->sleeping, 0, __ATOMIC_RELAXED);
+  for (int i = 0; i < n; i++)
+    if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
+      Context *w = ev[i].udata;
+      w->io_ready = 1;
+      unpark(w);
+    }
+#endif
+  fire_timers(k, mono_ns());
+}
+
+// Runs the carrier's next ready context, `c` itself included, waiting for
+// one if none is (holding `chan_lock`, which passes to it). Returns once
+// `c` runs again; never for a dead one.
+static void after_switch(void);
+static void run_next(Carrier *k, Context *c) {
+  for (;;) {
+    Context *n = pop_ready(k);
+    if (n) {
+      n->state = CTX_RUNNING;
+      if (n == c) return;
+      __atomic_add_fetch(&k->switches, 1, __ATOMIC_RELAXED);
+      load_state(n);
+      cur_context = n;
+      strata_context_swap(&c->sp, n->sp);
+      after_switch();
+      return;
+    }
+    poll_carrier(k, 1);
+  }
+}
+
+// The context that ended before this one ran: its stack is free now.
+static void after_switch(void) {
+  Carrier *k = cur_context->carrier;
+  Context *d = k->dead;
+  if (d && d != cur_context) {
+    k->dead = NULL;
+    free_context(d);
+  }
+}
+
+static void waiter_parked(Context *c);
+
+// Parks the running context (holding `chan_lock`) until something unparks it.
+static void park_now(void) {
+  Context *c = CUR;
+  c->state = CTX_PARKED;
+  save_state(c);
+  waiter_parked(c);
+  run_next(c->carrier, c);
+}
+
+// A task's code starts here, on its own stack, holding `chan_lock`.
+void strata_context_entry(Context *c) {
+  after_switch();
+  pthread_mutex_unlock(&chan_lock);
+  c->entry(c->arg);
+  abort();
+}
+
+// The running task's context ends (holding `chan_lock`): the carrier goes on
+// with its others and frees it.
+static _Noreturn void context_exit(void) {
+  Context *c = CUR;
+  Carrier *k = c->carrier;
+  c->state = CTX_DEAD;
+  if (k->dead) free_context(k->dead);
+  k->dead = c;
+  run_next(k, c);
+  abort();
+}
+
+// Waits until `at` (monotonic) or something unparks it (holding `chan_lock`).
+static void park_until(int64_t at) {
+  Context *c = CUR;
+  timer_add(c->carrier, c, at);
+  park_now();
+  timer_remove(c->carrier, c);
+}
+
+// ---- carriers of the scheduler's own ----
+
+static int carriers_wanted(void) {
+  static int n;
+  if (!n) {
+    const char *e = getenv("STRATA_CARRIERS");
+    long v = e ? atol(e) : sysconf(_SC_NPROCESSORS_ONLN);
+    n = v < 1 ? 1 : v > 64 ? 64 : (int)v;
+  }
+  return n;
+}
+
+static void catch_overflow(void);
+
+static void *carrier_main(void *arg) {
+  Carrier *k = arg;
+  cur_context = &k->root;
+  catch_overflow();
+#ifdef STRATA_CORE_RT
+  k->heap = strata_heap_words();
+#endif
+  pthread_mutex_lock(&chan_lock);
+  for (;;) {
+    k->root.state = CTX_PARKED;
+    run_next(k, &k->root);
+  }
+  return NULL;
+}
+
+static Carrier *workers[64];
+static int nworkers;
+static uint64_t next_carrier;
+
+// The carrier a new task runs on: a task's tasks, and a test's, stay on its
+// carrier; the thread's own code spreads its tasks over the carriers, in turn.
+static Carrier *place_task(void) {
+  Context *c = CUR;
+  Carrier *k = c->carrier;
+  int n = carriers_wanted();
+  if (n <= 1 || c->t_self_task || c->t_contained || k->seeded || k->worker) return k;
+  int i = (int)(next_carrier++ % (uint64_t)n);
+  if (i == 0) return k;
+  pthread_mutex_lock(&carriers_lock);
+  while (nworkers < i) {
+    Carrier *w = calloc(1, sizeof *w);
+    pthread_mutex_unlock(&carriers_lock);
+    init_carrier(w);
+    w->worker = 1;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setstacksize(&a, (size_t)1 << 20);
+    pthread_t th;
+    if (pthread_create(&th, &a, carrier_main, w) != 0) {
+      pthread_attr_destroy(&a);
+      return k;
+    }
+    pthread_attr_destroy(&a);
+    pthread_detach(th);
+    pthread_mutex_lock(&carriers_lock);
+    workers[nworkers++] = w;
+  }
+  Carrier *w = workers[i - 1];
+  pthread_mutex_unlock(&carriers_lock);
+  return w;
+}
+
+// ---- time slices ----
+
+static void *ticker_main(void *arg) {
+  (void)arg;
+  for (;;) {
+    usleep(10000);
+    pthread_mutex_lock(&carriers_lock);
+    for (Carrier *k = all_carriers; k; k = k->next_all) {
+      uint64_t s = __atomic_load_n(&k->switches, __ATOMIC_RELAXED);
+      _Bool others = __atomic_load_n(&k->nready, __ATOMIC_RELAXED) > 0 || __atomic_load_n(&k->io_waits, __ATOMIC_RELAXED) > 0 || __atomic_load_n(&k->ntimers, __ATOMIC_RELAXED) > 0;
+      if (s == k->seen && others && !k->seeded && !__atomic_load_n(&k->sleeping, __ATOMIC_RELAXED) && !__atomic_load_n(&k->slice, __ATOMIC_RELAXED)) {
+        __atomic_store_n(&k->slice, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
+      }
+      k->seen = s;
+    }
+    pthread_mutex_unlock(&carriers_lock);
+  }
+  return NULL;
+}
+
+static void start_ticker(void) {
+  static int32_t started;
+  if (__atomic_exchange_n(&started, 1, __ATOMIC_ACQ_REL)) return;
+  const char *e = getenv("STRATA_TIME_SLICES");
+  if (e && !strcmp(e, "0")) return;
+  pthread_t th;
+  if (pthread_create(&th, NULL, ticker_main, NULL) == 0) pthread_detach(th);
+}
+
+// The running context yields, if the ticker asked its carrier to: what is
+// ready on the carrier runs first.
+static void yield_slice(Context *c) {
+  Carrier *k = c->carrier;
+  if (!__atomic_exchange_n(&k->slice, 0, __ATOMIC_RELAXED)) return;
+  __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
+  pthread_mutex_lock(&chan_lock);
+  poll_carrier(k, 0);
+  if (k->nready) {
+    c->state = CTX_READY;
+    save_state(c);
+    push_ready(k, c);
+    run_next(k, c);
+  }
+  pthread_mutex_unlock(&chan_lock);
+}
+
+// ---- waiting for a descriptor ----
+
+// Waits until `fd` is ready for `events` (POLLIN or POLLOUT), holding
+// `chan_lock`: 1; 0 when cancelled first.
+static _Bool cancelled_now(void);
+static void timed_begin(const char *what);
+static void wait_end(void);
+static _Bool park_fd(int fd, short events) {
+  Context *c = CUR;
+  Carrier *k = c->carrier;
+  for (;;) {
+    if (cancelled_now()) return 0;
+#ifdef __APPLE__
+    struct kevent e;
+    EV_SET(&e, fd, events & POLLOUT ? EVFILT_WRITE : EVFILT_READ, EV_ADD | EV_ONESHOT, 0, 0, c);
+    if (kevent(k->kq, &e, 1, NULL, 0, NULL) != 0) return 1;  // not one kqueue waits on: the call says
+    c->io_ready = 0;
+    k->io_waits++;
+    timed_begin("a wait for input or output");
+    park_now();
+    wait_end();
+    k->io_waits--;
+    if (c->io_ready) return 1;
+    e.flags = EV_DELETE;
+    kevent(k->kq, &e, 1, NULL, 0, NULL);
+#else
+    return 1;
+#endif
+  }
+}
+
+// ---- helper threads for blocking calls ----
+
+typedef struct Job {
+  void (*fn)(void *);
+  void *arg;
+  Context *ctx;
+  _Bool done;
+  struct Job *next;
+} Job;
+
+static pthread_mutex_t jobs_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t jobs_cond = PTHREAD_COND_INITIALIZER;
+static Job *jobs_first, *jobs_last;
+static int helpers, helpers_idle;
+#define HELPERS_MOST 8
+
+#ifdef STRATA_CORE_RT
+void strata_memory_thread_end(void);
+#endif
+
+static void *helper_main(void *arg) {
+  (void)arg;
+  for (;;) {
+    pthread_mutex_lock(&jobs_lock);
+    helpers_idle++;
+    while (!jobs_first) pthread_cond_wait(&jobs_cond, &jobs_lock);
+    helpers_idle--;
+    Job *j = jobs_first;
+    jobs_first = j->next;
+    if (!jobs_first) jobs_last = NULL;
+    pthread_mutex_unlock(&jobs_lock);
+    j->fn(j->arg);
+    pthread_mutex_lock(&chan_lock);
+    j->done = 1;
+    unpark(j->ctx);
+    pthread_mutex_unlock(&chan_lock);
+  }
+  return NULL;
+}
+
+// Runs `fn(arg)` on a helper thread while this task waits, so the carrier's
+// other tasks go on; on this thread when nothing else could run meanwhile.
+// It isn't cancelled: the task waits for the call to return.
+void strata_blocking(void (*fn)(void *), void *arg) {
+  Context *c = cur_context;
+  if (!c || (c->carrier->tasks == 0 && !c->t_self_task)) {
+    fn(arg);
+    return;
+  }
+  Job j = {fn, arg, c, 0, NULL};
+  pthread_mutex_lock(&jobs_lock);
+  if (jobs_last) jobs_last->next = &j;
+  else jobs_first = &j;
+  jobs_last = &j;
+  _Bool start = helpers_idle == 0 && helpers < HELPERS_MOST;
+  if (start) helpers++;
+  pthread_cond_signal(&jobs_cond);
+  pthread_mutex_unlock(&jobs_lock);
+  if (start) {
+    pthread_t th;
+    if (pthread_create(&th, NULL, helper_main, NULL) == 0) pthread_detach(th);
+  }
+  pthread_mutex_lock(&chan_lock);
+  while (!j.done) {
+    timed_begin("a blocking call");
+    park_now();
+    wait_end();
+  }
+  pthread_mutex_unlock(&chan_lock);
+}
+
+// ---- wait queues: the contexts waiting on one thing ----
+
+typedef struct WaitNode {
+  Context *ctx;
+  struct WaitNode *next, **back;
+} WaitNode;
+
+typedef struct {
+  WaitNode *first;
+} WaitQ;
+
+static void wq_add(WaitQ *q, WaitNode *n) {
+  n->ctx = CUR;
+  n->next = q->first;
+  n->back = &q->first;
+  if (q->first) q->first->back = &n->next;
+  q->first = n;
+}
+
+static void wq_remove(WaitNode *n) {
+  if (!n->back) return;
+  *n->back = n->next;
+  if (n->next) n->next->back = n->back;
+  n->back = NULL;
+}
+
+// Wakes every context waiting on `q` (holding `chan_lock`): each looks again.
+static void wake_q(WaitQ *q) {
+  for (WaitNode *n = q->first; n; n = n->next) unpark(n->ctx);
+}
+
 #ifndef STRATA_CORE_RT
 static void keep_printed(const char *b, size_t n) {
   if (RS->printed_len + n + 1 > RS->printed_cap) RS->printed = realloc(RS->printed, RS->printed_cap = (RS->printed_len + n + 1) * 2);
@@ -585,8 +1358,6 @@ void strata_keep_printed(const char *b, int64_t n);
 // `strata_test_fault` says which). Each test starts with no call stack, the
 // generators' numbers from the start, and nothing printed.
 static void forget_senders(void);
-static _Thread_local struct Channel **held;
-static _Thread_local int64_t nheld, capheld;
 
 // A run inside `strata_test` (a test, a fuzz case): a panic there fails it
 // instead of ending the process. Its tasks share it: once one of them
@@ -610,13 +1381,14 @@ typedef struct Contained {
   Str *msg;
   char *stack;
 } Contained;
-static _Thread_local Contained *contained;
 
 // (see "knowing when every thread of a run waits", below)
 struct Timeline;
 struct Task;
 typedef struct Waiter {
-  int64_t gen;           // `wake_gen` when it began to wait; -1: not waiting
+  _Bool parked;          // waiting (parked), not woken since
+  Context *ctx;          // the context it is
+  struct Channel *chan;  // the channel it waits on, if one
   const char *what;      // the wait it is in
   _Bool timed;           // its wait ends by itself (a real clock's deadline)
   struct Timeline *vt;   // a `VirtualClock`'s time it waits on, and the deadline
@@ -635,13 +1407,10 @@ typedef struct Run {
   Waiter root;           // its first thread's
 } Run;
 
-static int64_t wake_gen;  // under `chan_lock`
-static _Thread_local Run *my_run;
-static _Thread_local Waiter *me;
 
 static void add_waiter(Run *r, Waiter *w) {
   if (!r->tail) r->tail = &r->first;
-  w->gen = -1;
+  w->parked = 0;
   w->next = NULL;
   w->back = r->tail;
   *r->tail = w;
@@ -654,9 +1423,6 @@ static void remove_waiter(Run *r, Waiter *w) {
   else r->tail = w->back;
 }
 
-// Cancellations pending (tasks told to stop, runs that panicked). While it
-// is 0, compiled code doesn't look further (codegen's cancel points).
-int32_t strata_cancel_any = 0;
 
 // The part of a run the C runtime keeps while tasks are its own: the
 // boundary its panics stop at (`Contained`) and its threads (`Run`), with
@@ -670,6 +1436,8 @@ typedef struct {
   Waiter *outer_me;
   struct Channel **outer_held;
   int64_t outer_nheld, outer_capheld;
+  _Bool outer_seeded;            // the carrier's order before the run (a test's is seeded)
+  uint64_t outer_rng;
 } RunHold;
 
 void *strata_run_begin(void) {
@@ -689,7 +1457,14 @@ void *strata_run_begin(void) {
   h->trun.root.frames = CALLS.frames;
   h->trun.root.counts = CALLS.counts;
   h->trun.root.runs = &CALLS.runs;
+  h->trun.root.ctx = CUR;
   add_waiter(&h->trun, &h->trun.root);
+  // its tasks stay on this carrier, in an order its seed chooses
+  Carrier *k = CUR->carrier;
+  h->outer_seeded = k->seeded;
+  h->outer_rng = k->rng;
+  k->seeded = 1;
+  k->rng = RS->test_seed * 0x9E3779B97F4A7C15ull + 1;
   my_run = &h->trun;
   me = &h->trun.root;
   return h;
@@ -700,6 +1475,8 @@ void *strata_run_begin(void) {
 int64_t strata_run_end(void *hold, int64_t failed) {
   RunHold *h = hold;
   forget_senders();
+  CUR->carrier->seeded = h->outer_seeded;
+  CUR->carrier->rng = h->outer_rng;
   free(held);
   held = h->outer_held;
   nheld = h->outer_nheld;
@@ -881,7 +1658,6 @@ static char *panic_stack(void);
 // (raised here by `await` or the end of its scope), whose call stack then
 // follows this thread's. Caught by a trap (a test, a task), every task this
 // thread started finishes first.
-static _Thread_local char *task_origin;  // where this thread's task was spawned
 
 // What core.fault's `strata_fault_at` asks of the C runtime while tasks and
 // output are its own (core.mem's builtins): where this thread's task was
@@ -981,12 +1757,10 @@ _Noreturn void strata_fault_at(int32_t kind, Str *msg, char *task_stack);
 // points), so nothing runs after the wait and nothing leaks. A task is
 // cancelled when it or a task above it (the one that spawned it, ...) is.
 
-#define TASK_STACK ((size_t)64 << 20)
+
 
 // Channels and tasks' ends are under one lock. A change wakes every waiter,
 // which looks again.
-static pthread_mutex_t chan_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t chan_cond = PTHREAD_COND_INITIALIZER;
 
 typedef struct Channel {
   int64_t cap;               // room for values waiting (0: a send waits for its receiver)
@@ -999,6 +1773,7 @@ typedef struct Channel {
   int64_t sent;              // values sent so far: the last ticket
   int64_t waiting;           // receivers waiting (an unbuffered send in a `select` can go)
   void (*drop)(int64_t);     // drops a value left in it (NULL: nothing to drop)
+  WaitQ waiters;             // contexts waiting on it
 } Channel;
 
 // A channel's end, as the compiled code holds it (a `Sender` or a
@@ -1065,19 +1840,12 @@ static _Bool unhold_sender(Channel *c) {
 // from its `spawn` to its end. A thread about to wait in a Strata wait (a
 // `recv`, `send`, `select`, `await`, the end of a `scope`, a sleep) says so
 // under `chan_lock` (`wait_begin`), and stops saying so when it wakes
-// (`wait_end`). Every wake-up of `chan_cond` (`wake_all`) moves `wake_gen`
-// on, so a thread woken but not yet running again doesn't count as waiting.
+// (`wait_end`), or when something unparks it.
 // When the last thread of a run starts to wait and no wait ends by itself (a
 // real clock's deadline), nothing can happen any more: a virtual clock's time
 // jumps to its next deadline (`stuck`), or, if none waits on one, that is a
 // deadlock, a panic. Host I/O (the console, files) isn't a wait here: a
 // thread in it can still go on by itself.
-// Wake every waiter (holding `chan_lock`): something they wait on may have changed.
-static void wake_all(void) {
-  wake_gen++;
-  pthread_cond_broadcast(&chan_cond);
-}
-
 // This thread's run: the program's is made at its first wait or `spawn`.
 static Run *this_run(void) {
   if (!my_run) {
@@ -1085,6 +1853,7 @@ static Run *this_run(void) {
     r->root.frames = CALLS.frames;
     r->root.counts = CALLS.counts;
     r->root.runs = &CALLS.runs;
+    r->root.ctx = CUR;
     add_waiter(r, &r->root);
     my_run = r;
     me = &r->root;
@@ -1094,13 +1863,35 @@ static Run *this_run(void) {
 
 static _Bool stuck(void);
 
+// The running context's call stack, for the deadlock report: the live one
+// while it runs, the one kept in its context once it is parked.
+static void waiter_parked(Context *c) {
+  Waiter *w = c->t_me;
+  if (!w) return;
+  w->frames = c->calls_frames;
+  w->counts = c->calls_counts;
+  w->runs = &c->calls_runs;
+}
+
+static void waiter_woken(Context *c) {
+  if (c->t_me) c->t_me->parked = 0;
+}
+
+static void waiter_live(Waiter *w) {
+  w->frames = CALLS.frames;
+  w->counts = CALLS.counts;
+  w->runs = &CALLS.runs;
+  w->ctx = CUR;
+}
+
 // About to wait (holding `chan_lock`), on what is `what` names and, for a
 // `VirtualClock`, its time and deadline: 0 when it shouldn't (it was the last
-// thread to wait, and a virtual clock's time moved, or the run deadlocked
+// context to wait, and a virtual clock's time moved, or the run deadlocked
 // in a test: it looks again).
 static _Bool wait_begin_v(const char *what, struct Timeline *vt, int64_t vdeadline) {
   this_run();
-  me->gen = wake_gen;
+  waiter_live(me);
+  me->parked = 1;
   me->what = what;
   me->timed = 0;
   me->vt = vt;
@@ -1110,24 +1901,44 @@ static _Bool wait_begin_v(const char *what, struct Timeline *vt, int64_t vdeadli
 
 static _Bool wait_begin(const char *what) { return wait_begin_v(what, NULL, 0); }
 
-// About to wait for a real clock's deadline (or a short while): it ends by itself.
+// About to wait for something that ends by itself (a real clock's deadline,
+// a descriptor, a helper thread's call).
 static void timed_begin(const char *what) {
   this_run();
-  me->gen = wake_gen;
+  waiter_live(me);
+  me->parked = 1;
   me->what = what;
   me->timed = 1;
   me->vt = NULL;
 }
 
 static void wait_end(void) {
-  if (me) me->gen = -1;
+  if (me) {
+    me->parked = 0;
+    me->chan = NULL;
+  }
 }
 
-// One wait on `chan_cond` (holding `chan_lock`), counted.
-#define WAIT(what) \
+// One wait on `q` (holding `chan_lock`), counted.
+#define WAIT_ON(q, what) \
   do { \
-    if (wait_begin(what)) pthread_cond_wait(&chan_cond, &chan_lock); \
+    WaitNode node_; \
+    wq_add((q), &node_); \
+    if (wait_begin(what)) park_now(); \
     wait_end(); \
+    wq_remove(&node_); \
+  } while (0)
+
+// One wait on channel `c`: the deadlock report says how many copies of its sender are left.
+#define WAIT_CHAN(c, what) \
+  do { \
+    WaitNode node_; \
+    wq_add(&(c)->waiters, &node_); \
+    this_run(); \
+    me->chan = (c); \
+    if (wait_begin(what)) park_now(); \
+    wait_end(); \
+    wq_remove(&node_); \
   } while (0)
 
 // A task's handle, as the compiled code holds it: a counted block of its
@@ -1141,7 +1952,10 @@ static void wait_end(void) {
 
 typedef struct Task {
   uint64_t mark;              // TASK_MARK
-  pthread_t thread;
+  Context *ctx;               // its context, until it ends
+  WaitQ waiters;              // contexts waiting for its end
+  struct TaskScope *scope_of; // the scope it is listed in (NULL: taken out, freed at its end)
+  struct Task *prev;          // before it in its scope's list
   void *clo;                  // the closure: its function, its drop, ...
   void (*run)(void *, void *);  // calls the closure, stores the result
   void (*drop)(void *);       // drops a stored result (NULL: nothing to drop)
@@ -1157,9 +1971,9 @@ typedef struct Task {
   int64_t nshares;
   _Bool done;                 // finished (set under `chan_lock`, for `select`)
   int32_t cancel;             // told to stop (counted in `strata_cancel_any`)
-  _Bool unwound;              // stopped by a cancellation: no result
+  _Bool cancelled_out;        // stopped by a cancellation: no result
   struct Task *parent;        // the task that spawned it (NULL: the main thread)
-  Contained *contained;       // the boundary it runs in (a test, a supervised task), if any
+  Contained *inside;          // the boundary it runs in (a test, a supervised task), if any
   void (*fail)(void *, Str *, Str *, Str *);  // a supervised task's: stores `Err(Panic { … })`
   Contained boundary;         // a supervised task's own
   char *origin;               // the call stack where it was spawned
@@ -1183,17 +1997,37 @@ typedef struct TaskScope {
   struct TaskScope *up;
 } TaskScope;
 
-static _Thread_local TaskScope *open_scopes;
-static _Thread_local Task *self_task;  // the task this thread runs (NULL: the main thread)
-static _Thread_local _Bool unwound;    // the last function left by a cancellation
-static void free_alt_stack(void);
 
-// Whether this thread should stop at its next wait.
-_Bool strata_cancelled(void) {
-  if (contained && __atomic_load_n(&contained->panicked, __ATOMIC_RELAXED)) return 1;
-  for (Task *t = self_task; t; t = t->parent)
+// Whether the code context `c` runs should stop at its next cancellation point.
+static _Bool ctx_cancelled(Context *c) {
+  if (c->t_contained && __atomic_load_n(&c->t_contained->panicked, __ATOMIC_RELAXED)) return 1;
+  for (Task *t = c->t_self_task; t; t = t->parent)
     if (__atomic_load_n(&t->cancel, __ATOMIC_RELAXED)) return 1;
   return 0;
+}
+
+static _Bool cancelled_now(void) { return ctx_cancelled(CUR); }
+
+// Whether this task should stop: a cancellation point of the compiled code
+// (after a wait or a call, at a loop's back edge, at a function's entry).
+// A carrier the ticker asked to yield yields here first.
+_Bool strata_cancelled(void) {
+  Context *c = cur_context;
+  if (c && __atomic_load_n(&c->carrier->slice, __ATOMIC_RELAXED)) yield_slice(c);
+  return cancelled_now();
+}
+
+// A yield point alone, for code that can't leave early.
+void strata_yield_point(void) {
+  Context *c = cur_context;
+  if (c && __atomic_load_n(&c->carrier->slice, __ATOMIC_RELAXED)) yield_slice(c);
+}
+
+// Unparks every context of run `r` that is to stop (holding `chan_lock`).
+static void wake_cancelled(Run *r) {
+  if (!r) return;
+  for (Waiter *w = r->first; w; w = w->next)
+    if (w->parked && w->ctx && ctx_cancelled(w->ctx)) unpark(w->ctx);
 }
 
 // The compiled code left a function because of a cancellation.
@@ -1201,113 +2035,32 @@ void strata_unwound(void) { unwound = 1; }
 
 // ---- waiting for input, cancellably ----
 //
-// A host read (stdin's `read_line`; a socket's, with std.net) can wait for
-// ever, outside `chan_lock`'s condition variable. A thread that can be
-// cancelled (a task's, or a test's) waits for its descriptor with `poll`,
-// together with a wake pipe of its own; a cancellation writes a byte to the
-// pipe of every thread waiting so (`wake_readers`), which looks again: if it
-// was cancelled the read gives up and the compiled code leaves
-// (`cancel_point`), as after any other wait. Only threads in such a wait are
-// woken, and code that doesn't wait for input pays nothing.
-
-typedef struct Reader {
-  int wake[2];  // the pipe: read end, write end (both non-blocking)
-  struct Reader *next, *prev;
-} Reader;
-static Reader *readers;                // threads waiting for input (under `chan_lock`)
-static _Thread_local Reader *my_reader;  // this thread's pipe, made at its first wait
-
-// Wake every thread waiting for input (under `chan_lock`).
-static void wake_readers(void) {
-  for (Reader *r = readers; r; r = r->next) {
-    char b = 1;
-    if (write(r->wake[1], &b, 1) < 0) { /* full: a wake is already pending */ }
-  }
-}
-
-static void unlink_reader(Reader *r) {
-  if (r->prev) r->prev->next = r->next;
-  else readers = r->next;
-  if (r->next) r->next->prev = r->prev;
-  r->next = r->prev = NULL;
-}
-
-// Wait until `fd` can be read from (or is at its end, or failed: the read
-// says which): 1; or until this thread is cancelled: 0. A thread nothing can
-// cancel (the main thread outside a test) doesn't wait here: 1 at once.
-// This thread's wake pipe, made at its first wait: 0 if it can't be made.
-static _Bool have_reader(void) {
-  if (my_reader) return 1;
-  Reader *r = calloc(1, sizeof *r);
-  if (!r || pipe(r->wake) != 0) {
-    free(r);
-    return 0;
-  }
-  for (int i = 0; i < 2; i++) {
-    fcntl(r->wake[i], F_SETFL, fcntl(r->wake[i], F_GETFL) | O_NONBLOCK);
-    fcntl(r->wake[i], F_SETFD, FD_CLOEXEC);
-  }
-  my_reader = r;
-  return 1;
-}
-
-static _Bool wait_fd_events(int fd, short events);
+// A host read (stdin's `read_line`; a socket's, with std.net) waits for its
+// descriptor through the carrier's kqueue (`park_fd`): the carrier runs its
+// other tasks meanwhile, and a cancellation unparks it, so the read gives
+// up and the compiled code leaves (`cancel_point`), as after any other wait.
+// The program's own code, with no task on its carrier, reads directly.
 
 static _Bool wait_readable(int fd) {
-  if (!self_task && !contained) return 1;
-  if (!have_reader()) return 1;  // no pipe: an uncancellable wait
-  return wait_fd_events(fd, POLLIN);
+  if (!self_task && !contained && CUR->carrier->tasks == 0) return 1;
+  pthread_mutex_lock(&chan_lock);
+  _Bool ok = park_fd(fd, POLLIN);
+  pthread_mutex_unlock(&chan_lock);
+  return ok;
 }
 
-// Wait, cancellably, until `fd` is ready for `events` (or failed): 1; or
-// until this thread is cancelled: 0. Needs the thread's wake pipe.
-static _Bool wait_fd_events(int fd, short events) {
-  for (;;) {
-    pthread_mutex_lock(&chan_lock);
-    if (strata_cancelled()) {
-      pthread_mutex_unlock(&chan_lock);
-      return 0;
-    }
-    my_reader->next = readers;
-    if (readers) readers->prev = my_reader;
-    readers = my_reader;
-    pthread_mutex_unlock(&chan_lock);
-    struct pollfd p[2] = {{.fd = fd, .events = events}, {.fd = my_reader->wake[0], .events = POLLIN}};
-    int n = poll(p, 2, -1);
-    pthread_mutex_lock(&chan_lock);
-    unlink_reader(my_reader);
-    pthread_mutex_unlock(&chan_lock);
-    char drain[64];
-    while (read(my_reader->wake[0], drain, sizeof drain) > 0) {}
-    if (n < 0 && errno != EINTR) return 1;  // let the read report it
-    if (n > 0 && p[0].revents) return 1;
-    // woken (by a cancellation, maybe another thread's) or interrupted: look again
-  }
-}
-
-// A thread's pipe, closed when its task ends.
-static void forget_reader(void) {
-  if (!my_reader) return;
-  close(my_reader->wake[0]);
-  close(my_reader->wake[1]);
-  free(my_reader);
-  my_reader = NULL;
-}
-
-// Tell a task to stop (under `chan_lock`; waiters are woken by the caller,
-// except those waiting for input, woken here).
+// Tell a task to stop (under `chan_lock`; the caller wakes it: `wake_cancelled`).
 static void cancel_task(Task *t) {
   if (t->done || t->cancel) return;
   __atomic_store_n(&t->cancel, 1, __ATOMIC_RELAXED);
   __atomic_add_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
-  wake_readers();
 }
 
 // A race's losers: every task of the scope not finished yet.
 void strata_scope_cancel(TaskScope *s) {
   pthread_mutex_lock(&chan_lock);
   for (Task *t = s->first; t; t = t->next) cancel_task(t);
-  wake_all();
+  wake_cancelled(this_run());
   pthread_mutex_unlock(&chan_lock);
 }
 
@@ -1322,11 +2075,10 @@ static void record_panic(Contained *c, int32_t kind, Str *msg, char *stack) {
     c->msg = msg;
     c->stack = stack;
     __atomic_add_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
-    wake_readers();
   } else {
     free(stack);
   }
-  wake_all();
+  wake_cancelled(this_run());
   pthread_mutex_unlock(&chan_lock);
 }
 
@@ -1379,32 +2131,38 @@ static int64_t no_str_words[2] = {0, 0};
 // supervised task's panic (it gave no result).
 _Bool strata_was_unwound(void) { return unwound; }
 
-static void *task_main(void *arg) {
+static void unlink_task(Task *t);
+static void forget_task(void);
+
+// A task's code, on its own context. At its end its copies of senders
+// close (section 9.3: on any path, with no panic), whoever waits for it is
+// woken, and the context goes; the task itself is freed now when its
+// handle is gone, else when the last handle or its scope goes.
+static void task_main(void *arg) {
   Task *t = arg;
-  catch_overflow();
+  RS->started = 1;
   RS->rng = t->seed;
+  RS->test_seed = 7;
   RS->capturing = t->capturing;
   RS->counting = t->counting;
   RS->steps = t->steps;
   RS->given = t->given;
   for (int64_t i = 0; i < t->nshares; i++) hold_sender(t->shares[i]);
   self_task = t;
-  contained = t->contained;
+  contained = t->inside;
   task_origin = t->origin;
   unwound = 0;
   pthread_mutex_lock(&chan_lock);
   my_run = t->run_of;
   me = &t->w;
-  t->w.frames = CALLS.frames;
-  t->w.counts = CALLS.counts;
-  t->w.runs = &CALLS.runs;
+  waiter_live(&t->w);
   pthread_mutex_unlock(&chan_lock);
   // outside a test a panic ends the program (no trap); inside one it ends the task
   sigjmp_buf here;
   RS->trap = contained ? &here : NULL;
   if (!contained || sigsetjmp(here, 1) == 0) {
     t->run(t->clo, &t->out);
-    t->unwound = unwound;
+    t->cancelled_out = unwound;
     if (strata_release(t->clo)) ((void (*)(void *))(uintptr_t)((int64_t *)t->clo)[1])(t->clo);
     t->clo = NULL;
   } else if (!t->fail) {
@@ -1417,56 +2175,69 @@ static void *task_main(void *arg) {
   }
   RS->trap = NULL;
   // a supervised task that panicked: its result is the panic
-  _Bool died = t->fail && t->boundary.panicked;
-  t->printed = RS->printed;
-  t->printed_len = RS->printed_len;
-  RS->printed = NULL;
-  RS->printed_len = RS->printed_cap = 0;
-  // a copy of a sender it didn't close is closed now (its receivers would
-  // wait forever), and that is a panic, unless the task was cancelled
-  pthread_mutex_lock(&chan_lock);
-  _Bool unclosed = nheld > 0 && !t->unwound && !died;
-  int64_t gone = 0;
-  for (int64_t i = 0; i < nheld; i++) {
-    held[i]->senders--;
-    if (unhold_channel(held[i])) held[gone++] = held[i];
-  }
-  t->done = 1;
-  remove_waiter(t->run_of, &t->w);
-  me = NULL;
-  my_run = NULL;
-  wake_all();
-  pthread_mutex_unlock(&chan_lock);
-  for (int64_t i = 0; i < gone; i++) free_channel(held[i]);
-  free(held);
-  held = NULL;
-  nheld = capheld = 0;
-  if (died) {
+  if (t->fail && t->boundary.panicked) {
     Contained *b = &t->boundary;
     Str *msg = b->msg ? b->msg : str_c("a task below it panicked");
     t->fail(&t->out, str_c(KINDS[b->kind & 255]), msg, str_c(b->stack ? b->stack : ""));
     free(b->stack);
-    t->unwound = 0;
+    t->cancelled_out = 0;
     __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
-  } else if (unclosed && !t->faulted) {
-    Str *m = str_c("a task ended without closing its copy of a sender (`tx.close()`)");
-    if (!contained) fault_at(4, m, NULL);
-    t->faulted = 1;
-    t->kind = 4;
-    t->msg = m;
-    t->stack = strdup("");
-    panic_contained(contained);
   }
+  t->printed = RS->printed;
+  t->printed_len = RS->printed_len;
+  RS->printed = NULL;
+  RS->printed_len = RS->printed_cap = 0;
+  pthread_mutex_lock(&chan_lock);
+  int64_t gone = 0;
+  for (int64_t i = 0; i < nheld; i++) {
+    held[i]->senders--;
+    wake_q(&held[i]->waiters);
+    if (unhold_channel(held[i])) held[gone++] = held[i];
+  }
+  nheld = 0;
+  remove_waiter(t->run_of, &t->w);
+  me = NULL;
+  my_run = NULL;
   self_task = NULL;
   contained = NULL;
   task_origin = NULL;
-  forget_reader();
-  free_alt_stack();
+  Carrier *k = CUR->carrier;
+  k->tasks--;
+  // freed at its end: nothing awaits it any more, and nothing it printed is kept
+  _Bool alone = t->counted && t->ends == 0 && !t->faulted && !t->printed && t->scope_of;
+  if (alone) unlink_task(t);
+  t->ctx = NULL;
+  t->done = 1;
+  wake_q(&t->waiters);
+  pthread_mutex_unlock(&chan_lock);
+  for (int64_t i = 0; i < gone; i++) free_channel(held[i]);
+  if (alone) {
+    if (t->cancel) __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
+    free_task(t);
+    forget_task();
+  }
 #ifdef STRATA_CORE_RT
-  // this thread's free lists and tallies back to the shared ones
-  strata_memory_thread_end();
+  // a carrier of the scheduler's own gives its free lists and tallies back
+  if (k->worker) strata_memory_thread_end();
 #endif
-  return NULL;
+  pthread_mutex_lock(&chan_lock);
+  context_exit();
+}
+
+// One task fewer that `join` will see: the last one ends the threaded mode.
+static void forget_task(void) {
+  if (__atomic_sub_fetch(&live_tasks, 1, __ATOMIC_RELAXED) == 0) set_threaded(0);
+}
+
+// Takes `t` out of its scope's list (holding `chan_lock`).
+static void unlink_task(Task *t) {
+  TaskScope *s = t->scope_of;
+  if (t->prev) t->prev->next = t->next;
+  else s->first = t->next;
+  if (t->next) t->next->prev = t->prev;
+  else s->last = t->prev;
+  t->scope_of = NULL;
+  t->next = t->prev = NULL;
 }
 
 void *strata_scope_begin(void) {
@@ -1500,11 +2271,11 @@ void *strata_task_start(void *clo, void (*run)(void *, void *), void (*drop)(voi
   t->steps = RS->steps;
   t->given = RS->given;
   t->parent = self_task;
-  t->contained = contained;
+  t->inside = contained;
   if (fail) {
     t->fail = fail;
     t->boundary.supervised = 1;
-    t->contained = &t->boundary;
+    t->inside = &t->boundary;
   }
   {
     // for a panic's call stack: this task's origin, then where it is
@@ -1542,34 +2313,19 @@ void *strata_task_start(void *clo, void (*run)(void *, void *), void (*drop)(voi
   t->w.origin = t->origin;
   add_waiter(t->run_of, &t->w);
   pthread_mutex_unlock(&chan_lock);
-  pthread_attr_t a;
-  pthread_attr_init(&a);
-  pthread_attr_setstacksize(&a, TASK_STACK);
-  int failed = pthread_create(&t->thread, &a, task_main, t);
-  pthread_attr_destroy(&a);
-  if (failed) {
-    if (__atomic_sub_fetch(&live_tasks, 1, __ATOMIC_RELAXED) == 0) set_threaded(0);
-    t->joined = 1;
-    t->faulted = 1;
-    t->kind = 6;
-    t->msg = str_c("no thread for a task (too many at once)");
-    pthread_mutex_lock(&chan_lock);
-    t->done = 1;
-    remove_waiter(t->run_of, &t->w);
-    wake_all();
-    pthread_mutex_unlock(&chan_lock);
-    for (int64_t i = 0; i < t->nshares; i++) {
-      pthread_mutex_lock(&chan_lock);
-      t->shares[i]->senders--;
-      _Bool gone = unhold_channel(t->shares[i]);
-      wake_all();
-      pthread_mutex_unlock(&chan_lock);
-      if (gone) free_channel(t->shares[i]);
-    }
-  }
+  start_ticker();
+  Carrier *home = place_task();
+  Context *c = new_context(home, task_main, t);
+  pthread_mutex_lock(&chan_lock);
+  t->ctx = c;
+  t->scope_of = s;
+  t->prev = s->last;
   if (s->last) s->last->next = t;
   else s->first = t;
   s->last = t;
+  home->tasks++;
+  unpark(c);
+  pthread_mutex_unlock(&chan_lock);
   return t;
 }
 
@@ -1604,36 +2360,32 @@ static void join(Task *t);
 void *strata_spawn(void *clo, void (*run)(void *, void *), void (*drop)(void *), void (*fail)(void *, Str *, Str *, Str *), End **shares, int64_t nshares) {
   Task *t = strata_task_start(clo, run, drop, fail, shares, nshares);
   pthread_mutex_lock(&chan_lock);
-  while (!t->done) WAIT("a task of older code");
+  while (!t->done) WAIT_ON(&t->waiters, "a task of older code");
   pthread_mutex_unlock(&chan_lock);
   join(t);
   return t;
 }
 
-// Held while a task is joined: after its handle crossed, more than one
-// thread may await it at once.
-static pthread_mutex_t join_lock = PTHREAD_MUTEX_INITIALIZER;
-
+// Once a task has ended: counted out of the live ones, what it printed
+// kept (a test's). It waits for the end when it must (after a fault).
 static void join(Task *t) {
-  pthread_mutex_lock(&join_lock);
-  if (!t->joined) {
-    pthread_join(t->thread, NULL);
-    if (__atomic_sub_fetch(&live_tasks, 1, __ATOMIC_RELAXED) == 0) set_threaded(0);
-    if (t->printed) {
-      if (RS->capturing) keep_printed(t->printed, t->printed_len);
-      free(t->printed);
-      t->printed = NULL;
-    }
-    pthread_mutex_lock(&chan_lock);
-    t->joined = 1;
-    pthread_mutex_unlock(&chan_lock);
+  pthread_mutex_lock(&chan_lock);
+  while (!t->done) WAIT_ON(&t->waiters, "the end of a task");
+  _Bool first = !t->joined;
+  t->joined = 1;
+  pthread_mutex_unlock(&chan_lock);
+  if (!first) return;
+  forget_task();
+  if (t->printed) {
+    if (RS->capturing) keep_printed(t->printed, t->printed_len);
+    free(t->printed);
+    t->printed = NULL;
   }
-  pthread_mutex_unlock(&join_lock);
 }
 
 // A finished task's result and record.
 static void free_task(Task *t) {
-  if (!t->faulted && !t->unwound && t->drop) t->drop(&t->out);
+  if (!t->faulted && !t->cancelled_out && t->drop) t->drop(&t->out);
   free(t->origin);
   free(t->stack);
   free(t->shares);
@@ -1653,6 +2405,7 @@ static void release_scope(TaskScope *s, _Bool leaving) {
     pthread_mutex_lock(&chan_lock);
     _Bool kept = !leaving && (t->counted ? t->ends > 0 : t->shared);
     if (kept) t->released = 1;
+    t->scope_of = NULL;
     pthread_mutex_unlock(&chan_lock);
     if (t->cancel) __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
     t->cancel = 0;
@@ -1664,15 +2417,23 @@ static void release_scope(TaskScope *s, _Bool leaving) {
 }
 
 // One holder of handle `e` fewer. The last frees it; the task's last
-// handle frees the task once its scope has ended.
+// handle frees the task once its scope has ended, or once it has ended
+// itself (it leaves its scope's list then).
 void strata_task_drop(TaskEnd *e) {
   if (!strata_release(e)) return;
   Task *t = e->t;
   strata_free(e);
   pthread_mutex_lock(&chan_lock);
-  _Bool last = --t->ends == 0 && t->released;
+  --t->ends;
+  _Bool last = t->ends == 0 && t->released;
+  _Bool alone = t->ends == 0 && !t->released && t->done && !t->faulted && !t->printed && t->scope_of;
+  _Bool unjoined = alone && !t->joined;
+  if (alone) unlink_task(t);
+  t->joined |= alone;
   pthread_mutex_unlock(&chan_lock);
-  if (last) free_task(t);
+  if (alone && t->cancel) __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
+  if (unjoined) forget_task();
+  if (last || alone) free_task(t);
 }
 
 // Handle `e` crossing to another thread, as `strata_channel_cross` crosses
@@ -1696,16 +2457,14 @@ TaskEnd *strata_task_cross(TaskEnd *e, _Bool own) {
 
 void strata_scope_end(TaskScope *s) {
   // (a wait like the others: its tasks may all be waiting too)
-  if (s->first) {
-    pthread_mutex_lock(&chan_lock);
-    for (;;) {
-      Task *t = s->first;
-      while (t && t->done) t = t->next;
-      if (!t) break;
-      WAIT("the end of a `scope`");
-    }
-    pthread_mutex_unlock(&chan_lock);
+  pthread_mutex_lock(&chan_lock);
+  for (;;) {
+    Task *t = s->first;
+    while (t && t->done) t = t->next;
+    if (!t) break;
+    WAIT_ON(&t->waiters, "the end of a `scope`");
   }
+  pthread_mutex_unlock(&chan_lock);
   for (Task *t = s->first; t; t = t->next) join(t);
   open_scopes = s->up;
   for (Task *t = s->first; t; t = t->next) {
@@ -1731,7 +2490,7 @@ void *strata_task_share(void *h) {
   Task *t = task_of(h);
   pthread_mutex_lock(&chan_lock);
   t->shared = 1;
-  void *r = t->joined && !t->faulted && !t->unwound ? &t->out : NULL;
+  void *r = t->joined && !t->faulted && !t->cancelled_out ? &t->out : NULL;
   pthread_mutex_unlock(&chan_lock);
   return r;
 }
@@ -1758,7 +2517,7 @@ void strata_results_unlock(void) { pthread_mutex_unlock(&results_lock); }
 void *strata_await(void *h) {
   Task *t = task_of(h);
   pthread_mutex_lock(&chan_lock);
-  while (!t->done && !strata_cancelled()) WAIT("`await`");
+  while (!t->done && !cancelled_now()) WAIT_ON(&t->waiters, "`await`");
   _Bool given_up = !t->done;
   pthread_mutex_unlock(&chan_lock);
   if (given_up) return NULL;
@@ -1898,7 +2657,7 @@ void strata_channel_send(End *e, int64_t v) {
     soft_fault(4, str_c(ended ? "`send` on a channel that has ended (every copy of its sender was closed)" : "`send` after this task closed its copy of the sender"));
     return;
   }
-  while (c->cap > 0 && c->len >= c->cap && !strata_cancelled()) WAIT("`send` (the channel is full)");
+  while (c->cap > 0 && c->len >= c->cap && !cancelled_now()) WAIT_CHAN(c, "`send` (the channel is full)");
   if (c->cap > 0 && c->len >= c->cap) {
     // cancelled while it waited: nothing sent
     pthread_mutex_unlock(&chan_lock);
@@ -1906,16 +2665,16 @@ void strata_channel_send(End *e, int64_t v) {
     return;
   }
   int64_t mine = push_item(c, v);
-  wake_all();
+  wake_q(&c->waiters);
   // unbuffered: until a receiver took it; cancelled before that, it is taken back
   int64_t at = c->cap == 0 ? queued(c, mine) : -1;
-  while (at >= 0 && !strata_cancelled()) {
-    WAIT("`send` (no one has taken it)");
+  while (at >= 0 && !cancelled_now()) {
+    WAIT_CHAN(c, "`send` (no one has taken it)");
     at = queued(c, mine);
   }
   if (at >= 0) {
     withdraw(c, at);
-    wake_all();
+    wake_q(&c->waiters);
     pthread_mutex_unlock(&chan_lock);
     if (c->drop) c->drop(v);
     return;
@@ -1928,13 +2687,13 @@ _Bool strata_channel_recv(End *e, int64_t *out) {
   Channel *c = e->c;
   pthread_mutex_lock(&chan_lock);
   c->waiting++;
-  wake_all();
+  wake_q(&c->waiters);
   _Bool stop = 0;
-  while (c->len == 0 && c->senders > 0 && !(stop = strata_cancelled())) WAIT("`recv`");
+  while (c->len == 0 && c->senders > 0 && !(stop = cancelled_now())) WAIT_CHAN(c, "`recv`");
   c->waiting--;
   _Bool got = c->len > 0 && !stop;
   if (got) *out = pop_item(c);
-  wake_all();
+  wake_q(&c->waiters);
   pthread_mutex_unlock(&chan_lock);
   return got;
 }
@@ -1949,7 +2708,7 @@ void strata_channel_close(End *e) {
   pthread_mutex_lock(&chan_lock);
   c->senders--;
   _Bool gone = unhold_channel(c);
-  wake_all();
+  wake_q(&c->waiters);
   pthread_mutex_unlock(&chan_lock);
   if (gone) free_channel(c);
 }
@@ -1966,17 +2725,10 @@ static int64_t mono_ns(void) {
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-// Wait on `chan_cond` (holding `chan_lock`) until woken or `deadline`
-// (monotonic) has come. `pthread_cond_timedwait` takes the wall clock.
+// Wait (holding `chan_lock`) until unparked or `deadline` (monotonic) has come.
 static void wait_until(int64_t deadline) {
-  int64_t left = deadline - mono_ns();
-  if (left <= 0) return;
-  struct timespec now, at;
-  clock_gettime(CLOCK_REALTIME, &now);
-  int64_t abs = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec + left;
-  at.tv_sec = abs / 1000000000;
-  at.tv_nsec = abs % 1000000000;
-  pthread_cond_timedwait(&chan_cond, &chan_lock, &at);
+  if (deadline - mono_ns() <= 0) return;
+  park_until(deadline);
 }
 
 int64_t strata_host_now(void) { return mono_ns(); }
@@ -1991,7 +2743,7 @@ int64_t strata_host_wall_now(void) {
 void strata_host_sleep(int64_t ns) {
   int64_t deadline = mono_ns() + ns;
   pthread_mutex_lock(&chan_lock);
-  while (mono_ns() < deadline && !strata_cancelled()) {
+  while (mono_ns() < deadline && !cancelled_now()) {
     timed_begin("`sleep`");
     wait_until(deadline);
     wait_end();
@@ -2034,8 +2786,8 @@ void strata_virtual_sleep(int64_t ns) {
   Timeline *t = strata_virtual_timeline();
   pthread_mutex_lock(&chan_lock);
   int64_t deadline = t->now + ns;
-  while (t->now < deadline && !strata_cancelled()) {
-    if (wait_begin_v("a `VirtualClock`'s `sleep`", t, deadline)) pthread_cond_wait(&chan_cond, &chan_lock);
+  while (t->now < deadline && !cancelled_now()) {
+    if (wait_begin_v("a `VirtualClock`'s `sleep`", t, deadline)) park_now();
     wait_end();
   }
   pthread_mutex_unlock(&chan_lock);
@@ -2058,8 +2810,9 @@ typedef struct {
 // at from a different one each time (from this thread's numbers), so none
 // is starved.
 int64_t strata_select(SelectOp *ops, int64_t n) {
+  WaitNode small[8], *nodes = n <= 8 ? small : malloc((size_t)n * sizeof(WaitNode));
   pthread_mutex_lock(&chan_lock);
-  if (strata_cancelled()) goto give_up;
+  if (cancelled_now()) goto give_up;
   for (int64_t i = 0; i < n; i++)
     if (ops[i].kind == 1 && (chan_of(ops[i].target)->senders == 0 || (((End *)ops[i].target)->closed && !holds_sender(chan_of(ops[i].target))))) {
       _Bool ended = chan_of(ops[i].target)->senders == 0;
@@ -2083,7 +2836,15 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
   }
   for (int64_t i = 0; i < n; i++)
     if (ops[i].kind == 0) chan_of(ops[i].target)->waiting++;
-  wake_all();
+  for (int64_t i = 0; i < n; i++) {
+    nodes[i].back = NULL;
+    if (ops[i].kind == 0 || ops[i].kind == 1) {
+      if (ops[i].kind == 0) wake_q(&chan_of(ops[i].target)->waiters);
+      wq_add(&chan_of(ops[i].target)->waiters, &nodes[i]);
+    } else if (ops[i].kind == 2) {
+      wq_add(&task_of(ops[i].target)->waiters, &nodes[i]);
+    }
+  }
   int64_t chosen = -1;
   // an unbuffered send offered to a receiver (`pending`, its ticket): it is
   // the arm once taken, and is taken back if another arm goes first
@@ -2112,7 +2873,7 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
         } else if (c->cap == 0 && pending < 0 && c->waiting > c->len) {
           pending = i;
           ticket = push_item(c, op->slot);
-          wake_all();
+          wake_q(&c->waiters);
         }
       } else if (op->kind == 2) {
         if (task_of(op->target)->done) chosen = i;
@@ -2123,7 +2884,7 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
       }
     }
     if (chosen < 0) {
-      if (strata_cancelled()) break;
+      if (cancelled_now()) break;
       if (other_clocks) {
         // another clock's time may have moved: wait a little, then let the
         // compiled code ask it again
@@ -2145,7 +2906,7 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
             vd = ops[i].slot;
           }
         }
-        if (wait_begin_v("`select`", vt, vd)) pthread_cond_wait(&chan_cond, &chan_lock);
+        if (wait_begin_v("`select`", vt, vd)) park_now();
         wait_end();
       } else {
         timed_begin("`select`");
@@ -2161,9 +2922,12 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
     if (at >= 0) withdraw(c, at);
     else chosen = pending;
   }
-  for (int64_t i = 0; i < n; i++)
+  for (int64_t i = 0; i < n; i++) {
+    wq_remove(&nodes[i]);
     if (ops[i].kind == 0) chan_of(ops[i].target)->waiting--;
-  wake_all();
+    if (ops[i].kind == 0 || ops[i].kind == 1) wake_q(&chan_of(ops[i].target)->waiters);
+  }
+  if (nodes != small) free(nodes);
   if (chosen >= 0 || chosen == -2) {
     pthread_mutex_unlock(&chan_lock);
     return chosen;
@@ -2171,6 +2935,7 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
 give_up:
   // cancelled while it waited: nothing happened; the values its sends held are dropped
   pthread_mutex_unlock(&chan_lock);
+  if (nodes != small) free(nodes);
   for (int64_t i = 0; i < n; i++) {
     if (ops[i].kind == 1 && chan_of(ops[i].target)->drop) chan_of(ops[i].target)->drop(ops[i].slot);
   }
@@ -2185,24 +2950,27 @@ static _Bool stuck(void) {
   Run *r = my_run;
   Waiter *next = NULL;
   for (Waiter *w = r->first; w; w = w->next) {
-    if (w->gen != wake_gen || w->timed) return 0;
+    if (!w->parked || w->timed) return 0;
     if (w->vt && (!next || w->vdeadline - w->vt->now < next->vdeadline - next->vt->now)) next = w;
   }
   if (next) {
     if (next->vdeadline > next->vt->now) next->vt->now = next->vdeadline;
-    wake_all();
+    for (Waiter *w = r->first; w; w = w->next)
+      if (w->vt == next->vt && w != me && w->ctx) unpark(w->ctx);
     return 1;
   }
-  // what each thread waits on, and where
+  // what each task waits on, and where, and the copies of its channel's sender left
   size_t cap = 256, len = 0;
   char *m = malloc(cap);
   len = (size_t)snprintf(m, cap, "deadlock: every task is waiting, so none can go on:");
   for (Waiter *w = r->first; w; w = w->next) {
     char *st = w->frames ? stack_from(w->frames, w->counts, *w->runs) : strdup("");
     const char *o = w->origin ? w->origin : "";
-    size_t need = strlen(st) + strlen(o) + strlen(w->what) + 64;
+    char copies[96] = "";
+    if (w->chan) snprintf(copies, sizeof copies, " (its channel has %lld %s of its sender left)", (long long)w->chan->senders, w->chan->senders == 1 ? "copy" : "copies");
+    size_t need = strlen(st) + strlen(o) + strlen(w->what) + strlen(copies) + 64;
     if (len + need >= cap) m = realloc(m, cap = (len + need) * 2);
-    len += (size_t)sprintf(m + len, "%s %s waits in %s, at %s%s%s%s", w == r->first ? "" : ";", w->task ? "a task" : (r->test ? "the test" : "main"), w->what,
+    len += (size_t)sprintf(m + len, "%s %s waits in %s%s, at %s%s%s%s", w == r->first ? "" : ";", w->task ? "a task" : (r->test ? "the test" : "main"), w->what, copies,
                            o, *o ? " -> spawn" : "", *o && *st ? " -> " : "", *st ? st : (*o ? "" : "its start"));
     free(st);
   }
@@ -2220,8 +2988,8 @@ static _Bool stuck(void) {
     }
     for (Waiter *w = r->first; w; w = w->next)
       if (w->task) cancel_task(w->task);
-    wake_all();
-    wake_readers();
+    for (Waiter *w = r->first; w; w = w->next)
+      if (w != me && w->ctx) unpark(w->ctx);
     return 1;
   }
   pthread_mutex_unlock(&chan_lock);
@@ -3769,7 +4537,7 @@ List *strata_range(int64_t lo, int64_t hi) {
 
 typedef struct {
   Str *site, *what, *why;
-  int64_t kind, times, bytes, most, held;
+  int64_t kind, times, bytes, most, holders;
 } CopySite;
 
 static CopySite *copy_sites;
@@ -3828,7 +4596,7 @@ static void copies_report(void) {
             c->times > 1 && c->most > 1 ? "up to " : "", m, unit, plural, (int)c->site->len, c->site->bytes, t,
             c->times == 1 ? "" : "s", b);
     if (c->why->len) fprintf(stderr, "%.*s", (int)c->why->len, c->why->bytes);
-    else if (c->held > 1) fprintf(stderr, "shared: held %lld times", (long long)c->held);
+    else if (c->holders > 1) fprintf(stderr, "shared: held %lld times", (long long)c->holders);
     else fprintf(stderr, "held once, but what holds it is shared");
     fprintf(stderr, ")\n");
   }
@@ -3841,7 +4609,7 @@ static int64_t copies_held(void *p) {
   return v > 0 ? v & ((INT64_C(1) << 48) - 1) : 0;
 }
 
-static void copies_note(int64_t kind, int64_t items, int64_t bytes, int64_t held, Str *what, Str *site, Str *why) {
+static void copies_note(int64_t kind, int64_t items, int64_t bytes, int64_t holders, Str *what, Str *site, Str *why) {
   pthread_mutex_lock(&copies_lock);
   if (capcopy_sites == 0) atexit(copies_report);
   CopySite *c = NULL;
@@ -3855,12 +4623,12 @@ static void copies_note(int64_t kind, int64_t items, int64_t bytes, int64_t held
       copy_sites = realloc(copy_sites, (size_t)capcopy_sites * sizeof(CopySite));
     }
     c = &copy_sites[ncopy_sites++];
-    *c = (CopySite){site, what, why, kind, 0, 0, 0, held};
+    *c = (CopySite){site, what, why, kind, 0, 0, 0, holders};
   }
   c->times++;
   c->bytes += bytes;
   if (items > c->most) c->most = items;
-  if (held > c->held) c->held = held;
+  if (holders > c->holders) c->holders = holders;
   pthread_mutex_unlock(&copies_lock);
 }
 
@@ -3900,13 +4668,13 @@ void strata_copied(int64_t kind, void *obj, int64_t n, Str *what, Str *site, Str
     items = n;
     bytes = 8 * (n + 1);
   }
-  int64_t held = copies_held(obj);
+  int64_t holders = copies_held(obj);
   // (a constant, `Dict { 1: 2 }`, is made by its first change: not a copy)
-  if ((items == 0 && kind != 4) || held == 0) return;
+  if ((items == 0 && kind != 4) || holders == 0) return;
   static Str *iterated;
-  if (kind == 1 && held == 1 && why->len == 0 && copies_held(((Tbl *)obj)->es) > 1)
+  if (kind == 1 && holders == 1 && why->len == 0 && copies_held(((Tbl *)obj)->es) > 1)
     why = copies_text(&iterated, "its entries are held elsewhere too: a `for` over it, or a list taken from it");
-  copies_note(kind, items, bytes, held, what, site, why);
+  copies_note(kind, items, bytes, holders, what, site, why);
 }
 
 // ---- `--memory-sites`: counting operations by site ----
@@ -4262,7 +5030,6 @@ static char **prog_argv;
 // the end of the thread's stack, caught on a stack of
 // its own, is `strata_fault` (so a test's trap catches it too). Any other
 // bad access is reported as a crash.
-static _Thread_local char *stack_lo, *stack_hi;
 
 static void on_segv(int sig, siginfo_t *info, void *ctx) {
   (void)ctx;
@@ -4286,13 +5053,6 @@ static void on_segv(int sig, siginfo_t *info, void *ctx) {
 // Once per thread: the thread's stack (the JIT runs on strata's own, larger
 // than the process's limit) and a stack for the handler.
 static _Thread_local char *alt;
-
-static void free_alt_stack(void) {
-  stack_t off = {.ss_flags = SS_DISABLE};
-  sigaltstack(&off, NULL);
-  free(alt);
-  alt = NULL;
-}
 
 static void catch_overflow(void) {
   if (stack_hi) return;
@@ -5933,11 +6693,21 @@ static pthread_mutex_t net_lock = PTHREAD_MUTEX_INITIALIZER;
 static NetSlot **net_slots;  // never freed, so a slot pointer stays valid
 static size_t net_count, net_cap;
 
-static _Thread_local int net_status;
-static _Thread_local char net_msg[256];
-static _Thread_local char *net_reply;
-static _Thread_local uint8_t *net_bytes;  // `read_bytes`' result, or bytes pushed for a write
-static _Thread_local size_t net_bytes_len, net_bytes_cap;
+// (each task's own: `NetState`)
+static NetState *net_state(void) {
+  Context *c = CUR;
+  if (!c->net) {
+    c->net = calloc(1, sizeof(NetState));
+    if (!c->net) abort();
+  }
+  return c->net;
+}
+#define net_status (net_state()->status)
+#define net_msg (net_state()->msg)
+#define net_reply (net_state()->reply)
+#define net_bytes (net_state()->bytes)
+#define net_bytes_len (net_state()->bytes_len)
+#define net_bytes_cap (net_state()->bytes_cap)
 
 static void net_fail(int status, const char *what) {
   net_status = status;
@@ -6009,10 +6779,10 @@ static void net_setup(int fd) {
 // which): 1; or until this thread is cancelled: 0. A thread nothing can
 // cancel just polls.
 static _Bool wait_fd(int fd, short events) {
-  if ((self_task || contained) && have_reader()) return wait_fd_events(fd, events);
-  struct pollfd p = {.fd = fd, .events = events};
-  while (poll(&p, 1, -1) < 0 && errno == EINTR) {}
-  return 1;
+  pthread_mutex_lock(&chan_lock);
+  _Bool ok = park_fd(fd, events);
+  pthread_mutex_unlock(&chan_lock);
+  return ok;
 }
 
 // A connection to `host` (a name or an address) on `port`, or 0. Looking
