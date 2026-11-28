@@ -1,0 +1,30 @@
+# Floats are shown and parsed with a `.` whatever locale a C library set
+# (`setlocale`: German numbers use a comma; `parse_float("2.25")` gave `2.,`).
+[[step]]
+write = "strata.toml"
+text = "name = \"loc\"\n\n[native]\nsources = [\"loc.c\"]\n"
+
+[[step]]
+write = "loc.c"
+from = "loc.c"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+stdout = '''
+set: 1
+4.5
+1.50
+Some(2.25)
+Some(-1.25)
+Some(0.0125)
+None
+Some(0.5)
+0.30000000000000004
+'''

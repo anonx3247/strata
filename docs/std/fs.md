@@ -32,7 +32,8 @@ The real file system. Only the runtime makes one, for `main`.
 type MemFiles = { files: Dict[String, String] }
 ```
 
-Files kept in memory for tests, by path. Folders are implied by the files' paths.
+Files kept in memory for tests, by path. Folders are implied by the files'
+paths.
 
 ## Traits
 
@@ -40,7 +41,7 @@ Files kept in memory for tests, by path. Folders are implied by the files' paths
 
 ```rust
 capability trait Files {
-  /// The whole file as UTF-8 text.
+  /// The whole file as UTF-8 text: an error when it isn't UTF-8, or when the path holds a NUL byte.
   fn read(self, path: String) -> Result[String, FsError]
   /// The whole file as bytes, each an `Int` from 0 to 255.
   fn read_bytes(self, path: String) -> Result[List[Int], FsError]
