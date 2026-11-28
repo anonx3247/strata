@@ -1130,7 +1130,17 @@ static void wait_end(void) {
     wait_end(); \
   } while (0)
 
+// A task's handle, as the compiled code holds it: a counted block of its
+// thread pointing at the task (`TaskEnd`), as a channel's end is. A handle
+// crossing to another thread is a new one (`strata_task_cross`). The task
+// counts its handles (`ends`) under `chan_lock`, and is freed once its scope
+// has ended and no handle is left. Code from an older compiler holds the
+// task itself (`strata_task_start`): the task's first word (`TASK_MARK`)
+// tells the two apart.
+#define TASK_MARK 0x5441534b4d41524bull
+
 typedef struct Task {
+  uint64_t mark;              // TASK_MARK
   pthread_t thread;
   void *clo;                  // the closure: its function, its drop, ...
   void (*run)(void *, void *);  // calls the closure, stores the result
@@ -1156,8 +1166,17 @@ typedef struct Task {
   Run *run_of;                // the run it belongs to
   Waiter w;                   // its place in that run's list
   _Bool shared;               // its handle crossed to another thread: each `await` copies the result
+  _Bool counted;              // its handles are counted (`strata_task_begin`)
+  int64_t ends;               // its handles not dropped yet, on every thread
+  _Bool released;             // its scope ended while handles were left
   struct Task *next;
 } Task;
+
+typedef struct {
+  Task *t;
+} TaskEnd;
+
+static Task *task_of(void *h) { return *(uint64_t *)h == TASK_MARK ? (Task *)h : ((TaskEnd *)h)->t; }
 
 typedef struct TaskScope {
   Task *first, *last;
@@ -1469,6 +1488,7 @@ void *strata_task_start(void *clo, void (*run)(void *, void *), void (*drop)(voi
   if (!s) strata_fault(4, str_c("`spawn` ran outside its `scope` (a closure that spawns was called after the scope ended)"));
   Task *t = calloc(1, sizeof *t);
   if (!t) strata_fault(6, str_c("out of memory"));
+  t->mark = TASK_MARK;
   t->clo = clo;
   t->run = run;
   t->drop = drop;
@@ -1553,6 +1573,19 @@ void *strata_task_start(void *clo, void (*run)(void *, void *), void (*drop)(voi
   return t;
 }
 
+// A task, started as `strata_task_start` starts it, and its first handle.
+void *strata_heap_alloc(int64_t n);
+void *strata_task_begin(void *clo, void (*run)(void *, void *), void (*drop)(void *), void (*fail)(void *, Str *, Str *, Str *), End **shares, int64_t nshares) {
+  Task *t = strata_task_start(clo, run, drop, fail, shares, nshares);
+  TaskEnd *e = strata_heap_alloc(sizeof(TaskEnd));
+  e->t = t;
+  pthread_mutex_lock(&chan_lock);
+  t->counted = 1;
+  t->ends = 1;
+  pthread_mutex_unlock(&chan_lock);
+  return e;
+}
+
 // For code from a compiler that marked what crosses to a task shared (a
 // bootstrap's first stage, built by such a seed): its marks froze it
 // (`strata_share`), so the task starts as any.
@@ -1598,27 +1631,67 @@ static void join(Task *t) {
   pthread_mutex_unlock(&join_lock);
 }
 
-// Drop a finished scope's tasks: each result, closure and record. A task
-// whose handle crossed to another thread (`strata_task_share`) is kept,
-// with its result: an `await` there may come after the scope's end.
-static void release_scope(TaskScope *s) {
+// A finished task's result and record.
+static void free_task(Task *t) {
+  if (!t->faulted && !t->unwound && t->drop) t->drop(&t->out);
+  free(t->origin);
+  free(t->stack);
+  free(t->shares);
+  free(t);
+}
+
+// Drop a finished scope's tasks: each closure, then each result and record.
+// A task with handles left is kept, with its result, until the last is
+// dropped (`strata_task_drop`): an `await` may come after the scope's end,
+// on this thread or another. Code from an older compiler doesn't count its
+// handles: its tasks are kept when a handle crossed (`strata_task_share`).
+// `leaving`: a fault leaves the code holding the handles, which are never
+// dropped: every task goes.
+static void release_scope(TaskScope *s, _Bool leaving) {
   for (Task *t = s->first, *next; t; t = next) {
     next = t->next;
     pthread_mutex_lock(&chan_lock);
-    _Bool kept = t->shared;
+    _Bool kept = !leaving && (t->counted ? t->ends > 0 : t->shared);
+    if (kept) t->released = 1;
     pthread_mutex_unlock(&chan_lock);
-    if (!kept && !t->faulted && !t->unwound && t->drop) t->drop(&t->out);
     if (t->cancel) __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
     t->cancel = 0;
     if (t->clo && strata_release(t->clo)) ((void (*)(void *))(uintptr_t)((int64_t *)t->clo)[1])(t->clo);
     t->clo = NULL;
-    if (kept) continue;
-    free(t->origin);
-    free(t->stack);
-    free(t->shares);
-    free(t);
+    if (!kept) free_task(t);
   }
   free(s);
+}
+
+// One holder of handle `e` fewer. The last frees it; the task's last
+// handle frees the task once its scope has ended.
+void strata_task_drop(TaskEnd *e) {
+  if (!strata_release(e)) return;
+  Task *t = e->t;
+  strata_free(e);
+  pthread_mutex_lock(&chan_lock);
+  _Bool last = --t->ends == 0 && t->released;
+  pthread_mutex_unlock(&chan_lock);
+  if (last) free_task(t);
+}
+
+// Handle `e` crossing to another thread, as `strata_channel_cross` crosses
+// a channel's end: `e` itself when it isn't counted, is held once and moves
+// (`own`), or is frozen (the task is then never freed); else a new handle
+// of the same task, held once, and `e` loses the caller's holder when
+// `own`.
+void *strata_cross_flat(void *p, _Bool own);
+_Bool strata_freezing(void);
+TaskEnd *strata_task_cross(TaskEnd *e, _Bool own) {
+  int64_t v = *count_of(e);
+  if (v <= 0 || (own && v == 1) || strata_freezing()) return strata_cross_flat(e, own);
+  TaskEnd *n = strata_heap_alloc(sizeof(TaskEnd));
+  n->t = e->t;
+  pthread_mutex_lock(&chan_lock);
+  n->t->ends++;
+  pthread_mutex_unlock(&chan_lock);
+  if (own) *count_of(e) = v - 1;
+  return n;
 }
 
 void strata_scope_end(TaskScope *s) {
@@ -1642,11 +1715,11 @@ void strata_scope_end(TaskScope *s) {
       int32_t kind = t->kind;
       char *st = t->stack;
       t->stack = NULL;
-      release_scope(s);
+      release_scope(s, 1);
       fault_at(kind, msg, st ? st : strdup(""));
     }
   }
-  release_scope(s);
+  release_scope(s, 0);
 }
 
 // The handle of `t` crosses to another thread (sent on a channel): from now
@@ -1654,7 +1727,8 @@ void strata_scope_end(TaskScope *s) {
 // than one thread may await it. The result, when some `await` may already
 // hold it (`t` joined, with a result), for the caller to replace with its
 // own copy now, under `strata_results_lock`; else NULL.
-void *strata_task_share(Task *t) {
+void *strata_task_share(void *h) {
+  Task *t = task_of(h);
   pthread_mutex_lock(&chan_lock);
   t->shared = 1;
   void *r = t->joined && !t->faulted && !t->unwound ? &t->out : NULL;
@@ -1663,7 +1737,8 @@ void *strata_task_share(Task *t) {
 }
 
 // Whether the handle of `t` crossed to another thread (`strata_task_share`).
-_Bool strata_task_shared(Task *t) {
+_Bool strata_task_shared(void *h) {
+  Task *t = task_of(h);
   pthread_mutex_lock(&chan_lock);
   _Bool r = t->shared;
   pthread_mutex_unlock(&chan_lock);
@@ -1680,7 +1755,8 @@ void strata_results_unlock(void) { pthread_mutex_unlock(&results_lock); }
 
 // The task's result, once it has finished; NULL if this task was cancelled
 // while it waited (the compiled code then leaves: `cancel_point`).
-void *strata_await(Task *t) {
+void *strata_await(void *h) {
+  Task *t = task_of(h);
   pthread_mutex_lock(&chan_lock);
   while (!t->done && !strata_cancelled()) WAIT("`await`");
   _Bool given_up = !t->done;
@@ -2039,7 +2115,7 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
           wake_all();
         }
       } else if (op->kind == 2) {
-        if (((Task *)op->target)->done) chosen = i;
+        if (task_of(op->target)->done) chosen = i;
       } else if (op->kind == 5) {
         if (((Timeline *)op->target)->now >= op->slot) chosen = i;
       } else if (op->kind == 3 ? mono_ns() >= op->slot : op->slot != 0) {
@@ -2159,7 +2235,7 @@ static void finish_open_scopes(void) {
     TaskScope *s = open_scopes;
     for (Task *t = s->first; t; t = t->next) join(t);
     open_scopes = s->up;
-    release_scope(s);
+    release_scope(s, 1);
   }
 }
 
@@ -2641,7 +2717,13 @@ double strata_fmod(double a, double b) {
   double r = fmod(a, b);
   if (r < 0) {
     r += fabs(b);
-    if (r >= fabs(b)) r = nextafter(fabs(b), 0.0);
+    if (r >= fabs(b)) {
+      double size = fabs(b);
+      uint64_t bits;
+      memcpy(&bits, &size, sizeof bits);
+      bits--;
+      memcpy(&r, &bits, sizeof r);
+    }
   }
   return r;
 }
@@ -2861,34 +2943,13 @@ _Noreturn void strata_overflow(void) {
 // exact versions over big numbers give the same text but took about 15
 // times as long (`snprintf` and `strtod` are correctly rounded).
 
-// `snprintf` and `strtod` read and write numbers in the C locale, whatever
-// `setlocale` a C library called (`LC_NUMERIC` changes the point).
-#ifdef STRATA_WASM
-#define C_NUMBERS_BEGIN
-#define C_NUMBERS_END
-#else
-#include <locale.h>
-#ifdef __APPLE__
-#include <xlocale.h>
-#endif
-static locale_t c_numbers(void) {
-  static locale_t c;
-  locale_t l = __atomic_load_n(&c, __ATOMIC_ACQUIRE);
-  if (!l) {
-    locale_t made = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
-    if (__atomic_compare_exchange_n(&c, &l, made, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) l = made;
-    else freelocale(made);
-  }
-  return l;
-}
-#define C_NUMBERS_BEGIN locale_t outer_locale = uselocale(c_numbers());
-#define C_NUMBERS_END uselocale(outer_locale);
-#endif
+// `snprintf` and `strtod` follow the locale's decimal point (`LC_NUMERIC`,
+// which a C library may change with `setlocale`): only their digits are
+// read, and `strtod` is given no point.
 
 // The shortest decimal digits that read back as x (x is not 0): x is
 // 0.DIGITS * 10^kk. Returns whether x is negative.
 static int shortest(double x, char digits[32], int *kk) {
-  C_NUMBERS_BEGIN
   // (x rounded to 15 digits, without its trailing zeros, is the shortest
   // that reads back, when one of 15 digits or fewer does: such a number is
   // within half a unit of the 15th digit of x; else 16 digits, else 17.
@@ -2908,14 +2969,13 @@ static int shortest(double x, char digits[32], int *kk) {
   int neg = *p == '-';
   if (neg) p++;
   while (*p != 'e') {
-    if (*p != '.') *out++ = *p;
+    if (*p >= '0' && *p <= '9') *out++ = *p;
     p++;
   }
   // (the trailing zeros: 1.00000000000000e+00 is 1)
   while (out > digits + 1 && out[-1] == '0') out--;
   *out = 0;
   *kk = atoi(p + 1) + 1;
-  C_NUMBERS_END
   return neg;
 }
 
@@ -4566,7 +4626,7 @@ Str *strata_host_read_file(Str *path, Str **kind, Str **msg) {
   if (!s || utf8_valid(s->bytes, (size_t)s->len) == (size_t)s->len) return s;
   if (strata_release(s)) strata_free(s);
   *kind = str_c("other");
-  *msg = str_c("the file isn't UTF-8 text");
+  *msg = str_c(path->len == 10 && !memcmp(path->bytes, "/dev/stdin", 10) ? "standard input isn't UTF-8 text" : "the file isn't UTF-8 text");
   return NULL;
 }
 
@@ -4793,28 +4853,34 @@ Str *strata_host_current_dir(void) {
   return s;
 }
 
-// What is left of standard input, whole (after the lines `read_line` took
-// from its buffer); NULL with the failure when a read fails.
+// What is left of standard input, whole: what `read_line` left in its
+// buffer, then the rest read from the descriptor. NULL with the failure when
+// a read fails.
+static _Bool input_buffered(FILE *f);
 static Str *read_stdin(Str **kind, Str **msg) {
   size_t cap = 4096, len = 0;
   char *buf = malloc(cap);
   if (!buf) strata_fault(6, str_c("out of memory"));
-  size_t got;
-  while ((got = fread(buf + len, 1, cap - len, stdin)) > 0) {
-    len += got;
+  for (;;) {
     if (len == cap) {
       buf = realloc(buf, cap *= 2);
       if (!buf) strata_fault(6, str_c("out of memory"));
     }
-  }
-  _Bool failed = ferror(stdin);
-  int e = errno;
-  clearerr(stdin);
-  if (failed) {
-    free(buf);
-    errno = e;
-    os_error(kind, msg);
-    return NULL;
+    ssize_t got;
+    if (input_buffered(stdin)) {
+      buf[len] = (char)getc(stdin);
+      got = 1;
+    } else {
+      got = read(fileno(stdin), buf + len, cap - len);
+    }
+    if (got == 0) break;
+    if (got < 0 && errno == EINTR) continue;
+    if (got < 0) {
+      free(buf);
+      os_error(kind, msg);
+      return NULL;
+    }
+    len += (size_t)got;
   }
   Str *s = str_from(buf, (int64_t)len);
   free(buf);
@@ -5412,9 +5478,28 @@ static _Bool parse_float_trimmed(Str *t, double *out) {
     if (e == 0) return 0;
   }
   if (i != n) return 0;
-  C_NUMBERS_BEGIN
-  double x = strtod(cstr(t), NULL);
-  C_NUMBERS_END
+  // the digits without the point, the exponent moved by the digits after it
+  char *c = malloc((size_t)n + 32), *o = c;
+  int64_t after = 0, exp = 0, k = 0;
+  _Bool point = 0;
+  if (b[0] == '-') *o++ = '-';
+  for (; k < n && b[k] != 'e' && b[k] != 'E'; k++) {
+    if (b[k] == '.') point = 1;
+    else if (b[k] >= '0' && b[k] <= '9') {
+      *o++ = b[k];
+      if (point) after++;
+    }
+  }
+  if (k < n) {
+    // (the exponent's digits: clamped, past any double's range)
+    _Bool minus = b[++k] == '-';
+    if (b[k] == '+' || b[k] == '-') k++;
+    for (; k < n; k++) exp = exp < 100000000 ? exp * 10 + (b[k] - '0') : exp;
+    if (minus) exp = -exp;
+  }
+  sprintf(o, "e%lld", (long long)(exp - after));
+  double x = strtod(c, NULL);
+  free(c);
   if (!isfinite(x)) return 0;
   *out = x;
   return 1;
@@ -5427,13 +5512,16 @@ static _Bool parse_float_trimmed(Str *t, double *out) {
 // A float with `p` decimals, by the C library, with core.rt too, as
 // `strata_show_float`.
 Str *strata_show_float_fixed(double x, int64_t p) {
-  C_NUMBERS_BEGIN
   int n = snprintf(NULL, 0, "%.*f", (int)p, x);
-  Str *s = str_alloc(n);
   char *tmp = malloc((size_t)n + 1);
   snprintf(tmp, (size_t)n + 1, "%.*f", (int)p, x);
-  C_NUMBERS_END
-  memcpy(s->bytes, tmp, (size_t)n);
+  // the locale's point (one byte or more) written as `.`
+  int len = 0;
+  for (int i = 0; i < n; i++) {
+    if ((tmp[i] >= '0' && tmp[i] <= '9') || (i == 0 && tmp[i] == '-')) tmp[len++] = tmp[i];
+    else if (len == 0 || tmp[len - 1] != '.') tmp[len++] = '.';
+  }
+  Str *s = str_from(tmp, len);
   free(tmp);
   return s;
 }
