@@ -585,6 +585,8 @@ void strata_keep_printed(const char *b, int64_t n);
 // `strata_test_fault` says which). Each test starts with no call stack, the
 // generators' numbers from the start, and nothing printed.
 static void forget_senders(void);
+static _Thread_local struct Channel **held;
+static _Thread_local int64_t nheld, capheld;
 
 // A run inside `strata_test` (a test, a fuzz case): a panic there fails it
 // instead of ending the process. Its tasks share it: once one of them
@@ -660,16 +662,24 @@ int32_t strata_cancel_any = 0;
 // boundary its panics stop at (`Contained`) and its threads (`Run`), with
 // the caller's kept aside. `strata_test` calls these, core.test's or the
 // one below.
+// The senders the caller holds are kept aside too: the run starts holding
+// none, and the caller holds its own again after it.
 typedef struct {
   Contained run, *outer;
   Run trun, *outer_run;
   Waiter *outer_me;
+  struct Channel **outer_held;
+  int64_t outer_nheld, outer_capheld;
 } RunHold;
 
 void *strata_run_begin(void) {
   catch_overflow();
-  forget_senders();
   RunHold *h = calloc(1, sizeof *h);
+  h->outer_held = held;
+  h->outer_nheld = nheld;
+  h->outer_capheld = capheld;
+  held = NULL;
+  nheld = capheld = 0;
   h->outer = contained;
   contained = &h->run;
   // its own run: its threads' waits are counted apart from the program's
@@ -689,6 +699,11 @@ void *strata_run_begin(void) {
 // the run itself (a deadlock) included, which is then the run's fault.
 int64_t strata_run_end(void *hold, int64_t failed) {
   RunHold *h = hold;
+  forget_senders();
+  free(held);
+  held = h->outer_held;
+  nheld = h->outer_nheld;
+  capheld = h->outer_capheld;
   contained = h->outer;
   my_run = h->outer_run;
   me = h->outer_me;
@@ -740,6 +755,7 @@ int32_t strata_test(void (*f)(void)) {
   RS->rng = RS->test_seed;
   RS->printed_len = 0;
   if (RS->printed) RS->printed[0] = 0;
+  _Bool capturing = RS->capturing;
   RS->capturing = 1;
   void *hold = strata_run_begin();
   RS->trap = &here;
@@ -749,7 +765,7 @@ int32_t strata_test(void (*f)(void)) {
     failed = 0;
   }
   RS->trap = NULL;
-  RS->capturing = 0;
+  RS->capturing = capturing;
   int32_t r = (int32_t)strata_run_end(hold, failed);
   if (kept > 0) {
     memcpy(CALLS.frames, outer_frames, (size_t)kept * sizeof(Str *));
@@ -975,11 +991,12 @@ static pthread_cond_t chan_cond = PTHREAD_COND_INITIALIZER;
 typedef struct Channel {
   int64_t cap;               // room for values waiting (0: a send waits for its receiver)
   int64_t *items;            // a ring of slots
+  int64_t *tickets;          // each slot's ticket, from `push_item`
   int64_t head, len, size;
   int64_t senders;           // copies of the sender not closed yet: one per task holding it
   int64_t ends;              // its ends (`End`) not dropped yet, on every thread
   int64_t holds;             // entries for it in threads' `held` and tasks' `shares`
-  int64_t sent, taken;       // values sent and received so far
+  int64_t sent;              // values sent so far: the last ticket
   int64_t waiting;           // receivers waiting (an unbuffered send in a `select` can go)
   void (*drop)(int64_t);     // drops a value left in it (NULL: nothing to drop)
 } Channel;
@@ -991,14 +1008,13 @@ typedef struct Channel {
 // `chan_lock`.
 typedef struct {
   Channel *c;
+  _Bool closed;  // this thread closed its copy of the sender through it
 } End;
 
 static Channel *chan_of(void *e) { return ((End *)e)->c; }
 
-// The senders this thread holds a copy of and hasn't closed: the channels
-// it made, or a task's shares (`strata_spawn`).
-static _Thread_local Channel **held;
-static _Thread_local int64_t nheld, capheld;
+// The senders this thread holds a copy of and hasn't closed (`held`,
+// above): the channels it made, or a task's shares (`strata_spawn`).
 
 static void hold_sender(Channel *c) {
   if (nheld == capheld) held = realloc(held, (size_t)(capheld = capheld ? capheld * 2 : 8) * sizeof *held);
@@ -1017,10 +1033,11 @@ static _Bool unhold_channel(Channel *c) { return --c->holds == 0 && c->ends == 0
 
 static void free_channel(Channel *c) {
   free(c->items);
+  free(c->tickets);
   free(c);
 }
 
-// A test starts holding none.
+// A run's senders it didn't close, at its end: not held any more.
 static void forget_senders(void) {
   pthread_mutex_lock(&chan_lock);
   int64_t n = 0;
@@ -1686,24 +1703,51 @@ void *strata_await(Task *t) {
 // (moved out). It has ended once every copy of its sender is closed: then
 // `recv` gives the values left, then nothing.
 
-static void push_item(Channel *c, int64_t v) {
+// Queues `v`; its ticket, for `queued` and `withdraw`.
+static int64_t push_item(Channel *c, int64_t v) {
   if (c->len == c->size) {
-    int64_t size = c->size ? c->size * 2 : 4, *items = malloc((size_t)size * sizeof *items);
-    for (int64_t i = 0; i < c->len; i++) items[i] = c->items[(c->head + i) % c->size];
+    int64_t size = c->size ? c->size * 2 : 4, *items = malloc((size_t)size * sizeof *items), *tickets = malloc((size_t)size * sizeof *tickets);
+    if (!items || !tickets) strata_fault(6, str_c("out of memory"));
+    for (int64_t i = 0; i < c->len; i++) {
+      items[i] = c->items[(c->head + i) % c->size];
+      tickets[i] = c->tickets[(c->head + i) % c->size];
+    }
     free(c->items);
+    free(c->tickets);
     c->items = items;
+    c->tickets = tickets;
     c->head = 0;
     c->size = size;
   }
-  c->items[(c->head + c->len++) % c->size] = v;
-  c->sent++;
+  int64_t at = (c->head + c->len++) % c->size;
+  c->items[at] = v;
+  c->tickets[at] = ++c->sent;
+  return c->sent;
 }
 
 static int64_t pop_item(Channel *c) {
   int64_t v = c->items[c->head];
   c->head = (c->head + 1) % c->size;
   c->len--;
-  c->taken++;
+  return v;
+}
+
+// Where the value with `ticket` waits in `c`, -1 once it was taken.
+static int64_t queued(Channel *c, int64_t ticket) {
+  for (int64_t i = 0; i < c->len; i++)
+    if (c->tickets[(c->head + i) % c->size] == ticket) return i;
+  return -1;
+}
+
+// Takes back the value with `ticket`, still queued at `i` (`queued`): the
+// values after it move up, in order.
+static int64_t withdraw(Channel *c, int64_t i) {
+  int64_t v = c->items[(c->head + i) % c->size];
+  for (; i + 1 < c->len; i++) {
+    c->items[(c->head + i) % c->size] = c->items[(c->head + i + 1) % c->size];
+    c->tickets[(c->head + i) % c->size] = c->tickets[(c->head + i + 1) % c->size];
+  }
+  c->len--;
   return v;
 }
 
@@ -1721,6 +1765,7 @@ End *strata_channel_new(int64_t cap, void (*drop)(int64_t)) {
   hold_sender(c);
   End *e = strata_alloc(sizeof(End));
   e->c = c;
+  e->closed = 0;
   strata_dup(e);
   return e;
 }
@@ -1759,6 +1804,7 @@ End *strata_channel_cross(End *e, _Bool own) {
   if (v <= 0 || (own && v == 1) || strata_freezing()) return strata_cross_flat(e, own);
   End *n = strata_heap_alloc(sizeof(End));
   n->c = e->c;
+  n->closed = 0;
   pthread_mutex_lock(&chan_lock);
   n->c->ends++;
   pthread_mutex_unlock(&chan_lock);
@@ -1769,10 +1815,11 @@ End *strata_channel_cross(End *e, _Bool own) {
 void strata_channel_send(End *e, int64_t v) {
   Channel *c = e->c;
   pthread_mutex_lock(&chan_lock);
-  if (c->senders == 0) {
+  if (c->senders == 0 || (e->closed && !holds_sender(c))) {
+    _Bool ended = c->senders == 0;
     pthread_mutex_unlock(&chan_lock);
     if (c->drop) c->drop(v);
-    soft_fault(4, str_c("`send` on a channel that has ended (every copy of its sender was closed)"));
+    soft_fault(4, str_c(ended ? "`send` on a channel that has ended (every copy of its sender was closed)" : "`send` after this task closed its copy of the sender"));
     return;
   }
   while (c->cap > 0 && c->len >= c->cap && !strata_cancelled()) WAIT("`send` (the channel is full)");
@@ -1782,11 +1829,21 @@ void strata_channel_send(End *e, int64_t v) {
     if (c->drop) c->drop(v);
     return;
   }
-  push_item(c, v);
-  int64_t mine = c->sent;
+  int64_t mine = push_item(c, v);
   wake_all();
-  // unbuffered: until a receiver took it
-  while (c->cap == 0 && c->taken < mine && !strata_cancelled()) WAIT("`send` (no one has taken it)");
+  // unbuffered: until a receiver took it; cancelled before that, it is taken back
+  int64_t at = c->cap == 0 ? queued(c, mine) : -1;
+  while (at >= 0 && !strata_cancelled()) {
+    WAIT("`send` (no one has taken it)");
+    at = queued(c, mine);
+  }
+  if (at >= 0) {
+    withdraw(c, at);
+    wake_all();
+    pthread_mutex_unlock(&chan_lock);
+    if (c->drop) c->drop(v);
+    return;
+  }
   pthread_mutex_unlock(&chan_lock);
 }
 
@@ -1812,6 +1869,7 @@ void strata_channel_close(End *e) {
     soft_fault(4, str_c("`close` of a sender this task doesn't hold, or has closed already"));
     return;
   }
+  e->closed = 1;
   pthread_mutex_lock(&chan_lock);
   c->senders--;
   _Bool gone = unhold_channel(c);
@@ -1927,9 +1985,10 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
   pthread_mutex_lock(&chan_lock);
   if (strata_cancelled()) goto give_up;
   for (int64_t i = 0; i < n; i++)
-    if (ops[i].kind == 1 && chan_of(ops[i].target)->senders == 0) {
+    if (ops[i].kind == 1 && (chan_of(ops[i].target)->senders == 0 || (((End *)ops[i].target)->closed && !holds_sender(chan_of(ops[i].target))))) {
+      _Bool ended = chan_of(ops[i].target)->senders == 0;
       pthread_mutex_unlock(&chan_lock);
-      soft_fault(4, str_c("`send` on a channel that has ended (every copy of its sender was closed)"));
+      soft_fault(4, str_c(ended ? "`send` on a channel that has ended (every copy of its sender was closed)" : "`send` after this task closed its copy of the sender"));
       // (contained: nothing happened, as for a cancelled `select`)
       for (int64_t k = 0; k < n; k++) {
         if (ops[k].kind == 1 && chan_of(ops[k].target)->drop) chan_of(ops[k].target)->drop(ops[k].slot);
@@ -1950,10 +2009,15 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
     if (ops[i].kind == 0) chan_of(ops[i].target)->waiting++;
   wake_all();
   int64_t chosen = -1;
+  // an unbuffered send offered to a receiver (`pending`, its ticket): it is
+  // the arm once taken, and is taken back if another arm goes first
+  int64_t pending = -1, ticket = 0;
   while (chosen < 0) {
+    if (pending >= 0 && queued(chan_of(ops[pending].target), ticket) < 0) chosen = pending;
     for (int64_t k = 0; k < n && chosen < 0; k++) {
       int64_t i = (start + k) % n;
       SelectOp *op = &ops[i];
+      if (i == pending) continue;
       if (op->kind == 0) {
         Channel *c = chan_of(op->target);
         if (c->len > 0) {
@@ -1966,9 +2030,13 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
         }
       } else if (op->kind == 1) {
         Channel *c = chan_of(op->target);
-        if ((c->cap > 0 && c->len < c->cap) || (c->cap == 0 && c->waiting > c->len)) {
+        if (c->cap > 0 && c->len < c->cap) {
           push_item(c, op->slot);
           chosen = i;
+        } else if (c->cap == 0 && pending < 0 && c->waiting > c->len) {
+          pending = i;
+          ticket = push_item(c, op->slot);
+          wake_all();
         }
       } else if (op->kind == 2) {
         if (((Task *)op->target)->done) chosen = i;
@@ -2009,6 +2077,13 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
         wait_end();
       }
     }
+  }
+  if (pending >= 0 && chosen != pending) {
+    // taken while this thread waited, it was sent; else it is taken back
+    Channel *c = chan_of(ops[pending].target);
+    int64_t at = queued(c, ticket);
+    if (at >= 0) withdraw(c, at);
+    else chosen = pending;
   }
   for (int64_t i = 0; i < n; i++)
     if (ops[i].kind == 0) chan_of(ops[i].target)->waiting--;
@@ -2560,9 +2635,14 @@ double strata_int_to_float(int64_t v) {
   return x.sign < 0 ? -d : d;
 }
 
+// `a % b`: in [0, |b|). A tiny negative remainder plus |b| rounds to |b|
+// itself: then the float just below it.
 double strata_fmod(double a, double b) {
   double r = fmod(a, b);
-  if (r < 0) r += fabs(b);
+  if (r < 0) {
+    r += fabs(b);
+    if (r >= fabs(b)) r = nextafter(fabs(b), 0.0);
+  }
   return r;
 }
 
@@ -2781,9 +2861,34 @@ _Noreturn void strata_overflow(void) {
 // exact versions over big numbers give the same text but took about 15
 // times as long (`snprintf` and `strtod` are correctly rounded).
 
+// `snprintf` and `strtod` read and write numbers in the C locale, whatever
+// `setlocale` a C library called (`LC_NUMERIC` changes the point).
+#ifdef STRATA_WASM
+#define C_NUMBERS_BEGIN
+#define C_NUMBERS_END
+#else
+#include <locale.h>
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
+static locale_t c_numbers(void) {
+  static locale_t c;
+  locale_t l = __atomic_load_n(&c, __ATOMIC_ACQUIRE);
+  if (!l) {
+    locale_t made = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    if (__atomic_compare_exchange_n(&c, &l, made, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) l = made;
+    else freelocale(made);
+  }
+  return l;
+}
+#define C_NUMBERS_BEGIN locale_t outer_locale = uselocale(c_numbers());
+#define C_NUMBERS_END uselocale(outer_locale);
+#endif
+
 // The shortest decimal digits that read back as x (x is not 0): x is
 // 0.DIGITS * 10^kk. Returns whether x is negative.
 static int shortest(double x, char digits[32], int *kk) {
+  C_NUMBERS_BEGIN
   // (x rounded to 15 digits, without its trailing zeros, is the shortest
   // that reads back, when one of 15 digits or fewer does: such a number is
   // within half a unit of the 15th digit of x; else 16 digits, else 17.
@@ -2810,6 +2915,7 @@ static int shortest(double x, char digits[32], int *kk) {
   while (out > digits + 1 && out[-1] == '0') out--;
   *out = 0;
   *kk = atoi(p + 1) + 1;
+  C_NUMBERS_END
   return neg;
 }
 
@@ -4255,6 +4361,83 @@ static void os_error(Str **kind, Str **msg) {
   *msg = str_c(buf);
 }
 
+// Whether `s` holds a NUL byte. C would read a name as ending there, so no
+// path, argument or variable name may hold one.
+static _Bool has_nul(Str *s) { return memchr(s->bytes, 0, (size_t)s->len) != NULL; }
+
+static void nul_error(Str **kind, Str **msg) {
+  *kind = str_c("other");
+  *msg = str_c("a path can't hold a NUL byte");
+}
+
+// How many bytes from the start of `b` (`n` bytes) are valid UTF-8: no
+// overlong form, surrogate, or code point past U+10FFFF.
+static size_t utf8_valid(const char *text, size_t n) {
+  const unsigned char *b = (const unsigned char *)text;
+  size_t i = 0;
+  while (i < n) {
+    unsigned c = b[i];
+    if (c < 0x80) {
+      i++;
+      continue;
+    }
+    size_t k;
+    unsigned lo = 0x80, hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) k = 1;
+    else if (c >= 0xE0 && c <= 0xEF) {
+      k = 2;
+      if (c == 0xE0) lo = 0xA0;
+      if (c == 0xED) hi = 0x9F;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      k = 3;
+      if (c == 0xF0) lo = 0x90;
+      if (c == 0xF4) hi = 0x8F;
+    } else return i;
+    if (i + k >= n) return i;
+    if (b[i + 1] < lo || b[i + 1] > hi) return i;
+    for (size_t j = 2; j <= k; j++)
+      if (b[i + j] < 0x80 || b[i + j] > 0xBF) return i;
+    i += k + 1;
+  }
+  return n;
+}
+
+// The host's text `b` (`n` bytes) as a string, each byte that isn't part of
+// valid UTF-8 replaced by U+FFFD: for what can't report an error (a line of
+// input, a variable, an argument, the current folder).
+static Str *str_lossy(const char *b, size_t n) {
+  size_t ok = utf8_valid(b, n);
+  if (ok == n) return str_from(b, (int64_t)n);
+  char *o = malloc(n * 3 + 1);
+  if (!o) strata_fault(6, str_c("out of memory"));
+  size_t len = 0, i = 0;
+  while (i < n) {
+    size_t v = utf8_valid(b + i, n - i);
+    memcpy(o + len, b + i, v);
+    len += v;
+    i += v;
+    if (i < n) {
+      memcpy(o + len, "\xEF\xBF\xBD", 3);
+      len += 3;
+      i++;
+    }
+  }
+  Str *s = str_from(o, (int64_t)len);
+  free(o);
+  return s;
+}
+
+// The host's text `b` (`n` bytes) as a string, or NULL with the failure
+// (`what` isn't UTF-8 text) when it isn't valid UTF-8.
+static Str *str_text(const char *b, size_t n, const char *what, Str **kind, Str **msg) {
+  if (utf8_valid(b, n) == n) return str_from(b, (int64_t)n);
+  *kind = str_c("other");
+  char buf[300];
+  snprintf(buf, sizeof buf, "%s isn't UTF-8 text", what);
+  *msg = str_c(buf);
+  return NULL;
+}
+
 void strata_host_write(int64_t fd, Str *text) {
   // in a test, the terminal's output is the test's own, as `print`'s is
   if (RS->capturing) {
@@ -4296,7 +4479,7 @@ Str *strata_host_read_line(void) {
     }
     if (n > 0 && line[n - 1] == '\n') n--;
     if (n > 0 && line[n - 1] == '\r') n--;
-    Str *s = str_from(line, n);
+    Str *s = str_lossy(line, (size_t)n);
     free(line);
     return s;
   }
@@ -4324,12 +4507,22 @@ Str *strata_host_read_line(void) {
   }
   if (n > 0 && line[n - 1] == '\n') n--;
   if (n > 0 && line[n - 1] == '\r') n--;
-  Str *s = str_from(line, (int64_t)n);
+  Str *s = str_lossy(line, n);
   free(line);
   return s;
 }
 
-Str *strata_host_read_file(Str *path, Str **kind, Str **msg) {
+static Str *read_stdin(Str **kind, Str **msg);
+
+// The file's bytes, as a string not checked to be UTF-8 (NULL with the
+// failure). "/dev/stdin" is what is left of standard input, after the lines
+// `read_line` took from its buffer.
+static Str *read_file_bytes(Str *path, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return NULL;
+  }
+  if (path->len == 10 && !memcmp(path->bytes, "/dev/stdin", 10)) return read_stdin(kind, msg);
   FILE *f = fopen(cstr(path), "rb");
   struct stat st;
   if (!f) {
@@ -4367,9 +4560,19 @@ Str *strata_host_read_file(Str *path, Str **kind, Str **msg) {
   return s;
 }
 
+// The file as text: an error when it isn't UTF-8.
+Str *strata_host_read_file(Str *path, Str **kind, Str **msg) {
+  Str *s = read_file_bytes(path, kind, msg);
+  if (!s || utf8_valid(s->bytes, (size_t)s->len) == (size_t)s->len) return s;
+  if (strata_release(s)) strata_free(s);
+  *kind = str_c("other");
+  *msg = str_c("the file isn't UTF-8 text");
+  return NULL;
+}
+
 // The file's bytes, each a small `Int`.
 List *strata_host_read_bytes(Str *path, Str **kind, Str **msg) {
-  Str *s = strata_host_read_file(path, kind, msg);
+  Str *s = read_file_bytes(path, kind, msg);
   if (!s) return NULL;
   List *l = strata_list_new(s->len);
   for (int64_t i = 0; i < s->len; i++) l = append(l, (int64_t)(unsigned char)s->bytes[i]);
@@ -4378,6 +4581,10 @@ List *strata_host_read_bytes(Str *path, Str **kind, Str **msg) {
 }
 
 _Bool strata_host_write_file(Str *path, Str *text, _Bool append, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return 0;
+  }
   FILE *f = fopen(cstr(path), append ? "ab" : "wb");
   if (!f) {
     os_error(kind, msg);
@@ -4394,7 +4601,7 @@ _Bool strata_host_write_file(Str *path, Str *text, _Bool append, Str **kind, Str
 
 _Bool strata_host_exists(Str *path) {
   struct stat st;
-  return stat(cstr(path), &st) == 0;
+  return !has_nul(path) && stat(cstr(path), &st) == 0;
 }
 
 static int by_name(const void *a, const void *b) {
@@ -4404,24 +4611,44 @@ static int by_name(const void *a, const void *b) {
 
 // The names in a directory, sorted.
 List *strata_host_list_dir(Str *path, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return NULL;
+  }
   DIR *d = opendir(cstr(path));
   if (!d) {
     os_error(kind, msg);
     return NULL;
   }
-  List *l = strata_list_new(16);
+  Str **names = NULL;
+  size_t n = 0, cap = 0;
   struct dirent *e;
   while ((e = readdir(d))) {
     if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-    l = append(l, (int64_t)(intptr_t)str_c(e->d_name));
+    Str *name = str_text(e->d_name, strlen(e->d_name), "a name in the folder", kind, msg);
+    if (!name) {
+      closedir(d);
+      for (size_t i = 0; i < n; i++) str_drop(names[i]);
+      free(names);
+      return NULL;
+    }
+    if (n == cap) names = realloc(names, (cap = cap ? cap * 2 : 16) * sizeof *names);
+    names[n++] = name;
   }
   closedir(d);
+  List *l = strata_list_new((int64_t)n);
+  for (size_t i = 0; i < n; i++) l = append(l, (int64_t)(intptr_t)names[i]);
+  free(names);
   qsort(l->buf->data + l->off, (size_t)l->len, 8, by_name);
   return l;
 }
 
 // `mkdir -p`.
 _Bool strata_host_make_dir(Str *path, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return 0;
+  }
   char *p = cstr(path);
   for (char *c = p + 1; *c; c++) {
     if (*c != '/') continue;
@@ -4441,6 +4668,10 @@ _Bool strata_host_make_dir(Str *path, Str **kind, Str **msg) {
 }
 
 _Bool strata_host_remove(Str *path, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return 0;
+  }
   char *p = cstr(path);
   struct stat st;
   int r = stat(p, &st) == 0 && S_ISDIR(st.st_mode) ? rmdir(p) : unlink(p);
@@ -4454,11 +4685,15 @@ _Bool strata_host_remove(Str *path, Str **kind, Str **msg) {
 // Whether `path` is a folder (following links).
 _Bool strata_host_is_dir(Str *path) {
   struct stat st;
-  return stat(cstr(path), &st) == 0 && S_ISDIR(st.st_mode);
+  return !has_nul(path) && stat(cstr(path), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 // Replace the file's contents with `bytes` (each an `Int` from 0 to 255).
 _Bool strata_host_write_bytes(Str *path, List *bytes, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return 0;
+  }
   FILE *f = fopen(cstr(path), "wb");
   if (!f) {
     os_error(kind, msg);
@@ -4483,6 +4718,10 @@ _Bool strata_host_write_bytes(Str *path, List *bytes, Str **kind, Str **msg) {
 
 // Move a file or folder (replacing a file at `to`).
 _Bool strata_host_rename(Str *from, Str *to, Str **kind, Str **msg) {
+  if (has_nul(from) || has_nul(to)) {
+    nul_error(kind, msg);
+    return 0;
+  }
   char *a = strndup(from->bytes, (size_t)from->len);
   int r = rename(a, cstr(to));
   free(a);
@@ -4516,6 +4755,10 @@ static int remove_tree(const char *p) {
 // Remove a file, or a folder and all it holds (`rm -r`; links are removed,
 // not followed).
 _Bool strata_host_remove_all(Str *path, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return 0;
+  }
   char *p = strndup(path->bytes, (size_t)path->len);
   int r = remove_tree(p);
   free(p);
@@ -4528,12 +4771,16 @@ _Bool strata_host_remove_all(Str *path, Str **kind, Str **msg) {
 
 // The absolute path, links and `..` resolved; the file must exist.
 Str *strata_host_absolute(Str *path, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return NULL;
+  }
   char *r = realpath(cstr(path), NULL);
   if (!r) {
     os_error(kind, msg);
     return NULL;
   }
-  Str *s = str_c(r);
+  Str *s = str_text(r, strlen(r), "the path", kind, msg);
   free(r);
   return s;
 }
@@ -4541,13 +4788,14 @@ Str *strata_host_absolute(Str *path, Str **kind, Str **msg) {
 // The current folder, absolute (`""` if it was removed).
 Str *strata_host_current_dir(void) {
   char *r = getcwd(NULL, 0);
-  Str *s = str_c(r ? r : "");
+  Str *s = str_lossy(r ? r : "", r ? strlen(r) : 0);
   free(r);
   return s;
 }
 
-// What is left of standard input, whole (after the lines `read_line` took).
-Str *strata_host_read_stdin(void) {
+// What is left of standard input, whole (after the lines `read_line` took
+// from its buffer); NULL with the failure when a read fails.
+static Str *read_stdin(Str **kind, Str **msg) {
   size_t cap = 4096, len = 0;
   char *buf = malloc(cap);
   if (!buf) strata_fault(6, str_c("out of memory"));
@@ -4559,7 +4807,15 @@ Str *strata_host_read_stdin(void) {
       if (!buf) strata_fault(6, str_c("out of memory"));
     }
   }
+  _Bool failed = ferror(stdin);
+  int e = errno;
   clearerr(stdin);
+  if (failed) {
+    free(buf);
+    errno = e;
+    os_error(kind, msg);
+    return NULL;
+  }
   Str *s = str_from(buf, (int64_t)len);
   free(buf);
   return s;
@@ -4576,13 +4832,13 @@ _Bool strata_host_terminal(int64_t fd) { return (fd == 1 && stdout_paged) || (fd
 
 List *strata_host_args(void) {
   List *l = strata_list_new(prog_argc);
-  for (int i = 0; i < prog_argc; i++) l = append(l, (int64_t)(intptr_t)str_c(prog_argv[i]));
+  for (int i = 0; i < prog_argc; i++) l = append(l, (int64_t)(intptr_t)str_lossy(prog_argv[i], strlen(prog_argv[i])));
   return l;
 }
 
 Str *strata_host_env_var(Str *name) {
-  const char *v = getenv(cstr(name));
-  return v ? str_c(v) : NULL;
+  const char *v = has_nul(name) ? NULL : getenv(cstr(name));
+  return v ? str_lossy(v, strlen(v)) : NULL;
 }
 
 int64_t strata_pid(void) { return (int64_t)getpid(); }
@@ -4645,6 +4901,14 @@ static int cloexec_pipe(int p[2]) {
 // - `inherit`: it uses this process's standard input, output and error (a
 //   terminal, for an editor), and `[code, "", ""]` comes back.
 List *strata_host_run(Str *program, List *args, Str *dir, Str *input, List *env, _Bool inherit, Str **kind, Str **msg) {
+  _Bool nul = has_nul(program) || has_nul(dir);
+  for (int64_t i = 0; i < args->len && !nul; i++) nul = has_nul((Str *)(intptr_t)args->buf->data[args->off + i]);
+  for (int64_t i = 0; i < env->len && !nul; i++) nul = has_nul((Str *)(intptr_t)env->buf->data[env->off + i]);
+  if (nul) {
+    *kind = str_c("other");
+    *msg = str_c("a program, argument, folder or variable can't hold a NUL byte");
+    return NULL;
+  }
   int64_t argc = args->len;
   char **argv = calloc((size_t)argc + 2, sizeof(char *));
   argv[0] = strndup(program->bytes, (size_t)program->len);
@@ -4767,12 +5031,18 @@ List *strata_host_run(Str *program, List *args, Str *dir, Str *input, List *env,
   int code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
   char cbuf[24];
   snprintf(cbuf, sizeof cbuf, "%d", code);
-  List *l = strata_list_new(3);
-  l = append(l, (int64_t)(intptr_t)str_c(cbuf));
-  l = append(l, (int64_t)(intptr_t)str_from(ob ? ob : "", (int64_t)on));
-  l = append(l, (int64_t)(intptr_t)str_from(eb ? eb : "", (int64_t)en));
+  Str *output = str_text(ob ? ob : "", on, "the program's output", kind, msg);
+  Str *errors = output ? str_text(eb ? eb : "", en, "the program's error output", kind, msg) : NULL;
   free(ob);
   free(eb);
+  if (!errors) {
+    if (output) str_drop(output);
+    return NULL;
+  }
+  List *l = strata_list_new(3);
+  l = append(l, (int64_t)(intptr_t)str_c(cbuf));
+  l = append(l, (int64_t)(intptr_t)output);
+  l = append(l, (int64_t)(intptr_t)errors);
   return l;
 }
 
@@ -5142,7 +5412,9 @@ static _Bool parse_float_trimmed(Str *t, double *out) {
     if (e == 0) return 0;
   }
   if (i != n) return 0;
+  C_NUMBERS_BEGIN
   double x = strtod(cstr(t), NULL);
+  C_NUMBERS_END
   if (!isfinite(x)) return 0;
   *out = x;
   return 1;
@@ -5155,10 +5427,12 @@ static _Bool parse_float_trimmed(Str *t, double *out) {
 // A float with `p` decimals, by the C library, with core.rt too, as
 // `strata_show_float`.
 Str *strata_show_float_fixed(double x, int64_t p) {
+  C_NUMBERS_BEGIN
   int n = snprintf(NULL, 0, "%.*f", (int)p, x);
   Str *s = str_alloc(n);
   char *tmp = malloc((size_t)n + 1);
   snprintf(tmp, (size_t)n + 1, "%.*f", (int)p, x);
+  C_NUMBERS_END
   memcpy(s->bytes, tmp, (size_t)n);
   free(tmp);
   return s;
