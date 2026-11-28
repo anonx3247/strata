@@ -51,7 +51,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 
 | group | keywords |
 |---|---|
-| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `nonblocking` |
+| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `blocking` |
 | bindings | `mut` `cap` `comptime` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
@@ -378,7 +378,7 @@ type Definition =
     }
   | Extern {
       language: ForeignLanguage,
-      nonblocking: Bool,
+      blocking: Bool,
       parameters: List[Parameter],
       result: Expression,
       contracts: List[Contract],
@@ -1098,9 +1098,11 @@ scope {
 
 - Tasks are scheduled by the runtime (section 11), not the operating system. The runtime runs one carrier thread per core. A task runs on one carrier for its whole life and never moves to another; which carrier is the runtime's choice. So no object is counted by two threads, and counts stay plain.
 - **Time slices.** Every function entry and every loop back edge checks whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. Code between two such points runs without interruption. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
-- **Foreign calls.** A call of an `extern c` function outside core runs on a helper thread while its task waits, so a C call that blocks never holds a carrier. Such a call costs microseconds, can't be cancelled midway (a cancelled task stops when it returns), copies a `String` result back, and may run on a different helper thread each time.
-- A function declared `extern c nonblocking fn` runs in place, on the task's carrier, at the cost of a plain call. The mark promises the function returns without waiting: no I/O, no sleep, no lock held for long. It is trusted, like an `extern c` contract. If the promise is broken, the carrier's other tasks wait until the call returns. A C library that keeps state per thread is declared `nonblocking`, since a task's carrier never changes.
-- Core's own `extern c` declarations, the runtime's (section 11), are `nonblocking`.
+- **Foreign calls.** A call of an `extern c` function runs in place, on the task's carrier, at the cost of a plain call. A C library that keeps state per thread keeps it, since a task's carrier never changes.
+- A function declared `extern c blocking fn` may wait (I/O, a sleep, a lock). Its calls run on a helper thread while the task is parked, so the carrier's other tasks go on. Such a call costs microseconds, can't be cancelled midway (a cancelled task stops when it returns), copies a `String` result back, and may run on a different helper thread each time.
+- A call that waits but isn't marked `blocking` holds its carrier: the carrier's other tasks wait until it returns.
+- Core's own `extern c` declarations, the runtime's (section 11), are not `blocking`.
+- Open, for section 11: a C library that both blocks and keeps state per thread has no good form yet (a helper thread kept per task is one way).
 - Under `strata test`, tasks run on a scheduler seeded per test, without time slices, so their order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
 - **A deadlock is a panic.** When every task is waiting and no wait can end on its own, the program stops and reports what each task waits on and where, with the number of sender copies each waited-on channel has left (and, in a test, the seed). A wait on a real timer, a socket, a file or a foreign call ends on its own; a wait on a channel, a task or a `VirtualClock` doesn't.
 - Time comes from a `Clock` capability (section 6). With `VirtualClock`, sleeps and `after` arms end in deadline order, each once everything else is waiting, so a test of timers takes no real time.
