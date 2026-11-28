@@ -1,0 +1,41 @@
+# `\r`, `\0`, `\xHH` (to 7F) and `\u{…}` stand for one character each; other
+# backslashes (a regex's `\d`) stay as written, and the view writes each back
+# so it reads the same
+
+[[step]]
+save = "e.strata"
+text = '''
+fn main() {
+  print(byte_len("\r"))
+  print(byte_len("\0"))
+  print("\x41\u{e9}")
+  print(byte_len("\d"))
+  print(f"{1}\r" == "1" + "\r")
+  print("a\\rb\\0\\x41\\u{e9}")
+}
+'''
+
+[[step]]
+strata = ["--file", "e.strata", "run", "main"]
+out = '''
+1
+1
+Aé
+2
+true
+a\rb\0\x41\u{e9}
+()
+'''
+
+[[step]]
+strata = ["--file", "e.strata", "view", "main", "--proofs"]
+capture = "v1.st"
+has = ['"\r"', '"\0"', '"Aé"', '"\d"', '"a\\rb\\0\\x41\\u{e9}"']
+
+[[step]]
+save = "f.strata"
+from_tmp = "v1.st"
+
+[[step]]
+strata = ["--file", "f.strata", "view", "main", "--proofs"]
+out_file = "v1.st"
