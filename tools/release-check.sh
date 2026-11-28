@@ -74,7 +74,7 @@ grep -q 'proven' "$H/verify.out" || { cat "$H/verify.out" >&2; fail "verify"; }
 # the commands a user types, in a folder of their own: the compiler finds its
 # home (lib/strata) from where it is, whatever the current folder
 cd "$H"
-said() { ! grep -q -e 'unreadable' -e '^error' "$H/u.out" || { cat "$H/u.out" >&2; fail "$*: says unreadable or error"; }; }
+said() { ! grep -q -e 'unreadable' -e '^error:' -e '^Error:' "$H/u.out" || { cat "$H/u.out" >&2; fail "$*: says unreadable or error"; }; }
 user() { clean "$R/bin/strata" "$@" > "$H/u.out" 2>&1 || { cat "$H/u.out" >&2; fail "$*"; }; said "$@"; }
 user run hello
 grep -q '^hello, world!$' "$H/u.out" || fail "run hello"
