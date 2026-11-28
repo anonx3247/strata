@@ -1,0 +1,53 @@
+# A qualified name of a function or variant another module no longer has is
+# an error, even when its short name is a built-in's (`unique`).
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["new", "model"]
+text = '''
+/// A shape.
+pub type Shape = | Circle(Int) | Spread(Int) | Tri
+
+/// Its argument.
+pub fn unique(x: Int) -> Int = x
+'''
+
+[[step]]
+strata = ["edit"]
+text = '''
+use model
+
+fn area(s: model.Shape) -> Int {
+  match s {
+    model.Spread(x) => x,
+    model.Circle(r) => model.unique(r),
+    _ => 0,
+  }
+}
+
+fn main() {
+  print(area(model.Tri))
+}
+'''
+
+[[step]]
+strata = ["check"]
+has = ["ok:"]
+
+# written to the module's file without strata (a pull, a checkout)
+[[step]]
+save = "model.strata"
+text = """
+/// A shape.
+pub type Shape = | Circle(Int) | Tri
+"""
+
+[[step]]
+strata = ["check"]
+fails = true
+has = [
+  "error in area: unknown function `model.unique`",
+  "error in area: unknown constructor `model.Spread` in pattern",
+]

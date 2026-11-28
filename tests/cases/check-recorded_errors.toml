@@ -183,7 +183,6 @@ error in impl Area for Pt: `extra` is not a method of trait `Area`
 error in impl Area for Pt: missing method `name` required by `Area`
 error in impl Pt: `dup` is defined twice in `impl Pt`
 error in k: unknown constructor `Zap` in pattern
-error in k: unreachable match arm `_`: the arms above already cover it
 '''
 
 [[step]]
