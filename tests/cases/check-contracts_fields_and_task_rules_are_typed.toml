@@ -1,0 +1,94 @@
+# The parts of `requires` and `ensures` are typed (`it` the result;
+# integers mix with sized ones there). A field every member of a union or
+# every variant has is the union of its types. A capability type (`Disk`)
+# is a type of its own, and a qualified type name that names nothing is
+# unknown. A lambda takes as many parameters as the function wanted.
+# A closure can't start a task for the `scope` it is made in
+# (a comprehension's can). `mut` rules hold for std's functions.
+
+[[step]]
+save = "p.strata"
+text = '''
+from std.fs use Disk
+from std.http use write_response, Response
+from std.net use Stream, NetError
+
+type A = { tag: Int }
+
+type B = { tag: String }
+
+type AB = A | B
+
+type S = | X { k: Int } | Y { k: String }
+
+fn want(_n: Int) -> Int = 0
+
+fn work(n: Int) -> Int = n
+
+fn bad_ensures(n: Int) -> Int
+  ensures n == "x" {
+  n
+}
+
+fn bad_requires(n: Int) -> Int
+  requires n > "x" {
+  n
+}
+
+fn sized_contract(n: I64) -> I64
+  requires n < 1 << 40 {
+  n
+}
+
+fn union_field(x: AB) -> Int = want(x.tag)
+
+fn variant_field(s: S) -> Int = want(s.k)
+
+fn capability(d: Disk) -> Int = want(d)
+
+fn qualified_unknown(x: std.fs.Nope) -> Int = 0
+
+fn later() -> () -> () {
+  scope {
+    () -> {
+      spawn work(1)
+      ()
+    }
+  }
+}
+
+fn comprehension(xs: List[Int]) -> List[Int] {
+  scope {
+    await [spawn work(x) for x in xs]
+  }
+}
+
+fn not_marked(conn: Stream, r: Response) -> Result[(), NetError] = write_response(conn, r)
+
+fn two_parameters(xs: List[Int]) -> List[Int] = xs.map((a, b) -> a)
+
+fn fine(n: Int) -> Int
+  ensures it == n {
+  n
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "check"]
+fails = true
+has = [
+  "error in bad_ensures: `==` operands: expected `Int`, found `String`",
+  "error in bad_requires: `>` operands: expected `Int`, found `String`",
+  "error in union_field: call to `want`, argument 1: expected `Int`, found `Int | String`",
+  "error in variant_field: call to `want`, argument 1: expected `Int`, found `Int | String`",
+  "error in capability: call to `want`, argument 1: expected `Int`, found `std.fs.Disk`",
+  "error in qualified_unknown: unknown type `std.fs.Nope`",
+  "error in later: `spawn` outside a `scope`",
+  "error in two_parameters: call to `map`, argument 2: expected `(Int) -> _`, found `(_, _) -> _`",
+  "error in not_marked: `std.http.write_response` can change its `mut conn` parameter: write `mut conn` to show that `conn` may change",
+]
+lacks = [
+  "error in sized_contract",
+  "error in comprehension",
+  "error in fine",
+]
