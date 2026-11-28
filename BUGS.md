@@ -265,7 +265,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
-- [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. Node ids for sites would let it leave them out.
+- [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. An integer literal's check is decided while compiling (`codegen.literal_satisfies`), so two `mut i: Natural = 0` lose theirs; any other value keeps it. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure.
 
 - [ ] **Refinements inside a generic record's type arguments are not checked at run time.** A `Box[Cents]` holding a negative value doesn't fault.
@@ -482,18 +482,15 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Test cases failing on main
 
-- [ ] **`cli-merge_file_follows_renames_and_type_checks` fails at step 4.** merge-file says "can't merge: corrupt binary Strata file: `area` doesn't match its header entry" for two of the sides, with main's build (cdbcbeaa) too.
-  Where: merge-file (reading the sides by `merged_names`). Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **`cli-run_live_edits` fails under load.** drive.sh waits 60 s for the program's first line; when `run --live` takes longer to start (other builds running), edit 1 is written before the run starts, and every later note is one edit off ("timed out waiting for: hello"). It passes run alone (`--jobs 1`, 460d433d).
+  Where: tests/cases/cli-run_live_edits/drive.sh, run --live startup time. Source: seen on 4241a915, 6a6ece1d, 0c5e5c64 under load. Confidence: sure.
 
 - [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
   Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
 
 
-- [ ] **`cli-tasks_port_checks_tests_and_verifies` fails on main.** `memory.MemQueue[P, E].claim`, `record`, `release` and `expire` are fuzzed, not proven ("needs a lemma: a fact about every element of a list is used where no position is named"), and `policy`/`entries` are skipped ("can't compile the fuzzing of `strata_verify_0_policy`").
-  Where: compiler/smt, examples/tasks. Source: PR runtime-concurrency-strings (on origin/main cdbcbeaa). Confidence: sure.
-
-- [ ] **`cli-merge_file_follows_renames_and_type_checks` and `cli-run_live_edits` fail on main (4241a915).** The first at step 4: "can't merge: corrupt binary Strata file: `area` doesn't match its header entry". The second at step 12: "timed out waiting for: hello".
-  Where: merge-file (header entry names of a renamed definition); run's live edits. Source: front-end-roundtrip PR (both fail with main's build). Confidence: sure.
+- [ ] **`cli-tasks_port_checks_tests_and_verifies` fails on main.** `memory.MemQueue[P, E].claim`, `record`, `release` and `expire` are fuzzed, not proven: by default "needs a lemma: a fact about every element of a list is used where no position is named"; under `STRATA_QUANTIFIERS=forall` the solver gives up on the argument `table` of `memory.keyed`. They were proven at a5b3c446 (#640) and fuzzed at d5808d4c (#666); `memory.lock_one` was skipped (every input violating its precondition) already at #640. `policy` and `entries` are skipped: "can't compile the fuzzing of `strata_verify_0_policy`: no such function" (present at d5808d4c, not at a5b3c446). The example's proofs need lemmas for the per-position facts, or the prover needs to make those instances.
+  Where: compiler/smt (per-position facts, `all_of`), fuzz compile of methods of a generic type, examples/tasks. Source: PRs #641 to #666 (contract-obligations #656 made lists' nested facts give up); seen on 460d433d. Confidence: sure.
 
 ## From the old IDEAS.md, to reconcile
 
@@ -501,6 +498,11 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 
 
 ## Verify and the prover
+
+- [ ] **A function value read from a record isn't known to return valid values.** `t.f(x)` for `t: { f: (Natural) -> Natural }` is "the result of calling a function value (only its type is known)": nothing checks the function a record (or a list) is built with, so its results aren't assumed. A function parameter's are, because each caller proves what it passes (`function_arguments`). An obligation where a function value is stored under a refined function type would let them be assumed. Until verify-soundness-2 they were assumed with no such obligation: `twice` was proven and `twice(Twice { f: n -> n - 5 }, 3)` failed inside it.
+  Where: smt.call_value (`Vc.checked_fns`), smt.function_arguments; tests/cases/cli-own_methods_locals_and_function_values. Source: verify-soundness-2 PR (#690). Confidence: sure.
+- [ ] **Per-position facts aren't made where a nested element or a slice's set needs them.** By default a fact about every element is stated at the positions the code takes (`all_of`); `ms[k].content[j] > 0` from `all(1..len(it), i -> all(it[i].content, c -> c > 0))`, and `done == set(ks[..i])` kept by a loop, "need a lemma" and are fuzzed. Under `STRATA_QUANTIFIERS=forall` both are proven. The cases check both modes.
+  Where: smt.all_of, smt.forall_positions; tests/cases/cli-lists_are_known_by_position, cli-assert_by_proves_from_its_steps_alone. Source: quantifier-instances PR (#677; `zeroed` was proven at d7db1ada); `inner` gave up from contract-obligations (#656). Confidence: sure.
 
 - [Open questions] (issue) `extern_reach` is over-approximate by method name: `std.orm.read_column.for.Todo` is "not run" because `Row.value` is taken for `Statement.value`; typed method calls in std's code would remove it.
 - [Open questions] (issue) examples/tasks needed proof-shaped code: an opaque predicate over a value merged at a branch join compares arrays (timeouts); an `assert` with no `by` sees a helper only by its contract; a call made only by its contract is a new value at each use; refinement validity is stated per term, not once per type; encode time dominates.
