@@ -1,0 +1,28 @@
+# std.http on the wire: a path is split before it is decoded (`a%2Fb` is one
+# part, `a/b`), and a path with a `.` or `..` part, as sent or decoded, gets
+# a 400; a header given twice is kept twice, both ways (two `set-cookie`s
+# sent, two `accept`s read); a `HEAD` request gets the `content-length` a
+# `GET` would, and the client reads a `HEAD` response without waiting for a
+# body; a URL holding a line break or a space is an error before anything
+# is sent. Over 127.0.0.1.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+stdout = '''
+HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 8||file a/b
+HTTP/1.1 400 Bad Request|content-type: text/plain; charset=utf-8|content-length: 52||a path with a `.` or `..` part: /files/..%2F..%2Fetc
+HTTP/1.1 400 Bad Request|content-type: text/plain; charset=utf-8|content-length: 43||a path with a `.` or `..` part: /files/../x
+HTTP/1.1 200 OK|set-cookie: a=1; Expires=Mon, 01 Jan 2035 00:00:00 GMT|set-cookie: b=2|content-length: 11||two cookies
+HTTP/1.1 200 OK|set-cookie: a=1; Expires=Mon, 01 Jan 2035 00:00:00 GMT|set-cookie: b=2|content-length: 11||
+HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 15||["a", "b"] a, b
+200 11 []
+bad url: it holds a space, a control character or a byte past ASCII (percent-encode it)
+bad url: it holds a space, a control character or a byte past ASCII (percent-encode it)
+'''

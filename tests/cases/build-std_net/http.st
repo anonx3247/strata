@@ -1,5 +1,5 @@
 from std.net use Net, NetError, Listener
-from std.http use Request, Response, Router, HttpError, ok_text, ok_json, send, fetch, serve
+from std.http use Request, Response, Router, HttpError, ok_text, ok_json, send, fetch, serve, header
 
 fn routes() -> Router {
   mut r := Router.new()
@@ -26,7 +26,7 @@ fn calls(net: Net, port: Int) -> List[String] {
 
 fn shown(r: Result[Response, HttpError]) -> String {
   match r {
-    Ok(resp) => f"{resp.status} {get(resp.headers, "content-type") ?? ""} {resp.body}",
+    Ok(resp) => f"{resp.status} {header(resp.headers, "content-type") ?? ""} {resp.body}",
     Err(e) => f"error {e}",
   }
 }
