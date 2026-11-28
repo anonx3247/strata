@@ -20,7 +20,7 @@ error: a path can't hold a NUL byte
 false
 [5]
 8
-can't: the program's output isn't UTF-8 text
+can't: the output of `cat` isn't UTF-8 text
 can't: a program, argument, folder or variable can't hold a NUL byte
 8
 '''

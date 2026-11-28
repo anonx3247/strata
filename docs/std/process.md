@@ -82,6 +82,15 @@ capability Launcher {}
 The real system's programs. Only the runtime makes one, for `main` or a
 test that names it.
 
+### FinishedBytes
+
+```rust
+type FinishedBytes = { code: Int, out: List[Int], err: List[Int] }
+```
+
+A finished program's exit code and output, as bytes (`run_bytes`), each
+an `Int` from 0 to 255.
+
 ## Traits
 
 ### Environment
@@ -107,7 +116,7 @@ capability trait Commands {
   /// - `program` is looked up in `PATH` unless it holds a `/`. No shell is involved.
   /// - `dir` is `""` for the current folder.
   /// - Its standard input is empty.
-  /// - `Err` when it can't be started (no such program or folder, or a NUL byte in an argument), or when its output isn't UTF-8 text. A program that starts and fails is `Ok` with its exit code.
+  /// - `Err` when it can't be started (no such program or folder, or a NUL byte in an argument), or when its output isn't UTF-8 text (`run_bytes` reads it as bytes). A program that starts and fails is `Ok` with its exit code.
   fn run(
     mut self,
     program: String,
@@ -126,6 +135,19 @@ capability trait Commands {
     dir: String,
     options: RunOptions,
   ) -> Result[Finished, String]
+    ensures match it {
+      Ok(f) => 0 <= f.code,
+      Err(_) => true,
+    }
+  /// `run_with`, its output and error output as bytes, whether or not they
+  /// are UTF-8 text: for a program that writes binary data.
+  fn run_bytes(
+    mut self,
+    program: String,
+    args: List[String],
+    dir: String,
+    options: RunOptions,
+  ) -> Result[FinishedBytes, String]
     ensures match it {
       Ok(f) => 0 <= f.code,
       Err(_) => true,
