@@ -57,7 +57,7 @@ write = "proven/strata.toml"
 text = "name = \"proven\"\n\n[json]\nreals = \"proven\"\n"
 
 [[step]]
-strata = ["--file", "./", "edit", "main"]
+strata = ["--file", "./", "edit", "main", "--as-given"]
 dir = "proven"
 text = '''
 from std.json use Json
@@ -74,6 +74,7 @@ fn main() {
   print(B { price: 0.5 }.to_json() is Ok)
 }
 '''
+any_code = true
 
 [[step]]
 strata = ["check"]
