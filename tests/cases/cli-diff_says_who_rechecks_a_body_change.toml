@@ -1,0 +1,38 @@
+# a body change of a function others use says that their proofs may see through it (as `edit`
+# says, they are checked again); one nothing uses says so
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit", "-m", "base"]
+text = '''
+fn twice(x: Int) -> Int {
+  x * 2
+}
+
+fn four(x: Int) -> Int {
+  twice(twice(x))
+}
+
+fn alone() -> Int {
+  1
+}
+'''
+
+[[step]]
+strata = ["edit", "-m", "bodies"]
+text = '''
+fn twice(x: Int) -> Int {
+  x + x
+}
+
+fn alone() -> Int {
+  2
+}
+'''
+
+[[step]]
+strata = ["diff", "--step", "2"]
+has = ["implementation only · used by 1, whose proofs may see through it", "implementation only · nothing uses it"]
+lacks = ["nothing else needs re-checking"]

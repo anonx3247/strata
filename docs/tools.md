@@ -229,7 +229,7 @@ INTERFACES
 IMPLEMENTATIONS
 
 ~ total  (body changed)
-    implementation only · nothing else needs re-checking
+    implementation only · used by 1, whose proofs may see through it
     fn total(lines: NonEmpty[Line]) -> Cents
   -   sum(lines.map(line_total))
   +   mut sum := 0
@@ -244,7 +244,7 @@ Each changed definition describes the change in words and shows only what change
 - A rename takes one line. `Order` shows the renamed variant. The definitions that only followed the rename are counted (`1 reference updated`), not shown, unless their body also changed in another way.
 - A new variant is shown alone, with how much depends on the type.
 - A contract change is marked on its line (`◀ contract changed`). Here `discount` promises more; its body, unchanged, isn't shown.
-- A body change shows each changed node whole, under the first lines of the nodes around it (`for x in xs {`, `if c { … } else {`). "implementation only" means nothing else needs re-checking.
+- A body change shows each changed node whole, under the first lines of the nodes around it (`for x in xs {`, `if c { … } else {`). "implementation only" means no signature or contract changed; a contract may still see through or unfold the body, so the proofs of its users are checked again ("nothing uses it" when there are none).
 - `--lines` shows the changed lines instead, with the unchanged ones folded (`… NotFound and NotPending unchanged`), and a body mostly rewritten as a line diff.
 
 Changes are ordered types, then interfaces, then implementations, then tests.
@@ -479,7 +479,7 @@ The `.strata` files are what you commit. They are binary, so `.gitattributes` ma
 
 - **`strata merge-file %O %A %B %P`** is a git merge driver. It pairs each side's definitions with the base's. A definition that only one side changed comes from that side, so edits to two functions never conflict, even on neighbouring lines. When both sides changed the same definition, it is merged node by node: changes to two statements, or two arguments of one call, merge, and a node changed on both sides is a conflict there only, left as a hole `?conflict_N(ours, base, theirs)` that `strata holes` lists and an edit replaces. A conflict outside every expression (a signature) is merged line by line, with markers around that definition alone. A rename on one side is applied to the other, and the result is type-checked: an error that neither side had alone fails the merge.
 - **`strata setup-git`** configures this clone's git to use the driver, and to show `.strata` files as text with `strata view main --file`. `.gitattributes` has `*.strata binary merge=strata diff=strata`, so `git merge`, `git pull`, `git diff` and `git log -p` use them.
-- **Every change is a commit.** In a git repository, each change made through strata (an `edit`, `rename`, `move` or `add` that succeeds, or a pending change at `strata done`) is committed with its message. `git log` is the history of changes, you can go back to any of them, and branches work as usual. Only the module files the change wrote or removed and `strata.log` are committed: other files, staged or not, are left alone. A commit git refuses (a hook that fails) makes the command exit 1, the change made. Edits during a pending change are committed only when it is done. Turn this off with `auto_commit = false` in `strata.toml`, or `--no-commit` on one command.
+- **Every change is a commit.** In a git repository, each change made through strata (an `edit`, `rename`, `move` or `add` that succeeds, or a pending change at `strata done`) is committed with its message. `git log` is the history of changes, you can go back to any of them, and branches work as usual. Only the module files the change wrote or removed and `strata.log` are committed: other files, staged or not, are left alone. A commit git refuses (a hook that fails) makes the command exit 1, the change made. Edits during a pending change are committed only when it is done. Turn this off with `auto_commit = false` in `strata.toml`, or `--no-commit` on one command. Each value of the git setting `strata.trailer` is added to the message as a trailer line, for example `git config --add strata.trailer "Co-Authored-By: Name <email>"` (or, for one process, `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=strata.trailer GIT_CONFIG_VALUE_0="…"`).
 - **`strata sync [main]`** merges `origin/main` (or the local branch, without a remote) into the current branch with the driver, whether or not `setup-git` was run. Renames that either side made with `strata rename`, read from both sides' `strata.log`, are then applied to the other side's code in every file. A call that main added to `area` becomes a call to `rect_area` if your branch renamed it, unless a local named `rect_area` would capture it. It then checks every package and script, and commits the merge only if they all check. Otherwise the merge is left staged, so you can fix it or run `git merge --abort`.
 - **`strata upgrade`** rewrites every package and script in the repository (or in the current folder, outside git) in canonical form, the exact bytes the current strata writes, printing each file it rewrites. Run it after a change to the tree or the format (see [the binary format](binary-format.md#changing-the-format)).
 

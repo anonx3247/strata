@@ -1,0 +1,32 @@
+# When git refuses the commit of the invariants an edit's search wrote (after the edit's own
+# commit), `edit` fails
+
+[[step]]
+run = ["sh", "-c", "git init -q -b main && git config user.name t && git config user.email t@example.com"]
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+write = ".git/hooks/commit-msg"
+text = '''
+#!/bin/sh
+! grep -q "loop invariants found by search" "$1"
+'''
+
+[[step]]
+run = ["chmod", "+x", ".git/hooks/commit-msg"]
+
+[[step]]
+strata = ["edit"]
+from = "q.st"
+fails = true
+has = ["warning: in `quoted_end`: added `invariant lx.at <= n`", "git commit failed"]
+
+[[step]]
+run = ["sh", "-c", "git log --format=%s && git status --porcelain --untracked-files=no"]
+stdout = '''
+edit
+M  main.strata
+M  strata.log
+'''
