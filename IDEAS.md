@@ -177,6 +177,18 @@ fn datatype_of(T: Type) -> DatatypeDefinition {
 - `datatype_of` is untrusted; the kernel's `define_datatype` still checks what it is given (nesting it supports, an inhabited type) before stating any fact.
 - This gives laws per type. One law for every type (the Patch laws for every record `T`) needs the logic to talk about type values: records as maps from field names, `x.(f.name)` as a lookup. That is the Patch-laws trial's question.
 
+### Mutability belongs to the variable, and reaches everything it holds (user, 2026-11-28; for the memory trial)
+Values are values: `xs[i].age = 31` makes a list whose element `i` differs, so "an immutable list of mutable records" would change a value that is meant to be fixed, and its `==`, hash and proven facts (`ensures xs == old(xs)`) would stop holding. So, as in Swift (`let`/`var`) and Rust (`let`/`let mut` over owned data):
+- `xs: List[Account]`: nothing reachable from `xs` changes. `mut xs: List[Account]`: its length, its elements and their fields may all change.
+- No `mut` inside types (`List[mut T]`) and none in comprehensions.
+- Changing one element without the rest: `bump(mut xs[i])`. The callee can change that record and nothing else of the list; the limit is in the call.
+- Some fields fixed: the type's own API (private fields, methods, invariants), not each list of it.
+- Many places seeing the same changing thing is shared identity, not mutability: a separate, visible type, `Shared[T]` (below, open). Most shared state stays in actors or channels.
+
+It fits frozen snapshots (spec §10): an immutable value is immutable all the way down, so it can be shared between tasks unchanged. The memory trial checks the rule on its program.
+
+Open: `Shared[T]` itself: what reading and writing it look like, whether it may cross tasks (then it needs a lock or to be an actor), how verification reasons about a value others may change (only through its invariant, as with capabilities?), and whether it is needed at all beside actors.
+
 ### Self-compile in under a second
 `check` after a one-function edit is under a second; `build` after one is about 4 s. Left: keep resolver errors, lint and unused-definition results per definition; decode lazily or hold the trees in a long-running process; keep each definition's expanded and typed tree by its key; make `unique` and `kept_by` incremental over the call graph; reuse each function's IR; link packages with C through lld; compile std's library in parts. (user, 2026-11-24)
 
