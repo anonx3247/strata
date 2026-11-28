@@ -13,7 +13,7 @@ SECTIONS = [
     ("Types", "to write"),
     ("Semantics", "waits on lab trials 3, 4, 5"),
     ("Verification", "waits on kernel round 2"),
-    ("Concurrency", "to write"),
+    ("Concurrency", "draft"),
     ("Memory", "waits on the memory trial"),
     ("Runtime and extern c", "waits on #557"),
     ("Core library", "after section 11"),

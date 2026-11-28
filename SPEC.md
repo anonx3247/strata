@@ -55,7 +55,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 | bindings | `mut` `cap` `comptime` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
-| tasks | `spawn` `scope` `await` `select` `race` |
+| tasks | `spawn` `scope` `await` `select` `race` `supervised` |
 | contracts | `requires` `ensures` `holds` `invariant` `decreases` `where` `assumed` `by` |
 | proof steps | `assume` `calc` `simplify` `once` `unfold` `witness` `arithmetic` `nonlinear` `bits` `compute` `auto` |
 
@@ -299,7 +299,7 @@ type Name = String where is_identifier(it)
 - These have an `Id`: definitions (methods included), named types and atoms declared inside a sum (section 3.4), fields, and parameters of functions, methods and function types.
 - An id is unique among the ids of its module, and it stays the same through edits, renames and moves within the module. `edit` draws a new id at random, never 0, and draws again while it is taken.
 - A `Key` names something in any module: the module and the id.
-- A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm` and `Contract` reachable from it, except through the `_type` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
+- A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Contract` reachable from it, except through the `_type` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
 - The nodes are numbered from 0 in postorder: a node's children first, in the order of their fields in this section and of their lists, then the node. Bodies are numbered last, so the interface can be read alone (section 4):
   1. first the definition with each body left out, in postorder, which ends with the definition itself;
   2. then each body, in postorder, in the order of the functions that have them.
@@ -415,7 +415,7 @@ Examples:
 - Named results (`-> (low: s64, high: s64)`) are a `TupleType` result whose elements are named in `local_names`. Contracts refer to the result as `it` (section 3.6) and to its parts as `it.0`, `it.1`; the printer writes them by their names.
 - An `Impl` has no name. Section 5 states how a reader finds it, by its trait and target.
 - A method is a `Definition.Function`, so it has an id of its own. `public` on a method of a trait or impl is the trait's or impl's.
-- Laws, lemmas and proofs are definitions too. Section 8 adds them. Task expressions come with section 9.
+- Laws, lemmas and proofs are definitions too. Section 8 adds them.
 
 ### 3.4 Expressions
 
@@ -454,6 +454,12 @@ type Expression =
   | Implies { left: Expression, right: Expression }
   | Not { value: Expression }
   | Is { subject: Expression, pattern: Pattern }
+  // tasks (section 9)
+  | Scope { body: Expression }
+  | Spawn { supervised: Bool, task: Expression }
+  | Await { tasks: Expression }
+  | Select { arms: List[SelectArm] }
+  | Race { arms: List[RaceArm] }
   // contracts and compile time
   | Old { value: Expression }
   | Comptime { value: Expression }
@@ -485,6 +491,8 @@ type Target =
 type Argument = { parameter: Id, value: Expression, mode: PassingMode }
 type PassingMode = | Plain | Mutable | Capability
 type FieldValue = { field: Key, value: Expression }
+type SelectArm = { operation: Expression, binding: Option[Pattern], body: Expression }
+type RaceArm = { supervised: Bool, task: Expression, binding: Option[Pattern], body: Expression }
 ```
 
 Literals:
@@ -743,7 +751,7 @@ Node = tag:uint  flags:uint  fields
 - `tag` is the node's tag in section 4.6. `Inferred` has no tag, since a stored tree has none.
 - `flags` holds the node's yes-or-no fields, one bit each, the first in the lowest bit, in the order of its fields: each `Bool`, each `Option` of a node (set when the child is there) and each body (set when there is one). A node with none of these writes no `flags`. Bits past the last are 0, and the decoder refuses a set one.
 - `fields` are the node's fields in the order section 3 lists them, each written as follows:
-  - a node (an `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`, or a method's `Definition.Function`): nothing, since it was written before as a child;
+  - a node (an `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm`, `Contract`, or a method's `Definition.Function`): nothing, since it was written before as a child;
   - an `Option` of a node: nothing here, its bit is in `flags`;
   - a `List` of nodes: a `uint`, the number of children;
   - a body (`Function.body`, `Test.body`): nothing here, its bit is in `flags`; its nodes are in the bodies section;
@@ -783,11 +791,12 @@ NodeLines = node:uint  lines:list(uint)
 |---|---|
 | 0–5 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test` |
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
+| 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
 | 64–69 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate` |
 | 80–87 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives` |
-| 96–102 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases` |
+| 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
 
-Within a row, tags are numbered from the first in the order listed: `Integer` is 16, `Hole` 51. The gaps leave room for the nodes of sections 8 and 9.
+Within a row, tags are numbered from the first in the order listed: `Integer` is 16, `Hole` 51. The gaps leave room for the nodes of section 8.
 
 ### 4.7 Hashes and stamps
 
@@ -965,3 +974,106 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 - A file also keeps, in its header's `refs` (section 4.3), the name each key had when the file was written. That name is used only when the owning module isn't being read with it, as when one file is shown alone. Writing the file again updates it.
 - A key whose owning module has no such id any more is an error naming the old name: the definition was deleted or moved.
 - `rename` changes one name in its module's tables and nothing else. `move` gives the definition a new key in its new module and rewrites every reference to it in the package.
+
+## 9. Concurrency
+
+Tasks are structured and have no colour: any function can start tasks and wait for them, and no function is marked `async`. A task lives inside the `scope` that started it. Tasks talk through channels. No value is shared mutably between tasks, and no object is counted by two threads.
+
+### 9.1 Scopes and tasks
+
+```strata
+total := scope {
+  a := spawn sum(left)
+  b := spawn sum(right)
+  await a + await b
+}
+```
+
+- `scope { body }` runs its body, then waits until every task spawned in it has ended. Its value is the body's.
+- `spawn e` starts a task that evaluates `e`, and gives its handle, a `Task[T]` where `T` is `e`'s type. A `spawn` must be inside a `scope` of the same function, a lambda's body included.
+- `await h` waits for the task and gives its value. `await` on a tuple or a list of handles waits for all of them and gives a tuple or list of their values, in the same order.
+- A handle can't leave its scope: it can't be returned from it, stored in a value made outside it, or captured by another task. A task never awaited still runs to its end before its scope ends, and its value is dropped.
+- A spawned expression is a body of its own. `return`, `!` and `?` in it end the task with that value; `break` and `continue` can't leave it.
+- A task captures the values it uses. Each crosses as section 9.6 says. A `mut` variable or `mut` parameter can't be captured by a task.
+
+### 9.2 Panics and supervised tasks
+
+- A panic in a task that isn't supervised ends the program: every task stops. Under `strata test`, it ends only the test that started the task.
+- `supervised spawn e` starts a supervised task. `await h` on its handle gives `Result[T, Panic]`.
+- When a supervised task panics, every task it started stops at its next cancellation point (section 9.5), and its copies of senders close (section 9.3). Its siblings and the task that started it go on, and `await` gives `Err(panic)`.
+- A panic in a task started by a supervised task, not itself supervised, counts as the supervised task's panic.
+
+### 9.3 Channels
+
+```strata
+(tx, rx) := channel()
+scope {
+  for url in urls {
+    spawn {
+      tx.send(fetch(url)) except return
+    }
+  }
+  tx.close()
+  for page in rx { save(page) }
+}
+```
+
+- `channel()` makes a channel and gives its two ends, `(Sender[T], Receiver[T])`. `T` is inferred from how the ends are used, or written on the binding. `channel()` has no buffer: a `send` waits until a `recv` takes the value. `channel(capacity: n)` has room for `n` values, `n > 0`.
+- Any number of tasks may hold a copy of either end. A copy given to a task is that task's copy.
+- `send(self, value: T) -> Result[(), Closed]` waits until the value is taken, or there is room. It gives `Err(Closed)` when no copy of the receiver is left, and drops the value. `tx.send(v) except return` ends the task then (section 2 gives the form `except` + `break`, `continue` or `return`).
+- `recv(self) -> Option[T]` waits for a value. It gives `None` once every copy of the sender is closed and nothing is left to take. `for v in rx` takes values until `None`.
+- `close(self)` closes this holder's copy of the sender. The channel ends for its receivers when every copy is closed.
+  - A task's copies close when the task ends, on any path: its end, `return`, a panic, or cancellation. Inside a task, `tx.close()` only closes the copy sooner.
+  - The block that calls `channel()` must close its own copy on every path out of it, before anything that waits for the channel to end. `edit` refuses a path that doesn't.
+  - Using a copy after its `close`, in the same task or block, is an error at edit.
+- A copy of the receiver lasts until the task or block holding it ends. Receivers have no `close`.
+- A sender held in a record (an actor's handle, IDEAS.md "Shared state across tasks") closes when the task holding the record ends. Where the block that made it holds such a record, the rule is to settle.
+
+### 9.4 `select`
+
+```strata
+select {
+  jobs.recv() as job => run(job),
+  results.send(last) as sent => sent except return,
+  clock.after(ms(100)) => flush(),
+}
+```
+
+- `select` waits until at least one arm is ready, runs the operation of one ready arm, and then its body. The other arms' operations don't happen.
+- A `recv` arm is ready when a value can be taken or the channel has ended. Its `as` binding is the `Option[T]`.
+- A `send` arm is ready when the value can be taken, or when no receiver is left. Its `as` binding, which a send arm must have, is the `Result[(), Closed]`.
+- `clock.after(d)` is ready once `d` has passed on that clock since the `select` began. It binds nothing.
+- When several arms are ready, which one runs is not promised. Under `strata test`, the seeded scheduler (section 9.7) chooses.
+
+### 9.5 `race` and cancellation
+
+```strata
+race {
+  fetch(primary) as page => page,
+  supervised fetch(mirror) as attempt => attempt except Panic { … },
+  clock.after(seconds(5)) => timed_out(),
+}
+```
+
+- `race` starts each arm's operation as a task. The first to end wins. Every other arm is cancelled, the `race` waits until each has stopped, then runs the winner's body with its `as` binding.
+- A `supervised` arm's binding is a `Result[T, Panic]`, and its panic is its result.
+- **Cancellation.** A cancelled task stops at its next cancellation point: any wait (`recv`, `send`, `await`, `select`, `race`, a sleep, the end of a `scope`, an I/O wait) and the back edge of every loop. It then unwinds as `return` would: what it holds is dropped, its copies of senders close, and the tasks it started are cancelled. Code between two cancellation points always runs to its end.
+- **Deadlines.** A deadline is a `race` against `clock.after(d)`. Cancellation reaches every task below the cancelled one, so every call made inside a raced arm is under its deadline, with nothing passed down.
+
+### 9.6 Values across tasks
+
+- A value given to a task (captured by `spawn`, sent on a channel, or given back by `await`) is copied, or moved when nothing else holds it, or shared when it is frozen (section 10).
+- No object is ever counted by two threads, so no count is atomic.
+- `strata run --copies` reports each copy made at a `spawn`, `send` or `await`, with its size and place.
+- Shared mutable state is an actor: one task owns the state and serves requests that arrive on a channel. Read-mostly state is published as frozen snapshots (section 10).
+
+### 9.7 Scheduling and deadlocks
+
+- Tasks are scheduled by the runtime (section 11), not the operating system: a task costs a small stack, not a thread. Nothing about their order is promised beyond what channels, `await` and `scope` give.
+- Under `strata test`, tasks run on a scheduler seeded per test. A failing order is reported with its seed, and the seed replays it.
+- **A deadlock is a panic.** When every task is waiting and no wait can end on its own (a real clock's timer can; a `VirtualClock`'s can't), the program stops and reports what each task waits on and where, with the number of sender copies each waited-on channel has left.
+- Time comes from a `Clock` capability (section 6). With `VirtualClock`, sleeps and `after` arms end in deadline order, each once everything else is waiting, so a test of timers takes no real time.
+
+### 9.8 Nodes
+
+Section 3 lists the nodes: `Scope`, `Spawn`, `Await`, `Select` and `Race` among the expressions, and `SelectArm` and `RaceArm`. Section 4 gives their tags.
