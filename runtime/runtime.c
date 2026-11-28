@@ -2051,6 +2051,7 @@ static Task *task_of(void *h) { return *(uint64_t *)h == TASK_MARK ? (Task *)h :
 typedef struct TaskScope {
   Task *first, *last;
   struct TaskScope *up;
+  int64_t alone_ended;  // tasks freed at their end, counted out at its end (`forget_task`)
 } TaskScope;
 
 
@@ -2251,9 +2252,6 @@ static void task_main(void *arg) {
     if (unhold_channel(held[i])) held[gone++] = held[i];
   }
   nheld = 0;
-  remove_waiter(t->run_of, &t->w);
-  me = NULL;
-  my_run = NULL;
   self_task = NULL;
   contained = NULL;
   task_origin = NULL;
@@ -2261,22 +2259,34 @@ static void task_main(void *arg) {
   k->tasks--;
   // freed at its end: nothing awaits it any more, and nothing it printed is kept
   _Bool alone = t->counted && t->ends == 0 && !t->faulted && !t->printed && t->scope_of;
-  if (alone) unlink_task(t);
+  if (alone) {
+    t->scope_of->alone_ended++;
+    unlink_task(t);
+    remove_waiter(t->run_of, &t->w);
+    me = NULL;
+    my_run = NULL;
+  }
   t->ctx = NULL;
-  t->done = 1;
-  wake_q(&t->waiters);
   pthread_mutex_unlock(&chan_lock);
   for (int64_t i = 0; i < gone; i++) free_channel(held[i]);
   if (alone) {
     if (t->cancel) __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
     free_task(t);
-    forget_task();
   }
 #ifdef STRATA_CORE_RT
-  // a carrier of the scheduler's own gives its free lists and tallies back
+  // a carrier of the scheduler's own gives its free lists and tallies back,
+  // before anyone sees the end (the last task's join ends the threaded mode)
   if (k->worker) strata_memory_thread_end();
 #endif
   pthread_mutex_lock(&chan_lock);
+  if (!alone) {
+    // (counted in its run until now: it ran until here, so it wasn't waiting)
+    remove_waiter(t->run_of, &t->w);
+    me = NULL;
+    my_run = NULL;
+    t->done = 1;
+    wake_q(&t->waiters);
+  }
   context_exit();
 }
 
@@ -2483,12 +2493,11 @@ void strata_task_drop(TaskEnd *e) {
   --t->ends;
   _Bool last = t->ends == 0 && t->released;
   _Bool alone = t->ends == 0 && !t->released && t->done && !t->faulted && !t->printed && t->scope_of;
-  _Bool unjoined = alone && !t->joined;
+  if (alone && !t->joined) t->scope_of->alone_ended++;
   if (alone) unlink_task(t);
   t->joined |= alone;
   pthread_mutex_unlock(&chan_lock);
   if (alone && t->cancel) __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
-  if (unjoined) forget_task();
   if (last || alone) free_task(t);
 }
 
@@ -2525,6 +2534,7 @@ void strata_scope_end(TaskScope *s) {
   pthread_mutex_unlock(&chan_lock);
   for (Task *t = s->first; t; t = t->next) join(t);
   open_scopes = s->up;
+  for (int64_t i = 0; i < s->alone_ended; i++) forget_task();
   for (Task *t = s->first; t; t = t->next) {
     // (inside a supervised task the panic is its own: the code leaves, cancelled)
     if (t->faulted && !(contained && contained->supervised)) {
@@ -3024,8 +3034,7 @@ static _Bool stuck(void) {
   // what each task waits on, and where, and the copies of its channel's sender left
   size_t cap = 256, len = 0;
   char *m = malloc(cap);
-  if (r->test) len = (size_t)snprintf(m, cap, "deadlock (schedule seed %llu: STRATA_SCHEDULE_SEED=%llu replays it): every task is waiting, so none can go on:", (unsigned long long)CUR->carrier->schedule_seed, (unsigned long long)CUR->carrier->schedule_seed);
-  else len = (size_t)snprintf(m, cap, "deadlock: every task is waiting, so none can go on:");
+  len = (size_t)snprintf(m, cap, "deadlock: every task is waiting, so none can go on:");
   for (Waiter *w = r->first; w; w = w->next) {
     char *st = w->frames ? stack_from(w->frames, w->counts, *w->runs) : strdup("");
     const char *o = w->origin ? w->origin : "";
@@ -3036,6 +3045,12 @@ static _Bool stuck(void) {
     len += (size_t)sprintf(m + len, "%s %s waits in %s%s, at %s%s%s%s", w == r->first ? "" : ";", w->task ? "a task" : (r->test ? "the test" : "main"), w->what, copies,
                            o, *o ? " -> spawn" : "", *o && *st ? " -> " : "", *st ? st : (*o ? "" : "its start"));
     free(st);
+  }
+  if (r->test) {
+    char seed[128];
+    snprintf(seed, sizeof seed, " (schedule seed %llu: STRATA_SCHEDULE_SEED=%llu replays this order)", (unsigned long long)CUR->carrier->schedule_seed, (unsigned long long)CUR->carrier->schedule_seed);
+    if (len + strlen(seed) + 1 >= cap) m = realloc(m, cap = len + strlen(seed) + 1);
+    memcpy(m + len, seed, strlen(seed) + 1);
   }
   Str *msg = str_c(m);
   free(m);
