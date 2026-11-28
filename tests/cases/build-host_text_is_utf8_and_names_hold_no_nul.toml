@@ -1,0 +1,34 @@
+# Text from outside is UTF-8: a file or a program's output that isn't is an
+# error, and so is standard input read whole (`read_all`), which also reports
+# a failed read (it gave the text read so far). A line of input, a variable
+# and an argument read bytes that aren't UTF-8 as U+FFFD (3 bytes each). A
+# path or argument holding a NUL byte is an error (C cut it there: `secret`
+# was read).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["sh", "-c", "printf 'ok\\377\\376\\n' > bad.txt; printf secret > secret; BAD=$(printf 'x\\300\\200y') ./prog \"$(printf 'a\\377b')\" < bad.txt"]
+stdout = '''
+Err(OtherFsError { path: "bad.txt", message: "the file isn't UTF-8 text" })
+Ok([111, 107, 255, 254, 10])
+error: a path can't hold a NUL byte
+false
+[5]
+8
+can't: the program's output isn't UTF-8 text
+can't: a program, argument, folder or variable can't hold a NUL byte
+8
+'''
+
+[[step]]
+run = ["sh", "-c", "./prog all < bad.txt; ./prog all < /; ./prog all < secret"]
+stdout = '''
+Err(InputError { message: "standard input isn't UTF-8 text" })
+Err(InputError { message: "Is a directory (os error 21)" })
+Ok("secret")
+'''
