@@ -665,7 +665,7 @@ from = "whole_arms.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file whole_arms.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in a: match arm: expected `Bool`, found `Int | String`
+error in a: match arm: expected `Bool`, found `String`
 error in b: match arm: expected `Int`, found `Sh`
 error in c: match arm: expected `Int`, found `Sh`
 error in d: match arm: expected `String`, found `Option[Int]`
