@@ -118,12 +118,11 @@ Each layer lists what it adds; nothing else exists yet.
 
 ### L3: tasks
 
-- `scope`, `spawn`, `await` on a single-threaded green scheduler; every wait and I/O wait through one park interface; a finished task freed when its handle is dropped.
+- `scope`, `spawn`, `await` on green tasks (lab trial 8, #709; user, 2026-11-29): one carrier thread per core, a task never moves between carriers, so counts stay plain; time slices checked at function entries and loop back edges; stacks reserved with a guard page (size per program, or per `spawn`); every wait and I/O wait through one park interface; every `extern c` call outside core on a helper thread while its task waits; a finished task freed when its handle is dropped.
 - Channels (a lock per channel, closed when the last sender is dropped), `select`, `race` and cancellation, supervised tasks; deadlines that nested calls inherit; a CPU loop cancellable at its back edge.
 - Values crossing tasks are copied, or frozen and shared; copies reported.
 - Shared mutable state is an actor: one task owns the state, others hold a handle (a sender) whose methods send requests with reply channels; the actor ends when the last handle is dropped. A shared capability (a database pool, a cache) is such a handle implementing the capability's trait. Read-mostly state is published as frozen snapshots on a watch channel (latest value only). Sketch in IDEAS.md "Shared state across tasks".
 - `Clock`, `VirtualClock`; a seeded scheduler for `strata test`, std mocks of network and files that inject faults.
-- Pinning a task to one thread, for C libraries with thread state.
 
 ### L4: numbers and layout
 
