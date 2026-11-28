@@ -94,7 +94,7 @@ fn tick(
   accs: Receiver[Int],
 ) -> String {
   step(mut s, t, scorer)
-  tx.send(t) except return
+  tx.send(t) except { () }
   s.acc = accs.recv() ?? -1
   show(s)
 }

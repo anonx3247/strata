@@ -3,7 +3,7 @@ fn main() {
   tx.close()
   scope {
     spawn {
-      tx.send(5) except return
+      tx.send(5) except { () }
       tx.close()
     }
   }

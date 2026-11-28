@@ -14,7 +14,7 @@ fn main(clock: SystemClock) {
   scope {
     spawn {
       clock.sleep(ms(100))
-      tx.send(1) except return
+      tx.send(1) except { () }
       tx.close()
     }
     tx.close()

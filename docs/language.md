@@ -674,7 +674,7 @@ fn squares(jobs: List[Int]) -> Int {
 }
 ```
 
-- `tx.send(v)` moves `v` into the channel, waiting while the buffer is full. It gives `Result[(), Closed]`: `Err(Closed)`, with the value dropped, once no copy of the receiver is left. `tx.send(v) except break` stops a producer loop then (also `except continue`, `except return`). `rx.recv()` returns `Some(v)`, or `None` once the channel has ended and is empty. `for v in rx` takes every value, then stops.
+- `tx.send(v)` moves `v` into the channel, waiting while the buffer is full. It gives `Result[(), NoReceiver]`: `Err(NoReceiver)`, with the value dropped, once no copy of the receiver is left. `tx.send(v) except break` stops a producer loop then (also `except continue`, `except return`). `rx.recv()` returns `Some(v)`, or `None` once the channel has ended and is empty. `for v in rx` takes every value, then stops.
 - Each holder closes its copy of the sender once (`tx.close()`); a task's copies close when it ends. The channel ends when every copy is closed.
 
 `select` waits on several operations and performs only the first one that becomes possible:

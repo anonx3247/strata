@@ -122,7 +122,7 @@ fn round(teams: List[Team], j: Int) -> String {
         None => 0,
       }
     }
-    htx.send(h) except return
+    htx.send(h) except { () }
     htx.close()
     // the main thread counts the shared teams meanwhile
     mut mine := 0

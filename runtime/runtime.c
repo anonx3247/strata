@@ -2192,6 +2192,7 @@ _Bool strata_was_unwound(void) { return unwound; }
 
 static void unlink_task(Task *t);
 static void forget_task(void);
+static _Bool stuck_run(struct Run *r, struct Waiter *self);
 
 // A task's code, on its own context. At its end its copies of senders
 // close (section 9.3: on any path, with no panic), whoever waits for it is
@@ -2267,6 +2268,7 @@ static void task_main(void *arg) {
     remove_waiter(t->run_of, &t->w);
     me = NULL;
     my_run = NULL;
+    if (t->run_of->first) stuck_run(t->run_of, NULL);
   }
   t->ctx = NULL;
   pthread_mutex_unlock(&chan_lock);
@@ -2288,6 +2290,8 @@ static void task_main(void *arg) {
     my_run = NULL;
     t->done = 1;
     wake_q(&t->waiters);
+    // the others may all be waiting now: a virtual clock moves, or that is a deadlock
+    if (t->run_of->first) stuck_run(t->run_of, NULL);
   }
   context_exit();
 }
@@ -3047,8 +3051,12 @@ give_up:
 // thread of the run waits and none of their waits ends by itself, a virtual
 // clock moves to its nearest deadline (1: look again), or the run is
 // deadlocked: a panic (the program ends; a test fails, its tasks stop).
-static _Bool stuck(void) {
-  Run *r = my_run;
+static _Bool stuck_run(Run *r, Waiter *self);
+static _Bool stuck(void) { return stuck_run(my_run, me); }
+
+// `stuck` for run `r`, `self` the waiter about to wait (NULL: a task of it
+// just ended, so none is).
+static _Bool stuck_run(Run *r, Waiter *self) {
   Waiter *next = NULL;
   for (Waiter *w = r->first; w; w = w->next) {
     if (!w->parked || w->timed) return 0;
@@ -3057,7 +3065,7 @@ static _Bool stuck(void) {
   if (next) {
     if (next->vdeadline > next->vt->now) next->vt->now = next->vdeadline;
     for (Waiter *w = r->first; w; w = w->next)
-      if (w->vt == next->vt && w != me && w->ctx) unpark(w->ctx);
+      if (w->vt == next->vt && w != self && w->ctx) unpark(w->ctx);
     return 1;
   }
   // what each task waits on, and where, and the copies of its channel's sender left
@@ -3096,7 +3104,7 @@ static _Bool stuck(void) {
     for (Waiter *w = r->first; w; w = w->next)
       if (w->task) cancel_task(w->task);
     for (Waiter *w = r->first; w; w = w->next)
-      if (w != me && w->ctx) unpark(w->ctx);
+      if (w != self && w->ctx) unpark(w->ctx);
     return 1;
   }
   pthread_mutex_unlock(&chan_lock);

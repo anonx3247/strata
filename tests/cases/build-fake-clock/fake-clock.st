@@ -43,7 +43,7 @@ fn main(clock: SystemClock) {
   r := scope {
     spawn {
       clock.sleep(ms(50))
-      tx.send(1) except return
+      tx.send(1) except { () }
       tx.close()
     }
     select {

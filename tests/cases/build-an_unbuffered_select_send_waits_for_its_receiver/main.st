@@ -19,7 +19,7 @@ fn stranded(clock: SystemClock) -> Bool {
         a.send(1) => true,
         clock.after(ms(300)) => false,
       }
-      b.send(7) except return
+      b.send(7) except { () }
       a.close()
       b.close()
       r

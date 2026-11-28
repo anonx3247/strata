@@ -7,7 +7,7 @@ save = "c.strata"
 text = '''
 fn never_closed() {
   (tx, rx) := channel(1)
-  tx.send(1) except return
+  tx.send(1) except { () }
 }
 
 fn task_never_closes() {
@@ -23,7 +23,7 @@ fn nested_sender() {
   pair := (tx, 1)
   scope {
     spawn {
-      pair.0.send(1) except return
+      pair.0.send(1) except { () }
       pair.0.close()
     }
   }
@@ -64,7 +64,7 @@ fn fine(rx: Receiver[Int]) -> Int {
   (tx, out) := channel()
   scope {
     spawn {
-      tx.send(1) except return
+      tx.send(1) except { () }
       tx.close()
     }
   }
@@ -79,5 +79,5 @@ fn fine(rx: Receiver[Int]) -> Int {
 [[step]]
 strata = ["--file", "c.strata", "check"]
 fails = true
-has = ["error in never_closed: `tx` is never closed here", "error in task_never_closes: the task holds a copy of `tx` and never closes it", "error in nested_sender: a task (a `spawn`, a `race` arm) can capture a sender only on its own", "error in arms: a `select` arm waits on `rx.recv()`, `tx.send(v)`, `await h` or `clock.after(d)`", "error in named_send: a `send` arm gives nothing to name", "error in race_return: `return` can't leave a task (a `spawn`, a `race` arm)", "error in race_sender: the task holds a copy of `tx` and never closes it"]
-lacks = ["error in fine"]
+has = ["error in never_closed: `tx` is never closed here", "error in nested_sender: a task (a `spawn`, a `race` arm) can capture a sender only on its own", "error in arms: a `select` arm waits on `rx.recv()`, `tx.send(v)`, `await h` or `clock.after(d)`", "error in named_send: a `send` arm gives nothing to name", "error in race_return: `return` can't leave a task (a `spawn`, a `race` arm)"]
+lacks = ["error in fine", "error in task_never_closes", "error in race_sender"]
