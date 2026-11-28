@@ -1966,17 +1966,29 @@ static int64_t mono_ns(void) {
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
+#ifndef __APPLE__
+// `chan_cond`'s timed waits on the monotonic clock.
+__attribute__((constructor)) static void chan_cond_monotonic(void) {
+  pthread_condattr_t a;
+  pthread_condattr_init(&a);
+  pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
+  pthread_cond_init(&chan_cond, &a);
+  pthread_condattr_destroy(&a);
+}
+#endif
+
 // Wait on `chan_cond` (holding `chan_lock`) until woken or `deadline`
-// (monotonic) has come. `pthread_cond_timedwait` takes the wall clock.
+// (monotonic) has come, never by the wall clock.
 static void wait_until(int64_t deadline) {
   int64_t left = deadline - mono_ns();
   if (left <= 0) return;
-  struct timespec now, at;
-  clock_gettime(CLOCK_REALTIME, &now);
-  int64_t abs = (int64_t)now.tv_sec * 1000000000 + now.tv_nsec + left;
-  at.tv_sec = abs / 1000000000;
-  at.tv_nsec = abs % 1000000000;
+#ifdef __APPLE__
+  struct timespec rel = {(time_t)(left / 1000000000), (long)(left % 1000000000)};
+  pthread_cond_timedwait_relative_np(&chan_cond, &chan_lock, &rel);
+#else
+  struct timespec at = {(time_t)(deadline / 1000000000), (long)(deadline % 1000000000)};
   pthread_cond_timedwait(&chan_cond, &chan_lock, &at);
+#endif
 }
 
 int64_t strata_host_now(void) { return mono_ns(); }
@@ -2853,14 +2865,20 @@ char *strata_cstr(Str *s, Str *callee) {
 
 void strata_cstr_free(char *c) { free(c); }
 
-// A string C returned, copied (C keeps its own); NULL is a fault.
+static size_t utf8_valid(const char *text, size_t n);
+
+// A string C returned, copied (C keeps its own); NULL, or text that isn't
+// UTF-8, is a fault.
 Str *strata_str_from_c(const char *c, Str *callee) {
-  if (!c) {
-    Str *m = strata_concat_owned(strata_concat_owned(str_c("`"), (strata_dup(callee), callee)), str_c("` returned NULL for a `String`"));
+  const char *why = !c ? "` returned NULL for a `String`" : NULL;
+  size_t n = c ? strlen(c) : 0;
+  if (c && utf8_valid(c, n) != n) why = "` returned text that isn't UTF-8 for a `String`";
+  if (why) {
+    Str *m = strata_concat_owned(strata_concat_owned(str_c("`"), (strata_dup(callee), callee)), str_c(why));
     soft_fault(4, m);
     return NO_STR;
   }
-  return str_c(c);
+  return str_from(c, (int64_t)n);
 }
 
 // ---- generated values (`mock`) ----
@@ -3324,11 +3342,18 @@ static void tbl_hold(int64_t *xs, int64_t n, int64_t kind) {
     for (int64_t i = 0; i < n; i++) strata_int_dup(xs[i]);
 }
 
+// A used slot for entry `e` under `tag`. An entry number takes 32 bits: a
+// table of more entries is a fault.
+static int64_t tbl_used_slot(int64_t tag, int64_t e) {
+  if (e + 1 > (int64_t)0xFFFFFFFF) strata_fault(6, str_c("a set or a dict holds at most 2^32 - 2 entries"));
+  return tag << 32 | (e + 1);
+}
+
 // Entry `e`, of mixed hash `m`, in the first free slot from its own.
 static void tbl_place(int64_t *s, int64_t cap, uint64_t m, int64_t e) {
   uint64_t i = m & (uint64_t)(cap - 1);
   while (s[i]) i = (i + 1) & (uint64_t)(cap - 1);
-  s[i] = tbl_tag(m) << 32 | (e + 1);
+  s[i] = tbl_used_slot(tbl_tag(m), e);
 }
 
 static List *tbl_slots(int64_t cap) {
@@ -3440,7 +3465,7 @@ static Tbl *tbl_of(int64_t *d, int64_t n, TblHash h, TblCmp c, int64_t dict, int
       for (uint64_t at = mm & (uint64_t)(cap - 1);; at = (at + 1) & (uint64_t)(cap - 1)) {
         int64_t v = s[at];
         if (!v) {
-          s[at] = tag << 32 | (m + 1);
+          s[at] = tbl_used_slot(tag, m);
           pos[m++] = i;
           break;
         }
@@ -5541,8 +5566,11 @@ static _Bool parse_float_trimmed(Str *t, double *out) {
 // A float with `p` decimals, by the C library, with core.rt too, as
 // `strata_show_float`.
 Str *strata_show_float_fixed(double x, int64_t p) {
+  // (a double has at most 309 digits before its point)
+  if (p < 0 || p > 2147483647 - 400) strata_fault(6, str_c("a float's precision is more digits than C can print"));
   int n = snprintf(NULL, 0, "%.*f", (int)p, x);
-  char *tmp = malloc((size_t)n + 1);
+  char *tmp = n < 0 ? NULL : malloc((size_t)n + 1);
+  if (!tmp) strata_fault(6, str_c("out of memory"));
   snprintf(tmp, (size_t)n + 1, "%.*f", (int)p, x);
   // the locale's point (one byte or more) written as `.`
   int len = 0;

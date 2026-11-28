@@ -1,0 +1,12 @@
+# A `Float` is finite: `float_from_bits` gives `None` for the bits of an
+# infinity, as for a NaN's (it gave `Some(inf)`).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+stdout = "Some(1.0)\nNone\nNone\nNone\nSome(1.7976931348623157e+308)\n"
