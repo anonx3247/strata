@@ -81,6 +81,9 @@ Strata expressions over `Int`, `Bool`, `String` (no operations), `List[T]`, func
   - `contains_append(xs, ys, k)`: `contains(xs + ys, k) == (contains(xs, k) || contains(ys, k))`
   - `set_push(xs, x)`: `set(xs + [x]) == set_with(set(xs), x)`
   - `slice_step(xs, i)`: `requires 0 <= i && i < len(xs)`, `take(xs, i + 1) == take(xs, i) + [at(xs, i)]`
+  - `take_next(xs, i)`: `requires 0 <= i`, `take(xs, i + 1) == take(xs, i) + take(drop(xs, i), 1)`
+  - `drop_some(xs, i)`: `requires 0 <= i && i < len(xs)`, `match drop(xs, i) { [] => false, [_, .._] => true }`
+  - `slice_next(xs, i)`: `requires 0 <= i && i < len(xs)`, `match drop(xs, i) { [] => false, [t, .._] => take(xs, i + 1) == take(xs, i) + [t] }`: `slice_step` without `at`, so its native proof needs no element of an empty list
   - `all_frame(xs, p, q)`: `requires all(xs, p)`, `requires forall(x -> p(x) ==> q(x))`, `all(xs, q)`
 
 ## Proof steps
