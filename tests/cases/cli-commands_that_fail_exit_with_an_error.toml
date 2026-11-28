@@ -1,0 +1,79 @@
+# commands that fail say so in their exit code: `parse` of text that
+# doesn't parse, `--file F add` of a file that doesn't exist (which
+# changes nothing), and a `verify` selection that names nothing, in every
+# mode
+
+[[step]]
+write = "bad.st"
+text = "fn ("
+
+[[step]]
+strata = ["parse", "bad.st"]
+code = 1
+has = ["error: "]
+
+[[step]]
+write = "good.st"
+text = "fn one() -> Int { 1 }\n"
+
+[[step]]
+strata = ["parse", "good.st"]
+has = ["one"]
+
+[[step]]
+strata = ["--file", "x.strata", "add", "missing.st"]
+fails = true
+has = ["missing.st"]
+
+[[step]]
+run = ["sh", "-c", "test ! -e x.strata"]
+
+[[step]]
+run = ["mkdir", "shop"]
+
+[[step]]
+strata = ["init"]
+dir = "shop"
+
+[[step]]
+save = "shop/main.strata"
+text = '''
+pub fn one() -> Int {
+  1
+}
+'''
+
+[[step]]
+strata = ["verify", "nosuch"]
+dir = "shop"
+fails = true
+has = ["`nosuch` names no definition and no module"]
+
+[[step]]
+strata = ["verify", "nosuch", "--termination"]
+dir = "shop"
+fails = true
+has = ["`nosuch` names no definition and no module"]
+
+[[step]]
+strata = ["verify", "nosuch", "--obligations"]
+dir = "shop"
+fails = true
+has = ["`nosuch` names no definition and no module"]
+
+[[step]]
+strata = ["verify", "nosuch", "--fuzz"]
+dir = "shop"
+fails = true
+has = ["`nosuch` names no definition and no module"]
+
+# `module:main` is the root module
+[[step]]
+strata = ["verify", "module:main", "--termination"]
+dir = "shop"
+has = ["fn one"]
+
+[[step]]
+strata = ["view", "module:main", "--level", "1"]
+dir = "shop"
+has = ["one"]

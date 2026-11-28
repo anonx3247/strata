@@ -1,0 +1,41 @@
+# a git dependency's URL, rev, tag or branch starting with `-` is refused
+# before git runs: `--upload-pack=CMD` would run CMD
+
+[[step]]
+write = "app/strata.toml"
+text = '''
+name = "app"
+[deps]
+json = "--upload-pack=touch pwned;false"
+'''
+
+[[step]]
+strata = ["--file", "app/", "edit", "main", "--as-given"]
+text = "fn main() { print(1) }\n"
+any_code = true
+
+[[step]]
+strata = ["check"]
+dir = "app"
+env = { "STRATA_CACHE" = "$TMP/cache" }
+fails = true
+has = ["can't start with `-`"]
+
+[[step]]
+run = ["sh", "-c", "find . -name pwned | wc -l | tr -d ' '"]
+stdout = "0\n"
+
+[[step]]
+write = "app/strata.toml"
+text = '''
+name = "app"
+[deps]
+json = { git = "file:///nowhere/json.git", rev = "--output=pwned" }
+'''
+
+[[step]]
+strata = ["check"]
+dir = "app"
+env = { "STRATA_CACHE" = "$TMP/cache" }
+fails = true
+has = ["can't start with `-`"]

@@ -4,8 +4,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Verification (soundness)
 
-- [ ] **Header `deps` are never checked, but verify's cache keys follow them.** verify keys its verdicts on the hashes of the definitions a file holds (`main.content_entries`), and a header entry's name is checked against its definition when read (`binary.entry_with`), but each entry's `deps` are trusted: a wrong list leaves a dependency out of the keys of what reaches it. Compile-time values' keys (`main.lib_hashes`) still read the header's code hashes.
-  Where: main.keys_over (`deps`), main.lib_hashes; binary.entry_with. Source: review front-end; verify-soundness-2 PR. Confidence: likely.
+- [ ] **Compile-time values' keys read the header's code hashes.** `main.lib_hashes` keys a compile-time value by the code hashes the library files' headers give, not the definitions' own (`content_entries`); verify's keys take each definition's dependencies from its code too (`store.graph`) since PR verify-soundness-3.
+  Where: main.lib_hashes. Source: review front-end; verify-soundness-2 PR. Confidence: likely.
 - [ ] **An unfolded recursive definition is only as sound as termination's verdict.** For a function in `Methods.unfold`, `define_fn` declares `fn:KEY` and defines `def:KEY` as the body with recursive calls as `fn:KEY` applications. `rec_use` then asserts `(= (fn:KEY args) (def:KEY args))` at each use, two levels deep.
   Where: smt.rec_use, smt.define_fn (rec branch), smt.rec_call, smt.call (`contains(vc.methods.unfold, name)`). Source: review prover. Confidence: likely.
 - [ ] **Scalar merges are not shared: term text doubles at each conditional update.** `share` is applied to list lengths, arrays, tags and datatype terms (`merge` around 6289-6334, `share_deep`), but not to scalars. After `if c1 { x = x + 1 }`, x is `(ite c1 (+ x0 1) x0)`, with x0 twice.
@@ -16,24 +16,14 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: fuzzer. Source: ledger V23 (STRATA-ISSUES 0.3.4). Confidence: likely.
 - [ ] **A cached verdict can go stale when a callee's body changes a caller's errors.** A function's key holds its callees' interfaces only (`"interface " + e.interface` for any `fn` not in `run`). Some of a caller's errors depend on a callee's body.
   Where: compiler.checked.keys_of; main.loaded_check; check.type_errors_with (`on_type`, `calls_on_type`). Source: review checker. Confidence: likely.
-- [ ] **`ensures it == e` replaces the body as the function's definition.** `body := match defining_ensures(vc, f) { Some(e) => eval(mut vc, e), None => eval(mut vc, f.body) }`. Contracts see through the function as `e`, whether or not that ensures is proven.
-  Where: smt.defining_ensures, smt.define_fn. Source: review prover. Confidence: sure.
 - [ ] **Strings with code points past U+2FFFF are modelled wrongly.** Strings and regex classes are modelled only up to U+2FFFF, while the model calls itself exact, so code points above it are modelled wrongly.
   Where: smt.builtin (`chr`: `(=> (<= x 196607) (= c (str.from_code x)))`, `ord`: `str.to_code`), smt.max_char, std.regex.smt_ranges/max_smt_char; std.regex.smt_ranges, std.regex.max_smt_char; std.regex.smt_ranges, to_smt, smt_model. Source: review prover; review std. Confidence: likely.
 - [ ] **Structural bounds modelled as closed records.** For `[T: { id: Int, .. }]`, `T` is inserted into `vc.types` as a record with only those fields, with the claim "`f` can only read them (it makes no value of `T` and compares none)".
   Where: smt.rows_as_records. Source: review prover. Confidence: possible.
-- [ ] **`ForPat` arms are taken as never matching.** An unexpanded `ForPat` arm gets the condition `false`. Its body runs on a dead path, so every check in it is proven vacuously, and the "some arm matches" obligation leaves it out.
-  Where: smt.pattern (`ForPat { .. } => "false"`), main.verified_decls (`if derives { expand_in(...) } else { sweet0 }`). Source: review prover. Confidence: possible.
-- [ ] **Unresolved method calls bound by a unique name suffix over all functions.** When `method_call` finds nothing, any single function anywhere in core, std and the program whose qualified name ends with `.name` is called with the receiver as an argument.
-  Where: smt.call (fallback `keys(vc.fns).filter(k -> ends_with(k, "." + name))`). Source: review prover. Confidence: possible.
-- [ ] **Loop havoc may miss a variable changed through `mut`.** Only `MutExpr(MethodCall { recv })` and the arguments `passed_mut` finds from a declaration count as changes. `method_params` takes the first trait declaring a method of that name (`[d, ..] => Some(d.params)`).
-  Where: smt.changed_vars, smt.passed_mut, smt.method_params. Source: review prover. Confidence: possible.
 - [ ] **Two transparency analyses with different rules.** `methods_of` sets `Methods.seen` from `smt.transparency`. Termination's encodings run with that. `verify` then replaces it with termination's `seen_through`. The two `cannot_fail` differ. smt's treats every trait method call as `ContractOnly`.
   Where: smt.transparency + smt.cannot_fail + smt.callee_seen vs termination.cannot_fail + termination.seen_through. Source: review prover. Confidence: sure.
 - [ ] **Recursive calls in `spawn`/`scope`/`race`/`await`/`select`/`comptime` are not looked at.** The arm that recurses lists `Interp | IfExpr | Binary | Unary | ListExpr | TupleExpr | CtorExpr | FieldOf | IsExpr | Return | Try | MutExpr | Fallback`.
   Where: termination.struct_expr (the last arm, `_ => ()`). Source: review prover. Confidence: sure.
-- [ ] **`self.field.m()` assumed smaller in an implementation of `m`.** The edge is dropped, not checked. The call dispatches to the field type's implementation, which can rebuild a value of the original type around its own `self` and call `m` again.
-  Where: termination.calls_in (`smaller := st.own != "" && trait_node(name) == st.own && self_field(recv)`). Source: review prover. Confidence: likely.
 - [ ] **A `for` over an adapter of a value whose type termination can't read stays unknown.** `termination.expr_type` reads types from bindings in scope, calls of the program's functions, builtins whose overload the arguments' types settle, fields, tuples, lists, and `match`/`if` values whose branches agree. It reads no type from a block with statements, a lambda parameter without a written type, a builtin result whose overload or type arguments aren't settled (`get(d, k)` with `d` a `Dict` literal), or a `match` with a branch it can't type. 28 compiler/ functions are unknown this way (`codegen.builtin_call`'s `drop(args, 1)`, `smt.shape`'s `rc.fields ?? []`), 20 compiler/ and 2 std for a `for` over a value the encoder doesn't model (`check.union_conflicts`, `std.orm.Query.all`).
   Where: termination.expr_type, termination.source_of. Source: termination-modelling PR. Confidence: sure.
 - [ ] **A method call on a receiver of unknown type reaches every type's own method of that name.** Sound but imprecise: `d.members.filter(..).map(..)` in std.json.tags_of reached `std.array.Array.map`; it is proven now only because `Array.map` is. The checker's resolution (`check.mark_method_calls`, #626) tags a call only as a trait's or "other", not with the receiver's type, so it can't narrow these.
@@ -44,16 +34,16 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: smt.element_at → smt.instance → smt.subst_val. Source: review prover. Confidence: sure.
 - [ ] **Counterexample replay crashes.** STRATA-ISSUES.md #4c: "crash (signal 11) in: strata_verify_replay_0" on nested, mutually recursive types with `Natural`-refined fields. `build` fails too.
   Where: main.replay (strata_verify_replay_0). Source: review prover. Confidence: sure.
-- [ ] **`build` and `verify` disagree on what is proven.** STRATA-ISSUES.md (ob-verify): "`strata build` lists 35 clauses as 'not proven' that `strata verify` reports as proven".
-  Where: verify paths (see "Three different ways to turn solver output into verdicts"). Source: review prover; ledger V22. Confidence: sure.
+- [ ] **`build` and `verify` may still disagree on what is proven.** STRATA-ISSUES.md (ob-verify): "`strata build` lists 35 clauses as 'not proven' that `strata verify` reports as proven". One cause fixed in PR verify-soundness-3: an `ensures`, `assert` or call's `requires` holding a lambda was named with its parameters typed by `verify` and untyped by codegen, so `build` kept it. Codegen still matches checks by their text (`codegen.proven`, `check_hit`); the 35 were not re-counted.
+  Where: codegen.proven, codegen.proven_fn, main.proofs_lines, main.check_key. Source: review prover; ledger V22. Confidence: possible.
 - [ ] **Refined fields of recursive types make the solver reject checks.** STRATA-ISSUES.md (sql arms): "the solver itself reported this as its own bug". Not reproduced 2026-11-28 with `type Expr = | Lit(Int where it >= 0) | Add { l: Expr, r: Expr, n: Int where it > 0 }` (proven); the sql arms' own type is still to try.
   Where: smt sorts / datatype declarations. Source: review prover; ledger V8, V9. Confidence: sure.
 - [ ] **A literal in an arm that can't be taken fails a `where it` result refinement at compile time.** `fn h(v: Int) -> Bool where it { match Some(v) { Some(s) => s == v, None => false } }` is rejected: "refinement violated at compile time in the value `h` returns: false does not satisfy `Bool where it`". The `None => false` arm is never taken.
   Where: check (compile-time refinement of a function's result). Source: smt-datatypes. Confidence: sure (reproduced).
 - [ ] **smt finds core.real by function name.** `real_record` takes a function for one of core.real's when its last name part starts with `real_` or it holds `Real.`, so a program's own `real_…` function reads `Real` as a record (REBUILD rule 12).
   Where: smt.real_record, smt.builtin_key. Source: smt-datatypes. Confidence: sure (by reading).
-- [ ] **A trait method called through a generic `[T: Div]` is proven though `Int.div` requires `other != 0`.** `fn generic[T: Div](a: T, b: T) -> T { a.div(b) }` is proven by the solver and refuted by the cross-check (`generic(0, 0)`). A call on a receiver of a known type now checks its implementation's `requires` (`smt.with_impl_contract`), and one through `method_call` whose implementation isn't known is unknown (`smt.impl_requires`), but the generic call doesn't reach `method_call`. An implementation's `requires` stronger than its trait's isn't reported on the `impl` either.
-  Where: smt (the generic method call's path, not found), smt.impl_requires; core.ops impl Div/Rem for Int. Source: PR runtime-memory-safety; verify-soundness-2 PR. Confidence: sure (reproduced).
+- [ ] **An implementation's `requires` stronger than its trait's isn't reported on the `impl`.** `impl Div for Int` requires `other != 0`, which `Div.div` doesn't. A call through a bound is unknown for it (`smt.impl_requires`), but the `impl` itself is not flagged.
+  Where: smt.impl_requires; core.ops impl Div/Rem for Int. Source: PR runtime-memory-safety; verify-soundness-2 PR. Confidence: sure.
 - [ ] **A selector of several core names finds only the first.** `strata --file core verify 'core.gen.shift_out,core.float.two_to'` says "`core.float.two_to` names no definition and no module"; each name alone is found.
   Where: the verify selector (main). Source: smt-datatypes. Confidence: sure (reproduced).
 - [ ] **`verify` loses the value under `x!` for capability or trait calls in std.** When `x` is a call on a capability or a trait inside std, the facts about `x!` are lost.
@@ -80,6 +70,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: smt.text_hash, smt.run_script, smt.run_scripts (non-pooled path, `seen` by `text_hash(flags + script)`). Source: review prover. Confidence: sure.
 - [ ] **`cannot_fail` accepts calls of non-`Var` callees and doesn't look at `let` annotations.** `Call { callee: FieldOf … }` (a stored function) passes as "cannot fail". A `let x: Nat = e` (a run-time check when not proven) isn't considered. Such functions become transparent and are seen through as total.
   Where: termination.cannot_fail (`_ => true`), smt.cannot_fail (`_ => SeeThrough`). Source: review prover. Confidence: possible.
+- [ ] **`cannot_fail` doesn't look at a function's `ensures`.** An `ensures` not proven stays a runtime check that can fail, yet both `cannot_fail`s look only at `pre` and the body, so such a function is seen through in contracts as total.
+  Where: smt.cannot_fail, termination.cannot_fail. Source: PR verify-soundness-3. Confidence: likely.
 - [ ] **The lemma gate only fires for `Unknown`.** `Assumed(names)` (a callee marked `terminates`) and `None` (not analysed) pass. An induction then rests on a `terminates` mark, and the verdict says only "proven".
   Where: main.verify_program (lemma gate). Source: review prover. Confidence: sure.
 - [ ] **Loops stepping an `I64` counter are reported "may not terminate" unless the counter's lower bound is shown.** The bound `inner - j` of an `I64` counter wraps when `j` may be negative, so it is shown to go down only with `j >= 0` in the condition or an invariant (`std.array.gather` needed `invariant j >= 0`). Nothing derives that bound from the counter starting at 0 and only going up.
@@ -103,6 +95,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
+- [ ] **Union arms are told apart by head only in coverage.** In `match x { Option[Int] => …, Option[Float] => … }` on an `Option[Int] | Option[Float]`, the second arm is "unreachable: the arms above already cover it".
+  Where: check.check_coverage (union members by head). Source: codegen-wrong-values PR. Confidence: likely.
 - [ ] **A concrete value isn't taken as a trait value in `+` and `==`.** With `xs: List[Out]`, `xs + [Tally { n: 7 }]` gives "`+` operands: expected `List[Out]`, found `List[Tally]`"; with `one: Shape`, `one == Square { side: 1.0 }` gives "`==` operands: expected `Shape`, found `Square`". A `let` with the trait type takes both. Codegen builds the original forms, but `one == Square { side: 1.0 }` gave `false` (the golden recorded it), where `one == same` with `let same: Shape = Square { side: 1.0 }` gives `true`. `codegen-constructs` (trait_places) and `codegen-programs-4` (methods_and_traits) go through a `let` until this is fixed.
   Where: compiler.check, binary operators' operand types (no wanted type from the other operand). Source: build-fails-on-errors PR. Confidence: sure.
 - [ ] **Integer patterns at or past 2^62 are called unreachable.** `check.int_max()` is `4611686018427387903` and `int_min()` its negation: the ranges `check_coverage` works with end there, so `match n { 4611686018427387904 => …, _ => … }` gives "unreachable match arm `4611686018427387904`: the arms above already cover it", though `Int` has no bound. `build-bigint` builds with `--ignore-check-errors` until this is fixed.
@@ -289,42 +283,20 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure.
 
-- [ ] **A union with two members of the same head reads under the wrong tag.** Widening into `List[Int] | List[String]` reads the list under the wrong tag (wrong results).
-  Where: codegen (unions). Source: ledger G3 (#577). Confidence: likely.
 - [ ] **Refinements inside a generic record's type arguments are not checked at run time.** A `Box[Cents]` holding a negative value doesn't fault.
   Where: codegen (run-time checks). Source: ledger G5 (#570). Confidence: likely.
-- [ ] **A union holding a tuple returned by a call prints its first element.** `let u: Int | (Int, Int) = dm(8, 3)` prints `2`.
-  Where: codegen (unions). Source: ledger G9 (#542). Confidence: likely.
-- [ ] **A `for i in a..b` counter adds 1 to the raw word, also when `a` is a big integer.** The counting path takes `lo` and `hi` as `Int` words, with no test that they are small. A big `Int` is a handle outside [-2^62, 2^62) (runtime.c `big_at`), so `add 1` turns it into another handle.
-  Where: codegen.for_loop (st:15315, 15405 `{next} = add i64 {i}, 1`). Source: review codegen. Confidence: likely.
-- [ ] **A Float's hash is its bits, but `==` is `fcmp oeq`.** `0.0 == -0.0` holds, but their hashes differ. So a `Set[Float]` can hold both, and a `Dict` lookup of `-0.0` can miss the key `0.0`.
-  Where: codegen.hash_helper (st:8118 `TBool | TFloat => to_slot` = `bitcast double to i64`), equal (6820 `fcmp oeq`). Source: review codegen. Confidence: likely.
-- [ ] **`?` passes the failure through without converting it to the function's result type.** The fail path is `give_result(g, V { ..v, ty: better(g.ret, v.ty) })`. `better` keeps `g.ret`'s type but does no representation change. When the function's error type is a union (`Result[T, A | B]`) and `v`'s is a member `A`, a boxed member would need `to_union`.
-  Where: codegen.try_want (st:17091). Source: review codegen. Confidence: possible.
 - [ ] **No type checks and no verifier on the fast IR path.** `value(r, t)` returns a local of whatever type it has, never compared with `t`, so `store i64 %p` with `%p` a `ptr` builds an invalid instruction. LLParser would reject it (known bug #6 shows codegen does make such IR).
   Where: ir.c value (st:429), instruction, read_module; no `LLVMVerifyModule` anywhere in compiler/c. Source: review codegen. Confidence: sure.
-- [ ] **The pattern `Ok(())` doesn't compile.** `Ok(_)` does.
-  Where: codegen (patterns). Source: ledger G1 (#574). Confidence: likely.
-- [ ] **A `_ =>` arm of a union match doesn't narrow in compiled code.** `c.x` there is "not compiled yet".
-  Where: codegen (match). Source: ledger G2 (#577). Confidence: likely.
-- [ ] **`Shop.line(s, x)` (own `self` method called on the type) doesn't compile.** Codegen reports "`Shop` without its fields".
-  Where: codegen (methods). Source: ledger G4 (#570). Confidence: likely.
-- [ ] **A `match` giving a `U64` with a literal `0` in one arm crashed at run time.** Not reduced.
-  Where: codegen. Source: ledger G6. Confidence: possible.
-- [ ] **A list holding an `Option[Int]` and an `Option[Float]` makes invalid IR.** LLVM refuses a `switch` with duplicate cases.
-  Where: codegen. Source: ledger G7. Confidence: likely.
-- [ ] **`x := setting(k) ?? d` with `k` unset compiles to an undefined value.** LLVM reports "use of undefined value %v.x".
-  Where: codegen (`??`). Source: ledger G8 (#495). Confidence: likely.
-- [ ] **A lambda with no expected type gets `()` as its parameter type.** `r := R { f: Some(x -> x) }` called in a generic function makes IR that LLVM rejects.
-  Where: codegen (lambdas). Source: ledger G10 (#450). Confidence: likely.
 - [ ] **Long list literals need about 5 GB at 20,000 elements.** `cli-long_list_literals_compile_in_linear_time` passes on output but not memory.
   Where: codegen (list literals). Source: ledger P2. Confidence: likely.
 - [ ] **The temporary file name does not include the PID.** Two processes writing the same entry write the same temporary file. One can rename it into place while the other has truncated and is rewriting it, so a reader sees a torn entry.
   Where: cache.write_entry (`tmp := path + ".tmp-" + sha256_hex(path + text)`), write_entry_bytes (`… + to_string(len(bytes))`). Source: review codegen. Confidence: likely.
 - [ ] **Cancellation checks match methods by name.** `Fixed.take` checks for cancellation because `Line.take` waits.
   Where: codegen (cancellation). Source: ledger G13 (#435). Confidence: likely.
-- [ ] **Equal `SortedDict`s can compare unequal.** Two with the same entries can have different tree shapes, and `==` compares shapes.
-  Where: std.collections / codegen ==. Source: ledger G20 (#448). Confidence: likely.
+- [ ] **A `List` of a union's member where a list of the union is wanted is not converted.** `let zs: List[Int | String] = ys` with `ys: List[Int]`, and `xs + ys` with `xs: List[Int | String]`, keep `ys`'s unboxed elements, read as boxes: a crash. A list literal added (`xs + [3]`) is converted.
+  Where: codegen.converted (no `(TList(TUnion), TList(member))` case), codegen.apply (`+` on lists). Source: codegen-wrong-values PR. Confidence: sure.
+- [ ] **`==` on a type with its own `Eq` compares part by part inside a list or a dictionary.** Two `SortedDict`s with the same entries in trees of other shapes are `==`, but `[a] == [b]` is false (core.ops `Eq`'s doc says so).
+  Where: codegen eq helpers (`helper(mut g, "eq", t)`), core.ops `Eq`. Source: codegen-wrong-values PR. Confidence: sure.
 - [ ] **Remaining codegen gaps.** `[]` in a record literal, a list of a union of records inside a run-time `ensures`, the built-in `level_or_empty` on a Dict, the constructor `Cancel` in `strata_run_call`.
   Where: codegen. Source: ledger G21 (#455 partial). Confidence: possible.
 - [ ] **Cold and warm builds of the same compiler differ by a few bytes.** `compile_part` reads parts with LLVM's IR parser, not c/ir.c's; one `eval` function's alignment differs.
@@ -340,66 +312,30 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Runtime and core
 
-- [ ] **A task whose handle crossed to another thread is never freed.** `release_scope` keeps a `shared` task, with its result, so that an `await` after the scope's end reads it; nothing counts the handle's copies, so the record and the result stay until the program ends (`STRATA_MEMORY=check` reports a result that holds objects as live).
-  Where: runtime.c release_scope, strata_task_share; codegen cross_fn (Task). Source: PR runtime-memory-safety. Confidence: sure.
-- [ ] **A test's start forgets the senders its thread holds, so a later `close` of one faults.** `strata_run_begin` calls `forget_senders()`, which drops this thread's `held` entries without closing them (`senders` stays up). A `close` of such a sender after the test began fails `unhold_sender` and faults with "`close` of a sender this task doesn't hold, or has closed already", and the channel's receivers never see it end.
-  Where: runtime.c forget_senders, strata_run_begin, strata_channel_close. Source: PR #621 (runtime-uaf). Confidence: likely.
-- [ ] **Per-thread free lists only go back when the thread ends (producer/consumer grows without bound).** A freeing thread pushes onto its own `heap` list. `refill` only takes from the shared list, and `strata_memory_thread_end` gives lists back at thread end. A consumer that frees what a producer allocated hoards the blocks, and the producer keeps carving new chunks.
-  Where: core.rt.strata_free (threaded branch), refill, strata_memory_thread_end. Source: review core-runtime; ledger R3. Confidence: sure.
-- [ ] **Host strings are never checked to be UTF-8.** Each builds the `String` with `str_from(buf, len)` and no check. IDEAS.md "Known gaps": "`Files.read` (`host_read_file`) and `Console.read_line` don't check that the bytes are UTF-8 … it should be an `FsError`".
-  Where: runtime.c strata_host_read_file, strata_host_read_line, strata_host_read_stdin, strata_host_env_var, strata_host_args, strata_host_run (output); strata_str_from_c (every `extern c` `String` result: std.sqlite checks its own text); std_net's `net_text` uses `utf8_prefix`. Source: review core-runtime; ledger R1. Confidence: sure.
+- [ ] **A `String` from `extern c` isn't checked to be UTF-8.** `strata_str_from_c` copies the C string's bytes as they are, so text that isn't UTF-8 reaches Strata code (the string functions then read each code point as a lead byte and its continuation bytes, and an invalid one as U+FFFD). The host's own text is checked or read as U+FFFD since PR runtime-concurrency-strings.
+  Where: runtime.c strata_str_from_c. Source: review core-runtime; ledger R1. Confidence: sure.
 - [ ] **`Taken` is a `FiniteIterator` over any iterator, but its `next` need not end.** The `take` doc says "Finite even when this iterator is not", and the `FiniteIterator` doc says "`verify` proves that a `for` loop over one ends".
   Where: core.iter `impl[I: Iterator[T], T] FiniteIterator[T] for Taken[I, T]` (core.iter.st:124); `Filtered.next`'s `loop`. Source: review core-runtime. Confidence: likely.
 - [ ] **The JIT never frees modules.** `jit_fuzz_load` keeps up to 4096 (`static LLVMOrcLLJITRef fuzz_jits[4096]`), so a long-lived process grows with every `check`, then fails with "too many modules compiled".
   Where: compiler/c/jit.c. Source: ledger R2. Confidence: sure.
-- [ ] **`send` after this thread closed its sender still succeeds.** The only check is `if (c->senders == 0)`. core.channel says "A `send` after the channel has ended fails, and so does a second `close` of one sender". A send after the thread's own `close` passes while other copies are open, because `holds_sender` isn't checked.
-  Where: runtime.c strata_channel_send. Source: review core-runtime. Confidence: sure.
-- [ ] **An unbuffered send in `select` doesn't wait for its receiver, and can strand a value.** `(c->cap == 0 && c->waiting > c->len)` then `push_item` and return. `strata_channel_send` instead waits `while (c->cap == 0 && c->taken < mine …)`. A receiving `select` raises `waiting` on every channel it lists.
-  Where: runtime.c strata_select (kind 1). Source: review core-runtime. Confidence: sure.
 - [ ] **Every program linked with std polls for cancellation after each runtime call that may panic.** Recorded in IDEAS.md lab-fleet bugs: "Every program linked with std counts as supervising, so it polls for cancellation after every runtime call that may panic".
   Where: runtime.c soft_fault / strata_cancel_any (and codegen's cancel points). Source: review core-runtime; ledger G12. Confidence: sure.
-- [ ] **Every big `Int` has the same hash.** `return v < -(1<<62) || v > (1<<62)-1 ? 0x5bd1e995 : v;`. A `Set`/`Dict` of big integers (U64 hashes and IDs past 2^62, `1 << 70` keys) puts every key on one linear-probing run, so each insert or lookup is O(n).
-  Where: runtime.c strata_int_hash. Source: review core-runtime. Confidence: sure.
 - [ ] **A big integer literal is re-parsed on every evaluation.** `int_lit(s)` builds the number from its decimal digits each time it is called. IDEAS.md lab-fleet bugs: "An integer literal of 2^62 or more is re-parsed from its digits each time it is evaluated; `to_u64`'s precondition holds one, so every `n.to_u64()` allocates".
   Where: core.int.int_lit. Source: review core-runtime; ledger G11. Confidence: sure.
-- [ ] **Code-point counting disagrees across functions on invalid UTF-8.** `str_len` and prelude `str_chars` count non-continuation bytes. `char_offset` (used by `str_at`, `str_slice`) jumps by the lead byte's stated length. `CodePoints.next` uses `min(n, remaining)` bytes and doesn't check that they are continuation bytes.
-  Where: core.str.str_len vs char_offset; prelude str_chars; core.text CodePoints.next vs CodePoints.len. Source: review core-runtime. Confidence: sure.
-- [ ] **`CodePoints.next` gives negative or out-of-range code points.** `c = c * 64 + (byte_at(self.text, self.at + k) - 128)` doesn't check that the byte is in 0x80..0xBF, so `"\xC0\x00"` gives -128. Leads 0xF8..0xFF give values past 0x10FFFF, and surrogates and overlong forms are accepted. core.str's `char_code` masks with `& 63` instead, so the two decoders disagree.
-  Where: core.text CodePoints.next. Source: review core-runtime. Confidence: sure.
-- [ ] **Host paths and process arguments silently drop everything after a NUL.** `memcpy(c, s->bytes, len); c[len] = 0;` has no NUL check, while `strata_cstr` (FFI) faults on an embedded NUL. A path such as `"secret\0.txt"` passes a `.txt` suffix check in Strata and opens `secret`.
-  Where: runtime.c static `cstr` (4180, used by read_file, list_dir, env_var, …), strata_host_run (`strndup`). Source: review core-runtime. Confidence: sure.
-- [ ] **(data loss) A read error during `read_all` of standard input returns a truncated string as success.** `strata_host_read_stdin` stops at the first `fread` that gives 0, error or end alike, and `Console.read_all` returns a `String`, with no way to report the error (`Files.read` gives an `FsError`).
-  Where: runtime.c strata_host_read_stdin; std.io Console.read_all. Source: review core-runtime. Confidence: sure.
-- [ ] **`range` passes `Int`s to an `I64` function: big bounds are read as raw words.** `list_range(lo: I64, hi: I64)` computes `hi - lo` on the encoded words.
-  Where: core.list.list_range; codegen `call(mut g, TList(TInt), "strata_range", vs)`; core.builtins `range(a: Int, b: Int)` (no `requires`). Source: review core-runtime. Confidence: likely.
 - [ ] **`float_from_bits` makes infinite `Float`s.** `ord` is true for infinities, so `Some(inf)`. core.types says "An operation whose result is not finite fails". Recorded in IDEAS.md "Known gaps": "`float_from_bits` gives infinities (only a NaN is `None`), though a `Float` is never infinite".
   Where: codegen `("float_from_bits", TInt, 1)` (`fcmp ord`); core.builtins `float_from_bits` ("`None` for a NaN"). Source: review core-runtime; ledger G14. Confidence: sure.
 - [ ] **`len` on `Taken` and `Filtered` runs a copy, with the side effects of a real run.** `for _ in self { n += 1 }` on a copy. For a `Receiver`, the copy shares the channel, so `rx.take(3).len()` consumes up to 3 messages. A `Mapped` or `Filtered` closure runs twice.
   Where: core.iter Taken.len ("Counted by running a copy"), Filtered.len, FiniteIterator.get/at. Source: review core-runtime. Confidence: likely.
 - [ ] **"A builtin without `requires` always returns" is false for several builtins.** The header says "A builtin without `requires` always returns, so contracts see through the functions that call it". `matches` says itself that it fails on an invalid pattern, with no `requires`.
   Where: core.builtins header; `matches` ("An invalid pattern fails"), `sum(xs: List[Float])` (prelude `sum_float`: `total += x` faults on overflow), `range` (big bounds, out of memory), `repeat`, `float_from_bits` (see above). Source: review core-runtime. Confidence: sure.
-- [ ] **Hashing and comparing `-0.0` and `0.0` disagree in tables.** `0.0` and `-0.0` compare equal but hash differently. A table of up to `TBL_SMALL` (8) entries is searched in order and finds `-0.0` as `0.0`. A larger one probes by hash and doesn't, so `set([...])` can hold both and `contains` depends on the set's size.
-  Where: codegen hash for `TFloat` (`to_slot`: the bits) and runtime.c tbl_search; core.builtins `compare` ("Numbers by value"). Source: review core-runtime. Confidence: likely.
 - [ ] **`std.io.printed(console)` on a test's `Console` parameter crashed.** Signal 11 in `std.io.printed`.
   Where: std.io / runtime. Source: ledger R4. Confidence: possible.
 - [ ] **Arena tags wrap after 8191 arenas.** `store_i64(d, 32, rem_unsigned(n, 8191) + 1 << 48)`. `arena_made` compares only the tag. Kept arenas live for ever (finding above), so arena number k+8191 has the same tag as a live kept arena.
   Where: core.rt.strata_arena_begin, arena_made. Source: review core-runtime. Confidence: likely.
-- [ ] **A cancelled unbuffered `send` leaves its value in the channel.** The value is pushed first, then `while (c->cap == 0 && c->taken < mine && !strata_cancelled()) WAIT(…)`. On cancellation it returns with the item still queued, so a "cancelled" send can still be received.
-  Where: runtime.c strata_channel_send. Source: review core-runtime. Confidence: sure.
 - [ ] **Timed waits use the wall clock.** `clock_gettime(CLOCK_REALTIME, &now)` feeds `pthread_cond_timedwait`. A wall-clock step (NTP, a sleep/resume) makes sleeps and `select` timers wake early or very late.
   Where: runtime.c wait_until. Source: review core-runtime. Confidence: sure.
-- [ ] **`test_run` doesn't restore the outer run's capture flag and leaks a failed test's arenas.** It sets `store_i64(st, 80, 1)`, then `store_i64(st, 80, 0)` instead of restoring the old value, so a nested run (compile-time code inside a test) turns capturing off for the outer one.
-  Where: core.run.test_run. Source: review core-runtime. Confidence: sure.
-- [ ] **`strata_run_begin` forgets the thread's held senders without restoring them.** `nheld = 0` without saving the old list. After a test on a thread that held senders (a JIT host running compile-time code), that thread can no longer `close` them.
-  Where: runtime.c strata_run_begin (`forget_senders()`). Source: review core-runtime. Confidence: possible.
-- [ ] **`ord`'s `requires` and its runtime check differ on invalid UTF-8.** For `"a\x80"`, `chars` gives one element, so the precondition holds, but `str_ord` sees `char_size` 1 ≠ 2 and faults (reproduced 2026-11-28). Code that verify proved safe faults anyway.
-  Where: core.builtins `ord` (`requires len(chars(s)) == 1`) vs core.str.str_ord (`char_size(s, 0) == str_size(s)`). Source: review core-runtime. Confidence: sure.
-- [ ] **Float show and parse in C depend on the locale.** `snprintf("%.*e")` and `strtod` follow `LC_NUMERIC`. `shortest` copies every byte except `.` as a digit, so a C library loaded via FFI that calls `setlocale` changes `to_string(1.5)` and `parse_float("1.5")`.
-  Where: runtime.c shortest, strata_show_float, parse_float_trimmed (strtod), strata_show_float_fixed (snprintf). Source: review core-runtime. Confidence: possible.
 - [ ] **`float_fixed` precision is cast to `int`.** `snprintf(NULL, 0, "%.*f", (int)p, x)`: a `p` past `INT_MAX` wraps, and a negative `p` means "default 6". core.builtins/fmt has no `requires p >= 0`.
   Where: runtime.c strata_show_float_fixed. Source: review core-runtime. Confidence: likely.
-- [ ] **Float `%` can return `|b|` itself.** `r + |b|` for a tiny negative `fmod` rounds to `|b|`: `-1e-20 % 1.0` gives `1.0`, not a value below `|b|`. A zero `b` gives NaN with `r < 0.0` false, so NaN is returned (probably caught by the compiled `strata_finite`).
-  Where: core.float.float_mod. Source: review core-runtime. Confidence: sure.
 - [ ] **Table entries are limited to 2^32.** The entry index has 32 bits, with no check when a table grows past that.
   Where: runtime.c tbl_place / tbl_search (`tag << 32 | (e + 1)`, `(v & 0xFFFFFFFF) - 1`). Source: review core-runtime. Confidence: sure.
 - [ ] **`strata_host_run` leaks `argv` on early errors and is macOS-only.** `return NULL` after `cloexec_pipe` fails skips `free(argv[i])`. It uses `posix_spawn_file_actions_addinherit_np` and `addchdir_np` (Apple or very recent glibc), and `F_SETNOSIGPIPE` (macOS).
@@ -408,6 +344,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: runtime (stack). Source: ledger R6. Confidence: likely.
 - [ ] **`_ := e` compiles through the refutable `let`.** It emits an `Int` drop on an `I64`.
   Where: codegen / desugar. Source: ledger R8. Confidence: likely.
+- [ ] **A line of input, a variable, an argument and the current folder can't report text that isn't UTF-8.** They read such bytes as U+FFFD (`str_lossy`), since `read_line`, `var`, `args` and `current_dir` give no `Result`. `read_line` also gives `None` on a read error, as at the end of the input.
+  Where: runtime.c strata_host_read_line, strata_host_env_var, strata_host_args, strata_host_current_dir; std.io Console.read_line, std.process Environment. Source: PR runtime-concurrency-strings. Confidence: sure.
 
 ## std
 
@@ -468,50 +406,26 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.verify_program (`analyze_with`), termination's loop bounds. Source: verify-inputs PR. Confidence: sure (`STRATA_TIMINGS=1`: `verify: termination: loop bounds`).
 - [ ] **`strata update` is a test-internal command: it takes a DIR, not names, and always exits 0.** `low_level` makes `update` always the internal step (`… | "update" | … => true`). `update_deps` reads `dir := get(args, 0) ?? "."` and `names := drop(args, 1)`. Errors only `print("error: " + e)`, and `code` stays 0.
   Where: main.command_line (`"update" => update_deps(…)`), main.low_level, main.update_deps. Source: review tools. Confidence: sure.
-- [ ] **(data loss) A crash between a change's module files and its log entry leaves them apart.** A failed append now puts the files back (`main.logged_or_undone`), but a process killed after `write_modules` and before the append leaves the files changed with no entry; `done` killed after setting pending.json aside (as `pending.json-done`) and before the append leaves the change neither pending nor logged. A failed append can also leave a torn last line in strata.log. A journal (the entry and the files' old bytes, written first and replayed or undone on the next command) would make it one step.
-  Where: main.apply_edit, main.apply_change, main.done_command, main.logged_or_undone. Source: review tools; tools-dataloss-store PR. Confidence: sure.
-- [ ] **Putting files back after a failed log append can write an empty module file.** `package_bytes` reads each module file with `read_bytes(…) !! []`, so a file it couldn't read is snapshotted as no bytes, and `restore_files` writes those bytes back. `abort` refuses such bytes (they don't decode); `logged_or_undone` doesn't.
-  Where: main.package_bytes, main.logged_or_undone, main.restore_files. Source: tools-dataloss-store PR. Confidence: likely.
-- [ ] **`upgrade` can stop part-way through renaming its new files into place.** Every file is encoded and written to `x.strata-upgrade` before the first is replaced, but a rename that fails after others succeeded leaves those rewritten (it says how many).
-  Where: main.upgrade_command. Source: tools-dataloss-store PR. Confidence: sure.
-- [ ] **`git_commit` stages and commits everything under the package folder.** `["add", "-A", "--", ".", ":(exclude).strata"]`, then `["commit", "-q", "-m", message, "--", "."]`. Unrelated work-in-progress files, untracked notes, `.env` files, the strata.lock rewritten by dependency resolution, and C or doc files in the package folder are all committed under the edit's message.
-  Where: main.git_commit. Source: review tools. Confidence: sure.
-- [ ] **`revert` is not logged.** It writes the working tree only (checked, in one step, refused during a pending change), so `strata.log` has no entry for it and `sync` can't follow it; a log entry needs `revert_command` to get a clock.
-  Where: main.revert_command. Source: tools-dataloss-edits PR. Confidence: sure.
 - [ ] **`holeify` still matches fields and trait methods by short name.** `FieldOf { name }` is a use of any changed record's field of that name, and a method call one of any changed trait method of that name, so an unrelated `x.name` or `x.m()` in a broken definition can become a hole (written; `abort` puts it back).
   Where: pending.uses. Source: tools-dataloss-edits PR. Confidence: sure.
 - [ ] **Renames reach patterns only inside `match` arms.** `patterns_renamed` rewrites only `MatchExpr` arms. Patterns in `Let` (destructuring `Point { x, y } := p`), `For`, `CompFor`, lambda parameter patterns (IDEAS "Patterns as parameters") and `CondPat` are not renamed.
   Where: refactor.patterns_renamed, refactor.substituted. Source: review tools. Confidence: likely.
-- [ ] **merge-file stores core files qualified, breaking core.** Neither path has the `of_core` case `edit_file` has (`codebase.merge_parsed`).
-  Where: main.resolve_command (`stored(others + mine, std, core)`); main.merge_file_command → kept_decls (`stored(others + mine, std, core)`). Source: review tools; ledger T7. Confidence: sure.
 - [ ] **`sync` checks every package in the repository, core included, with a reduced check.** It runs `discover` and then, for every package and script under the git top, `check_errors_of(program, std_imports(…), core, values)`. That includes `compiler/`, `core/` (checked like any package, though core "checks only as the runtime's compilation does"), `std/` and every example.
   Where: main.merged_checks. Source: review tools. Confidence: likely.
-- [ ] **Git URLs and revs from strata.toml reach git without `--`.** `["clone", "--bare", "--quiet", url, repo]` and `["--git-dir", repo, "fetch", "--quiet", …, url, "+refs/heads/*:refs/heads/*"]` have no `--`. `rev-parse --verify --quiet asked^{commit}` uses a `rev` value taken from the manifest.
-  Where: deps.bare_repo, deps.checkout, deps.fetch_git. Source: review tools. Confidence: possible.
 - [ ] **Two dependencies with the same name: the first wins silently.** `if len(path) > 0 && !any(out, f -> f.name == at.name) { mut out.push(at) }`. A diamond in which two packages depend on different versions (or URLs) of `util` keeps whichever came first, with no conflict reported, and both lock pins are written.
   Where: deps.visit, deps.fetched_visit. Source: review tools. Confidence: sure.
-- [ ] **`strata parse FILE` exits 0 when the file doesn't parse.** `main.front_command` ends with `parse_one(disk, file)` then `0`; the package branch returns 0 too.
-  Where: main.front_command. Source: ledger T1 (#577). Confidence: sure.
 - [ ] **Selectors split on `,`, so impls with a comma in their name can't be named.** `impl Json for Dict[String, V]` can't be selected in `view` or `verify` (`views.select` splits on `,`).
   Where: views.select (compiler.views.st:46, 641); main.st:22846. Source: ledger T2 (#448). Confidence: sure.
 - [ ] **Round-tripping `core/builtins` through a non-core file loses overloads.**
   Where: edit / view. Source: ledger T8. Confidence: likely.
-- [ ] **(data loss) `--file std edit std.regex` rewrote all std files and lost the module name.** It also auto-committed; a file-mode edit stores references comptime's codegen can't compile. Recorded against an old seed.
-  Where: edit (file mode). Source: ledger T12 (#421). Confidence: possible.
-- [ ] **Adding an `all` overload for `Dict` by `edit` replaced the list one.** `edit` replaces a definition by name, so a new overload overwrote the existing one.
-  Where: edit (overloads). Source: ledger V15 (#488, #529). Confidence: likely.
 - [ ] **`strata init` in `.` names the package `.`.** `name := match last_slash(dir) { … None => dir }`. Called with `process.current_dir()` this is fine, but a relative `dir` without a slash (`"."`, `"foo"`) gives `name = "."` or the bare argument.
   Where: codebase.init. Source: review tools. Confidence: possible.
-- [ ] **`strata --file F add MISSING` creates an empty module and exits 0.** `text := if cmd == "add" { disk.read(a.module ?? "") !! "" }`. A missing or unreadable FILE gives `""`, which parses to `[]`. If `path` exists, `new == old` and it prints "no changes", exit 0.
-  Where: main.edit_file. Source: review tools. Confidence: sure.
 - [ ] **Exit codes are inconsistent, and `fail_with`'s doc says 1 but it returns 2.** `/// … Returns exit code 1.` but the body ends in `2`. An edit rejected by the checker exits 1 (`Err(_) => 1`), a parse error in the same command exits 2 (`fail_with`), and a failed log append exits 1.
   Where: main.fail_with, main.edit_command, main.apply_edit. Source: review tools. Confidence: sure.
 - [ ] **`piped_input` with `--rm` ignores slow piped input.** `if console.interactive() || driver_stdin_idle().to_int() == 1 { return if removing { Ok("") } … }`. `driver_stdin_idle` is "silent for 100 ms". `slow_producer | strata edit --rm X` then applies only the removal and drops the piped definitions without an error.
   Where: main.piped_input. Source: review tools. Confidence: possible.
 - [ ] **`auto_commit = false` is found by substring, not by reading the TOML.** `index_of(manifest, "auto_commit = false") is Some`. `auto_commit=false` or extra spacing doesn't match. A comment containing the text does match, which turns commits off.
   Where: main.git_commit. Source: review tools. Confidence: sure.
-- [ ] **A failed git commit is reported but the command exits 0.** `mut console.eprint(f"the change is made, but git commit failed: …")`, and no result is returned, so `edit`, `rename` and `done` all exit 0.
-  Where: main.git_commit (returns `()`), callers apply_edit, apply_change, done_command. Source: review tools. Confidence: sure.
 - [ ] **`rename` accepts keywords and builtin names as the new name.** `is_name` accepts any run of letters, digits and `_`. `strata rename f match` produces `fn match(...)`, which `view` prints and `parse` can't read back. Whether the checker catches it depends on resolve.
   Where: refactor.is_name. Source: review tools. Confidence: possible.
 - [ ] **`move` leaves a type's derives and impls behind.** Only the definition itself moves (`Decl { ..y, module: target }`). The `derive Json for Point` and `impl Show for Point` declarations stay in the old module, and nothing says so.
@@ -534,8 +448,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.std_library. Source: review tools. Confidence: possible.
 - [ ] **Unknown long options are accepted by the global parser.** `else if starts_with(a, "--") { mut flags.insert(a, …) }`. Any typo is kept as a flag and ignored by commands that only test `given(line, …)`, for example `strata check --with-dep`.
   Where: driver.read_command_line, `strata_command` users. Source: review tools. Confidence: likely.
-- [ ] **(data loss) `skill install` overwrites the files without asking.** `disk.write(path, text)` replaces `SKILL.md` in every agent's skills folder, so a user's edits are lost. The skill text is hard-coded strings (its own copy of the CLI's usage), which can drift from `driver.usage_text`.
-  Where: skill.skill_command. Source: review tools. Confidence: sure.
+- [ ] **The skill text is hard-coded strings that can drift from the CLI's usage.** `skill_text` holds its own copy of the commands and options, which can drift from `driver.usage_text`.
+  Where: skill.skill_text. Source: review tools. Confidence: sure.
 - [ ] **`edit` can't delete a detached `//` section banner.**
   Where: edit. Source: ledger T4. Confidence: likely.
 - [ ] **`from m use f, g` with `--rm 'use m'` is refused.** `edit` reports "both given and removed".
@@ -550,10 +464,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: verify scratch. Source: ledger T23. Confidence: likely.
 - [ ] **Calls in contracts are not marked before a rename.** `mark_method_calls` doesn't infer calls in `requires`, `ensures`, invariants and models, so a method rename there follows the "no other method of that name" rule. `merge.follow_rename` and `diff` call `rename_all` without marking calls at all. A missed call makes the post-rename check fail, so nothing is changed silently.
   Where: check.mark_method_calls, rename.rename_all, merge.follow_rename, diff. Source: PR #626. Confidence: sure.
-- [ ] **Read-only commands skip a module they can't decode.** lint, unused, `codegen_with` and settings go through `package_decls` / `module_decls`, print the error naming the file, and go on without that module.
-  Where: main.package_decls, main.module_decls and their callers. Source: PR #626. Confidence: sure.
-- [ ] **An edit is accepted when the codebase already has a module-level error.** An error such as "`helper` is both a function and a method of `util.T`" hides the edit's own privacy error.
-  Where: edit (check of the edited package). Source: PR #651. Confidence: sure.
+- [ ] **An edit is accepted when the codebase already has errors outside what it can affect.** `edit` checks only what the edit can affect (`edit_scope`), so with `impl util.T` already failing ("`helper` is both a function and a method of `util.T`") an unrelated `fn other` is accepted and logged, though the package doesn't check after it. That error hiding the edit's own privacy error (PR #651) didn't reproduce at 0.5.3: `pub fn peek() -> Int { util.secret() }` beside it is refused with the privacy error.
+  Where: main.apply_edit, main.edit_errors. Source: PR #651; tools-dataloss-3 PR. Confidence: sure.
 - [ ] **Adding a definition that calls existing ones moves them below it.** `edit shop` with `fn c() = a() + 1` puts the callees, with the module's top comment, below the new definition. `strata new` does the same.
   Where: edit (order of stored definitions). Source: PR #641. Confidence: sure.
 - [ ] **Inserting an `else if` shows edits to every later branch.** The tree nests the chain, so diff pairs branches by position. Lining chains up as lists would fix it.
@@ -562,10 +474,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: tree.changes. Source: PR #630. Confidence: sure.
 - [ ] **`strata tour` says "nothing else needs re-checking" for every body change.** A body a contract may see through or unfold changes its callers' proofs; `edit` says so.
   Where: diff (tour's change labels). Source: PR #663. Confidence: sure.
-- [ ] **`verify 'module:main'` matches nothing for the root module.** `cd compiler && strata verify 'module:main' --termination` prints "error: `module:main` names no definition and no module" and exits 0.
-  Where: views (selectors). Source: PR #665. Confidence: sure.
-- [ ] **A selection error in `verify` exits 0.** A selector that names nothing prints its error, then `verify` exits 0.
-  Where: main.verify_program (selection). Source: PR #665. Confidence: sure.
 - [ ] **The claim lint is tested by examples only.** `compiler/claims` has `test` blocks and no contract. In a sample of 25 flags, 3 were false positives; rule lists and term definitions are the usual kind.
   Where: claims. Source: PR #622. Confidence: sure.
 - [ ] **`strata edit`'s own commits carry no attribution trailer.** The auto-commit's message can't take `Co-Authored-By` or other trailers.
@@ -578,14 +486,29 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.verify_program (`verify: check the program`). Source: PR #667. Confidence: sure.
 - [ ] **`docs/std` is behind std.** Regenerating it rewrites 25 pages.
   Where: docs/std. Source: PR #623. Confidence: possible.
+- [ ] **The invariants an edit's search writes are committed apart, and a failed commit of them doesn't change the exit code.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again; its `git_commit` result is dropped (`_ := git_commit(…)`), so `edit` exits 0 when that second commit fails.
+  Where: main.write_found, main.search_invariants. Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **`sync` appends its renames' log entries after writing the module files, outside the journal.** `follow_renames` (`codebase.write_modules`, then `disk.append` of each line) can leave the files changed with no entry when an append fails or the process stops.
+  Where: main.sync_command (renames followed). Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **`edit` in core's folder is refused by errors core already has.** `cd core && strata edit builtins` with a new `builtin fn` is rejected: "error in impl Raw: `load_u8` is core's: only core's modules can use raw memory (`core.mem`)", from a package check of core (`--file core edit builtins` works).
+  Where: main.apply_edit (core checked as a package: `checked_whole`, `package_errors`). Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **A crash test covers undoing a stopped change, not finishing one.** `recover_change` finishes a change whose log entry was appended (it removes `pending.json` for `done`, then the journal), but no case stops `strata` between the append and the journal's removal (there is no point to hold it there, as the FIFO log holds the append).
+  Where: main.recover_change. Source: tools-dataloss-3 PR. Confidence: sure.
 
 ## Test cases failing on main
+
+- [ ] **`revert` and `history` fail since #700: "the program's output isn't UTF-8 text".** `history.read_blobs` reads module files (binary) from one `git cat-file --batch` through `Launcher.run_with`, whose output must now be UTF-8 text. `cli-revert_puts_one_definition_back`, `cli-revert_refuses_what_wouldnt_check` and `cli-revert_is_logged` fail, with main's build (7b73d588) too. It needs a way to read a program's output as bytes.
+  Where: history.read_blobs, std.process (`Commands.run_with`). Source: tools-dataloss-3 PR. Confidence: sure.
+
+- [ ] **`cli-merge_file_follows_renames_and_type_checks` fails at step 4.** merge-file says "can't merge: corrupt binary Strata file: `area` doesn't match its header entry" for two of the sides, with main's build (cdbcbeaa) too.
+  Where: merge-file (reading the sides by `merged_names`). Source: tools-dataloss-3 PR. Confidence: sure.
 
 - [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
   Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
 
-- [ ] **`cli-smt_proves_nested_quantifiers` fails since #677: `two_calls`, `reply`, `reply_last` and `prefix` need a lemma.** Each result must be a `Conversation` (`all(0..len(it), i -> answers(it, i))`, an `any` over earlier messages inside), from a `c: Conversation`. Two instances are missing, seen on the reduction `requires all(0..len(xs), i -> i == 0 || any(0..i, j -> j + 1 == i))`, `ensures all(0..k, i -> i == 0 || any(0..i, j -> j + 1 == i))` (proven with `STRATA_QUANTIFIERS=forall`, not by default). (1) The fact about every element of the range `0..len(c)` is needed at the goal's witness, an element of another range (`0..len(it)`). A range `lo..len(xs)` now gives its facts at each position taken of `xs` (`known_in_ranges`, `know_range_taken`, PR main-cases-green-2), which states it at the witness's position of `c`; since then `early`'s counterexample is the fuzzer's (the solver picks `len(c) = 3022`), so the case's `found by the solver` for `early` fails too. (2) Inside the fact, `any` is the goal side of an `all` (`every`); inside the named predicate (`name_all`) its witness is a bound variable, so at the instance `(P w)` it is the solver's skolem, which no instance of the goal's `any` (an `all` fact of its negation, per instance) reaches. Tried on branch `quantifier-instances` and left out: the integers taken from any range given every range's facts, `every`'s witness a constant when only `every`s are open around it (sound: the premise sits in theirs), and such facts applied at each position instead of named. That proves the reduction and compiler `new.taken`, but the case's queries grow to 0.6-1.2 MB (congruences of the `answers` and `msg` calls compare `Message`s, whose `calls` lists `eq_lists` compares with a `forall`) and reach the 2M budget, and `early`'s counterexample is no longer the solver's (it picks `len(c) = 8575`, which the run can't build).
-  Where: compiler/smt `all_of`, `name_all`, `every`, `element_at_inner` (`GRange`). Source: quantifier-instances PR. Confidence: sure.
+
+- [ ] **`cli-tasks_port_checks_tests_and_verifies` fails on main.** `memory.MemQueue[P, E].claim`, `record`, `release` and `expire` are fuzzed, not proven ("needs a lemma: a fact about every element of a list is used where no position is named"), and `policy`/`entries` are skipped ("can't compile the fuzzing of `strata_verify_0_policy`").
+  Where: compiler/smt, examples/tasks. Source: PR runtime-concurrency-strings (on origin/main cdbcbeaa). Confidence: sure.
 
 ## From the old IDEAS.md, to reconcile
 
@@ -594,8 +517,6 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 
 ## Verify and the prover
 
-- [ ] **verify's cache doesn't key on `STRATA_QUANTIFIERS`.** A function proven under `STRATA_QUANTIFIERS=forall` is then reported `proven (cached)` by a default run, whose encoding doesn't prove it (seen on `first` of `cli-inputs_from_the_solver_meet_narrow_types` before its fix).
-  Where: verify's verdict cache key. Source: PR main-cases-green-2. Confidence: sure.
 - [Open questions] (issue) `extern_reach` is over-approximate by method name: `std.orm.read_column.for.Todo` is "not run" because `Row.value` is taken for `Statement.value`; typed method calls in std's code would remove it.
 - [Open questions] (issue) examples/tasks needed proof-shaped code: an opaque predicate over a value merged at a branch join compares arrays (timeouts); an `assert` with no `by` sees a helper only by its contract; a call made only by its contract is a new value at each use; refinement validity is stated per term, not once per type; encode time dominates.
 - [Open questions] Generic callee type arguments come only from a `let` annotation: `mut q := empty_queue(policy)` stays at the generic sort for the prover (also under "A script the solver rejects").
@@ -622,6 +543,7 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Helpers in contracts as SMT definitions] Mutually recursive helpers aren't seen through.
 - [Nested quantifiers by polarity] A witness moved by a concatenation in front (`a + b`) isn't found; `drop_first` is neither proven nor refuted; helper calls in a body (not a contract) are known by contract only.
 - [Facts about every element, per instance] With `all` facts and sets made of lists stated at the elements and keys the code reads (smt `all_of`, `list_set`), 16 functions proven with `STRATA_QUANTIFIERS=forall` are reported as needing a lemma. Equality of sets made of lists, where z3 compares at a key no term names (examples/tasks `memory.ids_none`, `id_set_step`, `ids_step`, `got_step`, `done_step`, `frame_ids`, `frame_got`, `outside_ids`, `outside_done`); an `all` over a dict's entries whose element fact is an `any` (`memory.listed_push`: `all(table.items(), (id, _) -> order.contains(id))`; the `any`'s witness as a function of the position, taken where the fact is applied, is made for lists only: smt `every`, `take_witnesses`); facts over slices and sets of ids through `with` and `unique` (`memory.some_new_here`, `some_new_kept`, `settled_insert`, `unlocked_insert`, `locked_insert`, `unique_push`), instances not traced.
+- [Facts about every element, per instance] `cli-smt_proves_nested_quantifiers`'s `two_calls`, `reply`, `reply_last`, `prefix` need a lemma by default (proven with `STRATA_QUANTIFIERS=forall`): the input's fact at the result's witness (another range's element), and the inner `any`'s witness inside a named `all` fact (a skolem no goal instance reaches). Branch `quantifier-instances` made both and pushed the queries to the 2M budget (congruences over `Message`s with list fields).
 - [Dicts and sets in the solver] `keys`/`values` known by length only; `map_values` not modelled; a dict nested in a datatype isn't shown in a counterexample.
 - [Verification: SMT] `to_upper`/`to_lower`/`is_alpha`, `trim`, `split`, `lines`, `repeat`, `reverse` left unknown to the prover.
 - [Tool fixes] A match on what the checker can't type from syntax (`match p.op`) is found only by `verify`; tests compiled bare aren't run.
@@ -646,7 +568,7 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Iterators and FiniteIterator] A nested comprehension whose inner source is an iterator needs a lazy `flat_map`; a user's own `it.next()` loop isn't shown to end.
 - [Builtins viewable] `mut console.print(n)` with `n: Int` passes `check` and crashes when run.
 - [Builtins viewable] `reverse` and `repeat` go through `join` (O(n log n)); `range(a, b)` outside a `for` builds the list.
-- [Web UIs] A `_ =>` arm of a union match doesn't narrow in compiled code; widening a union keeps tags (`List[Int] | List[String]` read under the wrong tag); the checker refuses `List[B[M]] =>` for a local generic record; a handler number can be stale if the page changes before its turn.
+- [Web UIs] The checker refuses `List[B[M]] =>` for a local generic record; a handler number can be stale if the page changes before its turn.
 - [Web UIs] A user module named `web` with `element`/`children` is shown as markup.
 - [strata repl] A function named `at` captured indexing (probably fixed by desugar-hygiene #617); `process.args()` under `--allow process` is the REPL's command line.
 - [Keys of tables] A user function named `insert` breaks `mut self.all.insert(..)` in an impl; `Set[KeyValue] {}` doesn't type-check; `with(s, ("p", 7))` on a `Set[(String, KeyValue)]` crashed in a cross-check.
@@ -655,29 +577,27 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Unused values are errors] `build --no-verify` prints no warnings; checker errors labelled with the wrong module (`binary.stmt` for `eval.stmt`).
 - [Unused definitions] Methods of an inherent `impl` never called aren't reported.
 - [Integers and floats] A literal in a `Set {}`/`Dict {}` literal or a generic call's argument without a hint stays an `Int`.
-- [Foreign functions] `x := setting(k) ?? d` with `k` unset compiles to an undefined LLVM value; blobs don't cross `extern c`; a dependency's `[native]` C isn't linked.
+- [Foreign functions] Blobs don't cross `extern c`; a dependency's `[native]` C isn't linked.
 - [Derives on functions] `verify` of examples/wasm reports `std.json.decode_as.for.Summary.10` refuted (decoder crashes on an integer too large for a Float); a release can't target wasm.
 - [Derived traits, comptime] Reading the i-th element when `i` is known only at compile time; "more than one `List` field" not reported; `setting(..)` reads no strata.toml.
 - [The strata command in Strata] The checker misses some errors once an import fails; verifying `codegen.read_slot` crashes (raw reads at arbitrary addresses).
-- [Long-term goal: self-hosting] (old notes, may be stale) A list of `Option[Int]` and `Option[Float]` makes LLVM refuse the IR; `verify` stack-overflowed on nested closures over lists; `strata --file F edit` accepts a `comptime` `check` refuses; regex captures and `find` not supported by the VM.
+- [Long-term goal: self-hosting] (old notes, may be stale) `verify` stack-overflowed on nested closures over lists; `strata --file F edit` accepts a `comptime` `check` refuses; regex captures and `find` not supported by the VM.
 - [Concurrency] O(threads) look per blocking wait; `compiler/check` doesn't look inside `select`/`race`; `close` on every path not checked; `Task` not in written types.
 - [Error handling, strings and mutation] In-place updates not for paths deeper than one field, sums with several variants, or a `mut` field.
 - [Mutation at the call site] (issue) A `mut` argument is decided to be passed by reference without overlap, but each goes through its own slot, copied in and out.
-- [Memory in high-performance code] `_ := e` compiles through the refutable `let`; `compiler check core/rt.strata` reports core.rt's statics as unknown variables; the call stack and fault raising are still in C (open question).
+- [Memory in high-performance code] `compiler check core/rt.strata` reports core.rt's statics as unknown variables; the call stack and fault raising are still in C (open question).
 - [Memory: scoped allocation from roots] A miscompile found with regions forced on is not fixed.
 - [Memory: static uniqueness] Body-walking functions crashed the verifier at main b5ab99e1 (`smt.pass_walk`).
 - [A mut variable read by another argument] `mut v.m(…)` reading `v` in another argument still finds it shared.
 - [Desugared code calls the built-ins] compiler/smt's loop rewriting names (`$for_xs`, `take`, `len`) and check's/codegen's internal `to_list`/`real_of` aren't hygienic.
 - [A flaky dup of a freed object] `unique.proven_sites`' arena workaround can now go.
-- [Memory: small values] A union holding a tuple returned by a call prints its first element.
 - [Memory: fixes by per-site counters] The empty list literal `[]` is allocated each time.
 - [Memory: per-site counters] core.rt's and runtime.c's own operations, arena blocks, dups through trait tables aren't counted by site.
 - [Memory: where memory goes] Live objects by type, not just by site.
-- [std.collections] A lambda in a record field with no type wanted at all gets `()` parameters and LLVM rejects the IR.
 - [Floats in the prover] The section's "Left, in order" list is not carried here: check it in git.
-- [Known gaps] `float_from_bits` gives infinities; `Files.read`/`Console.read_line` don't check UTF-8; `d[k]` not accepted; a `_` type left in codegen makes `==` and hashing skip that part.
+- [Known gaps] `float_from_bits` gives infinities; `d[k]` not accepted; a `_` type left in codegen makes `==` and hashing skip that part.
 - [Known gaps] Lab-fleet checker bugs: `"\r"` is a backslash and `r`; a trait and a type with one name pass check but codegen fails; mixed-union narrowing on verify's path; unknown types in a definition stored before its import aren't reported; non-exhaustive errors on the wrong function after a rejected edit; errors labelled by short name; a `List` and a `String` overload let `xs["a"]` pass (fixed on std-math only).
-- [Known gaps] Lab-fleet codegen bugs: `Ok(())` pattern doesn't compile; `Shop.line(s, x)` doesn't compile; a `U64` match with literal `0` crashed; `parallel.map` with allocating functions crashed (cause found, fixed); producer/consumer programs grow without bound (per-thread free lists); every std-linked program counts as supervising; integer literals >= 2^62 re-parsed each time; the JIT never frees modules.
+- [Known gaps] Lab-fleet codegen bugs: `parallel.map` with allocating functions crashed (cause found, fixed); every std-linked program counts as supervising; integer literals >= 2^62 re-parsed each time; the JIT never frees modules.
 - [Known gaps] Messages: an unknown error for an unused/typo `from std.io use Console`; `type Answer = Some(Int) | None` says "unknown type None".
 
 ## Tools
@@ -690,7 +610,6 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [PR tours] A fold inside an open left-out change toggles only when first on screen; a diff fold holds one level; doc diffs show as one line.
 - [Docs in the terminal] `///` lines lose leading spaces on `edit` (indented examples become prose); a colored span wrapped keeps its color on the indentation; code in a heading isn't colored; core modules list no builtins.
 - [Builtins viewable] `refs` doesn't find a program's uses of a builtin.
-- [Web UIs] `strata parse FILE` exits 0 when the file doesn't parse.
 - [view in reading order] Header dependency lists go stale; `views.depth_first`'s worklist isn't shown to terminate.
 - [strata diff in seconds] About 2 s of a diff is outside it (std, hashing the tree, git); log-mode verdict lookups encode every definition.
 - [Diff and three-way merge on trees] `strata resolve core/rt.strata` stores core calls qualified, so core.rt's build drops every function.

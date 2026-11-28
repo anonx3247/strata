@@ -1,0 +1,35 @@
+# a pending change turns into holes only the reads of a field that
+# changed, as the checker types their receivers: a read of another
+# record's field of the same name, in the same broken definition, stays
+
+[[step]]
+run = ["mkdir", "shop"]
+
+[[step]]
+strata = ["init"]
+dir = "shop"
+
+[[step]]
+save = "shop/main.strata"
+text = '''
+pub type Line = { qty: Int, sku: String }
+
+pub type Item = { qty: Int }
+
+pub fn both(l: Line, i: Item) -> Int {
+  l.qty + i.qty
+}
+'''
+
+[[step]]
+strata = ["edit", "--no-commit"]
+dir = "shop"
+text = "pub type Line = { qty: String, sku: String }"
+has = ["in a pending change", "was: l.qty"]
+lacks = ["was: i.qty"]
+
+[[step]]
+strata = ["view", "both", "--level", "2"]
+dir = "shop"
+has = ["i.qty"]
+lacks = ["l.qty"]
