@@ -119,7 +119,7 @@ The runtime is written in C (`runtime/runtime.c`), except for `core.rt` and its 
 
 A fault prints the call stack as `strata run` does (`    stack: main -> inner -> half`). Running out of stack is a fault (`fault (Limit): stack overflow (recursion too deep)`), not a crash. There is no other limit: loops run as long as they run, and recursion goes as deep as the stack allows. The `stack:` line collapses a recursion into one entry (`main -> down (95846 times)`).
 
-**Regular expressions.** `matches(s, re)` is `std.regex`'s, compiled. For a literal pattern, the matcher (`std.regex.matcher`: a DFA, or the Pike VM's program when the pattern asserts more than `^` and `$`) is built at compile time, like other compile-time code (and cached), and stored as data in the program. A pattern built at run time is matched by `std.regex`'s parser and Pike VM, written in Strata and precompiled with std, including in built programs. An invalid pattern faults with `std.regex`'s message (`bad regex: unclosed group (at character 11)`).
+**Regular expressions.** `matches(s, re)` is `std.regex`'s, compiled. For a literal pattern a DFA can match, codegen builds the DFA while compiling (`std.regex.matcher`, `codegen.regex_matches`) and stores its tables as constant lists, which `std.regex.run_parts` runs: no allocation per call. Any other pattern, one that asserts more than `^` and `$` or is built at run time, is parsed, compiled and matched by the Pike VM on each call (`std.regex.match_code`), written in Strata and precompiled with std, including in built programs. An invalid pattern faults with `std.regex`'s message (`bad regex: unclosed group (at character 11)`).
 
 **Memory** is reference-counted, and a value is freed as soon as nothing holds it.
 
