@@ -538,9 +538,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Test cases failing on main
 
-- [ ] **`revert` and `history` fail since #700: "the program's output isn't UTF-8 text".** `history.read_blobs` reads module files (binary) from one `git cat-file --batch` through `Launcher.run_with`, whose output must now be UTF-8 text. `cli-revert_puts_one_definition_back`, `cli-revert_refuses_what_wouldnt_check` and `cli-revert_is_logged` fail, with main's build (7b73d588) too. It needs a way to read a program's output as bytes.
-  Where: history.read_blobs, std.process (`Commands.run_with`). Source: tools-dataloss-3 PR. Confidence: sure.
-
 - [ ] **`cli-merge_file_follows_renames_and_type_checks` fails at step 4.** merge-file says "can't merge: corrupt binary Strata file: `area` doesn't match its header entry" for two of the sides, with main's build (cdbcbeaa) too.
   Where: merge-file (reading the sides by `merged_names`). Source: tools-dataloss-3 PR. Confidence: sure.
 

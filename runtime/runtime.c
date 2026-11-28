@@ -4487,6 +4487,25 @@ static Str *str_lossy(const char *b, size_t n) {
   return s;
 }
 
+// Bytes `b` (`n` of them) as a string of as many code points, each byte's
+// value (U+0000 to U+00FF): bytes carried through text.
+static Str *str_of_bytes(const char *b, size_t n) {
+  char *o = malloc(n * 2 + 1);
+  if (!o) strata_fault(6, str_c("out of memory"));
+  size_t len = 0;
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)b[i];
+    if (c < 0x80) o[len++] = (char)c;
+    else {
+      o[len++] = (char)(0xC0 | (c >> 6));
+      o[len++] = (char)(0x80 | (c & 0x3F));
+    }
+  }
+  Str *s = str_from(o, (int64_t)len);
+  free(o);
+  return s;
+}
+
 // The host's text `b` (`n` bytes) as a string, or NULL with the failure
 // (`what` isn't UTF-8 text) when it isn't valid UTF-8.
 static Str *str_text(const char *b, size_t n, const char *what, Str **kind, Str **msg) {
@@ -5097,18 +5116,17 @@ List *strata_host_run(Str *program, List *args, Str *dir, Str *input, List *env,
   int code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
   char cbuf[24];
   snprintf(cbuf, sizeof cbuf, "%d", code);
-  Str *output = str_text(ob ? ob : "", on, "the program's output", kind, msg);
-  Str *errors = output ? str_text(eb ? eb : "", en, "the program's error output", kind, msg) : NULL;
+  // [code, out, err]; when either isn't UTF-8, [code, out, err, "bytes"]
+  // with each byte of both one code point (U+0000 to U+00FF): std.process
+  // reads them as bytes (`run_bytes`), or refuses them as text
+  _Bool text = utf8_valid(ob ? ob : "", on) == on && utf8_valid(eb ? eb : "", en) == en;
+  List *l = strata_list_new(text ? 3 : 4);
+  l = append(l, (int64_t)(intptr_t)str_c(cbuf));
+  l = append(l, (int64_t)(intptr_t)(text ? str_from(ob ? ob : "", (int64_t)on) : str_of_bytes(ob, on)));
+  l = append(l, (int64_t)(intptr_t)(text ? str_from(eb ? eb : "", (int64_t)en) : str_of_bytes(eb, en)));
+  if (!text) l = append(l, (int64_t)(intptr_t)str_c("bytes"));
   free(ob);
   free(eb);
-  if (!errors) {
-    if (output) str_drop(output);
-    return NULL;
-  }
-  List *l = strata_list_new(3);
-  l = append(l, (int64_t)(intptr_t)str_c(cbuf));
-  l = append(l, (int64_t)(intptr_t)output);
-  l = append(l, (int64_t)(intptr_t)errors);
   return l;
 }
 
