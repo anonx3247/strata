@@ -1,0 +1,27 @@
+# A call through a bound (`[T: Div]`) may reach `Int.div`, which requires
+# a divisor other than 0: unknown, never proven (an implementation for
+# every type meeting a bound is not the receiver's).
+
+[[step]]
+save = "t.strata"
+text = '''
+/// A division through a generic `Div`.
+fn generic[T: Div](a: T, b: T) -> T {
+  a.div(b)
+}
+
+/// A division through a generic `Div`, with a contract.
+fn generic2[T: Div](a: T, b: T) -> T ensures true {
+  a.div(b)
+}
+
+fn main() {
+  print(generic(4, 2))
+  print(generic2(4, 2))
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache", "--cross-check", "0", "--cases", "0"]
+has = ["the `requires` of an implementation of `Div::div`, for a receiver whose implementation isn't known"]
+lacks = ["✓ generic "]

@@ -1,0 +1,36 @@
+# A function seen through in a contract is its body, not the `e` of an
+# `ensures it == e` (unproven here): `g`'s contract calls `same`, which
+# calls `f`, so `g` is refuted by the solver, not proven.
+
+[[step]]
+save = "t.strata"
+text = '''
+/// `n` counted up from 0 (0 when negative).
+fn r(n: Int) -> Int {
+  if n <= 0 { 0 } else { r(n - 1) + 1 }
+}
+
+/// `r(n)` (wrongly claimed: it is `n + 1`).
+fn f(n: Int) -> Int ensures it == r(n) {
+  n + 1
+}
+
+/// Whether `f` gives `r(n)`.
+fn same(n: Int) -> Bool {
+  f(n) == r(n)
+}
+
+/// Uses `same` in a contract.
+fn g(n: Int) -> Int ensures same(n) {
+  n
+}
+
+fn main() {
+  print(g(1))
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache", "--cross-check", "0", "g"]
+fails = true
+has = ["✗ g                        Ensures violation (found by the solver)"]
