@@ -237,12 +237,12 @@ strata = ["--file", "bad5b.strata", "edit", "--as-given"]
 text = '''
 from std.json use Json
 
-type Amount = Int | Real
+type A = { x: Int | Real }
 
-derive Json for Amount
+derive Json for A
 '''
 fails = true
-has = ["`Amount` can't be JSON: two members are written as a JSON number"]
+has = ["`Int | Real` can't be JSON: two members are written as a JSON number"]
 
 [[step]]
 strata = ["--file", "bad5c.strata", "edit", "--as-given"]
