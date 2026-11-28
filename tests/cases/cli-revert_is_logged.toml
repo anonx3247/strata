@@ -1,0 +1,50 @@
+# `strata revert` in a package writes a log entry with the file, in one
+# step, so the log follows the working tree (`strata log`, `sync`)
+
+[[step]]
+run = ["git", "init", "-q", "-b", "main"]
+
+[[step]]
+run = ["git", "config", "user.name", "t"]
+
+[[step]]
+run = ["git", "config", "user.email", "t@example.com"]
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit", "shapes", "-m", "shapes"]
+text = '''
+pub fn area(w: Int, h: Int) -> Int {
+  w * h
+}
+'''
+
+[[step]]
+strata = ["edit", "shapes", "-m", "areas are never negative"]
+text = '''
+pub fn area(w: Int, h: Int) -> Int requires w >= 0 && h >= 0 {
+  w * h
+}
+'''
+
+[[step]]
+strata = ["revert", "shapes.area"]
+has = ["`shapes.area` as it was before"]
+
+[[step]]
+run = ["sh", "-c", "wc -l < strata.log | tr -d ' '"]
+stdout = "3\n"
+
+[[step]]
+strata = ["log"]
+has = ["revert shapes.area: as before"]
+
+[[step]]
+strata = ["view", "shapes"]
+stdout = '''
+pub fn area(w: Int, h: Int) -> Int {
+  w * h
+}
+'''
