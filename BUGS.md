@@ -95,6 +95,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
+- [ ] **Union arms are told apart by head only in coverage.** In `match x { Option[Int] => …, Option[Float] => … }` on an `Option[Int] | Option[Float]`, the second arm is "unreachable: the arms above already cover it".
+  Where: check.check_coverage (union members by head). Source: codegen-wrong-values PR. Confidence: likely.
 - [ ] **A concrete value isn't taken as a trait value in `+` and `==`.** With `xs: List[Out]`, `xs + [Tally { n: 7 }]` gives "`+` operands: expected `List[Out]`, found `List[Tally]`"; with `one: Shape`, `one == Square { side: 1.0 }` gives "`==` operands: expected `Shape`, found `Square`". A `let` with the trait type takes both. Codegen builds the original forms, but `one == Square { side: 1.0 }` gave `false` (the golden recorded it), where `one == same` with `let same: Shape = Square { side: 1.0 }` gives `true`. `codegen-constructs` (trait_places) and `codegen-programs-4` (methods_and_traits) go through a `let` until this is fixed.
   Where: compiler.check, binary operators' operand types (no wanted type from the other operand). Source: build-fails-on-errors PR. Confidence: sure.
 - [ ] **Integer patterns at or past 2^62 are called unreachable.** `check.int_max()` is `4611686018427387903` and `int_min()` its negation: the ranges `check_coverage` works with end there, so `match n { 4611686018427387904 => …, _ => … }` gives "unreachable match arm `4611686018427387904`: the arms above already cover it", though `Int` has no bound. `build-bigint` builds with `--ignore-check-errors` until this is fixed.
@@ -296,42 +298,20 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure.
 
-- [ ] **A union with two members of the same head reads under the wrong tag.** Widening into `List[Int] | List[String]` reads the list under the wrong tag (wrong results).
-  Where: codegen (unions). Source: ledger G3 (#577). Confidence: likely.
 - [ ] **Refinements inside a generic record's type arguments are not checked at run time.** A `Box[Cents]` holding a negative value doesn't fault.
   Where: codegen (run-time checks). Source: ledger G5 (#570). Confidence: likely.
-- [ ] **A union holding a tuple returned by a call prints its first element.** `let u: Int | (Int, Int) = dm(8, 3)` prints `2`.
-  Where: codegen (unions). Source: ledger G9 (#542). Confidence: likely.
-- [ ] **A `for i in a..b` counter adds 1 to the raw word, also when `a` is a big integer.** The counting path takes `lo` and `hi` as `Int` words, with no test that they are small. A big `Int` is a handle outside [-2^62, 2^62) (runtime.c `big_at`), so `add 1` turns it into another handle.
-  Where: codegen.for_loop (st:15315, 15405 `{next} = add i64 {i}, 1`). Source: review codegen. Confidence: likely.
-- [ ] **A Float's hash is its bits, but `==` is `fcmp oeq`.** `0.0 == -0.0` holds, but their hashes differ. So a `Set[Float]` can hold both, and a `Dict` lookup of `-0.0` can miss the key `0.0`.
-  Where: codegen.hash_helper (st:8118 `TBool | TFloat => to_slot` = `bitcast double to i64`), equal (6820 `fcmp oeq`). Source: review codegen. Confidence: likely.
-- [ ] **`?` passes the failure through without converting it to the function's result type.** The fail path is `give_result(g, V { ..v, ty: better(g.ret, v.ty) })`. `better` keeps `g.ret`'s type but does no representation change. When the function's error type is a union (`Result[T, A | B]`) and `v`'s is a member `A`, a boxed member would need `to_union`.
-  Where: codegen.try_want (st:17091). Source: review codegen. Confidence: possible.
 - [ ] **No type checks and no verifier on the fast IR path.** `value(r, t)` returns a local of whatever type it has, never compared with `t`, so `store i64 %p` with `%p` a `ptr` builds an invalid instruction. LLParser would reject it (known bug #6 shows codegen does make such IR).
   Where: ir.c value (st:429), instruction, read_module; no `LLVMVerifyModule` anywhere in compiler/c. Source: review codegen. Confidence: sure.
-- [ ] **The pattern `Ok(())` doesn't compile.** `Ok(_)` does.
-  Where: codegen (patterns). Source: ledger G1 (#574). Confidence: likely.
-- [ ] **A `_ =>` arm of a union match doesn't narrow in compiled code.** `c.x` there is "not compiled yet".
-  Where: codegen (match). Source: ledger G2 (#577). Confidence: likely.
-- [ ] **`Shop.line(s, x)` (own `self` method called on the type) doesn't compile.** Codegen reports "`Shop` without its fields".
-  Where: codegen (methods). Source: ledger G4 (#570). Confidence: likely.
-- [ ] **A `match` giving a `U64` with a literal `0` in one arm crashed at run time.** Not reduced.
-  Where: codegen. Source: ledger G6. Confidence: possible.
-- [ ] **A list holding an `Option[Int]` and an `Option[Float]` makes invalid IR.** LLVM refuses a `switch` with duplicate cases.
-  Where: codegen. Source: ledger G7. Confidence: likely.
-- [ ] **`x := setting(k) ?? d` with `k` unset compiles to an undefined value.** LLVM reports "use of undefined value %v.x".
-  Where: codegen (`??`). Source: ledger G8 (#495). Confidence: likely.
-- [ ] **A lambda with no expected type gets `()` as its parameter type.** `r := R { f: Some(x -> x) }` called in a generic function makes IR that LLVM rejects.
-  Where: codegen (lambdas). Source: ledger G10 (#450). Confidence: likely.
 - [ ] **Long list literals need about 5 GB at 20,000 elements.** `cli-long_list_literals_compile_in_linear_time` passes on output but not memory.
   Where: codegen (list literals). Source: ledger P2. Confidence: likely.
 - [ ] **The temporary file name does not include the PID.** Two processes writing the same entry write the same temporary file. One can rename it into place while the other has truncated and is rewriting it, so a reader sees a torn entry.
   Where: cache.write_entry (`tmp := path + ".tmp-" + sha256_hex(path + text)`), write_entry_bytes (`… + to_string(len(bytes))`). Source: review codegen. Confidence: likely.
 - [ ] **Cancellation checks match methods by name.** `Fixed.take` checks for cancellation because `Line.take` waits.
   Where: codegen (cancellation). Source: ledger G13 (#435). Confidence: likely.
-- [ ] **Equal `SortedDict`s can compare unequal.** Two with the same entries can have different tree shapes, and `==` compares shapes.
-  Where: std.collections / codegen ==. Source: ledger G20 (#448). Confidence: likely.
+- [ ] **A `List` of a union's member where a list of the union is wanted is not converted.** `let zs: List[Int | String] = ys` with `ys: List[Int]`, and `xs + ys` with `xs: List[Int | String]`, keep `ys`'s unboxed elements, read as boxes: a crash. A list literal added (`xs + [3]`) is converted.
+  Where: codegen.converted (no `(TList(TUnion), TList(member))` case), codegen.apply (`+` on lists). Source: codegen-wrong-values PR. Confidence: sure.
+- [ ] **`==` on a type with its own `Eq` compares part by part inside a list or a dictionary.** Two `SortedDict`s with the same entries in trees of other shapes are `==`, but `[a] == [b]` is false (core.ops `Eq`'s doc says so).
+  Where: codegen eq helpers (`helper(mut g, "eq", t)`), core.ops `Eq`. Source: codegen-wrong-values PR. Confidence: sure.
 - [ ] **Remaining codegen gaps.** `[]` in a record literal, a list of a union of records inside a run-time `ensures`, the built-in `level_or_empty` on a Dict, the constructor `Cancel` in `strata_run_call`.
   Where: codegen. Source: ledger G21 (#455 partial). Confidence: possible.
 - [ ] **Cold and warm builds of the same compiler differ by a few bytes.** `compile_part` reads parts with LLVM's IR parser, not c/ir.c's; one `eval` function's alignment differs.
@@ -355,20 +335,14 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler/c/jit.c. Source: ledger R2. Confidence: sure.
 - [ ] **Every program linked with std polls for cancellation after each runtime call that may panic.** Recorded in IDEAS.md lab-fleet bugs: "Every program linked with std counts as supervising, so it polls for cancellation after every runtime call that may panic".
   Where: runtime.c soft_fault / strata_cancel_any (and codegen's cancel points). Source: review core-runtime; ledger G12. Confidence: sure.
-- [ ] **Every big `Int` has the same hash.** `return v < -(1<<62) || v > (1<<62)-1 ? 0x5bd1e995 : v;`. A `Set`/`Dict` of big integers (U64 hashes and IDs past 2^62, `1 << 70` keys) puts every key on one linear-probing run, so each insert or lookup is O(n).
-  Where: runtime.c strata_int_hash. Source: review core-runtime. Confidence: sure.
 - [ ] **A big integer literal is re-parsed on every evaluation.** `int_lit(s)` builds the number from its decimal digits each time it is called. IDEAS.md lab-fleet bugs: "An integer literal of 2^62 or more is re-parsed from its digits each time it is evaluated; `to_u64`'s precondition holds one, so every `n.to_u64()` allocates".
   Where: core.int.int_lit. Source: review core-runtime; ledger G11. Confidence: sure.
-- [ ] **`range` passes `Int`s to an `I64` function: big bounds are read as raw words.** `list_range(lo: I64, hi: I64)` computes `hi - lo` on the encoded words.
-  Where: core.list.list_range; codegen `call(mut g, TList(TInt), "strata_range", vs)`; core.builtins `range(a: Int, b: Int)` (no `requires`). Source: review core-runtime. Confidence: likely.
 - [ ] **`float_from_bits` makes infinite `Float`s.** `ord` is true for infinities, so `Some(inf)`. core.types says "An operation whose result is not finite fails". Recorded in IDEAS.md "Known gaps": "`float_from_bits` gives infinities (only a NaN is `None`), though a `Float` is never infinite".
   Where: codegen `("float_from_bits", TInt, 1)` (`fcmp ord`); core.builtins `float_from_bits` ("`None` for a NaN"). Source: review core-runtime; ledger G14. Confidence: sure.
 - [ ] **`len` on `Taken` and `Filtered` runs a copy, with the side effects of a real run.** `for _ in self { n += 1 }` on a copy. For a `Receiver`, the copy shares the channel, so `rx.take(3).len()` consumes up to 3 messages. A `Mapped` or `Filtered` closure runs twice.
   Where: core.iter Taken.len ("Counted by running a copy"), Filtered.len, FiniteIterator.get/at. Source: review core-runtime. Confidence: likely.
 - [ ] **"A builtin without `requires` always returns" is false for several builtins.** The header says "A builtin without `requires` always returns, so contracts see through the functions that call it". `matches` says itself that it fails on an invalid pattern, with no `requires`.
   Where: core.builtins header; `matches` ("An invalid pattern fails"), `sum(xs: List[Float])` (prelude `sum_float`: `total += x` faults on overflow), `range` (big bounds, out of memory), `repeat`, `float_from_bits` (see above). Source: review core-runtime. Confidence: sure.
-- [ ] **Hashing and comparing `-0.0` and `0.0` disagree in tables.** `0.0` and `-0.0` compare equal but hash differently. A table of up to `TBL_SMALL` (8) entries is searched in order and finds `-0.0` as `0.0`. A larger one probes by hash and doesn't, so `set([...])` can hold both and `contains` depends on the set's size.
-  Where: codegen hash for `TFloat` (`to_slot`: the bits) and runtime.c tbl_search; core.builtins `compare` ("Numbers by value"). Source: review core-runtime. Confidence: likely.
 - [ ] **`std.io.printed(console)` on a test's `Console` parameter crashed.** Signal 11 in `std.io.printed`.
   Where: std.io / runtime. Source: ledger R4. Confidence: possible.
 - [ ] **Arena tags wrap after 8191 arenas.** `store_i64(d, 32, rem_unsigned(n, 8191) + 1 << 48)`. `arena_made` compares only the tag. Kept arenas live for ever (finding above), so arena number k+8191 has the same tag as a live kept arena.
@@ -609,7 +583,7 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Iterators and FiniteIterator] A nested comprehension whose inner source is an iterator needs a lazy `flat_map`; a user's own `it.next()` loop isn't shown to end.
 - [Builtins viewable] `mut console.print(n)` with `n: Int` passes `check` and crashes when run.
 - [Builtins viewable] `reverse` and `repeat` go through `join` (O(n log n)); `range(a, b)` outside a `for` builds the list.
-- [Web UIs] A `_ =>` arm of a union match doesn't narrow in compiled code; widening a union keeps tags (`List[Int] | List[String]` read under the wrong tag); the checker refuses `List[B[M]] =>` for a local generic record; a handler number can be stale if the page changes before its turn.
+- [Web UIs] The checker refuses `List[B[M]] =>` for a local generic record; a handler number can be stale if the page changes before its turn.
 - [Web UIs] A user module named `web` with `element`/`children` is shown as markup.
 - [strata repl] A function named `at` captured indexing (probably fixed by desugar-hygiene #617); `process.args()` under `--allow process` is the REPL's command line.
 - [Keys of tables] A user function named `insert` breaks `mut self.all.insert(..)` in an impl; `Set[KeyValue] {}` doesn't type-check; `with(s, ("p", 7))` on a `Set[(String, KeyValue)]` crashed in a cross-check.
@@ -618,30 +592,28 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Unused values are errors] `build --no-verify` prints no warnings; checker errors labelled with the wrong module (`binary.stmt` for `eval.stmt`).
 - [Unused definitions] Methods of an inherent `impl` never called aren't reported.
 - [Integers and floats] A literal in a `Set {}`/`Dict {}` literal or a generic call's argument without a hint stays an `Int`.
-- [Foreign functions] `x := setting(k) ?? d` with `k` unset compiles to an undefined LLVM value; blobs don't cross `extern c`; a dependency's `[native]` C isn't linked.
+- [Foreign functions] Blobs don't cross `extern c`; a dependency's `[native]` C isn't linked.
 - [Derives written on the declaration] `stringify(x.to_json())` type-checks though `to_json` returns a `Result`, and crashes.
 - [Derives on functions] `verify` of examples/wasm reports `std.json.decode_as.for.Summary.10` refuted (decoder crashes on an integer too large for a Float); a release can't target wasm.
 - [Derived traits, comptime] Reading the i-th element when `i` is known only at compile time; "more than one `List` field" not reported; `setting(..)` reads no strata.toml.
 - [The strata command in Strata] The checker misses some errors once an import fails; verifying `codegen.read_slot` crashes (raw reads at arbitrary addresses).
-- [Long-term goal: self-hosting] (old notes, may be stale) A list of `Option[Int]` and `Option[Float]` makes LLVM refuse the IR; `verify` stack-overflowed on nested closures over lists; `strata --file F edit` accepts a `comptime` `check` refuses; regex captures and `find` not supported by the VM.
+- [Long-term goal: self-hosting] (old notes, may be stale) `verify` stack-overflowed on nested closures over lists; `strata --file F edit` accepts a `comptime` `check` refuses; regex captures and `find` not supported by the VM.
 - [Concurrency] O(threads) look per blocking wait; `compiler/check` doesn't look inside `select`/`race`; `close` on every path not checked; `Task` not in written types.
 - [Error handling, strings and mutation] In-place updates not for paths deeper than one field, sums with several variants, or a `mut` field.
 - [Mutation at the call site] (issue) A `mut` argument is decided to be passed by reference without overlap, but each goes through its own slot, copied in and out.
-- [Memory in high-performance code] `_ := e` compiles through the refutable `let`; `compiler check core/rt.strata` reports core.rt's statics as unknown variables; the call stack and fault raising are still in C (open question).
+- [Memory in high-performance code] `compiler check core/rt.strata` reports core.rt's statics as unknown variables; the call stack and fault raising are still in C (open question).
 - [Memory: scoped allocation from roots] A miscompile found with regions forced on is not fixed.
 - [Memory: static uniqueness] Body-walking functions crashed the verifier at main b5ab99e1 (`smt.pass_walk`).
 - [A mut variable read by another argument] `mut v.m(…)` reading `v` in another argument still finds it shared.
 - [Desugared code calls the built-ins] compiler/smt's loop rewriting names (`$for_xs`, `take`, `len`) and check's/codegen's internal `to_list`/`real_of` aren't hygienic.
 - [A flaky dup of a freed object] `unique.proven_sites`' arena workaround can now go.
-- [Memory: small values] A union holding a tuple returned by a call prints its first element.
 - [Memory: fixes by per-site counters] The empty list literal `[]` is allocated each time.
 - [Memory: per-site counters] core.rt's and runtime.c's own operations, arena blocks, dups through trait tables aren't counted by site.
 - [Memory: where memory goes] Live objects by type, not just by site.
-- [std.collections] A lambda in a record field with no type wanted at all gets `()` parameters and LLVM rejects the IR.
 - [Floats in the prover] The section's "Left, in order" list is not carried here: check it in git.
 - [Known gaps] `float_from_bits` gives infinities; `d[k]` not accepted; a `_` type left in codegen makes `==` and hashing skip that part.
 - [Known gaps] Lab-fleet checker bugs: `"\r"` is a backslash and `r`; a trait and a type with one name pass check but codegen fails; mixed-union narrowing on verify's path; unknown types in a definition stored before its import aren't reported; non-exhaustive errors on the wrong function after a rejected edit; errors labelled by short name; a `List` and a `String` overload let `xs["a"]` pass (fixed on std-math only).
-- [Known gaps] Lab-fleet codegen bugs: `Ok(())` pattern doesn't compile; `Shop.line(s, x)` doesn't compile; a `U64` match with literal `0` crashed; `parallel.map` with allocating functions crashed (cause found, fixed); every std-linked program counts as supervising; integer literals >= 2^62 re-parsed each time; the JIT never frees modules.
+- [Known gaps] Lab-fleet codegen bugs: `parallel.map` with allocating functions crashed (cause found, fixed); every std-linked program counts as supervising; integer literals >= 2^62 re-parsed each time; the JIT never frees modules.
 - [Known gaps] Messages: an unknown error for an unused/typo `from std.io use Console`; `type Answer = Some(Int) | None` says "unknown type None".
 
 ## Tools

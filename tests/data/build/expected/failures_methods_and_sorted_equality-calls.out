@@ -1,0 +1,14 @@
+int -4
+Err(-7)
+Err("big")
+Ok(4)
+ok
+negative
+corner: 15
+corner: 11
+true
+false
+true
+false
+
+--- exit 0

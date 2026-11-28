@@ -3668,10 +3668,21 @@ int64_t strata_list_hash(List *l, TblHash eh) {
   return (int64_t)s;
 }
 
-// An `Int`'s hash: a small one is itself; big ones (outside [-2^62, 2^62))
-// all hash the same.
+// An `Int`'s hash: a small one is itself; a big one (outside [-2^62, 2^62))
+// hashes its sign and digits (its block: sign, count, 32-bit digits, least
+// first, with no leading zero digit).
 int64_t strata_int_hash(int64_t v) {
-  return v < -(INT64_C(1) << 62) || v > (INT64_C(1) << 62) - 1 ? 0x5bd1e995 : v;
+  const int64_t base = INT64_C(1) << 62;
+  if (v >= -base && v < base) return v;
+  uint64_t k = v > 0 ? (uint64_t)v - (uint64_t)base : (uint64_t)(-(v + 1)) - (uint64_t)base;
+  const int64_t *b = (const int64_t *)(uintptr_t)(k << 3);
+  const uint32_t *d = (const uint32_t *)(b + 2);
+  uint64_t h = 0x9E3779B97F4A7C15ull ^ (uint64_t)b[0];
+  for (int64_t i = 0; i < b[1]; i++) {
+    h = (h ^ d[i]) * 0xbf58476d1ce4e5b9ull;
+    h ^= h >> 31;
+  }
+  return (int64_t)h;
 }
 
 // A string's hash, from its bytes, 8 at a time.
