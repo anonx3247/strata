@@ -1,0 +1,14 @@
+# A `List[Int]` where a `List[Int | String]` is wanted, given to a `let`, a
+# parameter or `+`, has its elements made the union's values (they were
+# read as boxes: a crash).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "[1, 2, 3]\n[\"ab\", 1, 2, 3]\n6\n8\n3\n"

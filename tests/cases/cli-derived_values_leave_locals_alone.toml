@@ -1,0 +1,30 @@
+# A function with a derived value (`derive Tool for add`) is that value
+# where its name is used as a value (`one(add)`), but a parameter or a
+# local named `add` is the parameter or the local.
+
+[[step]]
+save = "v.strata"
+text = '''
+from std.agent use Tool
+
+/// Adds two numbers.
+fn add(a: Int, b: Int) -> Int = a + b
+
+derive Tool for add
+
+/// One, for a tool.
+fn one(t: Tool) -> Int = 1
+
+/// Twice its parameter, which is named like the tool.
+fn twice(add: Int) -> Int = add * 2
+
+fn main() {
+  print(one(add))
+  add := 5
+  print(add + twice(1))
+}
+'''
+
+[[step]]
+strata = ["--file", "v.strata", "run"]
+stdout = "1\n7\n"

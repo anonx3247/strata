@@ -1,0 +1,12 @@
+# a long option no command reads is refused before the command runs, not ignored
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["check", "--with-dep"]
+code = 2
+has = ["unknown option `--with-dep`"]
+
+[[step]]
+strata = ["check", "--with-deps"]
