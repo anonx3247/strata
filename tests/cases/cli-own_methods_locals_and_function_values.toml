@@ -40,7 +40,8 @@ fn fresh() -> Counter {
   fresh
 }
 
-/// What a function value returns is a valid value of its result type.
+/// A function value read from a record: nothing checks what was stored, so
+/// its results aren't known to be valid values of its result type.
 fn twice(t: Twice, x: Natural) -> Natural {
   f := t.f
   f(f(x))
@@ -64,5 +65,10 @@ has = ["1 passed"]
 [[step]]
 strata = ["--file", ".", "verify", "--checks"]
 any_code = true
-has = ["✓ fresh", "✓ twice"]
-lacks = ["may not terminate"]
+has = [
+  "✓ fresh",
+  "~ twice",
+  "the result of calling a function value (only its type is known)",
+  "✓ use_twice",
+]
+lacks = ["may not terminate", "✓ twice"]
