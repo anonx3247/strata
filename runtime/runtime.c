@@ -1830,6 +1830,7 @@ typedef struct Channel {
   int64_t waiting;           // receivers waiting (an unbuffered send in a `select` can go)
   void (*drop)(int64_t);     // drops a value left in it (NULL: nothing to drop)
   WaitQ receiving, sending;  // contexts waiting on it to receive, to send
+  int64_t receivers;         // receiver ends not dropped yet, on every thread: none left, `send` gives `Err(Closed)`
 } Channel;
 
 // A channel's end, as the compiled code holds it (a `Sender` or a
@@ -1840,6 +1841,7 @@ typedef struct Channel {
 typedef struct {
   Channel *c;
   _Bool closed;  // this thread closed its copy of the sender through it
+  _Bool sends;   // a sender (else a receiver)
 } End;
 
 static Channel *chan_of(void *e) { return ((End *)e)->c; }
@@ -2656,20 +2658,26 @@ static int64_t withdraw(Channel *c, int64_t i) {
 
 // A new channel: its one end, held twice (its sender and its receiver),
 // and a copy of its sender for this thread.
-End *strata_channel_new(int64_t cap, void (*drop)(int64_t)) {
+End *strata_channel_new(int64_t cap, void (*drop)(int64_t), End **rx) {
   if (cap < 0 && soft_fault(4, str_c("a channel's buffer can't be negative"))) return NULL;
   Channel *c = calloc(1, sizeof(Channel));
   if (!c) strata_fault(6, str_c("out of memory"));
   c->cap = cap;
   c->drop = drop;
   c->senders = 1;
-  c->ends = 1;
+  c->receivers = 1;
+  c->ends = 2;
   c->holds = 1;
   hold_sender(c);
   End *e = strata_alloc(sizeof(End));
   e->c = c;
   e->closed = 0;
-  strata_dup(e);
+  e->sends = 1;
+  End *r = strata_alloc(sizeof(End));
+  r->c = c;
+  r->closed = 0;
+  r->sends = 0;
+  *rx = r;
   return e;
 }
 
@@ -2679,11 +2687,25 @@ End *strata_channel_new(int64_t cap, void (*drop)(int64_t)) {
 void strata_channel_drop(End *e) {
   if (!strata_release(e)) return;
   Channel *c = e->c;
+  _Bool receives = !e->sends;
   strata_free(e);
+  int64_t *items = NULL, head = 0, len = 0, size = 0;
   pthread_mutex_lock(&chan_lock);
+  if (receives && --c->receivers == 0 && c->cap > 0) {
+    // no one will take what is left: it goes, and senders give up
+    items = c->items, head = c->head, len = c->len, size = c->size;
+    c->items = NULL;
+    free(c->tickets);
+    c->tickets = NULL;
+    c->head = c->len = c->size = 0;
+  }
+  if (receives && c->receivers == 0) wake_q(&c->sending);
   _Bool last = --c->ends == 0;
   if (last) c->holds++;
   pthread_mutex_unlock(&chan_lock);
+  if (c->drop)
+    for (int64_t i = 0; i < len; i++) c->drop(items[(head + i) % size]);
+  free(items);
   if (!last) return;
   if (c->drop)
     for (int64_t i = 0; i < c->len; i++) c->drop(c->items[(c->head + i) % c->size]);
@@ -2708,14 +2730,19 @@ End *strata_channel_cross(End *e, _Bool own) {
   End *n = strata_heap_alloc(sizeof(End));
   n->c = e->c;
   n->closed = 0;
+  n->sends = e->sends;
   pthread_mutex_lock(&chan_lock);
   n->c->ends++;
+  if (!n->sends) n->c->receivers++;
   pthread_mutex_unlock(&chan_lock);
   if (own) *count_of(e) = v - 1;
   return n;
 }
 
-void strata_channel_send(End *e, int64_t v) {
+// Sends `v`: 1 once it is taken or has room, 0 (`Err(Closed)`, the value
+// dropped) once no receiver is left. A cancelled send also gives 1: the
+// compiled code leaves right after.
+_Bool strata_channel_send(End *e, int64_t v) {
   Channel *c = e->c;
   pthread_mutex_lock(&chan_lock);
   if (c->senders == 0 || (e->closed && !holds_sender(c))) {
@@ -2723,30 +2750,32 @@ void strata_channel_send(End *e, int64_t v) {
     pthread_mutex_unlock(&chan_lock);
     if (c->drop) c->drop(v);
     soft_fault(4, str_c(ended ? "`send` on a channel that has ended (every copy of its sender was closed)" : "`send` after this task closed its copy of the sender"));
-    return;
+    return 1;
   }
-  while (c->cap > 0 && c->len >= c->cap && !cancelled_now()) WAIT_CHAN(c, &c->sending, "`send` (the channel is full)");
-  if (c->cap > 0 && c->len >= c->cap) {
-    // cancelled while it waited: nothing sent
+  while (c->receivers > 0 && c->cap > 0 && c->len >= c->cap && !cancelled_now()) WAIT_CHAN(c, &c->sending, "`send` (the channel is full)");
+  if (c->receivers == 0 || (c->cap > 0 && c->len >= c->cap)) {
+    _Bool closed = c->receivers == 0;
     pthread_mutex_unlock(&chan_lock);
     if (c->drop) c->drop(v);
-    return;
+    return !closed;
   }
   int64_t mine = push_item(c, v);
   wake_one(&c->receiving);
-  // unbuffered: until a receiver took it; cancelled before that, it is taken back
+  // unbuffered: until a receiver took it; cancelled or with no receiver left before that, it is taken back
   int64_t at = c->cap == 0 ? queued(c, mine) : -1;
-  while (at >= 0 && !cancelled_now()) {
+  while (at >= 0 && c->receivers > 0 && !cancelled_now()) {
     WAIT_CHAN(c, &c->sending, "`send` (no one has taken it)");
     at = queued(c, mine);
   }
   if (at >= 0) {
+    _Bool closed = c->receivers == 0;
     withdraw(c, at);
     pthread_mutex_unlock(&chan_lock);
     if (c->drop) c->drop(v);
-    return;
+    return !closed;
   }
   pthread_mutex_unlock(&chan_lock);
+  return 1;
 }
 
 // The next value (into `out`), or 0 once the channel has ended and is empty.
