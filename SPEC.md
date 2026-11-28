@@ -51,7 +51,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 
 | group | keywords |
 |---|---|
-| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` |
+| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `nonblocking` |
 | bindings | `mut` `cap` `comptime` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
@@ -378,6 +378,7 @@ type Definition =
     }
   | Extern {
       language: ForeignLanguage,
+      nonblocking: Bool,
       parameters: List[Parameter],
       result: Expression,
       contracts: List[Contract],
@@ -1022,7 +1023,7 @@ scope {
 
 - `channel()` makes a channel and gives its two ends, `(Sender[T], Receiver[T])`. `T` is inferred from how the ends are used, or written on the binding. `channel()` has no buffer: a `send` waits until a `recv` takes the value. `channel(capacity: n)` has room for `n` values, `n > 0`.
 - Any number of tasks may hold a copy of either end. A copy given to a task is that task's copy.
-- `send(self, value: T) -> Result[(), Closed]` waits until the value is taken, or there is room. It gives `Err(Closed)` when no copy of the receiver is left, and drops the value. `tx.send(v) except return` ends the task then (section 2 gives the form `except` + `break`, `continue` or `return`).
+- `send(self, value: T) -> Result[(), NoReceiver]` waits until the value is taken, or there is room. It gives `Err(NoReceiver)` once every copy of the receiver is gone, and drops the value. `tx.send(v) except return` ends the task then (section 2 gives the form `except` + `break`, `continue` or `return`).
 - `recv(self) -> Option[T]` waits for a value. It gives `None` once every copy of the sender is closed and nothing is left to take. `for v in rx` takes values until `None`.
 - `close(self)` closes this holder's copy of the sender. The channel ends for its receivers when every copy is closed.
   - **The duty to close follows the sender.** A value whose type holds a `Sender` (a sender alone, or inside a record, tuple, list or sum) carries the duty to close it. A block that holds such a value, other than a task's, must on every path out of it do one of these: close it (`tx.close()`, or a method of the record that closes its senders), return it, which hands the duty to its caller, or give it to a task. `edit` refuses a path that does none of them.
@@ -1044,7 +1045,7 @@ select {
 
 - `select` waits until at least one arm is ready, runs the operation of one ready arm, and then its body. The other arms' operations don't happen.
 - A `recv` arm is ready when a value can be taken or the channel has ended. Its `as` binding is the `Option[T]`.
-- A `send` arm is ready when the value can be taken, or when no receiver is left. Its `as` binding, which a send arm must have, is the `Result[(), Closed]`.
+- A `send` arm is ready when the value can be taken, or when no receiver is left. Its `as` binding, which a send arm must have, is the `Result[(), NoReceiver]`.
 - `clock.after(d)` is ready once `d` has passed on that clock since the `select` began. It binds nothing.
 - When several arms are ready, which one runs is not promised. Under `strata test`, the seeded scheduler (section 9.7) chooses.
 
@@ -1097,7 +1098,9 @@ scope {
 
 - Tasks are scheduled by the runtime (section 11), not the operating system. The runtime runs one carrier thread per core. A task runs on one carrier for its whole life and never moves to another; which carrier is the runtime's choice. So no object is counted by two threads, and counts stay plain.
 - **Time slices.** Every function entry and every loop back edge checks whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. Code between two such points runs without interruption. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
-- **Foreign calls.** Every call of an `extern c` function outside core runs on a helper thread while its task waits, so a C call that blocks never holds a carrier. Such a call can't be cancelled midway: a cancelled task stops when it returns. Core's own `extern c` declarations, the runtime's (section 11), run in place, and their contracts promise they don't block.
+- **Foreign calls.** A call of an `extern c` function outside core runs on a helper thread while its task waits, so a C call that blocks never holds a carrier. Such a call costs microseconds, can't be cancelled midway (a cancelled task stops when it returns), copies a `String` result back, and may run on a different helper thread each time.
+- A function declared `extern c nonblocking fn` runs in place, on the task's carrier, at the cost of a plain call. The mark promises the function returns without waiting: no I/O, no sleep, no lock held for long. It is trusted, like an `extern c` contract. If the promise is broken, the carrier's other tasks wait until the call returns. A C library that keeps state per thread is declared `nonblocking`, since a task's carrier never changes.
+- Core's own `extern c` declarations, the runtime's (section 11), are `nonblocking`.
 - Under `strata test`, tasks run on a scheduler seeded per test, without time slices, so their order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
 - **A deadlock is a panic.** When every task is waiting and no wait can end on its own, the program stops and reports what each task waits on and where, with the number of sender copies each waited-on channel has left (and, in a test, the seed). A wait on a real timer, a socket, a file or a foreign call ends on its own; a wait on a channel, a task or a `VirtualClock` doesn't.
 - Time comes from a `Clock` capability (section 6). With `VirtualClock`, sleeps and `after` arms end in deadline order, each once everything else is waiting, so a test of timers takes no real time.
