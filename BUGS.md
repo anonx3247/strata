@@ -602,6 +602,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Test cases failing on main
 
+- [ ] **`cli-merge_file_follows_renames_and_type_checks` fails at step 4.** merge-file says "can't merge: corrupt binary Strata file: `area` doesn't match its header entry" for two of the sides, with main's build (cdbcbeaa) too.
+  Where: merge-file (reading the sides by `merged_names`). Source: tools-dataloss-3 PR. Confidence: sure.
+
 - [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
   Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
 

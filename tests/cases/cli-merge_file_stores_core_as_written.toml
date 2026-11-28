@@ -1,6 +1,6 @@
-# merge-file on a core module stores a definition merged line by line as
-# `--file core edit` does: core's names are global, so its calls stay
-# unqualified
+# merge-file on a core module stores a definition merged node by node as
+# `--file core edit` does: core's names are global, so the names it uses
+# (its header's dependencies) stay unqualified
 
 [[step]]
 run = ["sh", "-c", "cp -R $ROOT/core c && chmod -R u+w c && cp c/fmt.strata base.strata"]
@@ -26,3 +26,8 @@ run = ["cp", "merged.strata", "c/fmt.strata"]
 strata = ["--file", "c", "view", "fmt", "--proofs"]
 has = ["if n + 0 >= width {", "size := str_size(body) + 0", "if plus && !(str_size(body) > 0"]
 lacks = ["core.str."]
+
+[[step]]
+strata = ["header", "c/fmt.strata"]
+has = ["uses core.ops.impl Add for Int"]
+lacks = ["impl core.ops.Add"]

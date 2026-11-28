@@ -18,3 +18,8 @@ has = ["c/fmt.strata: 2 definitions stored"]
 [[step]]
 strata = ["--file", "c", "view", "fmt", "--proofs"]
 out_file = "fmt.st"
+
+[[step]]
+strata = ["header", "c/fmt.strata"]
+has = ["uses core.ops.impl Add for Int"]
+lacks = ["impl core.ops.Add"]
