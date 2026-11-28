@@ -236,6 +236,36 @@ law lex_render(ts: Tokens) requires lexable(ts) holds lex(render(ts)) == Ok(ts)
 - Between two tokens, `render` writes one space when the second's `space_before` is true, or when the two would otherwise read as one token.
 - This law is about tokens only. Section 2 states the round-trip law of the parser and printer on trees.
 
+Further laws, sketched. Each is proven on the lexer's code (rule 14).
+
+```strata
+// tokens come in the order of the text, and never overlap
+law tokens_in_order(s: String, i: u32)
+  requires lex(s) is Ok && i + 1 < len(lex(s)!)
+  holds end_of(lex(s)![i]) <= start_of(lex(s)![i + 1])
+
+// an identifier is never a keyword
+law identifiers_are_not_keywords(t: Token)
+  requires t is Identifier
+  holds !is_keyword(t.text)
+
+// a string's value survives rendering
+law strings_round_trip(v: String)
+  holds string_value(render_string(v)) == v
+
+// a number literal's value survives rendering
+law numbers_round_trip(n: LiteralValue)
+  holds literal_value(render_number(n)) == n
+
+// the layout rules only ever drop newlines
+law layout_drops_only_newlines(ts: Tokens)
+  holds without_newlines(layout(ts)) == without_newlines(ts)
+
+// lexing never fails on what the printer wrote
+law printed_text_lexes(t: Module, view: Settings)
+  holds lex(print(t, view)) is Ok
+```
+
 ### 1.12 Errors
 
 The lexer reports the first of these, at its position:
@@ -660,6 +690,39 @@ law stored_has_no_markers(d: Definition)
 
 Section 2 states how `print`, `parse`, `desugar` and `elaborate` round-trip on stored trees.
 
+### 3.8 Laws
+
+Stated above: `children_first`, `bodies_last`, `binder_in_scope`, `every_id_named`, `every_binder_named`, `one_form`, `types_end`, `stored_has_no_markers`. Further laws, sketched, proven on the code that builds and checks trees:
+
+```strata
+// ids are unique in their module
+law ids_unique(m: Module, a: Id, b: Id)
+  requires declared_in(m, a) && declared_in(m, b) && a == b
+  holds declaration_of(m, a) == declaration_of(m, b)
+
+// node indices are 0 to n - 1, each once
+law indices_dense(d: Definition)
+  holds sorted(indices(d)) == range(0, node_count(d))
+
+// a call gives each parameter at most once, in parameter order
+law arguments_in_order(c: Call)
+  holds strictly_increasing(c.arguments.map(a -> parameter_position(c.target, a.parameter)))
+
+// a record literal gives each field at most once, in declared order
+law fields_in_order(r: RecordLiteral)
+  holds strictly_increasing(r.fields.map(f -> field_position(r._type, f.field)))
+
+// a shared field has one id in every member of its sum
+law shared_fields_one_id(s: SumType, f: Id)
+  requires shared_field(s, f)
+  holds s.members.all(m -> has_field(m, f))
+
+// every stored tree is well typed: each node's type follows from its children's (section 6, rule 14)
+law stored_is_typed(d: Definition)
+  requires stored(d)
+  holds well_typed(d)
+```
+
 ## 4. The binary format and hashing
 
 A module is stored as one module file, `NAME.strata`, holding the tree of section 3 in the encoding below. Text is never stored. A package is a folder of module files and a `strata.toml` (section 5).
@@ -864,6 +927,33 @@ law encode_decode(b: Bytes)
 
 The second law is what canonical means: any file the decoder accepts is exactly the file the encoder writes for its module.
 
+Further laws, sketched, proven on the encoder and decoder:
+
+```strata
+// a definition's hashes don't depend on the rest of its file
+law hashes_are_local(d: Definition, a: Module, b: Module)
+  requires d in a.definitions && d in b.definitions
+  holds hashes_in(a, d) == hashes_in(b, d)
+
+// a rename changes no interface or code hash, and only the renamed definition's text hash
+law rename_changes_one_text_hash(m: Module, id: Id, name: Name, d: Definition)
+  holds code_hash(rename(m, id, name), d) == code_hash(m, d)
+    && (text_hash(rename(m, id, name), d) == text_hash(m, d) || declares(d, id))
+
+// a change to a body leaves the interface hash as it was
+law bodies_outside_interface(d: Definition, e: Definition)
+  requires same_interface(d, e)
+  holds interface_hash(d) == interface_hash(e)
+
+// evidence is outside every hash
+law evidence_outside_hashes(m: Module, ev: Evidence)
+  holds all_hashes(with_evidence(m, ev)) == all_hashes(m)
+
+// decoding is total: an answer for every byte string, never a crash
+law decode_total(b: Bytes)
+  holds decode(b) is Ok || decode(b) is Err
+```
+
 ## 5. Names and modules
 
 This section says what a name written in the text refers to, and who may refer to what. `elaborate` resolves every name when a definition is stored, so the stored tree holds keys and binder indices (section 3) and no name is looked up again.
@@ -976,6 +1066,36 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 - A file also keeps, in its header's `refs` (section 4.3), the name each key had when the file was written. That name is used only when the owning module isn't being read with it, as when one file is shown alone. Writing the file again updates it.
 - A key whose owning module has no such id any more is an error naming the old name: the definition was deleted or moved.
 - `rename` changes one name in its module's tables and nothing else. `move` gives the definition a new key in its new module and rewrites every reference to it in the package.
+
+### 5.9 Laws
+
+Stated above: `one_meaning`. Further laws, sketched, proven on the resolver and printer:
+
+```strata
+// a name the printer writes resolves back to the key it was printed from
+law printed_names_resolve(m: Module, d: Definition, at: NodeIndex, k: Key)
+  requires refers_to(m, d, at, k)
+  holds resolve(m, d, at, printed_name(m, d, at, k)) == Ok(k)
+
+// a rename keeps every reference's meaning
+law rename_keeps_meaning(p: Package, id: Id, name: Name, at: NodeKey)
+  requires renamable(p, id, name)
+  holds reference_at(rename(p, id, name), at) == reference_at(p, at)
+
+// modules and packages form a graph without cycles
+law no_cycles(p: Package, m: ModulePath)
+  holds !reaches(dependencies(p), m, m)
+
+// a reference to another module's definition is to a pub one
+law references_are_visible(m: Module, k: Key)
+  requires refers_to_key(m, k) && k.module != path_of(m)
+  holds is_public(k)
+
+// every stored name follows its convention
+law names_follow_conventions(m: Module, id: Id)
+  requires m.names.contains(id)
+  holds follows_convention(kind_of(m, id), m.names[id])
+```
 
 ## 6. Types
 
@@ -1121,6 +1241,57 @@ type Patch[T: Record] = Record { fields: [for f in T.fields: Field { name: f.nam
 - No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
 - **To try in the lab** (proposals from the memory trial): mutability belongs to the variable and reaches everything it holds, with no `mut` inside types; `Shared[T]` for several places in one task that must see each other's changes, with `Weak[T]` for links back, and a cycle of strong `Shared` links a type error.
 
+### 6.12 Laws
+
+Sketched. Those about the checker are proven on its code. Those about running programs (marked *run*) are proven against section 7's model: they are what makes the checker's answers true.
+
+```strata
+// subtyping is a preorder
+law subtype_reflexive(t: Type) holds subtype(t, t)
+law subtype_transitive(a: Type, b: Type, c: Type)
+  requires subtype(a, b) && subtype(b, c)
+  holds subtype(a, c)
+
+// at most one impl for a trait with its arguments and a type
+law one_impl(p: Program, tr: TraitApplication, t: Type)
+  holds count(impls_for(p, tr, t)) <= 1
+
+// a method call resolves to exactly one target, or is refused
+law one_target(p: Program, c: Call)
+  requires stored(c)
+  holds count(targets(p, c)) == 1
+
+// every stored match covers its subject's type
+law matches_exhaustive(m: Match)
+  requires stored(m)
+  holds covers(m.arms, m.subject._type)
+
+// every capability parameter is used, itself or through a callee
+law capabilities_used(f: Function, p: Parameter)
+  requires p.mode == Capability
+  holds uses(f, p)
+
+// a function shown as pure reaches no capability, extern call or spawn
+law pure_is_pure(f: Function)
+  requires shown_pure(f)
+  holds !reaches_capability(f) && !reaches_extern(f) && !reaches_spawn(f)
+
+// run: a value has its node's type (preservation)
+law values_have_their_types(d: Definition, n: NodeIndex, run: Run)
+  requires stored(d) && evaluates(run, d, n)
+  holds has_type(value_at(run, d, n), type_of(d, n))
+
+// run: a narrowed variable holds a value of the narrowed type where the narrowing holds
+law narrowing_holds(d: Definition, v: NodeIndex, at: NodeIndex, run: Run)
+  requires narrowed(d, v, at)
+  holds has_type(value_of(run, v, at), narrowed_type(d, v, at))
+
+// run: a variance computed for a parameter is safe for every subtype pair
+law variance_safe(g: TypeDefinition, s: Type, t: Type)
+  requires covariant(g, 0) && subtype(s, t)
+  holds subtype(apply(g, [s]), apply(g, [t]))
+```
+
 ## 9. Concurrency
 
 Tasks are structured and have no colour: any function can start tasks and wait for them, and no function is marked `async`. A task lives inside the `scope` that started it. Tasks talk through channels. No value is shared mutably between tasks, and no object is counted by two threads.
@@ -1255,3 +1426,69 @@ scope {
 ### 9.8 Nodes
 
 Section 3 lists the nodes: `Scope`, `Spawn`, `Await`, `Select` and `Race` among the expressions, and `SelectArm` and `RaceArm`. Section 4 gives their tags.
+
+### 9.9 Laws
+
+Sketched. Those marked *checked* are proven on the checker's code; the others are about running programs, proven against section 7's model.
+
+```strata
+// checked: a task's handle never leaves its scope
+law handles_stay_in_scope(d: Definition, h: NodeIndex)
+  requires is_task_handle(d, h)
+  holds !escapes_scope(d, h)
+
+// checked: on every path out of a block holding a sender, the sender is closed, returned or given to a task
+law close_duty_met(d: Definition, block: NodeIndex, path: Path)
+  requires holds_sender(d, block) && exits(path, block)
+  holds closes(path) || returns_it(path) || gives_to_task(path)
+
+// a scope ends only after every task spawned in it has ended
+law scope_waits(run: Run, s: ScopeId)
+  requires ended(run, s)
+  holds tasks_of(run, s).all(t -> ended_before(run, t, s))
+
+// recv gives None exactly when every copy of the sender is closed and nothing is left
+law recv_none(run: Run, c: Channel, at: Time)
+  holds (recv_at(run, c, at) == None) == (open_senders(run, c, at) == 0 && buffered(run, c, at) == 0)
+
+// send gives an error exactly when no copy of the receiver is left
+law send_no_receiver(run: Run, c: Channel, at: Time)
+  holds (send_at(run, c, at) is Err) == (receivers(run, c, at) == 0)
+
+// the values one sender sends are received in the order it sent them
+law per_sender_order(run: Run, c: Channel, a: Message, b: Message)
+  requires same_sender(a, b) && sent_before(run, a, b) && received(run, a) && received(run, b)
+  holds received_before(run, a, b)
+
+// a select carries out exactly one arm's operation
+law select_one(run: Run, s: SelectId)
+  requires ended(run, s)
+  holds count(operations_done(run, s)) == 1
+
+// a race runs its winner's body only after every loser has stopped
+law race_waits(run: Run, r: RaceId)
+  holds losers(run, r).all(l -> stopped_before(run, l, body_start(run, r)))
+
+// a task runs on one carrier for its whole life
+law task_stays(run: Run, t: TaskId, a: Time, b: Time)
+  holds carrier_at(run, t, a) == carrier_at(run, t, b)
+
+// no object is counted by two carriers
+law one_counter(run: Run, o: Object, a: Time, b: Time)
+  holds counting_carrier(run, o, a) == counting_carrier(run, o, b)
+
+// a cancelled task does no work past its next cancellation point
+law cancellation_prompt(run: Run, t: TaskId)
+  requires cancelled(run, t)
+  holds work_after(run, t, next_point(run, t)) == []
+
+// when every task waits on something that can't end by itself, the program panics with the report
+law deadlock_reported(run: Run, at: Time)
+  requires all_wait_forever(run, at)
+  holds panics_with_report(run, at)
+
+// a test run with one seed gives one order of tasks
+law seed_replays(test: Test, seed: u64)
+  holds schedule(run_test(test, seed)) == schedule(run_test(test, seed))
+```
+
