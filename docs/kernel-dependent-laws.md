@@ -32,6 +32,28 @@ How the replay works:
 
 Cost: about 10× the HOL kernel's time, because the terms are large (300 to 800k nodes).
 
+### Proofs built natively: `--native`
+
+```
+strata kernel check --native tests/kernel/laws/lists.strata
+```
+
+The same file, the same proof text, but each law's steps build a dependent term directly, with no HOL theorem in between (compiler/kernel_dependent_native, untrusted). The HOL kernel still proves the law first, and only a law it proves is tried. The first lines say how many of core's lemmas (core/int.kp, core/ord.kp) proved natively; a file's laws use those native proofs. Then, after each law:
+
+```
+native: append_nil proven (0.6 ms, a term of 327 nodes, kernel 0.2 ms)
+native: leaves_pos failed: laws proven together aren't native yet
+```
+
+How the steps are built:
+- Unfolding and literal arithmetic are computation. A rewrite works in the goal as written, else in the goal unfolded only where it computes (a function applied to a constructor, its recursive calls folded back to its name), else in its normal form. The proof transports along the equation by `J`.
+- `match` on a variable is induction by the recursor; on a hypothesis (`||`, `&&`, `exists`) it is cases. `if c` and `by_cases` split on the `c` written, with `n.em`.
+- `simplify` rewrites with the rules given, the `@[simp]` laws, the hypotheses (`p` as `p == true`, `!p` as `p == false`) and twelve equations of `Bool`, committing to the first rule that changes the goal. It splits on a condition the goal is stuck on, and closes an equation of `Int`s whose sides have the same linear form.
+- `arithmetic()` is Fourier–Motzkin over the hypotheses' bounds and the goal's negation. Each bound is `0 <= c1 * x1 + … + k`, built from core/int.kp's lemmas proven natively.
+- A step that leaves several goals shares the steps after it among them, each goal taking the shortest run that proves it.
+
+Not native yet: laws proven together (mutual induction), and `match` on a term.
+
 ## 2. Laws for every record
 
 ```
