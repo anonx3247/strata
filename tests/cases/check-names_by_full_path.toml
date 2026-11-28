@@ -1,0 +1,145 @@
+# Definitions are told apart by their full path, never by their short name:
+# two traits named `Db` in modules `a` and `b` are two traits (a bound on
+# one isn't met by the other, a call through one has its method's type), an
+# `impl a.Db` is checked against `a.Db`, a type's own method comes before
+# a trait's of one name whatever their order, a bound's type arguments are
+# compared, a function named `implements` in derived code is the program's own, and a
+# qualified type naming nothing is reported in a `let` too.
+
+[[step]]
+write = "q/strata.toml"
+text = 'name = "q"'
+
+[[step]]
+module = "a"
+into = "$TMP/q/"
+text = '''
+pub trait Db {
+  fn get(self) -> Int
+}
+
+pub trait Scale[A] {
+  fn scale(self, by: A) -> Self
+}
+'''
+
+[[step]]
+module = "b"
+into = "$TMP/q/"
+text = '''
+pub trait Db {
+  fn get(self) -> String
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/q/"
+text = '''
+use a
+use b
+
+type Pt = { x: Int }
+
+impl b.Db for Pt {
+  fn get(self) -> String = "s"
+}
+
+type Box = { n: Int }
+
+impl a.Db for Box {
+}
+
+impl a.Scale[Int] for Pt {
+  fn scale(self, by: Int) -> Pt = Pt { x: self.x * by }
+}
+
+type Sq = { side: Int }
+
+impl Sq {
+  fn area(self) -> Int = self.side * self.side
+}
+
+trait Area {
+  fn area(self) -> String
+}
+
+impl Area for Sq {
+  fn area(self) -> String = "big"
+}
+
+fn get_a[T: a.Db](t: T) -> Int = t.get()
+
+fn scaled[T: a.Scale[String]](t: T) -> T = t.scale("x")
+
+fn sq_area(s: Sq) -> Int = s.area()
+
+fn annotated() -> Int {
+  let x: a.Nope = 1
+  x
+}
+
+fn main() {
+  print(get_a(Pt { x: 1 }))
+  print(scaled(Pt { x: 2 }).x)
+  print(sq_area(Sq { side: 2 }))
+  print(annotated())
+}
+'''
+
+[[step]]
+strata = ["check"]
+dir = "q"
+fails = true
+has = [
+  "error in main: calling `get_a`: `Pt` does not implement `a.Db`",
+  "missing method `get` required by `a.Db`",
+  "error in main: calling `scaled`: `Pt` does not implement `Scale[String]`",
+  "error in annotated: unknown type `a.Nope`",
+]
+lacks = [
+  "error in get_a",
+  "error in sq_area",
+]
+
+[[step]]
+strata = ["--file", "f.strata", "edit"]
+text = '''
+from std.typing use Record
+
+/// A comparison.
+derivable(Record) trait Count {
+  /// Whether one is two.
+  derived fn same(self) -> Bool {
+    implements(1, 2)
+  }
+}
+
+fn implements(x: Int, y: Int) -> Bool = x == y
+
+type Point = { x: Int }
+
+derive Count for Point
+
+fn main() {
+  print(Point { x: 1 }.same())
+}
+'''
+
+[[step]]
+strata = ["--file", "f.strata", "run"]
+out = "false\n"
+
+# a trait and a type of one name in one module can't be stored: a module
+# holds one definition of each name
+[[step]]
+strata = ["--file", "t.strata", "edit", "--as-given"]
+text = '''
+type Db = { n: Int }
+
+trait Db {
+  fn get(self) -> Int
+}
+'''
+fails = true
+has = ["`Db` is given twice"]
