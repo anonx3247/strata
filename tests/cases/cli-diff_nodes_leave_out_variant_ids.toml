@@ -1,0 +1,18 @@
+# `diff --json`'s nodes compare a version from the log (no ids) with the stored one without
+# their variants' ids: the variants left as they were aren't `edited`
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit", "-m", "base"]
+text = "pub type Shape = Circle(Int) | Square(Int)\n"
+
+[[step]]
+strata = ["edit", "-m", "dot"]
+text = "pub type Shape = Circle(Int) | Square(Int) | Dot\n"
+
+[[step]]
+strata = ["diff", "--step", "2", "--json"]
+has = ["\"kind\": \"added\"", "\"after\": \"Dot\""]
+lacks = ["\"before\": \"Circle\"", "\"before\": \"Square\""]

@@ -1,0 +1,32 @@
+# strata's commits end with a trailer line for each value of the git setting `strata.trailer`
+# (none by default)
+
+[[step]]
+run = ["sh", "-c", "git init -q -b main && git config user.name t && git config user.email t@example.com"]
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit"]
+text = "pub fn one() -> Int {\n  1\n}\n"
+
+[[step]]
+run = ["git", "log", "-1", "--format=%B"]
+stdout = "edit\n\n"
+
+[[step]]
+run = ["sh", "-c", "git config --add strata.trailer 'Co-Authored-By: A Bot <bot@example.com>' && git config --add strata.trailer 'Session: https://example.com/1'"]
+
+[[step]]
+strata = ["edit"]
+text = "pub fn two() -> Int {\n  2\n}\n"
+
+[[step]]
+run = ["git", "log", "-1", "--format=%(trailers:key=Co-Authored-By,valueonly)%(trailers:key=Session,valueonly)"]
+stdout = "A Bot <bot@example.com>\nhttps://example.com/1\n\n"
+
+# (for one process, through git's environment)
+[[step]]
+run = ["sh", "-c", "git config --unset-all strata.trailer && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=strata.trailer GIT_CONFIG_VALUE_0='Co-Authored-By: B <b@example.com>' \"$STRATA\" edit <<EOF\npub fn three() -> Int {\n  3\n}\nEOF\ngit log -1 --format=%B"]
+has = ["\n\nCo-Authored-By: B <b@example.com>\n"]

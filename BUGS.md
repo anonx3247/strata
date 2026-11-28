@@ -167,22 +167,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Front end
 
-- [ ] **Inherent and trait methods go into the module's global namespace, marked public.** Inherent methods: `ImplDef(i) => if i.trait_name == "" { … mq := qualified(m, f.name); mut table.insert(mq, Item { module: m, public: true, … })`.
-  Where: resolve.names_of (compiler.resolve.st:1517–1550), resolve.scope_of. Source: review front-end. Confidence: likely.
+- [ ] **Trait methods go into the module's global namespace.** A type's own methods no longer do; a trait's still do, by their short name (`mut table.insert(qualified(m, tm.decl.name), item)`), so `from m use describe` imports a trait's method as a function, and the trait's `pub` makes the method a public name of the module.
+  Where: resolve.names_of (the `TraitDef` arm). Source: review front-end. Confidence: likely.
 - [ ] **Refinements written as type arguments are hoisted to root-level aliases keyed by their printed text.** `text := type_text(a); if !contains(all, text) { … made.push((base, pred)) }`.
   Where: desugar.inline_refinements (compiler.desugar.st:1431), desugar.unrefined_type. Source: review front-end. Confidence: likely.
 - [ ] **Markup is recognised by call shape, so user code is shown as markup.** `MethodCall { recv: Var("web"), name, args } => Some((name, args))`, and likewise `Call { callee: Var("web.…") }`. Any value named `web` with methods `element`/`children`/`attr` (a local, a parameter, a record) prints as `<…>`, which reparses as `std.web.element(…)`.
   Where: text.web_fn (compiler.text.st:504), text.expr_text → markup_view. Source: review front-end. Confidence: likely.
-- [ ] **Printing is exponential in nesting depth for long expressions.** `expr_text` always computes `one := inline(e, d)`, which prints the children at depth `d`; when the result is too long it prints them again at `d + 1` in broken form. A child of a broken node is printed at two depths, its children at three, and so on. Viewing a call nested 30 deep (`f(f(…, x), x)` with long names) takes 0.9 s, 60 deep over 100 s (compiler/'s largest modules view in 0.4 s). Printing each node at each depth once (a memo by node and depth, or `inline` taking its children's texts) needs every printing function in text to pass it along.
-  Where: text.expr_text, text.inline, text.wrap, text.args_text, text.sugared_text (called twice per sugared node). Source: review front-end; measured 2026-11-28. Confidence: sure.
-- [ ] **Names made by desugaring are not hygienic.** IDEAS.md:2006: "a local or a function of that name takes them over… a top-level `fn at(…)` is called by `xs[i]` instead of the built-in." Desugar still emits plain `Var("at")` and the other names.
-  Where: desugar.unsugared_node and sliced (`call("at"…)`, `range`, `slice`, `len`, `set_at`, `dict`, `set`, `map`, `filter`, `fold`). Source: review front-end; ledger F3. Confidence: sure.
-- [ ] **Foreign wrappers are recognised by the shape of their body, so a user function can be taken as assumed.** `Call { callee: Var(n), .. } => … if n == "std." + w + ".decoded" || n == "std." + w + ".finished"`. The doc says "`verify` takes it as assumed and never runs it".
-  Where: desugar.foreign_call, desugar.python_call (compiler.desugar.st:1780–1801). Source: review front-end. Confidence: likely.
-- [ ] **Mock methods are computed from the old state for every `self` in an `ensures`.** `value: self_as(before(…ch.1…), "$old_self")` replaces every `self`, not only the ones under `old`, with the pre-call receiver. For `ensures self.n == len(self.items) && self.items == old(self.items) + [x]` the mock sets `n` from the old `items`, which breaks the trait's own `ensures`.
-  Where: desugar.mock_of (compiler.desugar.st:296–306). Source: review front-end. Confidence: likely.
-- [ ] **`value_uses` rewrites locals that share a derived function's name.** `Var(name) => match get(values, name)`. There is no scope check. Root-module functions are stored unqualified, so in a script a local or parameter named like a function that has `derive Tool for search` (here `search`) is replaced with `search.Tool.value()` or `$unbound.search`.
-  Where: derive.value_use (compiler.derive.st:2871). Source: review front-end. Confidence: likely.
 - [ ] **Script `edit` accepts a `comptime` that `check` refuses.** `strata --file F edit` of a script stores a `comptime` that `check` then refuses.
   Where: edit. Source: ledger F8. Confidence: likely.
 - [ ] **Columns are in characters, except after a string, where they move by bytes; multi-line strings don't reset the column.** `lx.col += 2 + byte_len(s)`. The module doc says columns count characters. Inside a string `\n` bumps `lx.line` but never resets `lx.col`, and an escape counts as one character instead of two.
@@ -199,26 +189,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: parse.capability_decl (3503), parse.impl_rest (3471). Source: review front-end. Confidence: sure.
 - [ ] **Type parameters are not locals in expressions.** `T.empty()` is `MethodCall { recv: Var("T") }`. `module_path` returns None, then `expr(Var("T"))` runs `name(r, "T")`, which consults `r.visible` but not `r.tparams` (only `ty()` checks tparams).
   Where: resolve.expr, the `Var(x)` case (compiler.resolve.st:735). Source: review front-end. Confidence: possible.
-- [ ] **Any global (non-local) name equal to a module path is read as that module.** `if contains(r.modules, path) { Some(path) }`. `r.modules` holds every module of the program and std, not only the imported ones. A root-level value or function sharing a module's name turns `x.f` into a call of `x.f`, which then fails with "module doesn't use".
+- [ ] **Any global (non-local) name equal to a module path is read as that module.** `if contains(r.modules, path) { Some(path) }`. `r.modules` holds every module of the program and std, not only the imported ones. A root-level value or function sharing a module's name turns `x.f` into a call of `x.f`, which then fails with "module doesn't use". (No program reaching it was found: a global in an expression is a function or a capitalised type, neither written `x.f` with a module of its name.)
   Where: resolve.module_path (compiler.resolve.st:1366). Source: review front-end. Confidence: possible.
-- [ ] **`bind` silently drops a binding when no scope is open.** `match get(r.locals, n - 1) { Some(s) => …, None => () }`. Patterns resolved outside an open scope, such as a `relocated` definition's patterns before any `open`, bind nothing.
-  Where: resolve.bind (compiler.resolve.st:1241). Source: review front-end. Confidence: possible.
-- [ ] **Use before import is accepted by `edit`.** `edit` and `check` accept a definition using a type or constructor stored before its import was added; codegen catches it later.
-  Where: resolve (names that resolve to nothing "stay as written, and the checker reports it"); compiler.declarations / check.lower (`None => TAny`). Source: review front-end; review checker; ledger C6. Confidence: likely.
+- [ ] **Use before import is accepted by `edit`.** In a package, a module naming a type of another module without importing it (`fn width(x: Widget)` with `Widget` in `m`, no `from m use Widget`) is accepted by `edit` and `check`; `run` then fails with "not compiled yet: the type `Widget`". `declarations.names_of` registers each type's, constructor's and trait's short name for the whole program (`names_in(d.module, t.name)`), so a short name defined in any module is known in all; it needs the short names per module (what the module defines and imports).
+  Where: declarations.names_of, declarations.type_errors_in (`get(sc.types, name)`). Source: review front-end; review checker; ledger C6; reproduced 2026-11-28. Confidence: sure.
 - [ ] **`modelled` keys traits by short name too, so same-named traits in two modules collide.** `mut out.insert(t.name, m)` for every trait. `modelled_of("a.Db")`, when it misses, looks up `"Db"`, which may be another module's `Db`.
   Where: desugar.modelled (compiler.desugar.st:168), desugar.modelled_of (falls back to the last part). Source: review front-end. Confidence: likely.
 - [ ] **Mock types may be generated twice across incremental desugars.** `used` is collected from `decls` (the new batch) only. `mock_of` makes `$mock_T` and its impl every time a batch uses `mock T`. Nothing checks `context` for an existing `$mock_T`, unlike `anon_types`, which checks `have`.
   Where: desugar.with_models (compiler.desugar.st:107–149). Source: review front-end. Confidence: possible.
-- [ ] **Named results are substituted without regard to shadowing.** Every `Var(n)` whose name is a result name becomes `it.k`, including a lambda parameter of that name inside the `ensures`. `self_as` and `fn_models`' `self_as(…, "it")` have the same capture problem with a lambda parameter named `it`.
-  Where: desugar.results_named (compiler.desugar.st:931). Source: review front-end. Confidence: possible.
-- [ ] **Field-by-field update rewriting may pass through states that break a record's refinement.** `x = T { ..x, a: v, b: w }` becomes `x.a = $upd_a; x.b = $upd_b`. For `type T = { a: Int, b: Int } where it.a <= it.b`, the intermediate `x` (new `a`, old `b`) may break the refinement.
-  Where: desugar.updates_assigned (compiler.desugar.st:962). Source: review front-end. Confidence: possible.
 - [ ] **Functions are recognised by short name: `compile_error`, `implements`.** `if short(n) == "compile_error" && len(args) == 1` and `short(n) == "implements" && len(args) == 2`. Any user function with that short name, in any module, called inside derived code is hijacked.
   Where: derive.expr (compiler.derive.st:1295, 1302). Source: review front-end. Confidence: sure.
 - [ ] **`comptime` outside functions, tests and impl methods is never folded.** Only `FnDef`, `TestDef` and non-derived `ImplDef` method bodies are checked. A `comptime e` in a field default, a type refinement, a trait's default method or a contract stays a `Comptime` node, which `eval` and the other passes treat as plain evaluation.
   Where: derive.holds_comptime (compiler.derive.st:2933). Source: review front-end. Confidence: possible.
-- [ ] **`MutExpr` is ignored, and built-ins that change values are triggered by method name alone.** `xs.sort()` without `mut` on a list is treated as a changing call and assigned back. The receiver expression is evaluated twice: once by `eval(recv)` and again inside the `changes_as` block.
-  Where: eval.eval (`MutExpr(x) => eval(mut st, w, x)`), eval.method_call (`if changing(name) …`). Source: review front-end. Confidence: likely.
 - [ ] **`entry_strings` swallows errors.** `match strings(mut r) { _ => () }`. A corrupt table gives a partial list with no error.
   Where: binary.entry_strings (compiler.binary.st:2862–2868). Source: review front-end. Confidence: sure.
 - [ ] **The 10000-level depth limit may still overflow the native stack.** Decoding recurses `expr → exprs → expr`, several frames per level. Whether 10000 levels fit on the stack isn't established; it is a guard, not a proof.
@@ -235,19 +217,14 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: tree-sitter grammar. Source: ledger F10 (#461). Confidence: possible.
 - [ ] **A private std name imported while std is read as headers is "unknown variable".** With std read as precompiled headers (`edit` without `--as-given`), `from std.json use hex_digit` gives "unknown variable `hex_digit`": the header lacks the name, and `use_errors_from` drops "module `std.…` has no …". `strata check` names it as private.
   Where: resolve.use_errors_from, std headers. Source: PR #651. Confidence: sure.
-- [ ] **A `for` pattern that may not match faults at run time.** `for Some(x) in xs` compiles to a loop that stops the program with "for-loop pattern did not match" on a `None`; `:=` now refuses such a pattern (`check.unmatched_by`), `for` doesn't. A bare record pattern `{ x, y }` is still not a pattern anywhere.
-  Where: check (the `for` statement's pattern), codegen ("for-loop pattern did not match"). Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **`strata eval` takes the first trait's method when two traits a type implements both have it.** A type's own method now comes first (`eval.method_for`), but between two trait impls with the method the first in declaration order wins, even where the call is typed by the other trait (`fn g[T: B](x: T) = x.f()`). The checker allows that call; eval resolves methods from the value alone.
-  Where: eval.method_for, eval.method_typed. Source: front-end-roundtrip PR. Confidence: likely.
+- [ ] **A bare record pattern `{ x, y }` is not a pattern anywhere.** `for` and `:=` now refuse a pattern that may not match (`check.unmatched_by`); a record pattern without its type's name is still not read as a pattern.
+  Where: parse (patterns). Source: front-end-roundtrip PR. Confidence: sure.
 - [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Naming `from m use …` apart changes every stored file's header names, which the 0.5.1 seed then reads as corrupt ("doesn't match its header entry"), so it waits for a release that reads both.
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **`distinct type Answer = Some(Int) | None` checks but doesn't compile.** language-reference.md says it is built as `Answer(Some(3))`; `strata run` gives "not compiled yet: the type `None`".
-  Where: codegen (variant types of `Option` as members of a union). Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **Match coverage past 12 levels of nesting answers "covered".** `check.missing` returns `None` (nothing missing) when `depth > 12`, so a deeply nested pattern is taken as exhaustive, and `:=` as matching every value.
-  Where: check.missing. Source: front-end-roundtrip PR. Confidence: sure.
 
-- [ ] **A comprehension over an iterator type-checks where a `List` is wanted.** `[b for b in s.bytes()]` is lazy (a `Mapped`), yet a record field of type `List[Int]` accepts it; the compiled code then crashes (signal 10/11) when the field is read as a list.
-  Where: compiler/check (comprehension over an iterator: its type). Source: PR process-output-bytes. Confidence: sure.
+
+- [ ] **The refinement lint ignores shadowing.** For `ensures [1, 2].all(back -> back > 0)` with a named result `back`, it says the `ensures` "only constrains the result `back`" and suggests `back: List[Int] where [1, 2].all(back -> it > 0)`: the lambda's own `back` is taken for the result.
+  Where: lint (results named in `ensures`, `renamed`). Source: desugar-hygiene-2 PR. Confidence: sure.
 
 ## Code generation
 
@@ -323,14 +300,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.verify_program (`analyze_with`), termination's loop bounds. Source: verify-inputs PR. Confidence: sure (`STRATA_TIMINGS=1`: `verify: termination: loop bounds`).
 - [ ] **`strata update` is a test-internal command: it takes a DIR, not names, and always exits 0.** `low_level` makes `update` always the internal step (`… | "update" | … => true`). `update_deps` reads `dir := get(args, 0) ?? "."` and `names := drop(args, 1)`. Errors only `print("error: " + e)`, and `code` stays 0.
   Where: main.command_line (`"update" => update_deps(…)`), main.low_level, main.update_deps. Source: review tools. Confidence: sure.
-- [ ] **`holeify` still matches fields and trait methods by short name.** `FieldOf { name }` is a use of any changed record's field of that name, and a method call one of any changed trait method of that name, so an unrelated `x.name` or `x.m()` in a broken definition can become a hole (written; `abort` puts it back).
-  Where: pending.uses. Source: tools-dataloss-edits PR. Confidence: sure.
-- [ ] **Renames reach patterns only inside `match` arms.** `patterns_renamed` rewrites only `MatchExpr` arms. Patterns in `Let` (destructuring `Point { x, y } := p`), `For`, `CompFor`, lambda parameter patterns (IDEAS "Patterns as parameters") and `CondPat` are not renamed.
-  Where: refactor.patterns_renamed, refactor.substituted. Source: review tools. Confidence: likely.
+- [ ] **Renames may miss the names inside a `CondPat`.** `patterns_renamed` renames the patterns of `match` arms, `:=` bindings, `for` loops and for-patterns. A `CondPat`'s expression is renamed only if the expression pass reaches it; not checked.
+  Where: refactor.patterns_renamed. Source: review tools; tools-4 PR. Confidence: possible.
 - [ ] **`sync` checks every package in the repository, core included, with a reduced check.** It runs `discover` and then, for every package and script under the git top, `check_errors_of(program, std_imports(…), core, values)`. That includes `compiler/`, `core/` (checked like any package, though core "checks only as the runtime's compilation does"), `std/` and every example.
   Where: main.merged_checks. Source: review tools. Confidence: likely.
-- [ ] **Two dependencies with the same name: the first wins silently.** `if len(path) > 0 && !any(out, f -> f.name == at.name) { mut out.push(at) }`. A diamond in which two packages depend on different versions (or URLs) of `util` keeps whichever came first, with no conflict reported, and both lock pins are written.
-  Where: deps.visit, deps.fetched_visit. Source: review tools. Confidence: sure.
 - [ ] **Selectors split on `,`, so impls with a comma in their name can't be named.** `impl Json for Dict[String, V]` can't be selected in `view` or `verify` (`views.select` splits on `,`).
   Where: views.select (compiler.views.st:46, 641); main.st:22846. Source: ledger T2 (#448). Confidence: sure.
 - [ ] **Round-tripping `core/builtins` through a non-core file loses overloads.**
@@ -343,28 +316,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.piped_input. Source: review tools. Confidence: possible.
 - [ ] **`auto_commit = false` is found by substring, not by reading the TOML.** `index_of(manifest, "auto_commit = false") is Some`. `auto_commit=false` or extra spacing doesn't match. A comment containing the text does match, which turns commits off.
   Where: main.git_commit. Source: review tools. Confidence: sure.
-- [ ] **`rename` accepts keywords and builtin names as the new name.** `is_name` accepts any run of letters, digits and `_`. `strata rename f match` produces `fn match(...)`, which `view` prints and `parse` can't read back. Whether the checker catches it depends on resolve.
-  Where: refactor.is_name. Source: review tools. Confidence: possible.
-- [ ] **`move` leaves a type's derives and impls behind.** Only the definition itself moves (`Decl { ..y, module: target }`). The `derive Json for Point` and `impl Show for Point` declarations stay in the old module, and nothing says so.
-  Where: refactor.move_def, refactor.moved_names. Source: review tools. Confidence: possible.
+- [ ] **`rename` accepts builtin names as the new name.** Keywords are refused (`parse.is_keyword`). `strata rename f len` is left to the checker: whether it catches the clash depends on resolve.
+  Where: refactor.rename_one, refactor.is_name. Source: review tools. Confidence: possible.
 - [ ] **`done --keep-holes` can produce duplicate hole names.** Holes are numbered from `len(p.holes) + 1` within a pending change and renamed `pending_k` → `todo_k` at `done`. A second pending change starts again at `pending_1`, so the next `done --keep-holes` makes a second `?todo_1` next to the first.
   Where: pending.keep_holes, main.apply_edit (`first`). Source: review tools. Confidence: likely.
 - [ ] **merge-file's scratch folder is named by string lengths.** `tmp := (TMPDIR ?? "/tmp") + "/strata-merge-" + f"{byte_len(path)}-{byte_len(o)}"`. Two merges with paths of the same length (any two concurrent repositories or worktrees) share the folder, and `line_merge` writes `ours`/`base`/`theirs` there and then runs `remove_all(tmp)`.
   Where: main.merge_file_command (`tmp`), merge.line_merge. Source: review tools. Confidence: sure.
-- [ ] **Rename detection in merge is a similarity guess, and its errors are swallowed.** A definition deleted on one side and a similar one added (`sim >= 0.6 && followed`) is treated as a rename and applied to the base and the other side. `o = refactor.rename_all(o, …) !! o` hides a failure on the base.
-  Where: merge.renames, merge.merge. Source: review tools. Confidence: possible.
-- [ ] **`sync` ignores git merge's exit code.** `ran := mut launcher.run_with("git", […, "merge", "--no-ff", "--no-commit", target], …)`, then `match ran { Err(e) => …, Ok(_) => () }`.
-  Where: main.sync_command. Source: review tools. Confidence: sure.
+- [ ] **A rename or move `sync` can't follow is dropped without its error.** `merge.follow_rename` returns `None` when `rename_all` fails (`except { return None }`), and `follow_move` when `move_def` does (`Err(_) => None`), so `follow_renames` skips it as "nothing to follow"; the merge's check then fails on the old name, without the reason. (The similarity guess this entry named is gone: definitions are matched by id.)
+  Where: merge.follow_rename, merge.follow_move, main.follow_renames. Source: review tools; tools-4 PR. Confidence: sure.
 - [ ] **`setup-git` quotes the executable with single quotes.** `driver := f"'{exe}' merge-file %O %A %B %P"`. A path containing `'` breaks the driver. `setup-git` exits 0 when not in a git repository (`Err(_) => "."`), and it only prints a hint about `.gitattributes`.
   Where: main.setup_git_command, main.sync_command. Source: review tools. Confidence: sure.
-- [ ] **Cache folders for git dependencies race between processes.** There is no lock. Two strata runs (parallel `tools/check` jobs) can both `git clone --bare` into the same `repo`. A clone that was interrupted leaves a `repo` folder that `disk.exists(repo)` takes as present.
-  Where: deps.bare_repo, deps.checkout. Source: review tools. Confidence: likely.
 - [ ] **`module_files` stops at depth 64 without a word.** `for _ in 0..64 { … }`. Deeper module files are left out of every package operation, including `upgrade` and `restore_files`, which deletes module files missing from `before`.
   Where: deps.module_files. Source: review tools. Confidence: sure.
-- [ ] **The shipped std library is preferred without checking it matches std's sources.** When `home/std/names`, `std.o` and `libstd.dylib` exist, they are returned at once (`return Some(shipped)`), before any key. In a checkout where a release's precompiled library was copied into `std/`, edits to std are ignored by JIT runs.
-  Where: main.std_library. Source: review tools. Confidence: possible.
-- [ ] **Unknown long options are accepted by the global parser.** `else if starts_with(a, "--") { mut flags.insert(a, …) }`. Any typo is kept as a flag and ignored by commands that only test `given(line, …)`, for example `strata check --with-dep`.
-  Where: driver.read_command_line, `strata_command` users. Source: review tools. Confidence: likely.
 - [ ] **The skill text is hard-coded strings that can drift from the CLI's usage.** `skill_text` holds its own copy of the commands and options, which can drift from `driver.usage_text`.
   Where: skill.skill_text. Source: review tools. Confidence: sure.
 - [ ] **`edit` can't delete a detached `//` section banner.**
@@ -381,41 +344,33 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: verify scratch. Source: ledger T23. Confidence: likely.
 - [ ] **Calls in contracts are not marked before a rename.** `mark_method_calls` doesn't infer calls in `requires`, `ensures`, invariants and models, so a method rename there follows the "no other method of that name" rule. `merge.follow_rename` and `diff` call `rename_all` without marking calls at all. A missed call makes the post-rename check fail, so nothing is changed silently.
   Where: check.mark_method_calls, rename.rename_all, merge.follow_rename, diff. Source: PR #626. Confidence: sure.
-- [ ] **An edit is accepted when the codebase already has errors outside what it can affect.** `edit` checks only what the edit can affect (`edit_scope`), so with `impl util.T` already failing ("`helper` is both a function and a method of `util.T`") an unrelated `fn other` is accepted and logged, though the package doesn't check after it. That error hiding the edit's own privacy error (PR #651) didn't reproduce at 0.5.3: `pub fn peek() -> Int { util.secret() }` beside it is refused with the privacy error.
-  Where: main.apply_edit, main.edit_errors. Source: PR #651; tools-dataloss-3 PR. Confidence: sure.
-- [ ] **Adding a definition that calls existing ones moves them below it.** `edit shop` with `fn c() = a() + 1` puts the callees, with the module's top comment, below the new definition. `strata new` does the same.
-  Where: edit (order of stored definitions). Source: PR #641. Confidence: sure.
+- [ ] **A new definition that calls existing ones is shown above them, with the module's top comment.** The stored order is kept (the new one goes last); `view`'s reading order puts a caller above its callees, and the module's top comment, stored as the first definition's comments, moves with that definition. `strata new` does the same.
+  Where: views.order, views.reading_order. Source: PR #641; tools-4 PR. Confidence: sure.
 - [ ] **Inserting an `else if` shows edits to every later branch.** The tree nests the chain, so diff pairs branches by position. Lining chains up as lists would fix it.
   Where: tree.changes, diff. Source: PR #630. Confidence: sure.
-- [ ] **`tree.changes` compares variant and method ids.** Only the definition's own id is skipped, so versions from the log report variants as `edited` in `--json`'s `nodes`. `hunks` hides them because they print the same.
-  Where: tree.changes. Source: PR #630. Confidence: sure.
-- [ ] **`strata tour` says "nothing else needs re-checking" for every body change.** A body a contract may see through or unfold changes its callers' proofs; `edit` says so.
-  Where: diff (tour's change labels). Source: PR #663. Confidence: sure.
 - [ ] **The claim lint is tested by examples only.** `compiler/claims` has `test` blocks and no contract. In a sample of 25 flags, 3 were false positives; rule lists and term definitions are the usual kind.
   Where: claims. Source: PR #622. Confidence: sure.
-- [ ] **`strata edit`'s own commits carry no attribution trailer.** The auto-commit's message can't take `Co-Authored-By` or other trailers.
-  Where: main.git_commit. Source: PR #646. Confidence: sure.
-- [ ] **Nothing checks that compiler/ builds with the latest release.** Code that needs a newer checker builds on main's own build but fails stage 1 of `tools/bootstrap.sh` from the release (#668's `??` after `is Some`, rewritten in #672). Build one stage with the latest release before merging a change to compiler/.
-  Where: tools/bootstrap.sh. Source: PR #668, PR #672. Confidence: sure.
 - [ ] **A whole-std `verify --require proven` takes more than 300 s.**
   Where: verify. Source: PR #627. Confidence: sure.
 - [ ] **Plain `verify` spends 6-9 s on compiler/ checking the program first.** It runs before the selection is used.
   Where: main.verify_program (`verify: check the program`). Source: PR #667. Confidence: sure.
 - [ ] **`docs/std` is behind std.** Regenerating it rewrites 25 pages.
   Where: docs/std. Source: PR #623. Confidence: possible.
-- [ ] **The invariants an edit's search writes are committed apart, and a failed commit of them doesn't change the exit code.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again; its `git_commit` result is dropped (`_ := git_commit(…)`), so `edit` exits 0 when that second commit fails.
-  Where: main.write_found, main.search_invariants. Source: tools-dataloss-3 PR. Confidence: sure.
-- [ ] **`sync` appends its renames' log entries after writing the module files, outside the journal.** `follow_renames` (`codebase.write_modules`, then `disk.append` of each line) can leave the files changed with no entry when an append fails or the process stops.
-  Where: main.sync_command (renames followed). Source: tools-dataloss-3 PR. Confidence: sure.
-- [ ] **`edit` in core's folder is refused by errors core already has.** `cd core && strata edit builtins` with a new `builtin fn` is rejected: "error in impl Raw: `load_u8` is core's: only core's modules can use raw memory (`core.mem`)", from a package check of core (`--file core edit builtins` works).
-  Where: main.apply_edit (core checked as a package: `checked_whole`, `package_errors`). Source: tools-dataloss-3 PR. Confidence: sure.
-- [ ] **A crash test covers undoing a stopped change, not finishing one.** `recover_change` finishes a change whose log entry was appended (it removes `pending.json` for `done`, then the journal), but no case stops `strata` between the append and the journal's removal (there is no point to hold it there, as the FIFO log holds the append).
-  Where: main.recover_change. Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **The invariants an edit's search writes are committed apart from the edit.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again. A refused second commit now fails the command (exit 1; `verify --find-invariants` exits 4).
+  Where: main.write_found, main.search_invariants, main.apply_edit. Source: tools-dataloss-3 PR; tools-4 PR. Confidence: sure.
+
+- [ ] **`strata init --help` makes a package.** It writes `strata.toml` and `strata.log` in the current folder instead of showing help.
+  Where: main.init_command (`--help` not read). Source: tools-4 PR. Confidence: sure.
+- [ ] **`--file core edit builtins` with one new builtin reports 37 definitions changed.** `cd core && strata edit builtins` with the same text was not compared; the other 36 may be re-encoded with no change of code.
+  Where: main.edit_file (core's folder). Source: tools-4 PR. Confidence: possible.
 
 ## Test cases failing on main
 
 - [ ] **`build-std_sqlite_untrusted` and `build-wasm_ts` fail on main.** The first faults on text that isn't UTF-8 (`sqlite3_column_text` returned text that isn't UTF-8 for a `String`, where a `NotRepresentable` is expected); the second's module imports `utf8_valid`, which the loader doesn't give ("not in a WebAssembly module: utf8_valid"). Both fail with origin/main's std and the 0.5.1 seed.
   Where: std.sqlite column reading; std.ffi's TypeScript loader / wasm runtime. Source: std-correctness. Confidence: sure.
+
+- [ ] **`cli-smt_defines_helpers_once` fails on main.** Its queries hold `size` once each, but come to 199 KB together, past the case's 30,000 bytes ("large"). It passed at 6dc856ed; it fails at 06dfeb15 (#712, #713).
+  Where: smt (query size), tests/cases/cli-smt_defines_helpers_once. Source: tools-4 PR. Confidence: sure.
 
 - [ ] **`cli-run_live_edits` fails under load.** drive.sh waits 60 s for the program's first line; when `run --live` takes longer to start (other builds running), edit 1 is written before the run starts, and every later note is one edit off ("timed out waiting for: hello"). It passes run alone (`--jobs 1`, 460d433d).
   Where: tests/cases/cli-run_live_edits/drive.sh, run --live startup time. Source: seen on 4241a915, 6a6ece1d, 0c5e5c64 under load. Confidence: sure.
@@ -432,6 +387,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **Three verify cases fail on main.** `smt-verify_never_gives_a_real_capability` and `smt-verify_never_runs_extern`: their programs call `len` on a `String`, which `check` now refuses ("no version of `len` accepts (String)"). `cli-verify_proves_callers_again_when_an_own_method_contract_changes` step 4: the fuzzer finds the failure before the solver, so the expected "the solver found a possible counterexample" is missing. All three fail on 6dc856ed.
   Where: the cases' programs and expectations. Source: verify-crashes PR. Confidence: sure.
+
+- [ ] **`cli-std_edit_keeps_stds_names_and_stays_out_of_git` fails on main.** Giving `std.json.default_keys` back as it was leaves `std/json.strata` changed (`git status` shows ` M std/json.strata` at step 11, where nothing should differ). Seen on 6dc856ed run alone.
+  Where: edit of a std module (what it rewrites besides the definition given). Source: desugar-hygiene-2 PR. Confidence: sure.
 
 ## From the old IDEAS.md, to reconcile
 
