@@ -355,36 +355,16 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Runtime and core
 
-- [ ] **A task whose handle crossed to another thread is never freed.** `release_scope` keeps a `shared` task, with its result, so that an `await` after the scope's end reads it; nothing counts the handle's copies, so the record and the result stay until the program ends (`STRATA_MEMORY=check` reports a result that holds objects as live).
-  Where: runtime.c release_scope, strata_task_share; codegen cross_fn (Task). Source: PR runtime-memory-safety. Confidence: sure.
-- [ ] **A test's start forgets the senders its thread holds, so a later `close` of one faults.** `strata_run_begin` calls `forget_senders()`, which drops this thread's `held` entries without closing them (`senders` stays up). A `close` of such a sender after the test began fails `unhold_sender` and faults with "`close` of a sender this task doesn't hold, or has closed already", and the channel's receivers never see it end.
-  Where: runtime.c forget_senders, strata_run_begin, strata_channel_close. Source: PR #621 (runtime-uaf). Confidence: likely.
-- [ ] **Per-thread free lists only go back when the thread ends (producer/consumer grows without bound).** A freeing thread pushes onto its own `heap` list. `refill` only takes from the shared list, and `strata_memory_thread_end` gives lists back at thread end. A consumer that frees what a producer allocated hoards the blocks, and the producer keeps carving new chunks.
-  Where: core.rt.strata_free (threaded branch), refill, strata_memory_thread_end. Source: review core-runtime; ledger R3. Confidence: sure.
-- [ ] **Host strings are never checked to be UTF-8.** Each builds the `String` with `str_from(buf, len)` and no check. IDEAS.md "Known gaps": "`Files.read` (`host_read_file`) and `Console.read_line` don't check that the bytes are UTF-8 … it should be an `FsError`".
-  Where: runtime.c strata_host_read_file, strata_host_read_line, strata_host_read_stdin, strata_host_env_var, strata_host_args, strata_host_run (output); std_net's `net_text` uses `utf8_prefix`. Source: review core-runtime; ledger R1. Confidence: sure.
 - [ ] **`Taken` is a `FiniteIterator` over any iterator, but its `next` need not end.** The `take` doc says "Finite even when this iterator is not", and the `FiniteIterator` doc says "`verify` proves that a `for` loop over one ends".
   Where: core.iter `impl[I: Iterator[T], T] FiniteIterator[T] for Taken[I, T]` (core.iter.st:124); `Filtered.next`'s `loop`. Source: review core-runtime. Confidence: likely.
 - [ ] **The JIT never frees modules.** `jit_fuzz_load` keeps up to 4096 (`static LLVMOrcLLJITRef fuzz_jits[4096]`), so a long-lived process grows with every `check`, then fails with "too many modules compiled".
   Where: compiler/c/jit.c. Source: ledger R2. Confidence: sure.
-- [ ] **`send` after this thread closed its sender still succeeds.** The only check is `if (c->senders == 0)`. core.channel says "A `send` after the channel has ended fails, and so does a second `close` of one sender". A send after the thread's own `close` passes while other copies are open, because `holds_sender` isn't checked.
-  Where: runtime.c strata_channel_send. Source: review core-runtime. Confidence: sure.
-- [ ] **An unbuffered send in `select` doesn't wait for its receiver, and can strand a value.** `(c->cap == 0 && c->waiting > c->len)` then `push_item` and return. `strata_channel_send` instead waits `while (c->cap == 0 && c->taken < mine …)`. A receiving `select` raises `waiting` on every channel it lists.
-  Where: runtime.c strata_select (kind 1). Source: review core-runtime. Confidence: sure.
 - [ ] **Every program linked with std polls for cancellation after each runtime call that may panic.** Recorded in IDEAS.md lab-fleet bugs: "Every program linked with std counts as supervising, so it polls for cancellation after every runtime call that may panic".
   Where: runtime.c soft_fault / strata_cancel_any (and codegen's cancel points). Source: review core-runtime; ledger G12. Confidence: sure.
 - [ ] **Every big `Int` has the same hash.** `return v < -(1<<62) || v > (1<<62)-1 ? 0x5bd1e995 : v;`. A `Set`/`Dict` of big integers (U64 hashes and IDs past 2^62, `1 << 70` keys) puts every key on one linear-probing run, so each insert or lookup is O(n).
   Where: runtime.c strata_int_hash. Source: review core-runtime. Confidence: sure.
 - [ ] **A big integer literal is re-parsed on every evaluation.** `int_lit(s)` builds the number from its decimal digits each time it is called. IDEAS.md lab-fleet bugs: "An integer literal of 2^62 or more is re-parsed from its digits each time it is evaluated; `to_u64`'s precondition holds one, so every `n.to_u64()` allocates".
   Where: core.int.int_lit. Source: review core-runtime; ledger G11. Confidence: sure.
-- [ ] **Code-point counting disagrees across functions on invalid UTF-8.** `str_len` and prelude `str_chars` count non-continuation bytes. `char_offset` (used by `str_at`, `str_slice`) jumps by the lead byte's stated length. `CodePoints.next` uses `min(n, remaining)` bytes and doesn't check that they are continuation bytes.
-  Where: core.str.str_len vs char_offset; prelude str_chars; core.text CodePoints.next vs CodePoints.len. Source: review core-runtime. Confidence: sure.
-- [ ] **`CodePoints.next` gives negative or out-of-range code points.** `c = c * 64 + (byte_at(self.text, self.at + k) - 128)` doesn't check that the byte is in 0x80..0xBF, so `"\xC0\x00"` gives -128. Leads 0xF8..0xFF give values past 0x10FFFF, and surrogates and overlong forms are accepted. core.str's `char_code` masks with `& 63` instead, so the two decoders disagree.
-  Where: core.text CodePoints.next. Source: review core-runtime. Confidence: sure.
-- [ ] **Host paths and process arguments silently drop everything after a NUL.** `memcpy(c, s->bytes, len); c[len] = 0;` has no NUL check, while `strata_cstr` (FFI) faults on an embedded NUL. A path such as `"secret\0.txt"` passes a `.txt` suffix check in Strata and opens `secret`.
-  Where: runtime.c static `cstr` (4180, used by read_file, list_dir, env_var, …), strata_host_run (`strndup`). Source: review core-runtime. Confidence: sure.
-- [ ] **(data loss) A read error during `read_all` of standard input returns a truncated string as success.** `strata_host_read_stdin` stops at the first `fread` that gives 0, error or end alike, and `Console.read_all` returns a `String`, with no way to report the error (`Files.read` gives an `FsError`).
-  Where: runtime.c strata_host_read_stdin; std.io Console.read_all. Source: review core-runtime. Confidence: sure.
 - [ ] **`range` passes `Int`s to an `I64` function: big bounds are read as raw words.** `list_range(lo: I64, hi: I64)` computes `hi - lo` on the encoded words.
   Where: core.list.list_range; codegen `call(mut g, TList(TInt), "strata_range", vs)`; core.builtins `range(a: Int, b: Int)` (no `requires`). Source: review core-runtime. Confidence: likely.
 - [ ] **`float_from_bits` makes infinite `Float`s.** `ord` is true for infinities, so `Some(inf)`. core.types says "An operation whose result is not finite fails". Recorded in IDEAS.md "Known gaps": "`float_from_bits` gives infinities (only a NaN is `None`), though a `Float` is never infinite".
@@ -399,22 +379,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: std.io / runtime. Source: ledger R4. Confidence: possible.
 - [ ] **Arena tags wrap after 8191 arenas.** `store_i64(d, 32, rem_unsigned(n, 8191) + 1 << 48)`. `arena_made` compares only the tag. Kept arenas live for ever (finding above), so arena number k+8191 has the same tag as a live kept arena.
   Where: core.rt.strata_arena_begin, arena_made. Source: review core-runtime. Confidence: likely.
-- [ ] **A cancelled unbuffered `send` leaves its value in the channel.** The value is pushed first, then `while (c->cap == 0 && c->taken < mine && !strata_cancelled()) WAIT(…)`. On cancellation it returns with the item still queued, so a "cancelled" send can still be received.
-  Where: runtime.c strata_channel_send. Source: review core-runtime. Confidence: sure.
 - [ ] **Timed waits use the wall clock.** `clock_gettime(CLOCK_REALTIME, &now)` feeds `pthread_cond_timedwait`. A wall-clock step (NTP, a sleep/resume) makes sleeps and `select` timers wake early or very late.
   Where: runtime.c wait_until. Source: review core-runtime. Confidence: sure.
-- [ ] **`test_run` doesn't restore the outer run's capture flag and leaks a failed test's arenas.** It sets `store_i64(st, 80, 1)`, then `store_i64(st, 80, 0)` instead of restoring the old value, so a nested run (compile-time code inside a test) turns capturing off for the outer one.
-  Where: core.run.test_run. Source: review core-runtime. Confidence: sure.
-- [ ] **`strata_run_begin` forgets the thread's held senders without restoring them.** `nheld = 0` without saving the old list. After a test on a thread that held senders (a JIT host running compile-time code), that thread can no longer `close` them.
-  Where: runtime.c strata_run_begin (`forget_senders()`). Source: review core-runtime. Confidence: possible.
-- [ ] **`ord`'s `requires` and its runtime check differ on invalid UTF-8.** For `"a\x80"`, `chars` gives one element, so the precondition holds, but `str_ord` sees `char_size` 1 ≠ 2 and faults (reproduced 2026-11-28). Code that verify proved safe faults anyway.
-  Where: core.builtins `ord` (`requires len(chars(s)) == 1`) vs core.str.str_ord (`char_size(s, 0) == str_size(s)`). Source: review core-runtime. Confidence: sure.
-- [ ] **Float show and parse in C depend on the locale.** `snprintf("%.*e")` and `strtod` follow `LC_NUMERIC`. `shortest` copies every byte except `.` as a digit, so a C library loaded via FFI that calls `setlocale` changes `to_string(1.5)` and `parse_float("1.5")`.
-  Where: runtime.c shortest, strata_show_float, parse_float_trimmed (strtod), strata_show_float_fixed (snprintf). Source: review core-runtime. Confidence: possible.
 - [ ] **`float_fixed` precision is cast to `int`.** `snprintf(NULL, 0, "%.*f", (int)p, x)`: a `p` past `INT_MAX` wraps, and a negative `p` means "default 6". core.builtins/fmt has no `requires p >= 0`.
   Where: runtime.c strata_show_float_fixed. Source: review core-runtime. Confidence: likely.
-- [ ] **Float `%` can return `|b|` itself.** `r + |b|` for a tiny negative `fmod` rounds to `|b|`: `-1e-20 % 1.0` gives `1.0`, not a value below `|b|`. A zero `b` gives NaN with `r < 0.0` false, so NaN is returned (probably caught by the compiled `strata_finite`).
-  Where: core.float.float_mod. Source: review core-runtime. Confidence: sure.
 - [ ] **Table entries are limited to 2^32.** The entry index has 32 bits, with no check when a table grows past that.
   Where: runtime.c tbl_place / tbl_search (`tag << 32 | (e + 1)`, `(v & 0xFFFFFFFF) - 1`). Source: review core-runtime. Confidence: sure.
 - [ ] **`strata_host_run` leaks `argv` on early errors and is macOS-only.** `return NULL` after `cloexec_pipe` fails skips `free(argv[i])`. It uses `posix_spawn_file_actions_addinherit_np` and `addchdir_np` (Apple or very recent glibc), and `F_SETNOSIGPIPE` (macOS).
@@ -423,6 +391,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: runtime (stack). Source: ledger R6. Confidence: likely.
 - [ ] **`_ := e` compiles through the refutable `let`.** It emits an `Int` drop on an `I64`.
   Where: codegen / desugar. Source: ledger R8. Confidence: likely.
+- [ ] **A line of input, a variable, an argument and the current folder can't report text that isn't UTF-8.** They read such bytes as U+FFFD (`str_lossy`), since `read_line`, `var`, `args` and `current_dir` give no `Result`. `read_line` also gives `None` on a read error, as at the end of the input.
+  Where: runtime.c strata_host_read_line, strata_host_env_var, strata_host_args, strata_host_current_dir; std.io Console.read_line, std.process Environment. Source: PR runtime-concurrency-strings. Confidence: sure.
 
 ## std
 
@@ -630,6 +600,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`cli-smt_proves_nested_quantifiers` fails since #677: `two_calls`, `reply`, `reply_last` and `prefix` need a lemma.** Each result must be a `Conversation` (`all(0..len(it), i -> answers(it, i))`, an `any` over earlier messages inside), from a `c: Conversation`. Two instances are missing, seen on the reduction `requires all(0..len(xs), i -> i == 0 || any(0..i, j -> j + 1 == i))`, `ensures all(0..k, i -> i == 0 || any(0..i, j -> j + 1 == i))` (proven with `STRATA_QUANTIFIERS=forall`, not by default). (1) The fact about every element of the range `0..len(c)` is needed at the goal's witness, an element of another range (`0..len(it)`). A range `lo..len(xs)` now gives its facts at each position taken of `xs` (`known_in_ranges`, `know_range_taken`, PR main-cases-green-2), which states it at the witness's position of `c`; since then `early`'s counterexample is the fuzzer's (the solver picks `len(c) = 3022`), so the case's `found by the solver` for `early` fails too. (2) Inside the fact, `any` is the goal side of an `all` (`every`); inside the named predicate (`name_all`) its witness is a bound variable, so at the instance `(P w)` it is the solver's skolem, which no instance of the goal's `any` (an `all` fact of its negation, per instance) reaches. Tried on branch `quantifier-instances` and left out: the integers taken from any range given every range's facts, `every`'s witness a constant when only `every`s are open around it (sound: the premise sits in theirs), and such facts applied at each position instead of named. That proves the reduction and compiler `new.taken`, but the case's queries grow to 0.6-1.2 MB (congruences of the `answers` and `msg` calls compare `Message`s, whose `calls` lists `eq_lists` compares with a `forall`) and reach the 2M budget, and `early`'s counterexample is no longer the solver's (it picks `len(c) = 8575`, which the run can't build).
   Where: compiler/smt `all_of`, `name_all`, `every`, `element_at_inner` (`GRange`). Source: quantifier-instances PR. Confidence: sure.
 
+- [ ] **`cli-tasks_port_checks_tests_and_verifies` fails on main.** `memory.MemQueue[P, E].claim`, `record`, `release` and `expire` are fuzzed, not proven ("needs a lemma: a fact about every element of a list is used where no position is named"), and `policy`/`entries` are skipped ("can't compile the fuzzing of `strata_verify_0_policy`").
+  Where: compiler/smt, examples/tasks. Source: PR runtime-concurrency-strings (on origin/main cdbcbeaa). Confidence: sure.
+
 ## From the old IDEAS.md, to reconcile
 
 Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet checked against the entries above or against the code. Lines marked (issue) are design problems for ISSUES.md. Move each into its section, or drop it if fixed.
@@ -719,9 +692,9 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Memory: where memory goes] Live objects by type, not just by site.
 - [std.collections] A lambda in a record field with no type wanted at all gets `()` parameters and LLVM rejects the IR.
 - [Floats in the prover] The section's "Left, in order" list is not carried here: check it in git.
-- [Known gaps] `float_from_bits` gives infinities; `Files.read`/`Console.read_line` don't check UTF-8; `d[k]` not accepted; a `_` type left in codegen makes `==` and hashing skip that part.
+- [Known gaps] `float_from_bits` gives infinities; `d[k]` not accepted; a `_` type left in codegen makes `==` and hashing skip that part.
 - [Known gaps] Lab-fleet checker bugs: `"\r"` is a backslash and `r`; a trait and a type with one name pass check but codegen fails; mixed-union narrowing on verify's path; unknown types in a definition stored before its import aren't reported; non-exhaustive errors on the wrong function after a rejected edit; errors labelled by short name; a `List` and a `String` overload let `xs["a"]` pass (fixed on std-math only).
-- [Known gaps] Lab-fleet codegen bugs: `Ok(())` pattern doesn't compile; `Shop.line(s, x)` doesn't compile; a `U64` match with literal `0` crashed; `parallel.map` with allocating functions crashed (cause found, fixed); producer/consumer programs grow without bound (per-thread free lists); every std-linked program counts as supervising; integer literals >= 2^62 re-parsed each time; the JIT never frees modules.
+- [Known gaps] Lab-fleet codegen bugs: `Ok(())` pattern doesn't compile; `Shop.line(s, x)` doesn't compile; a `U64` match with literal `0` crashed; `parallel.map` with allocating functions crashed (cause found, fixed); every std-linked program counts as supervising; integer literals >= 2^62 re-parsed each time; the JIT never frees modules.
 - [Known gaps] Messages: an unknown error for an unused/typo `from std.io use Console`; `type Answer = Some(Int) | None` says "unknown type None".
 
 ## Tools
