@@ -1,0 +1,23 @@
+# two sum types of one module can't both have a variant `Leaf`: `Leaf` alone
+# wouldn't say which
+
+[[step]]
+save = "s.strata"
+text = '''
+pub type Tree =
+  | Leaf
+  | Node(Int)
+
+pub type Plant =
+  | Leaf
+  | Root
+
+fn main() {
+  print(1)
+}
+'''
+
+[[step]]
+strata = ["--file", "s.strata", "check"]
+fails = true
+has = ["variant `Leaf` of `Plant` is also a variant of `Tree` in this module"]

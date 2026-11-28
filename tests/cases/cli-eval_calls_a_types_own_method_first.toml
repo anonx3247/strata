@@ -1,0 +1,33 @@
+# `strata eval` (compile-time code) calls a type's own method before a
+# trait's of the same name, as compiled code does, whatever their order
+
+[[step]]
+save = "d.strata"
+text = '''
+trait Named {
+  fn name(self) -> String
+}
+
+type Pt = { x: Int }
+
+impl Named for Pt {
+  fn name(self) -> String = "the trait's"
+}
+
+impl Pt {
+  fn name(self) -> String = "its own"
+}
+
+fn main() {
+  print(Pt { x: 1 }.name())
+}
+'''
+
+[[step]]
+strata = ["--file", "d.strata", "run", "main"]
+out = "its own\n"
+
+[[step]]
+run = ["sh", "-c", "cd \"$0\" && \"$1\" eval -- \"$2\"", "$ROOT", "$STRATA", "$TMP/d.strata"]
+has = ["its own"]
+lacks = ["the trait's"]
