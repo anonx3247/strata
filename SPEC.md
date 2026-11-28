@@ -990,7 +990,7 @@ total := scope {
 ```
 
 - `scope { body }` runs its body, then waits until every task spawned in it has ended. Its value is the body's.
-- `spawn e` starts a task that evaluates `e`, and gives its handle, a `Task[T]` where `T` is `e`'s type. A `spawn` must be inside a `scope` of the same function, a lambda's body included.
+- `spawn e` starts a task that evaluates `e`, and gives its handle, a `Task[T]` where `T` is `e`'s type. A `spawn` must be written inside a `scope` block of the same function, a lambda's body included, so a task never outlives the call that started its scope. A helper that sets up a long-lived task (an actor, a pool) returns its parts, and its caller writes the `spawn` (section 9.6).
 - `await h` waits for the task and gives its value. `await` on a tuple or a list of handles waits for all of them and gives a tuple or list of their values, in the same order.
 - A handle can't leave its scope: it can't be returned from it, stored in a value made outside it, or captured by another task. A task never awaited still runs to its end before its scope ends, and its value is dropped.
 - A spawned expression is a body of its own. `return`, `!` and `?` in it end the task with that value; `break` and `continue` can't leave it.
@@ -1023,12 +1023,12 @@ scope {
 - `send(self, value: T) -> Result[(), Closed]` waits until the value is taken, or there is room. It gives `Err(Closed)` when no copy of the receiver is left, and drops the value. `tx.send(v) except return` ends the task then (section 2 gives the form `except` + `break`, `continue` or `return`).
 - `recv(self) -> Option[T]` waits for a value. It gives `None` once every copy of the sender is closed and nothing is left to take. `for v in rx` takes values until `None`.
 - `close(self)` closes this holder's copy of the sender. The channel ends for its receivers when every copy is closed.
-  - A task's copies close when the task ends, on any path: its end, `return`, a panic, or cancellation. Inside a task, `tx.close()` only closes the copy sooner.
-  - The block that calls `channel()` must close its own copy on every path out of it, before anything that waits for the channel to end. `edit` refuses a path that doesn't.
+  - **The duty to close follows the sender.** A value whose type holds a `Sender` (a sender alone, or inside a record, tuple, list or sum) carries the duty to close it. A block that holds such a value, other than a task's, must on every path out of it do one of these: close it (`tx.close()`, or a method of the record that closes its senders), return it, which hands the duty to its caller, or give it to a task. `edit` refuses a path that does none of them.
+  - A task's copies close when the task ends, on any path: its end, `return`, a panic, or cancellation. Inside a task, `tx.close()` only closes a copy sooner.
   - Using a copy after its `close`, in the same task or block, is an error at edit.
-  - So a program usually writes one `tx.close()`, in the block that made the channel, as in the example above. A task writes one only to stop sending before it ends.
+  - So a program usually writes one `tx.close()`, in the block that made the channel or that holds the handle, as in the example above. A task writes one only to stop sending before it ends.
 - A copy of the receiver lasts until the task or block holding it ends. Receivers have no `close`.
-- A sender held in a record (an actor's handle, IDEAS.md "Shared state across tasks") closes when the task holding the record ends. Where the block that made it holds such a record, the rule is to settle.
+- `Reply[T]` is a channel for one answer: its `send` also closes it. A request that needs an answer carries a `Reply[T]` (section 12), so the task serving requests never closes reply senders by hand.
 
 ### 9.4 `select`
 
@@ -1067,6 +1067,28 @@ race {
 - No object is ever counted by two threads, so no count is atomic.
 - `strata run --copies` reports each copy made at a `spawn`, `send` or `await`, with its size and place.
 - Shared mutable state is an actor: one task owns the state and serves requests that arrive on a channel. Read-mostly state is published as frozen snapshots (section 10).
+- std's `actor(initial, update)` makes an actor's two parts: a handle holding the sender (with `send`, and `ask` for requests carrying a `Reply`), and a server holding the receiver, the state and `update`. The caller starts the server:
+
+```strata
+scope {
+  (counter, server) := actor(
+    initial: 0,
+    update: (count, request) -> match request {
+      Add(n) => count + n,
+      Get(reply) => {
+        reply.send(count)
+        count
+      },
+    },
+  )
+  spawn server.run()
+  counter.send(Add(3))
+  total := counter.ask(Get)
+  counter.close()
+}
+```
+
+`server.run()` loops over the requests and ends when every copy of the handle is closed, giving back the final state.
 
 ### 9.7 Scheduling and deadlocks
 
