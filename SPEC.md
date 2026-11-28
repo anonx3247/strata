@@ -1066,7 +1066,8 @@ race {
 - A value given to a task (captured by `spawn`, sent on a channel, or given back by `await`) is copied, or moved when nothing else holds it, or shared when it is frozen (section 10).
 - No object is ever counted by two threads, so no count is atomic.
 - `strata run --copies` reports each copy made at a `spawn`, `send` or `await`, with its size and place.
-- Shared mutable state is an actor: one task owns the state and serves requests that arrive on a channel. Read-mostly state is published as frozen snapshots (section 10).
+- Shared mutable state between tasks is an actor: one task owns the state and serves requests that arrive on a channel, one at a time, so no change is lost. Read-mostly state is published as frozen snapshots (section 10).
+- Within one task, several places that must see each other's changes to one thing hold a `Shared[T]` (section 10, to try in the lab). It is about references, not concurrency: a `Shared` can't be sent or captured by `spawn`.
 - std's `actor(initial, update)` makes an actor's two parts: a handle holding the sender (with `send`, and `ask` for requests carrying a `Reply`), and a server holding the receiver, the state and `update`. The caller starts the server:
 
 ```strata
