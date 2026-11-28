@@ -595,6 +595,7 @@ static void catch_overflow(void);
 // and function entries included, and yields in `strata_cancelled`.
 
 #include <sys/mman.h>
+#include <sys/ucontext.h>
 #ifdef __APPLE__
 #include <sys/event.h>
 #endif
@@ -5031,8 +5032,8 @@ static char **prog_argv;
 // its own, is `strata_fault` (so a test's trap catches it too). Any other
 // bad access is reported as a crash.
 
+void strata_init(int32_t argc, char **argv);
 static void on_segv(int sig, siginfo_t *info, void *ctx) {
-  (void)ctx;
   char *at = info->si_addr;
   if (stack_hi && at < stack_hi && at >= stack_lo - 65536) strata_fault(6, str_c("stack overflow (recursion too deep)"));
   // a crash in a fuzz case (`verify` running a function in the compiler's
@@ -5045,6 +5046,10 @@ static void on_segv(int sig, siginfo_t *info, void *ctx) {
   // a crash: what was running, then the signal as it would have been
   fflush(stdout);
   fprintf(stderr, "crash (signal %d) in:\n", sig);
+  if (getenv("STRATA_CRASH_PC")) {
+    ucontext_t *uc = ctx;
+    fprintf(stderr, "  at %p, pc %p lr %p sp %p (strata_init at %p)\n", info->si_addr, (void *)uc->uc_mcontext->__ss.__pc, (void *)uc->uc_mcontext->__ss.__lr, (void *)uc->uc_mcontext->__ss.__sp, (void *)strata_init);
+  }
   print_stack();
   signal(sig, SIG_DFL);
   raise(sig);
