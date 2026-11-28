@@ -1,8 +1,8 @@
 # The parts of `requires` and `ensures` are typed (`it` the result;
 # integers mix with sized ones there). A field every member of a union or
 # every variant has is the union of its types. A capability type (`Disk`)
-# is a type of its own, and a qualified type name that names nothing is
-# unknown. A lambda takes as many parameters as the function wanted.
+# is a type of its own, and a qualified type name that names nothing in
+# a module of the package is unknown. A lambda takes as many parameters as the function wanted.
 # A closure can't start a task for the `scope` it is made in
 # (a comprehension's can). `mut` rules hold for std's functions.
 
@@ -46,8 +46,6 @@ fn variant_field(s: S) -> Int = want(s.k)
 
 fn capability(d: Disk) -> Int = want(d)
 
-fn qualified_unknown(x: std.fs.Nope) -> Int = 0
-
 fn later() -> () -> () {
   scope {
     () -> {
@@ -82,7 +80,6 @@ has = [
   "error in union_field: call to `want`, argument 1: expected `Int`, found `Int | String`",
   "error in variant_field: call to `want`, argument 1: expected `Int`, found `Int | String`",
   "error in capability: call to `want`, argument 1: expected `Int`, found `std.fs.Disk`",
-  "error in qualified_unknown: unknown type `std.fs.Nope`",
   "error in later: `spawn` outside a `scope`",
   "error in two_parameters: call to `map`, argument 2: expected `(Int) -> _`, found `(_, _) -> _`",
   "error in not_marked: `std.http.write_response` can change its `mut conn` parameter: write `mut conn` to show that `conn` may change",
@@ -92,3 +89,34 @@ lacks = [
   "error in comprehension",
   "error in fine",
 ]
+
+[[step]]
+write = "q/strata.toml"
+text = 'name = "q"'
+
+[[step]]
+module = "a"
+into = "$TMP/q/"
+text = '''
+pub type Real2 = { x: Int }
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/q/"
+text = '''
+use a
+
+pub fn misspelled(p: a.Rael2) -> Int = 0
+
+pub fn fine(p: a.Real2) -> Int = p.x
+
+fn main() {}
+'''
+
+[[step]]
+strata = ["check"]
+dir = "q"
+fails = true
+has = ["error in misspelled: unknown type `a.Rael2`"]
+lacks = ["error in fine"]

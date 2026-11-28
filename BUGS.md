@@ -180,6 +180,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.check.methods_of (`bounds`), infer_call. Source: checker-holes-2. Confidence: sure.
 - [ ] **A qualified type name that names nothing is reported only in signatures and fields.** `unknown_qualified_types` reads parameters, results and type definitions; a `let` annotation, a lambda's parameter or an impl method's `p.type` with an unknown qualified name still lowers to `TAny`. `RowType` lowers to `TAny` too (a parameter's row is desugared into a bound first).
   Where: compiler.check.unknown_qualified_types, lower. Source: checker-holes-2. Confidence: sure.
+- [ ] **A capability that declares its own methods is `TAny`.** `capability Py { fn f(x: Int) -> … }` is not in `types_of`'s tables (its methods take no `self` and `methods_of` reads only `impl`s), so a value of it is unchecked; a capability with no methods of its own (`Disk`) is a type.
+  Where: compiler.check.types_of, methods_of. Source: checker-holes-2. Confidence: sure.
 - [ ] **`useful` calls an arm reachable past depth 12.** `missing` now goes to depth 200 and reports a match nested deeper than that as too deep to decide; `useful` still answers "useful" past 12, so an unreachable arm that deep is not reported.
   Where: compiler.check.useful. Source: checker-holes-2. Confidence: sure.
 
