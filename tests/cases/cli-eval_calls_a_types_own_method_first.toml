@@ -25,7 +25,8 @@ fn main() {
 
 [[step]]
 strata = ["--file", "d.strata", "run", "main"]
-out = "its own\n"
+has = ["its own"]
+lacks = ["the trait's"]
 
 [[step]]
 run = ["sh", "-c", "cd \"$0\" && \"$1\" eval -- \"$2\"", "$ROOT", "$STRATA", "$TMP/d.strata"]

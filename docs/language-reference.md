@@ -402,6 +402,7 @@ test "a receipt shows the time" {
 
 **Strings** are UTF-8. A string isn't counted or indexed directly; the unit is always named: `s.bytes()`, `s.code_points()` or `s.graphemes()`. These are iterators (`len(s.graphemes())`, `s.graphemes()[i]`; see Iterators), and `len(s)`, `s[i]` and `s[a..b]` produce errors that say so.
 
+- Escapes in a literal (and an f-string's text): `\n`, `\t`, `\r`, `\0`, `\"`, `\\`, `\x41` (two hex digits, up to `\x7F`) and `\u{e9}` (one to six hex digits, a Unicode scalar value). Any other backslash is kept as written, so a regex's `"\d+"` needs no doubling.
 - Positions in a string are byte offsets. `index_of(s, sub)` returns one, and `byte_slice(s, a, b)` cuts at byte offsets in constant time. The offsets are clamped to the string, and an offset inside a character moves back to the character's start. `byte_len(s)` is the length in bytes.
 - String functions don't fail. `split(s, "")` splits at every character (`["", "a", "b", ""]`), `replace(s, "", x)` puts `x` around every character, and `repeat(s, n)` with `n < 1` is `""`.
 - Other string functions: `chars`, `contains`, `starts_with`, `ends_with`, `split`, `join`, `lines`, `trim`, `replace`, `repeat`, `reverse`, `to_upper`, `to_lower`, `is_digit`, `is_alpha`, `is_space`, `ord`, `chr`, `parse_int`, and `matches` (regex).

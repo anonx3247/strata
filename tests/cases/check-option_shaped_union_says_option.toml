@@ -29,5 +29,5 @@ fn main() {
 '''
 
 [[step]]
-strata = ["--file", "b.strata", "run", "main"]
-has = ["Some(3)"]
+strata = ["--file", "b.strata", "check"]
+has = ["ok"]

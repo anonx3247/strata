@@ -1,15 +1,15 @@
-# two sum types of one module can't both have a variant `Leaf`: `Leaf` alone
-# wouldn't say which
+# two sum types of one module can't both declare a variant `Leaf`: `Leaf(…)`
+# alone wouldn't say which
 
 [[step]]
 save = "s.strata"
 text = '''
 pub type Tree =
-  | Leaf
+  | Leaf(Int)
   | Node(Int)
 
 pub type Plant =
-  | Leaf
+  | Leaf(String)
   | Root
 
 fn main() {
