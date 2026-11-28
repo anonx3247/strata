@@ -7,7 +7,7 @@ one node
 IMPLEMENTATIONS
 
 ~ score  (body changed)
-    implementation only · nothing else needs re-checking
+    implementation only · nothing uses it
     fn score(xs: List[Int], bonus: Int) -> Int
       for x in xs {
         if x > 0 { … } else {

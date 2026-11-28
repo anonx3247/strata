@@ -328,14 +328,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.verify_program (`analyze_with`), termination's loop bounds. Source: verify-inputs PR. Confidence: sure (`STRATA_TIMINGS=1`: `verify: termination: loop bounds`).
 - [ ] **`strata update` is a test-internal command: it takes a DIR, not names, and always exits 0.** `low_level` makes `update` always the internal step (`… | "update" | … => true`). `update_deps` reads `dir := get(args, 0) ?? "."` and `names := drop(args, 1)`. Errors only `print("error: " + e)`, and `code` stays 0.
   Where: main.command_line (`"update" => update_deps(…)`), main.low_level, main.update_deps. Source: review tools. Confidence: sure.
-- [ ] **`holeify` still matches fields and trait methods by short name.** `FieldOf { name }` is a use of any changed record's field of that name, and a method call one of any changed trait method of that name, so an unrelated `x.name` or `x.m()` in a broken definition can become a hole (written; `abort` puts it back).
-  Where: pending.uses. Source: tools-dataloss-edits PR. Confidence: sure.
-- [ ] **Renames reach patterns only inside `match` arms.** `patterns_renamed` rewrites only `MatchExpr` arms. Patterns in `Let` (destructuring `Point { x, y } := p`), `For`, `CompFor`, lambda parameter patterns (IDEAS "Patterns as parameters") and `CondPat` are not renamed.
-  Where: refactor.patterns_renamed, refactor.substituted. Source: review tools. Confidence: likely.
+- [ ] **Renames may miss the names inside a `CondPat`.** `patterns_renamed` renames the patterns of `match` arms, `:=` bindings, `for` loops and for-patterns. A `CondPat`'s expression is renamed only if the expression pass reaches it; not checked.
+  Where: refactor.patterns_renamed. Source: review tools; tools-4 PR. Confidence: possible.
 - [ ] **`sync` checks every package in the repository, core included, with a reduced check.** It runs `discover` and then, for every package and script under the git top, `check_errors_of(program, std_imports(…), core, values)`. That includes `compiler/`, `core/` (checked like any package, though core "checks only as the runtime's compilation does"), `std/` and every example.
   Where: main.merged_checks. Source: review tools. Confidence: likely.
-- [ ] **Two dependencies with the same name: the first wins silently.** `if len(path) > 0 && !any(out, f -> f.name == at.name) { mut out.push(at) }`. A diamond in which two packages depend on different versions (or URLs) of `util` keeps whichever came first, with no conflict reported, and both lock pins are written.
-  Where: deps.visit, deps.fetched_visit. Source: review tools. Confidence: sure.
 - [ ] **Selectors split on `,`, so impls with a comma in their name can't be named.** `impl Json for Dict[String, V]` can't be selected in `view` or `verify` (`views.select` splits on `,`).
   Where: views.select (compiler.views.st:46, 641); main.st:22846. Source: ledger T2 (#448). Confidence: sure.
 - [ ] **Round-tripping `core/builtins` through a non-core file loses overloads.**
@@ -348,28 +344,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.piped_input. Source: review tools. Confidence: possible.
 - [ ] **`auto_commit = false` is found by substring, not by reading the TOML.** `index_of(manifest, "auto_commit = false") is Some`. `auto_commit=false` or extra spacing doesn't match. A comment containing the text does match, which turns commits off.
   Where: main.git_commit. Source: review tools. Confidence: sure.
-- [ ] **`rename` accepts keywords and builtin names as the new name.** `is_name` accepts any run of letters, digits and `_`. `strata rename f match` produces `fn match(...)`, which `view` prints and `parse` can't read back. Whether the checker catches it depends on resolve.
-  Where: refactor.is_name. Source: review tools. Confidence: possible.
-- [ ] **`move` leaves a type's derives and impls behind.** Only the definition itself moves (`Decl { ..y, module: target }`). The `derive Json for Point` and `impl Show for Point` declarations stay in the old module, and nothing says so.
-  Where: refactor.move_def, refactor.moved_names. Source: review tools. Confidence: possible.
+- [ ] **`rename` accepts builtin names as the new name.** Keywords are refused (`parse.is_keyword`). `strata rename f len` is left to the checker: whether it catches the clash depends on resolve.
+  Where: refactor.rename_one, refactor.is_name. Source: review tools. Confidence: possible.
 - [ ] **`done --keep-holes` can produce duplicate hole names.** Holes are numbered from `len(p.holes) + 1` within a pending change and renamed `pending_k` → `todo_k` at `done`. A second pending change starts again at `pending_1`, so the next `done --keep-holes` makes a second `?todo_1` next to the first.
   Where: pending.keep_holes, main.apply_edit (`first`). Source: review tools. Confidence: likely.
 - [ ] **merge-file's scratch folder is named by string lengths.** `tmp := (TMPDIR ?? "/tmp") + "/strata-merge-" + f"{byte_len(path)}-{byte_len(o)}"`. Two merges with paths of the same length (any two concurrent repositories or worktrees) share the folder, and `line_merge` writes `ours`/`base`/`theirs` there and then runs `remove_all(tmp)`.
   Where: main.merge_file_command (`tmp`), merge.line_merge. Source: review tools. Confidence: sure.
-- [ ] **Rename detection in merge is a similarity guess, and its errors are swallowed.** A definition deleted on one side and a similar one added (`sim >= 0.6 && followed`) is treated as a rename and applied to the base and the other side. `o = refactor.rename_all(o, …) !! o` hides a failure on the base.
-  Where: merge.renames, merge.merge. Source: review tools. Confidence: possible.
-- [ ] **`sync` ignores git merge's exit code.** `ran := mut launcher.run_with("git", […, "merge", "--no-ff", "--no-commit", target], …)`, then `match ran { Err(e) => …, Ok(_) => () }`.
-  Where: main.sync_command. Source: review tools. Confidence: sure.
+- [ ] **A rename or move `sync` can't follow is dropped without its error.** `merge.follow_rename` returns `None` when `rename_all` fails (`except { return None }`), and `follow_move` when `move_def` does (`Err(_) => None`), so `follow_renames` skips it as "nothing to follow"; the merge's check then fails on the old name, without the reason. (The similarity guess this entry named is gone: definitions are matched by id.)
+  Where: merge.follow_rename, merge.follow_move, main.follow_renames. Source: review tools; tools-4 PR. Confidence: sure.
 - [ ] **`setup-git` quotes the executable with single quotes.** `driver := f"'{exe}' merge-file %O %A %B %P"`. A path containing `'` breaks the driver. `setup-git` exits 0 when not in a git repository (`Err(_) => "."`), and it only prints a hint about `.gitattributes`.
   Where: main.setup_git_command, main.sync_command. Source: review tools. Confidence: sure.
-- [ ] **Cache folders for git dependencies race between processes.** There is no lock. Two strata runs (parallel `tools/check` jobs) can both `git clone --bare` into the same `repo`. A clone that was interrupted leaves a `repo` folder that `disk.exists(repo)` takes as present.
-  Where: deps.bare_repo, deps.checkout. Source: review tools. Confidence: likely.
 - [ ] **`module_files` stops at depth 64 without a word.** `for _ in 0..64 { … }`. Deeper module files are left out of every package operation, including `upgrade` and `restore_files`, which deletes module files missing from `before`.
   Where: deps.module_files. Source: review tools. Confidence: sure.
-- [ ] **The shipped std library is preferred without checking it matches std's sources.** When `home/std/names`, `std.o` and `libstd.dylib` exist, they are returned at once (`return Some(shipped)`), before any key. In a checkout where a release's precompiled library was copied into `std/`, edits to std are ignored by JIT runs.
-  Where: main.std_library. Source: review tools. Confidence: possible.
-- [ ] **Unknown long options are accepted by the global parser.** `else if starts_with(a, "--") { mut flags.insert(a, …) }`. Any typo is kept as a flag and ignored by commands that only test `given(line, …)`, for example `strata check --with-dep`.
-  Where: driver.read_command_line, `strata_command` users. Source: review tools. Confidence: likely.
 - [ ] **The skill text is hard-coded strings that can drift from the CLI's usage.** `skill_text` holds its own copy of the commands and options, which can drift from `driver.usage_text`.
   Where: skill.skill_text. Source: review tools. Confidence: sure.
 - [ ] **`edit` can't delete a detached `//` section banner.**
@@ -386,38 +372,30 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: verify scratch. Source: ledger T23. Confidence: likely.
 - [ ] **Calls in contracts are not marked before a rename.** `mark_method_calls` doesn't infer calls in `requires`, `ensures`, invariants and models, so a method rename there follows the "no other method of that name" rule. `merge.follow_rename` and `diff` call `rename_all` without marking calls at all. A missed call makes the post-rename check fail, so nothing is changed silently.
   Where: check.mark_method_calls, rename.rename_all, merge.follow_rename, diff. Source: PR #626. Confidence: sure.
-- [ ] **An edit is accepted when the codebase already has errors outside what it can affect.** `edit` checks only what the edit can affect (`edit_scope`), so with `impl util.T` already failing ("`helper` is both a function and a method of `util.T`") an unrelated `fn other` is accepted and logged, though the package doesn't check after it. That error hiding the edit's own privacy error (PR #651) didn't reproduce at 0.5.3: `pub fn peek() -> Int { util.secret() }` beside it is refused with the privacy error.
-  Where: main.apply_edit, main.edit_errors. Source: PR #651; tools-dataloss-3 PR. Confidence: sure.
-- [ ] **Adding a definition that calls existing ones moves them below it.** `edit shop` with `fn c() = a() + 1` puts the callees, with the module's top comment, below the new definition. `strata new` does the same.
-  Where: edit (order of stored definitions). Source: PR #641. Confidence: sure.
+- [ ] **A new definition that calls existing ones is shown above them, with the module's top comment.** The stored order is kept (the new one goes last); `view`'s reading order puts a caller above its callees, and the module's top comment, stored as the first definition's comments, moves with that definition. `strata new` does the same.
+  Where: views.order, views.reading_order. Source: PR #641; tools-4 PR. Confidence: sure.
 - [ ] **Inserting an `else if` shows edits to every later branch.** The tree nests the chain, so diff pairs branches by position. Lining chains up as lists would fix it.
   Where: tree.changes, diff. Source: PR #630. Confidence: sure.
-- [ ] **`tree.changes` compares variant and method ids.** Only the definition's own id is skipped, so versions from the log report variants as `edited` in `--json`'s `nodes`. `hunks` hides them because they print the same.
-  Where: tree.changes. Source: PR #630. Confidence: sure.
-- [ ] **`strata tour` says "nothing else needs re-checking" for every body change.** A body a contract may see through or unfold changes its callers' proofs; `edit` says so.
-  Where: diff (tour's change labels). Source: PR #663. Confidence: sure.
 - [ ] **The claim lint is tested by examples only.** `compiler/claims` has `test` blocks and no contract. In a sample of 25 flags, 3 were false positives; rule lists and term definitions are the usual kind.
   Where: claims. Source: PR #622. Confidence: sure.
-- [ ] **`strata edit`'s own commits carry no attribution trailer.** The auto-commit's message can't take `Co-Authored-By` or other trailers.
-  Where: main.git_commit. Source: PR #646. Confidence: sure.
-- [ ] **Nothing checks that compiler/ builds with the latest release.** Code that needs a newer checker builds on main's own build but fails stage 1 of `tools/bootstrap.sh` from the release (#668's `??` after `is Some`, rewritten in #672). Build one stage with the latest release before merging a change to compiler/.
-  Where: tools/bootstrap.sh. Source: PR #668, PR #672. Confidence: sure.
 - [ ] **A whole-std `verify --require proven` takes more than 300 s.**
   Where: verify. Source: PR #627. Confidence: sure.
 - [ ] **Plain `verify` spends 6-9 s on compiler/ checking the program first.** It runs before the selection is used.
   Where: main.verify_program (`verify: check the program`). Source: PR #667. Confidence: sure.
 - [ ] **`docs/std` is behind std.** Regenerating it rewrites 25 pages.
   Where: docs/std. Source: PR #623. Confidence: possible.
-- [ ] **The invariants an edit's search writes are committed apart, and a failed commit of them doesn't change the exit code.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again; its `git_commit` result is dropped (`_ := git_commit(…)`), so `edit` exits 0 when that second commit fails.
-  Where: main.write_found, main.search_invariants. Source: tools-dataloss-3 PR. Confidence: sure.
-- [ ] **`sync` appends its renames' log entries after writing the module files, outside the journal.** `follow_renames` (`codebase.write_modules`, then `disk.append` of each line) can leave the files changed with no entry when an append fails or the process stops.
-  Where: main.sync_command (renames followed). Source: tools-dataloss-3 PR. Confidence: sure.
-- [ ] **`edit` in core's folder is refused by errors core already has.** `cd core && strata edit builtins` with a new `builtin fn` is rejected: "error in impl Raw: `load_u8` is core's: only core's modules can use raw memory (`core.mem`)", from a package check of core (`--file core edit builtins` works).
-  Where: main.apply_edit (core checked as a package: `checked_whole`, `package_errors`). Source: tools-dataloss-3 PR. Confidence: sure.
-- [ ] **A crash test covers undoing a stopped change, not finishing one.** `recover_change` finishes a change whose log entry was appended (it removes `pending.json` for `done`, then the journal), but no case stops `strata` between the append and the journal's removal (there is no point to hold it there, as the FIFO log holds the append).
-  Where: main.recover_change. Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **The invariants an edit's search writes are committed apart from the edit.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again. A refused second commit now fails the command (exit 1; `verify --find-invariants` exits 4).
+  Where: main.write_found, main.search_invariants, main.apply_edit. Source: tools-dataloss-3 PR; tools-4 PR. Confidence: sure.
+
+- [ ] **`strata init --help` makes a package.** It writes `strata.toml` and `strata.log` in the current folder instead of showing help.
+  Where: main.init_command (`--help` not read). Source: tools-4 PR. Confidence: sure.
+- [ ] **`--file core edit builtins` with one new builtin reports 37 definitions changed.** `cd core && strata edit builtins` with the same text was not compared; the other 36 may be re-encoded with no change of code.
+  Where: main.edit_file (core's folder). Source: tools-4 PR. Confidence: possible.
 
 ## Test cases failing on main
+
+- [ ] **`cli-smt_defines_helpers_once` fails on main.** Its queries hold `size` once each, but come to 199 KB together, past the case's 30,000 bytes ("large"). It passed at 6dc856ed; it fails at 06dfeb15 (#712, #713).
+  Where: smt (query size), tests/cases/cli-smt_defines_helpers_once. Source: tools-4 PR. Confidence: sure.
 
 - [ ] **`cli-run_live_edits` fails under load.** drive.sh waits 60 s for the program's first line; when `run --live` takes longer to start (other builds running), edit 1 is written before the run starts, and every later note is one edit off ("timed out waiting for: hello"). It passes run alone (`--jobs 1`, 460d433d).
   Where: tests/cases/cli-run_live_edits/drive.sh, run --live startup time. Source: seen on 4241a915, 6a6ece1d, 0c5e5c64 under load. Confidence: sure.

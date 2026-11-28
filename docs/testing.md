@@ -47,6 +47,10 @@ Each command keeps its `verify` verdicts in the folder it runs in (`STRATA_VERDI
 
 `tools/reproducible.sh [PACKAGE] [FLAGS…]` builds a package twice and checks that the two executables are byte-identical. The defaults are `compiler --no-verify --release`, with `$STRATA` or `target/strata`. The first build starts from an empty cache. The second keeps only the package's compile-time values, std's library and core.rt. This checks that what a process ran before compiling, such as the JIT evaluating compile-time values, doesn't change the objects it produces. It takes about a minute for `compiler/`. Run it after changing the toolchain (`compiler/c/`). The bootstrap's fixed point (`tools/bootstrap.sh`) depends on it.
 
+## Building with the latest release
+
+`tools/seed-check.sh` builds `compiler/` with the latest release (downloaded, or `STRATA_SEED`) and an empty cache, as stage 1 of `tools/bootstrap.sh` does. Code that only a newer checker accepts builds with main's own `strata` but not with the release, and the next bootstrap from the release fails. It takes about as long as one build of `compiler/`. Run it before merging a change to `compiler/`.
+
 ## Recorded corpora
 
 Some cases replay outputs recorded from a reference implementation:
