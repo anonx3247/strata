@@ -255,7 +255,7 @@ Holding a key could show hints in the viewer: a type expanded into its members, 
 ## Standard library
 
 ### Web pages and apps
-Typed attributes (`href` taking a `Url` that excludes `javascript:`, `class` from a list); keyed lists in the client's morph; forms read into a typed record with per-field errors; typed route parameters checked against the handler, `*` wildcards, static files; an app and routes in one program; sessions kept through the ORM; Elm-style commands for slow work in `update`, run in tasks; the site's, terminal's and VS Code's highlighters knowing markup. Open: can `view` use capabilities, and whole page or diff per message. (user, 2026-11-20)
+Typed attributes (`href` taking a `Url` type instead of `safe_url` at render, `class` from a list); keyed lists in the client's morph; forms read into a typed record with per-field errors; typed route parameters checked against the handler, `*` wildcards, static files; an app and routes in one program; sessions kept through the ORM; Elm-style commands for slow work in `update`, run in tasks; the site's, terminal's and VS Code's highlighters knowing markup. Open: can `view` use capabilities, and whole page or diff per message. (user, 2026-11-20)
 
 ### Apps in the browser
 A WebAssembly build of a web app, so the same code runs client-side. (user, 2026-11-20)
