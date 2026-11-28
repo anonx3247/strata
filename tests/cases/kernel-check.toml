@@ -74,3 +74,29 @@ has = ["failed len_snoc", "`induction` failed: unsolved goals:", "case cons", "(
 strata = ["kernel", "check", "$ROOT/tests/kernel/real/round5.strata", "$ROOT/tests/kernel/real/new.strata", "$ROOT/tests/kernel/real/memory.strata"]
 has = ["proven crash", "proven eq_fact", "proven or_ac", "proven known_push", "proven take_step2", "13 proven, 0 failed, 0 open", "proven taken_ensures", "3 proven, 0 failed, 0 open", "proven frame_got", "proven ids_none"]
 lacks = ["failed ", "fault"]
+
+# the base theory's lemmas kept in the cache: a second run takes them from
+# it (their native proofs checked again), `--no-cache` proves them again
+[[step]]
+strata = ["kernel", "check", "--native", "$ROOT/tests/kernel/proofs/features.kp"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["core/int.kp: 37 lemmas proven (", "core natively: 37 of 37 lemmas", "6 proven, 0 failed, 0 open"]
+lacks = ["from the cache", "native: eta failed"]
+
+[[step]]
+strata = ["kernel", "check", "--native", "$ROOT/tests/kernel/proofs/features.kp", "$ROOT/tests/kernel/laws/patterns.strata"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["47 from the cache", "core natively: 37 of 37 lemmas", "native: eta proven", "6 proven, 0 failed, 0 open", "native: size_pos proven"]
+lacks = ["native: eta failed", "assumed"]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/proofs/tactics.kp"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["47 from the cache", "13 proven, 0 failed, 0 open"]
+lacks = ["assumed"]
+
+[[step]]
+strata = ["kernel", "check", "--native", "--no-cache", "$ROOT/tests/kernel/laws/patterns.strata"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["core/int.kp: 37 lemmas proven (", "native: size_pos proven"]
+lacks = ["from the cache"]
