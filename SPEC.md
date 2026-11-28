@@ -614,6 +614,7 @@ type Variance = | Covariant | Contravariant | Invariant
 
 type Field = {
   id: Id,
+  public: Bool,
   _type: Expression,
   default: Option[Expression],
 }
@@ -851,3 +852,116 @@ law encode_decode(b: Bytes)
 ```
 
 The second law is what canonical means: any file the decoder accepts is exactly the file the encoder writes for its module.
+
+## 5. Names and modules
+
+This section says what a name written in the text refers to, and who may refer to what. `elaborate` resolves every name when a definition is stored, so the stored tree holds keys and binder indices (section 3) and no name is looked up again.
+
+### 5.1 Packages and modules
+
+```toml
+[package]
+name = "shop"
+
+[dependencies]
+money = { path = "../money" }
+http = { git = "https://example.org/http.git", tag = "v1.2.0" }
+```
+
+- A **package** is a folder holding a `strata.toml`. `[package]` gives its `name`, an identifier in `snake_case` that is neither `core` nor `std`. `[dependencies]` names each package it uses, by a `path` to its folder or by a `git` URL with a `tag` or `rev`.
+- `strata.lock`, beside `strata.toml`, records the commit of each git dependency. A build uses the commits it records, and only `strata update` changes them.
+- A **module** is one file `NAME.strata` in the package's folder or below it. Its path is its folder names and file name from the package's folder, without `.strata`: `billing/invoice.strata` is the module `billing.invoice` of its package. Each part is a `snake_case` identifier.
+- `core` and `std` are packages every package has without declaring them.
+- A program starts at `fn main` in the module `main` (`main.strata`) of its package.
+
+### 5.2 Imports
+
+```text
+import       = "use" module_path [ "as" identifier ]
+             | "from" module_path "use" imported { "," imported } ;
+imported     = identifier [ "as" identifier ] ;
+module_path  = identifier { "." identifier } ;
+```
+
+Examples: `use orders`, `use std.time as t`, `from money use Money, Currency as Cur`.
+
+- A `module_path` whose first part is the name of a module or folder of the package names a module of the package (`use orders`, `use billing.invoice`). One whose first part is a dependency's name, `core` or `std` names a module of that package (`use money.rates`, `use std.time`). A first part that is both is an error at the `use`.
+- `use m` puts the name of its last part (`time` for `use std.time`), or its alias, in scope as a module name. `m.x` then refers to the `pub` definition `x` of `m`.
+- `from m use x` puts `x`, or its alias, in scope as the definition `x` of `m`, which must be `pub`.
+- An import used nowhere is an error at edit, naming the import.
+
+### 5.3 What a name refers to
+
+A name written in a definition's text refers to the one thing in scope at that point with that name. In scope are:
+
+1. the **locals** whose binder is in scope there (section 5.4);
+2. the module's own **definitions**, including the types and atoms declared in its sums;
+3. the **imports**: the names `from … use` brings in, and the module names `use` brings in;
+4. the **prelude**: every `pub` name of the module `core`, the root module of the core package.
+
+No two of these may have the same name at any point, and no rule picks between them:
+
+- Two definitions of a module have different names. A type, a function, a trait and a type declared in a sum all share this one set of names.
+- **No shadowing.** A binder may not take a name already in scope: not a local's, a definition's, an import's or the prelude's. `x := x.trimmed()` is an error. Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
+- An import may not bring in a name the module defines, another import brings in, or the prelude has.
+- A module may not define a name the prelude has.
+
+An error says which two things have the name, and where each comes from.
+
+What follows a `.` is resolved by section 6 when it is a field or a method of a value (`order.total`, `xs.len()`). After a module name it is a definition of that module (`orders.ship`). After a type, a trait or `Self` it is a method of that type or trait (`Money.zero()`, `Add.add`).
+
+```strata
+law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
+  holds count(in_scope_named(m, d, at, name)) <= 1
+```
+
+### 5.4 Scopes
+
+`in_scope(d, binder, at)` (section 3.1) holds when the node `at` is inside the region its binder covers:
+
+| binder | covers |
+|---|---|
+| a `TypeParameter` | the whole definition |
+| a function's `Parameter` | its contracts and its body |
+| a `Lambda`'s `Parameter` | the lambda's body |
+| a `Binding` in a `Bind` | the statements after the `Bind` in its block, and the block's result |
+| a `Binding` in an `Arm`'s pattern | the arm's guard and body |
+| a `Binding` in a `For`'s pattern | the loop's invariants and body |
+| a `Binding` in an `Is` pattern | the right side of an `And` or `Implies` whose left side is the `Is`, and the `then` of an `If` whose condition it is |
+| `it` in a `Refinement` | the refinement's predicate |
+| `it` in an `ensures` | that `ensures` |
+
+### 5.5 Visibility
+
+- A definition marked `pub` can be used by any module that imports it. Any other definition can be used only in its own module.
+- A field marked `pub` can be read, written and given in a record literal outside its module. Other fields can't. Outside its module, a record can be built only when all its fields are `pub`, and a `pub` type with no `pub` field is opaque: other modules hold and pass its values and use its functions.
+- The types and atoms declared in a sum are as visible as the sum.
+- A `pub` definition's interface may name only `pub` types. A `pub` function that takes or returns a type private to its module is an error.
+- A trait's methods are as visible as the trait. An impl's methods can be called wherever both its trait and its target type are visible (section 6 gives which impl a call takes).
+- An `Extern` can't be `pub`. Its module wraps it in a function, whose contracts say what the foreign code promises.
+
+### 5.6 Naming conventions
+
+`edit` refuses a name that doesn't follow these, and its message gives the name that would:
+
+| what | form | examples |
+|---|---|---|
+| types, types declared in sums, atoms, traits, type parameters | `UpperCamel`: `[A-Z][A-Za-z0-9]*` | `Order`, `NotFound`, `T`, `R` |
+| functions, methods, parameters, fields, locals, tests, modules, packages | `snake_case`: `[a-z_][a-z0-9_]*` | `total`, `_x`, `unit_price` |
+
+- Core's machine types (`s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
+- A leading `_` means something only on a parameter (section 2).
+
+### 5.7 No cycles
+
+- A module depends on another when it imports it or refers to one of its keys. The modules of a package, with these dependencies, form a graph without cycles. So do packages with their dependencies.
+- An import or reference that would close a cycle is an error at edit, naming the modules on the cycle.
+- Within a module, definitions may refer to each other in any order, recursion included.
+- So checking and compile-time evaluation go module by module in dependency order, and a stamp never depends on its own definition's module through another module.
+
+### 5.8 Names when reading
+
+- A reference stores a key (section 3). Its name is the one its owning module's `names` table gives now.
+- A file also keeps, in its header's `refs` (section 4.3), the name each key had when the file was written. That name is used only when the owning module isn't being read with it, as when one file is shown alone. Writing the file again updates it.
+- A key whose owning module has no such id any more is an error naming the old name: the definition was deleted or moved.
+- `rename` changes one name in its module's tables and nothing else. `move` gives the definition a new key in its new module and rewrites every reference to it in the package.
