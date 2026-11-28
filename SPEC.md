@@ -1026,6 +1026,7 @@ scope {
   - A task's copies close when the task ends, on any path: its end, `return`, a panic, or cancellation. Inside a task, `tx.close()` only closes the copy sooner.
   - The block that calls `channel()` must close its own copy on every path out of it, before anything that waits for the channel to end. `edit` refuses a path that doesn't.
   - Using a copy after its `close`, in the same task or block, is an error at edit.
+  - So a program usually writes one `tx.close()`, in the block that made the channel, as in the example above. A task writes one only to stop sending before it ends.
 - A copy of the receiver lasts until the task or block holding it ends. Receivers have no `close`.
 - A sender held in a record (an actor's handle, IDEAS.md "Shared state across tasks") closes when the task holding the record ends. Where the block that made it holds such a record, the rule is to settle.
 
