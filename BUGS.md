@@ -167,22 +167,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Front end
 
-- [ ] **Inherent and trait methods go into the module's global namespace, marked public.** Inherent methods: `ImplDef(i) => if i.trait_name == "" { … mq := qualified(m, f.name); mut table.insert(mq, Item { module: m, public: true, … })`.
-  Where: resolve.names_of (compiler.resolve.st:1517–1550), resolve.scope_of. Source: review front-end. Confidence: likely.
+- [ ] **Trait methods go into the module's global namespace.** A type's own methods no longer do; a trait's still do, by their short name (`mut table.insert(qualified(m, tm.decl.name), item)`), so `from m use describe` imports a trait's method as a function, and the trait's `pub` makes the method a public name of the module.
+  Where: resolve.names_of (the `TraitDef` arm). Source: review front-end. Confidence: likely.
 - [ ] **Refinements written as type arguments are hoisted to root-level aliases keyed by their printed text.** `text := type_text(a); if !contains(all, text) { … made.push((base, pred)) }`.
   Where: desugar.inline_refinements (compiler.desugar.st:1431), desugar.unrefined_type. Source: review front-end. Confidence: likely.
 - [ ] **Markup is recognised by call shape, so user code is shown as markup.** `MethodCall { recv: Var("web"), name, args } => Some((name, args))`, and likewise `Call { callee: Var("web.…") }`. Any value named `web` with methods `element`/`children`/`attr` (a local, a parameter, a record) prints as `<…>`, which reparses as `std.web.element(…)`.
   Where: text.web_fn (compiler.text.st:504), text.expr_text → markup_view. Source: review front-end. Confidence: likely.
-- [ ] **Printing is exponential in nesting depth for long expressions.** `expr_text` always computes `one := inline(e, d)`, which prints the children at depth `d`; when the result is too long it prints them again at `d + 1` in broken form. A child of a broken node is printed at two depths, its children at three, and so on. Viewing a call nested 30 deep (`f(f(…, x), x)` with long names) takes 0.9 s, 60 deep over 100 s (compiler/'s largest modules view in 0.4 s). Printing each node at each depth once (a memo by node and depth, or `inline` taking its children's texts) needs every printing function in text to pass it along.
-  Where: text.expr_text, text.inline, text.wrap, text.args_text, text.sugared_text (called twice per sugared node). Source: review front-end; measured 2026-11-28. Confidence: sure.
-- [ ] **Names made by desugaring are not hygienic.** IDEAS.md:2006: "a local or a function of that name takes them over… a top-level `fn at(…)` is called by `xs[i]` instead of the built-in." Desugar still emits plain `Var("at")` and the other names.
-  Where: desugar.unsugared_node and sliced (`call("at"…)`, `range`, `slice`, `len`, `set_at`, `dict`, `set`, `map`, `filter`, `fold`). Source: review front-end; ledger F3. Confidence: sure.
-- [ ] **Foreign wrappers are recognised by the shape of their body, so a user function can be taken as assumed.** `Call { callee: Var(n), .. } => … if n == "std." + w + ".decoded" || n == "std." + w + ".finished"`. The doc says "`verify` takes it as assumed and never runs it".
-  Where: desugar.foreign_call, desugar.python_call (compiler.desugar.st:1780–1801). Source: review front-end. Confidence: likely.
-- [ ] **Mock methods are computed from the old state for every `self` in an `ensures`.** `value: self_as(before(…ch.1…), "$old_self")` replaces every `self`, not only the ones under `old`, with the pre-call receiver. For `ensures self.n == len(self.items) && self.items == old(self.items) + [x]` the mock sets `n` from the old `items`, which breaks the trait's own `ensures`.
-  Where: desugar.mock_of (compiler.desugar.st:296–306). Source: review front-end. Confidence: likely.
-- [ ] **`value_uses` rewrites locals that share a derived function's name.** `Var(name) => match get(values, name)`. There is no scope check. Root-module functions are stored unqualified, so in a script a local or parameter named like a function that has `derive Tool for search` (here `search`) is replaced with `search.Tool.value()` or `$unbound.search`.
-  Where: derive.value_use (compiler.derive.st:2871). Source: review front-end. Confidence: likely.
 - [ ] **Script `edit` accepts a `comptime` that `check` refuses.** `strata --file F edit` of a script stores a `comptime` that `check` then refuses.
   Where: edit. Source: ledger F8. Confidence: likely.
 - [ ] **Columns are in characters, except after a string, where they move by bytes; multi-line strings don't reset the column.** `lx.col += 2 + byte_len(s)`. The module doc says columns count characters. Inside a string `\n` bumps `lx.line` but never resets `lx.col`, and an escape counts as one character instead of two.
@@ -199,26 +189,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: parse.capability_decl (3503), parse.impl_rest (3471). Source: review front-end. Confidence: sure.
 - [ ] **Type parameters are not locals in expressions.** `T.empty()` is `MethodCall { recv: Var("T") }`. `module_path` returns None, then `expr(Var("T"))` runs `name(r, "T")`, which consults `r.visible` but not `r.tparams` (only `ty()` checks tparams).
   Where: resolve.expr, the `Var(x)` case (compiler.resolve.st:735). Source: review front-end. Confidence: possible.
-- [ ] **Any global (non-local) name equal to a module path is read as that module.** `if contains(r.modules, path) { Some(path) }`. `r.modules` holds every module of the program and std, not only the imported ones. A root-level value or function sharing a module's name turns `x.f` into a call of `x.f`, which then fails with "module doesn't use".
+- [ ] **Any global (non-local) name equal to a module path is read as that module.** `if contains(r.modules, path) { Some(path) }`. `r.modules` holds every module of the program and std, not only the imported ones. A root-level value or function sharing a module's name turns `x.f` into a call of `x.f`, which then fails with "module doesn't use". (No program reaching it was found: a global in an expression is a function or a capitalised type, neither written `x.f` with a module of its name.)
   Where: resolve.module_path (compiler.resolve.st:1366). Source: review front-end. Confidence: possible.
-- [ ] **`bind` silently drops a binding when no scope is open.** `match get(r.locals, n - 1) { Some(s) => …, None => () }`. Patterns resolved outside an open scope, such as a `relocated` definition's patterns before any `open`, bind nothing.
-  Where: resolve.bind (compiler.resolve.st:1241). Source: review front-end. Confidence: possible.
-- [ ] **Use before import is accepted by `edit`.** `edit` and `check` accept a definition using a type or constructor stored before its import was added; codegen catches it later.
-  Where: resolve (names that resolve to nothing "stay as written, and the checker reports it"); compiler.declarations / check.lower (`None => TAny`). Source: review front-end; review checker; ledger C6. Confidence: likely.
+- [ ] **Use before import is accepted by `edit`.** In a package, a module naming a type of another module without importing it (`fn width(x: Widget)` with `Widget` in `m`, no `from m use Widget`) is accepted by `edit` and `check`; `run` then fails with "not compiled yet: the type `Widget`". `declarations.names_of` registers each type's, constructor's and trait's short name for the whole program (`names_in(d.module, t.name)`), so a short name defined in any module is known in all; it needs the short names per module (what the module defines and imports).
+  Where: declarations.names_of, declarations.type_errors_in (`get(sc.types, name)`). Source: review front-end; review checker; ledger C6; reproduced 2026-11-28. Confidence: sure.
 - [ ] **`modelled` keys traits by short name too, so same-named traits in two modules collide.** `mut out.insert(t.name, m)` for every trait. `modelled_of("a.Db")`, when it misses, looks up `"Db"`, which may be another module's `Db`.
   Where: desugar.modelled (compiler.desugar.st:168), desugar.modelled_of (falls back to the last part). Source: review front-end. Confidence: likely.
 - [ ] **Mock types may be generated twice across incremental desugars.** `used` is collected from `decls` (the new batch) only. `mock_of` makes `$mock_T` and its impl every time a batch uses `mock T`. Nothing checks `context` for an existing `$mock_T`, unlike `anon_types`, which checks `have`.
   Where: desugar.with_models (compiler.desugar.st:107–149). Source: review front-end. Confidence: possible.
-- [ ] **Named results are substituted without regard to shadowing.** Every `Var(n)` whose name is a result name becomes `it.k`, including a lambda parameter of that name inside the `ensures`. `self_as` and `fn_models`' `self_as(…, "it")` have the same capture problem with a lambda parameter named `it`.
-  Where: desugar.results_named (compiler.desugar.st:931). Source: review front-end. Confidence: possible.
-- [ ] **Field-by-field update rewriting may pass through states that break a record's refinement.** `x = T { ..x, a: v, b: w }` becomes `x.a = $upd_a; x.b = $upd_b`. For `type T = { a: Int, b: Int } where it.a <= it.b`, the intermediate `x` (new `a`, old `b`) may break the refinement.
-  Where: desugar.updates_assigned (compiler.desugar.st:962). Source: review front-end. Confidence: possible.
 - [ ] **Functions are recognised by short name: `compile_error`, `implements`.** `if short(n) == "compile_error" && len(args) == 1` and `short(n) == "implements" && len(args) == 2`. Any user function with that short name, in any module, called inside derived code is hijacked.
   Where: derive.expr (compiler.derive.st:1295, 1302). Source: review front-end. Confidence: sure.
 - [ ] **`comptime` outside functions, tests and impl methods is never folded.** Only `FnDef`, `TestDef` and non-derived `ImplDef` method bodies are checked. A `comptime e` in a field default, a type refinement, a trait's default method or a contract stays a `Comptime` node, which `eval` and the other passes treat as plain evaluation.
   Where: derive.holds_comptime (compiler.derive.st:2933). Source: review front-end. Confidence: possible.
-- [ ] **`MutExpr` is ignored, and built-ins that change values are triggered by method name alone.** `xs.sort()` without `mut` on a list is treated as a changing call and assigned back. The receiver expression is evaluated twice: once by `eval(recv)` and again inside the `changes_as` block.
-  Where: eval.eval (`MutExpr(x) => eval(mut st, w, x)`), eval.method_call (`if changing(name) …`). Source: review front-end. Confidence: likely.
 - [ ] **`entry_strings` swallows errors.** `match strings(mut r) { _ => () }`. A corrupt table gives a partial list with no error.
   Where: binary.entry_strings (compiler.binary.st:2862–2868). Source: review front-end. Confidence: sure.
 - [ ] **The 10000-level depth limit may still overflow the native stack.** Decoding recurses `expr → exprs → expr`, several frames per level. Whether 10000 levels fit on the stack isn't established; it is a guard, not a proof.
@@ -235,19 +217,14 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: tree-sitter grammar. Source: ledger F10 (#461). Confidence: possible.
 - [ ] **A private std name imported while std is read as headers is "unknown variable".** With std read as precompiled headers (`edit` without `--as-given`), `from std.json use hex_digit` gives "unknown variable `hex_digit`": the header lacks the name, and `use_errors_from` drops "module `std.…` has no …". `strata check` names it as private.
   Where: resolve.use_errors_from, std headers. Source: PR #651. Confidence: sure.
-- [ ] **A `for` pattern that may not match faults at run time.** `for Some(x) in xs` compiles to a loop that stops the program with "for-loop pattern did not match" on a `None`; `:=` now refuses such a pattern (`check.unmatched_by`), `for` doesn't. A bare record pattern `{ x, y }` is still not a pattern anywhere.
-  Where: check (the `for` statement's pattern), codegen ("for-loop pattern did not match"). Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **`strata eval` takes the first trait's method when two traits a type implements both have it.** A type's own method now comes first (`eval.method_for`), but between two trait impls with the method the first in declaration order wins, even where the call is typed by the other trait (`fn g[T: B](x: T) = x.f()`). The checker allows that call; eval resolves methods from the value alone.
-  Where: eval.method_for, eval.method_typed. Source: front-end-roundtrip PR. Confidence: likely.
+- [ ] **A bare record pattern `{ x, y }` is not a pattern anywhere.** `for` and `:=` now refuse a pattern that may not match (`check.unmatched_by`); a record pattern without its type's name is still not read as a pattern.
+  Where: parse (patterns). Source: front-end-roundtrip PR. Confidence: sure.
 - [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Naming `from m use …` apart changes every stored file's header names, which the 0.5.1 seed then reads as corrupt ("doesn't match its header entry"), so it waits for a release that reads both.
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **`distinct type Answer = Some(Int) | None` checks but doesn't compile.** language-reference.md says it is built as `Answer(Some(3))`; `strata run` gives "not compiled yet: the type `None`".
-  Where: codegen (variant types of `Option` as members of a union). Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **Match coverage past 12 levels of nesting answers "covered".** `check.missing` returns `None` (nothing missing) when `depth > 12`, so a deeply nested pattern is taken as exhaustive, and `:=` as matching every value.
-  Where: check.missing. Source: front-end-roundtrip PR. Confidence: sure.
 
-- [ ] **A comprehension over an iterator type-checks where a `List` is wanted.** `[b for b in s.bytes()]` is lazy (a `Mapped`), yet a record field of type `List[Int]` accepts it; the compiled code then crashes (signal 10/11) when the field is read as a list.
-  Where: compiler/check (comprehension over an iterator: its type). Source: PR process-output-bytes. Confidence: sure.
+
+- [ ] **The refinement lint ignores shadowing.** For `ensures [1, 2].all(back -> back > 0)` with a named result `back`, it says the `ensures` "only constrains the result `back`" and suggests `back: List[Int] where [1, 2].all(back -> it > 0)`: the lambda's own `back` is taken for the result.
+  Where: lint (results named in `ensures`, `renamed`). Source: desugar-hygiene-2 PR. Confidence: sure.
 
 ## Code generation
 
@@ -457,6 +434,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **Three verify cases fail on main.** `smt-verify_never_gives_a_real_capability` and `smt-verify_never_runs_extern`: their programs call `len` on a `String`, which `check` now refuses ("no version of `len` accepts (String)"). `cli-verify_proves_callers_again_when_an_own_method_contract_changes` step 4: the fuzzer finds the failure before the solver, so the expected "the solver found a possible counterexample" is missing. All three fail on 6dc856ed.
   Where: the cases' programs and expectations. Source: verify-crashes PR. Confidence: sure.
+
+- [ ] **`cli-std_edit_keeps_stds_names_and_stays_out_of_git` fails on main.** Giving `std.json.default_keys` back as it was leaves `std/json.strata` changed (`git status` shows ` M std/json.strata` at step 11, where nothing should differ). Seen on 6dc856ed run alone.
+  Where: edit of a std module (what it rewrites besides the definition given). Source: desugar-hygiene-2 PR. Confidence: sure.
 
 ## From the old IDEAS.md, to reconcile
 
