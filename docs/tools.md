@@ -229,7 +229,7 @@ INTERFACES
 IMPLEMENTATIONS
 
 ~ total  (body changed)
-    implementation only · nothing else needs re-checking
+    implementation only · used by 1, whose proofs may see through it
     fn total(lines: NonEmpty[Line]) -> Cents
   -   sum(lines.map(line_total))
   +   mut sum := 0
@@ -244,7 +244,7 @@ Each changed definition describes the change in words and shows only what change
 - A rename takes one line. `Order` shows the renamed variant. The definitions that only followed the rename are counted (`1 reference updated`), not shown, unless their body also changed in another way.
 - A new variant is shown alone, with how much depends on the type.
 - A contract change is marked on its line (`◀ contract changed`). Here `discount` promises more; its body, unchanged, isn't shown.
-- A body change shows each changed node whole, under the first lines of the nodes around it (`for x in xs {`, `if c { … } else {`). "implementation only" means nothing else needs re-checking.
+- A body change shows each changed node whole, under the first lines of the nodes around it (`for x in xs {`, `if c { … } else {`). "implementation only" means no signature or contract changed; a contract may still see through or unfold the body, so the proofs of its users are checked again ("nothing uses it" when there are none).
 - `--lines` shows the changed lines instead, with the unchanged ones folded (`… NotFound and NotPending unchanged`), and a body mostly rewritten as a line diff.
 
 Changes are ordered types, then interfaces, then implementations, then tests.
