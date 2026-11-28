@@ -394,7 +394,7 @@ type Definition =
     }
   | Impl {
       type_parameters: List[TypeParameter],
-      _trait: Expression,
+      _trait: Option[Expression],
       target: Expression,
       methods: List[Definition.Function],
     }
@@ -414,7 +414,7 @@ Examples:
 
 - A `Function` at the top level, or in an `Impl`, has a body. A method of a `Trait` may have none; then each impl gives it.
 - Named results (`-> (low: s64, high: s64)`) are a `TupleType` result whose elements are named in `local_names`. Contracts refer to the result as `it` (section 3.6) and to its parts as `it.0`, `it.1`; the printer writes them by their names.
-- An `Impl` has no name. Section 5 states how a reader finds it, by its trait and target.
+- An `Impl` has no name. Section 5 states how a reader finds it, by its trait and target. An `Impl` with no `_trait` gives its target type methods of its own (section 6.6).
 - A method is a `Definition.Function`, so it has an id of its own. `public` on a method of a trait or impl is the trait's or impl's.
 - Laws, lemmas and proofs are definitions too. Section 8 adds them.
 
@@ -465,7 +465,7 @@ type Expression =
   | Old { value: Expression }
   | Comptime { value: Expression }
   // types
-  | RecordType { fields: List[Field] }
+  | RecordType { fields: List[Field], open: Bool }
   | TupleType { elements: List[Expression] }
   | Named { id: Id, _type: Expression }
   | Atom { id: Id }
@@ -489,8 +489,7 @@ type Target =
   | Dynamic { method: Key }
   | Value { function: Expression }
 
-type Argument = { parameter: Id, value: Expression, mode: PassingMode }
-type PassingMode = | Plain | Mutable | Capability
+type Argument = { parameter: Id, value: Expression }
 type FieldValue = { field: Key, value: Expression }
 type SelectArm = { operation: Expression, binding: Option[Pattern], body: Expression }
 type RaceArm = { supervised: Bool, task: Expression, binding: Option[Pattern], body: Expression }
@@ -513,7 +512,7 @@ Calls:
   - `Bound` is a method of a type parameter's bound. It is made static when the function is compiled for a type.
   - `Dynamic` calls a method through a trait value's method table. The trait value is the first argument.
   - `Value` calls a function value.
-- `Call.arguments` holds the arguments given, in the order of the parameters. A parameter left out takes its default (section 7). A method's receiver is the first argument. `mode` records `mut` and `cap` as written at the call.
+- `Call.arguments` holds the arguments given, in the order of the parameters. A parameter left out takes its default (section 7). A method's receiver is the first argument. The marks `mut` and `cap` at a call are not stored: they are the callee's parameter modes (section 6.9).
 
 Values made of parts:
 - `Construct` makes a value of a named type from its contents: `Circle { r: 1.0 }` is `Construct { named: <Circle>, value: RecordLiteral { … } }`, and `Some(x)` is `Construct { named: <Some>, value: Tuple { elements: [x] } }`.
@@ -529,7 +528,9 @@ Control and logic:
 Types:
 - There are no variants. A sum is a sum of types: `SumType { members }`. Each member is a type declared elsewhere (`Global`), or a `Named` type or an `Atom` declared in the sum.
 - `Named { id, _type }` is a type with a name of its own, over a record (`Circle { r: f64 }`) or a tuple of one or more elements (`Set(T)`).
-- `Atom { id }` is a type with a name and exactly one value, written by its name: `None`, `Never`, `True`, `False`.
+- `Atom { id }` is a type with a name and exactly one value, written by its name: `None`, `True`, `False`.
+- `Never`, the type with no value, is core's empty sum.
+- An open `RecordType` (`{ x: s64, .. }`) stands for any record with at least these fields (section 6.2).
 - A record has named fields (`Field`, with ids). A tuple has unnamed elements, which are only types; `.0`, `.1` read them.
 - A sum with shared fields (`| A { x: s64 } | B with { id: Id }`) is stored with each shared field in every member's record, under one id. Every member must then be a `Named` record. The printer writes `with` when every member holds the same fields under the same ids.
 - `TypeApplication` is a generic type with its arguments: `List[Int]`, `Result[Config, NotFound]`, `Patch[User]`, `Matrix[3, 4]`. It isn't a `Call`, because a call's arguments are by parameter id and a type parameter has none.
@@ -764,7 +765,7 @@ Node = tag:uint  flags:uint  fields
   - an `s32`: an `int`;
   - a `u32` (`TupleElement.index`): a `uint`;
   - a `Bool`: nothing here, its bit is in `flags`;
-  - a sum with no fields (`PassingMode`, `ParameterMode`, `Variance`, `ForeignLanguage`): a `uint`, its member's position from 0;
+  - a sum with no fields (`ParameterMode`, `Variance`, `ForeignLanguage`): a `uint`, its member's position from 0;
   - a record that isn't a node (`Argument`, `FieldValue`, `FieldPattern`): its fields in order, by these same rules;
   - a `Target`: its member's position from 0, then that member's fields by these same rules.
 - A decoder keeps a stack of nodes. Reading a node, it takes its children off the stack, the last child first, and refuses a child of the wrong type. After a definition's interface, the stack holds the definition alone. After each body, it holds that body's root alone.
