@@ -1,0 +1,67 @@
+# `mut` on a method call's argument: required for a `mut` parameter,
+# refused for another, and only on a variable declared `mut`.
+
+[[step]]
+save = "m.strata"
+text = '''
+type Bag = { items: List[Int] }
+
+impl Bag {
+  fn add_to(self, mut xs: List[Int]) {
+    mut xs.push(len(self.items))
+  }
+  fn count(self, xs: List[Int]) -> Int {
+    len(xs)
+  }
+}
+
+trait Fill {
+  fn fill(self, mut xs: List[Int])
+}
+
+impl Fill for Bag {
+  fn fill(self, mut xs: List[Int]) {
+    mut xs.push(1)
+  }
+}
+
+fn missing_mut(b: Bag) -> Int {
+  mut ys := [1]
+  b.add_to(ys)
+  len(ys)
+}
+
+fn needless_mut(b: Bag) -> Int {
+  mut ys := [1]
+  b.count(mut ys)
+}
+
+fn not_mutable(b: Bag) -> Int {
+  ys := [1]
+  b.add_to(mut ys)
+  len(ys)
+}
+
+fn through_trait[T: Fill](t: T) -> Int {
+  mut ys := [1]
+  t.fill(ys)
+  len(ys)
+}
+
+fn right(b: Bag) -> Int {
+  mut ys := [1]
+  b.add_to(mut ys)
+  b.fill(mut ys)
+  b.count(ys)
+}'''
+
+[[step]]
+strata = ["--file", "m.strata", "check"]
+fails = true
+has = [
+  "error in missing_mut: `add_to` can change its `mut xs` parameter: write `mut ys` to show that `ys` may change",
+  "error in needless_mut: `mut` on an argument of `count`, but its parameter `xs` is not `mut`",
+  "error in not_mutable: cannot let `add_to` change `ys`: it is not mutable",
+  "error in through_trait: `fill` can change its `mut xs` parameter: write `mut ys` to show that `ys` may change",
+]
+lacks = ["error in right"]

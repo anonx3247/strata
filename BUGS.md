@@ -113,12 +113,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.check.methods_of (`checked`, ~1989), infer_call (5732), own_trait_of. Source: review checker. Confidence: sure.
 - [ ] **The type tables are rebuilt by nine entry points, and they disagree.** `type_errors_with` builds `types_of(code + all)` and `with_code(Methods { ..methods_of(all), local, own_traits, noallocs }, methods_of(code))`.
   Where: compiler.check.type_errors_with, instantiated, typed, lambdas_typed, holes_of, mark_field_reads, own_methods_resolved, spreads_resolved, field_typing. Source: review checker. Confidence: sure.
-- [ ] **Matches on a local variable or a field of sum type are never checked.** `coverage_checked` excludes every `TNamed` except `Tuple`, saying "`exhaustive` checks the others". `exhaustive.scrutinee_type` knows only a parameter never rebound (`Var(x) => if contains(unsafe, x) … else get(params, x)`), a call returning `Bool`, and comparisons.
-  Where: compiler.check.coverage_checked (7961), check.infer_match, exhaustive.scrutinee_type (501). Source: review checker. Confidence: sure.
-- [ ] **A sum match with any nested pattern is not checked.** `pattern_variants` gives `None` for `Circle(0)` or `Some(Ok(x))`, which sets `partial`, and then `if partial || undecided { return }`. `exhaustive` says it skips "constructors partly covered by nested patterns".
-  Where: compiler.check.variants_covered (`partial = true`), pattern_variants; exhaustive.covered/understood. Source: review checker. Confidence: sure.
-- [ ] **An impl's method signatures are never compared with its trait's.** `declarations` checks only that the names match (`missing method`, `is not a method of trait`). `check` checks each method's body against its own written signature.
-  Where: compiler.declarations.declaration_errors_in (ImplDef arm); compiler.check.decl_type_errors (ImplDef arm). Source: review checker. Confidence: likely.
 - [ ] **The checker doesn't type `ensures` clauses beyond their shape.** `ensures n == "x"` on an `Int` passes `check`.
   Where: checker (ensures). Source: ledger C1 (#462). Confidence: sure.
 - [ ] **`stringify(x.to_json())` type-checks and crashes.** `to_json` returns a `Result`, yet the call passes `check`, then crashes with signal 10/11 in `std.json.stringify`.
@@ -135,16 +129,14 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.check.methods_of (`of.insert(q + "." + f.name, …)`). Source: review checker. Confidence: likely.
 - [ ] **Generic impls whose parameter names differ from the type's are ignored.** `usable := get(types.named, q) ?? ["?"] == im.type_params && (len(im.type_params) == 0 || own_params)`. For `type Box[T]` with `impl[U] Box[U]`, or a specialised `impl Show for Box[Int]`, `usable` is false, so the methods never enter `of`, `self_methods` or `mut_self`.
   Where: compiler.check.methods_of (`usable`). Source: review checker. Confidence: sure.
-- [ ] **Closure and `extern` calls with the wrong number of arguments pass.** `infer_call` skips argument checking when the counts differ, saying "reported by `expression_errors`". But `errors_in` only reports when `get(c.arity, n)` is `Some`, and returns `None` when `contains(env, n)` (a local closure).
-  Where: compiler.check.infer_call (`if len(params) == len(args)`), errors_in (Call arm, ~944), expression_errors_in. Source: review checker. Confidence: sure.
 - [ ] **Any arm with a guard turns off the missing-value check.** One undecidable arm anywhere disables the whole exhaustiveness check for ints, strings, lists, tuples and unions. IDEAS ("Match coverage with the SMT solver") says verify then obliges "some arm matches".
   Where: compiler.check.check_coverage (`if rows.any(r -> r.any(c -> has_cond(c))) { return }`). Source: review checker. Confidence: sure.
 - [ ] **`missing` gives "nothing missing" past depth 12.** `None` means exhaustive. Depth grows by one per column and per constructor field, so a tuple of 13 elements, or a list pattern nested past 12 levels, is accepted as covered whatever the arms are.
   Where: compiler.check.missing (`if depth > 12 { return None }`), useful (`depth > 12 … return true`). Source: review checker. Confidence: sure.
 - [ ] **Float coverage ignores NaN.** The atoms are intervals from -inf to +inf and points between them. No atom stands for NaN (the file has no mention of NaN). `match x { x where x < 0.0 => …, x where x >= 0.0 => … }` is judged exhaustive, but NaN fails both comparisons and reaches `no match arm`.
   Where: compiler.check.atoms (TFloat), sample, real_holds. Source: review checker. Confidence: likely.
-- [ ] **Known: methods of std types and built-ins have no facts, so their matches are covered by no one.** IDEAS.md line 200: "methods of std's types the checker doesn't see (`SortedDict.get`) and built-ins (`get`, `xs.first()`) have no facts, so matches on them are covered by neither the checker nor `exhaustive`".
-  Where: compiler.check.variants_covered / narrowed_at. Source: review checker; ledger C20. Confidence: sure.
+- [ ] **Known: a match on a value the checker doesn't type is covered by no one.** A method of a std type the checker doesn't see (`SortedDict.get`) or a built-in method it doesn't type (`xs.first()`) gives `TAny`, and `coverage_checked` skips `TAny`: `match xs.first() { Some(x) => x }` passes `check`, and `verify` skips the function ("not covered by compiler/smt yet: the method `first`").
+  Where: compiler.check.coverage_checked, infer_method. Source: review checker; ledger C20. Confidence: sure.
 - [ ] **`declarations` finds traits by short name, so imported traits are not checked.** An `impl std.json.Json for T` (the trait named in full, as check's comment says another module writes it) looks up `"std.json.Json"` and finds nothing, so neither missing nor extra methods are reported.
   Where: compiler.declarations.declaration_errors_in (`trait_methods.insert(t.name, …)`, `get(trait_methods, im.trait_name)`). Source: review checker. Confidence: likely.
 - [ ] **Known: a trait and a type with the same name in one module pass `check`.** IDEAS.md lines 2384 and 2528 (std-net): codegen then can't find the type's constructor. Not claimed fixed. The code is consistent with it: `lower` checks `types.traits` before `types.named`.
@@ -153,16 +145,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.check.builtin_call / fitting_builtins. Source: review checker; ledger C2 (fixed only on unmerged #573). Confidence: sure.
 - [ ] **Known: core is never type-checked.** IDEAS.md line ~2558: "`strata --file core check` only decodes core's files; it never type-checks core's code". Not claimed fixed.
   Where: main / check entry for `--file core`. Source: review checker; ledger C18. Confidence: sure.
-- [ ] **`mut` markers on method arguments are never checked.** `params_of` collects `FnDef` parameters only, and method calls never reach `check_arg`. `check` checks only the receiver's `mut self` marker and, through `mut_params`, exactness for functions only (it is keyed by function name).
-  Where: compiler.mutability.walk (`MethodCall { recv, args, .. } => { walk_arg; walk_args }`), params_of; compiler.check.infer_method. Source: review checker. Confidence: likely.
 - [ ] **`noalloc` trusts every receiver it can't type.** `TList(_) | TAny | TVar(_) => ()` for loops, `TAny` for method receivers, and `_ => None` for arithmetic.
   Where: compiler.check.noalloc_typed, allocating_arith. Source: review checker. Confidence: sure.
 - [ ] **A `T: Json` bound on a generated call is not checked.** Calls of `std.python.argument[T: Json]` pass with types that are not `Json`.
   Where: checker (trait bounds). Source: ledger C4 (#495). Confidence: likely.
-- [ ] **`check` accepts a call of a deleted function by its qualified name.** `model.unique` still checks after `unique` is deleted.
-  Where: checker. Source: ledger C5 (#529). Confidence: likely.
-- [ ] **A pattern of a removed variant passes `check`.** `ast.Spread(_)` was accepted by `check` and refused only by codegen.
-  Where: checker (patterns). Source: ledger C13 (#562). Confidence: possible.
 - [ ] **A refined record accepts a `()` for a field.** With a record refined, `Box { table: b.table.insert(k, e), … }` passed `check`, which the unrefined type refuses.
   Where: checker (records). Source: ledger C14 (#486). Confidence: likely.
 - [ ] **A two-parameter lambda where a one-argument function is expected is not reported.** `xs.map((a, b) -> a)` on a `List[Int]` passes `check`.
@@ -643,6 +629,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **`cli-smt_proves_nested_quantifiers` fails since #677: `two_calls`, `reply`, `reply_last` and `prefix` need a lemma.** Each result must be a `Conversation` (`all(0..len(it), i -> answers(it, i))`, an `any` over earlier messages inside), from a `c: Conversation`. Two instances are missing, seen on the reduction `requires all(0..len(xs), i -> i == 0 || any(0..i, j -> j + 1 == i))`, `ensures all(0..k, i -> i == 0 || any(0..i, j -> j + 1 == i))` (proven with `STRATA_QUANTIFIERS=forall`, not by default). (1) The fact about every element of the range `0..len(c)` is needed at the goal's witness, an element of another range (`0..len(it)`): ranges are no views of one another (`ListInfo.views`), so nothing states it there. (2) Inside the fact, `any` is the goal side of an `all` (`every`); inside the named predicate (`name_all`) its witness is a bound variable, so at the instance `(P w)` it is the solver's skolem, which no instance of the goal's `any` (an `all` fact of its negation, per instance) reaches. Tried on branch `quantifier-instances` and left out: the integers taken from any range given every range's facts, `every`'s witness a constant when only `every`s are open around it (sound: the premise sits in theirs), and such facts applied at each position instead of named. That proves the reduction and compiler `new.taken`, but the case's queries grow to 0.6-1.2 MB (congruences of the `answers` and `msg` calls compare `Message`s, whose `calls` lists `eq_lists` compares with a `forall`) and reach the 2M budget, and `early`'s counterexample is no longer the solver's (it picks `len(c) = 8575`, which the run can't build).
   Where: compiler/smt `all_of`, `name_all`, `every`, `element_at_inner` (`GRange`). Source: quantifier-instances PR. Confidence: sure.
+- [ ] **`cli-variant_names_are_per_module`, `check-keeps_verdicts_by_definition` and `lang-reals_as_json_numbers` fail.** The first's `edit` of `one.strata` is now refused (the variant `Circle` and the type `Circle` in one module) where the case expects the `edit` to pass and only `check` to refuse; the second's step 11 no longer reports "error in twice: `+` operands: expected `String`, found `Int`"; the third's derive refuses a `Real` field under `reals = "proven"`. On 94ba7524 too.
+  Where: tests/cases (edit's checks after #688?), derive Json. Source: checker-holes PR. Confidence: sure (seen failing on 94ba7524).
+- [ ] **`cli-inputs_from_the_solver_meet_narrow_types` and `cli-smt_infers_for_loop_invariants` fail.** `first` is fuzzed, not proven: `ensures it == at(xs, 1) - 1` "needs a lemma: a fact about every element of a list is used where no position is named". `all_pos` is fuzzed, not proven, for the same reason. On 6a6ece1d too, run alone.
+  Where: compiler/smt, list element facts. Source: checker-holes PR. Confidence: sure.
 
 ## From the old IDEAS.md, to reconcile
 
@@ -661,7 +651,7 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Open questions for the user] Trait-level `assumed invariant` is not built.
 - [Open questions for the user] A dict's size isn't derived from a set of distinct members.
 - [Open questions for the user] The checker doesn't type an `ensures` beyond its shape: `ensures n == "x"` on an `Int` passes `check`.
-- [Proven ensures narrow the result] std types' methods (`SortedDict.get`) and built-ins (`get`, `first`) have no facts, so matches on them are covered by neither checker nor `exhaustive`; a field read of a variable bound from an undecided call is an error; a trait's default method isn't narrowed.
+- [Proven ensures narrow the result] a match on a method the checker doesn't type (`SortedDict.get`, `xs.first()`) is covered by no one; a field read of a variable bound from an undecided call is an error; a trait's default method isn't narrowed.
 - [std.regex.samples matches its pattern] The law is unprovable: the invariant fails when the predicate's receiver is a sum-typed value (element facts dropped), and `matcher`/`run_matcher` aren't shown to terminate. WIP on branch `regex-samples-law` (714f5aa).
 - [Written proofs] `excluding` with `List` keys of a generic key type and `unique(xs + [x])` aren't modelled; the level-0 map says `fn` for a lemma; `view` of a module hides lemmas with no marker.
 - [String search with memchr] Encode path left: `piece`'s key lookups per line (index terms by key), `cone_in`, `keys_in`, `word_spans`, `command_heads`.
