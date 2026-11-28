@@ -3,7 +3,10 @@
 # quantifier (smt `all_of`, `list_set`, `add_views`): `pick` gets it at
 # `xs[i]`, `in_set` at the key `contains` reads, `tail_positive` at the
 # tail's witness through `drop`. Under `STRATA_QUANTIFIERS=forall` it is a
-# `forall` over positions, as before.
+# `forall` over positions, as before. In `kept`, the fact about every
+# element of `out` is an `any` over `existing` (`contains`): its witness is
+# a function of the position, and `existing` is taken there at each
+# position of `out` the code takes (smt `every`, `take_witnesses`).
 
 [[step]]
 save = "t.strata"
@@ -54,3 +57,24 @@ lacks = ["not proven"]
 [[step]]
 run = ["sh", "-c", "cat dump2/*.smt2 | grep -c '(forall ((q[0-9]* Int))' | sed 's/^[1-9][0-9]*$/some/'"]
 stdout = "some\n"
+
+[[step]]
+save = "kept.strata"
+text = '''
+/// The names of `given` that `existing` has.
+pub fn kept(existing: List[String], given: List[String]) -> List[String]
+  ensures it.all(n -> contains(existing, n)) {
+  mut out := []
+  for n in given {
+    if contains(existing, n) {
+      mut out.push(n)
+    }
+  }
+  out
+}
+'''
+
+[[step]]
+strata = ["--file", "kept.strata", "verify", "--no-race", "--no-cache"]
+has = ["✓ kept "]
+lacks = ["not proven"]
