@@ -6,7 +6,7 @@ save = "p.strata"
 text = '''
 fn h(s: String) -> Int
   assumed ensures it >= 0
-  ensures it >= 0 && reverse(reverse(s)) == s
+  ensures it >= 0 && s.to_upper().to_upper() == s.to_upper()
 {
   1
 }
@@ -14,6 +14,6 @@ fn h(s: String) -> Int
 
 [[step]]
 strata = ["--file", "p.strata", "verify", "--no-cache", "--cases", "20", "--require", "proven"]
-has = ["~ h ", "not proven: ensures it >= 0 && reverse(reverse(s)) == s", "policy: `h` is not proven"]
+has = ["~ h ", "not proven: ensures it >= 0 && s.to_upper().to_upper() == s.to_upper()", "policy: `h` is not proven"]
 lacks = ["≈ h", "accepts `h` as assumed"]
 code = 1
