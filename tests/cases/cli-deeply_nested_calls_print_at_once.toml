@@ -1,0 +1,20 @@
+# Printing an expression takes each part once at each depth: a call
+# nested 40 deep with long names (each level breaking) is shown at once,
+# and the text reads back as the same definitions.
+
+[[step]]
+save = "p.strata"
+text = '''
+/// Combines.
+fn combine_the_values_together(a: Int, b: Int) -> Int = a + b
+
+fn main() {
+  another_rather_long_name := 1
+  x := 2
+  print(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(combine_the_values_together(x, another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name), another_rather_long_name))
+}
+'''
+
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" --file p.strata view main --proofs > a.st && \"$STRATA\" --file b.strata edit --proofs < a.st > /dev/null && \"$STRATA\" --file b.strata view main --proofs | diff - a.st && grep -c combine_the_values_together a.st"]
+out = "41\n"
