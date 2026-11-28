@@ -344,7 +344,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **Per-thread free lists only go back when the thread ends (producer/consumer grows without bound).** A freeing thread pushes onto its own `heap` list. `refill` only takes from the shared list, and `strata_memory_thread_end` gives lists back at thread end. A consumer that frees what a producer allocated hoards the blocks, and the producer keeps carving new chunks.
   Where: core.rt.strata_free (threaded branch), refill, strata_memory_thread_end. Source: review core-runtime; ledger R3. Confidence: sure.
 - [ ] **Host strings are never checked to be UTF-8.** Each builds the `String` with `str_from(buf, len)` and no check. IDEAS.md "Known gaps": "`Files.read` (`host_read_file`) and `Console.read_line` don't check that the bytes are UTF-8 … it should be an `FsError`".
-  Where: runtime.c strata_host_read_file, strata_host_read_line, strata_host_read_stdin, strata_host_env_var, strata_host_args, strata_host_run (output); std_net's `net_text` uses `utf8_prefix`. Source: review core-runtime; ledger R1. Confidence: sure.
+  Where: runtime.c strata_host_read_file, strata_host_read_line, strata_host_read_stdin, strata_host_env_var, strata_host_args, strata_host_run (output); strata_str_from_c (every `extern c` `String` result: std.sqlite checks its own text); std_net's `net_text` uses `utf8_prefix`. Source: review core-runtime; ledger R1. Confidence: sure.
 - [ ] **`Taken` is a `FiniteIterator` over any iterator, but its `next` need not end.** The `take` doc says "Finite even when this iterator is not", and the `FiniteIterator` doc says "`verify` proves that a `for` loop over one ends".
   Where: core.iter `impl[I: Iterator[T], T] FiniteIterator[T] for Taken[I, T]` (core.iter.st:124); `Filtered.next`'s `loop`. Source: review core-runtime. Confidence: likely.
 - [ ] **The JIT never frees modules.** `jit_fuzz_load` keeps up to 4096 (`static LLVMOrcLLJITRef fuzz_jits[4096]`), so a long-lived process grows with every `check`, then fails with "too many modules compiled".
@@ -408,50 +408,26 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## std
 
-- [ ] **JSON with CRLF line endings is refused.** `contains([" ", "\n", "\r", "\t"], get(cs, i) ?? "")`. Here `"\r"` is two characters, so a carriage return (one code point) is never whitespace. `{\r\n"a": 1}` fails with "expected a key".
-  Where: std.json.skip_space (std.json.st:1211). Source: review std. Confidence: sure.
 - [ ] **`matches()` recompiles its pattern on every call and never uses the DFA.** Codegen emits `call std.regex.match_code(text, pattern)`, which runs `compile(parse(pattern)!)!` and then `is_full_match` (the Pike VM) every time. The doc of `matcher` says "Compiled code builds it while compiling, for a literal pattern", but nothing in codegen calls `matcher` or `run_matcher`.
   Where: std.regex.match_code / full_match; compiler.codegen.regex_matches. Source: review std. Confidence: sure.
 - [ ] **Property predicates decode a whole table on every call.** `is_alphabetic(c)` for `c >= 128` runs `contains_code(decode(unicode_tables.bool_property("Alphabetic") ?? ""), c)`. `decode` splits a long string of decimal numbers and parses each one, so one character test costs thousands of `parse_int` calls.
   Where: std.unicode.is_alphabetic, is_white_space, is_alphanumeric, perl_word, perl_space, perl_digit. Source: review std. Confidence: sure.
 - [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
   Where: std.http.serve, serve_connection, read_request. Source: review std. Confidence: sure.
-- [ ] **`javascript:` URLs, `srcdoc` and `<script>` are allowed.** `AttrName` refuses only names matching `[oO][nN].*`. `href(url)` is `attr("href", url)` with no check. Recorded in IDEAS.md (Web UIs step 1: "Not yet: `javascript:` URLs in `href` are not rejected"), with no fix since.
-  Where: std.web.href, src, attr, AttrName, TagName, element. Source: review std; ledger S5. Confidence: sure.
-- [ ] **`Real` columns are TEXT, so `CHECK`s and queries compare text.** A field `price: Real where 0 <= it && it <= 1000` gets the column `"price" TEXT … CHECK (0 <= "price" AND "price" <= 1000)`. In SQLite, comparing a TEXT-affinity column with an unaffiliated literal applies TEXT affinity to the literal, so this compares `'5' <= '1000'`, which is false.
-  Where: std.orm.sql_type (`Real => "TEXT"`), column_sql, check_sql, Compare for KeyPath. Source: review std. Confidence: likely.
-- [ ] **No depth limit.** `[[[[…` recurses once per bracket. Deep input from the network ends the program with a stack overflow, which is a fault, not an `Err` ("errors are results").
-  Where: std.json.read_value (recursive). Source: review std. Confidence: likely.
+- [ ] **Queries and orders on a `Real` column compare text.** A `Real` is stored as its exact text (`0.1`, `1/3`), so `Item.price.lt(v)` runs `"price" < ?` with `v` as text, and `order_by(Item.price)` sorts text: `'5' < '1000'` is false. `CHECK`s already leave `Real` columns out (reading checks them); `Compare` for `KeyPath` is generic over `T: Sql` and can't tell a `Real` apart.
+  Where: std.orm Compare for KeyPath (lt, le, gt, ge), Query.order_by, order_by_desc; std.sqlite `impl Sql for Real`. Source: review std. Confidence: likely.
 - [ ] **`encode` is quadratic for non-ASCII text.** `out = out + [192 + n / 64] + [128 + n % 64]`. This is reassignment rather than `push`, so each non-ASCII character copies the list built so far. It is used by `std.net.encode_bytes` (`write_bytes`, `read_bytes` defaults), `Files.read_bytes` and std.http, so sending a 1 MB non-ASCII body is O(n²).
   Where: std.utf8.encode. Source: review std. Confidence: likely.
-- [ ] **Repeated headers are joined with commas.** `joined := … old + ", " + v`. `Set-Cookie` values can't be joined this way, because `Expires=Mon, 01 …` already holds a comma. On the way out, a `Dict` can't hold two `Set-Cookie` headers at all, so a server can't set two cookies.
-  Where: std.http.read_headers; Request/Response `headers: Dict[String, String]`. Source: review std. Confidence: sure.
-- [ ] **A client `HEAD` request misreads the response.** `read_response` decides whether there is a body from the status alone (`status < 200 || status == 204 || status == 304`). For `HEAD`, it then waits for `content-length` bytes that never come.
-  Where: std.http.read_response / exchange. Source: review std. Confidence: likely.
-- [ ] **The path is decoded before it is split.** `/files/a%2Fb` becomes `/files/a/b` before `segments` splits it, so `:name` can never hold a `/`, and `..%2F..` turns into real `..` segments. `segments` also drops empty and `..` segments as given, with no normalisation.
-  Where: std.http.read_request (`path: percent_decode(path, false)`), Router.handle, match_path. Source: review std. Confidence: sure.
-- [ ] **The client sends the URL target unchecked.** Header values are checked for CR/LF, but `target` is not. A URL holding a space, CR or LF (`http://h/a\r\nX: y`) is written into the request line.
-  Where: std.http.parse_url, request_head. Source: review std. Confidence: sure.
 - [ ] **Bodies are UTF-8 text only, and have no streaming limit.** Recorded in IDEAS.md (std.http, "bodies are UTF-8 text. Not built: streaming bodies…, binary bodies"). So no images, uploads or gzip. `Body.rest()` reads with no `body_limit`.
   Where: std.http (Request.body, Response.body: String), Body.rest. Source: review std. Confidence: sure.
-- [ ] **Foreign keys are on only after `Schema.create`.** `PRAGMA foreign_keys = ON` is sent only by `create`, and the pragma lasts for one connection. A program that opens an existing database file and doesn't call `create` has no `REFERENCES` enforcement.
-  Where: std.sqlite.Sqlite.open; std.orm.Schema.create. Source: review std. Confidence: sure.
-- [ ] **Invalid UTF-8 or NUL in TEXT columns.** SQLite TEXT may hold any bytes, including embedded NULs and invalid UTF-8 written by another program. They come back through an `extern c` `String` (a C string), so they are cut at the first NUL.
-  Where: std.sqlite.Statement.value (`sqlite3_column_text`). Source: review std; ledger R1 (sqlite part). Confidence: possible.
 - [ ] **Non-ASCII string literals in refinements are mangled.** `c` is a byte from `byte_at`, and `chr(195)` is `Ã`. So `where it != "é"` becomes `CHECK ("x" <> 'Ã©')`, and `==` against such a literal makes SQLite refuse every valid row.
   Where: std.orm.tokens (`text = Some(t + chr(c))`). Source: review std. Confidence: sure.
-- [ ] **A dropped stream is taken as a complete reply.** When `read_event` returns `None` (end of stream), `finished(s.reading.content, s.reading.stop)` is called. With `stop == ""` (no `message_delta` arrived, because the connection broke mid-reply), it returns `Ok(Message {…})`.
-  Where: std.agent.step (None branch), finished. Source: review std. Confidence: likely.
 - [ ] **The tool schema disagrees with std.json's encoding.** A tuple-shaped union member (`Pixels(Int)`) goes through `_ => schema_of(m, depth)`, then `shaped` → Tuple → `{"type": "array", "prefixItems": …}`. std.json reads it only as `{"type": "Pixels", "value": 3}`, so a model that follows the schema sends input that `decode_as` refuses.
   Where: std.agent.member_schema, shaped. Source: review std. Confidence: likely.
 - [ ] **`MemFiles` behaves unlike `Disk`.** `make_dir` is `Ok(())` and records nothing, so `exists(dir)` and `is_dir(dir)` are false after it, and `list(dir)` on an empty folder is `NotFound`. `remove` of a folder is `NotFound`.
   Where: std.fs.MemFiles. Source: review std. Confidence: sure.
-- [ ] **A bad exit code reads as success.** `code := parse_int(parts[0]) ?? 0`, and a negative code is also forced to 0. If the host's text isn't a number, the program appears to have succeeded. `parts[0..2]` are indexed with no length check, which faults if the host returns fewer.
-  Where: std.process.Launcher.run_with. Source: review std. Confidence: sure.
 - [ ] **`SortedSet`/`SortedDict` check an O(n) `count` on every change.** The `ensures count(self.root) == count(old self.root) + …` clauses walk the whole tree. STRATA-ISSUES.md (v034 order book) records "`std.collections.SortedSet` costs O(n) per operation… keeps an O(n) `count` check on every insert and remove".
   Where: std.collections.SortedDict.insert, remove, SortedSet.insert, remove, put, cut, balance, node, join. Source: review std; ledger S6. Confidence: sure.
-- [ ] **The derived JSON decoder faults on an integer too large for a `Float` field.** It faults "too large for a Float" instead of returning an error (`std.json.decode_as.for.Summary.10`).
-  Where: std.json derive. Source: ledger S1 (#601). Confidence: likely.
 - [ ] **A `Bool` option defaulting to `true` can't be turned off.** `std.cli` maps `Bool` to `FlagOpt` and has no `--no-x`.
   Where: std.cli. Source: ledger S4. Confidence: sure.
 - [ ] **A dependency's `[native]` C isn't linked into programs that use it.** Only the program's own package's and std's native code is linked.
@@ -462,14 +438,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: std.json.read_number. Source: review std. Confidence: likely.
 - [ ] **Union members are told apart by type-name strings.** `if name == "Int" || name == "Float" { ["number"] } … else { ["object " + name] }`. `Real`, `I32`, `U8` and the other sized ints fall into "object Real" and similar, so `Int | Real` is not reported as overlapping, although both are written as numbers.
   Where: std.json.kinds_of. Source: review std. Confidence: likely.
-- [ ] **Decoding a `Distinct` type skips its refinement.** Other arms call `t.check(…)`; this one doesn't. If a `distinct` type can carry its own `where`, it is not checked when read.
-  Where: std.json.decode_as `Distinct[y] => Ok(t(decode_as(y, j, path, keys)!))`. Source: review std. Confidence: possible.
 - [ ] **No byte-order mark.** A leading U+FEFF is read as a key and fails ("expected a key"). Editors on Windows write one.
   Where: std.toml.parse. Source: review std. Confidence: likely.
 - [ ] **`normalize` drops non-ASCII characters.** `else if n < 128 { out += c }` drops other characters without a word, so `\p{Grëek}` looks up `grek`.
   Where: std.unicode.normalize. Source: review std. Confidence: sure.
-- [ ] **A server's `HEAD` response sends `content-length: 0`.** `Response { ..r, body: "" }`, and then `write_response` writes `content-length: {byte_len(r.body)}`, which is 0. A HEAD response should carry the length GET would send.
-  Where: std.http.serve_connection, write_response. Source: review std. Confidence: sure.
 - [ ] **`Body.read_line` is quadratic.** Every call scans `pending` from the start, then copies the rest (`self.pending[i + 1..]`). `more` does `self.pending += bytes.map(…)`. A long SSE stream with many lines per read re-scans the buffer each time.
   Where: std.http.Body.read_line, newline_in. Source: review std. Confidence: sure.
 - [ ] **`!` binds differently in SQL.** In Strata `!it.a == it.b` is `(!a) == b`. In SQL, `NOT "a" = "b"` is `NOT (a = b)`, because NOT binds less tightly than `=`. The CHECK can then refuse rows the refinement accepts.

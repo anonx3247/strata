@@ -63,6 +63,31 @@ SQL text.
 
 ## Types
 
+### Cond
+
+```rust
+type Cond[R] = { sql: String, params: List[SqlValue] }
+```
+
+A condition on rows of the table of `R`, such as `Todo.done.eq(false)`:
+SQL with `?` parameters, and their values in order.
+Values are always passed as parameters, never as SQL text.
+
+### Schema
+
+```rust
+type Schema[R] = {
+  table: String,
+  columns: List[Column],
+  condition: Option[String],
+  key: List[String] = [],
+}
+```
+
+A table of records `R`: its name, its columns, the record's own
+refinement (`it.start <= it.end`), as written, and its key's columns.
+`Todo.schema()`.
+
 ### Column
 
 ```rust
@@ -87,35 +112,25 @@ type Column = {
   /// Whether it holds JSONB (a record, union, list or dict deriving
   /// `Json`): written with `jsonb(?)`, read with `json(..)`.
   json: Bool = false,
+  /// Whether it holds a `Real`'s exact text (`0.1`, `1/3`). SQL would
+  /// compare it as text, so no `CHECK` compares it: reading checks it.
+  exact: Bool = false,
 }
 ```
 
 A column of a table, as `CREATE TABLE` declares it.
 
-### Schema
+### Key
 
 ```rust
-type Schema[R] = {
-  table: String,
-  columns: List[Column],
-  condition: Option[String],
-  key: List[String] = [],
-}
+type Key[T] = { value: KeyValue }
 ```
 
-A table of records `R`: its name, its columns, the record's own
-refinement (`it.start <= it.end`), as written, and its key's columns.
-`Todo.schema()`.
-
-### Cond
-
-```rust
-type Cond[R] = { sql: String, params: List[SqlValue] }
-```
-
-A condition on rows of the table of `R`, such as `Todo.done.eq(false)`:
-SQL with `?` parameters, and their values in order.
-Values are always passed as parameters, never as SQL text.
+A key of a row of `T`'s table (a key of one column: an integer or text).
+A field `project: Key[Project]` is a foreign key: its column holds a
+`Project`'s key and `REFERENCES` its table, and `verify` checks that the
+row exists when a record holding it is inserted or updated. `p.key()`
+gives a row's; `k.load(db)` reads the row.
 
 ### Query
 
@@ -132,18 +147,6 @@ A query on the table of `R`: the rows meeting a condition, in an order, at
 most so many.
 Made with `Todo.query()` or `Todo.filter(c)`. Run with `all`, `first`,
 `count` or `delete`.
-
-### Key
-
-```rust
-type Key[T] = { value: KeyValue }
-```
-
-A key of a row of `T`'s table (a key of one column: an integer or text).
-A field `project: Key[Project]` is a foreign key: its column holds a
-`Project`'s key and `REFERENCES` its table, and `verify` checks that the
-row exists when a record holding it is inserted or updated. `p.key()`
-gives a row's; `k.load(db)` reads the row.
 
 ## Methods
 

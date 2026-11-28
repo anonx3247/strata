@@ -1,0 +1,54 @@
+# std.json reads text from outside: CRLF line ends are white space; arrays
+# and objects nested past `depth_limit()` (512) are an error, not a stack
+# overflow; an integer too large for a `Float` field is an error from the
+# derived decoder, not a fault; a `distinct` type's refinement is checked
+# when read.
+
+[[step]]
+strata = ["--file", "j.strata", "edit"]
+text = '''
+from std.json use Json, JsonValue, Object, Integer, parse, depth_limit
+
+distinct type Cents = Int where it >= 0
+
+type Order = { price: Cents, ratio: Float }
+
+derive Json for Order
+
+fn nested(n: Int) -> String {
+  mut s := ""
+  for _ in 0..n {
+    s += "["
+  }
+  for _ in 0..n {
+    s += "]"
+  }
+  s
+}
+
+fn main() {
+  print(parse("{" + chr(13) + "\n\"a\": 1" + chr(13) + "\n}"))
+  print(parse(nested(depth_limit())) is Ok)
+  print(parse(nested(depth_limit() + 1)))
+  print(parse(nested(1000000)) is Err)
+  mut big := 1
+  for _ in 0..400 {
+    big = big * 10
+  }
+  print(Order.from_json(Object([("price", Integer(1)), ("ratio", Integer(big))])) is Err)
+  print(Order.from_json(Object([("price", Integer(-5)), ("ratio", Integer(1))])))
+  print(Order.from_json(Object([("price", Integer(5)), ("ratio", Integer(1))])))
+}
+'''
+
+[[step]]
+strata = ["--file", "j.strata", "run"]
+stdout = '''
+Ok(Object([("a", Integer(1))]))
+true
+Err("at 512: arrays and objects nested deeper than 512")
+true
+true
+Err("price: -5 does not satisfy `Int where it >= 0`")
+Ok(Order { price: Cents(5), ratio: 1.0 })
+'''
