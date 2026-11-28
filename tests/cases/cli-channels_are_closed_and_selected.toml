@@ -7,7 +7,7 @@ save = "c.strata"
 text = '''
 fn never_closed() {
   (tx, rx) := channel(1)
-  tx.send(1)
+  tx.send(1) except return
 }
 
 fn task_never_closes() {
@@ -23,7 +23,7 @@ fn nested_sender() {
   pair := (tx, 1)
   scope {
     spawn {
-      pair.0.send(1)
+      pair.0.send(1) except return
       pair.0.close()
     }
   }
@@ -64,7 +64,7 @@ fn fine(rx: Receiver[Int]) -> Int {
   (tx, out) := channel()
   scope {
     spawn {
-      tx.send(1)
+      tx.send(1) except return
       tx.close()
     }
   }

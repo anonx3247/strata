@@ -6,7 +6,7 @@ save = "s.strata"
 text = '''
 fn main() {
   (tx, rx) := channel()
-  tx.send(1)
+  tx.send(1) except return
   tx.close()
   select {
     // the value sent

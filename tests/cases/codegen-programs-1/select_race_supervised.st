@@ -18,7 +18,7 @@ fn main(clock: VirtualClock) {
   (done_tx, done_rx) := channel()
   r := scope {
     h := spawn {
-      tx.send(41)
+      tx.send(41) except return
       tx.close()
       done_tx.close()
       7

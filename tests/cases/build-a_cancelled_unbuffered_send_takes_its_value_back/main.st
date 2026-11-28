@@ -2,7 +2,7 @@ fn main() {
   (tx, rx) := channel()
   r := race {
     {
-      tx.send(1)
+      tx.send(1) except return
       tx.close()
       1
     } as a => a,

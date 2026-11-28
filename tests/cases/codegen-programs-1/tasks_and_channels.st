@@ -2,8 +2,8 @@ fn main() {
   (tx, rx) := channel()
   results := scope {
     a := spawn {
-      tx.send(1)
-      tx.send(2)
+      tx.send(1) except return
+      tx.send(2) except return
       tx.close()
       10
     }

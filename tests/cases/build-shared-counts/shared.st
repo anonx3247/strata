@@ -69,7 +69,7 @@ fn churn(teams: List[Team], id: Int, rounds: Int) -> List[Person] {
 fn produce(tx: Sender[Note], teams: List[Team], id: Int) {
   for t in teams {
     for p in t.people {
-      tx.send(Note { who: p, _text: f"from {id}", _n: len(p.tags) })
+      tx.send(Note { who: p, _text: f"from {id}", _n: len(p.tags) }) except break
     }
   }
 }
@@ -122,7 +122,7 @@ fn round(teams: List[Team], j: Int) -> String {
         None => 0,
       }
     }
-    htx.send(h)
+    htx.send(h) except return
     htx.close()
     // the main thread counts the shared teams meanwhile
     mut mine := 0

@@ -16,14 +16,14 @@ fn pool() {
   scope {
     spawn {
       for n in 1..=10 {
-        tx.send(n)
+        tx.send(n) except break
       }
       tx.close()
     }
     for _ in 0..3 {
       spawn {
         for n in rx {
-          out.send(work(n))
+          out.send(work(n)) except break
         }
         out.close()
       }
@@ -44,13 +44,13 @@ fn merge() {
   scope {
     spawn {
       for i in 0..5 {
-        nums.send(i)
+        nums.send(i) except break
       }
       nums.close()
     }
     spawn {
       for w in ["a", "b", "c"] {
-        words.send(w)
+        words.send(w) except break
       }
       words.close()
     }
@@ -107,7 +107,7 @@ fn ticks() {
           ticks += 1
           _ := rx.recv()
           if ticks == 1 {
-            go_tx.send(1)
+            go_tx.send(1) except break
             go_tx.close()
           }
         },

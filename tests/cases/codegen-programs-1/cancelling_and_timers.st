@@ -32,7 +32,7 @@ fn main(clock: VirtualClock) {
   got := scope {
     spawn {
       for i in 0..3 {
-        tx.send("item " + to_string(i))
+        tx.send("item " + to_string(i)) except break
       }
       tx.close()
     }
