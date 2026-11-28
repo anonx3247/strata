@@ -297,7 +297,7 @@ The check covers the body and the contracts, including loop invariants, since co
 
 Reading is free: fields, elements, `match`, comparisons, `if`, `while`, `for`, `return`, string literals and constants. `xs[i]` faults when out of range, and a fault ends the program or the task, so it isn't counted. Faults and failed contract checks don't count either. Values the code generator places on the stack still count (a constructor that doesn't leave its block, an argument the callee doesn't keep), because where it does so depends on the whole program, and `noalloc` doesn't rely on it.
 
-An `extern c fn` can be marked `noalloc`. Like `terminates`, that is the C code's promise and isn't checked.
+An `extern c fn` can be marked `noalloc`. Like `terminates` and `blocking`, that is the C code's promise and isn't checked.
 
 **A whole module** can be declared `noalloc` in its package's `strata.toml`: `noalloc = ["fast", "mem"]` lists modules by their names in the package. A module includes the modules below it, `main` is the root module, and `*` means every module.
 
@@ -553,6 +553,12 @@ Paths are relative to the package's folder, or absolute. `compiler/strata.toml`,
 - **The name is the C symbol**, so an extern function can't be renamed. Wrap it instead.
 - **Only its own module calls it.** Extern definitions are never `pub`, and other modules, submodules included, can't call them. The declaring module exposes its own functions to the rest of the program, or a capability for anything that touches the outside world, so signatures still show what code can touch.
 - **Contracts are assumed.** `verify` never proves foreign code. A foreign function's contract (`ensures it >= 0`) is assumed at each call, and the calling code is verified like any other; fuzzing runs the compiled code, C included. Since nothing proves the contract, compiled programs check it at each call.
+- **Calls that wait: `blocking`.** A C function that may wait (a read, a sleep, a lock, SQLite's `sqlite3_step`) is marked `blocking` after its contract, as `noalloc` and `terminates` are. A task's call to it runs on one of up to 8 helper threads while the task is parked, so the other tasks on its carrier go on. Such a call costs a hand-off to a helper and back, about 5 to 50 µs, and can't be cancelled: the task waits for it to return. An unmarked call runs on the carrier and holds it for as long as it takes. A marked function takes at most 8 integer or pointer arguments and 8 `Float`s, and a `String` it gives is copied on the helper thread. Only an `extern c` function can be `blocking`.
+
+  ```rust
+  extern c fn sqlite3_step(stmt: Sqlite3Stmt) -> I32
+    blocking
+  ```
 - **C calls work everywhere code runs:** in `strata build`, and in `strata run` and `strata test` through the JIT, which compiles the `[native]` sources into a library with clang and loads it. The C standard library (`strlen`, …) needs no `[native]` section.
 - **A native module's capability** is requested like any other. `main` and tests name it (`fn main(sqlite: Sqlite)`), its functions receive it as `self` (`sqlite.open(path)`), and the program is linked with the package's `[native]` libraries. std's native libraries are the system's: std.sqlite calls macOS's libsqlite3. `strata build` links it into the executables that use it, against a stub (`compiler/c/libsqlite3.tbd`) so no SDK is needed, and `strata run` and `strata test` load it for the JIT. std's precompiled library excludes the code that calls C, so programs that don't use it don't link it.
 

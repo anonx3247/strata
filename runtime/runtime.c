@@ -1407,6 +1407,47 @@ void strata_blocking(void (*fn)(void *), void *arg) {
   }
 }
 
+// A `blocking` `extern c` function's call (codegen's `foreign_call`): the
+// function, its integer and pointer arguments as words, its floating-point
+// ones, its result (as a word or a double) and which it gives (0 a word, 1
+// a double, 2 none, 3 a C string: copied on the helper thread, since a C
+// function may give a buffer of its thread's that its next call reuses).
+// On arm64 the two kinds go in their own registers, in
+// order, so the function is called with all sixteen: it reads its own.
+typedef struct {
+  void *fn;
+  int64_t x[8];
+  double d[8];
+  int64_t word;
+  double real;
+  int64_t gives;
+} BlockingCall;
+
+typedef int64_t (*WordCall)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, double, double, double, double, double, double, double, double);
+typedef double (*RealCall)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, double, double, double, double, double, double, double, double);
+
+static void blocking_call_job(void *arg) {
+  BlockingCall *c = arg;
+  int64_t *x = c->x;
+  double *d = c->d;
+  if (c->gives == 1) c->real = ((RealCall)c->fn)(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+  else c->word = ((WordCall)c->fn)(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+  if (c->gives == 3 && c->word) c->word = (int64_t)(uintptr_t)strdup((const char *)(uintptr_t)c->word);
+}
+
+// The C string the last `blocking` call on this thread gave, kept until
+// the next: the compiled code copies it before anything else runs here.
+static _Thread_local char *blocking_reply;
+
+// Calls a `blocking` C function on a helper thread while the task waits.
+void strata_blocking_call(BlockingCall *c) {
+  strata_blocking(blocking_call_job, c);
+  if (c->gives == 3) {
+    free(blocking_reply);
+    blocking_reply = (char *)(uintptr_t)c->word;
+  }
+}
+
 // ---- wait queues: the contexts waiting on one thing, first come first ----
 
 typedef struct WaitNode {
