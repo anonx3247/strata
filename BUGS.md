@@ -472,6 +472,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`smt-verify_never_runs_extern` fails on main.** Its `c.strata` uses `len(name)` on a `String`; `verify` refuses it: "no version of `len` accepts (String)" (the built-in for strings is `byte_len` or `chars_in`). Seen on 6dc856ed.
   Where: tests/cases/smt-verify_never_runs_extern.toml. Source: desugar-hygiene-2 PR. Confidence: sure.
 
+- [ ] **`cli-verify_proves_callers_again_when_an_own_method_contract_changes` fails on main.** Both callers are refuted after the `ensures` is weakened, as the case wants, but by the fuzzer ("Ensures violation (found by the fuzzer)"), not "the solver found a possible counterexample". Seen on 6dc856ed run alone.
+  Where: tests/cases/cli-verify_proves_callers_again_when_an_own_method_contract_changes.toml (or verify's order of fuzzing and solving). Source: desugar-hygiene-2 PR. Confidence: sure.
+
+- [ ] **`cli-std_edit_keeps_stds_names_and_stays_out_of_git` fails on main.** Giving `std.json.default_keys` back as it was leaves `std/json.strata` changed (`git status` shows ` M std/json.strata` at step 11, where nothing should differ). Seen on 6dc856ed run alone.
+  Where: edit of a std module (what it rewrites besides the definition given). Source: desugar-hygiene-2 PR. Confidence: sure.
+
 ## From the old IDEAS.md, to reconcile
 
 Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet checked against the entries above or against the code. Lines marked (issue) are design problems for ISSUES.md. Move each into its section, or drop it if fixed.
