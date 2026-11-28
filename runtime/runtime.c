@@ -656,6 +656,8 @@ typedef struct Carrier {
   Context root;                // the thread's own code
   Context *ready_first, *ready_last;
   int64_t nready;
+  Context *ready_next;          // readied by the context running here: runs next (`unpark`)
+  int32_t next_streak;          // how many times in a row `ready_next` went first
   Context *dead;               // a context that ended, freed once the carrier is off its stack
   Context **timers;            // a heap by `timer_at`
   int64_t ntimers, captimers;
@@ -666,6 +668,7 @@ typedef struct Carrier {
   int64_t tasks;               // tasks living on it
   int64_t io_waits;            // contexts waiting for a descriptor
   uint64_t switches, seen;     // for the ticker
+  int64_t next_deadline;       // its first timer's, for the ticker (INT64_MAX: none)
   int64_t *heap;               // core.rt's `heap` block of this thread
   _Bool seeded;                // a test's: the next ready context is chosen by `rng`
   uint64_t rng;
@@ -871,6 +874,7 @@ static void init_carrier(Carrier *k) {
   k->root.carrier = k;
   k->root.state = CTX_RUNNING;
   k->root.timer_index = -1;
+  k->next_deadline = INT64_MAX;
 #ifdef __APPLE__
   k->kq = kqueue();
   struct kevent e;
@@ -906,6 +910,19 @@ static void push_ready(Carrier *k, Context *c) {
 // The next context to run: the first ready one, or in a test one chosen by
 // the test's numbers, so a seed replays an order.
 static Context *pop_ready(Carrier *k) {
+  Context *n = k->ready_next;
+  if (n && (k->next_streak < 16 || !k->ready_first)) {
+    k->ready_next = NULL;
+    k->next_streak++;
+    k->nready--;
+    return n;
+  }
+  if (n) {
+    k->ready_next = NULL;
+    k->nready--;
+    push_ready(k, n);
+  }
+  k->next_streak = 0;
   if (!k->ready_first) return NULL;
   Context **at = &k->ready_first, *prev = NULL;
   if (k->seeded && k->nready > 1) {
@@ -932,7 +949,17 @@ static void unpark(Context *c) {
   c->state = CTX_READY;
   waiter_woken(c);
   Carrier *k = c->carrier;
-  push_ready(k, c);
+  if (cur_context && cur_context->carrier == k && !k->seeded) {
+    // a context readied here runs next: an answer comes before the others' turns
+    if (k->ready_next) {
+      k->nready--;
+      push_ready(k, k->ready_next);
+    }
+    k->ready_next = c;
+    k->nready++;
+  } else {
+    push_ready(k, c);
+  }
   if (__atomic_load_n(&k->sleeping, __ATOMIC_RELAXED)) wake_carrier(k);
 }
 
@@ -970,6 +997,7 @@ static void timer_add(Carrier *k, Context *c, int64_t at) {
   c->timer_index = k->ntimers;
   k->timers[k->ntimers++] = c;
   timer_up(k, c->timer_index);
+  __atomic_store_n(&k->next_deadline, k->timers[0]->timer_at, __ATOMIC_RELAXED);
 }
 
 static void timer_remove(Carrier *k, Context *c) {
@@ -977,11 +1005,13 @@ static void timer_remove(Carrier *k, Context *c) {
   if (i < 0) return;
   c->timer_index = -1;
   k->ntimers--;
-  if (i == k->ntimers) return;
-  k->timers[i] = k->timers[k->ntimers];
-  k->timers[i]->timer_index = i;
-  timer_up(k, i);
-  timer_down(k, k->timers[i]->timer_index);
+  if (i < k->ntimers) {
+    k->timers[i] = k->timers[k->ntimers];
+    k->timers[i]->timer_index = i;
+    timer_up(k, i);
+    timer_down(k, k->timers[i]->timer_index);
+  }
+  __atomic_store_n(&k->next_deadline, k->ntimers ? k->timers[0]->timer_at : INT64_MAX, __ATOMIC_RELAXED);
 }
 
 static void fire_timers(Carrier *k, int64_t now) {
@@ -1169,10 +1199,12 @@ static void *ticker_main(void *arg) {
   for (;;) {
     usleep(10000);
     pthread_mutex_lock(&carriers_lock);
+    int64_t now = mono_ns();
     for (Carrier *k = all_carriers; k; k = k->next_all) {
       uint64_t s = __atomic_load_n(&k->switches, __ATOMIC_RELAXED);
       _Bool others = __atomic_load_n(&k->nready, __ATOMIC_RELAXED) > 0 || __atomic_load_n(&k->io_waits, __ATOMIC_RELAXED) > 0 || __atomic_load_n(&k->ntimers, __ATOMIC_RELAXED) > 0;
-      if (s == k->seen && others && !k->seeded && !__atomic_load_n(&k->sleeping, __ATOMIC_RELAXED) && !__atomic_load_n(&k->slice, __ATOMIC_RELAXED)) {
+      _Bool due = __atomic_load_n(&k->next_deadline, __ATOMIC_RELAXED) <= now;
+      if (((s == k->seen && others) || due) && !k->seeded && !__atomic_load_n(&k->sleeping, __ATOMIC_RELAXED) && !__atomic_load_n(&k->slice, __ATOMIC_RELAXED)) {
         __atomic_store_n(&k->slice, 1, __ATOMIC_RELAXED);
         __atomic_add_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
       }
@@ -1311,35 +1343,52 @@ void strata_blocking(void (*fn)(void *), void *arg) {
   pthread_mutex_unlock(&chan_lock);
 }
 
-// ---- wait queues: the contexts waiting on one thing ----
+// ---- wait queues: the contexts waiting on one thing, first come first ----
 
 typedef struct WaitNode {
   Context *ctx;
-  struct WaitNode *next, **back;
+  struct WaitNode *next, *prev;
+  struct WaitQ *q;
 } WaitNode;
 
-typedef struct {
-  WaitNode *first;
+typedef struct WaitQ {
+  WaitNode *first, *last;
 } WaitQ;
 
 static void wq_add(WaitQ *q, WaitNode *n) {
   n->ctx = CUR;
-  n->next = q->first;
-  n->back = &q->first;
-  if (q->first) q->first->back = &n->next;
-  q->first = n;
+  n->q = q;
+  n->next = NULL;
+  n->prev = q->last;
+  if (q->last) q->last->next = n;
+  else q->first = n;
+  q->last = n;
 }
 
 static void wq_remove(WaitNode *n) {
-  if (!n->back) return;
-  *n->back = n->next;
-  if (n->next) n->next->back = n->back;
-  n->back = NULL;
+  WaitQ *q = n->q;
+  if (!q) return;
+  if (n->prev) n->prev->next = n->next;
+  else q->first = n->next;
+  if (n->next) n->next->prev = n->prev;
+  else q->last = n->prev;
+  n->q = NULL;
 }
 
 // Wakes every context waiting on `q` (holding `chan_lock`): each looks again.
 static void wake_q(WaitQ *q) {
   for (WaitNode *n = q->first; n; n = n->next) unpark(n->ctx);
+}
+
+// Wakes the first context waiting on `q` that isn't woken yet: for one
+// value, one receiver. One that leaves without it wakes the next
+// (`strata_channel_recv`, `strata_select`).
+static void wake_one(WaitQ *q) {
+  for (WaitNode *n = q->first; n; n = n->next)
+    if (n->ctx->state == CTX_PARKED) {
+      unpark(n->ctx);
+      return;
+    }
 }
 
 #ifndef STRATA_CORE_RT
@@ -1774,7 +1823,7 @@ typedef struct Channel {
   int64_t sent;              // values sent so far: the last ticket
   int64_t waiting;           // receivers waiting (an unbuffered send in a `select` can go)
   void (*drop)(int64_t);     // drops a value left in it (NULL: nothing to drop)
-  WaitQ waiters;             // contexts waiting on it
+  WaitQ receiving, sending;  // contexts waiting on it to receive, to send
 } Channel;
 
 // A channel's end, as the compiled code holds it (a `Sender` or a
@@ -1931,10 +1980,10 @@ static void wait_end(void) {
   } while (0)
 
 // One wait on channel `c`: the deadlock report says how many copies of its sender are left.
-#define WAIT_CHAN(c, what) \
+#define WAIT_CHAN(c, q, what) \
   do { \
     WaitNode node_; \
-    wq_add(&(c)->waiters, &node_); \
+    wq_add((q), &node_); \
     this_run(); \
     me->chan = (c); \
     if (wait_begin(what)) park_now(); \
@@ -2192,7 +2241,7 @@ static void task_main(void *arg) {
   int64_t gone = 0;
   for (int64_t i = 0; i < nheld; i++) {
     held[i]->senders--;
-    wake_q(&held[i]->waiters);
+    wake_q(&held[i]->receiving);
     if (unhold_channel(held[i])) held[gone++] = held[i];
   }
   nheld = 0;
@@ -2459,11 +2508,13 @@ TaskEnd *strata_task_cross(TaskEnd *e, _Bool own) {
 void strata_scope_end(TaskScope *s) {
   // (a wait like the others: its tasks may all be waiting too)
   pthread_mutex_lock(&chan_lock);
-  for (;;) {
-    Task *t = s->first;
+  // (from the first task not ended: one held while waiting stays listed)
+  for (Task *t = s->first;;) {
     while (t && t->done) t = t->next;
     if (!t) break;
+    t->ends++;
     WAIT_ON(&t->waiters, "the end of a `scope`");
+    t->ends--;
   }
   pthread_mutex_unlock(&chan_lock);
   for (Task *t = s->first; t; t = t->next) join(t);
@@ -2658,7 +2709,7 @@ void strata_channel_send(End *e, int64_t v) {
     soft_fault(4, str_c(ended ? "`send` on a channel that has ended (every copy of its sender was closed)" : "`send` after this task closed its copy of the sender"));
     return;
   }
-  while (c->cap > 0 && c->len >= c->cap && !cancelled_now()) WAIT_CHAN(c, "`send` (the channel is full)");
+  while (c->cap > 0 && c->len >= c->cap && !cancelled_now()) WAIT_CHAN(c, &c->sending, "`send` (the channel is full)");
   if (c->cap > 0 && c->len >= c->cap) {
     // cancelled while it waited: nothing sent
     pthread_mutex_unlock(&chan_lock);
@@ -2666,16 +2717,15 @@ void strata_channel_send(End *e, int64_t v) {
     return;
   }
   int64_t mine = push_item(c, v);
-  wake_q(&c->waiters);
+  wake_one(&c->receiving);
   // unbuffered: until a receiver took it; cancelled before that, it is taken back
   int64_t at = c->cap == 0 ? queued(c, mine) : -1;
   while (at >= 0 && !cancelled_now()) {
-    WAIT_CHAN(c, "`send` (no one has taken it)");
+    WAIT_CHAN(c, &c->sending, "`send` (no one has taken it)");
     at = queued(c, mine);
   }
   if (at >= 0) {
     withdraw(c, at);
-    wake_q(&c->waiters);
     pthread_mutex_unlock(&chan_lock);
     if (c->drop) c->drop(v);
     return;
@@ -2688,13 +2738,14 @@ _Bool strata_channel_recv(End *e, int64_t *out) {
   Channel *c = e->c;
   pthread_mutex_lock(&chan_lock);
   c->waiting++;
-  wake_q(&c->waiters);
+  wake_q(&c->sending);
   _Bool stop = 0;
-  while (c->len == 0 && c->senders > 0 && !(stop = cancelled_now())) WAIT_CHAN(c, "`recv`");
+  while (c->len == 0 && c->senders > 0 && !(stop = cancelled_now())) WAIT_CHAN(c, &c->receiving, "`recv`");
   c->waiting--;
   _Bool got = c->len > 0 && !stop;
   if (got) *out = pop_item(c);
-  wake_q(&c->waiters);
+  wake_q(&c->sending);
+  if (c->len > 0) wake_one(&c->receiving);
   pthread_mutex_unlock(&chan_lock);
   return got;
 }
@@ -2709,7 +2760,7 @@ void strata_channel_close(End *e) {
   pthread_mutex_lock(&chan_lock);
   c->senders--;
   _Bool gone = unhold_channel(c);
-  wake_q(&c->waiters);
+  wake_q(&c->receiving);
   pthread_mutex_unlock(&chan_lock);
   if (gone) free_channel(c);
 }
@@ -2838,10 +2889,10 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
   for (int64_t i = 0; i < n; i++)
     if (ops[i].kind == 0) chan_of(ops[i].target)->waiting++;
   for (int64_t i = 0; i < n; i++) {
-    nodes[i].back = NULL;
+    nodes[i].q = NULL;
     if (ops[i].kind == 0 || ops[i].kind == 1) {
-      if (ops[i].kind == 0) wake_q(&chan_of(ops[i].target)->waiters);
-      wq_add(&chan_of(ops[i].target)->waiters, &nodes[i]);
+      if (ops[i].kind == 0) wake_q(&chan_of(ops[i].target)->sending);
+      wq_add(ops[i].kind == 0 ? &chan_of(ops[i].target)->receiving : &chan_of(ops[i].target)->sending, &nodes[i]);
     } else if (ops[i].kind == 2) {
       wq_add(&task_of(ops[i].target)->waiters, &nodes[i]);
     }
@@ -2874,7 +2925,7 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
         } else if (c->cap == 0 && pending < 0 && c->waiting > c->len) {
           pending = i;
           ticket = push_item(c, op->slot);
-          wake_q(&c->waiters);
+          wake_one(&c->receiving);
         }
       } else if (op->kind == 2) {
         if (task_of(op->target)->done) chosen = i;
@@ -2926,7 +2977,11 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
   for (int64_t i = 0; i < n; i++) {
     wq_remove(&nodes[i]);
     if (ops[i].kind == 0) chan_of(ops[i].target)->waiting--;
-    if (ops[i].kind == 0 || ops[i].kind == 1) wake_q(&chan_of(ops[i].target)->waiters);
+    if (ops[i].kind == 0) {
+      wake_q(&chan_of(ops[i].target)->sending);
+      if (chan_of(ops[i].target)->len > 0) wake_one(&chan_of(ops[i].target)->receiving);
+    }
+    if (ops[i].kind == 1) wake_one(&chan_of(ops[i].target)->receiving);
   }
   if (nodes != small) free(nodes);
   if (chosen >= 0 || chosen == -2) {
@@ -5369,26 +5424,31 @@ Str *strata_host_read_line(void) {
 
 static Str *read_stdin(Str **kind, Str **msg);
 
-// The file's bytes, as a string not checked to be UTF-8 (NULL with the
-// failure). "/dev/stdin" is what is left of standard input, after the lines
-// `read_line` took from its buffer.
-static Str *read_file_bytes(Str *path, Str **kind, Str **msg) {
-  if (has_nul(path)) {
-    nul_error(kind, msg);
-    return NULL;
-  }
-  if (path->len == 10 && !memcmp(path->bytes, "/dev/stdin", 10)) return read_stdin(kind, msg);
-  FILE *f = fopen(cstr(path), "rb");
+// A file read or written on a helper thread (`strata_blocking`): the task
+// waits, its carrier runs the others. Only the system calls run there; the
+// strings are made back on the task's thread.
+typedef struct {
+  char *path;
+  const char *mode;
+  const uint8_t *in;
+  size_t in_len;
+  char *buf;
+  size_t len;
+  int err;
+} FileJob;
+
+static void read_job(void *arg) {
+  FileJob *j = arg;
+  FILE *f = fopen(j->path, "rb");
   struct stat st;
   if (!f) {
-    os_error(kind, msg);
-    return NULL;
+    j->err = errno;
+    return;
   }
   if (fstat(fileno(f), &st) == 0 && S_ISDIR(st.st_mode)) {
-    errno = EISDIR;
-    os_error(kind, msg);
+    j->err = EISDIR;
     fclose(f);
-    return NULL;
+    return;
   }
   size_t cap = 4096, len = 0;
   char *buf = malloc(cap);
@@ -5403,15 +5463,46 @@ static Str *read_file_bytes(Str *path, Str **kind, Str **msg) {
     }
   }
   if (!buf || got < 0) {
-    if (!buf) errno = ENOMEM;
-    os_error(kind, msg);
+    j->err = buf ? errno : ENOMEM;
     free(buf);
     fclose(f);
-    return NULL;
+    return;
   }
   fclose(f);
-  Str *s = str_from(buf, (int64_t)len);
-  free(buf);
+  j->buf = buf;
+  j->len = len;
+}
+
+static void write_job(void *arg) {
+  FileJob *j = arg;
+  FILE *f = fopen(j->path, j->mode);
+  if (!f) {
+    j->err = errno;
+    return;
+  }
+  if (fwrite(j->in, 1, j->in_len, f) < j->in_len) j->err = errno ? errno : EIO;
+  fclose(f);
+}
+
+// The file's bytes, as a string not checked to be UTF-8 (NULL with the
+// failure). "/dev/stdin" is what is left of standard input, after the lines
+// `read_line` took from its buffer.
+static Str *read_file_bytes(Str *path, Str **kind, Str **msg) {
+  if (has_nul(path)) {
+    nul_error(kind, msg);
+    return NULL;
+  }
+  if (path->len == 10 && !memcmp(path->bytes, "/dev/stdin", 10)) return read_stdin(kind, msg);
+  FileJob j = {strdup(cstr(path)), "rb", NULL, 0, NULL, 0, 0};
+  strata_blocking(read_job, &j);
+  free(j.path);
+  if (j.err) {
+    errno = j.err;
+    os_error(kind, msg);
+    return NULL;
+  }
+  Str *s = str_from(j.buf, (int64_t)j.len);
+  free(j.buf);
   return s;
 }
 
@@ -5440,17 +5531,14 @@ _Bool strata_host_write_file(Str *path, Str *text, _Bool append, Str **kind, Str
     nul_error(kind, msg);
     return 0;
   }
-  FILE *f = fopen(cstr(path), append ? "ab" : "wb");
-  if (!f) {
+  FileJob j = {strdup(cstr(path)), append ? "ab" : "wb", (const uint8_t *)text->bytes, (size_t)text->len, NULL, 0, 0};
+  strata_blocking(write_job, &j);
+  free(j.path);
+  if (j.err) {
+    errno = j.err;
     os_error(kind, msg);
     return 0;
   }
-  if (fwrite(text->bytes, 1, (size_t)text->len, f) < (size_t)text->len) {
-    os_error(kind, msg);
-    fclose(f);
-    return 0;
-  }
-  fclose(f);
   return 1;
 }
 
@@ -6790,6 +6878,18 @@ static _Bool wait_fd(int fd, short events) {
   return ok;
 }
 
+// A name looked up on a helper thread (`strata_blocking`).
+typedef struct {
+  const char *host, *port;
+  struct addrinfo *hints, *res;
+  int err;
+} LookupJob;
+
+static void lookup_job(void *arg) {
+  LookupJob *j = arg;
+  j->err = getaddrinfo(j->host, j->port, j->hints, &j->res);
+}
+
 // A connection to `host` (a name or an address) on `port`, or 0. Looking
 // the name up waits without seeing a cancellation (getaddrinfo); connecting
 // sees it.
@@ -6799,7 +6899,10 @@ uint64_t std_net_connect(const char *host, int32_t port) {
   struct addrinfo hints = {0}, *res = NULL;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
-  int e = getaddrinfo(host, ps, &hints, &res);
+  LookupJob lj = {host, ps, &hints, NULL, 0};
+  strata_blocking(lookup_job, &lj);
+  res = lj.res;
+  int e = lj.err;
   if (e != 0) {
     net_status = NET_FAILED;
     snprintf(net_msg, sizeof net_msg, "%s: %s", host, gai_strerror(e));
