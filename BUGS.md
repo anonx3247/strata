@@ -591,6 +591,14 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.verify_program (`verify: check the program`). Source: PR #667. Confidence: sure.
 - [ ] **`docs/std` is behind std.** Regenerating it rewrites 25 pages.
   Where: docs/std. Source: PR #623. Confidence: possible.
+- [ ] **The invariants an edit's search writes are committed apart, and a failed commit of them doesn't change the exit code.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again; its `git_commit` result is dropped (`_ := git_commit(…)`), so `edit` exits 0 when that second commit fails.
+  Where: main.write_found, main.search_invariants. Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **`sync` appends its renames' log entries after writing the module files, outside the journal.** `follow_renames` (`codebase.write_modules`, then `disk.append` of each line) can leave the files changed with no entry when an append fails or the process stops.
+  Where: main.sync_command (renames followed). Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **`edit` in core's folder is refused by errors core already has.** `cd core && strata edit builtins` with a new `builtin fn` is rejected: "error in impl Raw: `load_u8` is core's: only core's modules can use raw memory (`core.mem`)", from a package check of core (`--file core edit builtins` works).
+  Where: main.apply_edit (core checked as a package: `checked_whole`, `package_errors`). Source: tools-dataloss-3 PR. Confidence: sure.
+- [ ] **A crash test covers undoing a stopped change, not finishing one.** `recover_change` finishes a change whose log entry was appended (it removes `pending.json` for `done`, then the journal), but no case stops `strata` between the append and the journal's removal (there is no point to hold it there, as the FIFO log holds the append).
+  Where: main.recover_change. Source: tools-dataloss-3 PR. Confidence: sure.
 
 ## Test cases failing on main
 
