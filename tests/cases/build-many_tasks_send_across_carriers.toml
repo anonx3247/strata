@@ -1,0 +1,20 @@
+# Many tasks on every carrier send to each other (buffered, unbuffered,
+# `select`, pairs answering each other): no value is lost or doubled and no
+# wake is lost, with a lock per channel and per carrier.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "true\n32000\n"
+
+[[step]]
+strata = ["run", "main.strata"]
+memory = true
+stdout = "true\n32000\n"
