@@ -13,5 +13,5 @@ fn main() {
       removed += 1
     }
   }
-  print(f"{len(s)} {removed} {len(d)}")
+  print(f"{s.len()} {removed} {d.len()}")
 }
