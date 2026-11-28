@@ -456,7 +456,7 @@ type Expression =
   | Is { subject: Expression, pattern: Pattern }
   // tasks (section 9)
   | Scope { body: Expression }
-  | Spawn { supervised: Bool, task: Expression }
+  | Spawn { supervised: Bool, stack: Option[Expression], task: Expression }
   | Await { tasks: Expression }
   | Select { arms: List[SelectArm] }
   | Race { arms: List[RaceArm] }
@@ -991,6 +991,7 @@ total := scope {
 
 - `scope { body }` runs its body, then waits until every task spawned in it has ended. Its value is the body's.
 - `spawn e` starts a task that evaluates `e`, and gives its handle, a `Task[T]` where `T` is `e`'s type. A `spawn` must be written inside a `scope` block of the same function, a lambda's body included, so a task never outlives the call that started its scope. A helper that sets up a long-lived task (an actor, a pool) returns its parts, and its caller writes the `spawn` (section 9.6).
+- A task's stack is reserved, not committed: it costs address space, and memory only as deep as the task goes. It never grows or moves. Its size is the program's (`task_stack` under `[run]` in `strata.toml`, 8 MB by default), or the one a spawn asks for: `spawn(stack: mebibytes(64)) search(tree)` (the exact form is section 2's).
 - `await h` waits for the task and gives its value. `await` on a tuple or a list of handles waits for all of them and gives a tuple or list of their values, in the same order.
 - A handle can't leave its scope: it can't be returned from it, stored in a value made outside it, or captured by another task. A task never awaited still runs to its end before its scope ends, and its value is dropped.
 - A spawned expression is a body of its own. `return`, `!` and `?` in it end the task with that value; `break` and `continue` can't leave it.
@@ -1002,6 +1003,7 @@ total := scope {
 - `supervised spawn e` starts a supervised task. `await h` on its handle gives `Result[T, Panic]`.
 - When a supervised task panics, every task it started stops at its next cancellation point (section 9.5), and its copies of senders close (section 9.3). Its siblings and the task that started it go on, and `await` gives `Err(panic)`.
 - A panic in a task started by a supervised task, not itself supervised, counts as the supervised task's panic.
+- A stack overflow is a panic of the task that overflowed, like any other, caught by a guard page below its stack.
 
 ### 9.3 Channels
 
@@ -1093,9 +1095,11 @@ scope {
 
 ### 9.7 Scheduling and deadlocks
 
-- Tasks are scheduled by the runtime (section 11), not the operating system: a task costs a small stack, not a thread. Nothing about their order is promised beyond what channels, `await` and `scope` give.
-- Under `strata test`, tasks run on a scheduler seeded per test. A failing order is reported with its seed, and the seed replays it.
-- **A deadlock is a panic.** When every task is waiting and no wait can end on its own (a real clock's timer can; a `VirtualClock`'s can't), the program stops and reports what each task waits on and where, with the number of sender copies each waited-on channel has left.
+- Tasks are scheduled by the runtime (section 11), not the operating system. The runtime runs one carrier thread per core. A task runs on one carrier for its whole life and never moves to another; which carrier is the runtime's choice. So no object is counted by two threads, and counts stay plain.
+- **Time slices.** Every function entry and every loop back edge checks whether the task has used up its time slice while other tasks on its carrier are ready; if so, it yields. Code between two such points runs without interruption. Nothing about the order of tasks is promised beyond what channels, `await` and `scope` give.
+- **Foreign calls.** Every call of an `extern c` function outside core runs on a helper thread while its task waits, so a C call that blocks never holds a carrier. Such a call can't be cancelled midway: a cancelled task stops when it returns. Core's own `extern c` declarations, the runtime's (section 11), run in place, and their contracts promise they don't block.
+- Under `strata test`, tasks run on a scheduler seeded per test, without time slices, so their order depends only on the seed. A failing order is reported with its seed, and the seed replays it.
+- **A deadlock is a panic.** When every task is waiting and no wait can end on its own, the program stops and reports what each task waits on and where, with the number of sender copies each waited-on channel has left (and, in a test, the seed). A wait on a real timer, a socket, a file or a foreign call ends on its own; a wait on a channel, a task or a `VirtualClock` doesn't.
 - Time comes from a `Clock` capability (section 6). With `VirtualClock`, sleeps and `after` arms end in deadline order, each once everything else is waiting, so a test of timers takes no real time.
 
 ### 9.8 Nodes
