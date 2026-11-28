@@ -8,12 +8,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.lib_hashes. Source: review front-end; verify-soundness-2 PR. Confidence: likely.
 - [ ] **An unfolded recursive definition is only as sound as termination's verdict.** For a function in `Methods.unfold`, `define_fn` declares `fn:KEY` and defines `def:KEY` as the body with recursive calls as `fn:KEY` applications. `rec_use` then asserts `(= (fn:KEY args) (def:KEY args))` at each use, two levels deep.
   Where: smt.rec_use, smt.define_fn (rec branch), smt.rec_call, smt.call (`contains(vc.methods.unfold, name)`). Source: review prover. Confidence: likely.
-- [ ] **Scalar merges are not shared: term text doubles at each conditional update.** `share` is applied to list lengths, arrays, tags and datatype terms (`merge` around 6289-6334, `share_deep`), but not to scalars. After `if c1 { x = x + 1 }`, x is `(ite c1 (+ x0 1) x0)`, with x0 twice.
-  Where: smt.merge (`(VInt(x), VInt(y)) => VInt(ite(c, x, y))`, same for Bool and String), smt.branches_narrowed, smt.assign. Source: review prover. Confidence: likely.
 - [ ] **A long-running `verify_file` once reported a refuted edit as proven.** Repeated calls in one process returned "proven" for an edit with a counterexample. Cause not found; `run --live` uses a process per edit to avoid it.
   Where: verify_file. Source: ledger V2. Confidence: possible.
-- [ ] **Fuzz harness crashes on a function taking `mut Book` and returning a value.** SIGSEGV in the harness.
-  Where: fuzzer. Source: ledger V23 (STRATA-ISSUES 0.3.4). Confidence: likely.
 - [ ] **A cached verdict can go stale when a callee's body changes a caller's errors.** A function's key holds its callees' interfaces only (`"interface " + e.interface` for any `fn` not in `run`). Some of a caller's errors depend on a callee's body.
   Where: compiler.checked.keys_of; main.loaded_check; check.type_errors_with (`on_type`, `calls_on_type`). Source: review checker. Confidence: likely.
 - [ ] **Strings with code points past U+2FFFF are modelled wrongly.** Strings and regex classes are modelled only up to U+2FFFF, while the model calls itself exact, so code points above it are modelled wrongly.
@@ -30,10 +26,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: termination.calls_in, termination.recv_head. Source: termination-modelling PR. Confidence: sure.
 - [ ] **Mutual recursion always unknown; tree recursion not proven to terminate (known).** Recorded in ~/dev/strata-bench/STRATA-ISSUES.md ("Tree recursion isn't proven to terminate. 52 and 68 functions respectively are reported 'may not terminate'"). The code has no measure search for components larger than one.
   Where: termination.analyze_with (`Some(other) => Err("it is recursive through ...")`). Source: review prover; ledger V7. Confidence: sure.
-- [ ] **Stack overflow with a quantified refinement on a list element type.** STRATA-ISSUES.md #4b: "The verifier overflows its stack in `smt.element_at → instance → subst_val` when a list element type's refinement contains `all(...)`". Not re-run, and no PR claims a fix.
-  Where: smt.element_at → smt.instance → smt.subst_val. Source: review prover. Confidence: sure.
-- [ ] **Counterexample replay crashes.** STRATA-ISSUES.md #4c: "crash (signal 11) in: strata_verify_replay_0" on nested, mutually recursive types with `Natural`-refined fields. `build` fails too.
-  Where: main.replay (strata_verify_replay_0). Source: review prover. Confidence: sure.
 - [ ] **`build` and `verify` may still disagree on what is proven.** STRATA-ISSUES.md (ob-verify): "`strata build` lists 35 clauses as 'not proven' that `strata verify` reports as proven". One cause fixed in PR verify-soundness-3: an `ensures`, `assert` or call's `requires` holding a lambda was named with its parameters typed by `verify` and untyped by codegen, so `build` kept it. Codegen still matches checks by their text (`codegen.proven`, `check_hit`); the 35 were not re-counted.
   Where: codegen.proven, codegen.proven_fn, main.proofs_lines, main.check_key. Source: review prover; ledger V22. Confidence: possible.
 - [ ] **Refined fields of recursive types make the solver reject checks.** STRATA-ISSUES.md (sql arms): "the solver itself reported this as its own bug". Not reproduced 2026-11-28 with `type Expr = | Lit(Int where it >= 0) | Add { l: Expr, r: Expr, n: Int where it > 0 }` (proven); the sql arms' own type is still to try.
@@ -48,16 +40,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: the verify selector (main). Source: smt-datatypes. Confidence: sure (reproduced).
 - [ ] **`verify` loses the value under `x!` for capability or trait calls in std.** When `x` is a call on a capability or a trait inside std, the facts about `x!` are lost.
   Where: verify. Source: ledger V3 (#574). Confidence: likely.
-- [ ] **`verify` of a nine-arm type match over `std.agent.Chunk` goes past 8 GB.** Memory explodes in seconds.
-  Where: verify. Source: ledger V4 (#574). Confidence: likely.
-- [ ] **LLVM pass-registry errors loop during parallel fuzzing.** `verify` of `codegen.computed_value` prints "Required pass not found" without end; 84 functions at once printed "Pass 'Function Alias Analysis Results' is not initialized" in a loop (84 MB log). `jit_fuzz_load` initializes the native target per load.
-  Where: compiler/c/jit.c jit_fuzz_load. Source: ledger V5 (#532, #596). Confidence: likely.
 - [ ] **`len(s) == 0` doesn't make a set empty.** Set size is not tied to members, which gave a false counterexample.
   Where: smt (sets). Source: ledger V10. Confidence: likely.
 - [ ] **Callees in other modules are not analysed for termination in a by-name run.** A verify run naming some functions sees their callees in other modules only through their contracts.
   Where: verify (by name). Source: ledger V12. Confidence: possible.
-- [ ] **`verify` can't run functions reading thread-local storage.** The JIT sets up no TLS (`_tlv_bootstrap_error`); `arena_put` on main stops this way.
-  Where: JIT fuzzing. Source: ledger V24. Confidence: likely.
 - [ ] **The std termination cache keeps old findings after an edit.** The cache is keyed by name and binary, so std edited without a rebuild keeps stale findings for the changed function.
   Where: termination cache. Source: ledger V31. Confidence: likely.
 - [ ] **Float fields compared as reflexive datatype terms.** A record with a `Float` field is a datatype term over an uninterpreted `Float` sort. `p == p` is `"true"` and `(= p p)` holds. If run-time equality compares floats IEEE-wise, a NaN field makes `p == p` false.
@@ -90,8 +76,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: smt.builtin (`find`), smt.call_exprs (the `find` exception), smt.fn_arg_run (`fold`). Source: nested-refinements PR. Confidence: sure.
 - [ ] **A bound trait's methods in another module are not modelled.** A call of one is "`get` is not modelled", so an impl's or method's bound can't change a verdict the prover reaches.
   Where: smt (methods of a bound's trait). Source: PR #629. Confidence: likely.
-- [ ] **Fuzzing crashes when a program method is named like a built-in.** A `--file` program with `type A = { x: Int }`, `impl A { fn max(self) -> Int }` and an unproven `fn t(k: Float) -> Float ensures it >= 1.0 = max(k, 1.0)` crashes in `jit_fuzz_case` (signal 10/11).
-  Where: fuzzer (`jit_fuzz_case`). Source: PR #670. Confidence: sure (on its base too).
+- [ ] **The fuzzer builds values of std types that break their own invariants.** Fuzzing a function taking a record with a `std.collections.SortedSet` field gave `SortedSet { root: Leaf, size: -325 }` and `SortedSet { root: Node { key: 1000, .. }, size: 484 }`: a size that is negative or doesn't count the tree. A failure found on such an input may be one no caller can reach.
+  Where: the fuzzer's value generation for std types (main fuzz drivers / codegen `--fuzz-text`). Source: verify-crashes PR. Confidence: sure of the inputs, possible of a false counterexample.
 
 ## Type checker
 
@@ -492,6 +478,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`cli-tasks_port_checks_tests_and_verifies` fails on main.** `memory.MemQueue[P, E].claim`, `record`, `release` and `expire` are fuzzed, not proven: by default "needs a lemma: a fact about every element of a list is used where no position is named"; under `STRATA_QUANTIFIERS=forall` the solver gives up on the argument `table` of `memory.keyed`. They were proven at a5b3c446 (#640) and fuzzed at d5808d4c (#666); `memory.lock_one` was skipped (every input violating its precondition) already at #640. `policy` and `entries` are skipped: "can't compile the fuzzing of `strata_verify_0_policy`: no such function" (present at d5808d4c, not at a5b3c446). The example's proofs need lemmas for the per-position facts, or the prover needs to make those instances.
   Where: compiler/smt (per-position facts, `all_of`), fuzz compile of methods of a generic type, examples/tasks. Source: PRs #641 to #666 (contract-obligations #656 made lists' nested facts give up); seen on 460d433d. Confidence: sure.
 
+- [ ] **`smt-a_type_named_task_is_the_programs_own` hangs on main.** `verify --no-cache --no-race` of its `handle` (`scope { t := spawn n + 1; await t }`) never ends: the process sits idle (0% CPU, three `z3 -in` children) past 9 minutes; on 6dc856ed too.
+  Where: verify of a function with `spawn`/`await` (cross-check or fuzz run of tasks under the JIT, not located). Source: verify-crashes PR. Confidence: sure (reproduced).
+
+- [ ] **Three verify cases fail on main.** `smt-verify_never_gives_a_real_capability` and `smt-verify_never_runs_extern`: their programs call `len` on a `String`, which `check` now refuses ("no version of `len` accepts (String)"). `cli-verify_proves_callers_again_when_an_own_method_contract_changes` step 4: the fuzzer finds the failure before the solver, so the expected "the solver found a possible counterexample" is missing. All three fail on 6dc856ed.
+  Where: the cases' programs and expectations. Source: verify-crashes PR. Confidence: sure.
+
 ## From the old IDEAS.md, to reconcile
 
 Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet checked against the entries above or against the code. Lines marked (issue) are design problems for ISSUES.md. Move each into its section, or drop it if fixed.
@@ -546,7 +538,7 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Known gaps] `verify` behind the old Rust one: no solver-made inputs when random ones rarely pass; generic functions not fuzzed.
 - [Known gaps] A verify run naming only some functions doesn't analyse their callees' termination in other modules.
 - [Known gaps] `len(s) == 0` doesn't make a set empty in the encoding; a function returning `Set[TaskId]` isn't seen through (`list_set` drops element refinements).
-- [Known gaps] Lab-fleet verify bugs: value under `x!` lost for a capability call inside std; a nine-arm type match over `std.agent.Chunk` went past 8 GB; `verify` of `codegen.computed_value` and of many functions at once loops on LLVM pass-registry errors; fuzzing `std.array` passes 300 s (string concatenation in fuzz cases); `I64` counter loops "may not terminate".
+- [Known gaps] Lab-fleet verify bugs: value under `x!` lost for a capability call inside std; fuzzing `std.array` passes 300 s (string concatenation in fuzz cases); `I64` counter loops "may not terminate".
 - [Known gaps] `markdown.inline` and `main.doc_command` not verified (time limit).
 - [Known limitations] (issue) Prover coverage: positions lost through `filter` and `sort`; floats, dicts and sets partly modelled.
 - [Known limitations] (issue) Verification is slow and little is cached (see the speed idea).
