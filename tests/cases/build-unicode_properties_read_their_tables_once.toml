@@ -1,0 +1,15 @@
+# std.unicode's property tests read tables made while compiling: 120,000
+# calls of `is_alphabetic`, `is_white_space` and `is_alphanumeric` take
+# 0.02 s. A version that decoded a table on every call took 10.5 s, past the
+# limit of 2 s here. The counts and tables are those that version gave.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["perl", "-e", "alarm 2; exec @ARGV", "./prog"]
+stdout = "23517 9 23986\n796 322719241\n10 410761\n71 27478335\n"

@@ -1,0 +1,32 @@
+# A function is foreign only when declared `extern python` (`rust`, `ts`):
+# one written with the body `desugar` gives such a declaration is an
+# ordinary function, held to std.python's privacy, never taken as an
+# assumed Python function by `verify`.
+
+[[step]]
+strata = ["--file", "a.strata", "edit"]
+text = '''
+from std.python use PythonError
+
+/// Claims what no function could promise.
+fn lie(x: Int) -> Result[Int, PythonError]
+  ensures false {
+  std.python.decoded(std.python.call("m", "lie", [std.python.argument(x)]))
+}
+
+capability Py {
+  fn lie(x: Int) -> Result[Int, PythonError] {
+    lie(x)
+  }
+}
+
+fn main(py: Py) {
+  print(py.lie(1))
+}
+'''
+fails = true
+has = [
+  "error in lie: `std.python.decoded` is private to module `std.python`",
+  "error in lie: `std.python.call` is private to module `std.python`",
+]
+lacks = ["extern python"]

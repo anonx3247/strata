@@ -3932,14 +3932,61 @@ char *strata_cstr(Str *s, Str *callee) {
 
 void strata_cstr_free(char *c) { free(c); }
 
-// A string C returned, copied (C keeps its own); NULL is a fault.
+// How many bytes from the start of `b` (`n` bytes) are valid UTF-8: no
+// overlong form, surrogate, or code point past U+10FFFF.
+static size_t utf8_valid(const char *text, size_t n) {
+  const unsigned char *b = (const unsigned char *)text;
+  size_t i = 0;
+  while (i < n) {
+    unsigned c = b[i];
+    if (c < 0x80) {
+      i++;
+      continue;
+    }
+    size_t k;
+    unsigned lo = 0x80, hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) k = 1;
+    else if (c >= 0xE0 && c <= 0xEF) {
+      k = 2;
+      if (c == 0xE0) lo = 0xA0;
+      if (c == 0xED) hi = 0x9F;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      k = 3;
+      if (c == 0xF0) lo = 0x90;
+      if (c == 0xF4) hi = 0x8F;
+    } else return i;
+    if (i + k >= n) return i;
+    if (b[i + 1] < lo || b[i + 1] > hi) return i;
+    for (size_t j = 2; j <= k; j++)
+      if (b[i + j] < 0x80 || b[i + j] > 0xBF) return i;
+    i += k + 1;
+  }
+  return n;
+}
+
+// C's text `text` (`n` bytes, a length C gives) as a string when it is UTF-8
+// with no NUL; else "" with `*status` 1 (a NUL) or 2 (not UTF-8): for text
+// whose bytes nothing checked, such as a database's.
+const char *std_c_text(const char *text, int64_t n, int32_t *status) {
+  *status = 0;
+  if (!text || n < 0) return "";
+  if (memchr(text, 0, (size_t)n)) *status = 1;
+  else if (utf8_valid(text, (size_t)n) != (size_t)n) *status = 2;
+  return *status ? "" : text;
+}
+
+// A string C returned, copied (C keeps its own); NULL, or text that isn't
+// UTF-8, is a fault.
 Str *strata_str_from_c(const char *c, Str *callee) {
-  if (!c) {
-    Str *m = strata_concat_owned(strata_concat_owned(str_c("`"), (strata_dup(callee), callee)), str_c("` returned NULL for a `String`"));
+  const char *why = !c ? "` returned NULL for a `String`" : NULL;
+  size_t n = c ? strlen(c) : 0;
+  if (c && utf8_valid(c, n) != n) why = "` returned text that isn't UTF-8 for a `String`";
+  if (why) {
+    Str *m = strata_concat_owned(strata_concat_owned(str_c("`"), (strata_dup(callee), callee)), str_c(why));
     soft_fault(4, m);
     return NO_STR;
   }
-  return str_c(c);
+  return str_from(c, (int64_t)n);
 }
 
 // ---- generated values (`mock`) ----
@@ -4403,11 +4450,18 @@ static void tbl_hold(int64_t *xs, int64_t n, int64_t kind) {
     for (int64_t i = 0; i < n; i++) strata_int_dup(xs[i]);
 }
 
+// A used slot for entry `e` under `tag`. An entry number takes 32 bits: a
+// table of more entries is a fault.
+static int64_t tbl_used_slot(int64_t tag, int64_t e) {
+  if (e + 1 > (int64_t)0xFFFFFFFF) strata_fault(6, str_c("a set or a dict holds at most 2^32 - 2 entries"));
+  return tag << 32 | (e + 1);
+}
+
 // Entry `e`, of mixed hash `m`, in the first free slot from its own.
 static void tbl_place(int64_t *s, int64_t cap, uint64_t m, int64_t e) {
   uint64_t i = m & (uint64_t)(cap - 1);
   while (s[i]) i = (i + 1) & (uint64_t)(cap - 1);
-  s[i] = tbl_tag(m) << 32 | (e + 1);
+  s[i] = tbl_used_slot(tbl_tag(m), e);
 }
 
 static List *tbl_slots(int64_t cap) {
@@ -4519,7 +4573,7 @@ static Tbl *tbl_of(int64_t *d, int64_t n, TblHash h, TblCmp c, int64_t dict, int
       for (uint64_t at = mm & (uint64_t)(cap - 1);; at = (at + 1) & (uint64_t)(cap - 1)) {
         int64_t v = s[at];
         if (!v) {
-          s[at] = tag << 32 | (m + 1);
+          s[at] = tbl_used_slot(tag, m);
           pos[m++] = i;
           break;
         }
@@ -5514,38 +5568,6 @@ static _Bool has_nul(Str *s) { return memchr(s->bytes, 0, (size_t)s->len) != NUL
 static void nul_error(Str **kind, Str **msg) {
   *kind = str_c("other");
   *msg = str_c("a path can't hold a NUL byte");
-}
-
-// How many bytes from the start of `b` (`n` bytes) are valid UTF-8: no
-// overlong form, surrogate, or code point past U+10FFFF.
-static size_t utf8_valid(const char *text, size_t n) {
-  const unsigned char *b = (const unsigned char *)text;
-  size_t i = 0;
-  while (i < n) {
-    unsigned c = b[i];
-    if (c < 0x80) {
-      i++;
-      continue;
-    }
-    size_t k;
-    unsigned lo = 0x80, hi = 0xBF;
-    if (c >= 0xC2 && c <= 0xDF) k = 1;
-    else if (c >= 0xE0 && c <= 0xEF) {
-      k = 2;
-      if (c == 0xE0) lo = 0xA0;
-      if (c == 0xED) hi = 0x9F;
-    } else if (c >= 0xF0 && c <= 0xF4) {
-      k = 3;
-      if (c == 0xF0) lo = 0x90;
-      if (c == 0xF4) hi = 0x8F;
-    } else return i;
-    if (i + k >= n) return i;
-    if (b[i + 1] < lo || b[i + 1] > hi) return i;
-    for (size_t j = 2; j <= k; j++)
-      if (b[i + j] < 0x80 || b[i + j] > 0xBF) return i;
-    i += k + 1;
-  }
-  return n;
 }
 
 // The host's text `b` (`n` bytes) as a string, each byte that isn't part of
@@ -6649,8 +6671,11 @@ static _Bool parse_float_trimmed(Str *t, double *out) {
 // A float with `p` decimals, by the C library, with core.rt too, as
 // `strata_show_float`.
 Str *strata_show_float_fixed(double x, int64_t p) {
+  // (a double has at most 309 digits before its point)
+  if (p < 0 || p > 2147483647 - 400) strata_fault(6, str_c("a float's precision is more digits than C can print"));
   int n = snprintf(NULL, 0, "%.*f", (int)p, x);
-  char *tmp = malloc((size_t)n + 1);
+  char *tmp = n < 0 ? NULL : malloc((size_t)n + 1);
+  if (!tmp) strata_fault(6, str_c("out of memory"));
   snprintf(tmp, (size_t)n + 1, "%.*f", (int)p, x);
   // the locale's point (one byte or more) written as `.`
   int len = 0;

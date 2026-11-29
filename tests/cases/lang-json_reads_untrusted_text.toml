@@ -2,7 +2,8 @@
 # and objects nested past `depth_limit()` (512) are an error, not a stack
 # overflow; an integer too large for a `Float` field is an error from the
 # derived decoder, not a fault; a `distinct` type's refinement is checked
-# when read.
+# when read; a number is read by the RFC 8259 grammar (no `+`, no leading
+# `.` or zero, digits after `.` and `e`).
 
 [[step]]
 strata = ["--file", "j.strata", "edit"]
@@ -38,6 +39,9 @@ fn main() {
   print(Order.from_json(Object([("price", Integer(1)), ("ratio", Integer(big))])) is Err)
   print(Order.from_json(Object([("price", Integer(-5)), ("ratio", Integer(1))])))
   print(Order.from_json(Object([("price", Integer(5)), ("ratio", Integer(1))])))
+  for t in ["+5", ".5", "01", "1.", "1e", "-", "1.5.3", "-0.5e+3", "-0", "10E2"] {
+    print(parse(t))
+  }
 }
 '''
 
@@ -51,4 +55,14 @@ true
 true
 Err("price: -5 does not satisfy `Int where it >= 0`")
 Ok(Order { price: Cents(5), ratio: 1.0 })
+Err("at 0: `+5` is not a number")
+Err("at 0: `.5` is not a number")
+Err("at 0: `01` is not a number")
+Err("at 0: `1.` is not a number")
+Err("at 0: `1e` is not a number")
+Err("at 0: `-` is not a number")
+Err("at 0: `1.5.3` is not a number")
+Ok(Number(-500.0))
+Ok(Integer(0))
+Ok(Number(1000.0))
 '''

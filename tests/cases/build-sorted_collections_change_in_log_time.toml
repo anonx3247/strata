@@ -1,0 +1,15 @@
+# std.collections' `SortedSet` and `SortedDict` change in O(log n): 20,000
+# inserts in each and 10,000 removes take 0.1 s. A version that checked an
+# O(n) count of the tree after each change took 150 s, past the limit of
+# 5 s here.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["perl", "-e", "alarm 5; exec @ARGV", "./prog"]
+stdout = "10000 10000 5000\n"

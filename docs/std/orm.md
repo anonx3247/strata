@@ -66,7 +66,12 @@ SQL text.
 ### Cond
 
 ```rust
-type Cond[R] = { sql: String, params: List[SqlValue] }
+type Cond[R] = {
+  sql: String,
+  params: List[SqlValue],
+  /// The `Real` column it compares, which SQL can't: running it is an error.
+  unordered: Option[String] = None,
+}
 ```
 
 A condition on rows of the table of `R`, such as `Todo.done.eq(false)`:
@@ -140,6 +145,9 @@ type Query[R] = {
   /// `"column" ASC` or `"column" DESC`, the first given first.
   order: List[String],
   limit: Option[Int],
+  /// The `Real` column it compares or orders by, which SQL can't: running it
+  /// is an error.
+  unordered: Option[String] = None,
 }
 ```
 
@@ -190,7 +198,8 @@ Rows meeting either.
 fn not(self) -> Cond[R]
 ```
 
-Rows not meeting it.
+Rows not meeting it, those SQL makes it NULL for included (an order
+with `None`).
 
 ### Query.filter
 
@@ -203,7 +212,7 @@ Narrows to rows that also meet `c`.
 ### Query.order_by
 
 ```rust
-fn order_by[T](self, col: KeyPath[R, T]) -> Query[R]
+fn order_by[T: Sql](self, col: KeyPath[R, T]) -> Query[R]
 ```
 
 Orders by `col`, smallest first, after the orders given before.
@@ -211,7 +220,7 @@ Orders by `col`, smallest first, after the orders given before.
 ### Query.order_by_desc
 
 ```rust
-fn order_by_desc[T](self, col: KeyPath[R, T]) -> Query[R]
+fn order_by_desc[T: Sql](self, col: KeyPath[R, T]) -> Query[R]
 ```
 
 Orders by `col`, largest first.
@@ -227,10 +236,12 @@ At most `n` rows.
 ### Query.clauses
 
 ```rust
-fn clauses(self) -> (String, List[SqlValue])
+fn clauses(self) -> Result[(String, List[SqlValue]), SqlError]
 ```
 
-What follows `FROM table`: the condition, the order and the limit, with their parameters.
+What follows `FROM table`: the condition, the order and the limit,
+with their parameters. An error for a `Real` column compared or
+ordered.
 
 ### Key.load
 
@@ -268,7 +279,8 @@ trait Compare[R, T] {
 Compares a column with a value of its field's type: `Todo.done.eq(false)`,
 where `Todo.done` is a `KeyPath[Todo, Bool]`.
 `eq` and `ne` match `None` too (SQL's `IS`). An order with `None` holds
-for no row.
+for no row. An order on a `Real` column, kept as its exact text, makes
+running the query an error.
 
 ### Rows
 

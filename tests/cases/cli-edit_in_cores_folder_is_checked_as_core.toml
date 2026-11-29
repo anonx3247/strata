@@ -1,0 +1,16 @@
+# `strata edit` in core's folder takes a new builtin as `--file core edit` does: core checks
+# only as the runtime's compilation does, so its raw memory uses aren't errors of a package
+
+[[step]]
+run = ["sh", "-c", "cp -R \"$ROOT/core\" core && chmod -R u+w core"]
+
+[[step]]
+strata = ["edit", "builtins"]
+dir = "core"
+text = "/// A builtin for this case.\nbuiltin fn case_probe(x: Int) -> Int\n"
+lacks = ["error", "rejected"]
+
+[[step]]
+strata = ["view", "builtins"]
+dir = "core"
+has = ["builtin fn case_probe(x: Int) -> Int"]
