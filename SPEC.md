@@ -2008,6 +2008,7 @@ frozen routes as shared {
 }
 ```
 
+- **When to use one.** Many tasks read one large value that doesn't change: a server's routes and settings, a search index queried by several workers, a game's static map. Small values, values one task uses, and data that changes (an actor's) don't need it. A frozen value lives as long as its block: a snapshot published again and again (an actor's state for readers) needs another form, to settle with the memory trial.
 - `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's shape and size.
 - Blocks of a frozen region are never counted. Any task may read `name`: a `spawn` captures it, and a channel sends it, without a copy.
 - `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The region is freed when the block ends, after its result is copied out.
