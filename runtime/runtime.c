@@ -5450,6 +5450,13 @@ static void catch_overflow(void) {
 #endif
 }
 
+// Sets the generators' state to `seed`; returns the state it replaces.
+int64_t strata_swap_seed(int64_t seed) {
+  int64_t old = (int64_t)RS->rng;
+  RS->rng = (uint64_t)seed;
+  return old;
+}
+
 // The program's arguments, without its name; a closed pipe ends it quietly.
 void strata_init(int32_t argc, char **argv) {
   CALLS.runs = 0;
