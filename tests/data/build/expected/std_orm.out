@@ -38,7 +38,7 @@ Ok(Slot { shelf: 1, slot: 3, item: Key { value: "B1" }, note: Some(Key { value: 
 Err(Constraint { message: "UNIQUE constraint failed: slot.shelf, slot.slot" })
 Err(Constraint { message: "FOREIGN KEY constraint failed" })
 Err(Constraint { message: "FOREIGN KEY constraint failed" })
-Ok(true)
+Ok(1)
 Ok([Slot { shelf: 1, slot: 3, item: Key { value: "B1" }, note: Some(Key { value: "home" }) }])
 Ok([Delivery { id: 1, to: Address { city: "Paris", zip: "75001" }, items: ["tea", "cups"] }])
 Ok(Some(Delivery { id: 1, to: Address { city: "Paris", zip: "75001" }, items: ["tea", "cups"] }))

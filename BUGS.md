@@ -4,6 +4,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Verification (soundness)
 
+- [ ] **A capability's model read as a field in a caller's contract is unknown.** In a user function taking `mut db: Database`, `ensures match it { Err(_) => db.rows == old db.rows, Ok(_) => true }` around `mut db.insert_row(s, [1])` is "not proven (values of the generic type `std.sqlite.Database` are not known)"; written `db.rows() == old db.rows()` it is proven. Inside the trait's default methods `self.rows` works.
+  Where: compiler.smt (a model read on a trait-typed parameter). Source: orm-through-capability PR #737. Confidence: confirmed.
+
+- [ ] **The result of a generic record operation is checked against its type and not proven.** `fn bad(mut db: Database) -> Result[Key[Todo], SqlError] { mut db.insert(Todo { id: 0, project: Key { value: 7 }, title: "x" }) }` leaves "result of `bad`: Result[std.orm.Key[Todo], std.sqlite.SqlError]: … a value of an unexpected shape", though `Key[T]` holds no `T`. With `p := (mut db.insert(Project { … }))!` before it, the record literal using `p` is "constructing `Todo`: depends on the value under `!`". So callers of `db.insert`/`db.load` can't be proven; `examples/todos_db`'s `add` and `finish` stay unproven for this reason.
+  Where: compiler.smt / verify (instances of default methods generic over `R: Table`). Source: orm-through-capability PR #737. Confidence: confirmed.
+
 - [ ] **The prover names trait methods and models by the trait's short name.** `Db::n`, `Db::count` for both `a.Db` and `b.Db`; `method_contract`, `with_impl_contract` and `contract_label` take a method declared by "exactly one trait" by its short method name. Only `trait_invariants` reads traits by full name (`Methods.by_name`). A trait-typed parameter's method is "not modelled" even with one trait (`d.count()` with `d: a.Db`, or a root module's `Db`).
   Where: compiler.smt (`Trait::m` names, methods_of, method_contract). Source: full-names PR. Confidence: likely.
 
@@ -283,6 +289,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.foreign_call / blocking_call; runtime.c BlockingCall. Source: green-tasks PR #714. Confidence: sure.
 
 ## std
+
+- [ ] **A key of several columns can't be loaded or deleted through `Key[R]`.** `key_value_of` gives such a key as one `String` (`debug` of its values), and `Key.values` gives back one value, so `db.load(k)` of a `Key[Slot]` (`derive Table for Slot { key (shelf, slot) }`) is `Err(WrongParameters { given: 1, wanted: 2 })`. `build-std_orm` inserts its `Slot`s without loading them back. `KeyValue` needs a variant holding a list of values, or `Key[R]` the values themselves.
+  Where: std.sqlite.key_value_of, std.orm.Key.values. Source: orm-through-capability PR #737. Confidence: confirmed.
 
 - [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
   Where: std.http.serve, serve_connection, read_request. Source: review std. Confidence: sure.

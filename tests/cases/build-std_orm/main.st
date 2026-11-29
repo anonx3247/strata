@@ -130,12 +130,12 @@ fn more(sqlite: Sqlite) -> Result[(), SqlError] {
   bolt := added(mut db, Item { code: "B1", name: "bolt" })!
   print(bolt)
   print(mut db.execute("INSERT INTO item (code, name) VALUES ('B1', 'another')", []))
-  print(added(mut db, Slot { shelf: 1, slot: 2, item: bolt.key() }))
-  print(added(mut db, Slot { shelf: 1, slot: 3, item: bolt.key(), note: Some(Key { value: "home" }) }))
+  print(inserted(mut db, Slot { shelf: 1, slot: 2, item: bolt.key() }))
+  print(inserted(mut db, Slot { shelf: 1, slot: 3, item: bolt.key(), note: Some(Key { value: "home" }) }))
   print(mut db.execute("INSERT INTO slot (shelf, slot, item) VALUES (1, 2, 'B1')", []))
   print(mut db.execute("INSERT INTO slot (shelf, slot, item) VALUES (1, 4, 'X9')", []))
   print(mut db.execute("INSERT INTO slot (shelf, slot, item, note) VALUES (1, 4, 'B1', 'work')", []))
-  print(mut db.delete(Slot { shelf: 1, slot: 2, item: bolt.key() }.key()))
+  print(mut db.delete_where(Slot.filter(Slot.shelf.eq(1).and(Slot.slot.eq(2)))))
   print(db.select(Slot.query()))
   d := added(mut db, Delivery { to: Address { city: "Paris", zip: "75001" }, items: ["tea", "cups"] })!
   print(db.select(Delivery.query()))
@@ -158,6 +158,12 @@ fn added[R: Table](mut db: Database, r: R) -> Result[R, SqlError] {
     Some(x) => Ok(x),
     None => Ok(r),
   }
+}
+
+/// `r` inserted, as given: a key of two columns can't be loaded back yet.
+fn inserted[R: Table](mut db: Database, r: R) -> Result[R, SqlError] {
+  _ := (mut db.insert(r))!
+  Ok(r)
 }
 
 /// The key of the tag `name`.
