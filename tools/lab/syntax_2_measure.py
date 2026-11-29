@@ -13,14 +13,18 @@ STRATA, OUT = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.makedirs(OUT, exist_ok=True)
 
-def run(args, second, stdin=None):
+def run(args, second, stdin=None, names_allowed=False):
     env = dict(os.environ, STRATA_HOME=ROOT, STRATA_PAGER="cat")
     env.pop("STRATA_SYNTAX_2", None)
+    env.pop("STRATA_SYNTAX_2_NAMES", None)
     if second:
         env["STRATA_SYNTAX_2"] = "1"
+    if names_allowed:
+        env["STRATA_SYNTAX_2_NAMES"] = "allow"
     r = subprocess.run(["perl", "-e", "alarm 300; exec @ARGV", STRATA, "--no-pager"] + args,
                        input=stdin, capture_output=True, text=True, env=env, cwd=ROOT)
-    return r.returncode, r.stdout, r.stderr
+    # `strata parse` writes its error to standard output
+    return r.returncode, r.stdout, r.stderr + (r.stdout if r.returncode else "")
 
 def modules():
     out = []
@@ -138,10 +142,10 @@ def fstring_has_spec(body):
         i += 1
     return False
 
-def idents(text):
-    """Identifiers as the lab's lexer reads them (`strata lex`)."""
-    p = os.path.join(OUT, "lex-input-%d.st" % os.getpid())
-    return p
+def reserved_names(err):
+    """The keywords the second syntax's parser found used as names."""
+    m = re.search(r"keywords used as names \(every keyword is reserved\): (.*)", err)
+    return [x.split(" ")[1] for x in m.group(1).split(", ")] if m else []
 
 def measure_module(item):
     group, target, module = item
@@ -154,16 +158,17 @@ def measure_module(item):
     open(po, "w").write(old); open(pn, "w").write(new)
     c1, tree_old, _ = run(["parse", po], False)
     c2, tree_new, err_new = run(["parse", pn], True)
+    reserved = reserved_names(err_new)
+    if reserved:
+        c2, tree_new, err_new = run(["parse", pn], True, names_allowed=True)
     _, toks, _ = run(["lex", po], False)
     non_ascii = sorted({m.group(1) for m in re.finditer(r"Ident\((.*)\)$", toks, re.M) if not m.group(1).isascii()})
-    ident_words = collections.Counter(m.group(1) for m in re.finditer(r"Ident\((.*)\)$", toks, re.M))
     counts, samples = literal_changes(old)
     return dict(group=group, target=target, module=module, lines=old.count("\n"),
                 old_parses=c1 == 0, round_trip=c1 == 0 and c2 == 0 and tree_old == tree_new,
                 new_error=(err_new.strip() or tree_new[:300]) if c2 else ("" if tree_old == tree_new else "trees differ"),
                 non_ascii=non_ascii, literal_counts=dict(counts), samples={k: v[:5] for k, v in samples.items()},
-                text_changed=old != new,
-                keyword_words={w: k for w, k in ident_words.items() if w in NEW_KEYWORDS})
+                text_changed=old != new, reserved=reserved)
 
 def case_texts():
     base = os.path.join(ROOT, "tests", "cases")
@@ -190,10 +195,13 @@ def measure_text(item):
     open(path, "w").write(text)
     c1, t1, e1 = run(["parse", path], False)
     c2, t2, e2 = run(["parse", path], True)
+    reserved = reserved_names(e2)
+    if reserved:
+        c2, t2, e2 = run(["parse", path], True, names_allowed=True)
     counts, samples = literal_changes(text)
     return dict(name=name, old_parses=c1 == 0, new_parses=c2 == 0, same_tree=c1 == 0 and c2 == 0 and t1 == t2,
                 new_error=e2.strip()[:400] if c2 else ("" if t1 == t2 else "trees differ"),
-                literal_counts=dict(counts))
+                literal_counts=dict(counts), reserved=reserved)
 
 if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
