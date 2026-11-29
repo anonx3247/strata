@@ -1,0 +1,34 @@
+# A generated mock's method that changes nothing gives the same result for
+# the same arguments, as the solver assumes: two calls of `x.name()` are
+# equal, so verify's cross-check agrees with the proof.
+
+[[step]]
+save = "m.strata"
+text = '''
+/// Something with a name and scores.
+trait Named {
+  /// Its name.
+  fn name(self) -> String
+  /// Its score at `k`.
+  fn score(self, k: Int) -> Int
+}
+
+/// Whether two calls of `name` agree.
+fn twice[T: Named](x: T) -> Bool
+  ensures it
+{
+  x.name() == x.name()
+}
+
+/// Whether two calls of `score` with the same argument agree.
+fn same_score[T: Named](x: T, k: Int) -> Bool
+  ensures it
+{
+  x.score(k) == x.score(k)
+}
+'''
+
+[[step]]
+strata = ["--file", "m.strata", "verify"]
+has = ["✓ twice", "✓ same_score"]
+lacks = ["✗"]
