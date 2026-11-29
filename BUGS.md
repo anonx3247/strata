@@ -211,8 +211,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **No type checks and no verifier on the fast IR path.** `value(r, t)` returns a local of whatever type it has, never compared with `t`, so `store i64 %p` with `%p` a `ptr` builds an invalid instruction. LLParser would reject it (known bug #6 shows codegen does make such IR).
   Where: ir.c value (st:429), instruction, read_module; no `LLVMVerifyModule` anywhere in compiler/c. Source: review codegen. Confidence: sure.
-- [ ] **Long list literals need about 5 GB at 20,000 elements.** `cli-long_list_literals_compile_in_linear_time` passes on output but not memory.
-  Where: codegen (list literals). Source: ledger P2. Confidence: likely.
+- [ ] **A list literal of tuples or records is built again on every evaluation.** `constant_list` makes a constant block only of `Int` literals, string constants and field-less constructors, so `comptime decode(…)` in std.unicode (`perl_word`, `perl_space`, `perl_digit`, the grapheme tables) allocates hundreds of tuples on each call. std.unicode's property tests use flat `Int` tables (`flat`, `contains_bound`) for this reason.
+  Where: codegen.constant_list. Source: speed-2 PR. Confidence: sure.
+- [ ] **`matches` still parses and compiles its pattern on each call when the pattern isn't a literal or needs the Pike VM.** Only a literal pattern a DFA can match (`std.regex.matcher` gives `Deterministic`) is compiled while compiling; `\b`, line anchors and patterns past the DFA's limits go through `match_code` each time.
+  Where: codegen.regex_matches, std.regex.match_code. Source: speed-2 PR. Confidence: sure.
 - [ ] **The temporary file name does not include the PID.** Two processes writing the same entry write the same temporary file. One can rename it into place while the other has truncated and is rewriting it, so a reader sees a torn entry.
   Where: cache.write_entry (`tmp := path + ".tmp-" + sha256_hex(path + text)`), write_entry_bytes (`… + to_string(len(bytes))`). Source: review codegen. Confidence: likely.
 - [ ] **Cancellation checks match methods by name.** `Fixed.take` checks for cancellation because `Line.take` waits.
@@ -249,22 +251,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## std
 
-- [ ] **`matches()` recompiles its pattern on every call and never uses the DFA.** Codegen emits `call std.regex.match_code(text, pattern)`, which runs `compile(parse(pattern)!)!` and then `is_full_match` (the Pike VM) every time. The doc of `matcher` says "Compiled code builds it while compiling, for a literal pattern", but nothing in codegen calls `matcher` or `run_matcher`.
-  Where: std.regex.match_code / full_match; compiler.codegen.regex_matches. Source: review std. Confidence: sure.
-- [ ] **Property predicates decode a whole table on every call.** `is_alphabetic(c)` for `c >= 128` runs `contains_code(decode(unicode_tables.bool_property("Alphabetic") ?? ""), c)`. `decode` splits a long string of decimal numbers and parses each one, so one character test costs thousands of `parse_int` calls.
-  Where: std.unicode.is_alphabetic, is_white_space, is_alphanumeric, perl_word, perl_space, perl_digit. Source: review std. Confidence: sure.
 - [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
   Where: std.http.serve, serve_connection, read_request. Source: review std. Confidence: sure.
-- [ ] **`encode` is quadratic for non-ASCII text.** `out = out + [192 + n / 64] + [128 + n % 64]`. This is reassignment rather than `push`, so each non-ASCII character copies the list built so far. It is used by `std.net.encode_bytes` (`write_bytes`, `read_bytes` defaults), `Files.read_bytes` and std.http, so sending a 1 MB non-ASCII body is O(n²).
-  Where: std.utf8.encode. Source: review std. Confidence: likely.
 - [ ] **Bodies are UTF-8 text only, and have no streaming limit.** Recorded in IDEAS.md (std.http, "bodies are UTF-8 text. Not built: streaming bodies…, binary bodies"). So no images, uploads or gzip. `Body.rest()` reads with no `body_limit`.
   Where: std.http (Request.body, Response.body: String), Body.rest. Source: review std. Confidence: sure.
-- [ ] **`SortedSet`/`SortedDict` check an O(n) `count` on every change.** The `ensures count(self.root) == count(old self.root) + …` clauses walk the whole tree. STRATA-ISSUES.md (v034 order book) records "`std.collections.SortedSet` costs O(n) per operation… keeps an O(n) `count` check on every insert and remove".
-  Where: std.collections.SortedDict.insert, remove, SortedSet.insert, remove, put, cut, balance, node, join. Source: review std; ledger S6. Confidence: sure.
 - [ ] **No byte-order mark.** A leading U+FEFF is read as a key and fails ("expected a key"). Editors on Windows write one.
   Where: std.toml.parse. Source: review std. Confidence: likely.
-- [ ] **`Body.read_line` is quadratic.** Every call scans `pending` from the start, then copies the rest (`self.pending[i + 1..]`). `more` does `self.pending += bytes.map(…)`. A long SSE stream with many lines per read re-scans the buffer each time.
-  Where: std.http.Body.read_line, newline_in. Source: review std. Confidence: sure.
 - [ ] **`Real` in a declared union is a new atom.** `type V = String | Real` makes `Real` an atom member of `V` (`V$own`), not core's `Real`: `Real.from_int(1)` as a `V` is "the built-in `from_int` on (V$own, Int)", and `derive Json for V` fails with "`make()` builds an atom". A union written inline (`{ v: String | Real }`) holds core's `Real`.
   Where: compiler resolve/check of union declarations. Source: std-correctness. Confidence: sure.
 - [ ] **The prover gives up on `byte_slice` and `replace` of text that may not be ASCII.** `event_data(line)` (`byte_slice(line, 6, …)` after `starts_with(line, "data: ")`) can't be proven to satisfy `"data: " + it == line`, and `py_doc_line` can't keep `!contains(out, "\"\"")` through `out += "\\\""` (the solver gives up), so both carry weaker contracts than they meet.
@@ -351,6 +343,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: binary header `uses` of definitions untouched by an edit; no check of freshness. Source: main-cases-green-4 PR. Confidence: sure for json, unknown for the rest.
 
 ## Test cases failing on main
+
+- [ ] **`cli-contracts_walking_a_list_kept_at_runtime_are_said` and `cli-proven_checks_are_left_out_of_builds` fail on main.** The first's `below` now has every contract proven ("verified 3 changed: 3 proven"), so the warnings about the list-walking checks it would keep are no longer printed. The second's step 20 wants "verified 2 changed" and gets "verified 1 changed: 1 proven". Both fail the same way on a build of origin/main 86ca46a8 (after #719, verify soundness).
+  Where: tests/cases/cli-contracts_walking_a_list_kept_at_runtime_are_said, tests/cases/cli-proven_checks_are_left_out_of_builds. Source: speed-2 PR. Confidence: sure.
 
 - [ ] **`build-std_sqlite_untrusted` and `build-wasm_ts` fail on main.** The first faults on text that isn't UTF-8 (`sqlite3_column_text` returned text that isn't UTF-8 for a `String`, where a `NotRepresentable` is expected); the second's module imports `utf8_valid`, which the loader doesn't give ("not in a WebAssembly module: utf8_valid"). Both fail with origin/main's std and the 0.5.1 seed.
   Where: std.sqlite column reading; std.ffi's TypeScript loader / wasm runtime. Source: std-correctness. Confidence: sure.
@@ -478,6 +473,6 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Networking] Two tasks using copies of one connection aren't synchronized; a root-module local named like a rewritten function is rewritten too.
 - [Known gaps] `--json` missing on `view`, `render`, `interface`, `status`, `done`, `test`, `run`.
 - [Known gaps] Lab-fleet tool bugs: `strata --file core check` never type-checks core; round-tripping `core/builtins` through a non-core file loses overloads; `diff`/`tour --check` report ~35 `noalloc` core functions as changed; the merge driver re-encoded `smt.infer_invariants` with different bytes; `edit` refuses `from m use f` with `--rm 'use m'`; `edit` can't delete a detached `//` banner; selectors split on `,` so `impl Json for Dict[String, V]` can't be named; `parse.debug_quoted` replaces `"\r"` with itself; `declarations.Names.open` is always false; unused prelude dict/set functions.
-- [Known gaps] Speed and memory: `view --graph` past 4.5 GB; long list literals need 5 GB at 20,000 elements; `std.json.parse` makes one-character strings (65% of peak on 8 MB); `check` of compiler keeps 112 MB read by `read_bytes`.
+- [Known gaps] Speed and memory: `view --graph` past 4.5 GB; `std.json.parse` makes one-character strings (65% of peak on 8 MB); `check` of compiler keeps 112 MB read by `read_bytes`.
 - [Known gaps] Failing cases on main: `cli-modules_contracts_and_files` (view order).
 - The format trials' "Found, not fixed" items (stored core, stable ids, operators, the trio's merge) are listed in REBUILD.md's appendix, "The format trials as recorded in the lab": to reconcile here.
