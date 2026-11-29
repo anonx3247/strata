@@ -118,7 +118,8 @@ run = ["grep", "-qF", "precondition of `first`", "mixed"]
 run = ["grep", "-qF", "postcondition of `triangle`", "mixed"]
 code = 1
 
-# changed code: a build verifies it again
+# changed code: a build verifies it again (`triangle` only: `main` sees it
+# by its contract, as its `ensures` would stay a check if it weren't proven)
 [[step]]
 strata = ["--file", "t.strata", "edit"]
 env = { STRATA_CACHE = "$TMP/cache" }
@@ -160,7 +161,7 @@ run = ["grep", "-qF", "postcondition of `triangle`", "stale"]
 [[step]]
 strata = ["--file", "t.strata", "build", "-o", "again"]
 env = { STRATA_CACHE = "$TMP/cache" }
-has = ["verified 2 changed"]
+has = ["verified 1 changed: 1 proven"]
 
 [[step]]
 run = ["grep", "-qF", "postcondition of `triangle`", "again"]

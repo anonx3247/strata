@@ -83,9 +83,10 @@ has = ["ok: 10 definitions check"]
 run = ["sh", "-c", "grep -l junk cache/comptime/* | wc -l | tr -d ' '"]
 out = "0\n"
 
-# a signature change: its caller is checked again
+# a signature change: its caller is checked again (`--as-given`: `edit`
+# would refuse it, since it breaks the caller)
 [[step]]
-strata = ["--file", "orders.strata", "edit"]
+strata = ["--file", "orders.strata", "edit", "--as-given"]
 text = '''
 pub fn price(n: Int) -> String {
   "x" + to_string(n)
@@ -102,7 +103,7 @@ has = ["error in twice: `+` operands: expected `String`, found `Int`"]
 # a body change of a refinement's predicate: what relies on the refinement
 # is checked again
 [[step]]
-strata = ["--file", "orders.strata", "edit"]
+strata = ["--file", "orders.strata", "edit", "--as-given"]
 text = '''
 pub fn ok(x: Int) -> Bool {
   x < 3

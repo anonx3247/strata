@@ -1,0 +1,34 @@
+# `strata skill install` never replaces a SKILL.md someone changed: it
+# writes nothing and says which, unless `--force`
+
+[[step]]
+strata = ["skill", "install", "--dir", "$TMP/skills"]
+has = ["skills/strata/SKILL.md\n"]
+
+[[step]]
+strata = ["skill", "install", "--dir", "$TMP/skills"]
+has = ["up to date"]
+
+[[step]]
+run = ["sh", "-c", "echo 'my own notes' >> skills/strata/SKILL.md && rm skills/strata-tour/SKILL.md"]
+
+[[step]]
+strata = ["skill", "install", "--dir", "$TMP/skills"]
+code = 1
+has = ["skills/strata/SKILL.md differs", "--force"]
+
+[[step]]
+run = ["grep", "-c", "my own notes", "skills/strata/SKILL.md"]
+stdout = "1\n"
+
+[[step]]
+run = ["sh", "-c", "test ! -e skills/strata-tour/SKILL.md"]
+
+[[step]]
+strata = ["skill", "install", "--dir", "$TMP/skills", "--force"]
+has = ["wrote", "strata-tour/SKILL.md"]
+
+[[step]]
+run = ["grep", "-c", "my own notes", "skills/strata/SKILL.md"]
+stdout = "0\n"
+code = 1

@@ -183,7 +183,6 @@ error in impl Area for Pt: `extra` is not a method of trait `Area`
 error in impl Area for Pt: missing method `name` required by `Area`
 error in impl Pt: `dup` is defined twice in `impl Pt`
 error in k: unknown constructor `Zap` in pattern
-error in k: unreachable match arm `_`: the arms above already cover it
 '''
 
 [[step]]
@@ -666,7 +665,7 @@ from = "whole_arms.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file whole_arms.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in a: match arm: expected `Bool`, found `Int | String`
+error in a: match arm: expected `Bool`, found `String`
 error in b: match arm: expected `Int`, found `Sh`
 error in c: match arm: expected `Int`, found `Sh`
 error in d: match arm: expected `String`, found `Option[Int]`

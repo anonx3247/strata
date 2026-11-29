@@ -1,0 +1,23 @@
+# Text that isn't UTF-8 (from C) has as many code points for `chars`,
+# `code_points().len()` and `code_points()`: a byte that isn't a continuation
+# byte, or the first, with the continuation bytes after it. One that isn't a
+# code point's UTF-8 reads as U+FFFD (`code_points()` gave 4 values, some
+# negative or past U+10FFFF, and `ord` faulted on a one-character string).
+[[step]]
+write = "strata.toml"
+text = "name = \"cp\"\n\n[native]\nsources = [\"bytes.c\"]\n"
+
+[[step]]
+write = "bytes.c"
+from = "bytes.c"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+stdout = "6\n6\n[65533, 98, 65533, 65533, 65533, 65533]\n[1, 1, 2, 2, 4, 2]\n65533\n"

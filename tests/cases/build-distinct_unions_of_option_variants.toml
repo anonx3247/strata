@@ -1,0 +1,30 @@
+# `distinct type Answer = Some(Int) | None` is a type of its own holding an
+# `Option[Int]`: built as `Answer(Some(3))`, read with `.value`, under
+# `run` and built.
+
+[[step]]
+save = "a.strata"
+text = '''
+/// An answer, or none.
+distinct type Answer = Some(Int) | None
+
+/// Three, as an answer.
+fn three() -> Answer = Answer(Some(3))
+
+fn main() {
+  print(three())
+  print(three().value)
+}
+'''
+
+[[step]]
+strata = ["--file", "a.strata", "run"]
+stdout = "Answer(Some(3))\nSome(3)\n"
+
+[[step]]
+strata = ["--file", "a.strata", "build", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "Answer(Some(3))\nSome(3)\n"

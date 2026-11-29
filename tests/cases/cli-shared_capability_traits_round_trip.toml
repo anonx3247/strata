@@ -1,0 +1,29 @@
+# `shared` and `capability` go together, and on a derivable trait, in either
+# order; the view writes them `shared capability`
+
+[[step]]
+save = "t.strata"
+text = '''
+capability shared trait Queue {
+  fn size(self) -> Int
+}
+
+shared derivable(Record) trait Named {
+  derived fn names() -> List[String] {
+    comptime Self.fields.map(f -> f.name)
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "view", "main", "--proofs"]
+capture = "v1.st"
+has = ["shared capability trait Queue {", "shared derivable(Record) trait Named {"]
+
+[[step]]
+save = "u.strata"
+from_tmp = "v1.st"
+
+[[step]]
+strata = ["--file", "u.strata", "view", "main", "--proofs"]
+out_file = "v1.st"

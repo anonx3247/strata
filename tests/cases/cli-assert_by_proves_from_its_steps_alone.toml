@@ -10,10 +10,15 @@
 strata = ["--file", "f.strata", "edit", "--no-search"]
 from = "frames.st"
 
+# by default a fact about every element is stated at the positions the
+# code takes, and `zeroed`'s `done == set(ks[..i])` needs it at every
+# position: it needs a lemma (fuzzed, never proven); under
+# `STRATA_QUANTIFIERS=forall` the frames prove it
 [[step]]
 strata = ["--file", "f.strata", "verify", "--no-race", "--no-cache"]
 has = [
-  "✓ zeroed ",
+  "~ zeroed ",
+  "needs a lemma: a fact about every element of `ks` is used where no position is named",
   "✓ plain ",
   "~ alone ",
   "not proven: assert y > x by …",
@@ -23,6 +28,12 @@ has = [
   "~ outside ",
   "not proven: precondition of `double_le`: requires a <= b",
 ]
+lacks = ["✓ zeroed "]
+
+[[step]]
+strata = ["--file", "f.strata", "verify", "zeroed", "--no-race", "--no-cache"]
+env = { STRATA_QUANTIFIERS = "forall" }
+has = ["✓ zeroed "]
 
 [[step]]
 strata = ["--file", "f.strata", "verify", "chain", "--no-race", "--no-cache", "--checks"]

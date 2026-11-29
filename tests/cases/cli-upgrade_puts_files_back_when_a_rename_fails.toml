@@ -1,0 +1,58 @@
+# `upgrade` replaces its files all or none: when one can't be replaced (an
+# immutable file, `chflags uchg`), those already replaced are put back
+
+[[step]]
+run = ["git", "init", "-q", "-b", "main"]
+needs = "chflags"
+
+# two packages whose `main` is stored before `orders` exists: each header
+# says `run` uses nothing, so each is rewritten
+[[step]]
+write = "a/strata.toml"
+text = "name = \"a\"\n"
+
+[[step]]
+save = "a/main.strata"
+text = "from orders use total\n\nfn run() -> Int {\n  total([1, 2])\n}\n"
+
+[[step]]
+save = "a/orders.strata"
+text = "pub fn total(xs: List[Int]) -> Int { sum(xs) }\n"
+
+[[step]]
+write = "b/strata.toml"
+text = "name = \"b\"\n"
+
+[[step]]
+save = "b/main.strata"
+text = "from orders use total\n\nfn run() -> Int {\n  total([1, 2])\n}\n"
+
+[[step]]
+save = "b/orders.strata"
+text = "pub fn total(xs: List[Int]) -> Int { sum(xs) }\n"
+
+[[step]]
+run = ["cp", "a/main.strata", "a-main.strata.bak"]
+
+[[step]]
+run = ["chflags", "uchg", "b/main.strata"]
+
+[[step]]
+strata = ["upgrade"]
+fails = true
+has = ["b/main.strata", "nothing is rewritten"]
+
+[[step]]
+run = ["chflags", "nouchg", "b/main.strata"]
+
+[[step]]
+run = ["cmp", "a/main.strata", "a-main.strata.bak"]
+
+[[step]]
+run = ["sh", "-c", "ls a b | grep -c -- -tmp"]
+out = "0\n"
+code = 1
+
+[[step]]
+strata = ["upgrade"]
+has = ["a/main.strata: rewritten", "b/main.strata: rewritten"]
