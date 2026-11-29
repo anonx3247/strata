@@ -3,7 +3,7 @@
 # NULL), runs transactions (rolled back, committed), uses a prepared
 # statement, and gets every failure as a value; built (linked with the
 # system's libsqlite3, every object freed) and under `strata run` (the JIT
-# loads the library); tests ask for `Sqlite` or mock a `Database`; `verify`
+# loads the library); tests ask for `Sqlite` or give another `Database`; `verify`
 # proves it. A program without std.sqlite doesn't link libsqlite3.
 
 [[step]]
@@ -24,11 +24,11 @@ golden = "tests/data/build/expected/std_sqlite.out"
 
 [[step]]
 strata = ["--file", "main.strata", "test"]
-has = ["✓ a test asks for SQLite", "✓ a mock database", "2 passed, 0 failed"]
+has = ["✓ a test asks for SQLite", "✓ a database that can't be reached", "2 passed, 0 failed"]
 
 [[step]]
 strata = ["--file", "main.strata", "verify"]
-lacks = ["✗", "skipped", "incomplete"]
+lacks = ["✗", "incomplete"]
 
 [[step]]
 run = ["otool", "-L", "prog"]

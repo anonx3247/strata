@@ -1,4 +1,4 @@
-from std.sqlite use Sqlite, Database, Connection, SqlError, Null, sql
+from std.sqlite use Sqlite, Database, Connection, SqlError, Null, sql, Schema, SqlValue, KeyValue, Row, Selection, Filter
 
 from std.fs use Disk
 
@@ -145,8 +145,56 @@ test "a test asks for SQLite" (sqlite: Sqlite) {
   assert two_items(sqlite) == Ok(2)
 }
 
-test "a mock database" {
-  db := mock Database
-  r := count(db)
-  assert r is Ok || r is Err
+/// A database that can't be reached: every operation is `Busy`, and it
+/// holds no rows.
+type Unreachable = { message: String = "unreachable" }
+
+impl Database for Unreachable {
+  model rows = no_rows(self)
+
+  fn create_table(mut self, schema: Schema) -> Result[(), SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn insert_row(mut self, schema: Schema, values: List[SqlValue]) -> Result[KeyValue, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn update_row(mut self, schema: Schema, values: List[SqlValue]) -> Result[Bool, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn delete_row(mut self, schema: Schema, key: List[SqlValue]) -> Result[Bool, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn load_row(self, schema: Schema, key: List[SqlValue]) -> Result[Option[Row], SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn select_rows(self, schema: Schema, selection: Selection) -> Result[List[Row], SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn count_rows(self, schema: Schema, filter: Option[Filter]) -> Result[Natural, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn delete_rows(mut self, schema: Schema, filter: Option[Filter]) -> Result[Natural, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn execute(mut self, sql: String, params: List[SqlValue]) -> Result[Int, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn query(self, sql: String, params: List[SqlValue]) -> Result[List[Row], SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn run(mut self, sql: String) -> Result[(), SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn last_insert_id(self) -> Int {
+    0
+  }
+}
+
+/// The rows of a database that can't be reached: none.
+fn no_rows(_d: Unreachable) -> Set[(String, KeyValue)] {
+  Set[(String, KeyValue)] {}
+}
+
+test "a database that can't be reached" {
+  assert count(Unreachable {}) is Err
 }

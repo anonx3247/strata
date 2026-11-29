@@ -4,6 +4,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Verification (soundness)
 
+- [ ] **verify fuzzes an `impl`'s model and can't compile it.** In build-std_sqlite, `impl Database for Unreachable { model rows = no_rows(self) … }` gives `- Unreachable.rows skipped: it can't be compiled yet: error: can't compile the fuzzing of \`strata_verify_0_rows\`: no such function` (also with `model rows = Set[(String, KeyValue)] {}`). The case's verify step allows `skipped` until this is fixed.
+  Where: compiler verify (fuzz-compile of models). Source: orm-through-capability PR #737. Confidence: confirmed.
+
 - [ ] **A capability's model read as a field in a caller's contract is unknown.** In a user function taking `mut db: Database`, `ensures match it { Err(_) => db.rows == old db.rows, Ok(_) => true }` around `mut db.insert_row(s, [1])` is "not proven (values of the generic type `std.sqlite.Database` are not known)"; written `db.rows() == old db.rows()` it is proven. Inside the trait's default methods `self.rows` works.
   Where: compiler.smt (a model read on a trait-typed parameter). Source: orm-through-capability PR #737. Confidence: confirmed.
 
