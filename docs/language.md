@@ -656,12 +656,12 @@ fn squares(jobs: List[Int]) -> Int {
   (out, results) := channel()
   scope {
     spawn {
-      for j in jobs { tx.send(j) }
+      for j in jobs { tx.send(j) except break }
       tx.close()
     }
     for _ in 0..4 {
       spawn {
-        for j in rx { out.send(j * j) }
+        for j in rx { out.send(j * j) except break }
         out.close()
       }
     }
@@ -674,8 +674,8 @@ fn squares(jobs: List[Int]) -> Int {
 }
 ```
 
-- `tx.send(v)` moves `v` into the channel, waiting while the buffer is full. `rx.recv()` returns `Some(v)`, or `None` once the channel has ended and is empty. `for v in rx` takes every value, then stops.
-- Closing is explicit, once per task. Each task holding the sender calls `tx.close()` when it has finished sending. The channel ends when all of them have closed it.
+- `tx.send(v)` moves `v` into the channel, waiting while the buffer is full. It gives `Result[(), NoReceiver]`: `Err(NoReceiver)`, with the value dropped, once no copy of the receiver is left. `tx.send(v) except break` stops a producer loop then (also `except continue`, `except return`). `rx.recv()` returns `Some(v)`, or `None` once the channel has ended and is empty. `for v in rx` takes every value, then stops.
+- Each holder closes its copy of the sender once (`tx.close()`); a task's copies close when it ends. The channel ends when every copy is closed.
 
 `select` waits on several operations and performs only the first one that becomes possible:
 
