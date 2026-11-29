@@ -206,6 +206,34 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
+- [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
+  ```
+  trait Parse { fn parse(s: List[String]) -> Result[Self, String] }
+  type P = { name: String }
+  impl Parse for P {
+    fn parse(s: List[String]) -> Result[P, String] {
+      if s[0] == "bad" { Err("no") } else { Ok(P { name: s[0] + "!" }) }
+    }
+  }
+  trait Store {
+    fn rows(self) -> Result[List[List[String]], String]
+    fn all[R: Parse](self) -> Result[List[R], String] {
+      rows := self.rows()!
+      mut out := []
+      for r in rows { mut out.push(R.parse(r)!) }
+      Ok(out)
+    }
+  }
+  type S = { n: Int }
+  impl Store for S {
+    fn rows(self) -> Result[List[List[String]], String] { Ok([["a" + "b"], ["bad"]]) }
+  }
+  fn get(s: S) -> Result[List[P], String] { s.all() }
+  fn main() { print(get(S { n: 1 })) }
+  ```
+  `strata build` then `STRATA_MEMORY=check ./prog`: `15 allocated, 13 freed, 2 live`.
+  Where: compiler.codegen (drops in default methods' instances) or the checker's type of `[]` there. Source: orm-through-capability PR #737. Confidence: confirmed.
+
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. An integer literal's check is decided while compiling (`codegen.literal_satisfies`), so two `mut i: Natural = 0` lose theirs; any other value keeps it. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure. Not done in the codegen-runtime-2 PR: smt and codegen would have to number the occurrences of a text the same way (both see only the expression, no position), so it is one change across smt and codegen.
 
