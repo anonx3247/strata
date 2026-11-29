@@ -164,7 +164,7 @@ fn total(orders: List[Order]) -> s64 {
 ### 1.9 Punctuation
 
 ```ebnf
-punctuation = "==>" | "..." | "..=" | ".." | "|>" | "**" | "<<" | ">>"
+punctuation = "<=>" | "==>" | "..." | "..=" | ".." | "|>" | "**" | "<<" | ">>"
             | ":=" | "->" | "=>" | "==" | "!=" | "<=" | ">=" | "&&" | "||"
             | "+=" | "-=" | "*=" | "/=" | "%="
             | "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" | "." | "="
@@ -188,7 +188,7 @@ A newline ends a statement unless the lexer drops it. It drops a newline when an
 2. The token before the newline is `{`, `,`, or a continuing operator.
 3. The token after the newline is `}`, `)`, `]`, `.`, a continuing operator other than `-`, or a continuing keyword.
 
-The continuing operators are `==>` `..` `..=` `|>` `**` `<<` `>>` `:=` `->` `=>` `==` `!=` `<=` `>=` `&&` `||` `+=` `-=` `*=` `/=` `%=` `:` `=` `<` `>` `+` `-` `*` `/` `%` `|` `&` `^`.
+The continuing operators are `<=>` `==>` `..` `..=` `|>` `**` `<<` `>>` `:=` `->` `=>` `==` `!=` `<=` `>=` `&&` `||` `+=` `-=` `*=` `/=` `%=` `:` `=` `<` `>` `+` `-` `*` `/` `%` `|` `&` `^`.
 
 The continuing keywords are `else` `or` `except` `with` `where` `requires` `ensures` `holds` `decreases` `invariant` `by` `as`.
 
@@ -303,6 +303,7 @@ Each difference is a decision recorded in REBUILD.md.
 | `$` names in stored trees | no `$` at all | to try |
 | `;`, `++` punctuation | none | not needed (removal) |
 | `??` and `!!` value fallbacks | none: `x or d`, `x except d` | to try |
+| no `<=>` | `a <=> b`, if and only if, on `Bool` | to try |
 | no power operator | `a ** b` for `Pow.pow(a, b)` | to try |
 | no pipes | `a \|> f` for `f(a)` | to try: trial 5, #661 |
 | record updates written `T { ..r, f: v }` | `T { ...r, f: v }`, as spreads write `f(...p)` | to try |
@@ -476,7 +477,7 @@ function_type = "(" [ param_group { "," param_group } ] ")" "->" type ;
 
 ### 2.5 Expressions and precedence
 
-From tightest to loosest:
+From tightest to loosest (18 levels):
 
 | level | forms | associativity |
 |---|---|---|
@@ -496,7 +497,8 @@ From tightest to loosest:
 | 14 | `&&` | left |
 | 15 | `\|\|` | left |
 | 16 | `==>` | right |
-| 17 | `except` `or` | left |
+| 17 | `<=>` | none |
+| 18 | `except` `or` | left |
 
 - `-x ** 2` is `-(x ** 2)`, and `2 ** 3 ** 2` is `2 ** (3 ** 2)`.
 - **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, or `>` and `>=` only; `a < b > c`, and any chain with `==`, `!=` or `is`, is an error. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
@@ -514,7 +516,7 @@ From tightest to loosest:
 | `a & b`, `a \| b`, `a ^ b`, `a << b`, `a >> b` | `BitAnd.and(a, b)`, `BitOr.or`, `BitXor.xor`, `Shl.shl`, `Shr.shr` |
 | `xs[i]`, `xs[a..b]` | `Index.at(xs, i)`, `Index.at(xs, range(a, b))` |
 | `a..b`, `a..=b`, `..b`, `a..` | `range(a, b)`, `range_inclusive(a, b)`, `range_to(b)`, `range_from(a)` |
-| `a && b`, `a \|\| b`, `a ==> b`, `!a` | the nodes `And`, `Or`, `Implies`, `Not` |
+| `a && b`, `a \|\| b`, `a ==> b`, `a <=> b`, `!a` | the nodes `And`, `Or`, `Implies`, `Iff`, `Not` |
 
 Each call is stored with the trait method as `written_as` (section 3.4), so the printer writes the operator back.
 
@@ -815,6 +817,7 @@ type Expression =
   | And { left: Expression, right: Expression }
   | Or { left: Expression, right: Expression }
   | Implies { left: Expression, right: Expression }
+  | Iff { left: Expression, right: Expression }
   | Not { value: Expression }
   | Is { subject: Expression, pattern: Pattern }
   // tasks (section 9)
@@ -1193,7 +1196,7 @@ NodeLines = node:uint  lines:list(uint)
 | 0–5 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test` |
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
 | 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
-| 57 | `Expression`: `Mock` |
+| 57–58 | `Expression`: `Mock`, `Iff` |
 | 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–87 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives` |
 | 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
