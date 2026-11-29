@@ -8,12 +8,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.smt (`Trait::m` names, methods_of, method_contract). Source: full-names PR. Confidence: likely.
 
 - [ ] **Compile-time values' keys read the header's code hashes.** `main.lib_hashes` keys a compile-time value by the code hashes the library files' headers give, not the definitions' own (`content_entries`); verify's keys take each definition's dependencies from its code too (`store.graph`) since PR verify-soundness-3.
-  Where: main.lib_hashes. Source: review front-end; verify-soundness-2 PR. Confidence: likely.
-- [ ] **An unfolded recursive definition is only as sound as termination's verdict.** For a function in `Methods.unfold`, `define_fn` declares `fn:KEY` and defines `def:KEY` as the body with recursive calls as `fn:KEY` applications. `rec_use` then asserts `(= (fn:KEY args) (def:KEY args))` at each use, two levels deep.
-  Where: smt.rec_use, smt.define_fn (rec branch), smt.rec_call, smt.call (`contains(vc.methods.unfold, name)`). Source: review prover. Confidence: likely.
-- [ ] **A long-running `verify_file` once reported a refuted edit as proven.** Repeated calls in one process returned "proven" for an edit with a counterexample. Cause not found; `run --live` uses a process per edit to avoid it.
-  Where: verify_file. Source: ledger V2. Confidence: possible.
+  Not reproduced for a path dependency (verify-soundness-4): a dependency's module file whose header gives its old code hash still gave the new compile-time value, so a dependency's definitions aren't keyed this way; std's (`std_loading`) are, and a std file's header is stale only if the file was damaged.
+  Where: main.lib_hashes. Source: review front-end; verify-soundness-2 PR. Confidence: possible.
 - [ ] **A cached verdict can go stale when a callee's body changes a caller's errors.** A function's key holds its callees' interfaces only (`"interface " + e.interface` for any `fn` not in `run`). Some of a caller's errors depend on a callee's body.
+  One such error: a generic function whose body calls a method on a type parameter (`T.empty()`, `calls_on_type`) can't be passed as a value, so a body change of the callee adds or removes an error of each caller that passes it. The callee's interface hash doesn't hold that, and `keys_of` sees only headers; the interface hash could (a change to `binary.interface_hash` re-encodes the repository).
   Where: compiler.checked.keys_of; main.loaded_check; check.type_errors_with (`on_type`, `calls_on_type`). Source: review checker. Confidence: likely.
 - [ ] **Strings with code points past U+2FFFF are modelled wrongly.** Strings and regex classes are modelled only up to U+2FFFF, while the model calls itself exact, so code points above it are modelled wrongly.
   Where: smt.builtin (`chr`: `(=> (<= x 196607) (= c (str.from_code x)))`, `ord`: `str.to_code`), smt.max_char, std.regex.smt_ranges/max_smt_char; std.regex.smt_ranges, std.regex.max_smt_char; std.regex.smt_ranges, to_smt, smt_model. Source: review prover; review std. Confidence: likely.
@@ -37,7 +35,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: check (compile-time refinement of a function's result). Source: smt-datatypes. Confidence: sure (reproduced).
 - [ ] **smt finds core.real by function name.** `real_record` takes a function for one of core.real's when its last name part starts with `real_` or it holds `Real.`, so a program's own `real_…` function reads `Real` as a record (REBUILD rule 12).
   Where: smt.real_record, smt.builtin_key. Source: smt-datatypes. Confidence: sure (by reading).
-- [ ] **An implementation's `requires` stronger than its trait's isn't reported on the `impl`.** `impl Div for Int` requires `other != 0`, which `Div.div` doesn't. A call through a bound is unknown for it (`smt.impl_requires`), but the `impl` itself is not flagged.
+- [ ] **An implementation's `requires` stronger than its trait's isn't reported on the `impl`.** `impl Div for Int` requires `other != 0`, which `Div.div` doesn't. A call through a bound is unknown for it (`smt.impl_requires`), but the `impl` itself is not flagged. `lint` sees one definition at a time, and core's and std's traits aren't among a program's own definitions; `verify` builds an implementation's method with the trait's `requires` then its own (`main.generic_method_decl`), so it could be a note on that method's verdict, or an obligation that the trait's `requires` imply the implementation's (core's `Div`/`Rem` for `Int` would then be reported).
   Where: smt.impl_requires; core.ops impl Div/Rem for Int. Source: PR runtime-memory-safety; verify-soundness-2 PR. Confidence: sure.
 - [ ] **A selector of several core names finds only the first.** `strata --file core verify 'core.gen.shift_out,core.float.two_to'` says "`core.float.two_to` names no definition and no module"; each name alone is found.
   Where: the verify selector (main). Source: smt-datatypes. Confidence: sure (reproduced).
@@ -51,16 +49,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: termination cache. Source: ledger V31. Confidence: likely.
 - [ ] **Float fields compared as reflexive datatype terms.** A record with a `Float` field is a datatype term over an uninterpreted `Float` sort. `p == p` is `"true"` and `(= p p)` holds. If run-time equality compares floats IEEE-wise, a NaN field makes `p == p` false.
   Where: smt.sort_type (`"Float" | "_" => Some(opaque_sort(...))`), smt.eq (`VData` with `x == y` gives `"true"`, else `(= x y)`). Source: review prover. Confidence: possible.
-- [ ] **Argument refinements checked with no bindings.** A parameter refinement that names an earlier parameter (`i: Int where it < n`) is evaluated with `n` unbound. It can't be proven at any call. The result check passes `binds`, but this one doesn't.
-  Where: smt.call_contract (`check_type(mut vc, subst(p.ty, sub), a, [])`). Source: review prover. Confidence: likely.
 - [ ] **Scratch files and job dedup keyed by a 64-bit polynomial hash.** `h = h * 131 + byte`, wrapping at 64 bits. Two different scripts with the same hash share one `.smt2` path and one `.out` file, and `run_scripts` runs only the first.
   Where: smt.text_hash, smt.run_script, smt.run_scripts (non-pooled path, `seen` by `text_hash(flags + script)`). Source: review prover. Confidence: sure.
 - [ ] **`cannot_fail` accepts calls of non-`Var` callees and doesn't look at `let` annotations.** `Call { callee: FieldOf … }` (a stored function) passes as "cannot fail". A `let x: Nat = e` (a run-time check when not proven) isn't considered. Such functions become transparent and are seen through as total.
   Where: termination.cannot_fail (`_ => true`), smt.cannot_fail (`_ => SeeThrough`). Source: review prover. Confidence: possible.
-- [ ] **`cannot_fail` doesn't look at a function's `ensures`.** An `ensures` not proven stays a runtime check that can fail, yet both `cannot_fail`s look only at `pre` and the body, so such a function is seen through in contracts as total.
-  Where: smt.cannot_fail, termination.cannot_fail. Source: PR verify-soundness-3. Confidence: likely.
-- [ ] **The lemma gate only fires for `Unknown`.** `Assumed(names)` (a callee marked `terminates`) and `None` (not analysed) pass. An induction then rests on a `terminates` mark, and the verdict says only "proven".
-  Where: main.verify_program (lemma gate). Source: review prover. Confidence: sure.
 - [ ] **Loops stepping an `I64` counter are reported "may not terminate" unless the counter's lower bound is shown.** The bound `inner - j` of an `I64` counter wraps when `j` may be negative, so it is shown to go down only with `j >= 0` in the condition or an invariant (`std.array.gather` needed `invariant j >= 0`). Nothing derives that bound from the counter starting at 0 and only going up.
   Where: termination. Source: ledger V6. Confidence: likely.
 - [ ] **A function returning `Set[TaskId]` isn't seen through.** `list_set` doesn't restate the elements' refinements.
@@ -382,17 +374,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`cli-smt_defines_helpers_once` fails on main.** Its queries hold `size` once each, but come to 199 KB together, past the case's 30,000 bytes ("large"). It passed at 6dc856ed; it fails at 06dfeb15 (#712, #713).
   Where: smt (query size), tests/cases/cli-smt_defines_helpers_once. Source: tools-4 PR. Confidence: sure.
 
-- [ ] **`cli-run_live_edits` fails under load.** drive.sh waits 60 s for the program's first line; when `run --live` takes longer to start (other builds running), edit 1 is written before the run starts, and every later note is one edit off ("timed out waiting for: hello"). It passes run alone (`--jobs 1`, 460d433d).
-  Where: tests/cases/cli-run_live_edits/drive.sh, run --live startup time. Source: seen on 4241a915, 6a6ece1d, 0c5e5c64 under load. Confidence: sure.
-
 - [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
   Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
 
-
-- [ ] **`cli-tasks_port_checks_tests_and_verifies` fails on main.** `memory.MemQueue[P, E].claim`, `record`, `release` and `expire` are fuzzed, not proven: by default "needs a lemma: a fact about every element of a list is used where no position is named"; under `STRATA_QUANTIFIERS=forall` the solver gives up on the argument `table` of `memory.keyed`. They were proven at a5b3c446 (#640) and fuzzed at d5808d4c (#666); `memory.lock_one` was skipped (every input violating its precondition) already at #640. `policy` and `entries` are skipped: "can't compile the fuzzing of `strata_verify_0_policy`: no such function" (present at d5808d4c, not at a5b3c446). The example's proofs need lemmas for the per-position facts, or the prover needs to make those instances.
-  Where: compiler/smt (per-position facts, `all_of`), fuzz compile of methods of a generic type, examples/tasks. Source: PRs #641 to #666 (contract-obligations #656 made lists' nested facts give up); seen on 460d433d. Confidence: sure.
-- [ ] **`smt-verify_never_gives_a_real_capability` and `smt-verify_never_runs_extern` fail on main.** Their programs write `len(name)` on a `String` in an `ensures`; check now types contracts and says "no version of `len` accepts (String)", so verify reports that instead of the verdicts the cases expect. The programs should say `byte_len(name)` (or the cases expect the error).
-  Where: tests/cases/smt-verify_never_gives_a_real_capability.toml, smt-verify_never_runs_extern.toml. Source: seen on 6dc856ed (full-names PR). Confidence: sure.
 
 - [ ] **`smt-a_type_named_task_is_the_programs_own` hangs on main.** `verify --no-cache --no-race` of its `handle` (`scope { t := spawn n + 1; await t }`) never ends: the process sits idle (0% CPU, three `z3 -in` children) past 9 minutes; on 6dc856ed too.
   Where: verify of a function with `spawn`/`await` (cross-check or fuzz run of tasks under the JIT, not located). Source: verify-crashes PR. Confidence: sure (reproduced).
@@ -410,8 +394,10 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 
 ## Verify and the prover
 
-- [ ] **A function value read from a record isn't known to return valid values.** `t.f(x)` for `t: { f: (Natural) -> Natural }` is "the result of calling a function value (only its type is known)": nothing checks the function a record (or a list) is built with, so its results aren't assumed. A function parameter's are, because each caller proves what it passes (`function_arguments`). An obligation where a function value is stored under a refined function type would let them be assumed. Until verify-soundness-2 they were assumed with no such obligation: `twice` was proven and `twice(Twice { f: n -> n - 5 }, 3)` failed inside it.
-  Where: smt.call_value (`Vc.checked_fns`), smt.function_arguments; tests/cases/cli-own_methods_locals_and_function_values. Source: verify-soundness-2 PR (#690). Confidence: sure.
+- [ ] **A function value applied by a builtin isn't checked against its parameters' types.** `xs.map(f)` with `xs: List[Int]` and `f: (Natural) -> Natural` checks; a call `f(x)` checks `x` against `Natural` (smt.call_value), but `map`, `filter`, `fold` and the rest apply `f` to elements with no such check, so `verify` finds `map(f)` over a negative element only by running it (a lambda given for `f` is checked on valid arguments only, smt.function_arguments).
+  Where: check (argument types of a function value given to a builtin), smt.fn_arg_run and the builtins applying function values. Source: verify-soundness-4. Confidence: sure (reproduced).
+- [ ] **`verify` of a small loop over a dict goes past 300 s.** `fn add(d: Dict[Id, Int], tasks: List[Task]) -> Dict[Id, Int] ensures all(tasks, t -> known(it, t.id))` with a `for t in tasks { mut out.insert(t.id, t.n) }` body (`Id = String where len(it) > 0`, `known` a `contains`) didn't finish in 300 s.
+  Where: verify (loop invariant search or the solver on dict facts). Source: verify-soundness-4. Confidence: sure (seen once, under load).
 - [ ] **Per-position facts aren't made where a nested element or a slice's set needs them.** By default a fact about every element is stated at the positions the code takes (`all_of`); `ms[k].content[j] > 0` from `all(1..len(it), i -> all(it[i].content, c -> c > 0))`, and `done == set(ks[..i])` kept by a loop, "need a lemma" and are fuzzed. Under `STRATA_QUANTIFIERS=forall` both are proven. The cases check both modes.
   Where: smt.all_of, smt.forall_positions; tests/cases/cli-lists_are_known_by_position, cli-assert_by_proves_from_its_steps_alone. Source: quantifier-instances PR (#677; `zeroed` was proven at d7db1ada); `inner` gave up from contract-obligations (#656). Confidence: sure.
 
@@ -453,7 +439,6 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Match coverage with the SMT solver] No obligation per arm that it can match (unreachable arms the checker can't see).
 - [Unions, variants as types] List length conditions are only "empty" or "not empty".
 - [Failures] A list from a dict gets a new length at each use, so `if len(xs) > 0 { xs[0] }` on it isn't proven.
-- [Running while verifying] `verify_file` called repeatedly in one process once reported a counterexample as proven; cause not found.
 - [Known gaps] `verify` behind the old Rust one: no solver-made inputs when random ones rarely pass; generic functions not fuzzed.
 - [Known gaps] A verify run naming only some functions doesn't analyse their callees' termination in other modules.
 - [Known gaps] `len(s) == 0` doesn't make a set empty in the encoding; a function returning `Set[TaskId]` isn't seen through (`list_set` drops element refinements).
