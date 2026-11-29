@@ -1,0 +1,36 @@
+# A call of a closure, a function-typed parameter or a C function with the
+# wrong number of arguments is an error, as one of the program's functions.
+
+[[step]]
+save = "a.strata"
+text = '''
+extern c fn abs_c(x: I64) -> I64
+
+fn closure_call() -> Int {
+  f := (x: Int) -> x + 1
+  f(1, 2)
+}
+
+fn extern_call() -> I64 {
+  abs_c(1, 2)
+}
+
+fn param_call(g: (Int) -> Int) -> Int {
+  g()
+}
+
+fn right(g: (Int) -> Int) -> I64 {
+  f := (x: Int) -> x + 1
+  _ := f(g(1))
+  abs_c(1)
+}'''
+
+[[step]]
+strata = ["--file", "a.strata", "check"]
+fails = true
+has = [
+  "error in closure_call: call to `f`: expects 1 arguments, got 2",
+  "error in extern_call: call to `abs_c`: expects 1 arguments, got 2",
+  "error in param_call: call to `g`: expects 1 arguments, got 0",
+]
+lacks = ["error in right"]

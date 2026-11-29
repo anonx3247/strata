@@ -18,7 +18,7 @@ run = ["mkdir", "-p", "core/core"]
 run = ["mv", "core/util.strata", "core/core.strata"]
 
 [[step]]
-strata = ["--file", ".", "check", "--strata"]
+strata = ["--file", ".", "check"]
 dir = "core"
 fails = true
 has = ["module `core` is named like the built-in package `core`"]
@@ -39,7 +39,7 @@ run = ["mkdir", "-p", "std/core"]
 run = ["mv", "std/util.strata", "std/std.strata"]
 
 [[step]]
-strata = ["--file", ".", "check", "--strata"]
+strata = ["--file", ".", "check"]
 dir = "std"
 fails = true
 has = ["module `std` is named like the built-in package `std`"]
@@ -60,7 +60,7 @@ run = ["mkdir", "-p", "core-text/core"]
 run = ["mv", "core-text/util.strata", "core-text/core/text.strata"]
 
 [[step]]
-strata = ["--file", ".", "check", "--strata"]
+strata = ["--file", ".", "check"]
 dir = "core-text"
 fails = true
 has = ["module `core.text` is named like the built-in package `core`"]

@@ -1,0 +1,82 @@
+# std.orm's SQL means what the Strata it comes from means: a non-ASCII
+# string in a refinement is the same string in its `CHECK`; `!` applies to
+# its operand only (`(NOT "a") = "b"`); `not()` holds where SQL makes the
+# condition NULL (an order with `None`); comparing or ordering a `Real`
+# column, kept as its exact text, is an error value; a `Float` key is an
+# error at the `derive`.
+
+[[step]]
+save = "main.strata"
+text = '''
+from std.sqlite use Sqlite, SqlError
+from std.orm use Table, Compare, Rows
+
+type Word = { id: Int = 0, text: String where it == "é" || it == "ü" }
+
+derive Table for Word
+
+type Pair = { id: Int = 0, a: Bool, b: Bool }
+  where !it.a == it.b
+
+derive Table for Pair
+
+type Box = { id: Int = 0, size: Option[Int] = None }
+
+derive Table for Box
+
+type Item = { id: Int = 0, price: Real }
+
+derive Table for Item
+
+fn main(sqlite: Sqlite) -> Result[(), SqlError] {
+  mut db := sqlite.memory()!
+  Word.schema().create(mut db)!
+  Pair.schema().create(mut db)!
+  Box.schema().create(mut db)!
+  Item.schema().create(mut db)!
+  print(Word.schema().sql())
+  print((Word { text: "é" }).insert(mut db) is Ok)
+  print(Pair.schema().sql())
+  print((Pair { a: false, b: true }).insert(mut db) is Ok)
+  _ := (Box {}).insert(mut db)!
+  _ := (Box { size: Some(5) }).insert(mut db)!
+  _ := (Box { size: Some(1) }).insert(mut db)!
+  print(Box.filter(Box.size.lt(Some(3))).count(db))
+  print(Box.filter(Box.size.lt(Some(3)).not()).count(db))
+  _ := (Item { price: 5.0 }).insert(mut db)!
+  _ := (Item { price: 1000.0 }).insert(mut db)!
+  print(Item.filter(Item.price.lt(10.0)).all(db) is Err)
+  print(Item.query().order_by(Item.price).first(db))
+  print(Item.filter(Item.price.eq(5.0)).count(db))
+  Ok(())
+}
+'''
+
+[[step]]
+strata = ["run", "main.strata"]
+stdout = '''
+CREATE TABLE IF NOT EXISTS "word" ("id" INTEGER PRIMARY KEY NOT NULL, "text" TEXT NOT NULL CHECK ("text" = 'é' OR "text" = 'ü'))
+true
+CREATE TABLE IF NOT EXISTS "pair" ("id" INTEGER PRIMARY KEY NOT NULL, "a" INTEGER NOT NULL, "b" INTEGER NOT NULL, CHECK (( NOT "a" ) = "b"))
+true
+Ok(1)
+Ok(2)
+true
+Err(NotRepresentable { message: "`price` is a `Real` column, kept as its exact text (`1/3`): SQL would compare the text, so a query can't compare or order it" })
+Ok(1)
+'''
+
+[[step]]
+save = "key.strata"
+text = '''
+from std.orm use Table
+
+type Reading = { at: Float, value: Int }
+
+derive Table for Reading { key at }
+'''
+
+[[step]]
+strata = ["--file", "key.strata", "check"]
+fails = true
+has = ["`Reading.at` can't be a key: it is a `Float`"]

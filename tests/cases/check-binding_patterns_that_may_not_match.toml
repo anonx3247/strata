@@ -1,0 +1,48 @@
+# `p := e` binds a pattern that matches every value; one that may not match
+# is refused, naming a value it misses
+
+[[step]]
+save = "b.strata"
+text = '''
+pub type Shape =
+  | Circle { r: Int }
+  | Dot
+
+fn main() {
+  q := Some(1)
+  Some(z) := q
+  s := Dot
+  Circle { r } := s
+  (a, b) := (1, 2)
+  print(z + r + a + b)
+}
+'''
+
+[[step]]
+strata = ["--file", "b.strata", "check"]
+fails = true
+has = [
+  "`Some(z) := …` doesn't match `None`",
+  "`Circle { r } := …` doesn't match `Dot`",
+]
+lacks = ["`(a, b) := …`"]
+
+[[step]]
+save = "c.strata"
+text = '''
+pub type Point = { x: Int, y: Int }
+
+fn main() {
+  Point { x, y } := Point { x: 1, y: 2 }
+  (a, (b, _)) := (x, (y, 3))
+  q := Some(a + b)
+  if q is Some {
+    Some(v) := q
+    print(v)
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "check"]
+has = ["ok"]

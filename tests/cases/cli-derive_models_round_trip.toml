@@ -1,0 +1,32 @@
+# `derive T for X { model m = e }` keeps its models when written back
+
+[[step]]
+save = "d.strata"
+text = '''
+derivable(Record) trait Counted {
+  model count: Int
+
+  derived fn zero() -> Int {
+    0
+  }
+}
+
+type C = { n: Int }
+
+derive Counted for C {
+  model count = self.n
+}
+'''
+
+[[step]]
+strata = ["--file", "d.strata", "view", "main", "--proofs"]
+capture = "v1.st"
+has = ["derive Counted for C {\n  model count = self.n\n}"]
+
+[[step]]
+save = "e.strata"
+from_tmp = "v1.st"
+
+[[step]]
+strata = ["--file", "e.strata", "view", "main", "--proofs"]
+out_file = "v1.st"

@@ -1,0 +1,32 @@
+# `a + b` extends `a`'s buffer past its end when no other list has used
+# those slots (core.list's `list_concat`): the lists sharing that buffer,
+# held by variables, a dict and a list, keep their elements, run and built,
+# with every object freed; and a dict's lists grown by `+` make no buffer
+# per step (2000 steps: 10071 objects; 12001 when each step copied its list)
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+out = "[1, 2, 3]\n[1, 2, 3, 4]\n[1, 2, 3, 5]\n[1, 2, 3, 4, 6]\n[1, 2, 3, 4, 7]\n[10, 11]\n[10, 11, 12, 13]\n[10, 11, 12, 13, 14]\n[[0], [0, 1], [0, 1, 2], [0, 1, 2, 3], [0, 1, 2, 3, 4]]\n"
+
+[[step]]
+strata = ["--file", "main.strata", "build", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "[1, 2, 3]\n[1, 2, 3, 4]\n[1, 2, 3, 5]\n[1, 2, 3, 4, 6]\n[1, 2, 3, 4, 7]\n[10, 11]\n[10, 11, 12, 13]\n[10, 11, 12, 13, 14]\n[[0], [0, 1], [0, 1, 2], [0, 1, 2, 3], [0, 1, 2, 3, 4]]\n"
+
+[[step]]
+save = "grow.strata"
+from = "grow.st"
+
+[[step]]
+strata = ["--file", "grow.strata", "build", "--no-verify", "-o", "grow"]
+
+[[step]]
+run = ["env", "STRATA_MEMORY=1", "./grow"]
+out = "200\nmemory: 10071 allocated, 10071 freed, 0 live\n"

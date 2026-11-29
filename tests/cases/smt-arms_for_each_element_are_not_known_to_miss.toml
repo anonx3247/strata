@@ -1,0 +1,24 @@
+# An arm written for each element of a list known while compiling, left
+# unexpanded, may match: the check in its body is not proven.
+
+[[step]]
+save = "t.strata"
+text = '''
+/// An arm per element of a list known while compiling.
+fn f(x: Int) -> Int ensures it >= 0 {
+  match x {
+    v => 0 - 1 for v in [1, 2],
+    _ => 0,
+  }
+}
+
+fn main() {
+  print(f(1))
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache", "--cross-check", "0", "f"]
+any_code = true
+has = ["depends on an arm for each element of a list known while compiling"]
+lacks = ["✓ f "]

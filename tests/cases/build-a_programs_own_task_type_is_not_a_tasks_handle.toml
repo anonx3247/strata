@@ -1,0 +1,68 @@
+# A program's own type named `Task` (no type parameter) is a record, not a
+# task's handle `Task[T]`: compiled code frees it as a record (it was
+# dropped as a handle, a crash in `run` and a hang in `verify`'s fuzzing),
+# and `await` refuses it. With one type parameter it would be read as the
+# handle, so `check` refuses it, and so for `Sender` and `Receiver`.
+
+[[step]]
+save = "a.strata"
+text = '''
+type Id = Int where it >= 0
+
+type Task = { id: Id, payload: Int }
+
+type Entry = { task: Task, tries: Natural }
+
+fn make(id: Id) -> Entry ensures it.task.id == id {
+  Entry { task: Task { id, payload: 0 }, tries: 0 }
+}
+
+fn main() {
+  mut s := 0
+  for i in 0..2000 {
+    e := make(i)
+    s += e.task.id + e.task.payload + e.tries
+  }
+  print(s)
+}
+'''
+
+[[step]]
+strata = ["--file", "a.strata", "run"]
+out = "1999000\n"
+
+[[step]]
+save = "b.strata"
+text = '''
+type Task = { id: Int }
+
+fn main() {
+  t := Task { id: 2 }
+  print(await t)
+}
+'''
+
+[[step]]
+strata = ["--file", "b.strata", "check"]
+fails = true
+has = ["error in main: `await` takes a task's handle (what `spawn` gives), or a tuple or list of them; found `Task`"]
+
+[[step]]
+save = "c.strata"
+text = '''
+type Task[T] = { item: T }
+
+type Sender[T] = { item: T }
+
+fn main() {
+  print(1)
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "check"]
+fails = true
+has = [
+  "error in Task: `Task` with one type parameter is the built-in `Task[T]` (pick another name)",
+  "error in Sender: `Sender` with one type parameter is the built-in `Sender[T]` (pick another name)",
+]

@@ -1,0 +1,17 @@
+# A refined type argument of a record or a sum (`Box[Cents]`, `Tree[Cents]`)
+# is checked in the fields that take it, down a recursive type too (it was
+# not checked at all).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+code = 101
+has = [
+  "5\nNode { left: Leaf, value: 1, right: Node { left: Leaf, value: 2, right: Leaf } }\n2\n",
+  "fault (Refinement): result of `grow`: Node.right: Node.value: -3 does not satisfy `Cents` (where it >= 0)",
+]

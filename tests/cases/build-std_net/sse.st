@@ -1,5 +1,18 @@
-from std.agent use Reading, Claude, Chunk, on_event, request_json, system, user, Message, Agent, Text, Reasoning, ToolCall, ToolResult, User
+from std.agent use Tool, event_data, Reading, Claude, Chunk, on_event, request_json, system, user, Message, Agent, Text, Reasoning, ToolCall, ToolResult, User
 from std.net use Net
+
+from std.json use Json, stringify, parse
+
+/// How big to draw it.
+type Size = Pixels(Int) | Fit { margin: Int } | Auto
+
+derive Json for Size
+
+/// Resizes the picture.
+derive Tool for
+fn resize(size: Size) -> Result[String, String] {
+  Ok(f"{size}")
+}
 
 /// The events of a streamed reply: reasoning, text, a tool call whose
 /// input arrives in two parts, then the stop reason.
@@ -45,4 +58,10 @@ fn main(net: Net) {
     Message { role: User, content: [ToolResult { id: "t1", output: "42", failed: false }] },
   ]
   print(request_json(claude.model, claude.max_tokens, claude.effort, conversation, [], true))
+  // a `data:` line loses one space after the colon, nothing else
+  print([event_data("data: x "), event_data("data:x"), event_data("data:  y")])
+  // the schema of a tuple-shaped member is the object std.json reads
+  let t: List[Tool] = [resize]
+  print(stringify(t[0].schema()))
+  print(t[0].call(parse("{\"size\": {\"type\": \"Pixels\", \"value\": 3}}") !! std.json.Null))
 }

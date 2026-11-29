@@ -1,0 +1,36 @@
+# A trait method called on a field of `self` dispatches to the field
+# type's implementation, which may rebuild a value and loop: `A.size`
+# may not terminate since `B.size` may not.
+
+[[step]]
+save = "t.strata"
+text = '''
+/// A size.
+trait Size {
+  fn size(self) -> Int
+}
+
+type B = { k: Int }
+
+type A = { b: B }
+
+impl Size for A {
+  fn size(self) -> Int {
+    self.b.size()
+  }
+}
+
+impl Size for B {
+  fn size(self) -> Int {
+    A { b: self }.size()
+  }
+}
+
+fn main() {
+  print(B { k: 1 }.k)
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache", "--checks", "--cross-check", "0", "--cases", "0"]
+has = ["may not terminate: it calls `B.size`, which may not terminate"]

@@ -1,0 +1,16 @@
+# `!` making a failure the function's when its error type is a union, the
+# pattern `Ok(())`, a method called on its type (`Shop.line(s, x)`), and `==`
+# on `SortedDict`s and `SortedSet`s whose trees differ in shape. Built, run,
+# every object freed.
+
+[[step]]
+save = "calls.strata"
+from = "calls.st"
+
+[[step]]
+strata = ["build", "calls.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+golden = "tests/data/build/expected/failures_methods_and_sorted_equality-calls.out"

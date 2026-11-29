@@ -1,0 +1,76 @@
+# a `strata` stopped after a change's log entry is appended, before its journal is removed,
+# leaves the change for the next command to finish: `done`'s pending change is removed, then
+# the journal. (strata.log as a FIFO holds the append while the package's .strata folder is
+# made read-only, so the journal and pending.json stay as a stopped process leaves them.)
+
+[[step]]
+run = ["mkdir", "shop"]
+
+[[step]]
+strata = ["init"]
+dir = "shop"
+
+[[step]]
+save = "shop/main.strata"
+text = '''
+fn tax(amount: Int) -> Int {
+  amount / 10
+}
+
+pub fn total(amount: Int) -> Int {
+  amount + tax(amount)
+}
+'''
+
+[[step]]
+strata = ["edit", "--no-commit"]
+dir = "shop"
+text = "fn tax(amount: Int, rate: Int) -> Int { amount * rate / 100 }"
+has = ["in a pending change"]
+
+[[step]]
+run = ["sh", "-c", "ls shop/.strata"]
+has = ["pending"]
+
+[[step]]
+write = "hold.sh"
+text = '''
+# hold.sh STRATA ARGS...: runs `STRATA ARGS` in shop with strata.log a FIFO;
+# once the journal is written, shop/.strata is made read-only and the append
+# is let through, then the log is put back with what was appended
+strata=$1
+shift
+cp shop/strata.log log.bak
+rm shop/strata.log
+mkfifo shop/strata.log
+(cd shop && exec "$strata" "$@" < /dev/null > ../held.out 2>&1) &
+pid=$!
+n=0
+while [ ! -e shop/.strata/journal ] && [ $n -lt 600 ]; do
+  sleep 0.1
+  n=$((n + 1))
+done
+chmod a-w shop/.strata
+cat shop/strata.log > appended
+wait $pid
+chmod u+w shop/.strata
+rm shop/strata.log
+cat log.bak appended > shop/strata.log
+'''
+
+[[step]]
+run = ["sh", "hold.sh", "$STRATA", "done", "--keep-holes", "--no-commit"]
+
+# (the entry is in the log; the journal and the pending change are left)
+[[step]]
+run = ["sh", "-c", "grep -c . appended; ls shop/.strata"]
+has = ["1\n", "journal", "pending"]
+
+[[step]]
+strata = ["status"]
+dir = "shop"
+has = ["finished a change that a stopped strata had logged", "no pending change"]
+
+[[step]]
+run = ["sh", "-c", "ls shop/.strata; tail -1 shop/strata.log | diff - appended"]
+lacks = ["journal", "pending"]

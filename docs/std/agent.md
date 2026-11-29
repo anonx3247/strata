@@ -5,27 +5,6 @@ The model is a `Model`: `Claude` calls Anthropic's Messages API over HTTPS, or a
 
 ## Types
 
-### Role
-
-```rust
-type Role =
-  | System
-  | Agent
-  | User
-```
-
-Who speaks. Each provider maps it to its own word (assistant, model,
-developer, …).
-
-### Message
-
-```rust
-type Message = { role: Role, content: List[Content] }
-```
-
-One turn of the conversation. The system prompt is the first message,
-a `System` one.
-
 ### ToolCall
 
 ```rust
@@ -34,34 +13,6 @@ type ToolCall = { id: String, name: String, input: JsonValue }
 
 The model asks to run the tool `name` with `input`. `id` pairs it with
 its result.
-
-### Content
-
-```rust
-type Content =
-  | Text(String)
-  /// The model's reasoning: its text, and the provider's signature to send back with it.
-  | Reasoning { text: String, signature: Option[String] }
-  | std.agent.ToolCall
-  /// What the tool `id` gave back; `failed` marks an error the model should see. Only in a `User` message.
-  | ToolResult { id: String, output: String, failed: Bool }
-```
-
-A part of a message.
-
-### Chunk
-
-```rust
-type Chunk =
-  | TextChunk(String)
-  | ReasoningChunk(String)
-  | std.agent.ToolCall
-  | End(Message)
-  | std.agent.AgentError
-```
-
-One piece of a streamed response. `End` carries the whole message; an
-`AgentError` ends the stream.
 
 ### AgentError
 
@@ -119,6 +70,55 @@ type NoKey
 
 The environment has no `ANTHROPIC_API_KEY`.
 
+### Message
+
+```rust
+type Message = { role: Role, content: List[Content] }
+```
+
+One turn of the conversation. The system prompt is the first message,
+a `System` one.
+
+### Role
+
+```rust
+type Role =
+  | System
+  | Agent
+  | User
+```
+
+Who speaks. Each provider maps it to its own word (assistant, model,
+developer, …).
+
+### Content
+
+```rust
+type Content =
+  | Text(String)
+  /// The model's reasoning: its text, and the provider's signature to send back with it.
+  | Reasoning { text: String, signature: Option[String] }
+  | ToolCall
+  /// What the tool `id` gave back; `failed` marks an error the model should see. Only in a `User` message.
+  | ToolResult { id: String, output: String, failed: Bool }
+```
+
+A part of a message.
+
+### Chunk
+
+```rust
+type Chunk =
+  | TextChunk(String)
+  | ReasoningChunk(String)
+  | ToolCall
+  | End(Message)
+  | AgentError
+```
+
+One piece of a streamed response. `End` carries the whole message; an
+`AgentError` ends the stream.
+
 ### Stream
 
 ```rust
@@ -139,6 +139,24 @@ type Source =
 
 Where a stream's chunks come from.
 
+### Sse
+
+```rust
+type Sse = {
+  claude: Claude,
+  conversation: List[Message],
+  tools: List[Tool],
+  body: Option[Body],
+  reading: Reading,
+  done: Bool,
+  /// How many times the API paused this turn (`pause_turn`).
+  pauses: Int where 0 <= it && it <= pause_limit() = 0,
+}
+```
+
+A streamed response being read: the request, the open body, the content
+so far by the API's block index, and chunks ready to give.
+
 ### Claude
 
 ```rust
@@ -156,27 +174,32 @@ type Claude = {
 Claude through Anthropic's Messages API (`POST /v1/messages`). Make one
 with `claude(net, env)`.
 
-### Sse
+### Reading
 
 ```rust
-type Sse = {
-  claude: Claude,
-  conversation: List[Message],
-  tools: List[Tool],
-  body: Option[Body],
-  content: List[Content],
+type Reading = {
+  content: List[Content] = [],
   /// The API's block index to its place in `content`.
-  slots: Dict[Int, Int],
+  slots: Dict[Int, Int] = Dict {},
   /// A tool call's input as it arrives, by block index.
-  inputs: Dict[Int, String],
-  queued: List[Chunk],
-  stop: String,
-  done: Bool,
+  inputs: Dict[Int, String] = Dict {},
+  queued: List[Chunk] = [],
+  stop: String = "",
 }
 ```
 
-A streamed response being read: the request, the open body, the content
-so far by the API's block index, and chunks ready to give.
+What the events of a streamed reply have said so far: the content by the
+API's block index, and chunks ready to give. `on_event` reads one event
+into it; it holds no connection.
+
+### Turn
+
+```rust
+type Turn = { queued: List[ToolCall] = [], reply: Option[Message] = None }
+```
+
+A streamed reply as its chunks arrive: the tool calls to run, and the
+message once it ends.
 
 ## Methods
 
@@ -197,6 +220,25 @@ fn headers(self) -> List[(String, String)]
 The request's headers.
 
 ## Traits
+
+### Model
+
+```rust
+capability trait Model {
+  /// The next message, the model's, given the conversation (a system
+  /// message first, if any, and ending with a user message) and the tools.
+  fn response(
+    mut self,
+    conversation: List[Message],
+    tools: List[Tool],
+  ) -> Result[Message, AgentError]
+  /// The next message as it is written: its chunks, then `End` with the
+  /// whole message, or an `AgentError`.
+  fn stream(mut self, conversation: List[Message], tools: List[Tool]) -> Stream
+}
+```
+
+A model that continues a conversation: `Claude`, or a mock.
 
 ### Tool
 
@@ -223,25 +265,6 @@ the input and writes the `Ok` value back as JSON; an `Err` is a failed
 call. `derive Tool(bind: net) for search` leaves `net` out of the schema:
 the use gives it, `search.with(net)`. Any other type can implement it.
 
-### Model
-
-```rust
-capability trait Model {
-  /// The next message, the model's, given the conversation (a system
-  /// message first, if any, and ending with a user message) and the tools.
-  fn response(
-    mut self,
-    conversation: List[Message],
-    tools: List[Tool],
-  ) -> Result[Message, std.agent.AgentError]
-  /// The next message as it is written: its chunks, then `End` with the
-  /// whole message, or an `AgentError`.
-  fn stream(mut self, conversation: List[Message], tools: List[Tool]) -> Stream
-}
-```
-
-A model that continues a conversation: `Claude`, or a mock.
-
 ## Functions
 
 ### user
@@ -259,22 +282,6 @@ fn system(text: String) -> Message
 ```
 
 The system prompt, the conversation's first message.
-
-### text_of
-
-```rust
-fn text_of(m: Message) -> String
-```
-
-The text of a message, its parts joined.
-
-### calls_of
-
-```rust
-fn calls_of(m: Message) -> List[std.agent.ToolCall]
-```
-
-The tool calls of a message, in order.
 
 ### input_schema
 
@@ -297,14 +304,46 @@ an `enum` of their names, another union `anyOf` its members, a
 refinement its base with the condition as its description. Past 8
 levels (a recursive type), any value.
 
-### answer
+### request_json
 
 ```rust
-fn answer(tools: List[Tool], c: std.agent.ToolCall) -> Content
+fn request_json(
+  model: String,
+  max_tokens: Natural,
+  effort: String,
+  conversation: List[Message],
+  tools: List[Tool],
+  stream: Bool,
+) -> String
 ```
 
-Runs the tool a call names, as its result. An unknown tool is a failed
-result, so the model can correct itself.
+The request's JSON: the `System` messages' text as `system`, the others
+as `messages`, the model's reasoning summarized.
+
+### text_of
+
+```rust
+fn text_of(m: Message) -> String
+```
+
+The text of a message, its parts joined.
+
+### read_event
+
+```rust
+fn read_event(mut body: Body) -> Result[Option[String], AgentError]
+```
+
+The next event's data, its `data:` lines joined: `None` at the end of
+the stream.
+
+### on_event
+
+```rust
+fn on_event(mut r: Reading, data: String) -> Result[(), AgentError]
+```
+
+What one event's data changes, and the chunks it gives.
 
 ### run
 
@@ -314,12 +353,29 @@ fn run(
   mut conversation: List[Message],
   tools: List[Tool],
   max_turns: Natural,
-) -> Result[List[Message], std.agent.AgentError]
+) -> Result[List[Message], AgentError]
 ```
 
 Asks the model for replies until one calls no tools: each reply is added
 to `conversation`, then the results of its tool calls, in one `User`
 message. At most `max_turns` replies. Returns the conversation.
+
+### calls_of
+
+```rust
+fn calls_of(m: Message) -> List[ToolCall]
+```
+
+The tool calls of a message, in order.
+
+### answer
+
+```rust
+fn answer(tools: List[Tool], c: ToolCall) -> Content
+```
+
+Runs the tool a call names, as its result. An unknown tool is a failed
+result, so the model can correct itself.
 
 ### run_streamed
 
@@ -331,61 +387,57 @@ fn run_streamed(
   max_turns: Natural,
   mut console: Console,
   reasoning: Bool,
-) -> Result[List[Message], std.agent.AgentError]
+) -> Result[List[Message], AgentError]
 ```
 
 `run`, with each reply streamed: its text written to `console` as it
 comes (its reasoning too, when `reasoning`), each tool call run once the
 reply ends.
 
+### take_chunk
+
+```rust
+fn take_chunk(
+  mut turn: Turn,
+  c: Chunk,
+  reasoning: Bool,
+) -> Result[String, AgentError]
+```
+
+Takes one chunk into `turn`: the text to show (reasoning only when
+`reasoning`; `""` for none), or the error a chunk carries.
+
 ### claude
 
 ```rust
-fn claude(net: Net, env: Environment) -> Result[Claude, std.agent.AgentError]
+fn claude(net: Net, env: Environment) -> Result[Claude, AgentError]
 ```
 
 `Claude` with the key in the environment's `ANTHROPIC_API_KEY`.
 
-### request_json
-
-```rust
-fn request_json(
-  c: Claude,
-  conversation: List[Message],
-  tools: List[Tool],
-  stream: Bool,
-) -> String
-```
-
-The request's JSON: the `System` messages' text as `system`, the others
-as `messages`, the model's reasoning summarized.
-
 ### read_message
 
 ```rust
-fn read_message(
-  body: String,
-) -> Result[(List[Content], String), std.agent.AgentError]
+fn read_message(body: String) -> Result[(List[Content], String), AgentError]
 ```
 
 A response's blocks as content, and why it stopped.
 
-### read_event
+### pause_limit
 
 ```rust
-fn read_event(mut body: Body) -> Result[Option[String], std.agent.AgentError]
+fn pause_limit() -> Int where it == 8
 ```
 
-The next event's data, its `data:` lines joined: `None` at the end of
-the stream.
+How many times a turn may be paused (`pause_turn`) and sent back: 8.
 
-### on_event
+### event_data
 
 ```rust
-fn on_event(mut s: Sse, data: String) -> Result[(), std.agent.AgentError]
+fn event_data(line: String where starts_with(it, "data:")) -> String
 ```
 
-What one event's data changes, and the chunks it gives.
+A `data:` line's value: what follows `data:`, less one space after it.
 
 ## Implementations
 

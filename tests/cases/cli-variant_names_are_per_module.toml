@@ -30,7 +30,8 @@ fn main() {
 strata = ["run", "."]
 has = ["Circle { r: 1 } Circle { cx: 2 }"]
 
-# in one module, still an error
+# in one module, still an error: `edit` refuses it, and `check` reports it
+# once it is written as given
 [[step]]
 strata = ["--file", "one.strata", "edit"]
 text = '''
@@ -40,6 +41,20 @@ type Shape =
 
 type Circle = { cx: Int }
 '''
+fails = true
+has = ["rejected: one.strata doesn't check", "must be unique in its module", "nothing was written"]
+
+[[step]]
+strata = ["--file", "one.strata", "edit", "--as-given"]
+text = '''
+type Shape =
+  | Circle { r: Int }
+  | Square { s: Int }
+
+type Circle = { cx: Int }
+'''
+fails = true
+has = ["written as given"]
 
 [[step]]
 strata = ["--file", "one.strata", "check"]
