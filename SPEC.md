@@ -740,7 +740,7 @@ type Definition =
     }
   | Extern {
       language: ForeignLanguage,
-      blocking: Bool,
+      _blocking: Bool,
       parameters: List[Parameter],
       result: Expression,
       contracts: List[Contract],
@@ -819,7 +819,7 @@ type Expression =
   | Is { subject: Expression, pattern: Pattern }
   // tasks (section 9)
   | Scope { body: Expression }
-  | Spawn { supervised: Bool, stack: Option[Expression], task: Expression }
+  | Spawn { _supervised: Bool, stack: Option[Expression], task: Expression }
   | Await { tasks: Expression }
   | Select { arms: List[SelectArm] }
   | Race { arms: List[RaceArm] }
@@ -857,7 +857,7 @@ type Argument = { parameter: Id, value: Expression }
 type FieldValue = { field: Key, value: Expression }
 type MockBehaviour = | DoesNothing | Model | Random
 type SelectArm = { operation: Expression, binding: Option[Pattern], body: Expression }
-type RaceArm = { supervised: Bool, task: Expression, binding: Option[Pattern], body: Expression }
+type RaceArm = { _supervised: Bool, task: Expression, binding: Option[Pattern], body: Expression }
 ```
 
 Literals:
@@ -1855,7 +1855,7 @@ law deadlock_reported(run: Run, at: Time)
   holds panics_with_report(run, at)
 
 // a test run with one seed gives one order of tasks
-law seed_replays(test: Test, seed: u64)
-  holds schedule(run_test(test, seed)) == schedule(run_test(test, seed))
+law seed_replays(test_case: Test, seed: u64)
+  holds schedule(run_test(test_case, seed)) == schedule(run_test(test_case, seed))
 ```
 
