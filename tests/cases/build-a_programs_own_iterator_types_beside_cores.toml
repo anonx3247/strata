@@ -1,0 +1,133 @@
+# A program's own `Iterator`, `FiniteIterator`, `Iterable`, `ListIter`,
+# `Mapped`, `Filtered`, `Taken`, `Dropped` and `Enumerated` are its own, not
+# core's iterators (`core.iter.Iterator`, ...), which the program then
+# writes `iter.Iterator`: a `for` walks core's only. Run and built, and a
+# check error writes core's as `iter.ListIter`.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// Something that walks a route.
+trait Iterator {
+  fn stops(self) -> List[String]
+}
+
+/// A route that ends.
+trait FiniteIterator {
+  fn last_stop(self) -> String
+}
+
+/// Something with a timetable.
+trait Iterable {
+  fn times(self) -> Int
+}
+
+/// A bus line's stops.
+type ListIter = { line: String, names: List[String] }
+
+/// A map, the paper kind.
+type Mapped = { area: String }
+
+/// Water through a filter.
+type Filtered = { litres: Int }
+
+/// A seat that is taken.
+type Taken = { by: String }
+
+/// A call that was dropped.
+type Dropped = { after: Int }
+
+/// A list with its numbers.
+type Enumerated = { count: Int }
+
+impl Iterator for ListIter {
+  fn stops(self) -> List[String] {
+    self.names.map(n -> self.line + ":" + n)
+  }
+}
+
+impl FiniteIterator for ListIter {
+  fn last_stop(self) -> String {
+    self.line + "!"
+  }
+}
+
+impl Iterable for ListIter {
+  fn times(self) -> Int {
+    len(self.names) * 2
+  }
+}
+
+/// Counts down from `left`: core's iterator, so a `for` walks it.
+type Countdown = { left: Int }
+
+impl iter.Iterator[Int] for Countdown {
+  fn next(mut self) -> Option[Int] {
+    if self.left <= 0 {
+      return None
+    }
+    self.left -= 1
+    Some(self.left + 1)
+  }
+}
+
+fn total(it: iter.ListIter[Int]) -> Int {
+  mut s := 0
+  for x in it {
+    s += x
+  }
+  s
+}
+
+fn main() {
+  bus := ListIter { line: "7", names: ["a", "b"] }
+  others := [Mapped { area: "x" }.area, f"{Filtered { litres: 2 }.litres}", Taken { by: "me" }.by, f"{Dropped { after: 3 }.after}", f"{Enumerated { count: 4 }.count}"]
+  mut n := 0
+  c := Countdown { left: 5 }
+  for x in c.map(x -> x * 10).filter(x -> x > 10).take(3) {
+    n += x
+  }
+  mut m := 0
+  for (i, x) in [5, 6, 7].iter().drop(1).enumerate() {
+    m += i * x
+  }
+  print(f"{bus.stops()} {bus.last_stop()} {bus.times()} {others}")
+  print(f"{n} {m} {total([4, 5].iter())}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = "[\"7:a\", \"7:b\"] 7! 4 [\"x\", \"2\", \"me\", \"3\", \"4\"]\n120 7 9\n"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+out = "[\"7:a\", \"7:b\"] 7! 4 [\"x\", \"2\", \"me\", \"3\", \"4\"]\n120 7 9\n"
+memory = true
+
+[[step]]
+save = "wrong.strata"
+text = '''
+/// A bus line's stops.
+type ListIter = { names: List[String] }
+
+fn total(it: iter.ListIter[Int]) -> Int {
+  mut s := 0
+  for x in it {
+    s += x
+  }
+  s
+}
+
+fn main() {
+  print(total(ListIter { names: [] }))
+}
+'''
+
+[[step]]
+strata = ["--file", "wrong.strata", "check"]
+fails = true
+has = ["error in main: call to `total`, argument 1: expected `iter.ListIter[Int]`, found `ListIter`"]
