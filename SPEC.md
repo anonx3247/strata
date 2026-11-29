@@ -383,10 +383,10 @@ pub fn clamp(_x, lo, hi: s64) -> s64
   }
 }
 
-fn divide(_n: s64, by: s64) -> (quotient: s64, remainder: s64)
-  requires by != 0
-  ensures quotient * by + remainder == _n {
-  (_n / by, _n % by)
+fn divide(_n: s64, divisor: s64) -> (quotient: s64, remainder: s64)
+  requires divisor != 0
+  ensures quotient * divisor + remainder == _n {
+  (_n / divisor, _n % divisor)
 }
 
 type Point = { x: f64 = 0.0, pub y: f64 = 0.0 }
