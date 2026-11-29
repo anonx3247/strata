@@ -465,7 +465,7 @@ use std.json as j                     // under another name: `j.parse(s)`
 pub fn invoice(o: Order) -> Cents { ... }
 ```
 
-- Every other module, std's included, must be imported with `use`. Only the prelude (`Option`, `Result`, `Int`, `print`, …) needs no import.
+- Every other module, std's included, must be imported with `use`. Only the prelude (`Option`, `Result`, `Int`, `print`, …) and core's names (`Task`, `Sender`, `channel`, …) need no import. A module's own definition of a core name shadows it there, and core's is then written by its module, `task.Task` (the language reference's "Modules").
   - `use m` binds the module to its last name: `use shop.orders` gives `orders.ship(x)`.
   - `use m as a` binds it to `a`.
   - `from m use x, y as z` imports names unqualified. A type comes with its constructors, and a trait with its methods.
@@ -656,12 +656,12 @@ fn squares(jobs: List[Int]) -> Int {
   (out, results) := channel()
   scope {
     spawn {
-      for j in jobs { tx.send(j) }
+      for j in jobs { tx.send(j) except break }
       tx.close()
     }
     for _ in 0..4 {
       spawn {
-        for j in rx { out.send(j * j) }
+        for j in rx { out.send(j * j) except break }
         out.close()
       }
     }
@@ -674,8 +674,8 @@ fn squares(jobs: List[Int]) -> Int {
 }
 ```
 
-- `tx.send(v)` moves `v` into the channel, waiting while the buffer is full. `rx.recv()` returns `Some(v)`, or `None` once the channel has ended and is empty. `for v in rx` takes every value, then stops.
-- Closing is explicit, once per task. Each task holding the sender calls `tx.close()` when it has finished sending. The channel ends when all of them have closed it.
+- `tx.send(v)` moves `v` into the channel, waiting while the buffer is full. It gives `Result[(), NoReceiver]`: `Err(NoReceiver)`, with the value dropped, once no copy of the receiver is left. `tx.send(v) except break` stops a producer loop then (also `except continue`, `except return`). `rx.recv()` returns `Some(v)`, or `None` once the channel has ended and is empty. `for v in rx` takes every value, then stops.
+- Each holder closes its copy of the sender once (`tx.close()`); a task's copies close when it ends. The channel ends when every copy is closed.
 
 `select` waits on several operations and performs only the first one that becomes possible:
 

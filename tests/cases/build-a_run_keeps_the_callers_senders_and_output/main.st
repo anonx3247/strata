@@ -5,7 +5,7 @@ extern c fn test_nothing() -> I64
 fn main() {
   (tx, rx) := channel(1)
   r := run_nothing()
-  tx.send(5)
+  tx.send(5) except { () }
   tx.close()
   for v in rx {
     print(f"{r} {v}")

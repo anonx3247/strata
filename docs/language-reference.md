@@ -228,6 +228,24 @@ print((Vec2 { x: 1, y: 2 } + Vec2 { x: 3, y: 4 }).x)   // 4
 - Each `.strata` file in a folder (a binary module file) is a module named after its path: `shop/orders.strata` is `shop.orders`, and `main.strata` is the root module.
 - `view MODULE` prints one module as text, and `view --split DIR` writes the codebase as one `.st` file per module. A view that spans several modules (`view a,b`) labels each group with a `// ── module m` comment.
 - In the database, definitions are stored under qualified names, so `orders.Line` and `billing.Line` can coexist. `edit m` targets a module, and `view module:m` shows one.
+- **core's names.** Every module sees core's names as if it began with a `use` of each core module's names (`from core.task use Task, Panic`, `from core.channel use Sender, Receiver, channel`, …): `Task[Int]`, `Sender[T]`, `channel(4)` need no prefix and no import. Only core is seen so: std's names are written by path or imported.
+- **Shadowing a core name.** A name a module defines, or imports explicitly, and that a core module also defines, means the module's own there. Its definitions in the root module count in every module, since every module sees them. For that name the module sees core only as `use core` would give it: core's definition is written with its module's last name, `task.Task[Int]`, `channel.Sender[T]`, and always so in that module (a bare `Task` there is the module's own, so writing it for a task's handle is a type error). The core names the module doesn't shadow stay bare. `view` writes them the same way, so what it prints reads back as the same code, and errors name a shadowed core type with its prefix in that module.
+  ```rust
+  /// A unit of work in a queue: not a task's handle.
+  type Task[T] = { item: T, tries: Natural }
+
+  fn wait(h: task.Task[Int]) -> Int {
+    await h
+  }
+
+  fn run(t: Task[Int]) -> Int {
+    scope {
+      h := spawn t.item + 1
+      wait(h)
+    }
+  }
+  ```
+- The compiler knows core's types and traits by their full paths, whatever a module calls them: the handles (`core.task.Task[T]`, `core.channel.Sender[T]`, `core.channel.Receiver[T]`), `core.task.Panic`, `core.real.Real`, the iterators (`core.iter.Iterator`, `FiniteIterator`, `ListIter`, the adapters), the operator traits (`core.ops.Add`, … `Eq`, `Ord`, `SizedInt`), `core.types.Debug` and `Display`, `core.keys.KeyPath`, `core.values.Raw` and core.text's units. `spawn` gives a `core.task.Task`, a decimal literal is a `core.real.Real`, `a + b` calls `core.ops.Add`'s `add`, and a program's own type or trait of one of these names is an ordinary one. `Option`, `Result`, the refinements (`Natural`, `NonEmpty`, …) and the built-in types (`Int`, `List`, …) can't be defined again.
 - `examples/tasks/` has three modules (`model`, `memory`, `print`) that use each other only through their contracts.
 
 ## Mutation
@@ -297,7 +315,7 @@ The check covers the body and the contracts, including loop invariants, since co
 
 Reading is free: fields, elements, `match`, comparisons, `if`, `while`, `for`, `return`, string literals and constants. `xs[i]` faults when out of range, and a fault ends the program or the task, so it isn't counted. Faults and failed contract checks don't count either. Values the code generator places on the stack still count (a constructor that doesn't leave its block, an argument the callee doesn't keep), because where it does so depends on the whole program, and `noalloc` doesn't rely on it.
 
-An `extern c fn` can be marked `noalloc`. Like `terminates`, that is the C code's promise and isn't checked.
+An `extern c fn` can be marked `noalloc`. Like `terminates` and `blocking`, that is the C code's promise and isn't checked.
 
 **A whole module** can be declared `noalloc` in its package's `strata.toml`: `noalloc = ["fast", "mem"]` lists modules by their names in the package. A module includes the modules below it, `main` is the root module, and `*` means every module.
 
@@ -553,6 +571,12 @@ Paths are relative to the package's folder, or absolute. `compiler/strata.toml`,
 - **The name is the C symbol**, so an extern function can't be renamed. Wrap it instead.
 - **Only its own module calls it.** Extern definitions are never `pub`, and other modules, submodules included, can't call them. The declaring module exposes its own functions to the rest of the program, or a capability for anything that touches the outside world, so signatures still show what code can touch.
 - **Contracts are assumed.** `verify` never proves foreign code. A foreign function's contract (`ensures it >= 0`) is assumed at each call, and the calling code is verified like any other; fuzzing runs the compiled code, C included. Since nothing proves the contract, compiled programs check it at each call.
+- **Calls that wait: `blocking`.** A C function that may wait (a read, a sleep, a lock, SQLite's `sqlite3_step`) is marked `blocking` after its contract, as `noalloc` and `terminates` are. A task's call to it runs on one of up to 8 helper threads while the task is parked, so the other tasks on its carrier go on. Such a call costs a hand-off to a helper and back, about 5 to 50 µs, and can't be cancelled: the task waits for it to return. An unmarked call runs on the carrier and holds it for as long as it takes. A marked function takes at most 8 integer or pointer arguments and 8 `Float`s, and a `String` it gives is copied on the helper thread. Only an `extern c` function can be `blocking`.
+
+  ```rust
+  extern c fn sqlite3_step(stmt: Sqlite3Stmt) -> I32
+    blocking
+  ```
 - **C calls work everywhere code runs:** in `strata build`, and in `strata run` and `strata test` through the JIT, which compiles the `[native]` sources into a library with clang and loads it. The C standard library (`strlen`, …) needs no `[native]` section.
 - **A native module's capability** is requested like any other. `main` and tests name it (`fn main(sqlite: Sqlite)`), its functions receive it as `self` (`sqlite.open(path)`), and the program is linked with the package's `[native]` libraries. std's native libraries are the system's: std.sqlite calls macOS's libsqlite3. `strata build` links it into the executables that use it, against a stub (`compiler/c/libsqlite3.tbd`) so no SDK is needed, and `strata run` and `strata test` load it for the JIT. std's precompiled library excludes the code that calls C, so programs that don't use it don't link it.
 
