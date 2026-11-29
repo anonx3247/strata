@@ -1,0 +1,15 @@
+# A `select`'s send on an unbuffered channel is its arm once a receiver took
+# the value. A receiving `select` counts as waiting on each channel it lists,
+# and one that took another channel's value left the sent one in the channel
+# (about half the rounds).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "sent but left in the channel: 0 of 20\n"

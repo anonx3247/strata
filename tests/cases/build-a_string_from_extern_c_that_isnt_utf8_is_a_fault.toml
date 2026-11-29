@@ -1,0 +1,21 @@
+# A `String` C returns is checked to be UTF-8, as a NULL one is checked:
+# `bad`'s Latin-1 byte is a fault (it reached Strata code as it was).
+[[step]]
+write = "strata.toml"
+text = "name = \"ffi\"\n\n[native]\nsources = [\"ffi.c\"]\n"
+
+[[step]]
+write = "ffi.c"
+from = "ffi.c"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+code = 101
+has = ["café\n", "`bad` returned text that isn't UTF-8 for a `String`"]

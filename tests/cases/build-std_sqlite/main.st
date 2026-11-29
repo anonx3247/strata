@@ -90,7 +90,11 @@ fn prepared(db: Connection) -> Result[(), SqlError] {
 
 /// A database in a file outlives its connection.
 fn in_a_file(sqlite: Sqlite, mut disk: Disk) -> Result[(), SqlError] {
-  _ := mut disk.remove("items.db")
+  // (no file yet is fine)
+  match mut disk.remove("items.db") {
+    Ok(_) => (),
+    Err(_) => (),
+  }
   mut db := sqlite.open("items.db")!
   (mut db.run("CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('kept')"))!
   print(db.autocommit())
@@ -99,7 +103,11 @@ fn in_a_file(sqlite: Sqlite, mut disk: Disk) -> Result[(), SqlError] {
   print(again.query("SELECT x FROM t", []))
   (mut again.close())!
   print(disk.exists("items.db"))
-  _ := mut disk.remove("items.db")
+  // (no file yet is fine)
+  match mut disk.remove("items.db") {
+    Ok(_) => (),
+    Err(_) => (),
+  }
   print(sqlite.open("no/such/folder/items.db"))
   Ok(())
 }

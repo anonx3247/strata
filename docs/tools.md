@@ -12,7 +12,7 @@ curl -fsSL https://strata-lang.dev/install.sh | sh
 
 It installs into `~/.strata` (`bin/strata` and `lib/`) and prints how to add `~/.strata/bin` to your PATH. Set `STRATA_VERSION=v0.1` to pin a release, `STRATA_INSTALL=DIR` to install somewhere else, or `STRATA_MODIFY_PATH=1` to add the line to your shell's rc file. Running the script again upgrades in place.
 
-**For coding agents**, `strata skill install` writes a short skill, `strata/SKILL.md`, into the folders where agents look for skills: `~/.agents/skills` (Codex, Pi, OpenCode), plus `~/.claude/skills` and `~/.codex/skills` when those agents are installed. `--dir DIR` writes to one folder, such as a project's `.claude/skills`. The skill explains that `.strata` files are binary, that code is read and changed through `strata`, and lists the commands. `strata skill` prints it. A second skill, `strata-tour/SKILL.md` (`strata skill tour` prints it), says how to write a pull request's tour (below).
+**For coding agents**, `strata skill install` writes a short skill, `strata/SKILL.md`, into the folders where agents look for skills: `~/.agents/skills` (Codex, Pi, OpenCode), plus `~/.claude/skills` and `~/.codex/skills` when those agents are installed. `--dir DIR` writes to one folder, such as a project's `.claude/skills`. A `SKILL.md` that differs from the one it would write, such as one you changed, is never replaced: nothing is written and the command says which, unless `--force`. The skill explains that `.strata` files are binary, that code is read and changed through `strata`, and lists the commands. `strata skill` prints it. A second skill, `strata-tour/SKILL.md` (`strata skill tour` prints it), says how to write a pull request's tour (below).
 
 **Building from source** needs LLVM 23's libraries, zstd and clang, which are linked into strata and not needed to run it, and lld's libraries, built once into `target/lld`. Because strata is written in Strata, an existing `strata` builds the next one: `STRATA_SEED` if set, else one on the PATH, else the latest release, downloaded.
 
@@ -141,7 +141,7 @@ copies: 2 copies, 14 kB, at 1 place (the most bytes first):
 
 ## Compiling to native code
 
-`strata build` compiles a program to an executable through LLVM, linked with a small runtime. Programs are compiled unoptimized (`-O0`), the fastest to build. `--release` compiles at `-O2`. `build` first verifies what changed since it was last verified, and leaves proven checks out of the program (`--all-checks` keeps them; see [verification](verification.md#what-is-proven-isnt-checked-again)).
+`strata build` compiles a program to an executable through LLVM, linked with a small runtime. Programs are compiled unoptimized (`-O0`), the fastest to build. `--release` compiles at `-O2`. `build` first verifies what changed since it was last verified, and leaves proven checks out of the program (`--all-checks` keeps them; see [verification](verification.md#what-is-proven-isnt-checked-again)). A program that doesn't check, as `strata check` checks it, isn't built: `build` (with `--no-verify` too), `run` and `test` print its errors and exit 1. `build --ignore-check-errors` prints them and builds it all the same.
 
 ```text
 $ strata build tests/data/build/numbers.strata -o numbers
@@ -195,74 +195,57 @@ What can change live, and what can't (tested by `cli-run_live_state`, 28 edits o
 
 ## Structural diffs
 
-`strata diff` shows changes by definition rather than by line. This example follows four changes to `examples/orders.strata` made through strata: a variant renamed with `strata rename`, a stronger `ensures`, a new variant, and a body rewritten as a loop.
+`strata diff` shows changes by definition rather than by line, and inside a definition by the nodes that changed. This example follows four changes to `examples/orders.strata` made through strata: a variant renamed with `strata rename`, a stronger `ensures`, a new variant, and a body rewritten as a loop.
 
 ```text
 $ strata diff
 patches 2–5 of 5
-  step 1 rename Shipped → Sent  (4 definitions)
-  step 2 discount: never more than 10% off  (1 definition)
-  step 3 a new ShipError  (1 definition)
-  step 4 total as a loop  (1 definition)
+  step 2 rename Shipped → Sent  (2 definitions)
+  step 3 discount: never more than 10% off  (1 definition)
+  step 4 a new ShipError  (1 definition)
+  step 5 total as a loop  (1 definition)
 
-5 changed  ·  3 interface changes
+4 changed  ·  3 interface changes
 
 TYPES
 
-~ Order  (variant `Shipped` renamed to `Sent`)
-    only a name changed · 3 references updated
-    type Order =
-      | Pending { id: OrderId, lines: NonEmpty[Line] }
-  ~   | [-Shipped-]{+Sent+} { id: OrderId, lines: NonEmpty[Line], tracking: NonEmptyString }
-      | Cancelled { id: OrderId, reason: NonEmptyString }
-
 ~ ShipError  (variant `OutOfStock` added)
-    interface changed · used by 2, 4 depend on it in all
-    type ShipError =
-    … NotFound and NotPending unchanged
+    interface changed · used by 2
+    type ShipError
   +   | OutOfStock { sku: NonEmptyString }
+
+~ Order  (variant `Shipped` renamed to `Sent`)
+    only a name changed · 1 reference updated
+    type Order
+  ~   | [-Shipped-]{+Sent+} { id: OrderId, lines: NonEmpty[Line], tracking: NonEmptyString }
 
 INTERFACES
 
 ~ discount  (guarantee changed)
-    interface changed · used by 1
+    interface changed · used by 2, 4 depend on it in all
     fn discount(amount: Cents) -> Cents
-  ~   ensures it <= amount {+&& it * 10 >= amount * 9 +}{    ◀ contract changed
-      if amount >= 10000 {
-    … 4 lines unchanged
-    }
+  ~   ensures it <= amount{+ && it * 10 >= amount * 9+}    ◀ contract changed
 
 IMPLEMENTATIONS
 
 ~ total  (body changed)
-    most of it changed, so it is shown as a line diff
-    implementation only · nothing else needs re-checking
-    fn total(lines: NonEmpty[Line]) -> Cents {
+    implementation only · used by 1, whose proofs may see through it
+    fn total(lines: NonEmpty[Line]) -> Cents
   -   sum(lines.map(line_total))
   +   mut sum := 0
   +   for l in lines {
   +     sum += line_total(l)
   +   }
   +   sum
-    }
-
-TESTS
-
-~ test "shipping a pending order saves it as shipped"  (body changed)
-    test "shipping a pending order saves it as shipped" {
-    … 6 lines unchanged
-  -   assert db.order == Some(
-  ~ [-    Shipped-]{+  assert+} {+db.order == Some(Sent +}{ id: "ord_abc123", lines: [line], tracking: "TRK1" }[-,-]{+)+}
-  -   )
-    }
 ```
 
-Each changed definition describes the change in words and shows only what is needed:
+Each changed definition describes the change in words and shows only what changed, under its signature:
 
-- A rename takes one line. `Order` shows the renamed variant. The three definitions that only followed the rename (`order_id`, `ship`, a test) are counted, not shown, unless their body also changed in another way, like the test below.
-- A new variant is shown alone, with unchanged members folded (`… NotFound and NotPending unchanged`), and with how much depends on the type.
-- A contract change is marked on its line (`◀ contract changed`). Here `discount` promises more, and its body is folded.
-- A body change is shown with unchanged parts folded, or as a line diff when most of it changed (`total`). "implementation only" means nothing else needs re-checking.
+- A rename takes one line. `Order` shows the renamed variant. The definitions that only followed the rename are counted (`1 reference updated`), not shown, unless their body also changed in another way.
+- A new variant is shown alone, with how much depends on the type.
+- A contract change is marked on its line (`◀ contract changed`). Here `discount` promises more; its body, unchanged, isn't shown.
+- A body change shows each changed node whole, under the first lines of the nodes around it (`for x in xs {`, `if c { … } else {`). "implementation only" means no signature or contract changed; a contract may still see through or unfold the body, so the proofs of its users are checked again ("nothing uses it" when there are none).
+- `--lines` shows the changed lines instead, with the unchanged ones folded (`… NotFound and NotPending unchanged`), and a body mostly rewritten as a line diff.
 
 Changes are ordered types, then interfaces, then implementations, then tests.
 
@@ -293,7 +276,7 @@ f76eb8e3  2026-01-02  t  areas are never negative
 - `strata history NAME` lists each change to the definition `NAME`, newest first: an uncommitted change in the working tree, then each commit that changed it, with its hash, date, author and subject, and its structural diff as `strata diff` shows it. A commit that changed only other definitions is skipped, and so is one that only re-encoded the file. A doc comment's change counts. `-n N` shows the last N changes. `--no-patch` shows one line per change, with what changed in words (`body changed`, `doc changed`, `added`). Diffs are shown by default.
 - `NAME` is qualified (`codegen.lower`), or bare in the root module. With `--file F`, it is found in F: a package's folder or a module file.
 - It follows the module's file across a rename (`git log --follow`), and a definition whose stored module name changed with it isn't shown as changed. It doesn't follow a definition moved to another module (`strata move`). Merge commits aren't listed, so a change made only while resolving a merge conflict isn't shown.
-- `strata revert NAME [COMMIT]` puts `NAME` back as it was before `COMMIT` changed it, by default its last change. If `COMMIT` added it, it is removed. Only that definition changes, in the working tree: its other definitions keep their bytes, as with `strata edit`. It prints the diff of what it did. It doesn't commit, and it isn't written to `strata.log`, so `strata diff` shows it as an edit made outside strata. It doesn't check the program: run `strata check` after it. A COMMIT that didn't change `NAME` is refused.
+- `strata revert NAME [COMMIT]` puts `NAME` back as it was before `COMMIT` changed it, by default its last change. If `COMMIT` added it, it is removed. Only that definition changes, in the working tree: its other definitions keep their bytes, as with `strata edit`. It prints the diff of what it did. It doesn't commit. In a package it is logged in `strata.log` as `revert NAME: as before COMMIT`, in one step with the file. It doesn't check the program: run `strata check` after it. A COMMIT that didn't change `NAME` is refused.
 - `revert` refuses while `NAME` has uncommitted changes, because it would lose them. `--force` reverts anyway.
 
 How it is built, and what it costs: one `git log --follow --raw` lists the commits that changed the module's file, with the file's blob before and after each. `git cat-file --batch` reads the blobs, in rounds of 8, 16, then up to 64 commits, so `-n 1` and `revert` read few. Of each blob only the header is copied out and read, for the definition's hash. Only where the hash before and after differ is the definition decoded, alone, with its module's imports and the other definitions' interfaces, so its references are written short. On `compiler/codegen.strata` (198 commits, 640 KB a version), the 16 changes to `codegen.lower` take about 2 s with diffs or without, `-n 1` under 1 s, and scanning all 198 versions for a name none has about 1.3 s (on a loaded machine).
@@ -326,14 +309,14 @@ smt.*: renamed `not_modelled` to `unmodelled`
 ````
 
 - `# Heading` starts a page. `strata skill tour` suggests the order: why, background, intuition, then the code, one page per objective.
-- ```` ```strata-diff NAME… ```` shows each definition's structural diff, as `strata diff` finds it between the base and the working tree. Names are qualified (`check.Inf`); a root module's definitions go by their name alone. A glob (`tour.test*`) shows every change it matches, which is how tests (`test "…"`) and imports (`use x`) are named. A change shows folded to its shape: its name and what changed in words; an added or removed definition its first doc line, signature and contracts (as `view --level 1` prints them), its body behind a fold (`body: 42 lines`); a changed one its changed lines with their context, unchanged lines, its doc's change, any changed run of more than 12 lines (after its first 6) and, past 20 changed lines, the rest of the definition behind folds. `full` on the fence line (```` ```strata-diff NAME full ````) shows the bodies, docs and long runs open.
+- ```` ```strata-diff NAME… ```` shows each definition's structural diff, as `strata diff` finds it between the base and the working tree. Names are qualified (`check.Inf`); a root module's definitions go by their name alone. A glob (`tour.test*`) shows every change it matches, which is how tests (`test "…"`) and imports (`use x`) are named. A change shows folded to its shape: its name and what changed in words; an added or removed definition its first doc line, signature and contracts (as `view --level 1` prints them), its body behind a fold (`body: 42 lines`); a changed one its changed nodes in their context (with `strata tour --lines`, its changed lines with unchanged lines folded), its doc's change, any changed run of more than 12 lines (after its first 6) and, past 20 changed lines, the rest of the definition behind folds. `full` on the fence line (```` ```strata-diff NAME full ````) shows the bodies, docs and long runs open.
 - ```` ```strata NAME ```` shows a definition's code as it is now: its interface, its body folded (`full` opens it).
 - ```` ```strata-refs NAME ```` shows what `NAME` uses and what uses it among the package's definitions, the changed ones marked `+` `~` `-`.
 - ```` ```strata-also ```` lists the changes that support a page without being its point, one line each like a routine line: names or globs, a colon, what they do for the page. Each line shows as a count, folded (`9 supporting changes: drawing the folds`); opened, each change is a folded line of its own that opens its diff. A page diffs with `strata-diff` the few definitions its prose is about and names the rest here.
 - ```` ```strata-routine ```` lists mechanical changes, one line each: names or globs (`*` matches any run of characters), a colon, the reason. Each line shows as a count, folded: `16 definitions: unused parameter removed`.
 - The renderer adds a last page, "Not in the tour": every changed definition that no page names, and the files changed outside Strata code.
 
-`strata tour [FILE]` reads `FILE`, or `.tours/BRANCH.md` at the repository's root. At a terminal it shows one page at a time on the alternate screen: → `l` `n` next page, ← `h` `p` previous, ↑ ↓ `j` `k` scroll (Space and `b` a screen), Tab or `]` selects the next fold and Shift-Tab or `[` the one before, scrolling to it; Enter opens or closes the selected fold (marked `›` in reverse; with none selected, the first fold on the screen, and scrolling it out of view selects the first one in view), `g` the list of pages, `q` quits. Each page keeps the folds opened on it when the reader comes back. Piped, or with `--no-pager`, it prints every page one after another, every fold closed (marked `▸`), as a reader first sees it. `--keys "l l enter"` presses those keys on an 80 by 24 screen and prints it, without color; the test cases use it.
+`strata tour [FILE]` reads `FILE`, or `.tours/BRANCH.md` at the repository's root. At a terminal it shows one page at a time on the alternate screen: → `l` `n` next page, ← `h` `p` previous, ↑ ↓ `j` `k` scroll (Space and `b` a screen), Tab or `]` selects the next fold and Shift-Tab or `[` the one before, scrolling to it; Enter opens or closes the selected fold (marked `›` in reverse; with none selected, the first fold on the screen, and scrolling it out of view selects the first one in view), `g` the list of pages, `q` quits. Each page keeps the folds opened on it when the reader comes back. Piped, or with `--no-pager`, it prints every page one after another, every fold closed (marked `▸`), as a reader first sees it. `--keys "l l enter"` presses those keys on an 80 by 24 screen and prints it, without color; the test cases use it. `--lines` shows each change by its lines instead of its changed nodes.
 
 `strata tour --check` exits 1 when a name in the tour (`strata-diff`, `strata-also`, `strata-routine`) isn't a definition the change touched (in a `strata` or `strata-refs` block: isn't a definition at all), or when a changed definition is on no page. `strata skill tour` tells agents how to write one.
 
@@ -454,7 +437,7 @@ strata.log            one JSON entry per change made through strata: its id, mes
                       implementation, which dependents are affected, and renames
 ```
 
-The module files and `strata.log` are committed. The log is append-only and merges by union (`.gitattributes`). Each entry carries the definitions' text, so the log replays on its own: `strata diff` splits a git commit into the changes made through strata, with their renames, plus one step for edits made by hand. Verification results are keyed by content, so `verify` reruns only what a change affects, in a package, a script or `std/`, and in any worktree (`--no-cache` reruns everything).
+The module files and `strata.log` are committed. A change's module files and its log entry are written in one step: the bytes the files held are kept first in `.strata/journal`, removed once the entry is appended. A `strata` stopped on the way leaves the journal, and the next command finishes the change (when the log has its entry) or undoes it, putting each file back and cutting a log line the stop cut short. The log is append-only and merges by union (`.gitattributes`). Each entry carries the definitions' text, so the log replays on its own: `strata diff` splits a git commit into the changes made through strata, with their renames, plus one step for edits made by hand. Verification results are keyed by content, so `verify` reruns only what a change affects, in a package, a script or `std/`, and in any worktree (`--no-cache` reruns everything).
 
 Code is stored as its syntax tree, in binary. Each `.strata` file is a module file, in Strata's own format, specified in [binary-format.md](binary-format.md). Text goes in only through an edit (`strata edit`, `strata add`) and comes out through `view`.
 
@@ -496,7 +479,7 @@ The `.strata` files are what you commit. They are binary, so `.gitattributes` ma
 
 - **`strata merge-file %O %A %B %P`** is a git merge driver. It pairs each side's definitions with the base's. A definition that only one side changed comes from that side, so edits to two functions never conflict, even on neighbouring lines. When both sides changed the same definition, it is merged node by node: changes to two statements, or two arguments of one call, merge, and a node changed on both sides is a conflict there only, left as a hole `?conflict_N(ours, base, theirs)` that `strata holes` lists and an edit replaces. A conflict outside every expression (a signature) is merged line by line, with markers around that definition alone. A rename on one side is applied to the other, and the result is type-checked: an error that neither side had alone fails the merge.
 - **`strata setup-git`** configures this clone's git to use the driver, and to show `.strata` files as text with `strata view main --file`. `.gitattributes` has `*.strata binary merge=strata diff=strata`, so `git merge`, `git pull`, `git diff` and `git log -p` use them.
-- **Every change is a commit.** In a git repository, each change made through strata (an `edit`, `rename`, `move` or `add` that succeeds, or a pending change at `strata done`) is committed with its message. `git log` is the history of changes, you can go back to any of them, and branches work as usual. Only the package's files are committed, and anything else staged is left alone. Edits during a pending change are committed only when it is done. Turn this off with `auto_commit = false` in `strata.toml`, or `--no-commit` on one command.
+- **Every change is a commit.** In a git repository, each change made through strata (an `edit`, `rename`, `move` or `add` that succeeds, or a pending change at `strata done`) is committed with its message. `git log` is the history of changes, you can go back to any of them, and branches work as usual. Only the module files the change wrote or removed and `strata.log` are committed: other files, staged or not, are left alone. A commit git refuses (a hook that fails) makes the command exit 1, the change made. Edits during a pending change are committed only when it is done. Turn this off with `auto_commit = false` in `strata.toml`, or `--no-commit` on one command. Each value of the git setting `strata.trailer` is added to the message as a trailer line, for example `git config --add strata.trailer "Co-Authored-By: Name <email>"` (or, for one process, `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=strata.trailer GIT_CONFIG_VALUE_0="…"`).
 - **`strata sync [main]`** merges `origin/main` (or the local branch, without a remote) into the current branch with the driver, whether or not `setup-git` was run. Renames that either side made with `strata rename`, read from both sides' `strata.log`, are then applied to the other side's code in every file. A call that main added to `area` becomes a call to `rect_area` if your branch renamed it, unless a local named `rect_area` would capture it. It then checks every package and script, and commits the merge only if they all check. Otherwise the merge is left staged, so you can fix it or run `git merge --abort`.
 - **`strata upgrade`** rewrites every package and script in the repository (or in the current folder, outside git) in canonical form, the exact bytes the current strata writes, printing each file it rewrites. Run it after a change to the tree or the format (see [the binary format](binary-format.md#changing-the-format)).
 

@@ -1,0 +1,40 @@
+# a rename reaches the patterns of `:=` bindings and `for` loops, not only those of `match` arms
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit"]
+text = '''
+pub type Point = { x: Int, y: Int }
+
+pub fn sum(p: Point) -> Int {
+  Point { x, y } := p
+  x + y
+}
+
+pub fn xs(ps: List[Point]) -> Int {
+  mut total := 0
+  for Point { x, .. } in ps {
+    total += x
+  }
+  total
+}
+
+pub fn first(p: Point) -> Int {
+  match p {
+    Point { x, .. } => x,
+  }
+}
+'''
+
+[[step]]
+strata = ["rename", "Point", "Spot"]
+
+[[step]]
+strata = ["view", "main"]
+has = ["  Spot { x, y } := p", "  for Spot { x, .. } in ps {", "    Spot { x, .. } => x,"]
+lacks = ["Point"]
+
+[[step]]
+strata = ["check"]

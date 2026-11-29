@@ -62,8 +62,7 @@ fn name(o: Op) -> String {
 strata = ["check"]
 has = ["ok:"]
 
-# a match the check doesn't see the type of (a field's): verify finds the
-# missing arm, and says it is the code's, not the prover's
+# a match on a field: check finds the missing arm
 [[step]]
 save = "m.strata"
 text = '''
@@ -78,7 +77,6 @@ fn name(p: P) -> String {
 '''
 
 [[step]]
-strata = ["--file", "m.strata", "verify", "--no-race"]
+strata = ["--file", "m.strata", "check"]
 fails = true
-has = ["no match arm for Modulo", "add the missing arm"]
-lacks = ["a bug in the prover"]
+has = ["error in m.name: non-exhaustive match on `m.Op`: `Modulo` is not covered"]

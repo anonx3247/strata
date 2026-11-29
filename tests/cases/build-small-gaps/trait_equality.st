@@ -38,7 +38,7 @@ fn main() {
   for (i, x) in enumerate(xs) {
     print(f"{i}: {x.area()}")
   }
-  for 0 in [0, 0] {
+  for _ in [0, 0] {
     print("zero")
   }
 }

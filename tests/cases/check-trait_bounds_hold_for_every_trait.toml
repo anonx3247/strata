@@ -1,0 +1,85 @@
+# A trait bound and a trait method's obligation are checked for every trait:
+# one std declares, a derivable one (`Json`), one implemented for every type
+# that meets a bound (`impl[T: Named] Label for T`), and for generic and
+# compound types (`Box[Int]`, `List[Item]`). An `impl` for a generic type
+# applies when its bounds on the arguments hold. A `Result` is no value
+# its `Ok` would be (`stringify(x.to_json())`).
+
+[[step]]
+save = "p.strata"
+text = '''
+from std.json use Json, stringify
+
+trait Price {
+  fn price(self) -> Int
+}
+
+trait Named {
+  fn name(self) -> String
+}
+
+trait Label {
+  fn label(self) -> String
+}
+
+impl[T: Named] Label for T {
+  fn label(self) -> String = self.name()
+}
+
+type Item = { cost: Int }
+
+impl Price for Item {
+  fn price(self) -> Int = self.cost
+}
+
+impl Named for Item {
+  fn name(self) -> String = "item"
+}
+
+derive Json for Item
+
+type Box[T] = { v: T }
+
+type Plain = { n: Int }
+
+fn total[T: Price](x: T) -> Int = x.price()
+
+fn tagged[T: Label](x: T) -> String = x.label()
+
+fn saved[T: Json](_x: T) -> Int = 0
+
+fn generic_obligation(b: Box[Int]) -> Int = price(b)
+
+fn list_obligation(xs: List[Item]) -> Int = price(xs)
+
+fn blanket_missing(p: Plain) -> String = tagged(p)
+
+fn derivable_missing(p: Plain) -> Int = saved(p)
+
+fn derivable_in_a_list(ps: List[Plain]) -> Int = saved(ps)
+
+fn unhandled_result(it: Item) -> String = stringify(it.to_json())
+
+fn fine(it: Item, xs: List[Item], o: Option[Int]) -> Int = total(it)
+  + price(it)
+  + byte_len(tagged(it))
+  + saved(it)
+  + saved(xs)
+  + saved(o)
+  + saved(None)
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "check"]
+fails = true
+has = [
+  "error in generic_obligation: calling `price`: `Box[Int]` does not implement `Price`",
+  "error in list_obligation: calling `price`: `List[Item]` does not implement `Price`",
+  "error in blanket_missing: calling `tagged`: `Plain` does not implement `Label`",
+  "error in derivable_missing: calling `saved`: `Plain` does not implement `std.json.Json`",
+  "error in unhandled_result: call to `std.json.stringify`, argument 1: expected `std.json.JsonValue`, found `Result[std.json.JsonValue, String]`: handle its error (`!`, `!!`, `match`)",
+  "error in derivable_in_a_list: calling `saved`: `List[Plain]` does not implement `std.json.Json`",
+]
+lacks = [
+  "error in fine",
+]

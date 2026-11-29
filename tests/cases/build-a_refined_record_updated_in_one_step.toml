@@ -1,0 +1,31 @@
+# `x = T { ..x, a: v, b: w }` on a record whose type has a refinement is
+# one update: between two field assignments `x` would hold a value of
+# neither state (here `lo` moved past `hi`), which broke the refinement.
+
+[[step]]
+save = "u.strata"
+text = '''
+/// A span, never backwards.
+type Span = { lo: Int, hi: Int } where it.lo <= it.hi
+
+/// `s` moved right by `d`.
+fn shifted(s: Span, d: Int) -> Span
+  requires d >= 0 {
+  mut x := s
+  x = Span { ..x, lo: x.lo + d, hi: x.hi + d }
+  x
+}
+
+fn main() {
+  print(shifted(Span { lo: 0, hi: 1 }, 5))
+}
+'''
+
+[[step]]
+strata = ["--file", "u.strata", "run"]
+stdout = "Span { lo: 5, hi: 6 }\n"
+
+[[step]]
+strata = ["--file", "u.strata", "verify", "shifted"]
+has = ["✓ shifted", "proven"]
+lacks = ["✗"]

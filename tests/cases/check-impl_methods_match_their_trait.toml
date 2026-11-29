@@ -1,0 +1,74 @@
+# An `impl`'s methods have their trait's signatures: as many parameters,
+# `mut` where the trait has it, the same parameter and result types (with
+# `Self` the `impl`'s type and the trait's type parameters its arguments).
+
+[[step]]
+save = "t.strata"
+text = '''
+trait Show {
+  fn show(self) -> String
+  fn width(self, n: Int) -> Int
+  fn grow(mut self, by: Int)
+  fn same(self, other: Self) -> Bool
+}
+
+trait Holds[T] {
+  fn held(self) -> T
+}
+
+type P = { x: Int }
+
+type Q = { x: Int }
+
+impl Show for P {
+  fn show(self) -> Int {
+    self.x
+  }
+  fn width(self) -> Int {
+    1
+  }
+  fn grow(self, by: Int) {
+  }
+  fn same(self, other: Q) -> Bool {
+    self.x == other.x
+  }
+}
+
+impl Show for Q {
+  fn show(self) -> String {
+    "q"
+  }
+  fn width(self, n: Int) -> Int {
+    n
+  }
+  fn grow(mut self, by: Int) {
+    self.x += by
+  }
+  fn same(self, other: Q) -> Bool {
+    self.x == other.x
+  }
+}
+
+impl Holds[Int] for P {
+  fn held(self) -> String {
+    "p"
+  }
+}
+
+impl Holds[Int] for Q {
+  fn held(self) -> Int {
+    self.x
+  }
+}'''
+
+[[step]]
+strata = ["--file", "t.strata", "check"]
+fails = true
+has = [
+  "error in impl Show for P: `show` returns `Int`, but trait `Show` declares `String`",
+  "error in impl Show for P: `width` has 1 here, but trait `Show` declares 2 (parameters, `self` included)",
+  "error in impl Show for P: `grow`, parameter `self`: `mut` in trait `Show`, but not here",
+  "error in impl Show for P: `same`, parameter `other`: `Q` here, but trait `Show` declares `P`",
+  "error in impl Holds for P: `held` returns `String`, but trait `Holds` declares `Int`",
+]
+lacks = ["error in impl Show for Q", "error in impl Holds for Q"]

@@ -1,0 +1,36 @@
+# an edit giving two definitions of one name (two `impl Pt`, a module
+# imported twice) is refused: the second would replace the first
+
+[[step]]
+strata = ["--file", "h.strata", "edit"]
+text = '''
+pub type Pt = { x: Int }
+
+impl Pt {
+  fn a(self) -> Int = self.x
+}
+
+impl Pt {
+  fn b(self) -> Int = 2
+}
+
+fn main() {
+  print(Pt { x: 1 }.a())
+}
+'''
+fails = true
+has = ["`impl Pt` is given twice"]
+
+[[step]]
+strata = ["--file", "h.strata", "edit"]
+text = '''
+use std.json as j
+
+from std.json use parse
+
+fn main() {
+  print(parse("1") is Ok)
+}
+'''
+fails = true
+has = ["`std.json` is imported twice"]

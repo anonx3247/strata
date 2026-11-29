@@ -185,3 +185,144 @@ fn chained(xs: List[Int]) -> Int
 [[step]]
 run = ["sh", "-c", "perl -e 'alarm 60; exec @ARGV' \"$STRATA\" --file chained.strata verify --no-cache"]
 has = ["✓ chained"]
+
+# a nine-arm match on a variable of a union holding another union
+# (std.agent's `Chunk`, with `AgentError`'s members as arms): each arm's
+# narrowed value was merged back into the variable after the match, a
+# union of unions at each arm (past 6 GB in 14 s); a variable no arm
+# changes keeps its value
+[[step]]
+save = "chunk.strata"
+text = '''
+from std.agent use Chunk, TextChunk, ReasoningChunk, ToolCall, End, ApiError, BadReply, Refused, OutOfTokens, TooManyTurns
+
+fn kind(c: Chunk) -> Int {
+  match c {
+    TextChunk(_) => 1,
+    ReasoningChunk(_) => 2,
+    ToolCall => 3,
+    End(_) => 4,
+    ApiError => 5,
+    BadReply => 6,
+    Refused => 7,
+    OutOfTokens => 8,
+    TooManyTurns => 9,
+    _ => 10,
+  }
+}
+'''
+
+[[step]]
+run = ["sh", "-c", "perl -e 'alarm 20; exec @ARGV' \"$STRATA\" --file chunk.strata verify --no-cache"]
+has = ["✓ kind"]
+
+# a number changed in one branch of each of 32 `if`s: the merged value held
+# the one before twice, so its text doubled at each (40 went past 5 GB in
+# 5 s); a long merged value is named once
+[[step]]
+save = "steps.strata"
+text = '''
+fn steps(y: Int, x0: Int) -> Int ensures it >= x0 && it <= x0 + 32 {
+  mut x := x0
+  if y > 1 { x = x + 1 }
+  if y > 2 { x = x + 1 }
+  if y > 3 { x = x + 1 }
+  if y > 4 { x = x + 1 }
+  if y > 5 { x = x + 1 }
+  if y > 6 { x = x + 1 }
+  if y > 7 { x = x + 1 }
+  if y > 8 { x = x + 1 }
+  if y > 9 { x = x + 1 }
+  if y > 10 { x = x + 1 }
+  if y > 11 { x = x + 1 }
+  if y > 12 { x = x + 1 }
+  if y > 13 { x = x + 1 }
+  if y > 14 { x = x + 1 }
+  if y > 15 { x = x + 1 }
+  if y > 16 { x = x + 1 }
+  if y > 17 { x = x + 1 }
+  if y > 18 { x = x + 1 }
+  if y > 19 { x = x + 1 }
+  if y > 20 { x = x + 1 }
+  if y > 21 { x = x + 1 }
+  if y > 22 { x = x + 1 }
+  if y > 23 { x = x + 1 }
+  if y > 24 { x = x + 1 }
+  if y > 25 { x = x + 1 }
+  if y > 26 { x = x + 1 }
+  if y > 27 { x = x + 1 }
+  if y > 28 { x = x + 1 }
+  if y > 29 { x = x + 1 }
+  if y > 30 { x = x + 1 }
+  if y > 31 { x = x + 1 }
+  if y > 32 { x = x + 1 }
+  x
+}
+'''
+
+[[step]]
+run = ["sh", "-c", "perl -e 'alarm 20; exec @ARGV' \"$STRATA\" --file steps.strata verify --no-cache"]
+has = ["✓ steps                    proven (1 check)"]
+
+# core code reading a `builtin thread static` was run by the JIT, which
+# sets up no thread-local storage: the run aborted (`_tlv_bootstrap_error`).
+# It isn't run now (not fuzzed, replayed or cross-checked), and is still
+# proven
+[[step]]
+run = ["sh", "-c", "perl -e 'alarm 120; exec @ARGV' \"$STRATA\" --file \"$ROOT/core\" verify --no-cache core.run.run"]
+has = ["✓ core.run.run"]
+
+# the fuzzer, with a solver that proves nothing: a function taking a
+# `mut` record of collections and returning a value (once a crash in the
+# fuzz harness, strata-bench 0.3.4's order book), and a program method
+# named like a built-in beside a call of the built-in (once signal 10/11 in
+# `jit_fuzz_case`), are fuzzed
+[[step]]
+write = "unknown-solver"
+text = '''
+#!/bin/sh
+if [ "$1" = "--version" ]; then echo unknown 1.0; exit 0; fi
+awk '/^\(check-sat/ { print "unknown"; next } /^\(echo/ { print "@@answered"; next } /^\(get-info/ { print "unsupported"; next } /^\(get-(value|model)/ { print "(error \"model is not available\")"; next } /^\(/ { print "success" }'
+'''
+
+[[step]]
+run = ["chmod", "755", "unknown-solver"]
+
+[[step]]
+save = "book.strata"
+text = '''
+from std.collections use SortedSet
+
+type Level = { queue: List[Int], head: Natural, live: Int }
+
+type Book = {
+  orders: Dict[Int, Int],
+  levels: Dict[Int, Level],
+  bids: SortedSet[Int],
+  used: Set[Int],
+  clock: Natural,
+  out: List[String],
+}
+
+fn bump(mut b: Book, k: Int) -> Int ensures it >= 7 {
+  b.clock += 1
+  mut b.orders.insert(k, k)
+  mut b.used.insert(k)
+  mut b.bids.insert(k)
+  b.out = b.out + ["x"]
+  len(b.orders)
+}
+
+type A = { x: Int }
+
+impl A {
+  fn max(self) -> Int { self.x }
+}
+
+fn t(k: Float) -> Float ensures it >= 1.0 = max(k, 1.0)
+'''
+
+[[step]]
+run = ["sh", "-c", "STRATA_SOLVER=\"$TMP/unknown-solver\" perl -e 'alarm 60; exec @ARGV' \"$STRATA\" --file book.strata verify --no-cache"]
+fails = true
+has = ["✗ bump                     Ensures violation (found by the fuzzer)", "~ t                        fuzzed: 200 cases"]

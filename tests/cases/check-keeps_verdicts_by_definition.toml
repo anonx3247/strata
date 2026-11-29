@@ -68,9 +68,25 @@ strata = ["check"]
 env = { STRATA_CACHE = "$TMP/cache" }
 has = ["warning: in `dropped`: `_ := r()` throws away a `Result`", "ok: 10 definitions check"]
 
-# a signature change: its caller is checked again
+# compile-time values kept that don't decode (std's, read when std is
+# compiled again): computed again, and kept again
 [[step]]
-strata = ["--file", "orders.strata", "edit"]
+run = ["sh", "-c", "rm -r cache/std-library cache/std-library-of; for f in cache/comptime/*; do printf junk > \"$f\"; done; ls cache/comptime | grep -vc '.strata$'"]
+lacks = ["0"]
+
+[[step]]
+strata = ["check"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["ok: 10 definitions check"]
+
+[[step]]
+run = ["sh", "-c", "grep -l junk cache/comptime/* | wc -l | tr -d ' '"]
+out = "0\n"
+
+# a signature change: its caller is checked again (`--as-given`: `edit`
+# would refuse it, since it breaks the caller)
+[[step]]
+strata = ["--file", "orders.strata", "edit", "--as-given"]
 text = '''
 pub fn price(n: Int) -> String {
   "x" + to_string(n)
@@ -87,7 +103,7 @@ has = ["error in twice: `+` operands: expected `String`, found `Int`"]
 # a body change of a refinement's predicate: what relies on the refinement
 # is checked again
 [[step]]
-strata = ["--file", "orders.strata", "edit"]
+strata = ["--file", "orders.strata", "edit", "--as-given"]
 text = '''
 pub fn ok(x: Int) -> Bool {
   x < 3
