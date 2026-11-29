@@ -1,0 +1,22 @@
+# std.http's `Body.read_line` reads a body of 131,075 short lines in linear
+# time: a version that scanned and copied what was left of its buffer for
+# each line took 13 s on 256 KB, past the limit of 5 s here. A `\r\n` line,
+# an empty line and a last line without `\n` are read too.
+
+[[step]]
+save = "server.strata"
+from = "server.st"
+
+[[step]]
+save = "client.strata"
+from = "client.st"
+
+[[step]]
+strata = ["build", "server.strata", "-o", "server", "--no-verify"]
+
+[[step]]
+strata = ["build", "client.strata", "-o", "client", "--no-verify"]
+
+[[step]]
+run = ["sh", "-c", "rm -f port; ./server > server.out 2>&1 & s=$!; trap 'kill $s 2>/dev/null' EXIT; perl -e 'alarm 5; exec @ARGV' ./client"]
+stdout = "line 131073: [é]\nline 131074: []\nline 131075: [last]\n131075 lines\n"

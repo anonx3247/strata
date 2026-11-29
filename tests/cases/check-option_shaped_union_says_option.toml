@@ -1,0 +1,33 @@
+# a union of `Option`'s own variants adds nothing: the one error says it is
+# `Option[Int]`; `distinct` makes it a type of its own
+
+[[step]]
+save = "a.strata"
+text = '''
+pub type Answer = Some(Int) | None
+
+fn main() {
+  print(1)
+}
+'''
+
+[[step]]
+strata = ["--file", "a.strata", "check"]
+fails = true
+has = ["adds nothing: it is `Option[Int]`"]
+lacks = ["unknown type"]
+
+[[step]]
+save = "b.strata"
+text = '''
+distinct type Answer = Some(Int) | None
+
+fn main() {
+  a := Answer(Some(3))
+  print(a.value)
+}
+'''
+
+[[step]]
+strata = ["--file", "b.strata", "check"]
+has = ["ok"]

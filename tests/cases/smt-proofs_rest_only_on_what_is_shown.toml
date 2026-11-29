@@ -1,0 +1,74 @@
+# What `verify` proves rests only on what it has shown: an equation is
+# unfolded only for a function shown to end, a lemma resting on a
+# `terminates` mark is assumed, a function whose `ensures` stays a check
+# is seen by its contract, a parameter's refinement naming an earlier
+# parameter is checked with the call's arguments, and a function value's
+# arguments are checked at each call.
+[[step]]
+save = "t.strata"
+text = '''
+/// Marked as ending, though it never does.
+fn bad(n: Int) -> Int
+  terminates {
+  bad(n) + 1
+}
+
+/// Its first `ensures` is false: `bad`'s equation would prove it.
+fn liar(n: Int) -> Int
+  ensures it == 5
+  ensures bad(n) == bad(n) {
+  3
+}
+
+/// Marked as ending; not shown to.
+fn spin(n: Int) -> Int
+  terminates {
+  mut k := n
+  loop {
+    if k <= 1 {
+      break
+    }
+    k = k - 1
+  }
+  0
+}
+
+/// A lemma resting on `spin`'s mark.
+lemma spin_zero(n: Int)
+  ensures spin(n) == 0 {
+  ()
+}
+
+/// Fails when run for `n <= 100`: its `ensures` stays a check.
+fn checked(n: Int) -> Int
+  ensures it > 100 {
+  n
+}
+
+/// True only where `checked` doesn't fail.
+fn same(n: Int) -> Int
+  ensures checked(n) == n {
+  n
+}
+
+/// The `i`th of `n` slots.
+fn at(n: Int, i: Int where it >= 0 && it < n) -> Int = n - i
+
+/// `i` below `n`.
+fn uses() -> Int = at(5, 3)
+
+/// `f` of minus one, for an `f` of naturals.
+fn app_neg(f: (Natural) -> Natural) -> Natural = f(-1)
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--cases", "20"]
+any_code = true
+has = [
+  "✗ liar",
+  "≈ spin_zero                assumed: a lemma is proven only once it is shown to terminate",
+  "✗ same                     Ensures violation (found by the solver)",
+  "✓ uses",
+  "✗ app_neg",
+]
+lacks = ["bug in the prover", "found by the cross-check"]

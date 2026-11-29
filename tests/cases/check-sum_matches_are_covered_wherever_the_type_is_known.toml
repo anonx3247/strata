@@ -1,0 +1,112 @@
+# A match on a value of sum type is checked for coverage and for its
+# patterns' types wherever the checker knows the type: a local, a field, a
+# nested pattern (`Circle(0)`, `Some(Ok(n))`), a `Bool`, a built-in's result.
+
+[[step]]
+save = "s.strata"
+text = '''
+type Shape = | Circle(Int) | Square(Int) | Tri
+
+type Holder = { s: Shape }
+
+type Pt = { x: Int, y: Int }
+
+fn local_match(n: Int) -> Int {
+  s := if n > 0 {
+    Circle(n)
+  } else {
+    Tri
+  }
+  match s {
+    Circle(r) => r,
+  }
+}
+
+fn field_match(h: Holder) -> Int {
+  match h.s {
+    Circle(r) => r,
+    Tri => 0,
+  }
+}
+
+fn nested_literal(s: Shape) -> Int {
+  match s {
+    Circle(0) => 0,
+    Square(x) => x,
+    Tri => 1,
+  }
+}
+
+fn nested_option(x: Option[Result[Int, String]]) -> Int {
+  match x {
+    Some(Ok(n)) => n,
+    None => 0,
+  }
+}
+
+fn nested_unreachable(x: Option[Result[Int, String]]) -> Int {
+  match x {
+    Some(_) => 1,
+    Some(Ok(n)) => n,
+    None => 0,
+  }
+}
+
+fn literal_of_another_type(s: Shape) -> Int {
+  match s {
+    Circle("a") => 0,
+    Square(true) => 1,
+    _ => 2,
+  }
+}
+
+fn field_of_none(p: Pt) -> Int {
+  match p {
+    Pt { z: 1, .. } => 1,
+    _ => 0,
+  }
+}
+
+fn flag(b: Bool) -> Int {
+  c := !b
+  match c {
+    true => 1,
+  }
+}
+
+fn looked_up(d: Dict[String, Int], k: String) -> Int {
+  match get(d, k) {
+    Some(v) => v,
+  }
+}
+
+fn covered(h: Holder, x: Option[Result[Int, String]]) -> Int {
+  a := match h.s {
+    Circle(0) => 0,
+    Circle(r) => r,
+    Square(_) | Tri => 1,
+  }
+  b := match x {
+    Some(Ok(n)) => n,
+    Some(Err(_)) => 0,
+    None => 0,
+  }
+  a + b
+}'''
+
+[[step]]
+strata = ["--file", "s.strata", "check"]
+fails = true
+has = [
+  "error in local_match: non-exhaustive match on `Shape`: `Square` is not covered",
+  "error in field_match: non-exhaustive match on `Shape`: `Square` is not covered",
+  "error in nested_literal: non-exhaustive match on `Shape`: `Circle(where it <= -1)` is not covered",
+  "error in nested_option: non-exhaustive match on `Option[Result[Int, String]]`: `Some(Err)` is not covered",
+  "error in nested_unreachable: unreachable match arm `Some(Ok(n))`: the arms above already cover it",
+  "error in literal_of_another_type: pattern `\"a\"`: expected `Int`, found `String`",
+  "error in literal_of_another_type: pattern `true`: expected `Int`, found `Bool`",
+  "error in field_of_none: pattern `Pt {..}`: `Pt` has no field `z`",
+  "error in flag: non-exhaustive match on `Bool`: `false` is not covered",
+  "error in looked_up: non-exhaustive match on `Option[Int]`: `None` is not covered",
+]
+lacks = ["error in covered", "unreachable match arm `_`"]

@@ -134,7 +134,7 @@ capture = "b2.st"
 has = ["surface(s, s) * 2"]
 lacks = ["rect_area"]
 
-# a rename the other side's code can't follow (a local would capture the new name) is left alone
+# a rename whose new name a local of the other side's code would capture
 [[step]]
 run = ["git", "checkout", "-q", "main"]
 env = { "GIT_AUTHOR_NAME" = "t", "GIT_AUTHOR_EMAIL" = "t@example.com", "GIT_COMMITTER_NAME" = "t", "GIT_COMMITTER_EMAIL" = "t@example.com" }
@@ -171,19 +171,16 @@ run = ["git", "commit", "-q", "-am", "padded"]
 env = { "GIT_AUTHOR_NAME" = "t", "GIT_AUTHOR_EMAIL" = "t@example.com", "GIT_COMMITTER_NAME" = "t", "GIT_COMMITTER_EMAIL" = "t@example.com" }
 
 [[step]]
-run = ["git", "rev-parse", "HEAD"]
-capture = "head"
-
-[[step]]
 strata = ["sync", "main"]
 env = { "GIT_AUTHOR_NAME" = "t", "GIT_AUTHOR_EMAIL" = "t@example.com", "GIT_COMMITTER_NAME" = "t", "GIT_COMMITTER_EMAIL" = "t@example.com" }
-fails = true
-has = ["doesn't check", "b.padded"]
+has = ["merged main"]
 
+# (the merge reads the call by its id, as main names it, and writes it in
+# full past the local that would capture it)
 [[step]]
 strata = ["view", "b"]
-has = ["surface(s, s) + extent"]
+has = ["a.extent(s, s) + extent"]
 
 [[step]]
-run = ["git", "rev-parse", "HEAD"]
-out_file = "head"
+strata = ["check"]
+has = ["ok"]

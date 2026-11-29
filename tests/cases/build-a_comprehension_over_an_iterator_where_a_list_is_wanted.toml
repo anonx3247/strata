@@ -1,0 +1,37 @@
+# A comprehension over an iterator is lazy; where a list is wanted (a
+# field, a function's result, a local) it is the list it gives
+# (`to_list`), under `run` and built.
+
+[[step]]
+save = "c.strata"
+text = '''
+type Held = { bytes: List[Int] }
+
+/// Through a local.
+fn through(s: String) -> List[Int] {
+  ys := [b + 1 for b in s.bytes()]
+  ys
+}
+
+/// Directly.
+fn direct(s: String) -> List[Int] = [b + 1 for b in s.bytes()]
+
+fn main() {
+  h := Held { bytes: [b for b in "abc".bytes()] }
+  print(h.bytes)
+  print(through("ab"))
+  print(direct("ab"))
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "run"]
+stdout = "[97, 98, 99]\n[98, 99]\n[98, 99]\n"
+
+[[step]]
+strata = ["--file", "c.strata", "build", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "[97, 98, 99]\n[98, 99]\n[98, 99]\n"

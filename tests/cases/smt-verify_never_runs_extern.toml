@@ -12,13 +12,13 @@ extern c fn mkdir(path: String, mode: I32) -> I32
 
 /// Makes a folder, through C.
 fn make(name: String) -> I32
-  ensures len(name) < 1000 {
+  ensures byte_len(name) < 1000 {
   mkdir("verify-extern-probe-" + name, 493.wrap_i32())
 }
 
 /// Reaches C through `make`.
 fn outer(name: String) -> Bool
-  ensures len(name) < 10 {
+  ensures byte_len(name) < 10 {
   make(name) == 0.wrap_i32()
 }
 
@@ -33,8 +33,8 @@ fn proven_caller(name: String) -> Int where it == 1 {
 run = ["sh", "-c", "cd \"$TMP\" && STRATA_CACHE=\"$TMP/cache\" \"$STRATA\" verify --no-cache \"$TMP/c.strata\""]
 any_code = true
 has = [
-  "- make                     skipped: not run: reaches `extern c` `mkdir`; not proven: ensures len(name) < 1000",
-  "- outer                    skipped: not run: reaches `extern c` `mkdir` (via make); not proven: ensures len(name) < 10: the solver found a possible counterexample",
+  "- make                     skipped: not run: reaches `extern c` `mkdir`; not proven: ensures byte_len(name) < 1000",
+  "- outer                    skipped: not run: reaches `extern c` `mkdir` (via make); not proven: ensures byte_len(name) < 10: the solver found a possible counterexample",
   "✓ proven_caller            proven",
 ]
 

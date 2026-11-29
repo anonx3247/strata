@@ -1,17 +1,6 @@
 # std.sqlite
 
-SQLite databases through the system's libsqlite3.
-`main` asks for `Sqlite` and passes the `Connection` on as a `Database`, so tests can use an in-memory database or a mock.
-
 ## Types
-
-### Null
-
-```rust
-type Null
-```
-
-SQL's NULL, as a type of its own.
 
 ### SqlValue
 
@@ -22,6 +11,53 @@ type SqlValue = KeyValue | Float | Bool | Null
 A value crossing to SQLite or back: SQLite's storage classes, plus `Bool`.
 A `Bool` is stored as 0 or 1 and read back as an `Int`.
 Not supported: blobs. SQL's `hex` and `unhex` pass them as text.
+
+### KeyValue
+
+```rust
+type KeyValue = Int | String
+```
+
+A key as the model `Database.rows` holds it: a key of one integer
+column its value (a `Bool`'s 0 or 1), of one text column its text, any
+other (a `REAL` column, a key of several columns) its values written out
+(`[1, "a"]`).
+
+### Null
+
+```rust
+type Null
+```
+
+SQL's NULL, as a type of its own.
+
+### Sqlite
+
+```rust
+capability Sqlite {
+  /// The database in the file `path`, created if missing.
+  fn open(path: String) -> Result[Connection, SqlError]
+  /// A new, empty database in memory, gone once closed.
+  fn memory() -> Result[Connection, SqlError]
+    assumed ensures match it {
+      Ok(c) => len(c.rows()) == 0,
+      Err(_) => true,
+    }
+  /// The SQLite library's version, such as `3.51.0`.
+  fn version() -> String
+}
+```
+
+SQLite itself. Only the runtime makes one, for `main` and tests that ask
+for it.
+
+### Connection
+
+```rust
+type Connection = { handle: Sqlite3, path: String }
+```
+
+A database SQLite opened with `sqlite.open(path)`. Close it when done.
 
 ### SqlError
 
@@ -51,26 +87,6 @@ type SqlError =
 
 Why a database operation failed.
 
-### Sqlite
-
-```rust
-capability Sqlite {
-  /// The database in the file `path`, created if missing.
-  fn open(path: String) -> Result[Connection, SqlError]
-  /// A new, empty database in memory, gone once closed.
-  fn memory() -> Result[Connection, SqlError]
-    assumed ensures match it {
-      Ok(c) => len(c.rows()) == 0,
-      Err(_) => true,
-    }
-  /// The SQLite library's version, such as `3.51.0`.
-  fn version() -> String
-}
-```
-
-SQLite itself. Only the runtime makes one, for `main` and tests that ask
-for it.
-
 ### Row
 
 ```rust
@@ -78,14 +94,6 @@ type Row = { values: List[SqlValue] }
 ```
 
 A result row's values, by column.
-
-### Connection
-
-```rust
-type Connection = { handle: Sqlite3, path: String }
-```
-
-A database SQLite opened with `sqlite.open(path)`. Close it when done.
 
 ### Statement
 
@@ -96,16 +104,13 @@ type Statement = { handle: Sqlite3Stmt, sql: String }
 A prepared statement from `db.prepare(sql)`. Bind its parameters, step
 through its rows, read their columns. Finalize it when done.
 
-### KeyValue
+### SqlOrder
 
 ```rust
-type KeyValue = Int | String
+type SqlOrder[T] = { ordered: Bool }
 ```
 
-A key as the model `Database.rows` holds it: a key of one integer
-column its value (a `Bool`'s 0 or 1), of one text column its text, any
-other (a `REAL` column, a key of several columns) its values written out
-(`[1, "a"]`).
+Whether SQL orders values of `T` as Strata does.
 
 ## Methods
 
@@ -131,7 +136,17 @@ Column `i` as an integer.
 fn float(self, i: Int) -> Result[Float, SqlError]
 ```
 
-Column `i` as a float. An integer column converts.
+Column `i` as a float. An integer column converts (SQLite's are 64-bit; a larger `Int`, which no column holds, is `WrongType`).
+
+### Row.real
+
+```rust
+fn real(self, i: Int) -> Result[Real, SqlError]
+```
+
+Column `i` as an exact `Real`: text as `Real` writes it (`0.1`,
+`1/3`, how `Real`s are stored), an integer, or a float by its
+shortest digits.
 
 ### Row.text
 
@@ -269,6 +284,9 @@ Frees the statement. It can't be used after.
 trait Sql {
   /// This value as SQLite stores it.
   fn to_sql(self) -> SqlValue
+  /// Whether SQL orders these values as Strata does (`<`, `ORDER BY`): not a
+  /// `Real`, stored as its exact text.
+  fn sql_order() -> SqlOrder[Self]
 }
 ```
 
@@ -336,3 +354,4 @@ The `KeyValue` of a row's key: its columns' values, in order.
 - `impl Sql for Bool`
 - `impl[T: Sql] Sql for Option[T]`
 - `impl Database for Connection`
+- `impl Sql for Real`: A `Real` is stored exactly, as text (`0.1`, `1/3`): SQLite's `REAL` is a `Float`.
