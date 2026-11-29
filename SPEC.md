@@ -2256,7 +2256,6 @@ fn spread(cap np: Numpy, xs: List[f64]) -> f64 {
 
   - A Python `int` crosses as `Int`: both are unbounded.
   - A call that raises an exception, or a result that isn't of its declared type, gives `Err` of the library's error type.
-  - A Python or TypeScript value without a declared type is a handle. Its methods and attributes are reached by name (`obj.call("fit", args)`), and each gives a `Result`.
 - `isolated = true` in a Python dependency's entry runs it in a worker process instead, with values as JSON: a crash in a Python extension then ends the worker, not the program.
 - **Notes.** A library's declarations don't say which calls block, which are pure, which function frees a handle, or what a function promises. The binding's defaults are the safe ones: not `pure` (never fuzzed), not `blocking` (in place, reported by `--stalls`), handles never freed. A package states what the library doesn't in its module `foreign.NAME` (`foreign/sqlite.strata`), in Strata:
 
@@ -2289,6 +2288,41 @@ law versions_agree()
 - `extern rust`, `extern python` and `extern ts` declarations are the forms bindings to those languages are written and shown in. A program can't declare a new one: a function of those languages is reached only through its library's binding, and a notes module may only replace a declaration the binding has (to give a Python function the types its hints lack, for example). Only `extern c` may be written in any module, one function at a time.
 - Each importer is to try in the lab, C first.
 
+#### Foreign values and foreign objects
+
+What crosses from a foreign library is one of two kinds.
+
+- **Foreign values** are data the binding can convert: numbers, strings, lists, dicts, tuples, dataclasses, C structs, Rust structs and enums it can mirror. They are copied into Strata values, with no identity, and are used like any value.
+- **Foreign objects** are everything else: a NumPy array, a scikit-learn model, a Rust `regex::Regex`, a C pointer to a struct the program doesn't own. Each is held by a **handle**.
+
+```strata
+fn fit_line(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[List[f64], PythonError] {
+  model := sk.linear_model.LinearRegression()
+  model.fit(x, y)?
+  slope := model.coef_()?
+  model.predict(x)
+}
+```
+
+- **A handle is a capability** (section 6.9). The library's capability, or another handle's method, gives one: `sk.linear_model.LinearRegression()`. It follows every rule of section 6.9: it is held only in parameters and locals, or in a structural record of capabilities, never in a named record's field or a list; it is passed with `cap`; a lambda can't capture it; a test can mock it. A function that touches a foreign object says so in its signature.
+- **Methods** come from the library's declarations (a class's stubs, a Rust `impl`, nothing for C) and are called as Strata methods.
+  - A Python method can always raise, so it gives `Result[T, PythonError]`. A TypeScript method gives `Result[T, TsError]`.
+  - A Rust method gives what Rust gives. A Rust panic is caught at the boundary and gives `Err` of the binding's error type.
+- **Fields and attributes.**
+  - A Rust `pub` field, and a field of a C struct reached through a handle, are read with field syntax, `matcher.pattern`: reading one runs no code.
+  - A Python attribute is read with a method call, `model.coef_()`, and gives a `Result`: reading it can run code (a `@property`) and raise. Setting one is `mut model.set_coef_(v)`.
+- **Operators and protocols** map onto core's traits:
+  - Python's `__add__` … `__pow__`, `__eq__`, `__lt__`, `__getitem__`, `__setitem__`, `__iter__`, `__len__` and `__str__` become `Add` … `Pow`, `Eq`, `Ord`, `Index`, iteration, `len` and `Display`. `a + b` adds two NumPy arrays.
+  - Rust's `std::ops` traits, `PartialEq`, `PartialOrd`, `Display` and `Iterator` map the same way.
+- **Lifetime.** A Python or Rust handle is counted like any Strata block (section 10.1). When the last reference goes, the binding releases the Python reference, or runs the Rust `Drop`. No `close` is written. A C handle is never freed by Strata: it is a `Resource` when a note names its `close` (section 11.1), since a header doesn't say who frees what.
+- **Across tasks.**
+  - Every Python object lives in the interpreter, on its `OwnThread` actor. A call on a handle, from any task, is a request to that actor, and the calling task parks until the answer comes. Any task may hold a Python handle.
+  - A Rust handle may be given to another task only if its type is `Send`, which rustdoc states. Otherwise it stays in the task that made it.
+  - A C handle may be given to another task unless a note says otherwise.
+  - TypeScript objects live in the worker, and calls are requests to it, as for Python.
+- **Without types.** A Python or TypeScript object with no declared type is a handle of type `PyObject` or `TsObject`. It is reached by name: `obj.call("fit", args)`, `obj.get("coef_")`. Each gives a `Result` holding a converted value or another handle.
+- **No identity in Strata's sense.** A handle has no `==` or hash of its own, only the foreign `__eq__` or `PartialEq` mapped to `Eq` where the library has one. `same(a, b)` says whether two handles hold the same object.
+
 ### 11.3 To try in the lab
 
 - `pure` externs: fuzzed only when marked, and pure functions over them.
@@ -2296,6 +2330,7 @@ law versions_agree()
 - `Resource`, with `Sender` as one of them.
 - The importers: C headers through clang first, then Rust, Python and TypeScript. Each is measured on a real library: sqlite3, `regex`, NumPy, zod.
 - Notes modules: an extern replaced, an `impl` for a binding's type, a law `by assume`.
+- Foreign objects as capabilities: methods, Rust and C fields read with field syntax, Python attributes as methods, operators and protocols mapped onto core's traits, counted handles released on the last reference (Python's reference, Rust's `Drop`), Python calls as requests to the interpreter's actor, `Send` deciding which Rust handles cross tasks, `PyObject` and `TsObject` for untyped objects. Measured on NumPy arrays and a scikit-learn model, and on `regex::Regex`.
 
 ### 11.4 Laws
 
@@ -2316,6 +2351,20 @@ law notes_agree(note: Definition, library: Library)
 law fuzz_only_pure(f: Definition where is_extern(it), run: VerifyRun)
   requires runs(run, f)
   holds is_pure_extern(f)
+
+// checked: a foreign object's handle is held only where a capability may be
+law handles_are_capabilities(d: Definition, n: NodeIndex)
+  requires is_foreign_handle(type_of(d, n))
+  holds holds_capability_only(d, n)
+
+// a Python or Rust object is released exactly once, when its last handle goes
+law released_once(run: Run, o: ForeignObject)
+  requires ended(run)
+  holds count(releases(run, o)) == 1 && released_after_last_handle(run, o)
+
+// a non-Send Rust handle never reaches another task
+law send_respected(run: Run, h: Handle where !is_send(rust_type(it)))
+  holds tasks_holding(run, h).length() <= 1
 
 // checked: a CString argument holds no NUL
 law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
