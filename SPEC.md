@@ -2,7 +2,7 @@
 
 This document specifies the Strata language as the rebuild implements it. Each section states the rules exactly; nothing is left to convention. Where a rule is a law, it is written as a law.
 
-Notation. Grammars are EBNF: `=` defines, `|` separates choices, `[ x ]` is optional, `{ x }` repeats zero or more times, `"x"` is literal text, `'a'..'z'` is a range of characters, and `-` removes a set (`any - "\""`). A rule is followed by an example.
+Notation. Code examples follow section 2's syntax, and functions they call with unnamed arguments (the helpers laws use, such as `lex(s)` or `in_scope(d, b, u)`) are taken to declare `_` parameters. Grammars are EBNF: `=` defines, `|` separates choices, `[ x ]` is optional, `{ x }` repeats zero or more times, `"x"` is literal text, `'a'..'z'` is a range of characters, and `-` removes a set (`any - "\""`). A rule is followed by an example.
 
 ## 1. Lexical structure
 
@@ -222,7 +222,7 @@ Two tokens are equal when their kinds, values and `space_before` are equal. Posi
 The lexer and the token printer `render` are tied by a law, proven as rule 14 asks:
 
 ```strata
-law lex_render(ts: Tokens) requires lexable(ts) holds lex(render(ts)) == Ok(ts)
+law lex_render(ts: Tokens where lexable(it)) holds lex(render(ts)) == Ok(ts)
 ```
 
 - `lexable(ts)` holds for every token list that `lex` can return. So for any text `s` that lexes, `lex(s)! |> render |> lex == lex(s)`.
@@ -240,13 +240,12 @@ Further laws, sketched. Each is proven on the lexer's code (rule 14).
 
 ```strata
 // tokens come in the order of the text, and never overlap
-law tokens_in_order(s: String, i: u32)
-  requires lex(s) is Ok && i + 1 < len(lex(s)!)
+law tokens_in_order(s: String where lex(it) is Ok, i: u32)
+  requires i + 1 < len(lex(s)!)
   holds end_of(lex(s)![i]) <= start_of(lex(s)![i + 1])
 
 // an identifier is never a keyword
-law identifiers_are_not_keywords(t: Token)
-  requires t is Identifier
+law identifiers_are_not_keywords(t: Token where it is Identifier)
   holds !is_keyword(t.text)
 
 // a string's value survives rendering
@@ -616,23 +615,21 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 
 ```strata
 // printing then reading gives back the stored tree, under every setting
-law stored_round_trip(t: Module, view: Settings)
-  requires stored(t)
+law stored_round_trip(t: Module where stored(it), view: Settings)
   holds print(t, view) |> parse |> desugar |> elaborate == Ok(t)
 
 // text the printer wrote prints the same again
-law printing_is_stable(t: Module, view: Settings)
-  requires stored(t)
+law printing_is_stable(t: Module where stored(it), view: Settings)
   holds print(t, view) |> parse |> desugar |> elaborate |> print(_!, view) == print(t, view)
 
 // the printer chooses a sugar only where reading it back gives the same node
 law sugar_choice(n: Node, context: Context, view: Settings, text: String)
   requires chosen_sugar(n, context, view) == Some(text)
-  holds text |> parse_node |> desugar |> elaborate_in(context: context) == Ok(n)
+  holds text |> parse_node |> desugar |> elaborate_in(context) == Ok(n)
 
 // one tree for each text: two stored trees never print the same under one setting
-law print_injective(a: Module, b: Module, view: Settings)
-  requires stored(a) && stored(b) && print(a, view) == print(b, view)
+law print_injective(a: Module where stored(it), b: Module where stored(it), view: Settings)
+  requires print(a, view) == print(b, view)
   holds a == b
 
 // each sugar's builder and reader are inverse (one pair per form)
@@ -1022,8 +1019,7 @@ with {
 - A stored tree has no markers. A `Call`'s target and a node's type are known in every stored tree.
 
 ```strata
-law stored_has_no_markers(d: Definition)
-  requires stored(d)
+law stored_has_no_markers(d: Definition where stored(it))
   holds !any_node(d, n -> n is Inferred)
 ```
 
@@ -1057,8 +1053,7 @@ law shared_fields_one_id(s: SumType, f: Id)
   holds s.members.all(m -> has_field(m, f))
 
 // every stored tree is well typed: each node's type follows from its children's (section 6, rule 14)
-law stored_is_typed(d: Definition)
-  requires stored(d)
+law stored_is_typed(d: Definition where stored(it))
   holds well_typed(d)
 ```
 
@@ -1256,12 +1251,10 @@ The decoder checks no hash: hashes are computed when a definition is stored. `st
 ### 4.10 Laws
 
 ```strata
-law decode_encode(m: Module)
-  requires stored(m)
+law decode_encode(m: Module where stored(it))
   holds decode(encode(m)) == Ok(m)
 
-law encode_decode(b: Bytes)
-  requires decode(b) is Ok
+law encode_decode(b: Bytes where decode(it) is Ok)
   holds encode(decode(b)!) == b
 ```
 
@@ -1548,7 +1541,7 @@ impl Circle {
 ```strata
 fn largest[T: Ord](items: List[T]) -> Option[T] { … }
 
-type Patch[T: Record] = Record { fields: [for f in T.fields: Field { name: f.name, _type: Change[f._type], default: Keep }] }
+type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f._type], default: Keep } for f in T.fields] }
 ```
 
 - A function or type has type parameters, each with bounds (traits, or an open record). A value parameter (`R: s64`) takes an integer, `Bool` or atom.
@@ -1613,13 +1606,11 @@ law one_impl(p: Program, tr: TraitApplication, t: Type)
   holds count(impls_for(p, tr, t)) <= 1
 
 // a method call resolves to exactly one target, or is refused
-law one_target(p: Program, c: Call)
-  requires stored(c)
+law one_target(p: Program, c: Call where stored(it))
   holds count(targets(p, c)) == 1
 
 // every stored match covers its subject's type
-law matches_exhaustive(m: Match)
-  requires stored(m)
+law matches_exhaustive(m: Match where stored(it))
   holds covers(m.arms, m.subject._type)
 
 // key_of gives each definition its own key, and different definitions different keys
@@ -1627,8 +1618,8 @@ law ids_one_to_one(a: Definition, b: Definition)
   holds (key_of(a) == key_of(b)) == (a == b)
 
 // a sum's members never overlap, except error types meant to merge
-law sum_members_disjoint(s: SumType, a: Type, b: Type, i: u32, j: u32)
-  requires stored(s) && i != j && member(s, i) == a && member(s, j) == b && !(is_error(a) && is_error(b))
+law sum_members_disjoint(s: SumType where stored(it), a: Type, b: Type, i: u32, j: u32)
+  requires i != j && member(s, i) == a && member(s, j) == b && !(is_error(a) && is_error(b))
   holds disjoint(a, b)
 
 // a hash read while compiling is the hash the definition has
@@ -1637,18 +1628,16 @@ law hash_read_is_current(reader: Definition, d: Definition)
   holds hash_read(reader, d) == code_hash(d) && depends_on(reader, d)
 
 // every capability parameter is used, itself or through a callee
-law capabilities_used(f: Function, p: Parameter)
-  requires p.mode == Capability
+law capabilities_used(f: Function, p: Parameter where it.mode == Capability)
   holds uses(f, p)
 
 // a function shown as pure reaches no capability, extern call or spawn
-law pure_is_pure(f: Function)
-  requires shown_pure(f)
+law pure_is_pure(f: Function where shown_pure(it))
   holds !reaches_capability(f) && !reaches_extern(f) && !reaches_spawn(f)
 
 // run: a value has its node's type (preservation)
-law values_have_their_types(d: Definition, n: NodeIndex, run: Run)
-  requires stored(d) && evaluates(run, d, n)
+law values_have_their_types(d: Definition where stored(it), n: NodeIndex, run: Run)
+  requires evaluates(run, d, n)
   holds has_type(value_at(run, d, n), type_of(d, n))
 
 // run: a narrowed variable holds a value of the narrowed type where the narrowing holds
@@ -1657,8 +1646,8 @@ law narrowing_holds(d: Definition, v: NodeIndex, at: NodeIndex, run: Run)
   holds has_type(value_of(run, v, at), narrowed_type(d, v, at))
 
 // run: a variance computed for a parameter is safe for every subtype pair
-law variance_safe(g: TypeDefinition, s: Type, t: Type)
-  requires covariant(g, 0) && subtype(s, t)
+law variance_safe(g: TypeDefinition where covariant(it, 0), s: Type, t: Type)
+  requires subtype(s, t)
   holds subtype(apply(g, [s]), apply(g, [t]))
 ```
 
