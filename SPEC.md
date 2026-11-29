@@ -51,7 +51,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 
 | group | keywords |
 |---|---|
-| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `blocking` |
+| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `blocking` `model` |
 | bindings | `mut` `cap` `comptime` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `debug` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
@@ -338,7 +338,7 @@ Every `///` line belongs to the definition, field, parameter or member that foll
 ### 2.3 Definitions
 
 ```ebnf
-definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | extern ) ;
+definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | extern | law ) ;
 derive      = "derive" bound { "," bound } "for" ;
 function    = "fn" identifier [ type_params ] "(" [ params ] ")" [ "->" result ]
               { contract } block ;
@@ -352,8 +352,14 @@ contract    = [ "assumed" ] ( "requires" expression | "ensures" expression )
             | "decreases" expression { "," expression } ;
 type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value ;
 trait       = "trait" identifier [ type_params ] [ ":" bound { "+" bound } ]
-              "{" { method } "}" ;
-impl        = "impl" [ type_params ] [ type "for" ] type [ "{" { method } "}" ] ;
+              "{" { trait_item } "}" ;
+trait_item  = method | { doc_comment } "model" identifier ":" type
+            | "ensures" expression | { doc_comment } law ;
+impl        = "impl" [ type_params ] [ type "for" ] type [ "{" { impl_item } "}" ] ;
+impl_item   = method | "model" identifier "=" expression
+            | "law" identifier "by" proof ;
+law         = "law" identifier [ type_params ] "(" [ params ] ")"
+              [ "requires" expression ] "holds" ( expression | block ) [ "by" proof ] ;
 method      = { doc_comment } ( function | "fn" identifier [ type_params ] "(" [ params ] ")"
               [ "->" result ] { contract } ) ;
 test        = "test" identifier [ "(" [ params ] ")" ] block ;
@@ -428,6 +434,9 @@ extern c blocking fn read_file(path: String) -> Result[Bytes, IoError]
 - `impl Tr for T` with no methods to give is written with no block.
 - **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
 - `derive Tr for` before a definition derives `Tr` for it (section 6.7).
+- **Models.** A trait may declare `model name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `model name = e`. Contracts and laws may read a model; code may not. A mock runs its trait's models (section 6.10).
+- **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`.
+- **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a trait, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A trait-level invariant is a law over `Self`. Section 8 gives `proof`'s grammar (the proof steps) and the laws' nodes.
 - **Sums.** `| A { … } | B(T) | C` ⇒ a `SumType` of a `Named` record, a `Named` tuple and an `Atom`. `with { … }` after the last member ⇒ each shared field in every member's record (section 3.4). A member may be a type declared elsewhere: `type Error = NotFound | Denied`.
 - **Records.** A field is `name: type`, with `= default` and `pub` before it as needed.
 - **Impls.** `impl Tr for T` implements a trait; `impl T` gives `T` methods of its own.
