@@ -234,10 +234,14 @@ print((Vec2 { x: 1, y: 2 } + Vec2 { x: 3, y: 4 }).x)   // 4
   /// A unit of work in a queue: not a task's handle.
   type Task[T] = { item: T, tries: Natural }
 
+  fn wait(h: task.Task[Int]) -> Int {
+    await h
+  }
+
   fn run(t: Task[Int]) -> Int {
     scope {
-      h: task.Task[Int] = spawn t.item + 1
-      await h
+      h := spawn t.item + 1
+      wait(h)
     }
   }
   ```
