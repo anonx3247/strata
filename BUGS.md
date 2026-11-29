@@ -4,6 +4,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Verification (soundness)
 
+- [ ] **The prover names trait methods and models by the trait's short name.** `Db::n`, `Db::count` for both `a.Db` and `b.Db`; `method_contract`, `with_impl_contract` and `contract_label` take a method declared by "exactly one trait" by its short method name. Only `trait_invariants` reads traits by full name (`Methods.by_name`). A trait-typed parameter's method is "not modelled" even with one trait (`d.count()` with `d: a.Db`, or a root module's `Db`).
+  Where: compiler.smt (`Trait::m` names, methods_of, method_contract). Source: full-names PR. Confidence: likely.
+
 - [ ] **Compile-time values' keys read the header's code hashes.** `main.lib_hashes` keys a compile-time value by the code hashes the library files' headers give, not the definitions' own (`content_entries`); verify's keys take each definition's dependencies from its code too (`store.graph`) since PR verify-soundness-3.
   Not reproduced for a path dependency (verify-soundness-4): a dependency's module file whose header gives its old code hash still gave the new compile-time value, so a dependency's definitions aren't keyed this way; std's (`std_loading`) are, and a std file's header is stale only if the file was damaged.
   Where: main.lib_hashes. Source: review front-end; verify-soundness-2 PR. Confidence: possible.
@@ -46,8 +49,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: termination cache. Source: ledger V31. Confidence: likely.
 - [ ] **Float fields compared as reflexive datatype terms.** A record with a `Float` field is a datatype term over an uninterpreted `Float` sort. `p == p` is `"true"` and `(= p p)` holds. If run-time equality compares floats IEEE-wise, a NaN field makes `p == p` false.
   Where: smt.sort_type (`"Float" | "_" => Some(opaque_sort(...))`), smt.eq (`VData` with `x == y` gives `"true"`, else `(= x y)`). Source: review prover. Confidence: possible.
-- [ ] **Trait invariants looked up by short name.** `vc.methods.traits.filter(x -> x.name == name || x.name == last)`, then the first match. For a parameter typed `b.Db`, another module's `a.Db` invariants can be assumed of it.
-  Where: smt.trait_invariants. Source: review prover. Confidence: possible.
 - [ ] **Scratch files and job dedup keyed by a 64-bit polynomial hash.** `h = h * 131 + byte`, wrapping at 64 bits. Two different scripts with the same hash share one `.smt2` path and one `.out` file, and `run_scripts` runs only the first.
   Where: smt.text_hash, smt.run_script, smt.run_scripts (non-pooled path, `seen` by `text_hash(flags + script)`). Source: review prover. Confidence: sure.
 - [ ] **`cannot_fail` accepts calls of non-`Var` callees and doesn't look at `let` annotations.** `Call { callee: FieldOf … }` (a stored function) passes as "cannot fail". A `let x: Nat = e` (a run-time check when not proven) isn't considered. Such functions become transparent and are seen through as total.
@@ -73,6 +74,13 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
+- [ ] **Other passes still label errors by short name.** `decl_type_errors` labels with the full name and `main.qualified` keeps a name already qualified, but `declarations`, `expression_errors_in`, `definition_errors`, `contract_errors_in`, the capability and noalloc passes label with the short name, which `main.qualified` gives the first module defining it.
+  Where: compiler.declarations, compiler.check (the passes `main.check_errors_in` joins), main.qualified. Source: full-names PR. Confidence: likely.
+- [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
+  Where: compiler.check.implemented_args. Source: full-names PR. Confidence: sure.
+- [ ] **Patterns and union members are matched by short name.** `binding`, `cover_of`, `member_for` and `covers` compare `last_part` of constructor and member names, so a variant or member named like another module's can be taken for it.
+  Where: compiler.check.binding, cover_of, member_for, covers. Source: full-names PR. Confidence: possible.
+
 - [ ] **Union arms are told apart by head only in coverage.** In `match x { Option[Int] => …, Option[Float] => … }` on an `Option[Int] | Option[Float]`, the second arm is "unreachable: the arms above already cover it".
   Where: check.check_coverage (union members by head). Source: codegen-wrong-values PR. Confidence: likely.
 - [ ] **A concrete value isn't taken as a trait value in `+` and `==`.** With `xs: List[Out]`, `xs + [Tally { n: 7 }]` gives "`+` operands: expected `List[Out]`, found `List[Tally]`"; with `one: Shape`, `one == Square { side: 1.0 }` gives "`==` operands: expected `Shape`, found `Square`". A `let` with the trait type takes both. Codegen builds the original forms, but `one == Square { side: 1.0 }` gave `false` (the golden recorded it), where `one == same` with `let same: Shape = Square { side: 1.0 }` gives `true`. `codegen-constructs` (trait_places) and `codegen-programs-4` (methods_and_traits) go through a `let` until this is fixed.
@@ -85,18 +93,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.check.type_errors_with, instantiated, typed, lambdas_typed, holes_of, mark_field_reads, own_methods_resolved, spreads_resolved, field_typing. Source: review checker. Confidence: sure.
 - [ ] **Trait obligations are not tracked in packages.** `ast.TraitDef(t) => if d.module == "" { own_traits.insert }`, with the comment "In a package, names are qualified in ways the obligations don't follow." In a package, `own_trait_of` always gives `None`, so a trait method used as a function (`price(x)`, `xs.map(price)`) is `TAny`, and `true.price()` makes no obligation.
   Where: compiler.check.type_errors_with (`own_traits`), own_trait_of, trait_fn_of. Source: review checker. Confidence: sure.
-- [ ] **Own methods and trait methods share one table key.** The own `impl Pt { fn area }` and the trait's `impl Area for Pt { fn area }` both write `of["Pt.area"]`, and whichever comes later in `decls` wins. The comment "a type's own method comes before a trait's of the same name, as calls find them" holds only for `own_recv`/`trait_recv`, not for `of`.
-  Where: compiler.check.methods_of (`of.insert(q + "." + f.name, …)`). Source: review checker. Confidence: likely.
 - [ ] **Generic impls whose parameter names differ from the type's are ignored.** `usable := get(types.named, q) ?? ["?"] == im.type_params && (len(im.type_params) == 0 || own_params)`. For `type Box[T]` with `impl[U] Box[U]`, or a specialised `impl Show for Box[Int]`, `usable` is false, so the methods never enter `of`, `self_methods` or `mut_self`.
   Where: compiler.check.methods_of (`usable`). Source: review checker. Confidence: sure.
 - [ ] **Float coverage ignores NaN.** The atoms are intervals from -inf to +inf and points between them. No atom stands for NaN (the file has no mention of NaN). `match x { x where x < 0.0 => …, x where x >= 0.0 => … }` is judged exhaustive, but NaN fails both comparisons and reaches `no match arm`.
   Where: compiler.check.atoms (TFloat), sample, real_holds. Source: review checker. Confidence: likely.
 - [ ] **Known: a match on a value the checker doesn't type is covered by no one.** A method of a std type the checker doesn't see (`SortedDict.get`) or a built-in method it doesn't type (`xs.first()`) gives `TAny`, and `coverage_checked` skips `TAny`: `match xs.first() { Some(x) => x }` passes `check`, and `verify` skips the function ("not covered by compiler/smt yet: the method `first`").
   Where: compiler.check.coverage_checked, infer_method. Source: review checker; ledger C20. Confidence: sure.
-- [ ] **`declarations` finds traits by short name, so imported traits are not checked.** An `impl std.json.Json for T` (the trait named in full, as check's comment says another module writes it) looks up `"std.json.Json"` and finds nothing, so neither missing nor extra methods are reported.
-  Where: compiler.declarations.declaration_errors_in (`trait_methods.insert(t.name, …)`, `get(trait_methods, im.trait_name)`). Source: review checker. Confidence: likely.
-- [ ] **Known: a trait and a type with the same name in one module pass `check`.** IDEAS.md lines 2384 and 2528 (std-net): codegen then can't find the type's constructor. Not claimed fixed. The code is consistent with it: `lower` checks `types.traits` before `types.named`.
-  Where: compiler.check / compiler.declarations (name tables). Source: review checker; ledger C8. Confidence: sure.
 - [ ] **Known: a generic `List` overload and a `String` overload let a call that fits neither pass.** IDEAS.md line ~2535: "`xs["a"]` on a `List[Int]` … fixed on branch `std-math`, #573, not on main". Assumed still present at v0.5.0.
   Where: compiler.check.builtin_call / fitting_builtins. Source: review checker; ledger C2 (fixed only on unmerged #573). Confidence: sure.
 - [ ] **Known: core is never type-checked.** IDEAS.md line ~2558: "`strata --file core check` only decodes core's files; it never type-checks core's code". Not claimed fixed.
@@ -127,8 +129,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.lint.fn_shapes (`renamed(c, "it", p.name)`). Source: review checker. Confidence: possible.
 - [ ] **Some errors are missed once an import fails.** compiler/'s checker misses errors such as `unknown constructor in pattern` after a failed import.
   Where: checker. Source: ledger C7. Confidence: likely.
-- [ ] **Errors are labelled by short name.** `text.inline` is reported as `markdown.inline`, `parse.binary` as `check.binary`, `resolve.decl_kind` as `parse.decl_kind`.
-  Where: checker (error labels). Source: ledger C12 (#562). Confidence: likely.
 - [ ] **`check` of a `--file` program doesn't type `s.graphemes()`.** std's impl is not in the tables there.
   Where: checker (file mode). Source: ledger C17 (#453). Confidence: likely.
 - [ ] **A match the syntax check can't type is found only by `verify`.** `match p.op` errors surface only in `verify`.
@@ -139,21 +139,11 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: check.members_fit / open_member (arguments unified in order in the call's inference). Source: generic-unions PR. Confidence: sure.
 - [ ] **`fits` compares nested types without fuel.** After its `TFn` arm, `fits` recurses with no fuel. `unify`'s fuel is reached only on speculative paths (overload search, joins), whose error is dropped.
   Where: check.fits, check.unify. Source: PR #628. Confidence: likely.
-- [ ] **Trait methods are keyed by the trait's short name.** Two traits with one short name in different modules can't be told apart.
-  Where: check (trait method tables). Source: PR #626. Confidence: likely.
 - [ ] **A record's fields have no `pub` of their own.** Outside its module, a `pub` record shows every field and a private record none.
   Where: check.closed_fields, check.Types.private. Source: PR #649. Confidence: sure.
 
 - [ ] **A lambda given to `map`, `filter` or `fold` inside a `scope` may spawn.** The `scope` rule treats those calls' lambdas as run before the call returns (comprehensions are made of them), which holds for a list. On an iterator, `map` is lazy: `scope { it.map(x -> spawn f(x)) }` returned from the scope would start tasks later. A user function named `map` gets the same pass.
   Where: compiler.capabilities.walk (the `Call` arm). Source: checker-holes-2. Confidence: sure.
-- [ ] **Bound checks match traits by short name.** `implementation` and `reaches` compare `last_part` of trait names, and `impls` also holds each `impl` under its trait's short name, because a bound is written qualified (`std.json.Json`) where std's `impl` names its trait bare. Two traits with one short name in different modules satisfy each other's bounds (see "Trait methods are keyed by the trait's short name").
-  Where: compiler.check.implementation, reaches, methods_of (`impls`). Source: checker-holes-2. Confidence: sure.
-- [ ] **A trait bound's type arguments are not compared.** `T: Mul[Int, Int]` is met by any `impl Mul[…] for T`: bounds keep only the trait's head (`type_head`).
-  Where: compiler.check.methods_of (`bounds`), infer_call. Source: checker-holes-2. Confidence: sure.
-- [ ] **A qualified type name that names nothing is reported only in signatures and fields.** `unknown_qualified_types` reads parameters, results and type definitions; a `let` annotation, a lambda's parameter or an impl method's `p.type` with an unknown qualified name still lowers to `TAny`. `RowType` lowers to `TAny` too (a parameter's row is desugared into a bound first).
-  Where: compiler.check.unknown_qualified_types, lower. Source: checker-holes-2. Confidence: sure.
-- [ ] **A capability that declares its own methods is `TAny`.** `capability Py { fn f(x: Int) -> … }` is not in `types_of`'s tables (its methods take no `self` and `methods_of` reads only `impl`s), so a value of it is unchecked; a capability with no methods of its own (`Disk`) is a type.
-  Where: compiler.check.types_of, methods_of. Source: checker-holes-2. Confidence: sure.
 - [ ] **`useful` calls an arm reachable past depth 12.** `missing` now goes to depth 200 and reports a match nested deeper than that as too deep to decide; `useful` still answers "useful" past 12, so an unreachable arm that deep is not reported.
   Where: compiler.check.useful. Source: checker-holes-2. Confidence: sure.
 
@@ -185,12 +175,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: resolve.module_path (compiler.resolve.st:1366). Source: review front-end. Confidence: possible.
 - [ ] **Use before import is accepted by `edit`.** In a package, a module naming a type of another module without importing it (`fn width(x: Widget)` with `Widget` in `m`, no `from m use Widget`) is accepted by `edit` and `check`; `run` then fails with "not compiled yet: the type `Widget`". `declarations.names_of` registers each type's, constructor's and trait's short name for the whole program (`names_in(d.module, t.name)`), so a short name defined in any module is known in all; it needs the short names per module (what the module defines and imports).
   Where: declarations.names_of, declarations.type_errors_in (`get(sc.types, name)`). Source: review front-end; review checker; ledger C6; reproduced 2026-11-28. Confidence: sure.
-- [ ] **`modelled` keys traits by short name too, so same-named traits in two modules collide.** `mut out.insert(t.name, m)` for every trait. `modelled_of("a.Db")`, when it misses, looks up `"Db"`, which may be another module's `Db`.
-  Where: desugar.modelled (compiler.desugar.st:168), desugar.modelled_of (falls back to the last part). Source: review front-end. Confidence: likely.
 - [ ] **Mock types may be generated twice across incremental desugars.** `used` is collected from `decls` (the new batch) only. `mock_of` makes `$mock_T` and its impl every time a batch uses `mock T`. Nothing checks `context` for an existing `$mock_T`, unlike `anon_types`, which checks `have`.
   Where: desugar.with_models (compiler.desugar.st:107–149). Source: review front-end. Confidence: possible.
-- [ ] **Functions are recognised by short name: `compile_error`, `implements`.** `if short(n) == "compile_error" && len(args) == 1` and `short(n) == "implements" && len(args) == 2`. Any user function with that short name, in any module, called inside derived code is hijacked.
-  Where: derive.expr (compiler.derive.st:1295, 1302). Source: review front-end. Confidence: sure.
 - [ ] **`comptime` outside functions, tests and impl methods is never folded.** Only `FnDef`, `TestDef` and non-derived `ImplDef` method bodies are checked. A `comptime e` in a field default, a type refinement, a trait's default method or a contract stays a `Comptime` node, which `eval` and the other passes treat as plain evaluation.
   Where: derive.holds_comptime (compiler.derive.st:2933). Source: review front-end. Confidence: possible.
 - [ ] **`entry_strings` swallows errors.** `match strings(mut r) { _ => () }`. A corrupt table gives a partial list with no error.

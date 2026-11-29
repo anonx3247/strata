@@ -1,0 +1,341 @@
+# Definitions are told apart by their full path, never by their short
+# name: two traits named `Db` in modules `a` and `b` are two traits (a bound
+# on one isn't met by the other, a call through one has its method's type,
+# a value of one owes its invariants only, a mock of one is of that one),
+# an `impl a.Db` is checked against `a.Db`, a type's own method comes
+# before a trait's of one name whatever their order, a bound's type
+# arguments are compared, a function named `implements` in derived code is
+# the program's own, an error is labelled with its definition's module, and
+# a qualified type naming nothing is reported in a `let` too. A capability
+# with methods of its own is a type.
+
+[[step]]
+write = "q/strata.toml"
+text = 'name = "q"'
+
+[[step]]
+module = "a"
+into = "$TMP/q/"
+text = '''
+pub trait Db {
+  fn get(self) -> Int
+}
+
+pub trait Scale[A] {
+  fn scale(self, by: A) -> Self
+}
+'''
+
+[[step]]
+module = "b"
+into = "$TMP/q/"
+text = '''
+pub trait Db {
+  fn get(self) -> String
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/q/"
+text = '''
+use a
+use b
+
+type Pt = { x: Int }
+
+impl b.Db for Pt {
+  fn get(self) -> String = "s"
+}
+
+type Box = { n: Int }
+
+impl a.Db for Box {
+}
+
+impl a.Scale[Int] for Pt {
+  fn scale(self, by: Int) -> Pt = Pt { x: self.x * by }
+}
+
+type Sq = { side: Int }
+
+impl Sq {
+  fn area(self) -> Int = self.side * self.side
+}
+
+trait Area {
+  fn area(self) -> String
+}
+
+impl Area for Sq {
+  fn area(self) -> String = "big"
+}
+
+fn get_a[T: a.Db](t: T) -> Int = t.get()
+
+fn scaled[T: a.Scale[String]](t: T) -> T = t.scale("x")
+
+fn sq_area(s: Sq) -> Int = s.area()
+
+fn annotated() -> Int {
+  let x: a.Nope = 1
+  x
+}
+
+fn main() {
+  print(get_a(Pt { x: 1 }))
+  print(scaled(Pt { x: 2 }).x)
+  print(sq_area(Sq { side: 2 }))
+  print(annotated())
+}
+'''
+
+[[step]]
+strata = ["check"]
+dir = "q"
+fails = true
+has = [
+  "error in main: calling `get_a`: `Pt` does not implement `a.Db`",
+  "missing method `get` required by `a.Db`",
+  "error in main: calling `scaled`: `Pt` does not implement `Scale[String]`",
+  "error in annotated: unknown type `a.Nope`",
+]
+lacks = [
+  "error in get_a",
+  "error in sq_area",
+]
+
+[[step]]
+strata = ["--file", "f.strata", "edit"]
+text = '''
+from std.typing use Record
+
+/// A comparison.
+derivable(Record) trait Count {
+  /// Whether one is two.
+  derived fn same(self) -> Bool {
+    implements(1, 2)
+  }
+}
+
+fn implements(x: Int, y: Int) -> Bool = x == y
+
+type Point = { x: Int }
+
+derive Count for Point
+
+fn main() {
+  print(Point { x: 1 }.same())
+}
+'''
+
+[[step]]
+strata = ["--file", "f.strata", "run"]
+out = "false\n"
+
+# a trait and a type of one name in one module can't be stored: a module
+# holds one definition of each name
+[[step]]
+strata = ["--file", "t.strata", "edit", "--as-given"]
+text = '''
+type Db = { n: Int }
+
+trait Db {
+  fn get(self) -> Int
+}
+'''
+fails = true
+has = ["`Db` is given twice"]
+
+# a value typed `b.Db` owes `b.Db`'s invariants, not `a.Db`'s
+[[step]]
+write = "v/strata.toml"
+text = 'name = "v"'
+
+[[step]]
+module = "a"
+into = "$TMP/v/"
+text = '''
+/// Counted rows, never negative.
+pub trait Db {
+  model n: Int
+  invariant self.n >= 0
+
+  /// The rows.
+  fn count(self) -> Int
+    ensures it == self.n
+}
+'''
+
+[[step]]
+module = "b"
+into = "$TMP/v/"
+text = '''
+/// Counted rows.
+pub trait Db {
+  model n: Int
+
+  /// The rows.
+  fn count(self) -> Int
+    ensures it == self.n
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/v/"
+text = '''
+use a
+use b
+
+type Below = { k: Int }
+
+impl b.Db for Below {
+  model n = 0 - self.k
+
+  fn count(self) -> Int {
+    0 - self.k
+  }
+}
+
+/// Takes any store of the second kind.
+fn take(d: b.Db) -> Int {
+  0
+}
+
+/// Passes one with a negative count.
+fn caller() -> Int {
+  take(Below { k: 1 })
+}
+
+fn main() {
+  print(caller())
+}
+'''
+
+[[step]]
+strata = ["verify", "caller"]
+dir = "v"
+has = ["caller                   proven (nothing to check)"]
+lacks = ["argument `d` of `take`"]
+
+# `mock b.Db` is a mock of `b.Db`, not of the root module's `Db`
+[[step]]
+write = "m/strata.toml"
+text = 'name = "m"'
+
+[[step]]
+module = "b"
+into = "$TMP/m/"
+text = '''
+/// Named stores.
+pub trait Db {
+  /// Its name.
+  fn name(self) -> String
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/m/"
+text = '''
+use b
+
+/// Counted rows.
+trait Db {
+  model n: Int
+
+  /// The rows.
+  fn count(self) -> Int
+    ensures it == self.n
+}
+
+/// A store's name.
+fn name_of(d: b.Db) -> String {
+  d.name()
+}
+
+fn main() {
+}
+
+test "a mock of the other Db" {
+  d := mock b.Db
+  n := name_of(d)
+  assert n == n
+}
+'''
+
+[[step]]
+strata = ["test"]
+dir = "m"
+has = ["1 passed, 0 failed"]
+
+# an error is labelled with its definition's full name: `text.inline`, not
+# the other module's `markdown.inline`
+[[step]]
+write = "l/strata.toml"
+text = 'name = "l"'
+
+[[step]]
+module = "text"
+into = "$TMP/l/"
+text = '''
+/// One.
+pub fn inline() -> Int {
+  "x"
+}
+'''
+
+[[step]]
+module = "markdown"
+into = "$TMP/l/"
+text = '''
+/// Two.
+pub fn inline() -> Int {
+  2
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/l/"
+text = '''
+use text
+use markdown
+
+fn main() {
+  print(text.inline() + markdown.inline())
+}
+'''
+
+[[step]]
+strata = ["check"]
+dir = "l"
+fails = true
+has = ["error in text.inline: function body: expected `Int`, found `String`"]
+lacks = ["error in markdown.inline"]
+
+# a capability with methods of its own is a type: its methods' calls are
+# typed
+[[step]]
+save = "cap.strata"
+text = '''
+capability Doubler {
+  fn twice(x: Int) -> Int {
+    x * 2
+  }
+}
+
+fn main(d: Doubler) {
+  let s: String = d.twice(1)
+  print(d.twice("x"))
+}
+'''
+
+[[step]]
+strata = ["--file", "cap.strata", "check"]
+fails = true
+has = [
+  "error in main: let annotation: expected `String`, found `Int`",
+  "error in main: call to `twice`, argument 2: expected `Int`, found `String`",
+]
