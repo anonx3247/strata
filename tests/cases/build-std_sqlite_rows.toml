@@ -1,0 +1,40 @@
+# std.sqlite's `Database` without std.orm or SQL: a table described by a
+# `Schema`, rows inserted, rewritten, loaded and deleted by key; the
+# program's contracts on the model `rows` are proven from the row
+# operations' contracts. Built (every object freed) and run.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = '''
+CREATE TABLE IF NOT EXISTS "note" ("id" INTEGER PRIMARY KEY NOT NULL, "text" TEXT NOT NULL)
+1
+Ok(true)
+Ok(Some(Row { values: [1, "tea"] }))
+Ok(true)
+Ok(None)
+Ok(false)
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "notes", "--require", "proven"]
+has = ["✓ notes"]
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "add", "--require", "proven"]
+has = ["✓ add"]
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "forget", "--require", "proven"]
+has = ["✓ forget"]
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "rewrite", "--require", "proven"]
+has = ["✓ rewrite"]
