@@ -27,7 +27,7 @@ stdout = "won 50 of 50\nlate\n"
 strata = ["build", "cancel.strata", "--emit-llvm", "-o", "cancel.ll"]
 
 [[step]]
-run = ["sh", "-c", "awk '/^define/ { f = $3 } /strata_cancel_any monotonic/ && f ~ /pure|Fixed.Source.take/ { n++ } END { print n + 0 }' cancel.ll"]
+run = ["sh", "-c", "awk '/^define/ { f = $3 } /call i1 @strata_cancelled/ && f ~ /pure|Fixed.Source.take/ { n++ } END { print n + 0 }' cancel.ll"]
 stdout = "0\n"
 
 [[step]]
@@ -55,7 +55,7 @@ fn main() {
 strata = ["build", "spawned.strata", "--emit-llvm", "-o", "spawned.ll"]
 
 [[step]]
-run = ["sh", "-c", "grep -c 'strata_cancel_any monotonic' spawned.ll || true"]
+run = ["sh", "-c", "grep -c 'call i1 @strata_cancelled' spawned.ll || true"]
 stdout = "0\n"
 
 [[step]]

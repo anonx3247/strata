@@ -33,8 +33,8 @@ fn main() {
   (tx, rx) := channel(4)
   (r, got) := scope {
     h := supervised spawn {
-      tx.send("one")
-      tx.send(f"two {pick([1], 0)}")
+      tx.send("one") except { () }
+      tx.send(f"two {pick([1], 0)}") except { () }
       tx.close()
       0
     }
