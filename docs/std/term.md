@@ -121,7 +121,8 @@ Otherwise on for a terminal with `NO_COLOR` unset and `TERM` not `dumb`.
 fn styled(p: Paint, code: String, text: String) -> String
 ```
 
-`text` wrapped in the escape code `code` (`1` bold, `31` red, …) and a reset. Unchanged when the paint is off.
+`text` wrapped in the escape code `code` (`1` bold, `31` red, …) and a
+reset. Unchanged when the paint is off.
 
 ### plain
 
@@ -129,4 +130,7 @@ fn styled(p: Paint, code: String, text: String) -> String
 fn plain(text: String) -> String
 ```
 
-`text` without its escape codes (`ESC [ … letter`), as a terminal shows it.
+`text` without its escape codes, as a terminal shows it: `ESC [` up to a
+final character from `@` to `~` (a colour), `ESC ]` up to a BEL or `ESC \`
+(a hyperlink, a title), and `ESC` with the characters from space to `/`
+after it and the one after those.

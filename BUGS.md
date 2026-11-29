@@ -254,50 +254,25 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: std.unicode.is_alphabetic, is_white_space, is_alphanumeric, perl_word, perl_space, perl_digit. Source: review std. Confidence: sure.
 - [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
   Where: std.http.serve, serve_connection, read_request. Source: review std. Confidence: sure.
-- [ ] **Queries and orders on a `Real` column compare text.** A `Real` is stored as its exact text (`0.1`, `1/3`), so `Item.price.lt(v)` runs `"price" < ?` with `v` as text, and `order_by(Item.price)` sorts text: `'5' < '1000'` is false. `CHECK`s already leave `Real` columns out (reading checks them); `Compare` for `KeyPath` is generic over `T: Sql` and can't tell a `Real` apart.
-  Where: std.orm Compare for KeyPath (lt, le, gt, ge), Query.order_by, order_by_desc; std.sqlite `impl Sql for Real`. Source: review std. Confidence: likely.
 - [ ] **`encode` is quadratic for non-ASCII text.** `out = out + [192 + n / 64] + [128 + n % 64]`. This is reassignment rather than `push`, so each non-ASCII character copies the list built so far. It is used by `std.net.encode_bytes` (`write_bytes`, `read_bytes` defaults), `Files.read_bytes` and std.http, so sending a 1 MB non-ASCII body is O(n²).
   Where: std.utf8.encode. Source: review std. Confidence: likely.
 - [ ] **Bodies are UTF-8 text only, and have no streaming limit.** Recorded in IDEAS.md (std.http, "bodies are UTF-8 text. Not built: streaming bodies…, binary bodies"). So no images, uploads or gzip. `Body.rest()` reads with no `body_limit`.
   Where: std.http (Request.body, Response.body: String), Body.rest. Source: review std. Confidence: sure.
-- [ ] **Non-ASCII string literals in refinements are mangled.** `c` is a byte from `byte_at`, and `chr(195)` is `Ã`. So `where it != "é"` becomes `CHECK ("x" <> 'Ã©')`, and `==` against such a literal makes SQLite refuse every valid row.
-  Where: std.orm.tokens (`text = Some(t + chr(c))`). Source: review std. Confidence: sure.
-- [ ] **The tool schema disagrees with std.json's encoding.** A tuple-shaped union member (`Pixels(Int)`) goes through `_ => schema_of(m, depth)`, then `shaped` → Tuple → `{"type": "array", "prefixItems": …}`. std.json reads it only as `{"type": "Pixels", "value": 3}`, so a model that follows the schema sends input that `decode_as` refuses.
-  Where: std.agent.member_schema, shaped. Source: review std. Confidence: likely.
-- [ ] **`MemFiles` behaves unlike `Disk`.** `make_dir` is `Ok(())` and records nothing, so `exists(dir)` and `is_dir(dir)` are false after it, and `list(dir)` on an empty folder is `NotFound`. `remove` of a folder is `NotFound`.
-  Where: std.fs.MemFiles. Source: review std. Confidence: sure.
 - [ ] **`SortedSet`/`SortedDict` check an O(n) `count` on every change.** The `ensures count(self.root) == count(old self.root) + …` clauses walk the whole tree. STRATA-ISSUES.md (v034 order book) records "`std.collections.SortedSet` costs O(n) per operation… keeps an O(n) `count` check on every insert and remove".
   Where: std.collections.SortedDict.insert, remove, SortedSet.insert, remove, put, cut, balance, node, join. Source: review std; ledger S6. Confidence: sure.
-- [ ] **A `Bool` option defaulting to `true` can't be turned off.** `std.cli` maps `Bool` to `FlagOpt` and has no `--no-x`.
-  Where: std.cli. Source: ledger S4. Confidence: sure.
-- [ ] **A dependency's `[native]` C isn't linked into programs that use it.** Only the program's own package's and std's native code is linked.
-  Where: build (linking). Source: ledger S7. Confidence: likely.
-- [ ] **`derive Python`/TS wrappers don't check a function's `requires`.** Bad arguments fault the host process.
-  Where: std derive Python/TS. Source: ledger S11. Confidence: likely.
-- [ ] **The number grammar is lenient.** It takes any run of `-+0123456789.eE`, then calls `parse_int` or `Real.parse`. `parse_int("+5")` is `Some(5)` (STRATA-ISSUES P2), and `Real.parse` accepts `.5` (its own doc says so).
-  Where: std.json.read_number. Source: review std. Confidence: likely.
-- [ ] **Union members are told apart by type-name strings.** `if name == "Int" || name == "Float" { ["number"] } … else { ["object " + name] }`. `Real`, `I32`, `U8` and the other sized ints fall into "object Real" and similar, so `Int | Real` is not reported as overlapping, although both are written as numbers.
-  Where: std.json.kinds_of. Source: review std. Confidence: likely.
 - [ ] **No byte-order mark.** A leading U+FEFF is read as a key and fails ("expected a key"). Editors on Windows write one.
   Where: std.toml.parse. Source: review std. Confidence: likely.
-- [ ] **`normalize` drops non-ASCII characters.** `else if n < 128 { out += c }` drops other characters without a word, so `\p{Grëek}` looks up `grek`.
-  Where: std.unicode.normalize. Source: review std. Confidence: sure.
 - [ ] **`Body.read_line` is quadratic.** Every call scans `pending` from the start, then copies the rest (`self.pending[i + 1..]`). `more` does `self.pending += bytes.map(…)`. A long SSE stream with many lines per read re-scans the buffer each time.
   Where: std.http.Body.read_line, newline_in. Source: review std. Confidence: sure.
-- [ ] **`!` binds differently in SQL.** In Strata `!it.a == it.b` is `(!a) == b`. In SQL, `NOT "a" = "b"` is `NOT (a = b)`, because NOT binds less tightly than `=`. The CHECK can then refuse rows the refinement accepts.
-  Where: std.orm.operator (`"!" => "NOT"`). Source: review std. Confidence: likely.
-- [ ] **`Cond.not` and NULL.** `NOT ("x" < ?)` is NULL, so false, for a NULL `x`. `x.lt(v).not()` therefore doesn't select rows where `x` is `None`, though in Strata terms "not less than" holds for them.
-  Where: std.orm.Cond.not, compared. Source: review std. Confidence: sure.
-- [ ] **A streamed `pause_turn` is unbounded.** IDEAS.md says "streamed, with no limit", while `Claude.response` stops after 8. A server that keeps pausing loops forever.
-  Where: std.agent.step. Source: review std. Confidence: sure.
-- [ ] **`read_event` trims too much.** `trim(byte_slice(line, 5, …))`. SSE removes exactly one leading space after `data:`, and nothing at the end. Harmless for JSON payloads, but wrong for SSE in general.
-  Where: std.agent.read_event. Source: review std. Confidence: sure.
-- [ ] **Generated Python docstrings can break.** `"""` inside a doc is escaped, but a doc line ending in `"` gives `"""text""""`, which ends the docstring early and leaves a stray `"`. The generated `.py` doesn't parse.
-  Where: std.ffi.py_doc. Source: review std. Confidence: likely.
-- [ ] **`plain` stops escapes at the wrong place.** An escape is skipped until the first character with case (`to_lower(c) != to_upper(c)`), which includes non-ASCII letters. OSC sequences (`ESC ] 8 ;; url ESC \`, hyperlinks) stop at the first letter of the URL and leave the rest in the output.
-  Where: std.term.plain. Source: review std. Confidence: sure.
-- [ ] **The ORM doesn't refuse a `REAL` key column.**
-  Where: std.orm. Source: ledger S12. Confidence: likely.
+- [ ] **`Real` in a declared union is a new atom.** `type V = String | Real` makes `Real` an atom member of `V` (`V$own`), not core's `Real`: `Real.from_int(1)` as a `V` is "the built-in `from_int` on (V$own, Int)", and `derive Json for V` fails with "`make()` builds an atom". A union written inline (`{ v: String | Real }`) holds core's `Real`.
+  Where: compiler resolve/check of union declarations. Source: std-correctness. Confidence: sure.
+- [ ] **The prover gives up on `byte_slice` and `replace` of text that may not be ASCII.** `event_data(line)` (`byte_slice(line, 6, …)` after `starts_with(line, "data: ")`) can't be proven to satisfy `"data: " + it == line`, and `py_doc_line` can't keep `!contains(out, "\"\"")` through `out += "\\\""` (the solver gives up), so both carry weaker contracts than they meet.
+  Where: compiler/smt string encoding (byte offsets, `str.contains` over concatenation). Source: std-correctness. Confidence: sure.
+- [ ] **A query on a `Real` column is refused only when it runs.** `Item.price.lt(v)` and `order_by(Item.price)` give `NotRepresentable` from `all`/`first`/`count`/`delete`, not an error at check time: `match comptime T` isn't compiled in a generic function, and a bound can't say "not `Real`". A trait for SQL-ordered types would need user `distinct` types to implement it.
+  Where: std.orm Compare for KeyPath, Query.order_by. Source: std-correctness. Confidence: sure.
+
+- [ ] **A private std function hides a compiler function of the same name, under the 0.5.1 seed.** With a private `is_digit` in std.json, building compiler/ with the 0.5.1 release fails: "error in diff.name_prefix: `is_digit` is private to module `std.json`", though diff has its own `is_digit`. std's helpers were renamed around it (`json_digit`, `json_number_end`, `loose_char`, `ordered_cond`).
+  Where: the seed's name lookup (lazy std, private names); check whether current compiler/ still does it. Source: std-correctness. Confidence: sure (seen with the seed).
 
 ## Tools
 
@@ -370,6 +345,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.edit_file (core's folder). Source: tools-4 PR. Confidence: possible.
 
 ## Test cases failing on main
+
+- [ ] **`build-std_sqlite_untrusted` and `build-wasm_ts` fail on main.** The first faults on text that isn't UTF-8 (`sqlite3_column_text` returned text that isn't UTF-8 for a `String`, where a `NotRepresentable` is expected); the second's module imports `utf8_valid`, which the loader doesn't give ("not in a WebAssembly module: utf8_valid"). Both fail with origin/main's std and the 0.5.1 seed.
+  Where: std.sqlite column reading; std.ffi's TypeScript loader / wasm runtime. Source: std-correctness. Confidence: sure.
 
 - [ ] **`cli-smt_defines_helpers_once` fails on main.** Its queries hold `size` once each, but come to 199 KB together, past the case's 30,000 bytes ("large"). It passed at 6dc856ed; it fails at 06dfeb15 (#712, #713).
   Where: smt (query size), tests/cases/cli-smt_defines_helpers_once. Source: tools-4 PR. Confidence: sure.
@@ -459,7 +437,7 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Unused values are errors] `build --no-verify` prints no warnings; checker errors labelled with the wrong module (`binary.stmt` for `eval.stmt`).
 - [Unused definitions] Methods of an inherent `impl` never called aren't reported.
 - [Integers and floats] A literal in a `Set {}`/`Dict {}` literal or a generic call's argument without a hint stays an `Int`.
-- [Foreign functions] Blobs don't cross `extern c`; a dependency's `[native]` C isn't linked.
+- [Foreign functions] Blobs don't cross `extern c`.
 - [Derives on functions] `verify` of examples/wasm reports `std.json.decode_as.for.Summary.10` refuted (decoder crashes on an integer too large for a Float); a release can't target wasm.
 - [Derived traits, comptime] Reading the i-th element when `i` is known only at compile time; "more than one `List` field" not reported; `setting(..)` reads no strata.toml.
 - [The strata command in Strata] The checker misses some errors once an import fails; verifying `codegen.read_slot` crashes (raw reads at arbitrary addresses).
@@ -498,7 +476,6 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Written proofs] Round-trips need `--proofs`; CLAUDE.md's round-trip line doesn't say so.
 - [Keys of tables] Header deps of an unchanged module are kept stale on re-encode; `strata --file std view MODULE` names no module.
 - [Structural records] Highlight queries lack a capture for `rest`; VS Code's grammar isn't updated for records or spreads.
-- [Defaults for record fields] A `Bool` option defaulting to `true` can't be turned off (`--no-x`).
 - [Web UIs] `javascript:` URLs in `href` aren't rejected.
 - [Doc comments on union members] A type inlined into a union keeps its doc out.
 - [Git, diffs and review] A refused rename follow leaves references to the old name for `sync`'s check.

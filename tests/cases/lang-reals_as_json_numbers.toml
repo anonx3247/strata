@@ -3,7 +3,8 @@
 # double are, `1/3`, more digits than a double holds and past its range are
 # errors with the field's path; reading stays exact. With `reals =
 # "proven"` under `[json]`, `derive Json` refuses a `Real` field at
-# compile time: only a `Float` is allowed.
+# compile time: only a `Float` is allowed. A `Real` in a union with a
+# string is read from a number.
 
 [[step]]
 strata = ["--file", "j.strata", "edit"]
@@ -17,6 +18,10 @@ type P = { x: Real }
 derive Json for P
 
 derive Toml for P
+
+type Q = { v: String | Real }
+
+derive Json for Q
 
 fn show(x: Real) -> String {
   match (P { x }).to_json() {
@@ -35,6 +40,7 @@ fn main() {
   print(show(2.5))
   print(P.from_json(parse("{\"x\": 0.30000000000000000001}") !! std.json.Null))
   print((P { x: 1.0 / 3.0 }).to_toml() is Ok)
+  print(Q.from_json(parse("{\"v\": 0.5}") !! std.json.Null))
 }
 '''
 
@@ -50,6 +56,7 @@ Err: x: 100000000000000000000000000000000000000000000000000000000000000000000000
 {"type":"P","x":2.5}
 Ok(P { x: 0.30000000000000000001 })
 false
+Ok(Q { v: 0.5 })
 '''
 
 [[step]]

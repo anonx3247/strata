@@ -29,11 +29,11 @@ The real file system. Only the runtime makes one, for `main`.
 ### MemFiles
 
 ```rust
-type MemFiles = { files: Dict[String, String] }
+type MemFiles = { files: Dict[String, String], folders: Set[String] = Set {} }
 ```
 
-Files kept in memory for tests, by path. Folders are implied by the files'
-paths.
+Files kept in memory for tests, by path, and the folders made with
+`make_dir`. A file's path also implies its folders.
 
 ## Traits
 
