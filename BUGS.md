@@ -4,6 +4,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Verification (soundness)
 
+- [ ] **The prover names trait methods and models by the trait's short name.** `Db::n`, `Db::count` for both `a.Db` and `b.Db`; `method_contract`, `with_impl_contract` and `contract_label` take a method declared by "exactly one trait" by its short method name. Only `trait_invariants` reads traits by full name (`Methods.by_name`). A trait-typed parameter's method is "not modelled" even with one trait (`d.count()` with `d: a.Db`, or a root module's `Db`).
+  Where: compiler.smt (`Trait::m` names, methods_of, method_contract). Source: full-names PR. Confidence: likely.
+
 - [ ] **Compile-time values' keys read the header's code hashes.** `main.lib_hashes` keys a compile-time value by the code hashes the library files' headers give, not the definitions' own (`content_entries`); verify's keys take each definition's dependencies from its code too (`store.graph`) since PR verify-soundness-3.
   Not reproduced for a path dependency (verify-soundness-4): a dependency's module file whose header gives its old code hash still gave the new compile-time value, so a dependency's definitions aren't keyed this way; std's (`std_loading`) are, and a std file's header is stale only if the file was damaged.
   Where: main.lib_hashes. Source: review front-end; verify-soundness-2 PR. Confidence: possible.
@@ -46,8 +49,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: termination cache. Source: ledger V31. Confidence: likely.
 - [ ] **Float fields compared as reflexive datatype terms.** A record with a `Float` field is a datatype term over an uninterpreted `Float` sort. `p == p` is `"true"` and `(= p p)` holds. If run-time equality compares floats IEEE-wise, a NaN field makes `p == p` false.
   Where: smt.sort_type (`"Float" | "_" => Some(opaque_sort(...))`), smt.eq (`VData` with `x == y` gives `"true"`, else `(= x y)`). Source: review prover. Confidence: possible.
-- [ ] **Trait invariants looked up by short name.** `vc.methods.traits.filter(x -> x.name == name || x.name == last)`, then the first match. For a parameter typed `b.Db`, another module's `a.Db` invariants can be assumed of it.
-  Where: smt.trait_invariants. Source: review prover. Confidence: possible.
 - [ ] **Scratch files and job dedup keyed by a 64-bit polynomial hash.** `h = h * 131 + byte`, wrapping at 64 bits. Two different scripts with the same hash share one `.smt2` path and one `.out` file, and `run_scripts` runs only the first.
   Where: smt.text_hash, smt.run_script, smt.run_scripts (non-pooled path, `seen` by `text_hash(flags + script)`). Source: review prover. Confidence: sure.
 - [ ] **`cannot_fail` accepts calls of non-`Var` callees and doesn't look at `let` annotations.** `Call { callee: FieldOf … }` (a stored function) passes as "cannot fail". A `let x: Nat = e` (a run-time check when not proven) isn't considered. Such functions become transparent and are seen through as total.
@@ -73,6 +74,13 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
+- [ ] **Other passes still label errors by short name.** `decl_type_errors` labels with the full name and `main.qualified` keeps a name already qualified, but `declarations`, `expression_errors_in`, `definition_errors`, `contract_errors_in`, the capability and noalloc passes label with the short name, which `main.qualified` gives the first module defining it.
+  Where: compiler.declarations, compiler.check (the passes `main.check_errors_in` joins), main.qualified. Source: full-names PR. Confidence: likely.
+- [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
+  Where: compiler.check.implemented_args. Source: full-names PR. Confidence: sure.
+- [ ] **Patterns and union members are matched by short name.** `binding`, `cover_of`, `member_for` and `covers` compare `last_part` of constructor and member names, so a variant or member named like another module's can be taken for it.
+  Where: compiler.check.binding, cover_of, member_for, covers. Source: full-names PR. Confidence: possible.
+
 - [ ] **Union arms are told apart by head only in coverage.** In `match x { Option[Int] => …, Option[Float] => … }` on an `Option[Int] | Option[Float]`, the second arm is "unreachable: the arms above already cover it".
   Where: check.check_coverage (union members by head). Source: codegen-wrong-values PR. Confidence: likely.
 - [ ] **A concrete value isn't taken as a trait value in `+` and `==`.** With `xs: List[Out]`, `xs + [Tally { n: 7 }]` gives "`+` operands: expected `List[Out]`, found `List[Tally]`"; with `one: Shape`, `one == Square { side: 1.0 }` gives "`==` operands: expected `Shape`, found `Square`". A `let` with the trait type takes both. Codegen builds the original forms, but `one == Square { side: 1.0 }` gave `false` (the golden recorded it), where `one == same` with `let same: Shape = Square { side: 1.0 }` gives `true`. `codegen-constructs` (trait_places) and `codegen-programs-4` (methods_and_traits) go through a `let` until this is fixed.
@@ -85,18 +93,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.check.type_errors_with, instantiated, typed, lambdas_typed, holes_of, mark_field_reads, own_methods_resolved, spreads_resolved, field_typing. Source: review checker. Confidence: sure.
 - [ ] **Trait obligations are not tracked in packages.** `ast.TraitDef(t) => if d.module == "" { own_traits.insert }`, with the comment "In a package, names are qualified in ways the obligations don't follow." In a package, `own_trait_of` always gives `None`, so a trait method used as a function (`price(x)`, `xs.map(price)`) is `TAny`, and `true.price()` makes no obligation.
   Where: compiler.check.type_errors_with (`own_traits`), own_trait_of, trait_fn_of. Source: review checker. Confidence: sure.
-- [ ] **Own methods and trait methods share one table key.** The own `impl Pt { fn area }` and the trait's `impl Area for Pt { fn area }` both write `of["Pt.area"]`, and whichever comes later in `decls` wins. The comment "a type's own method comes before a trait's of the same name, as calls find them" holds only for `own_recv`/`trait_recv`, not for `of`.
-  Where: compiler.check.methods_of (`of.insert(q + "." + f.name, …)`). Source: review checker. Confidence: likely.
 - [ ] **Generic impls whose parameter names differ from the type's are ignored.** `usable := get(types.named, q) ?? ["?"] == im.type_params && (len(im.type_params) == 0 || own_params)`. For `type Box[T]` with `impl[U] Box[U]`, or a specialised `impl Show for Box[Int]`, `usable` is false, so the methods never enter `of`, `self_methods` or `mut_self`.
   Where: compiler.check.methods_of (`usable`). Source: review checker. Confidence: sure.
 - [ ] **Float coverage ignores NaN.** The atoms are intervals from -inf to +inf and points between them. No atom stands for NaN (the file has no mention of NaN). `match x { x where x < 0.0 => …, x where x >= 0.0 => … }` is judged exhaustive, but NaN fails both comparisons and reaches `no match arm`.
   Where: compiler.check.atoms (TFloat), sample, real_holds. Source: review checker. Confidence: likely.
 - [ ] **Known: a match on a value the checker doesn't type is covered by no one.** A method of a std type the checker doesn't see (`SortedDict.get`) or a built-in method it doesn't type (`xs.first()`) gives `TAny`, and `coverage_checked` skips `TAny`: `match xs.first() { Some(x) => x }` passes `check`, and `verify` skips the function ("not covered by compiler/smt yet: the method `first`").
   Where: compiler.check.coverage_checked, infer_method. Source: review checker; ledger C20. Confidence: sure.
-- [ ] **`declarations` finds traits by short name, so imported traits are not checked.** An `impl std.json.Json for T` (the trait named in full, as check's comment says another module writes it) looks up `"std.json.Json"` and finds nothing, so neither missing nor extra methods are reported.
-  Where: compiler.declarations.declaration_errors_in (`trait_methods.insert(t.name, …)`, `get(trait_methods, im.trait_name)`). Source: review checker. Confidence: likely.
-- [ ] **Known: a trait and a type with the same name in one module pass `check`.** IDEAS.md lines 2384 and 2528 (std-net): codegen then can't find the type's constructor. Not claimed fixed. The code is consistent with it: `lower` checks `types.traits` before `types.named`.
-  Where: compiler.check / compiler.declarations (name tables). Source: review checker; ledger C8. Confidence: sure.
 - [ ] **Known: a generic `List` overload and a `String` overload let a call that fits neither pass.** IDEAS.md line ~2535: "`xs["a"]` on a `List[Int]` … fixed on branch `std-math`, #573, not on main". Assumed still present at v0.5.0.
   Where: compiler.check.builtin_call / fitting_builtins. Source: review checker; ledger C2 (fixed only on unmerged #573). Confidence: sure.
 - [ ] **Known: core is never type-checked.** IDEAS.md line ~2558: "`strata --file core check` only decodes core's files; it never type-checks core's code". Not claimed fixed.
@@ -127,8 +129,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.lint.fn_shapes (`renamed(c, "it", p.name)`). Source: review checker. Confidence: possible.
 - [ ] **Some errors are missed once an import fails.** compiler/'s checker misses errors such as `unknown constructor in pattern` after a failed import.
   Where: checker. Source: ledger C7. Confidence: likely.
-- [ ] **Errors are labelled by short name.** `text.inline` is reported as `markdown.inline`, `parse.binary` as `check.binary`, `resolve.decl_kind` as `parse.decl_kind`.
-  Where: checker (error labels). Source: ledger C12 (#562). Confidence: likely.
 - [ ] **`check` of a `--file` program doesn't type `s.graphemes()`.** std's impl is not in the tables there.
   Where: checker (file mode). Source: ledger C17 (#453). Confidence: likely.
 - [ ] **A match the syntax check can't type is found only by `verify`.** `match p.op` errors surface only in `verify`.
@@ -139,21 +139,11 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: check.members_fit / open_member (arguments unified in order in the call's inference). Source: generic-unions PR. Confidence: sure.
 - [ ] **`fits` compares nested types without fuel.** After its `TFn` arm, `fits` recurses with no fuel. `unify`'s fuel is reached only on speculative paths (overload search, joins), whose error is dropped.
   Where: check.fits, check.unify. Source: PR #628. Confidence: likely.
-- [ ] **Trait methods are keyed by the trait's short name.** Two traits with one short name in different modules can't be told apart.
-  Where: check (trait method tables). Source: PR #626. Confidence: likely.
 - [ ] **A record's fields have no `pub` of their own.** Outside its module, a `pub` record shows every field and a private record none.
   Where: check.closed_fields, check.Types.private. Source: PR #649. Confidence: sure.
 
 - [ ] **A lambda given to `map`, `filter` or `fold` inside a `scope` may spawn.** The `scope` rule treats those calls' lambdas as run before the call returns (comprehensions are made of them), which holds for a list. On an iterator, `map` is lazy: `scope { it.map(x -> spawn f(x)) }` returned from the scope would start tasks later. A user function named `map` gets the same pass.
   Where: compiler.capabilities.walk (the `Call` arm). Source: checker-holes-2. Confidence: sure.
-- [ ] **Bound checks match traits by short name.** `implementation` and `reaches` compare `last_part` of trait names, and `impls` also holds each `impl` under its trait's short name, because a bound is written qualified (`std.json.Json`) where std's `impl` names its trait bare. Two traits with one short name in different modules satisfy each other's bounds (see "Trait methods are keyed by the trait's short name").
-  Where: compiler.check.implementation, reaches, methods_of (`impls`). Source: checker-holes-2. Confidence: sure.
-- [ ] **A trait bound's type arguments are not compared.** `T: Mul[Int, Int]` is met by any `impl Mul[…] for T`: bounds keep only the trait's head (`type_head`).
-  Where: compiler.check.methods_of (`bounds`), infer_call. Source: checker-holes-2. Confidence: sure.
-- [ ] **A qualified type name that names nothing is reported only in signatures and fields.** `unknown_qualified_types` reads parameters, results and type definitions; a `let` annotation, a lambda's parameter or an impl method's `p.type` with an unknown qualified name still lowers to `TAny`. `RowType` lowers to `TAny` too (a parameter's row is desugared into a bound first).
-  Where: compiler.check.unknown_qualified_types, lower. Source: checker-holes-2. Confidence: sure.
-- [ ] **A capability that declares its own methods is `TAny`.** `capability Py { fn f(x: Int) -> … }` is not in `types_of`'s tables (its methods take no `self` and `methods_of` reads only `impl`s), so a value of it is unchecked; a capability with no methods of its own (`Disk`) is a type.
-  Where: compiler.check.types_of, methods_of. Source: checker-holes-2. Confidence: sure.
 - [ ] **`useful` calls an arm reachable past depth 12.** `missing` now goes to depth 200 and reports a match nested deeper than that as too deep to decide; `useful` still answers "useful" past 12, so an unreachable arm that deep is not reported.
   Where: compiler.check.useful. Source: checker-holes-2. Confidence: sure.
 
@@ -185,12 +175,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: resolve.module_path (compiler.resolve.st:1366). Source: review front-end. Confidence: possible.
 - [ ] **Use before import is accepted by `edit`.** In a package, a module naming a type of another module without importing it (`fn width(x: Widget)` with `Widget` in `m`, no `from m use Widget`) is accepted by `edit` and `check`; `run` then fails with "not compiled yet: the type `Widget`". `declarations.names_of` registers each type's, constructor's and trait's short name for the whole program (`names_in(d.module, t.name)`), so a short name defined in any module is known in all; it needs the short names per module (what the module defines and imports).
   Where: declarations.names_of, declarations.type_errors_in (`get(sc.types, name)`). Source: review front-end; review checker; ledger C6; reproduced 2026-11-28. Confidence: sure.
-- [ ] **`modelled` keys traits by short name too, so same-named traits in two modules collide.** `mut out.insert(t.name, m)` for every trait. `modelled_of("a.Db")`, when it misses, looks up `"Db"`, which may be another module's `Db`.
-  Where: desugar.modelled (compiler.desugar.st:168), desugar.modelled_of (falls back to the last part). Source: review front-end. Confidence: likely.
 - [ ] **Mock types may be generated twice across incremental desugars.** `used` is collected from `decls` (the new batch) only. `mock_of` makes `$mock_T` and its impl every time a batch uses `mock T`. Nothing checks `context` for an existing `$mock_T`, unlike `anon_types`, which checks `have`.
   Where: desugar.with_models (compiler.desugar.st:107–149). Source: review front-end. Confidence: possible.
-- [ ] **Functions are recognised by short name: `compile_error`, `implements`.** `if short(n) == "compile_error" && len(args) == 1` and `short(n) == "implements" && len(args) == 2`. Any user function with that short name, in any module, called inside derived code is hijacked.
-  Where: derive.expr (compiler.derive.st:1295, 1302). Source: review front-end. Confidence: sure.
 - [ ] **`comptime` outside functions, tests and impl methods is never folded.** Only `FnDef`, `TestDef` and non-derived `ImplDef` method bodies are checked. A `comptime e` in a field default, a type refinement, a trait's default method or a contract stays a `Comptime` node, which `eval` and the other passes treat as plain evaluation.
   Where: derive.holds_comptime (compiler.derive.st:2933). Source: review front-end. Confidence: possible.
 - [ ] **`entry_strings` swallows errors.** `match strings(mut r) { _ => () }`. A corrupt table gives a partial list with no error.
@@ -269,50 +255,25 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: std.unicode.is_alphabetic, is_white_space, is_alphanumeric, perl_word, perl_space, perl_digit. Source: review std. Confidence: sure.
 - [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
   Where: std.http.serve, serve_connection, read_request. Source: review std. Confidence: sure.
-- [ ] **Queries and orders on a `Real` column compare text.** A `Real` is stored as its exact text (`0.1`, `1/3`), so `Item.price.lt(v)` runs `"price" < ?` with `v` as text, and `order_by(Item.price)` sorts text: `'5' < '1000'` is false. `CHECK`s already leave `Real` columns out (reading checks them); `Compare` for `KeyPath` is generic over `T: Sql` and can't tell a `Real` apart.
-  Where: std.orm Compare for KeyPath (lt, le, gt, ge), Query.order_by, order_by_desc; std.sqlite `impl Sql for Real`. Source: review std. Confidence: likely.
 - [ ] **`encode` is quadratic for non-ASCII text.** `out = out + [192 + n / 64] + [128 + n % 64]`. This is reassignment rather than `push`, so each non-ASCII character copies the list built so far. It is used by `std.net.encode_bytes` (`write_bytes`, `read_bytes` defaults), `Files.read_bytes` and std.http, so sending a 1 MB non-ASCII body is O(n²).
   Where: std.utf8.encode. Source: review std. Confidence: likely.
 - [ ] **Bodies are UTF-8 text only, and have no streaming limit.** Recorded in IDEAS.md (std.http, "bodies are UTF-8 text. Not built: streaming bodies…, binary bodies"). So no images, uploads or gzip. `Body.rest()` reads with no `body_limit`.
   Where: std.http (Request.body, Response.body: String), Body.rest. Source: review std. Confidence: sure.
-- [ ] **Non-ASCII string literals in refinements are mangled.** `c` is a byte from `byte_at`, and `chr(195)` is `Ã`. So `where it != "é"` becomes `CHECK ("x" <> 'Ã©')`, and `==` against such a literal makes SQLite refuse every valid row.
-  Where: std.orm.tokens (`text = Some(t + chr(c))`). Source: review std. Confidence: sure.
-- [ ] **The tool schema disagrees with std.json's encoding.** A tuple-shaped union member (`Pixels(Int)`) goes through `_ => schema_of(m, depth)`, then `shaped` → Tuple → `{"type": "array", "prefixItems": …}`. std.json reads it only as `{"type": "Pixels", "value": 3}`, so a model that follows the schema sends input that `decode_as` refuses.
-  Where: std.agent.member_schema, shaped. Source: review std. Confidence: likely.
-- [ ] **`MemFiles` behaves unlike `Disk`.** `make_dir` is `Ok(())` and records nothing, so `exists(dir)` and `is_dir(dir)` are false after it, and `list(dir)` on an empty folder is `NotFound`. `remove` of a folder is `NotFound`.
-  Where: std.fs.MemFiles. Source: review std. Confidence: sure.
 - [ ] **`SortedSet`/`SortedDict` check an O(n) `count` on every change.** The `ensures count(self.root) == count(old self.root) + …` clauses walk the whole tree. STRATA-ISSUES.md (v034 order book) records "`std.collections.SortedSet` costs O(n) per operation… keeps an O(n) `count` check on every insert and remove".
   Where: std.collections.SortedDict.insert, remove, SortedSet.insert, remove, put, cut, balance, node, join. Source: review std; ledger S6. Confidence: sure.
-- [ ] **A `Bool` option defaulting to `true` can't be turned off.** `std.cli` maps `Bool` to `FlagOpt` and has no `--no-x`.
-  Where: std.cli. Source: ledger S4. Confidence: sure.
-- [ ] **A dependency's `[native]` C isn't linked into programs that use it.** Only the program's own package's and std's native code is linked.
-  Where: build (linking). Source: ledger S7. Confidence: likely.
-- [ ] **`derive Python`/TS wrappers don't check a function's `requires`.** Bad arguments fault the host process.
-  Where: std derive Python/TS. Source: ledger S11. Confidence: likely.
-- [ ] **The number grammar is lenient.** It takes any run of `-+0123456789.eE`, then calls `parse_int` or `Real.parse`. `parse_int("+5")` is `Some(5)` (STRATA-ISSUES P2), and `Real.parse` accepts `.5` (its own doc says so).
-  Where: std.json.read_number. Source: review std. Confidence: likely.
-- [ ] **Union members are told apart by type-name strings.** `if name == "Int" || name == "Float" { ["number"] } … else { ["object " + name] }`. `Real`, `I32`, `U8` and the other sized ints fall into "object Real" and similar, so `Int | Real` is not reported as overlapping, although both are written as numbers.
-  Where: std.json.kinds_of. Source: review std. Confidence: likely.
 - [ ] **No byte-order mark.** A leading U+FEFF is read as a key and fails ("expected a key"). Editors on Windows write one.
   Where: std.toml.parse. Source: review std. Confidence: likely.
-- [ ] **`normalize` drops non-ASCII characters.** `else if n < 128 { out += c }` drops other characters without a word, so `\p{Grëek}` looks up `grek`.
-  Where: std.unicode.normalize. Source: review std. Confidence: sure.
 - [ ] **`Body.read_line` is quadratic.** Every call scans `pending` from the start, then copies the rest (`self.pending[i + 1..]`). `more` does `self.pending += bytes.map(…)`. A long SSE stream with many lines per read re-scans the buffer each time.
   Where: std.http.Body.read_line, newline_in. Source: review std. Confidence: sure.
-- [ ] **`!` binds differently in SQL.** In Strata `!it.a == it.b` is `(!a) == b`. In SQL, `NOT "a" = "b"` is `NOT (a = b)`, because NOT binds less tightly than `=`. The CHECK can then refuse rows the refinement accepts.
-  Where: std.orm.operator (`"!" => "NOT"`). Source: review std. Confidence: likely.
-- [ ] **`Cond.not` and NULL.** `NOT ("x" < ?)` is NULL, so false, for a NULL `x`. `x.lt(v).not()` therefore doesn't select rows where `x` is `None`, though in Strata terms "not less than" holds for them.
-  Where: std.orm.Cond.not, compared. Source: review std. Confidence: sure.
-- [ ] **A streamed `pause_turn` is unbounded.** IDEAS.md says "streamed, with no limit", while `Claude.response` stops after 8. A server that keeps pausing loops forever.
-  Where: std.agent.step. Source: review std. Confidence: sure.
-- [ ] **`read_event` trims too much.** `trim(byte_slice(line, 5, …))`. SSE removes exactly one leading space after `data:`, and nothing at the end. Harmless for JSON payloads, but wrong for SSE in general.
-  Where: std.agent.read_event. Source: review std. Confidence: sure.
-- [ ] **Generated Python docstrings can break.** `"""` inside a doc is escaped, but a doc line ending in `"` gives `"""text""""`, which ends the docstring early and leaves a stray `"`. The generated `.py` doesn't parse.
-  Where: std.ffi.py_doc. Source: review std. Confidence: likely.
-- [ ] **`plain` stops escapes at the wrong place.** An escape is skipped until the first character with case (`to_lower(c) != to_upper(c)`), which includes non-ASCII letters. OSC sequences (`ESC ] 8 ;; url ESC \`, hyperlinks) stop at the first letter of the URL and leave the rest in the output.
-  Where: std.term.plain. Source: review std. Confidence: sure.
-- [ ] **The ORM doesn't refuse a `REAL` key column.**
-  Where: std.orm. Source: ledger S12. Confidence: likely.
+- [ ] **`Real` in a declared union is a new atom.** `type V = String | Real` makes `Real` an atom member of `V` (`V$own`), not core's `Real`: `Real.from_int(1)` as a `V` is "the built-in `from_int` on (V$own, Int)", and `derive Json for V` fails with "`make()` builds an atom". A union written inline (`{ v: String | Real }`) holds core's `Real`.
+  Where: compiler resolve/check of union declarations. Source: std-correctness. Confidence: sure.
+- [ ] **The prover gives up on `byte_slice` and `replace` of text that may not be ASCII.** `event_data(line)` (`byte_slice(line, 6, …)` after `starts_with(line, "data: ")`) can't be proven to satisfy `"data: " + it == line`, and `py_doc_line` can't keep `!contains(out, "\"\"")` through `out += "\\\""` (the solver gives up), so both carry weaker contracts than they meet.
+  Where: compiler/smt string encoding (byte offsets, `str.contains` over concatenation). Source: std-correctness. Confidence: sure.
+- [ ] **A query on a `Real` column is refused only when it runs.** `Item.price.lt(v)` and `order_by(Item.price)` give `NotRepresentable` from `all`/`first`/`count`/`delete`, not an error at check time: `match comptime T` isn't compiled in a generic function, and a bound can't say "not `Real`". A trait for SQL-ordered types would need user `distinct` types to implement it.
+  Where: std.orm Compare for KeyPath, Query.order_by. Source: std-correctness. Confidence: sure.
+
+- [ ] **A private std function hides a compiler function of the same name, under the 0.5.1 seed.** With a private `is_digit` in std.json, building compiler/ with the 0.5.1 release fails: "error in diff.name_prefix: `is_digit` is private to module `std.json`", though diff has its own `is_digit`. std's helpers were renamed around it (`json_digit`, `json_number_end`, `loose_char`, `ordered_cond`).
+  Where: the seed's name lookup (lazy std, private names); check whether current compiler/ still does it. Source: std-correctness. Confidence: sure (seen with the seed).
 
 ## Tools
 
@@ -384,22 +345,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`--file core edit builtins` with one new builtin reports 37 definitions changed.** `cd core && strata edit builtins` with the same text was not compared; the other 36 may be re-encoded with no change of code.
   Where: main.edit_file (core's folder). Source: tools-4 PR. Confidence: possible.
 
+- [ ] **A crash in the runtime while it holds `chan_lock` hangs a trapped run.** Under a trap (a test, a fuzz or replay run), a signal in runtime code that holds `chan_lock` (as `strata_task_drop` did for a record named `Task`) goes to `strata_contain_fault`, whose `record_panic` locks `chan_lock` again: the thread waits on itself, and `verify` sits idle (0% CPU) with no verdict. Seen as the hang of `smt-a_type_named_task_is_the_programs_own` (`sample`: `strata_task_drop` → `_sigtramp` → `fault_raise` → `strata_contain_fault` → `record_panic` → `__psynch_mutexwait`). The cause of that crash is fixed; any other crash under `chan_lock` still hangs instead of giving a fault.
+  Where: runtime/runtime.c strata_contain_fault, record_panic; the fuzz run has no time limit of its own. Source: main-cases-green-4 PR. Confidence: sure (sampled).
+- [ ] **Stale header dependency lists change a module's bytes at the next edit.** `std/json.strata`'s entry for `default_keys` listed the `uses` of a build before `impl Eq for SortedDict`/`SortedSet` (#702; json was last written by #703, branched before it), so an edit giving the definition back as it was rewrote the entry and the file differed (`cli-std_edit_keeps_stds_names_and_stays_out_of_git`). That entry is stored again here; other entries of std's and compiler's files may be stale the same way, and nothing reports it (`strata upgrade` rewrites them all).
+  Where: binary header `uses` of definitions untouched by an edit; no check of freshness. Source: main-cases-green-4 PR. Confidence: sure for json, unknown for the rest.
+
 ## Test cases failing on main
 
-- [ ] **`cli-smt_defines_helpers_once` fails on main.** Its queries hold `size` once each, but come to 199 KB together, past the case's 30,000 bytes ("large"). It passed at 6dc856ed; it fails at 06dfeb15 (#712, #713).
-  Where: smt (query size), tests/cases/cli-smt_defines_helpers_once. Source: tools-4 PR. Confidence: sure.
+- [ ] **`build-std_sqlite_untrusted` and `build-wasm_ts` fail on main.** The first faults on text that isn't UTF-8 (`sqlite3_column_text` returned text that isn't UTF-8 for a `String`, where a `NotRepresentable` is expected); the second's module imports `utf8_valid`, which the loader doesn't give ("not in a WebAssembly module: utf8_valid"). Both fail with origin/main's std and the 0.5.1 seed.
+  Where: std.sqlite column reading; std.ffi's TypeScript loader / wasm runtime. Source: std-correctness. Confidence: sure.
 
 - [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
   Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
-
-- [ ] **`smt-a_type_named_task_is_the_programs_own` hangs on main.** `verify --no-cache --no-race` of its `handle` (`scope { t := spawn n + 1; await t }`) never ends: the process sits idle (0% CPU, three `z3 -in` children) past 9 minutes; on 6dc856ed too.
-  Where: verify of a function with `spawn`/`await` (cross-check or fuzz run of tasks under the JIT, not located). Source: verify-crashes PR. Confidence: sure (reproduced).
-
-- [ ] **Three verify cases fail on main.** `smt-verify_never_gives_a_real_capability` and `smt-verify_never_runs_extern`: their programs call `len` on a `String`, which `check` now refuses ("no version of `len` accepts (String)"). `cli-verify_proves_callers_again_when_an_own_method_contract_changes` step 4: the fuzzer finds the failure before the solver, so the expected "the solver found a possible counterexample" is missing. All three fail on 6dc856ed.
-  Where: the cases' programs and expectations. Source: verify-crashes PR. Confidence: sure.
-
-- [ ] **`cli-std_edit_keeps_stds_names_and_stays_out_of_git` fails on main.** Giving `std.json.default_keys` back as it was leaves `std/json.strata` changed (`git status` shows ` M std/json.strata` at step 11, where nothing should differ). Seen on 6dc856ed run alone.
-  Where: edit of a std module (what it rewrites besides the definition given). Source: desugar-hygiene-2 PR. Confidence: sure.
 
 ## From the old IDEAS.md, to reconcile
 
@@ -473,7 +430,7 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Unused values are errors] `build --no-verify` prints no warnings; checker errors labelled with the wrong module (`binary.stmt` for `eval.stmt`).
 - [Unused definitions] Methods of an inherent `impl` never called aren't reported.
 - [Integers and floats] A literal in a `Set {}`/`Dict {}` literal or a generic call's argument without a hint stays an `Int`.
-- [Foreign functions] Blobs don't cross `extern c`; a dependency's `[native]` C isn't linked.
+- [Foreign functions] Blobs don't cross `extern c`.
 - [Derives on functions] `verify` of examples/wasm reports `std.json.decode_as.for.Summary.10` refuted (decoder crashes on an integer too large for a Float); a release can't target wasm.
 - [Derived traits, comptime] Reading the i-th element when `i` is known only at compile time; "more than one `List` field" not reported; `setting(..)` reads no strata.toml.
 - [The strata command in Strata] The checker misses some errors once an import fails; verifying `codegen.read_slot` crashes (raw reads at arbitrary addresses).
@@ -512,7 +469,6 @@ Problems IDEAS.md recorded before it was split (origin/main 1799da47), not yet c
 - [Written proofs] Round-trips need `--proofs`; CLAUDE.md's round-trip line doesn't say so.
 - [Keys of tables] Header deps of an unchanged module are kept stale on re-encode; `strata --file std view MODULE` names no module.
 - [Structural records] Highlight queries lack a capture for `rest`; VS Code's grammar isn't updated for records or spreads.
-- [Defaults for record fields] A `Bool` option defaulting to `true` can't be turned off (`--no-x`).
 - [Web UIs] `javascript:` URLs in `href` aren't rejected.
 - [Doc comments on union members] A type inlined into a union keeps its doc out.
 - [Git, diffs and review] A refused rename follow leaves references to the old name for `sync`'s check.
