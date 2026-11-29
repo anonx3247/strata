@@ -36,3 +36,20 @@ builtins: same view
 run = ["sh", "-c", "\"$STRATA\" --file c view iter | grep -c 'iter\\.'"]
 out = "0\n"
 code = 1
+
+# std's modules that match core's types by `Type.path` read back as
+# themselves too.
+[[step]]
+run = ["sh", "-c", "cp -R $ROOT/std s && chmod -R u+w s && for m in typing json toml orm agent; do \"$STRATA\" --file s view $m --proofs > s-$m.st || exit 1; \"$STRATA\" --file s edit $m --proofs < s-$m.st 2>&1 | grep -v '^warning' | sed -e \"s/^/$m: /\"; \"$STRATA\" --file s view $m --proofs | cmp -s - s-$m.st && echo \"$m: same view\"; done"]
+out = """
+typing: no changes
+typing: same view
+json: no changes
+json: same view
+toml: no changes
+toml: same view
+orm: no changes
+orm: same view
+agent: no changes
+agent: same view
+"""
