@@ -570,12 +570,12 @@ These updates happen in place when nothing else holds the value:
 - `mut d.insert(k, v)` and `mut d.remove(k)` on a dict or set, where `d` is a variable or a field at any depth (`mut s.d.insert(k, v)`, `mut b.bids.words.remove(k)`): O(1) average.
 - `xs[i] = v` (`xs = set_at(xs, i, v)`) on a list: O(1).
 - `x.f = v` and `x.a.b = v`: a record or tuple field at any depth. The exception is a `distinct` record, or a record with its own refinement, where the check runs on the new record.
-- `mut xs.push(e)`, `mut xs.pop()`, `xs += ys`, `xs = xs + ys`, `xs = xs + [e]` on a list: O(1) average per element added, **even when `xs` is shared**. The list's buffer is extended past its end if no other list built from it has used those slots, and copied otherwise. A copy reserves room for as many elements again, so a list grown repeatedly is copied O(log n) times.
+- `mut xs.push(e)`, `mut xs.pop()`, `xs += ys`, `xs = xs + ys`, `xs = xs + [e]` on a list: O(1) average per element added, **even when `xs` is shared**. The list's buffer is extended past its end if no other list built from it has used those slots, and copied otherwise. A copy reserves room for as many elements again, so a list grown repeatedly is copied O(log n) times. Any `a + b` on lists does the same with `a`'s buffer, so `mut d.insert(k, (get(d, k) ?? []) + [x])` grows the dict's list at O(1) average: `a` and every other list sharing its buffer keep their elements.
 - `mut xs.grow(n)` makes room for `n` more elements past the end (`n >= 0`), so the next `n` pushes copy nothing. The list's value doesn't change (`ensures xs == old xs`: capacity is not part of it), so `verify` sees through it. Held once, the buffer grows in place, or moves once into a buffer of the new size. Shared, `xs` becomes a copy with the room, as any change would make it. Before a loop of `n` pushes it saves the O(log n) copies and the buffers they leave.
 - `s += t` and `s = s + t` on a string: in place when only `s` holds the string (and, for a field, only one owner holds each record on the path to it). Otherwise the string is copied, with room to grow.
 - Containers and records with refined element types (`Dict[Int, Word]`): an update checks only what it adds (`insert`'s key and value, `push`'s element), not every element.
 
-Every other expression builds a new value and leaves its operands unchanged. `ys := xs + [x]` copies `xs`, which keeps its own value, and so do `xs.sorted()` and `xs.reversed()`. To update in place, change the place itself: `mut xs.push(x)`, `mut xs.sort()`.
+Every other expression builds a new value and leaves its operands unchanged: `xs.sorted()` and `xs.reversed()` copy `xs`, which keeps its own value. To update in place, change the place itself: `mut xs.push(x)`, `mut xs.sort()`.
 
 A value is held by each of the following, and changing it through one of them copies it:
 

@@ -65,6 +65,12 @@ pub fn louder(_l: Level) -> Level {
   Loud
 }
 
+/// The part of `xs` from `a` to `b`, "inclusive"
+pub fn part(xs: List[Int], a: Int, b: Int) -> List[Int]
+  requires 0 <= a && a <= b && b < len(xs) {
+  xs[a..b + 1]
+}
+
 /// Says hello.
 pub fn hello() {
   print("hello from Strata")
@@ -81,5 +87,7 @@ derive Python for repeat
 derive Python for divide
 
 derive Python for louder
+
+derive Python for part
 
 derive Python for hello

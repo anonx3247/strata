@@ -23,7 +23,7 @@ has = ["`type Figure = Square | Circle` adds nothing: it is `Shape`"]
 strata = ["--file", "u2.strata", "edit"]
 text = "type Answer = Some(Int) | None\n\nfn main() { }\n"
 fails = true
-has = ["adds nothing: it is `Option`"]
+has = ["adds nothing: it is `Option[Int]`"]
 
 [[step]]
 strata = ["--file", "u3.strata", "edit"]

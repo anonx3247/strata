@@ -1,0 +1,12 @@
+# `a % b` is below |b|: a tiny negative remainder plus |b| rounds to |b|,
+# and is then the float just below it (it was |b|).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+stdout = "0.9999999999999999\ntrue\n1.9999999999999998\n0.5\n"

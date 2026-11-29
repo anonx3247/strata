@@ -9,6 +9,7 @@ print(geo.area(Circle(Point(0.0, 0.0), 2.0)), geo.area(Square(3.0)), geo.area(Do
 print(geo.repeat("ab", 3), geo.repeat("c"))
 print(geo.divide(7, 2))
 print(geo.louder("Quiet"))
+print(geo.part([1, 2, 3], 1, 2), geo.part.__doc__)
 print(geo.hello.__annotations__, geo.repeat.__annotations__["n"])
 # errors come back as StrataError, never a crash
 for call in [
@@ -17,6 +18,7 @@ for call in [
     lambda: geo.add("two", 2),
     lambda: geo.add(2**60, 1),
     lambda: geo.louder("Medium"),
+    lambda: geo.part([1, 2, 3], 2, 5),
     lambda: geo._call("add_json", {"a": 1}),
     lambda: geo._call("add_json", {"a": 1, "b": 2, "c": 3}),
 ]:

@@ -34,4 +34,4 @@ has = ["# Strata"]
 [[step]]
 strata = ["skill", "uninstall"]
 code = 2
-has = ["`strata skill install [--dir DIR]` installs them"]
+has = ["`strata skill install [--dir DIR] [--force]` installs them"]

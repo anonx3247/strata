@@ -1,0 +1,32 @@
+# A named result in an `ensures` is the result's element (`front` is
+# `it.0`) only where nothing binds the name: a lambda's parameter named
+# `back` is that parameter, and a lambda's `it` is its own (the result is
+# still read inside it). The stored form shows back as written, and the
+# contracts are proven.
+
+[[step]]
+save = "n.strata"
+text = '''
+/// Splits a list at `k`.
+fn split_at(xs: List[Int], k: Int) -> (front: List[Int], back: List[Int])
+  requires k >= 0 && k <= len(xs)
+  ensures front + back == xs
+  ensures [1, 2].all(back -> back > 0)
+  ensures [3].all(it -> it > len(front) - len(front)) {
+  (xs[..k], xs[k..])
+}
+
+fn main() {
+  print(split_at([1, 2, 3], 1))
+}
+'''
+
+[[step]]
+strata = ["--file", "n.strata", "view", "main", "--proofs"]
+has = [
+  "  ensures front + back == xs\n  ensures [1, 2].all(back -> back > 0)\n  ensures [3].all(it -> it > len(front) - len(front)) {",
+]
+
+[[step]]
+strata = ["--file", "n.strata", "verify", "split_at"]
+has = ["✓ split_at", "proven (3 checks)"]

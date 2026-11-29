@@ -1,0 +1,41 @@
+# `find`, `doc` and `diff` in a package with a module file they can't
+# decode report it and fail, instead of going on without that module
+
+[[step]]
+run = ["mkdir", "shop"]
+
+[[step]]
+strata = ["init"]
+dir = "shop"
+
+[[step]]
+strata = ["edit", "--no-commit"]
+dir = "shop"
+text = "pub fn price() -> Int { 1 }\n"
+
+[[step]]
+strata = ["edit", "util", "--no-commit"]
+dir = "shop"
+text = "pub fn half(n: Int) -> Int { n / 2 }\n"
+
+[[step]]
+write = "shop/util.strata"
+text = "STRATA not a module"
+
+[[step]]
+strata = ["find", "half"]
+dir = "shop"
+fails = true
+has = ["util.strata"]
+
+[[step]]
+strata = ["doc", "price"]
+dir = "shop"
+fails = true
+has = ["util.strata"]
+
+[[step]]
+strata = ["diff"]
+dir = "shop"
+fails = true
+has = ["util.strata"]
