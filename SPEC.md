@@ -338,9 +338,10 @@ Every `///` line belongs to the definition, field, parameter or member that foll
 ### 2.3 Definitions
 
 ```ebnf
-definition  = { doc_comment } [ "pub" ] ( function | type_def | trait | impl | test | extern ) ;
+definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | extern ) ;
+derive      = "derive" bound { "," bound } "for" ;
 function    = "fn" identifier [ type_params ] "(" [ params ] ")" [ "->" result ]
-              { contract } ( block | "=" expression ) ;
+              { contract } block ;
 type_params = "[" type_param { "," type_param } "]" ;
 type_param  = identifier [ ":" bound { "+" bound } ] ;
 params      = param_group { "," param_group } [ "," ] ;
@@ -352,9 +353,10 @@ contract    = [ "assumed" ] ( "requires" expression | "ensures" expression )
 type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value ;
 trait       = "trait" identifier [ type_params ] [ ":" bound { "+" bound } ]
               "{" { method } "}" ;
-impl        = "impl" [ type_params ] [ type "for" ] type "{" { method } "}" ;
-method      = { doc_comment } function ;
-test        = "test" identifier "(" [ params ] ")" block ;
+impl        = "impl" [ type_params ] [ type "for" ] type [ "{" { method } "}" ] ;
+method      = { doc_comment } ( function | "fn" identifier [ type_params ] "(" [ params ] ")"
+              [ "->" result ] { contract } ) ;
+test        = "test" identifier [ "(" [ params ] ")" ] block ;
 extern      = "extern" "c" [ "blocking" ] "fn" identifier "(" [ params ] ")"
               [ "->" type ] { contract } ;
 ```
@@ -362,27 +364,57 @@ extern      = "extern" "c" [ "blocking" ] "fn" identifier "(" [ params ] ")"
 Examples:
 
 ```strata
-pub fn clamp(x, lo, hi: s64) -> s64
+pub fn clamp(_x, lo, hi: s64) -> s64
   requires lo <= hi
-  ensures lo <= it && it <= hi
-{
-  if x < lo { lo } else if x > hi { hi } else { x }
+  ensures lo <= it && it <= hi {
+  if _x < lo {
+    lo
+  } else if _x > hi {
+    hi
+  } else {
+    _x
+  }
 }
 
-fn area(s: Shape) -> f64 = match s { Circle { r } => 3.14159 * r * r, Square(side) => side * side }
+fn divide(_n: s64, by: s64) -> (quotient: s64, remainder: s64)
+  requires by != 0
+  ensures quotient * by + remainder == _n {
+  (_n / by, _n % by)
+}
 
-fn divide(_n: s64, by: s64) -> (quotient: s64, remainder: s64) requires by != 0 = (_n / by, _n % by)
+type Point = { x: f64 = 0.0, pub y: f64 = 0.0 }
 
-type Point = { x: f64 = 0.0, y: f64 = 0.0 }
-type Shape = | Circle { r: f64 } | Square(f64) | Empty
-type Definition = | Function { body: Expression } | Test { body: Expression } with { id: Id, public: Bool }
+type Shape =
+  | Circle { r: f64 }
+  | Square(f64)
+  | Empty
+
 distinct type Meters = f64
 
-trait Shape2 { fn area(self) -> f64 }
-impl Shape2 for Circle { fn area(self) -> f64 = 3.14159 * self.r * self.r }
-impl[T: Record] Patchable for T { … }
+derive Json for
+type Order = { id: s64, total: Cents }
 
-test clamps_high(cap console: Console) { assert clamp(5, lo: 0, hi: 3) == 3 }
+trait Area {
+  /// The area, in square units.
+  fn area(self) -> f64
+  fn describe(self) -> String {
+    f"an area of {self.area()}"
+  }
+}
+
+impl Area for Circle {
+  fn area(self) -> f64 {
+    3.14159 * self.r * self.r
+  }
+}
+
+impl Summary for Item
+
+/// A clamped value never passes the upper bound.
+test clamps_high(cap console: Console) {
+  assert clamp(5, lo: 0, hi: 3) == 3
+}
+
 extern c blocking fn read_file(path: String) -> Result[Bytes, IoError]
 ```
 
@@ -391,7 +423,11 @@ extern c blocking fn read_file(path: String) -> Result[Bytes, IoError]
 - A parameter with `= e` has a default. ⇒ `Parameter.default`.
 - A function with no `->` returns `()`.
 - **Named results.** `-> (quotient: s64, remainder: s64)` ⇒ a `TupleType` result whose elements are named in `local_names`. Contracts read them by name; they are stored as `it.0`, `it.1`.
-- **Expression bodies.** `fn f(…) -> T = e` ⇒ a body that is `e`.
+- A function's body is always a block. A method in a trait may have none (each impl gives it).
+- Contracts each take a line of their own after the signature; the body's `{` ends the last of them.
+- `impl Tr for T` with no methods to give is written with no block.
+- **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
+- `derive Tr for` before a definition derives `Tr` for it (section 6.7).
 - **Sums.** `| A { … } | B(T) | C` ⇒ a `SumType` of a `Named` record, a `Named` tuple and an `Atom`. `with { … }` after the last member ⇒ each shared field in every member's record (section 3.4). A member may be a type declared elsewhere: `type Error = NotFound | Denied`.
 - **Records.** A field is `name: type`, with `= default` and `pub` before it as needed.
 - **Impls.** `impl Tr for T` implements a trait; `impl T` gives `T` methods of its own.
