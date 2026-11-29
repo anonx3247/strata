@@ -154,7 +154,7 @@ Each layer lists what it adds; nothing else exists yet.
 ## Work streams beside the layers
 
 - **Sugar**: each form a parser rule and a printer rule with the round-trip law. Handlers (`!`, `?`, `except`, `or`, `!!`, `??`) first, then defaults and `..r` updates, ranges and indexing, comprehensions, `loop`, spreads.
-- **std**: `derive Json` on a sum writes its variant as `"type": "snake_case_name"` beside the shared (`with`) and the variant's fields (user, 2026-11-27; `type` is a keyword, so no field can collide with it; positional variants as `"value"`; key and names overridable on the derive; a variant rename that changes the JSON is reported). io, fs, process with L0; collections, json, toml after L2; regex (search, captures, replace, compiled once) after L2; http with supervised connections, deadlines and a connection cap after L3; web with the Elm architecture's commands after L3; byte buffers, paths, dates, terminal input; Linux releases.
+- **std**: `derive CommandLine` gives every option a short form (user, 2026-11-29): its first letter in lowercase if no earlier option has it, else that letter in uppercase, else none, the options taken in the order the record declares them; `-h` is always `--help`'s. `derive Json` on a sum writes its variant as `"type": "snake_case_name"` beside the shared (`with`) and the variant's fields (user, 2026-11-27; `type` is a keyword, so no field can collide with it; positional variants as `"value"`; key and names overridable on the derive; a variant rename that changes the JSON is reported). io, fs, process with L0; collections, json, toml after L2; regex (search, captures, replace, compiled once) after L2; http with supervised connections, deadlines and a connection cap after L3; web with the Elm architecture's commands after L3; byte buffers, paths, dates, terminal input; Linux releases.
 
 ## Before L0: the spec, then phase 0
 
@@ -189,6 +189,7 @@ Phase 0, done: `view` in reading order (#547), fast `diff` with `--json` (#544),
 - Section 6 of SPEC.md tried in the lab: derived call marks, narrowing after exits, the `Capability` trait and lambdas without capabilities, constructors left out by shape, wrapped type parameters in sums, `id(x)` and hashes while compiling.
 - Section 2 of SPEC.md tried in the lab: braceless `or`/`except` instead of `??`/`!!`, chained comparisons, `debug` under `--debug`, pipes printed from three calls, the indentation setting, bit operators as traits.
 - `view --kind` in the lab (its `find` already filters by kind).
+- `derive CommandLine`'s short options in the lab (std.cli).
 
 ## Appendix: decisions recorded in the lab, to review
 
