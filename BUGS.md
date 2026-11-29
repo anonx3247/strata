@@ -359,25 +359,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`--file core edit builtins` with one new builtin reports 37 definitions changed.** `cd core && strata edit builtins` with the same text was not compared; the other 36 may be re-encoded with no change of code.
   Where: main.edit_file (core's folder). Source: tools-4 PR. Confidence: possible.
 
+- [ ] **A crash in the runtime while it holds `chan_lock` hangs a trapped run.** Under a trap (a test, a fuzz or replay run), a signal in runtime code that holds `chan_lock` (as `strata_task_drop` did for a record named `Task`) goes to `strata_contain_fault`, whose `record_panic` locks `chan_lock` again: the thread waits on itself, and `verify` sits idle (0% CPU) with no verdict. Seen as the hang of `smt-a_type_named_task_is_the_programs_own` (`sample`: `strata_task_drop` → `_sigtramp` → `fault_raise` → `strata_contain_fault` → `record_panic` → `__psynch_mutexwait`). The cause of that crash is fixed; any other crash under `chan_lock` still hangs instead of giving a fault.
+  Where: runtime/runtime.c strata_contain_fault, record_panic; the fuzz run has no time limit of its own. Source: main-cases-green-4 PR. Confidence: sure (sampled).
+- [ ] **Stale header dependency lists change a module's bytes at the next edit.** `std/json.strata`'s entry for `default_keys` listed the `uses` of a build before `impl Eq for SortedDict`/`SortedSet` (#702; json was last written by #703, branched before it), so an edit giving the definition back as it was rewrote the entry and the file differed (`cli-std_edit_keeps_stds_names_and_stays_out_of_git`). That entry is stored again here; other entries of std's and compiler's files may be stale the same way, and nothing reports it (`strata upgrade` rewrites them all).
+  Where: binary header `uses` of definitions untouched by an edit; no check of freshness. Source: main-cases-green-4 PR. Confidence: sure for json, unknown for the rest.
+
 ## Test cases failing on main
 
 - [ ] **`build-std_sqlite_untrusted` and `build-wasm_ts` fail on main.** The first faults on text that isn't UTF-8 (`sqlite3_column_text` returned text that isn't UTF-8 for a `String`, where a `NotRepresentable` is expected); the second's module imports `utf8_valid`, which the loader doesn't give ("not in a WebAssembly module: utf8_valid"). Both fail with origin/main's std and the 0.5.1 seed.
   Where: std.sqlite column reading; std.ffi's TypeScript loader / wasm runtime. Source: std-correctness. Confidence: sure.
 
-- [ ] **`cli-smt_defines_helpers_once` fails on main.** Its queries hold `size` once each, but come to 199 KB together, past the case's 30,000 bytes ("large"). It passed at 6dc856ed; it fails at 06dfeb15 (#712, #713).
-  Where: smt (query size), tests/cases/cli-smt_defines_helpers_once. Source: tools-4 PR. Confidence: sure.
-
 - [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
   Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
-
-- [ ] **`smt-a_type_named_task_is_the_programs_own` hangs on main.** `verify --no-cache --no-race` of its `handle` (`scope { t := spawn n + 1; await t }`) never ends: the process sits idle (0% CPU, three `z3 -in` children) past 9 minutes; on 6dc856ed too.
-  Where: verify of a function with `spawn`/`await` (cross-check or fuzz run of tasks under the JIT, not located). Source: verify-crashes PR. Confidence: sure (reproduced).
-
-- [ ] **Three verify cases fail on main.** `smt-verify_never_gives_a_real_capability` and `smt-verify_never_runs_extern`: their programs call `len` on a `String`, which `check` now refuses ("no version of `len` accepts (String)"). `cli-verify_proves_callers_again_when_an_own_method_contract_changes` step 4: the fuzzer finds the failure before the solver, so the expected "the solver found a possible counterexample" is missing. All three fail on 6dc856ed.
-  Where: the cases' programs and expectations. Source: verify-crashes PR. Confidence: sure.
-
-- [ ] **`cli-std_edit_keeps_stds_names_and_stays_out_of_git` fails on main.** Giving `std.json.default_keys` back as it was leaves `std/json.strata` changed (`git status` shows ` M std/json.strata` at step 11, where nothing should differ). Seen on 6dc856ed run alone.
-  Where: edit of a std module (what it rewrites besides the definition given). Source: desugar-hygiene-2 PR. Confidence: sure.
 
 ## From the old IDEAS.md, to reconcile
 

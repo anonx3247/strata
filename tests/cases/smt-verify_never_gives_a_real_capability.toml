@@ -11,7 +11,7 @@ from std.fs use Disk, Files, FsError
 
 /// Writes a file through any `Files`.
 fn save[F: Files](mut files: F, text: String) -> Result[(), FsError]
-  ensures len(text) < 1000 {
+  ensures byte_len(text) < 1000 {
   files.write("verify-sandbox-probe.txt", text)
 }
 
@@ -32,7 +32,7 @@ impl Saver for Holder {
 
 /// Saves through a `Saver`, whose one implementation holds the disk.
 fn keep[S: Saver](mut s: S, text: String) -> Bool
-  ensures len(text) < 1000 {
+  ensures byte_len(text) < 1000 {
   s.put(text)
 }
 '''
