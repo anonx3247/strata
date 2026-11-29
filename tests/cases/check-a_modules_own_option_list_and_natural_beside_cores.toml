@@ -1,0 +1,71 @@
+# A module of a package with its own `Option`, `List` and `Natural` writes
+# core's `types.Option`, `types.List` and `types.Natural`; `main`, which
+# defines none of them, writes core's bare. Both run, and `view` writes
+# each module as it was written.
+
+[[step]]
+module = "shelf"
+into = "."
+text = '''
+/// A choice on the shelf.
+pub type Option = { label: String }
+
+/// The shelf's own list: a name and how many.
+pub type List = { name: String, count: Int }
+
+/// A shelf number.
+pub type Natural = { place: Int }
+
+/// The first label, if any, and how many there are.
+pub fn first(xs: types.List[Option]) -> types.Option[List] {
+  match xs {
+    [x, ..] => Some(List { name: x.label, count: len(xs) }),
+    [] => None,
+  }
+}
+
+/// How far along the shelf `n` is.
+pub fn along(n: Natural, step: types.Natural) -> types.Natural {
+  if n.place < 0 {
+    step
+  } else {
+    n.place + step
+  }
+}
+'''
+
+[[step]]
+module = "main"
+into = "."
+text = '''
+use shelf
+
+fn told(o: Option[shelf.List]) -> String {
+  match o {
+    Some(l) => f"{l.name} {l.count}",
+    None => "none",
+  }
+}
+
+fn main() {
+  let xs: List[shelf.Option] = [shelf.Option { label: "tea" }, shelf.Option { label: "jam" }]
+  let n: Natural = shelf.along(shelf.Natural { place: 2 }, 3)
+  print(f"{told(shelf.first(xs))} {told(shelf.first([]))} {n}")
+}
+'''
+
+[[step]]
+strata = ["--file", ".", "run"]
+out = "tea 2 none 5\n"
+
+[[step]]
+strata = ["--file", ".", "check"]
+
+[[step]]
+strata = ["--file", ".", "view", "main"]
+has = ["fn told(o: Option[shelf.List]) -> String {", "let xs: List[shelf.Option] = "]
+lacks = ["types."]
+
+[[step]]
+strata = ["--file", ".", "view", "shelf"]
+has = ["pub fn first(xs: types.List[Option]) -> types.Option[List] {", "pub fn along(n: Natural, step: types.Natural) -> types.Natural {"]
