@@ -85,7 +85,7 @@ A trait's `model` ([the reference](language-reference.md#traits)) is the abstrac
 
 A trait's `invariant` refines the model of every implementing type. A value of the trait's type carries it as a refinement: a function taking `db: Db` knows it, and the new value of a `mut` argument is assumed to satisfy it. Each implementation's methods assume it for `self` and other `Self` parameters. They must preserve it in a `mut self` method and establish it for a result of type `Self`. A trait's `ensures` is proven in each `mut self` method.
 
-Contracts that name a model are assumed contracts (`(assumed: not checked when the program runs)`), because computing the abstraction at run time is what the implementation exists to avoid. One that `verify` neither proves nor refutes makes its function assumed (`≈`).
+A contract that names a model is checked like any other. A proven one is left out of the compiled code. One that `verify` doesn't prove is fuzzed and stays a run-time check, which computes the model (the implementation's `model` definition) before and after each call: `std.sqlite`'s `rows` reads every table's keys. Prove it, or write it `assumed` to trust it instead.
 
 ## Laws of statements and shared traits
 
