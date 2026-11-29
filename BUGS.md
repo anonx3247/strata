@@ -294,6 +294,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A query on a `Real` column is refused only when it runs.** `Item.price.lt(v)` and `order_by(Item.price)` give `NotRepresentable` from `all`/`first`/`count`/`delete`, not an error at check time: `match comptime T` isn't compiled in a generic function, and a bound can't say "not `Real`". A trait for SQL-ordered types would need user `distinct` types to implement it.
   Where: std.orm Compare for KeyPath, Query.order_by. Source: std-correctness. Confidence: sure.
 
+- [ ] **A private std function hides a compiler function of the same name, under the 0.5.1 seed.** With a private `is_digit` in std.json, building compiler/ with the 0.5.1 release fails: "error in diff.name_prefix: `is_digit` is private to module `std.json`", though diff has its own `is_digit`. std's helpers were renamed around it (`json_digit`, `json_number_end`, `loose_char`, `ordered_cond`).
+  Where: the seed's name lookup (lazy std, private names); check whether current compiler/ still does it. Source: std-correctness. Confidence: sure (seen with the seed).
+
 ## Tools
 
 - [ ] **A new module with many loops spends 10-20 s of its edit on termination's loop-bound searches.** `verify_inputs` now builds verify's inputs from what the selection reaches (`reached_decls`), so an edit of one function with a loop in compiler/ spends about 1 s there, not 3-8 s. For new code nothing is cached, and `analyze_with` searches a bound for each loop the changed functions reach: a copy of lab-kernel's `kernel_tactics` (84 definitions, 22 loop bounds, 36 measures) spends 12-21 s in `verify: termination`, out of 34-45 s. Analysing only what the targets call, not the targets themselves, didn't help there: the loop functions call each other.
