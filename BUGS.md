@@ -344,11 +344,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Test cases failing on main
 
-- [ ] **`cli-contracts_walking_a_list_kept_at_runtime_are_said` and `cli-proven_checks_are_left_out_of_builds` fail on main.** The first's `below` now has every contract proven ("verified 3 changed: 3 proven"), so the warnings about the list-walking checks it would keep are no longer printed. The second's step 20 wants "verified 2 changed" and gets "verified 1 changed: 1 proven". Both fail the same way on a build of origin/main 86ca46a8 (after #719, verify soundness).
-  Where: tests/cases/cli-contracts_walking_a_list_kept_at_runtime_are_said, tests/cases/cli-proven_checks_are_left_out_of_builds. Source: speed-2 PR. Confidence: sure.
-
-- [ ] **`build-std_sqlite_untrusted` and `build-wasm_ts` fail on main.** The first faults on text that isn't UTF-8 (`sqlite3_column_text` returned text that isn't UTF-8 for a `String`, where a `NotRepresentable` is expected); the second's module imports `utf8_valid`, which the loader doesn't give ("not in a WebAssembly module: utf8_valid"). Both fail with origin/main's std and the 0.5.1 seed.
-  Where: std.sqlite column reading; std.ffi's TypeScript loader / wasm runtime. Source: std-correctness. Confidence: sure.
+- [ ] **Nothing checks that a WebAssembly module starts again after a fault.** `build-wasm_ts` checked it with `clamp`'s broken `requires`, which is an `arguments` answer since #721 (`Self.try_call` checks the `requires`); examples/wasm has no other function that can fault, so the loader's restart after `strata_wasm_fault` is untested.
+  Where: tests/cases/build-wasm_ts, examples/wasm, the TypeScript loader (derive TypeScript). Source: main-cases-green-5 PR. Confidence: sure.
 
 - [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
   Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
