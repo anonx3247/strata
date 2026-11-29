@@ -225,7 +225,7 @@ The lexer and the token printer `render` are tied by a law, proven as rule 14 as
 law lex_render(ts: Tokens) requires lexable(ts) holds lex(render(ts)) == Ok(ts)
 ```
 
-- `lexable(ts)` holds for every token list that `lex` can return. So for any text `s` that lexes, `(s |> lex)! |> render |> lex == lex(s)`.
+- `lexable(ts)` holds for every token list that `lex` can return. So for any text `s` that lexes, `lex(s)! |> render |> lex == lex(s)`.
 - `render` writes each token in one canonical form:
   - an integer in decimal, without `_`;
   - a decimal literal as the shortest text the `decimal` rule accepts for its value, with a lowercase `e` and no `+`; on a tie, the text without an exponent;
@@ -536,7 +536,7 @@ Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `gro
 - `mut x` and `cap x` mark an argument passed to a `mut` or `cap` parameter. The marks are required and checked (section 6.9), never stored.
 - A method that takes `mut self` is called with the mark before the receiver: `mut queue.claim(2)`. Inside another call it is parenthesized: `f((mut queue.pop()), x)`.
 - **Spreads.** `...r` fills every parameter not given otherwise from the field of `r` with its name. ⇒ the arguments written out, `f(a, r.b, r.c)`, with `r` bound first when it isn't a variable.
-- **Pipes.** `a |> f` is `f(a)`, and `a |> f(limit: 3)` is `f(a, limit: 3)`: the piped value fills `f`'s first `_` parameter. A function with none can't be piped into. ⇒ the nested calls. The printer writes a pipe only for a chain of three or more calls, each feeding the next one's first `_` parameter: `h(g(f(a)))` is printed `a |> f |> g |> h`, while `g(f(a))` stays as it is. A chain that is an argument of another call is printed inside it.
+- **Pipes.** `a |> f` is `f(a)`, and `a |> f(limit: 3)` is `f(a, limit: 3)`: the piped value fills `f`'s first `_` parameter. A function with none can't be piped into. ⇒ the nested calls. The printer writes a pipe only for a chain of three or more calls, each feeding the next one's first `_` parameter: The chain starts with its first call written in full, arguments and all: `h(g(f(a, b)))` is printed `f(a, b) |> g |> h`, never `a |> f(b) |> g |> h` (which reads back the same and is valid to write). `g(f(a))` stays as it is. A chain that is an argument of another call is printed inside it.
 
 ### 2.7 Values made of parts
 
