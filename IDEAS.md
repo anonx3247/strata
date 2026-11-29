@@ -90,6 +90,17 @@ A function can terminate and still take exponential time. A cost class per funct
 ### Verification fast enough to run with every check
 Two tiers: a fast pass next to the type check with a small budget per query, then a slow pass in the background with full limits and fuzzing. A long-running verification server would keep the tree, the call graph and the verdicts, and re-verify on each change. Open: what an agent sees while the slow pass runs, and whether `edit` waits for the fast pass. (user, 2026-11-20)
 
+### The verify ladder: open points (lab trial, PR #732)
+`verify` sends a lemma's written proof to the dependent kernel alone, `auto()` to the kernel's `auto` then the static step and z3, and a lemma with no proof to the static step then z3. Open:
+- Which obligations a written proof can close besides lemmas: a function's `ensures` (`f_ensures`), an impl's law (`impl_T_law`), and `assert … by` and `calc` inside a function body, which stay with z3 because the kernel's logic has no loops or `mut` bodies.
+- The proof language is one: a lemma body written as solver hints (calls as facts, `()` arms) is now a kernel proof, and fails there. examples/tasks has 9 such lemmas.
+- `strata check` leaves the names in a written proof to the kernel (steps, the logic's functions, variables a step introduces, a dict called as a function), so a typo there shows only at `verify`.
+- The kernel runs on a whole module, even for one lemma selected: a selection should give it only the lemmas it needs (and those they use).
+- The kernel assumes no field refinement (`value: Int where it >= 0`), no `Dict` or `String` operations beyond its models.
+- The kernel runs in a process of its own because `verify` has no clock capability to give it; in-process needs a clock passed down, or a kernel without one.
+- Once the static step lands, the verdict cache must keep which rung closed each check (today a cached verdict's proven checks count as z3's).
+(Claude, 2026-11-29)
+
 ### More loop invariants derived from the code
 Not derived yet: a prefix fact for a list only pushed to (`take(xs, len(xs₀)) == xs₀`), frame facts for dicts (keys not inserted keep their entries), modular facts of induction variables (`i % 2 == i₀ % 2`), steps by a variable amount, and relevance by data dependence instead of by name. Each removes some written invariants. (Claude, 2026-11-25)
 
