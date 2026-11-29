@@ -115,7 +115,7 @@ Each layer lists what it adds; nothing else exists yet.
 
 ### L3: tasks
 
-- `scope`, `spawn`, `await` on a single-threaded green scheduler (lab trial 8 first, then SPEC.md §9 revisited); every wait and I/O wait through one park interface; a finished task freed when its handle is dropped.
+- `scope`, `spawn`, `await` on a green scheduler: one carrier thread per core, each task staying on the thread it started on, time slices at loop back edges and function entries (lab trial 8, #709 and #714; SPEC.md §9); every wait and I/O wait through one park interface; a finished task freed when its handle is dropped.
 - Channels (a lock per channel, closed per copy as SPEC.md §9.3 says), `select`, `race` and cancellation, supervised tasks; deadlines that nested calls inherit; a CPU loop cancellable at its back edge.
 - Values crossing tasks are copied, or frozen and shared; copies reported.
 - Shared mutable state is an actor: one task owns the state, others hold a handle (a sender) whose methods send requests with reply channels; the actor ends when the last handle is dropped. A shared capability (a database pool, a cache) is such a handle implementing the capability's trait. Read-mostly state is published as frozen snapshots on a watch channel (latest value only). Sketch in IDEAS.md "Shared state across tasks".
