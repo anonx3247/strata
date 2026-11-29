@@ -22,6 +22,8 @@ type Options = {
   copies: Positive,
   /// Say more.
   verbose: Bool,
+  /// Check each copy.
+  check: Bool = true,
   /// How to go about it.
   mode: Option[Mode],
   /// A ratio.
@@ -40,10 +42,20 @@ fn main(opts: Options) {
 strata = ["run", "tool", "--", "src", "3", "--verbose", "--mode", "dry-run", "--ratio=0.5", "7", "8"]
 has = ["source: \"src\"", "copies: 3", "verbose: true", "mode: Some(DryRun)", "ratio: Some(0.5)", "extra: [7, 8]"]
 
-# defaults: a flag is false, an option None, the list empty
+# defaults: a flag is false (or its default), an option None, the list empty
 [[step]]
 strata = ["run", "tool", "--", "src", "1"]
-has = ["verbose: false", "mode: None", "extra: []"]
+has = ["verbose: false", "check: true", "mode: None", "extra: []"]
+
+# `--no-` and a flag's name turns it off
+[[step]]
+strata = ["run", "tool", "--", "src", "1", "--no-check", "--no-verbose"]
+has = ["verbose: false", "check: false"]
+
+[[step]]
+strata = ["run", "tool", "--", "src", "1", "--check", "--no-check"]
+code = 2
+has = ["`--check` is given twice"]
 
 # mistakes exit 2 and name the argument
 [[step]]
@@ -108,7 +120,7 @@ has = ["source: \"--verbose\""]
 # help comes from the doc comments
 [[step]]
 strata = ["run", "tool", "--", "--help"]
-has = ["Copy things.", "Usage: tool [OPTIONS] <source> <copies> [extra...]", "<copies>", "How many copies.", "--mode <fast|dry-run>", "--ratio <Float>", "(where 0.0 <= it && it <= 1.0)", "--verbose", "-h, --help"]
+has = ["Copy things.", "Usage: tool [OPTIONS] <source> <copies> [extra...]", "<copies>", "How many copies.", "--mode <fast|dry-run>", "--ratio <Float>", "(where 0.0 <= it && it <= 1.0)", "--verbose", "--no-check", "Check each copy.", "-h, --help"]
 
 # a record that can't be read from arguments is a check error
 [[step]]
