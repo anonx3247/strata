@@ -2296,11 +2296,10 @@ What crosses from a foreign library is one of two kinds.
 - **Foreign objects** are everything else: a NumPy array, a scikit-learn model, a Rust `regex::Regex`, a C pointer to a struct the program doesn't own. Each is held by a **handle**.
 
 ```strata
-fn fit_line(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[List[f64], PythonError] {
-  model := sk.linear_model.LinearRegression()
+fn fitted_slopes(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[List[f64], PythonError] {
+  model := sk.linear_model.LinearRegression()?
   model.fit(x, y)?
-  slope := model.coef_()?
-  model.predict(x)
+  model.coef_()
 }
 ```
 
