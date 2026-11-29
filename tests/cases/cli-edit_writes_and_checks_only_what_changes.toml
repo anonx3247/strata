@@ -71,8 +71,9 @@ lacks = ["stale", "rejected"]
 run = ["sh", "-c", "test -z \"$(find . -type f -name '*.strata' -newer marker)\" && cksum *.strata | diff - before.txt && (cat strata.log 2>/dev/null; true) | diff - log-before.txt"]
 
 # a body changed: only its module's file is written, only it is checked (the
-# broken `stale` elsewhere isn't). A contract may see through it, so its
-# users' proofs are named to prove again.
+# broken `stale` elsewhere doesn't refuse it, and is said as an error the edit
+# can't affect). A contract may see through it, so its users' proofs are
+# named to prove again.
 [[step]]
 strata = ["edit", "orders"]
 text = '''
@@ -80,8 +81,8 @@ pub fn charge(o: Order) -> Int {
   o.total + 2
 }
 '''
-has = ["implementation only — contracts may see through it", "re-check dependents: billing.invoice, twice", "checked 1 definition of"]
-lacks = ["stale", "rejected"]
+has = ["implementation only — contracts may see through it", "re-check dependents: billing.invoice, twice", "checked 1 definition of", "warning: the package has 1 error outside what the edit can affect (run `strata check`):", "  error in billing.stale: "]
+lacks = ["rejected"]
 
 [[step]]
 run = ["bash", "-c", "find . -type f -name '*.strata' -newer marker | sort > written.txt && echo ./orders.strata | diff - written.txt && cksum billing.strata main.strata | diff - <(grep -v orders.strata before.txt)"]

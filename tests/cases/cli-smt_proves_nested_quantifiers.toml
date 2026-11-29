@@ -1,10 +1,12 @@
 # Nested quantifiers in contracts: a conversation whose every tool result
 # answers a call of some earlier message (`all` over positions, an `any`
-# over earlier messages, an `any` over their calls). Each `all` makes only
-# the direction its polarity needs, so no quantifier is nested in another:
-# two calls in one message, and a result found through a `requires`, are
-# proven; a result answering no call, or before its call, is refuted by
-# the solver
+# over earlier messages, an `any` over their calls). By default facts about
+# every element are stated per instance, and the instances these results
+# need (the input's fact at the result's witness, and the inner `any`'s
+# witness inside it) aren't made: they need a lemma, are fuzzed, and are
+# never proven. A result answering no call, or before its call, is refuted.
+# Under `STRATA_QUANTIFIERS=forall` the facts are `forall`s and z3 proves
+# a result found through a `requires`.
 [[step]]
 save = "t.strata"
 text = '''
@@ -87,13 +89,28 @@ fn main() {
 '''
 
 [[step]]
-strata = ["--file", "t.strata", "verify", "--no-race"]
+strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache"]
 fails = true
 has = [
-  "✓ two_calls                proven (1 check)",
+  "~ two_calls                fuzzed",
+  "~ reply                    fuzzed",
+  "~ reply_last               fuzzed",
+  "~ prefix                   fuzzed",
+  "needs a lemma",
+  "✗ stray                    Refinement violation (found by the",
+  "✗ early                    Refinement violation (found by the",
+]
+lacks = ["✓ two_calls", "✓ reply", "✓ prefix", "✓ stray", "✓ early"]
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache"]
+env = { STRATA_QUANTIFIERS = "forall" }
+fails = true
+has = [
   "✓ reply                    proven (3 checks)",
   "✓ reply_last               proven (3 checks)",
   "✓ prefix                   proven (1 check)",
   "✗ stray                    Refinement violation (found by the",
-  "✗ early                    Refinement violation (found by the solver)",
+  "✗ early                    Refinement violation (found by the",
 ]
+lacks = ["✓ stray", "✓ early"]

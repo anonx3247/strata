@@ -1,0 +1,13 @@
+# A consumer thread freeing what a producer thread made gives the blocks
+# back to the shared free lists, so the producer reuses them (it grew to
+# about 100 MB for 3 million strings).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["sh", "-c", "/usr/bin/time -l ./prog 2>&1 >/dev/null | awk '/maximum resident/ { print ($1 < 30000000 ? \"flat\" : \"grew to \" $1) }'"]
+stdout = "flat\n"

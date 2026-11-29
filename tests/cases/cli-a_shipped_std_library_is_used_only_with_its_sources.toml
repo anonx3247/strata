@@ -1,0 +1,44 @@
+# A home's precompiled std (`std/` in a release, with `std/sources`) is used while std's sources
+# hash to `std/sources`: once std is edited, its library is made again from the new sources
+
+[[step]]
+run = ["sh", "-c", "mkdir -p home/compiler/c && cp -R \"$ROOT/core\" \"$ROOT/std\" \"$ROOT/runtime\" home/ && cp \"$ROOT/compiler/c/libSystem.tbd\" home/compiler/c/ && chmod -R u+w home"]
+
+[[step]]
+save = "s.strata"
+text = '''
+use std.utf8
+
+fn main() {
+  print(f"{utf8.encode("é")}")
+}
+'''
+
+[[step]]
+run = ["sh", "-c", "cd home && STRATA_HOME=\"$TMP/home\" STRATA_CACHE=\"$TMP/cache\" \"$STRATA\" --file ../s.strata run"]
+stdout = '''
+[195, 169]
+'''
+
+# shipped: the library just made, with the key of the sources it was made of
+[[step]]
+run = ["sh", "-c", "cp cache/std-library/*/* home/std/ && cd home && STRATA_HOME=\"$TMP/home\" \"$STRATA\" std-sources > std/sources && wc -c < std/sources | tr -d ' '"]
+stdout = '''
+65
+'''
+
+[[step]]
+strata = ["--file", "home/std", "edit", "utf8"]
+text = '''
+/// `text` as UTF-8 bytes.
+pub fn encode(_text: String) -> List[Int] {
+  [1, 2, 3]
+}
+'''
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "cd home && STRATA_HOME=\"$TMP/home\" STRATA_CACHE=\"$TMP/cache\" \"$STRATA\" --file ../s.strata run"]
+stdout = '''
+[1, 2, 3]
+'''

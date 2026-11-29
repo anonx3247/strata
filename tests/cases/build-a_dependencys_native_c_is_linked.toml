@@ -1,0 +1,62 @@
+# A dependency's C (`[native]` in its strata.toml) is built into the
+# programs that use it: `build` links it, `run` loads it, and a change to it
+# is built again.
+
+[[step]]
+write = "lib/strata.toml"
+text = "name = \"lib\"\n\n[native]\nsources = [\"c/twice.c\"]\n"
+
+[[step]]
+write = "lib/c/twice.c"
+text = "#include <stdint.h>\nint64_t twice(int64_t n) { return 2 * n; }\n"
+
+[[step]]
+strata = ["--file", "lib/", "edit", "main"]
+text = '''
+extern c fn twice(n: I64) -> I64
+
+/// `n` doubled, by C.
+pub fn doubled(n: I64) -> I64 {
+  twice(n)
+}
+'''
+
+[[step]]
+write = "app/strata.toml"
+text = "name = \"app\"\n[deps]\nlib = { path = \"../lib\" }\n"
+
+[[step]]
+strata = ["--file", "app/", "edit", "main", "--as-given"]
+text = '''
+from lib use doubled
+
+fn main() {
+  print(doubled(21))
+}
+'''
+any_code = true
+
+[[step]]
+strata = ["build", "-o", "appbin"]
+dir = "app"
+
+[[step]]
+run = ["./app/appbin"]
+stdout = "42\n"
+
+[[step]]
+strata = ["run"]
+dir = "app"
+stdout = "42\n"
+
+[[step]]
+write = "lib/c/twice.c"
+text = "#include <stdint.h>\nint64_t twice(int64_t n) { return 2 * n + 1; }\n"
+
+[[step]]
+strata = ["build", "-o", "appbin"]
+dir = "app"
+
+[[step]]
+run = ["./app/appbin"]
+stdout = "43\n"

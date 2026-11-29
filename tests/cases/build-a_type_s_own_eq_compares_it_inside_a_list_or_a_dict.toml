@@ -1,0 +1,12 @@
+# `impl Eq` replaces `==` wherever its type is compared: in a list, a tuple,
+# an option and a dictionary's values too (they compared part by part).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+stdout = "true\ntrue\ntrue\ntrue\ntrue\n"

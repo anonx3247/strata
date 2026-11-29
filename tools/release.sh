@@ -19,9 +19,10 @@
 #                                   (the runtime written in Strata) in one
 #                                   module, optimized together at -O3 (LTO):
 #                                   a user's build never compiles it
-#     std/std.o std/libstd.dylib std/names
+#     std/std.o std/libstd.dylib std/names std/sources
 #                                   std's precompiled code: linked into
-#                                   executables, loaded by the JIT
+#                                   executables, loaded by the JIT while
+#                                   std's sources hash to std/sources
 #     libSystem.tbd                 the stub executables are linked against
 #                                   (no SDK on the user's machine)
 #     libsqlite3.tbd                the stub of macOS's libsqlite3, for the
@@ -134,6 +135,7 @@ step "std (verified, then compiled)"
 ! grep -q '^error' "$DIST/std.ll" || { grep '^error' "$DIST/std.ll" >&2; exit 1; }
 "$S" object "$DIST/std.ll" "$HOME_DIR/std/std.o" -O 2
 sed -n 's/^; precompiled //p' "$DIST/std.ll" > "$HOME_DIR/std/names"
+(cd "$HOME_DIR" && "$S" std-sources > std/sources)
 
 # libSystem's stub: everything the shipped objects call must be in it
 cp compiler/c/libSystem.tbd "$HOME_DIR/libSystem.tbd"

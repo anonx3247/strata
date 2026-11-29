@@ -49,7 +49,10 @@ fn main(mut console: Console, opts: Tool) {
   print(opts)
   match opts.command {
     Edit { .. } => {
-      text := mut console.read_all()
+      text := match mut console.read_all() {
+        Ok(t) => t,
+        Err(e) => e.message,
+      }
       print(f"stdin: {len(lines(text))} lines; interactive: {console.interactive()}")
     },
     _ => (),

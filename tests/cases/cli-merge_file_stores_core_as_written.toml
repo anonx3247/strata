@@ -1,0 +1,33 @@
+# merge-file on a core module stores a definition merged node by node as
+# `--file core edit` does: core's names are global, so the names it uses
+# (its header's dependencies) stay unqualified
+
+[[step]]
+run = ["sh", "-c", "cp -R $ROOT/core c && chmod -R u+w c && cp c/fmt.strata base.strata"]
+
+[[step]]
+strata = ["--file", "c", "view", "fmt", "--proofs"]
+capture = "fmt.st"
+
+# ours and theirs change `fmt_pad` on lines far apart
+[[step]]
+run = ["sh", "-c", "sed 's/if n >= width {/if n + 0 >= width {/' fmt.st | $STRATA --file c edit fmt && cp c/fmt.strata merged.strata && cp base.strata c/fmt.strata"]
+
+[[step]]
+run = ["sh", "-c", "sed 's/size := str_size(body)/size := str_size(body) + 0/' fmt.st | $STRATA --file c edit fmt && cp c/fmt.strata theirs.strata && cp base.strata c/fmt.strata"]
+
+[[step]]
+strata = ["merge-file", "base.strata", "merged.strata", "theirs.strata", "c/fmt.strata"]
+
+[[step]]
+run = ["cp", "merged.strata", "c/fmt.strata"]
+
+[[step]]
+strata = ["--file", "c", "view", "fmt", "--proofs"]
+has = ["if n + 0 >= width {", "size := str_size(body) + 0", "if plus && !(str_size(body) > 0"]
+lacks = ["core.str."]
+
+[[step]]
+strata = ["header", "c/fmt.strata"]
+has = ["uses core.ops.impl Add for Int"]
+lacks = ["impl core.ops.Add"]

@@ -1,0 +1,73 @@
+# a changed field or trait method becomes a hole only where it is that record's field or that
+# trait's method: another record's field of the same name, and another trait's method of the
+# same name, in the same broken definition, stay
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit"]
+text = '''
+type P = { name: String, age: Int }
+
+type Q = { name: String }
+
+trait Shown {
+  fn shown(self) -> String
+}
+
+trait Named {
+  fn shown(self) -> String
+}
+
+impl Shown for P {
+  fn shown(self) -> String {
+    "p"
+  }
+}
+
+impl Named for Q {
+  fn shown(self) -> String {
+    self.name
+  }
+}
+
+fn hello(p: P, q: Q) -> String {
+  "hi " + p.name + q.name + q.shown()
+}
+
+fn told(p: P, q: Q) -> String {
+  p.shown() + q.shown()
+}
+'''
+
+[[step]]
+strata = ["edit"]
+text = "type P = { name: Int, age: Int }\n"
+has = ["?pending_1  in hello", "was: p.name"]
+
+[[step]]
+strata = ["view", "main"]
+has = ["\"hi \" + ?pending_1 + q.name + q.shown()"]
+
+[[step]]
+strata = ["abort"]
+
+[[step]]
+strata = ["edit"]
+text = '''
+trait Shown {
+  fn shown(self) -> Int
+}
+
+impl Shown for P {
+  fn shown(self) -> Int {
+    self.age
+  }
+}
+'''
+has = ["was: p.shown()"]
+
+[[step]]
+strata = ["view", "main"]
+has = ["?pending_1 + q.shown()"]

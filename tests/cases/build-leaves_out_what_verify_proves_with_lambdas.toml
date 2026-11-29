@@ -1,0 +1,29 @@
+# What `verify` proves, `build` leaves out: an `ensures` with a lambda
+# (typed by the checker, not in codegen's tree) is matched by its text
+# with the lambda's parameters untyped, and so is a `requires` every call
+# proves.
+
+[[step]]
+save = "t.strata"
+text = '''
+/// The positive ones kept.
+fn keep(xs: List[Int]) -> List[Int]
+  requires xs.all(x -> x > 0)
+  ensures it.all(x -> x > 0) {
+  xs
+}
+
+/// The positive ones of a list, then kept.
+fn twice(xs: List[Int]) -> List[Int] ensures it.all(x -> x > 0) {
+  keep(xs.filter(x -> x > 0))
+}
+
+fn main() {
+  print(len(twice([1, 2])))
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "build", "-o", "t"]
+has = ["3 runtime checks left out (proven by `strata verify`), 0 kept"]
+lacks = ["stays a runtime check", "isn't proven"]
