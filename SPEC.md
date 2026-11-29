@@ -56,6 +56,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `debug` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
 | tasks | `spawn` `scope` `await` `select` `race` `supervised` |
+| memory | `arena` `frozen` |
 | contracts | `requires` `ensures` `holds` `invariant` `decreases` `where` `assumed` `by` |
 | proof steps | `assume` `calc` `simplify` `once` `unfold` `witness` `arithmetic` `nonlinear` `bits` `compute` `auto` |
 
@@ -823,6 +824,9 @@ type Expression =
   | Await { tasks: Expression }
   | Select { arms: List[SelectArm] }
   | Race { arms: List[RaceArm] }
+  // memory (section 10)
+  | Arena { body: Expression }
+  | Frozen { value: Expression, body: Expression }
   // tests
   | Mock { _trait: Expression, behaviour: MockBehaviour }
   // contracts and compile time
@@ -1191,7 +1195,7 @@ NodeLines = node:uint  lines:list(uint)
 | 0–5 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test` |
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
 | 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
-| 57–58 | `Expression`: `Mock`, `Iff` |
+| 57–60 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen` |
 | 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–87 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives` |
 | 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
@@ -1953,5 +1957,105 @@ law deadlock_reported(run: Run, at: Time)
 // a test run with one seed gives one order of tasks
 law seed_replays(test_case: Test, seed: u64)
   holds schedule(run_test(test_case, seed)) == schedule(run_test(test_case, seed))
+```
+
+## 10. Memory
+
+How values are held in memory. None of it changes what a program computes (section 7): values never change and have no identity, so whether memory is shared or copied can't be observed. It changes only how much memory and time a program takes.
+
+### 10.1 Counting
+
+- A value too large for a register lives in a block on the heap. Each block holds a count of the places holding it, and is freed when the count reaches zero.
+- No block is counted by two threads (section 9): counts are plain, never atomic.
+- A parameter is borrowed by default: a function that only reads it doesn't change its count. The compiler infers which parameters a function keeps.
+- A block held in one place only is changed in place by an update (`mut xs.push(x)`, `p.x = 1`), not copied. The compiler proves "held once" where it can, and tests the count where it can't.
+- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. (`Shared[T]`, to try, keeps this with `Weak[T]`: section 6.11.)
+
+### 10.2 Layout
+
+- Machine integers and floats are held in registers, and in records and lists at their own size: a field of type `u3` takes 3 bits, packed with the fields next to it (#655). `Int` is a word when small, a block when large.
+- A record small enough is held in registers or inline, with no block of its own. An `Option` of a block is a pointer that may be null.
+- A `List` holds its elements one after another. A `String` holds its UTF-8 bytes.
+- Which of these each layer builds is in REBUILD.md (L4, L7). The layout is never visible to a program.
+
+### 10.3 Arenas
+
+```strata
+for req in requests {
+  arena {
+    if req.bad { continue }
+    served += 1
+    respond(req)
+  }
+}
+```
+
+- `arena { body }` runs its body with everything it makes going into one region, freed all at once when the body ends.
+- **In:** a value from outside used inside isn't copied. The arena adds one to its count and keeps it on the arena's list, and gives those counts back when it ends. An arena belongs to one task, so these are counts of the same thread.
+- **Out:** a value leaves an arena only by copy: its result, a value it returns or breaks with, or one it assigns to a variable from outside. Nothing outside an arena ever points into it.
+- Inside an arena, blocks are counted as anywhere else, so updates in place still work.
+- `break`, `continue` and `return` leave an arena as they leave any block, and `mut` variables from outside may be assigned inside it.
+
+### 10.4 Frozen values
+
+```strata
+frozen routes as shared {
+  scope {
+    for connection in connections { spawn serve(connection, shared) }
+  }
+}
+```
+
+- `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's shape and size.
+- Blocks of a frozen region are never counted. Any task may read `name`: a `spawn` captures it, and a channel sends it, without a copy.
+- `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The region is freed when the block ends, after its result is copied out.
+- A value holding a channel end or a task handle can't be frozen.
+- A frozen region's blocks reach only frozen and static blocks.
+
+### 10.5 Values between tasks
+
+- A value given to a task (captured by `spawn`, sent on a channel, returned by `await`) is copied into the receiving task, moved when nothing else holds it, or shared when it is frozen (section 10.4).
+- A task's captures are freed when the task ends; a finished task, when its handle is dropped.
+- `strata run --copies` reports each copy made between tasks, with its type, size and place.
+
+### 10.6 To try in the lab
+
+The proposals of section 6.11: mutability belongs to the variable and reaches everything it holds; `Shared[T]` for several places in one task that must see each other's changes, with `snapshot()`, `mutate()` and `Weak[T]` for links back. Until the memory trial reports, this section's counting and layout don't depend on them.
+
+### 10.7 Laws
+
+Sketched, about running programs, proven against section 7's model with this section's memory.
+
+```strata
+// no block is counted by two threads
+law one_counter(run: Run, b: Block, at: Time, later: Time)
+  holds counting_thread(run, b, at) == counting_thread(run, b, later)
+
+// a block in use is never freed
+law no_dangling(run: Run, b: Block, at: Time)
+  requires reachable(run, b, at)
+  holds !freed(run, b, at)
+
+// no block reaches itself
+law no_cycles(run: Run, b: Block, at: Time)
+  holds !reaches(run, b, b, at)
+
+// nothing outside an arena points into it
+law arenas_closed(run: Run, a: ArenaId, b: Block, at: Time)
+  requires !inside(run, b, a)
+  holds !points_into(run, b, a, at)
+
+// frozen blocks reach only frozen and static blocks
+law frozen_closed(run: Run, b: Block where is_frozen(it), c: Block, at: Time)
+  requires points_to(run, b, c, at)
+  holds is_frozen(c) || is_static(c)
+
+// freezing keeps the value, and its size
+law freezing_keeps_values(v: Value)
+  holds freeze(v) == v && size(freeze(v)) == size(v)
+
+// memory never changes a result
+law memory_invisible(p: Program, input: Input)
+  holds result(run_counted(p, input)) == result(run_model(p, input))
 ```
 
