@@ -1,0 +1,20 @@
+# A producer's `send` gives `Err(NoReceiver)` once no copy of the receiver is
+# left (section 9.3): `except break` stops it. A buffered send with a receiver
+# left gives `Ok`.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "6\nproducer stopped after 4\nsent\nSome(1)\n"
+
+[[step]]
+strata = ["run", "main.strata"]
+memory = true
+stdout = "6\nproducer stopped after 4\nsent\nSome(1)\n"

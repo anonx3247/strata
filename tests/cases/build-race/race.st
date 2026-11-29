@@ -30,8 +30,8 @@ fn main() {
   for i in 0..100 {
     w := race {
       {
-        full.send(f"v{i}")
-        full.send(f"w{i}")
+        full.send(f"v{i}") except { () }
+        full.send(f"w{i}") except { () }
         full.close()
         "sent"
       } as a => a,
