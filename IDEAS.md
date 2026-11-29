@@ -161,6 +161,9 @@ The JIT runs `main` on a larger stack; a native binary could too, so recursion d
 ### Blocking `extern c` calls on a scheduler
 A blocked C call holds a whole OS thread. Go hands that thread's other tasks to a new one; Strata could do the same. (Claude, 2026-11-22)
 
+### Cancelling a `blocking` C call
+A `blocking` `extern c` call (#714) runs on a helper thread while its task is parked, and runs to its end: cancelling the task waits for it. It could be cancelled through a hook the declaration names (as `sqlite3_interrupt` does for SQLite), or by leaving the helper to finish alone while the task unwinds. (green-tasks merge, 2026-11-29)
+
 ### Logging as a value, and `debug`
 (user, 2026-11-27; replaces an ambient log channel)
 - **A log is a value**: `Logger` is a buffer of entries, made anywhere (`log := Logger {}`) and passed as `mut log: Logger` to what logs. Writing to it changes only that value, so a function that logs stays pure and verifiable, and its signature shows that it logs. Nothing is written out until a function with a capability does it: `fn main(cap files: Files) { … files.append("app.log", log.text()) }`. No singleton (an implicit global, written to by many tasks at once); a task logs into its own `Logger`, and the parts are joined when the tasks finish (in order, or by time).

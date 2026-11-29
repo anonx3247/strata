@@ -249,6 +249,11 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A line of input, a variable, an argument and the current folder can't report text that isn't UTF-8.** They read such bytes as U+FFFD (`str_lossy`), since `read_line`, `var`, `args` and `current_dir` give no `Result`. `read_line` also gives `None` on a read error, as at the end of the input.
   Where: runtime.c strata_host_read_line, strata_host_env_var, strata_host_args, strata_host_current_dir; std.io Console.read_line, std.process Environment. Source: PR runtime-concurrency-strings. Confidence: sure.
 
+- [ ] **The task runtime builds only on arm64 macOS.** Tasks are coroutines on carriers (#709): the context switch (`strata_context_swap`) is arm64 assembly, I/O waits use kqueue, and `strata_blocking_call` relies on arm64's argument registers (8 integer, 8 float, in their own order). Another architecture stops at `#error`, and a system without kqueue doesn't build. Linux needs an epoll carrier and x86-64 its own switch and argument registers (6 integer, 8 float).
+  Where: runtime.c (strata_context_swap, the carrier's kqueue, park_fd, blocking_call_job). Source: green-tasks PRs #709, #714. Confidence: sure.
+- [ ] **A `blocking` `extern c` function takes at most 8 integer and 8 float arguments, and no struct by value.** Codegen copies the arguments into a 20-word block (`BlockingCall`), and refuses more with `not_yet`.
+  Where: codegen.foreign_call / blocking_call; runtime.c BlockingCall. Source: green-tasks PR #714. Confidence: sure.
+
 ## std
 
 - [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
@@ -269,6 +274,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **Editors don't know `blocking`.** The tree-sitter grammar and the Helix and VS Code highlighting don't know the `blocking` clause of an `extern c` function (#714); VS Code's grammar lists `noalloc` but not `blocking`.
+  Where: editors/tree-sitter-strata, editors/helix, editors/vscode. Source: green-tasks PR #714. Confidence: sure.
 - [ ] **`strata update` is a test-internal command: it takes a DIR, not names, and always exits 0.** `low_level` makes `update` always the internal step (`… | "update" | … => true`). `update_deps` reads `dir := get(args, 0) ?? "."` and `names := drop(args, 1)`. Errors only `print("error: " + e)`, and `code` stays 0.
   Where: main.command_line (`"update" => update_deps(…)`), main.low_level, main.update_deps. Source: review tools. Confidence: sure.
 - [ ] **Renames may miss the names inside a `CondPat`.** `patterns_renamed` renames the patterns of `match` arms, `:=` bindings, `for` loops and for-patterns. A `CondPat`'s expression is renamed only if the expression pass reaches it; not checked.
