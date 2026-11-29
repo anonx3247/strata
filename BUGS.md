@@ -353,9 +353,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Test cases failing on main
 
-- [ ] **`codegen-constructs` fails on main.** Step 9 (`std_traits`) wants `9` for `len("e\u{301}x".graphemes())` and gets `2`, the right count, from a build of origin/main (06dfeb15) with origin/main's std.unicode.
-  Where: tests/data/build/expected/codegen-constructs-std_traits.out. Source: speed-2 PR. Confidence: sure.
-
 - [ ] **`build-std_sqlite_untrusted` and `build-wasm_ts` fail on main.** The first faults on text that isn't UTF-8 (`sqlite3_column_text` returned text that isn't UTF-8 for a `String`, where a `NotRepresentable` is expected); the second's module imports `utf8_valid`, which the loader doesn't give ("not in a WebAssembly module: utf8_valid"). Both fail with origin/main's std and the 0.5.1 seed.
   Where: std.sqlite column reading; std.ffi's TypeScript loader / wasm runtime. Source: std-correctness. Confidence: sure.
 
