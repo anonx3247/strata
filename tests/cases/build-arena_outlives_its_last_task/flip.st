@@ -12,7 +12,7 @@ fn main() {
   got := scope {
     (tx, rx) := channel(1)
     t := spawn slow(1000)
-    tx.send(t)
+    tx.send(t) except { () }
     tx.close()
     arena(() -> {
       a := "item " + to_string(len([1, 2, 3]))

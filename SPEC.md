@@ -56,6 +56,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `debug` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
 | tasks | `spawn` `scope` `await` `select` `race` `supervised` |
+| memory | `arena` `frozen` |
 | contracts | `requires` `ensures` `holds` `invariant` `decreases` `where` `assumed` `by` |
 | proof steps | `assume` `calc` `simplify` `once` `unfold` `witness` `arithmetic` `nonlinear` `bits` `compute` `auto` |
 
@@ -823,6 +824,9 @@ type Expression =
   | Await { tasks: Expression }
   | Select { arms: List[SelectArm] }
   | Race { arms: List[RaceArm] }
+  // memory (section 10)
+  | Arena { body: Expression }
+  | Frozen { value: Expression, body: Expression }
   // tests
   | Mock { _trait: Expression, behaviour: MockBehaviour }
   // contracts and compile time
@@ -1191,7 +1195,7 @@ NodeLines = node:uint  lines:list(uint)
 | 0–5 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test` |
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
 | 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
-| 57–58 | `Expression`: `Mock`, `Iff` |
+| 57–60 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen` |
 | 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–87 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives` |
 | 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
@@ -1651,6 +1655,110 @@ law variance_safe(g: TypeDefinition where covariant(it, 0), s: Type, t: Type)
   holds subtype(apply(g, [s]), apply(g, [t]))
 ```
 
+## 7. Semantics
+
+What a program does when it runs. Section 8 says which of the checks below are proven away; whatever isn't proven runs as written here.
+
+### 7.1 Evaluation order
+
+Evaluation is strict, and goes left to right in the order the text is written:
+
+- A call evaluates its callee (the receiver of a method call first), then its arguments in parameter order, which is the order they are written (section 2.6), then defaults for the parameters left out, in parameter order, then calls.
+- An operator evaluates its left operand, then its right. `&&`, `||` and `==>` evaluate their right side only when the left doesn't decide; `<=>` evaluates both.
+- A chained comparison `a < b <= c` evaluates `a`, `b` and `c` once each, in that order, and stops at the first comparison that fails.
+- A record literal evaluates its `...r` base first, then its fields in the order they are written. A list, tuple or dict literal evaluates its elements in order.
+- A block runs its statements in order, then gives its last expression.
+- `if` evaluates its condition, then one branch. `match` evaluates its subject once, then tries the arms from the first: the first whose pattern matches and whose guard holds runs.
+- A pipe evaluates its first call, then each step in turn.
+
+### 7.2 Values and bindings
+
+- A value never changes. `ys := xs` gives `ys` the same value as `xs`, and nothing done later to `xs` changes `ys`. Whether the program copies or shares memory underneath (section 10) can't be observed.
+- `x := e` binds `x` to `e`'s value for the rest of the block. A `mut` variable may be assigned again: `x = e` gives it `e`'s value from then on.
+- A `mut` parameter is passed in place: when the call returns, the caller's place holds what the callee left in it. Since `mut` arguments never overlap anything else in the call (section 6.11), this is the same as copying the value in and back out.
+- `==` on two values of a type with core's structural `Eq` compares them part by part. Values have no identity: two equal values can't be told apart.
+- **Defaults** are evaluated at each call that leaves the parameter out, in the callee's scope, after the given arguments. A record field's default is evaluated at each literal that leaves the field out.
+
+### 7.3 Numbers
+
+- **Machine integers** (`s1` … `s128`, `u1` … `u128`) hold their range exactly. An arithmetic operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12).
+- **Bit operations** (`&`, `|`, `^`, `<<`, `>>`) never panic. A shift drops the bits shifted out; a shift by the width or more gives 0, or, for `>>` on a signed number, all sign bits. Rotations are named methods (`rotate_left`, `rotate_right`).
+- **`Int`** and **`Natural`** are integers of any size; `Natural` panics below 0. **`Real`** holds exact rationals.
+- **Division.** `/` and `%` on integers are Euclidean: `a == b * (a / b) + a % b` and `0 <= a % b < |b|`, so `-7 / 2 == -4` and `-7 % 2 == 1`. Division by zero panics.
+- **Floats** (`f16`, `f32`, `f64`, `bf16`) hold finite values only. Each operation rounds to nearest, ties to even, as IEEE 754 does; one whose result would be NaN or infinite panics. So `==` is an equivalence and `<` a total order on floats, with `-0.0 == 0.0`.
+- Converting between number types is done by core's functions named after the target type (section 12), in three kinds:
+  - a value that always fits converts totally: `s64(x)` for an `x: u8`; `Real(x)` for a float, which is its exact value;
+  - a value that may not fit returns a `Result`, with `Err(OutOfRange)` when it doesn't: `u8(300)` is `Err(OutOfRange)`, `u8(200)` is `Ok(200)`; `truncated_s64(3.7)` is `Ok(3)` and `rounded_s64(3.7)` is `Ok(4)`; `f32(x)` of an `f64` beyond `f32`'s range is an error, since it would be infinite. An integer may instead keep its low bits: `wrap_u8(300) == 44`;
+  - a value that only loses precision rounds to nearest, ties to even, and doesn't fail: `f64(x)` of a large `s64`, `f32(x)` of an `f64` in range, `f64(r)` of a `Real` in range.
+
+### 7.4 Strings
+
+A `String` is always valid UTF-8. It is made from bytes only by a function that checks them and returns a `Result` (section 12). Positions in a string are byte offsets, and a string isn't indexed by `[ ]`: its parts are read by named functions (bytes, code points, graphemes).
+
+### 7.5 Errors and panics
+
+- An expected failure is a value: an `Option` or a `Result` (section 6.8), passed on with `!` and `?` and handled with `except` and `or`.
+- A **panic** stops the task at once. In a task that isn't supervised it ends the program (section 9.2); under `strata test`, the test. It prints its message and the trace of calls that led to it. Nothing catches a panic but supervision.
+- A program panics when:
+  - an integer operation overflows, or divides by zero;
+  - a float operation would give NaN or infinity;
+  - an index is out of range;
+  - an unproven `requires`, `ensures`, refinement or `assert` is false when checked (section 7.6);
+  - `panic(message)` runs;
+  - a task's stack overflows, or memory runs out;
+  - every task waits forever (a deadlock, section 9.7).
+- `panic(message)` is core's `fn panic(_message: String) -> Never`, for a state the code holds impossible. Section 8 must prove it unreachable, as any other check; until it does, the call stays and is reported as unproven.
+
+### 7.6 Checks
+
+Every condition the program states or the language implies (section 8 lists them) is either proven, and then never runs, or checked when the program reaches it. Where each unproven one is checked:
+
+- a `requires`, at the call, after the arguments are evaluated;
+- an `ensures`, when the function returns, with each `old e` evaluated when the function was entered;
+- a refinement, where a value is given the refined type: a call's argument, a return, a binding, a field, a conversion;
+- an `assert`, where it is written; an unproven loop `invariant`, before the first pass and after each pass (once `verify` has proven it, it is never checked);
+- an implicit check (overflow, division by zero, range, a float's finiteness), at the operation.
+
+`assumed` contracts are never checked: they are trusted, and `verify` tests them (section 8).
+
+### 7.7 Compile time and debugging
+
+- `comptime` code runs while compiling, with this section's meaning. It has no capability, so it can't reach the outside world, and it must end: a type function is proven to terminate (section 6.7), and other compile-time code that runs too long is an error where it is written.
+- `debug e` prints under `strata run --debug` and does nothing anywhere else (section 2.8).
+
+### 7.8 Laws
+
+Sketched, about running programs: proven against a model of this section, the reference the compiler, the prover and core's contracts are checked against.
+
+```strata
+// equal arguments give equal results to a function without capabilities
+law pure_is_deterministic(f: Function where shown_pure(it), a: Arguments, b: Arguments)
+  requires a == b
+  holds call(f, a) == call(f, b)
+
+// Euclidean division
+law euclidean(a: Int, b: Int where it != 0)
+  holds a == b * (a / b) + a % b && 0 <= a % b < abs(b)
+
+// a value bound once never changes
+law values_never_change(run: Run, x: Binding, at: Time, later: Time)
+  requires at <= later && !mutable(x)
+  holds value_of(run, x, at) == value_of(run, x, later)
+
+// a float operation gives a finite value or panics
+law floats_stay_finite(run: Run, op: Operation where is_float(it))
+  holds is_finite(result(run, op)) || panics_at(run, op)
+
+// a check is left out of the compiled code only when it is proven
+law checks_removed_only_when_proven(d: Definition, check: NodeIndex)
+  requires !compiled_check(d, check)
+  holds proven(d, check)
+
+// a mut argument holds what the callee left in it
+law in_place(run: Run, c: Call, p: Parameter where it.mode == Mutable)
+  holds after_call(run, c, place_of(c, p)) == at_return(run, c, p)
+```
+
 ## 9. Concurrency
 
 Tasks are structured and have no colour: any function can start tasks and wait for them, and no function is marked `async`. A task lives inside the `scope` that started it. Tasks talk through channels. No value is shared mutably between tasks, and no object is counted by two threads.
@@ -1849,5 +1957,109 @@ law deadlock_reported(run: Run, at: Time)
 // a test run with one seed gives one order of tasks
 law seed_replays(test_case: Test, seed: u64)
   holds schedule(run_test(test_case, seed)) == schedule(run_test(test_case, seed))
+```
+
+## 10. Memory
+
+How values are held in memory. None of it changes what a program computes (section 7): values never change and have no identity, so whether memory is shared or copied can't be observed. It changes only how much memory and time a program takes.
+
+### 10.1 Counting
+
+- A value too large for a register lives in a block on the heap. Each block holds a count of the places holding it, and is freed when the count reaches zero.
+- No block is counted by two threads (section 9): counts are plain, never atomic.
+- A parameter is borrowed by default: a function that only reads it doesn't change its count. The compiler infers which parameters a function keeps.
+- A block held in one place only is changed in place by an update (`mut xs.push(x)`, `p.x = 1`), not copied. The compiler proves "held once" where it can, and tests the count where it can't.
+- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. (`Shared[T]`, to try, keeps this with `Weak[T]`: section 6.11.)
+
+### 10.2 Layout
+
+- Machine integers and floats are held in registers, and in records and lists at their own size: a field of type `u3` takes 3 bits, packed with the fields next to it (#655). `Int` is a word when small, a block when large.
+- A record small enough is held in registers or inline, with no block of its own. An `Option` of a block is a pointer that may be null.
+- A `List` holds its elements one after another. A `String` holds its UTF-8 bytes.
+- Which of these each layer builds is in REBUILD.md (L4, L7). The layout is never visible to a program.
+
+### 10.3 Arenas
+
+```strata
+for req in requests {
+  arena {
+    if req.bad { continue }
+    served += 1
+    respond(req)
+  }
+}
+```
+
+- `arena { body }` runs its body with everything it makes going into one region, freed all at once when the body ends.
+- **In:** a value from outside used inside isn't copied. The arena adds one to its count and keeps it on the arena's list, and gives those counts back when it ends. An arena belongs to one task, so these are counts of the same thread.
+- **Out:** a value leaves an arena only by copy: its result, a value it returns or breaks with, and every value stored into a place outside it (an outer variable, an element or field of one, a `Shared` box), which is made outside the arena. Nothing outside an arena ever points into it.
+- **Changes to outer values are safe.** A `mut` update makes the variable hold a new value; it never changes a value someone else holds. A value the arena took a count on is held at least twice, so an update to it inside the arena makes a new value outside, and the arena keeps the old one it took. No other task can reach these values (section 10.5), and code outside the arena doesn't run while its body does.
+- Inside an arena, blocks are counted as anywhere else, so updates in place still work.
+- `break`, `continue` and `return` leave an arena as they leave any block, and `mut` variables from outside may be assigned inside it.
+- **When to use one.** An arena pays for a unit of work that makes many short-lived values, keeps few, and repeats: one request, one definition compiled, one frame. A large result is built in a list made before the arena, so each element is made outside and only the work in between is freed. An arena isn't for a whole long-lived task, whose memory would then grow until it ends. std's request handlers run each request in an arena, so most programs get it without writing one. Arenas are never added implicitly.
+
+### 10.4 Frozen values
+
+```strata
+frozen routes as shared {
+  scope {
+    for connection in connections { spawn serve(connection, shared) }
+  }
+}
+```
+
+- **When to use one.** Many tasks read one large value that doesn't change: a server's routes and settings, a search index queried by several workers, a game's static map. Small values, values one task uses, and data that changes (an actor's) don't need it. A frozen value lives as long as its block: a snapshot published again and again (an actor's state for readers) needs another form, to settle with the memory trial.
+- `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's shape and size.
+- Blocks of a frozen region are never counted. Any task may read `name`: a `spawn` captures it, and a channel sends it, without a copy.
+- `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The region is freed when the block ends, after its result is copied out.
+- A value holding a channel end or a task handle can't be frozen.
+- A frozen region's blocks reach only frozen and static blocks.
+
+### 10.5 Values between tasks
+
+- A value given to a task (captured by `spawn`, sent on a channel, returned by `await`) is copied into the receiving task, moved when nothing else holds it, or shared when it is frozen (section 10.4).
+- **Captures shared by the scope** (to try in the lab). A `scope` outlives its tasks, so a value a `spawn` captures from outside the scope can be shared instead of copied: it is marked shared for the scope, counted by no one (the parent included) until the scope ends, and read by the tasks for free. Immutability isn't enough on its own: a shared block's count would otherwise be changed by two threads. Values sent on channels aren't covered; `frozen` stays for them, and for code that wants a share guaranteed. The lab's first attempt failed because the parent kept counting.
+- A task's captures are freed when the task ends; a finished task, when its handle is dropped.
+- `strata run --copies` reports each copy made between tasks, with its type, size and place.
+
+### 10.6 To try in the lab
+
+The proposals of section 6.11: mutability belongs to the variable and reaches everything it holds; `Shared[T]` for several places in one task that must see each other's changes, with `snapshot()`, `mutate()` and `Weak[T]` for links back. Until the memory trial reports, this section's counting and layout don't depend on them.
+
+### 10.7 Laws
+
+Sketched, about running programs, proven against section 7's model with this section's memory.
+
+```strata
+// no block is counted by two threads
+law one_counter(run: Run, b: Block, at: Time, later: Time)
+  holds counting_thread(run, b, at) == counting_thread(run, b, later)
+
+// a block in use is never freed
+law no_dangling(run: Run, b: Block, at: Time)
+  requires reachable(run, b, at)
+  holds !freed(run, b, at)
+
+// no block reaches itself
+law no_cycles(run: Run, b: Block, at: Time)
+  holds !reaches(run, b, b, at)
+
+// nothing outside an arena points into it
+law arenas_closed(run: Run, a: ArenaId, b: Block, at: Time)
+  requires !inside(run, b, a)
+  holds !points_into(run, b, a, at)
+
+// frozen blocks reach only frozen and static blocks
+law frozen_closed(run: Run, b: Block where is_frozen(it), c: Block, at: Time)
+  requires points_to(run, b, c, at)
+  holds is_frozen(c) || is_static(c)
+
+// freezing keeps the value, and its size
+law freezing_keeps_values(v: Value)
+  holds freeze(v) == v && size(freeze(v)) == size(v)
+
+// memory never changes a result
+law memory_invisible(p: Program, input: Input)
+  holds result(run_counted(p, input)) == result(run_model(p, input))
 ```
 

@@ -4,7 +4,7 @@ fn main() {
   total := scope {
     spawn {
       for i in 0..3_000_000 {
-        tx.send(f"item {i}")
+        tx.send(f"item {i}") except break
       }
       tx.close()
     }

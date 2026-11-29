@@ -1,0 +1,56 @@
+# Core's names need no prefix in a module that doesn't define them: `main`
+# writes a task's handle `Task[Int]` while module `jobs`, which has a `Task` of
+# its own, writes core's `task.Task[Int]`. Both run, and `view` writes each
+# module as it was written.
+
+[[step]]
+module = "jobs"
+into = "."
+text = '''
+/// A job waiting to run.
+pub type Task[T] = { item: T }
+
+/// The job's item plus one, worked out in a task of its own.
+pub fn run(j: Task[Int]) -> Int {
+  scope {
+    h := spawn j.item + 1
+    wait(h)
+  }
+}
+
+fn wait(h: task.Task[Int]) -> Int {
+  await h
+}
+'''
+
+[[step]]
+module = "main"
+into = "."
+text = '''
+use jobs
+
+fn twice(h: Task[Int]) -> Int {
+  await h * 2
+}
+
+fn main() {
+  n := scope {
+    h := spawn jobs.run(jobs.Task { item: 4 })
+    twice(h)
+  }
+  print(n)
+}
+'''
+
+[[step]]
+strata = ["--file", ".", "run"]
+out = "10\n"
+
+[[step]]
+strata = ["--file", ".", "view", "main"]
+has = ["fn twice(h: Task[Int]) -> Int {", "h := spawn jobs.run(jobs.Task { item: 4 })"]
+lacks = ["task.Task"]
+
+[[step]]
+strata = ["--file", ".", "view", "jobs"]
+has = ["pub fn run(j: Task[Int]) -> Int {", "fn wait(h: task.Task[Int]) -> Int {"]

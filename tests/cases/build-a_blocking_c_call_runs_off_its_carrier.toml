@@ -1,0 +1,36 @@
+# An `extern c` function marked `blocking` runs on a helper thread while its
+# task is parked: another task on the same carrier goes on meanwhile. An
+# unmarked one holds the carrier. The arguments (integers of each size,
+# floats, strings, out-pointers) and results go through the helper's call.
+[[step]]
+write = "strata.toml"
+text = "name = \"blocking\"\n\n[native]\nsources = [\"blocking.c\"]\n"
+
+[[step]]
+write = "blocking.c"
+from = "blocking.c"
+
+[[step]]
+module = "c"
+into = "."
+from = "c.st"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "unmarked: false, marked: true\n2004326 1.5 -5 HELLO 7\n2004326\n"
+
+[[step]]
+strata = ["run", "."]
+stdout = "unmarked: false, marked: true\n2004326 1.5 -5 HELLO 7\n2004326\n"
+
+[[step]]
+strata = ["view", "c"]
+has = ["extern c fn wait_flag_marked(ms: I64) -> Bool\n  blocking"]
