@@ -360,6 +360,7 @@ impl_item   = method | "model" identifier "=" expression
             | "law" identifier "by" proof ;
 law         = "law" identifier [ type_params ] "(" [ params ] ")"
               [ "requires" expression ] "holds" ( expression | block ) [ "by" proof ] ;
+proof       = step | block ;
 method      = { doc_comment } ( function | "fn" identifier [ type_params ] "(" [ params ] ")"
               [ "->" result ] { contract } ) ;
 test        = "test" identifier [ "(" [ params ] ")" ] block ;
@@ -436,7 +437,9 @@ extern c blocking fn read_file(path: String) -> Result[Bytes, IoError]
 - `derive Tr for` before a definition derives `Tr` for it (section 6.7).
 - **Models.** A trait may declare `model name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `model name = e`. Contracts and laws may read a model; code may not. A mock runs its trait's models (section 6.10).
 - **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`.
-- **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a trait, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A trait-level invariant is a law over `Self`. Section 8 gives `proof`'s grammar (the proof steps) and the laws' nodes.
+- **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a trait, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A trait-level invariant is a law over `Self`.
+- **Proofs.** `by` takes a single step (`by arithmetic`, `by auto`, `by simplify by append_assoc`, `by use other_law(a, b)`) or a block holding a whole proof (`by { match xs { … } }`). Section 8 gives the steps and the laws' nodes.
+- A law, like a test, takes a `///` doc comment as its description. `verify` shows it with the law's verdict.
 - **Sums.** `| A { … } | B(T) | C` ⇒ a `SumType` of a `Named` record, a `Named` tuple and an `Atom`. `with { … }` after the last member ⇒ each shared field in every member's record (section 3.4). A member may be a type declared elsewhere: `type Error = NotFound | Denied`.
 - **Records.** A field is `name: type`, with `= default` and `pub` before it as needed.
 - **Impls.** `impl Tr for T` implements a trait; `impl T` gives `T` methods of its own.
