@@ -225,7 +225,7 @@ The lexer and the token printer `render` are tied by a law, proven as rule 14 as
 law lex_render(ts: Tokens) requires lexable(ts) holds lex(render(ts)) == Ok(ts)
 ```
 
-- `lexable(ts)` holds for every token list that `lex` can return. So for any text `s` that lexes, `lex(render(lex(s)!)) == lex(s)`.
+- `lexable(ts)` holds for every token list that `lex` can return. So for any text `s` that lexes, `(s |> lex)! |> render |> lex == lex(s)`.
 - `render` writes each token in one canonical form:
   - an integer in decimal, without `_`;
   - a decimal literal as the shortest text the `decimal` rule accepts for its value, with a lowercase `e` and no `+`; on a tie, the text without an exponent;
@@ -618,17 +618,17 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 // printing then reading gives back the stored tree, under every setting
 law stored_round_trip(t: Module, view: Settings)
   requires stored(t)
-  holds elaborate(desugar(parse(print(t, view)))) == Ok(t)
+  holds print(t, view) |> parse |> desugar |> elaborate == Ok(t)
 
 // text the printer wrote prints the same again
 law printing_is_stable(t: Module, view: Settings)
   requires stored(t)
-  holds print(elaborate(desugar(parse(print(t, view))))!, view) == print(t, view)
+  holds print((print(t, view) |> parse |> desugar |> elaborate)!, view) == print(t, view)
 
 // the printer chooses a sugar only where reading it back gives the same node
 law sugar_choice(n: Node, context: Context, view: Settings, text: String)
   requires chosen_sugar(n, context, view) == Some(text)
-  holds elaborate_in(context, desugar(parse_node(text))) == Ok(n)
+  holds text |> parse_node |> desugar |> elaborate_in(context: context) == Ok(n)
 
 // one tree for each text: two stored trees never print the same under one setting
 law print_injective(a: Module, b: Module, view: Settings)
