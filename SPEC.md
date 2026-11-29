@@ -1996,6 +1996,7 @@ for req in requests {
 - **Changes to outer values are safe.** A `mut` update makes the variable hold a new value; it never changes a value someone else holds. A value the arena took a count on is held at least twice, so an update to it inside the arena makes a new value outside, and the arena keeps the old one it took. No other task can reach these values (section 10.5), and code outside the arena doesn't run while its body does.
 - Inside an arena, blocks are counted as anywhere else, so updates in place still work.
 - `break`, `continue` and `return` leave an arena as they leave any block, and `mut` variables from outside may be assigned inside it.
+- **When to use one.** An arena pays for a unit of work that makes many short-lived values, keeps few, and repeats: one request, one definition compiled, one frame. A large result is built in a list made before the arena, so each element is made outside and only the work in between is freed. An arena isn't for a whole long-lived task, whose memory would then grow until it ends. std's request handlers run each request in an arena, so most programs get it without writing one. Arenas are never added implicitly.
 
 ### 10.4 Frozen values
 
