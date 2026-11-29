@@ -49,8 +49,9 @@ fn demo(sqlite: Sqlite) -> Result[(), SqlError] {
   print(Todo.filter(Todo.due.eq(None)).count(db))
   print(b.delete(mut db))
   print(Todo.all(db)!.map(t -> t.title))
-  // a to-do of a project that isn't there: SQLite refuses it
-  print((Todo { project: Key { value: 7 }, title: "lost", priority: 3 }).insert(mut db))
+  // a to-do of a project that isn't there: SQLite refuses it (`insert` requires
+  // the project, so the program would fault there)
+  print(mut db.execute("INSERT INTO todo (project, title, priority) VALUES (7, 'lost', 3)", []))
   // a project a to-do names: SQLite refuses to delete it
   print(home.delete(mut db))
   // a row SQL's CHECK refuses
@@ -122,18 +123,18 @@ fn more(sqlite: Sqlite) -> Result[(), SqlError] {
   print(s)
   print(mut db.execute("INSERT INTO span (start, \"end\") VALUES (3.0, 1.0)", []))
   print((Tag { id: "home" }).insert(mut db))
-  print((Tag { id: "home" }).insert(mut db))
+  print(mut db.execute("INSERT INTO tag (id) VALUES ('home')", []))
   print(Tag.get(db, "home"))
   print(Tag.get(db, "work"))
   print(Span.filter(Span.note.ne(None)).all(db))
   bolt := (Item { code: "B1", name: "bolt" }).insert(mut db)!
   print(bolt)
-  print((Item { code: "B1", name: "another" }).insert(mut db))
+  print(mut db.execute("INSERT INTO item (code, name) VALUES ('B1', 'another')", []))
   print((Slot { shelf: 1, slot: 2, item: bolt.key() }).insert(mut db))
   print((Slot { shelf: 1, slot: 3, item: bolt.key(), note: Some(Key { value: "home" }) }).insert(mut db))
-  print((Slot { shelf: 1, slot: 2, item: bolt.key() }).insert(mut db))
-  print((Slot { shelf: 1, slot: 4, item: Key { value: "X9" } }).insert(mut db))
-  print((Slot { shelf: 1, slot: 4, item: bolt.key(), note: Some(Key { value: "work" }) }).insert(mut db))
+  print(mut db.execute("INSERT INTO slot (shelf, slot, item) VALUES (1, 2, 'B1')", []))
+  print(mut db.execute("INSERT INTO slot (shelf, slot, item) VALUES (1, 4, 'X9')", []))
+  print(mut db.execute("INSERT INTO slot (shelf, slot, item, note) VALUES (1, 4, 'B1', 'work')", []))
   print((Slot { shelf: 1, slot: 2, item: bolt.key() }).delete(mut db))
   print(Slot.all(db))
   d := (Delivery { to: Address { city: "Paris", zip: "75001" }, items: ["tea", "cups"] }).insert(mut db)!
