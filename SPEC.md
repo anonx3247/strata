@@ -1122,6 +1122,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 - A `type` definition makes a new type with its own key. Two nominal records with the same fields are different types.
 - A `type` definition whose value is a type made elsewhere, with no `where` (`type Ids = List[Id]`), is an error: it would be a second name for one type. `distinct type` makes a new type with the same values, converted only by its constructor (`Meters(3.0)`) and its `.value`.
 - A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
+- **A type parameter in a sum is wrapped**, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Set(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
 - `T?` is `Option[T]`, `[]T` is `List[T]` and `A ! E` is `Result[A, E]`: notations section 2 gives, chosen per reader. They never change the tree.
 - There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
 
@@ -1160,6 +1161,7 @@ Each type parameter of a type definition gets a variance, computed when the type
   - Where no member accepts the value, it is a type error. Where several do (`Circle(f64) | Square(f64)` given `2.0`; a `Result` whose two sides both accept the value), the constructor must be written, and `elaborate` reports where.
   - A value is wrapped as many times as the expected type needs (`String` into `Option[Option[String]]` is `Some(Some(s))`). A bare atom is always the outermost layer: the inner `None` of an `Option[Option[T]]` is written `Some(None)`.
   - This holds at every place with an expected type: results and returns, arguments, fields, typed bindings, assignments, list and dict elements, lambda bodies.
+  - So a patch reads `j.patched(Patch[Person] { name: None })`: `name`'s field is a `Change[Option[String]]`, `Keep | Set(Option[String])`, and only `Set` accepts `None`. It is stored as `Set(None)`; a field left out is `Keep`.
 - **Calls.** The callee is resolved first (section 6.6 for methods), then each argument is checked against its parameter's type. Arguments are named or unnamed as section 2 says. A function type's parameter names count for calls through it and for passing a named function where a function type is expected (its names must match, or a lambda wraps it), never for subtyping.
 
 ### 6.5 Narrowing and exhaustiveness
@@ -1277,6 +1279,11 @@ law matches_exhaustive(m: Match)
 // id gives each definition's own key, and different definitions different keys
 law ids_one_to_one(a: Definition, b: Definition)
   holds (id(a) == id(b)) == (a == b)
+
+// a sum's members never overlap, except error types meant to merge
+law sum_members_disjoint(s: SumType, a: Type, b: Type, i: u32, j: u32)
+  requires stored(s) && i != j && member(s, i) == a && member(s, j) == b && !(is_error(a) && is_error(b))
+  holds disjoint(a, b)
 
 // a hash read while compiling is the hash the definition has
 law hash_read_is_current(reader: Definition, d: Definition)
