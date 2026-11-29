@@ -2297,8 +2297,8 @@ What crosses from a foreign library is one of two kinds.
 
 ```strata
 fn fitted_slopes(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[List[f64], PythonError] {
-  model := sk.linear_model.LinearRegression()?
-  model.fit(x, y)?
+  model := sk.linear_model.LinearRegression()!
+  model.fit(x, y)!
   model.coef_()
 }
 ```
