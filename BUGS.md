@@ -4,6 +4,23 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Verification (soundness)
 
+- [ ] **`mock Database` (a capability trait with a model) can't be generated.** Without models (as before) its contracts name `self.rows`, which `mock_method` refuses; letting `mock_of` hold the model for a capability trait gives `$mock_Database does not implement Database`, since `mock_of` leaves out the methods its `ensures` don't determine (`insert_row`'s is a `match`, `select_rows` has none). The mock needs, for a method left out, a generated result checked against its `ensures` with the models as its fields, and a new model value chosen to satisfy them. build-std_sqlite keeps its `Unreachable` stand-in until then.
+  Where: compiler desugar `mock_of`, codegen `mock_method`. Source: orm-through-capability PR #737. Confidence: confirmed.
+
+- [ ] **The solver ignores a record literal's field defaults.** `Query {}` with `limit: Option[Natural] = None`, and `Todo { project: p, title: "x" }` with `id: Int = 0`, leave the record's checks unproven; written out in full they are proven (std.orm's queries are written in full for this reason).
+  Where: compiler.smt (record literals). Source: orm-through-capability PR #737. Confidence: likely (seen; a one-field reproduction still to write).
+
+- [ ] **verify fuzzes an `impl`'s model and can't compile it.** In build-std_sqlite, `impl Database for Unreachable { model rows = no_rows(self) … }` gives `- Unreachable.rows skipped: it can't be compiled yet: error: can't compile the fuzzing of \`strata_verify_0_rows\`: no such function` (also with `model rows = Set[(String, KeyValue)] {}`). The case's verify step allows `skipped` until this is fixed.
+  Where: compiler verify (fuzz-compile of models). Source: orm-through-capability PR #737. Confidence: confirmed.
+
+- [ ] **A capability's model read as a field in a caller's contract is unknown.** In a user function taking `mut db: Database`, `ensures match it { Err(_) => db.rows == old db.rows, Ok(_) => true }` around `mut db.insert_row(s, [1])` is "not proven (values of the generic type `std.sqlite.Database` are not known)"; written `db.rows() == old db.rows()` it is proven. Inside the trait's default methods `self.rows` works.
+  Where: compiler.smt (a model read on a trait-typed parameter). Source: orm-through-capability PR #737. Confidence: confirmed.
+
+- [ ] **`extern c` results' `ensures it >= 0` are kept checks in a verified build.** `sqlite3_bind_parameter_count`'s and `sqlite3_column_count`'s (in `cli-a_transactions_insert_requires_its_rows`). `error_of`'s `% 256` isn't kept in that program.
+  Where: compiler.codegen (kept checks of `extern c` results). Source: orm-through-capability PR #737. Confidence: confirmed.
+- [ ] **An insert after `db.load` of the row it names is not proven inside a transaction.** `load`'s `ensures` names the table as `R.table().schema.table`, and `Table::table` (a derived function with a `comptime for`) is seen only through its contract, so it is not the `"project"` that `references_held` names. An `ensures it.schema.table == Self.table_name()` on `table` (or a static `table_name`) isn't compiled: codegen keeps it as a check and can't compile `comptime snake(Self.name ?? "")` there, nor `R.table_name()` in `Connection.load`. (The earlier "a value of an unexpected shape" for callers of `db.insert` no longer appears.)
+  Where: compiler.smt (static calls of derived methods on a type parameter), compiler.codegen (kept checks with `comptime`). Source: orm-through-capability PR #737. Confidence: confirmed.
+
 - [ ] **The prover names trait methods and models by the trait's short name.** `Db::n`, `Db::count` for both `a.Db` and `b.Db`; `method_contract`, `with_impl_contract` and `contract_label` take a method declared by "exactly one trait" by its short method name. Only `trait_invariants` reads traits by full name (`Methods.by_name`). A trait-typed parameter's method is "not modelled" even with one trait (`d.count()` with `d: a.Db`, or a root module's `Db`).
   Where: compiler.smt (`Trait::m` names, methods_of, method_contract). Source: full-names PR. Confidence: likely.
 
@@ -74,6 +91,22 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
+- [ ] **`Option`, `Result`, the refinements and the built-in types are still known by their short names.** The core-types-by-path PR keys the handles, `Panic`, `Real`, the iterators, the operator traits, `Debug`/`Display`, `KeyPath`, `Raw` and core.text's types by their full paths (`builtins.core_path`); core.types' `Option`, `Result`, `Some`/`None`/`Ok`/`Err`, `Natural`, `Positive`, `Negative`, `NonZero`, `Probability`, `Percentage`, `NonEmpty`, `NonEmptyString` and the built-in types (`Int` … `U64`, `List`, `Dict`, `Set`) are matched by short name in about 90 places (`check.lower`, `check.types_of`'s seeded `named`/`ctors`, `codegen`'s `option_of` and `Result` layouts, `desugar`'s `?` sugar, `smt`, `capabilities`, `unique`, `roots`). The root module can't define one again ("already defined in the prelude"); another module's of the same name is qualified, so it doesn't collide.
+  Where: compiler.check, codegen, smt, desugar, derive (`Type.name`). Source: core-types-by-path PR. Confidence: sure.
+- [ ] **std recognises core's types by a `Type`'s short name.** `std.json.kinds_of` and `number_names`, `std.toml`'s equivalents, match `t.name` (`"Real"`, `"Option"`, `"String"`): a program's own record `Real` in a union with `Int` is "two members are written as a JSON number". `derive.type_value_in` gives `name` as `short(n)`, so a `Type` doesn't say which `Real` it is.
+  Where: std.json.kinds_of, number_names; std.toml; compiler.derive.type_value_in. Source: core-types-by-path PR. Confidence: sure (reproduced).
+- [ ] **core.real's code is recognised by its functions' names.** `smt.real_record` takes any function whose last name starts with `real_` for core.real's (a `Real` is then the record of its parts), and `codegen.function` gives no call-stack frame to any `real_…` function; a program's `fn real_total` is taken for core's. Core's functions are flattened into the root module by short name (`main.shared_at`), so their names can't say where they come from.
+  Where: compiler.smt.real_record, compiler.codegen.function. Source: core-types-by-path PR. Confidence: likely (read, not reproduced).
+- [ ] **The prover matches an `impl`'s type and trait by suffix.** `smt.same_def(a, b)` is `a == b || ends_with(a, "." + b) || …`, so `smt.implementation` takes an `impl` on core's `core.real.Real` for a program's own `Real` (a `VRec` named `Real`) and the other way round; likewise a trait `m.Json` for `std.json.Json`.
+  Where: compiler.smt.same_def, implementation. Source: core-types-by-path PR. Confidence: likely (read, not reproduced).
+- [ ] **A desugared `impl`'s name spells core's trait by its full path.** `desugar.decl_name` of `impl Add for Int` is `impl core.ops.Add for Int` once `builtins.core_named` has run (stored, it is `impl Add for Int` unless the root module has its own `Add`). `store.graph` names definitions by their stored form now; any other pass that keys stored data by the name of a desugared `impl` would miss it.
+  Where: compiler.desugar.decl_name and its callers on desugared definitions. Source: core-types-by-path PR. Confidence: possible.
+- [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
+  Where: compiler.codegen (a `MethodCall` on a trait's name). Source: core-types-by-path PR. Confidence: sure (reproduced on main).
+- [ ] **Three compiler modules' `--proofs` views don't parse.** `view variance --proofs` writes a desugared index's local, `$index_0 := u.param; out[$index_0] = …`, and `edit` refuses `$` (`compiler.tree`, `locate`, `variance`; the same on main).
+  Where: compiler.text (printing a stored `$index_k` local), views. Source: core-types-by-path PR. Confidence: sure.
+- [ ] **`view` rewraps a long doc line, so its first round trip changes the definition.** A stored `///` line past the width is written as two; edited back it is stored as two (std.json, std.http, std.agent and 13 compiler modules were re-stored so in the core-types-by-path PR); the second round trip changes nothing.
+  Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **Other passes still label errors by short name.** `decl_type_errors` labels with the full name and `main.qualified` keeps a name already qualified, but `declarations`, `expression_errors_in`, `definition_errors`, `contract_errors_in`, the capability and noalloc passes label with the short name, which `main.qualified` gives the first module defining it.
   Where: compiler.declarations, compiler.check (the passes `main.check_errors_in` joins), main.qualified. Source: full-names PR. Confidence: likely.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
@@ -206,6 +239,34 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
+- [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
+  ```
+  trait Parse { fn parse(s: List[String]) -> Result[Self, String] }
+  type P = { name: String }
+  impl Parse for P {
+    fn parse(s: List[String]) -> Result[P, String] {
+      if s[0] == "bad" { Err("no") } else { Ok(P { name: s[0] + "!" }) }
+    }
+  }
+  trait Store {
+    fn rows(self) -> Result[List[List[String]], String]
+    fn all[R: Parse](self) -> Result[List[R], String] {
+      rows := self.rows()!
+      mut out := []
+      for r in rows { mut out.push(R.parse(r)!) }
+      Ok(out)
+    }
+  }
+  type S = { n: Int }
+  impl Store for S {
+    fn rows(self) -> Result[List[List[String]], String] { Ok([["a" + "b"], ["bad"]]) }
+  }
+  fn get(s: S) -> Result[List[P], String] { s.all() }
+  fn main() { print(get(S { n: 1 })) }
+  ```
+  `strata build` then `STRATA_MEMORY=check ./prog`: `15 allocated, 13 freed, 2 live`.
+  Where: compiler.codegen (drops in default methods' instances) or the checker's type of `[]` there. Source: orm-through-capability PR #737. Confidence: confirmed.
+
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. An integer literal's check is decided while compiling (`codegen.literal_satisfies`), so two `mut i: Natural = 0` lose theirs; any other value keeps it. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure. Not done in the codegen-runtime-2 PR: smt and codegen would have to number the occurrences of a text the same way (both see only the expression, no position), so it is one change across smt and codegen.
 
@@ -256,6 +317,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## std
 
+- [ ] **`KeyValue == SqlValue` is false at run time for equal strings.** `it == v` between a `KeyValue` and an `SqlValue` that both hold the same `String` was false (the cross-check refuted `key_value_of`'s contract with `"13sc4yy"`); matching both to `String` first compares them right. Likely codegen's `==` across two unions sharing a variant type.
+  Where: compiler.codegen (equality of different unions). Source: orm-through-capability PR #737. Confidence: likely (reproduction to cut down from `key_value_of`).
+
+- [ ] **The fuzzer overflows its stack on a recursive union parameter.** Fuzzing a function taking std.orm's `Cond[R]`/std.sqlite's `Filter` (`Both`, `Either`, `Negated` holding filters) crashed with a stack overflow; generation needs a depth bound. Proven functions avoid it (`Todo.filter`).
+  Where: verify's value generator. Source: orm-through-capability PR #737. Confidence: likely.
+
+- [ ] **A refinement of a record read through `db.load` is unknown.** In `examples/todos_db`'s `finish`, `{ ..t, done: true }` of a `t` from `db.load(k)` keeps its refinement check at run time, since `R` is generic in `load`'s contract (see "The result of a generic record operation...").
+  Where: compiler.smt. Source: orm-through-capability PR #737. Confidence: confirmed in todos_db.
+
+- [ ] **A key of several columns can't be loaded or deleted through `Key[R]`.** `key_value_of` gives such a key as one `String` (`debug` of its values), and `Key.values` gives back one value, so `db.load(k)` of a `Key[Slot]` (`derive Table for Slot { key (shelf, slot) }`) is `Err(WrongParameters { given: 1, wanted: 2 })`. `build-std_orm` inserts its `Slot`s without loading them back. `KeyValue` needs a variant holding a list of values, or `Key[R]` the values themselves.
+  Where: std.sqlite.key_value_of, std.orm.Key.values. Source: orm-through-capability PR #737. Confidence: confirmed.
+
 - [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
   Where: std.http.serve, serve_connection, read_request. Source: review std. Confidence: sure.
 - [ ] **Bodies are UTF-8 text only, and have no streaming limit.** Recorded in IDEAS.md (std.http, "bodies are UTF-8 text. Not built: streaming bodies…, binary bodies"). So no images, uploads or gzip. `Body.rest()` reads with no `body_limit`.
@@ -273,6 +346,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: the seed's name lookup (lazy std, private names); check whether current compiler/ still does it. Source: std-correctness. Confidence: sure (seen with the seed).
 
 ## Tools
+
+- [ ] **An error in a std.orm function named `std.toml.key_value`.** A checker error in a function of std.orm was reported under std.toml's function of a similar name: the reported definition is looked up by short name across std's modules.
+  Where: the checker's error labels. Source: orm-through-capability PR #737. Confidence: likely.
+
+- [ ] **`strata move` refuses a function that uses `Array`'s impl.** Moving `schema_of` from std.orm to std.sqlite failed with "uses `std.array.impl std.array.Array`, which is private"; an `impl` isn't private and should move with no error. The code was copied by hand.
+  Where: compiler (move's visibility check). Source: orm-through-capability PR #737. Confidence: confirmed once.
 
 - [ ] **Editors don't know `blocking`.** The tree-sitter grammar and the Helix and VS Code highlighting don't know the `blocking` clause of an `extern c` function (#714); VS Code's grammar lists `noalloc` but not `blocking`.
   Where: editors/tree-sitter-strata, editors/helix, editors/vscode. Source: green-tasks PR #714. Confidence: sure.

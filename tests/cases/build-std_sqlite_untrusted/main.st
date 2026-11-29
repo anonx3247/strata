@@ -1,4 +1,4 @@
-from std.sqlite use Sqlite, SqlError, Database, Connection, Row
+from std.sqlite use Sqlite, SqlError, Database, Connection, Row, create_sql
 
 from std.orm use Table
 
@@ -36,12 +36,12 @@ fn main(sqlite: Sqlite, mut disk: Disk) -> Result[(), SqlError] {
   print(first(m, "SELECT 'a' || char(0) || 'b'"))
   print(first(m, "SELECT CAST(x'61ff' AS TEXT)"))
   print(first(m, "SELECT 'é'"))
-  print(Item.schema().sql())
-  print(Deal.schema().sql())
-  Item.schema().create(mut m)!
-  Deal.schema().create(mut m)!
-  print(((Item { price: 5.0, name: "pen" }).insert(mut m)) is Ok)
-  print(((Deal { low: 5.0, high: 10.0 }).insert(mut m)) is Ok)
+  print(create_sql(Item.table().schema))
+  print(create_sql(Deal.table().schema))
+  mut m.create(Item.table())!
+  mut m.create(Deal.table())!
+  print((mut m.insert(Item { price: 5.0, name: "pen" })) is Ok)
+  print((mut m.insert(Deal { low: 5.0, high: 10.0 })) is Ok)
   (mut m.close())!
   _ := mut disk.remove("keys.db")
   Ok(())
