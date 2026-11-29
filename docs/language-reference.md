@@ -245,7 +245,7 @@ print((Vec2 { x: 1, y: 2 } + Vec2 { x: 3, y: 4 }).x)   // 4
     }
   }
   ```
-- Task and channel handles are core's `core.task.Task[T]`, `core.channel.Sender[T]` and `core.channel.Receiver[T]`, whatever a module calls them: `spawn` gives a `core.task.Task`, `await` and `select` take one, and a program's own `Task[T]` is an ordinary type.
+- The compiler knows core's types and traits by their full paths, whatever a module calls them: the handles (`core.task.Task[T]`, `core.channel.Sender[T]`, `core.channel.Receiver[T]`), `core.task.Panic`, `core.real.Real`, the iterators (`core.iter.Iterator`, `FiniteIterator`, `ListIter`, the adapters), the operator traits (`core.ops.Add`, … `Eq`, `Ord`, `SizedInt`), `core.types.Debug` and `Display`, `core.keys.KeyPath`, `core.values.Raw` and core.text's units. `spawn` gives a `core.task.Task`, a decimal literal is a `core.real.Real`, `a + b` calls `core.ops.Add`'s `add`, and a program's own type or trait of one of these names is an ordinary one. `Option`, `Result`, the refinements (`Natural`, `NonEmpty`, …) and the built-in types (`Int`, `List`, …) can't be defined again.
 - `examples/tasks/` has three modules (`model`, `memory`, `print`) that use each other only through their contracts.
 
 ## Mutation
