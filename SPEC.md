@@ -373,7 +373,7 @@ Examples:
 ```strata
 pub fn clamp(_x, lo, hi: s64) -> s64
   requires lo <= hi
-  ensures lo <= it && it <= hi {
+  ensures lo <= it <= hi {
   if _x < lo {
     lo
   } else if _x > hi {
