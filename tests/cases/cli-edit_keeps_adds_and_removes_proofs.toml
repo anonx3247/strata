@@ -1,0 +1,114 @@
+# A default `strata edit` (text without the proof material the view hid)
+# keeps the hidden material, adds what the text writes, and a part written
+# again replaces the stored one at that place. `edit --proofs` takes the
+# text as complete. Whenever an edit removes proof material, a warning says
+# exactly what went, by definition.
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit", "--no-search", "--proofs"]
+from = "p.st"
+
+# the code changed, the hidden invariants and `assert … by` kept
+[[step]]
+strata = ["edit", "--no-search", "-m", "keep"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  mut i := 0
+  mut s := 0
+  while i < n {
+    s += i * 2
+    i += 1
+  }
+  s
+}
+'''
+lacks = ["removed"]
+
+[[step]]
+strata = ["view", "sum_to", "--level", "2", "--proofs"]
+has = ["  while i < n\n    invariant i <= n\n    invariant s >= 0 {\n    s += i * 2", "  }\n  assert s + s >= 0 + 0 by double_le(0, s)\n  s\n"]
+
+# a default edit adding a `decreases` and keeping the rest
+[[step]]
+strata = ["edit", "--no-search", "-m", "add"]
+text = '''
+fn count(n: Int) -> Int
+  requires n >= 0
+  decreases n {
+  if n == 0 {
+    0
+  } else {
+    count(n - 1) + 1
+  }
+}
+'''
+lacks = ["removed"]
+
+[[step]]
+strata = ["view", "count", "--level", "2"]
+has = ["  // ⋯ decreases\n"]
+
+# a proof written again at its place replaces the hidden one, which the
+# warning names
+[[step]]
+strata = ["edit", "--no-search", "-m", "replace"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  mut i := 0
+  mut s := 0
+  while i < n {
+    s += i * 2
+    i += 1
+  }
+  assert s + s >= 0 + 0 by double_le(s, s)
+  s
+}
+'''
+has = ["warning: removed from `sum_to`: the proof `assert s + s >= 0 + 0 by double_le(0, s)`"]
+
+[[step]]
+strata = ["view", "sum_to", "--level", "2", "--proofs"]
+has = ["    invariant s >= 0 {", "by double_le(s, s)"]
+lacks = ["by double_le(0, s)"]
+
+# `--proofs`: what the text leaves out is removed, and the warning says what
+[[step]]
+strata = ["edit", "--no-search", "--proofs", "-m", "remove"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  mut i := 0
+  mut s := 0
+  while i < n
+    invariant i <= n {
+    s += i * 2
+    i += 1
+  }
+  s
+}
+'''
+has = ["warning: removed from `sum_to`: the loop invariant `s >= 0`; the proof `assert s + s >= 0 + 0 by double_le(s, s)`\n"]
+
+# the loop a hidden invariant was on is gone: the invariant goes with it
+[[step]]
+strata = ["edit", "--no-search", "-m", "gone"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  n * n
+}
+'''
+has = ["warning: removed from `sum_to`: the loop invariant `i <= n` (hidden in the view"]
+
+[[step]]
+strata = ["view", "sum_to", "--level", "2", "--proofs"]
+lacks = ["invariant"]
