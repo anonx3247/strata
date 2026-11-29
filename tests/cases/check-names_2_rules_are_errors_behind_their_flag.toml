@@ -1,0 +1,51 @@
+# Lab trial 20: with STRATA_NAMES_2=1, `check` reports SPEC.md section 5's
+# rules on names: shadowing (a chain, a core name, a definition), naming,
+# unused imports and a `pub` function naming a private type. Without the flag
+# the same script checks.
+
+[[step]]
+save = "main.strata"
+text = '''
+use std.time
+
+type Secret = { n: Int }
+
+pub fn reveal(x: Int) -> Secret = Secret { n: x }
+
+fn tidy(text: String) -> String {
+  t := text.trimmed()
+  t := t.lowercase()
+  t
+}
+
+fn total(xs: List[Int]) -> Int {
+  len := 0
+  reveal := xs.fold(len, (a, b) -> a + b)
+  reveal
+}
+
+fn main() {
+  print(tidy(" A "))
+  print(total([1, 2]))
+}
+
+test "adds them" {
+  assert total([1]) == 1
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+env = { STRATA_NAMES_2 = "1" }
+fails = true
+has = [
+  "names-2 shadowing chain-or-pipe: tidy: local `t` shadows local `t`",
+  "names-2 shadowing of-core: total: local `len` shadows core.builtins `len`",
+  "names-2 shadowing of-definition: total: local `reveal` shadows definition `reveal`",
+  "names-2 naming test: test \"adds them\": `adds them` is not snake_case",
+  "names-2 import unused-module: : `use std.time` is used nowhere",
+  "names-2 signature function: reveal: its interface names the private type `Secret`",
+]
