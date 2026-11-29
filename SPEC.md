@@ -383,8 +383,7 @@ pub fn clamp(_x, lo, hi: s64) -> s64
   }
 }
 
-fn divide(_n: s64, divisor: s64) -> (quotient: s64, remainder: s64)
-  requires divisor != 0
+fn divide(_n: s64, divisor: s64 where it != 0) -> (quotient: s64, remainder: s64)
   ensures quotient * divisor + remainder == _n {
   (_n / divisor, _n % divisor)
 }
@@ -432,6 +431,7 @@ extern c blocking fn read_file(path: String) -> Result[Bytes, IoError]
 - **Named results.** `-> (quotient: s64, remainder: s64)` ⇒ a `TupleType` result whose elements are named in `local_names`. Contracts read them by name; they are stored as `it.0`, `it.1`.
 - A function's body is always a block. A method in a trait may have none (each impl gives it).
 - Contracts each take a line of their own after the signature; the body's `{` ends the last of them.
+- **Contracts about one value are refinements.** `desugar` splits each `requires` and `ensures` at its top-level `&&`. A part that mentions exactly one parameter becomes that parameter's refinement: `requires divisor != 0` ⇒ `divisor: s64 where it != 0`. A part that mentions only the result (`it`, or one named result) becomes the result's refinement: `ensures it >= 0` ⇒ `-> s64 where it >= 0`. Only parts relating two or more of them stay contracts (`requires lo <= hi`, `ensures lo <= it <= hi`). The printer writes the refinement, so a `requires` is only ever seen relating parameters.
 - `impl Tr for T` with no methods to give is written with no block.
 - **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
 - `derive Tr for` before a definition derives `Tr` for it (section 6.7).
