@@ -1,0 +1,19 @@
+# A call of a `Real`'s own method (`r.has_decimal()`) is proven through
+# core.real's code, which the prover's tables key by `core.real.Real` as the
+# program's references name it: no check on a `Real` argument's parts.
+
+[[step]]
+save = "main.strata"
+text = '''
+fn exact(r: Real) -> Bool {
+  r.has_decimal()
+}
+
+fn main() {
+  print(exact(0.5))
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "exact", "--require", "proven"]
+has = ["✓ exact                    proven (nothing to check)"]

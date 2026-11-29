@@ -1,0 +1,62 @@
+# A program's own `Real` is another type than core's exact rationals
+# (`core.real.Real`, the type of decimal literals), which the program then
+# writes `real.Real`: literals, arithmetic and `Real.from` stay core's,
+# the record built from its parts is the program's. Run, built and
+# verified, and a check error writes core's as `real.Real`.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A reading with how sure the sensor is.
+type Real = { value: Int, sure: Bool }
+
+fn confident(r: Real) -> Bool {
+  r.sure && r.value > 0
+}
+
+fn third(x: real.Real) -> real.Real {
+  x / 3
+}
+
+fn main() {
+  mine := Real { value: 3, sure: true }
+  t := third(real.Real.from(1)) + 0.5
+  print(f"{confident(mine)} {t} {t * 6} {0.1 + 0.2 == 0.3}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = "true 5/6 5.0 true\n"
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "confident,third"]
+has = ["✓ confident", "✓ third"]
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+out = "true 5/6 5.0 true\n"
+memory = true
+
+[[step]]
+save = "wrong.strata"
+text = '''
+/// A reading.
+type Real = { value: Int }
+
+fn third(x: real.Real) -> real.Real {
+  x / 3
+}
+
+fn main() {
+  print(third(Real { value: 1 }))
+}
+'''
+
+[[step]]
+strata = ["--file", "wrong.strata", "check"]
+fails = true
+has = ["error in main: call to `third`, argument 1: expected `real.Real`, found `Real`"]

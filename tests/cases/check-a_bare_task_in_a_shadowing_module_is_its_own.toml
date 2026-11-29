@@ -1,0 +1,30 @@
+# In a module that defines its own `Task[T]`, a bare `Task` is that type, never
+# a task's handle: written where core's was meant, it is a type error, and the
+# error writes core's as `task.Task`.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A unit of work in a queue.
+type Task[T] = { item: T, tries: Int }
+
+fn finish(h: Task[Int]) -> Int {
+  await h
+}
+
+fn main() {
+  n := scope {
+    h := spawn 1 + 2
+    finish(h)
+  }
+  print(n)
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+fails = true
+has = [
+  "error in finish: `await` takes a task's handle (what `spawn` gives), or a tuple or list of them; found `Task[Int]`",
+  "error in main: call to `finish`, argument 1: expected `Task[Int]`, found `task.Task[Int]`",
+]

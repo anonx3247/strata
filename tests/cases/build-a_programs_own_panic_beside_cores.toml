@@ -1,0 +1,68 @@
+# A program's own `Panic` is another type than core's (`core.task.Panic`,
+# what a supervised task gives when it panics), which the program then
+# writes `task.Panic`. Both behave as themselves, run and built, and a
+# check error writes core's as `task.Panic`.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A program's own panic: how bad, and why.
+type Panic = { level: Int, why: String }
+
+fn calm(p: Panic) -> String {
+  f"{p.level}: {p.why}"
+}
+
+fn told(p: task.Panic) -> String {
+  p.kind
+}
+
+fn positive(n: Int) -> Positive {
+  n
+}
+
+fn main() {
+  mine := Panic { level: 2, why: "low fuel" }
+  got := scope {
+    h := supervised spawn positive(mine.level - 20)
+    r := await h except p {
+      print(told(p))
+      0
+    }
+    f"{r}"
+  }
+  print(f"{calm(mine)} / {got}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = "Refinement\n2: low fuel / 0\n"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+out = "Refinement\n2: low fuel / 0\n"
+memory = true
+
+[[step]]
+save = "wrong.strata"
+text = '''
+/// A program's own panic.
+type Panic = { level: Int }
+
+fn told(p: task.Panic) -> String {
+  p.kind
+}
+
+fn main() {
+  print(told(Panic { level: 1 }))
+}
+'''
+
+[[step]]
+strata = ["--file", "wrong.strata", "check"]
+fails = true
+has = ["error in main: call to `told`, argument 1: expected `task.Panic`, found `Panic`"]

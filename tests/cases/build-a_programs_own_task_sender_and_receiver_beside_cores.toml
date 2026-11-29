@@ -1,0 +1,68 @@
+# A program's own `Task[T]`, `Sender[T]` and `Receiver[T]` shadow core's
+# there: core's are written `task.Task`, `channel.Sender`,
+# `channel.Receiver`. Both kinds behave as themselves, run and built, and the
+# built program frees everything.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A unit of work in a queue.
+type Task[T] = { item: T, tries: Int }
+
+/// Where finished work goes.
+type Sender[T] = { done: List[T] }
+
+/// Where work comes from.
+type Receiver[T] = { waiting: List[T] }
+
+fn retried(t: Task[Int]) -> Task[Int] {
+  Task { item: t.item, tries: t.tries + 1 }
+}
+
+fn work(rx: channel.Receiver[Task[Int]], out: channel.Sender[Int]) -> Int {
+  mut n := 0
+  for t in rx {
+    _ := out.send(t.item * 10 + t.tries)
+    n += 1
+  }
+  out.close()
+  n
+}
+
+fn finish(h: task.Task[Int]) -> Int {
+  await h
+}
+
+fn main() {
+  mut q := Receiver { waiting: [1, 2, 3] }
+  mut s := Sender { done: [] }
+  (tx, rx) := channel(4)
+  (rtx, rrx) := channel(8)
+  total := scope {
+    h := spawn work(rx, rtx)
+    rtx.close()
+    for x in q.waiting {
+      _ := tx.send(retried(Task { item: x, tries: 0 }))
+    }
+    tx.close()
+    for v in rrx {
+      s.done += [v]
+    }
+    finish(h)
+  }
+  q.waiting = []
+  print(f"{total} {s.done} {len(q.waiting)}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+has = ["3 [11, 21, 31] 0"]
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+out = "3 [11, 21, 31] 0\n"
+memory = true

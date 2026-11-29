@@ -1,0 +1,136 @@
+# A program's own `KeyPath`, `Raw`, `NoReceiver`, `Bytes`, `CodePoints`,
+# `Sending`, `Receiving`, `TextUnits`, `SizedInt` and `SizedFloat` are its
+# own, not core's (`core.keys.KeyPath`, `core.values.Raw`, ...), which the
+# program then writes by their modules (`keys.KeyPath`, `channel.NoReceiver`,
+# `ops.SizedInt`). A key path `T.f` is core's whatever the program names
+# `KeyPath`, and its own `Raw` needs no `read = true`. Run and built.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A way through a building.
+type KeyPath = { from: String, to: String }
+
+/// Raw material, by weight.
+type Raw = { kilos: Int }
+
+/// Why a letter came back.
+type NoReceiver = { why: String }
+
+/// A size on disk.
+type Bytes = { size: Int }
+
+/// Points a code scored.
+type CodePoints = { scored: Int }
+
+/// Something that sends letters.
+trait Sending {
+  fn letters(self) -> Int
+}
+
+/// Something that receives letters.
+trait Receiving {
+  fn inbox(self) -> Int
+}
+
+/// A text counted by a person.
+trait TextUnits {
+  fn words(self) -> Int
+}
+
+/// A number with a fixed count of digits.
+trait SizedInt {
+  fn digits(self) -> Int
+}
+
+/// A number with a fixed count of decimal places.
+trait SizedFloat {
+  fn places(self) -> Int
+}
+
+/// A post office.
+type Office = { name: String }
+
+impl Sending for Office {
+  fn letters(self) -> Int {
+    byte_len(self.name)
+  }
+}
+
+impl Receiving for Office {
+  fn inbox(self) -> Int {
+    2
+  }
+}
+
+impl TextUnits for Office {
+  fn words(self) -> Int {
+    1
+  }
+}
+
+impl SizedInt for Office {
+  fn digits(self) -> Int {
+    3
+  }
+}
+
+impl SizedFloat for Office {
+  fn places(self) -> Int {
+    4
+  }
+}
+
+/// A point in the plane.
+type Pt = { x: Int, y: Int }
+
+fn field_name(k: keys.KeyPath[Pt, Int]) -> String {
+  k.name
+}
+
+fn twice[T: ops.SizedInt](a: T) -> T {
+  a + a
+}
+
+fn sent(r: Result[(), channel.NoReceiver]) -> String {
+  match r {
+    Ok(_) => "sent",
+    Err(channel.NoReceiver) => "nobody",
+  }
+}
+
+fn main() {
+  route := KeyPath { from: "hall", to: "lab" }
+  ore := Raw { kilos: 4 }
+  back := NoReceiver { why: "moved" }
+  disk := Bytes { size: 10 }
+  game := CodePoints { scored: 3 }
+  o := Office { name: "post" }
+  mut n := 0
+  for _ in "hé".bytes() {
+    n += 1
+  }
+  mut c := 0
+  for _ in "hé".code_points() {
+    c += 1
+  }
+  (a, b) := channel(1)
+  s := sent(a.send(1))
+  a.close()
+  small := wrap_u8(7)
+  print(f"{route.to} {ore.kilos} {back.why} {disk.size} {game.scored} {field_name(Pt.y)}")
+  print(f"{o.letters()} {o.inbox()} {o.words()} {o.digits()} {o.places()} {n} {c} {s} {b.recv()} {twice(small)}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = "lab 4 moved 10 3 y\n4 2 1 3 4 3 2 sent Some(1) 14\n"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+out = "lab 4 moved 10 3 y\n4 2 1 3 4 3 2 sent Some(1) 14\n"
+memory = true
