@@ -2018,6 +2018,7 @@ frozen routes as shared {
 ### 10.5 Values between tasks
 
 - A value given to a task (captured by `spawn`, sent on a channel, returned by `await`) is copied into the receiving task, moved when nothing else holds it, or shared when it is frozen (section 10.4).
+- **Captures shared by the scope** (to try in the lab). A `scope` outlives its tasks, so a value a `spawn` captures from outside the scope can be shared instead of copied: it is marked shared for the scope, counted by no one (the parent included) until the scope ends, and read by the tasks for free. Immutability isn't enough on its own: a shared block's count would otherwise be changed by two threads. Values sent on channels aren't covered; `frozen` stays for them, and for code that wants a share guaranteed. The lab's first attempt failed because the parent kept counting.
 - A task's captures are freed when the task ends; a finished task, when its handle is dropped.
 - `strata run --copies` reports each copy made between tasks, with its type, size and place.
 
