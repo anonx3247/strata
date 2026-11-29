@@ -1,0 +1,113 @@
+# Trial 9: SPEC.md §1 behind STRATA_SYNTAX_2; the lab's syntax without it.
+
+[[step]]
+strata = ["--file", "c.strata", "edit"]
+env = { STRATA_SYNTAX_2 = "1" }
+text = "//! Totals, as SPEC.md §1 writes them.\n\ntype Point = { x: Int, y: Int }\n\nfn moved(p: Point) -> Point {\n  Point { ...p, x: p.x + 0x10 }\n}\n\nfn same(a: Bool, b: Bool) -> Bool {\n  a <=> b ==> true\n}\n\nfn pattern() -> String {\n  r\"\\d+\\.\\d+\"\n}\n\nfn braces(n: Int) -> String {\n  f\"\\{n\\} = {n}\"\n}\n\nfn total(a: Int,\n  b: Int) -> Int {\n  a\n    + b * 0b11\n    + 1_000\n}\n\nfn main() {\n  print(moved(Point { x: 1, y: 2 }).x)\n  print(same(true, false))\n  print(pattern())\n  print(braces(7))\n  print(total(1, 2))\n}\n"
+
+[[step]]
+strata = ["--file", "c.strata", "view", "main"]
+env = { STRATA_SYNTAX_2 = "1" }
+has = ["//! Totals, as SPEC.md §1 writes them.", "Point { ...p, x: p.x + 16 }", "a <=> (b ==> true)", "r\"\\d+\\.\\d+\"", "f\"\\{n\\} = {n}\"", "a + b * 3 + 1000"]
+
+[[step]]
+strata = ["--file", "c.strata", "view", "main"]
+has = ["// Totals, as SPEC.md §1 writes them.", "Point { ..p, x: p.x + 16 }", "\"\\d+\\.\\d+\"", "f\"{{n}} = {n}\""]
+
+[[step]]
+strata = ["--file", "c.strata", "run"]
+has = ["17\ntrue\n\\d+\\.\\d+\n{n} = 7\n1007"]
+
+[[step]]
+write = "lead.st"
+text = "fn f() -> Int { 007 }\n"
+
+[[step]]
+strata = ["parse", "lead.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["a number with a leading zero"]
+
+[[step]]
+write = "escape.st"
+text = "fn f() -> String { \"\\d\" }\n"
+
+[[step]]
+strata = ["parse", "escape.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["an unknown escape"]
+
+[[step]]
+write = "brace.st"
+text = "fn f() -> String { f\"a}b\" }\n"
+
+[[step]]
+strata = ["parse", "brace.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["a lone `}` in an f-string"]
+
+[[step]]
+write = "line.st"
+text = "fn f() -> String {\n  \"a\nb\"\n}\n"
+
+[[step]]
+strata = ["parse", "line.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["a line break in a string"]
+
+[[step]]
+write = "ascii.st"
+text = "fn f() -> Int {\n  café := 1\n  café\n}\n"
+
+[[step]]
+strata = ["parse", "ascii.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["names are ASCII only"]
+
+[[step]]
+write = "keyword.st"
+text = "fn f(assume: Int) -> Int { assume }\n"
+
+[[step]]
+strata = ["parse", "keyword.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["keywords used as names (every keyword is reserved): 1:6 assume, 1:28 assume"]
+
+[[step]]
+write = "chain.st"
+text = "fn f(a: Bool, b: Bool) -> Bool { a <=> b <=> a }\n"
+
+[[step]]
+strata = ["parse", "chain.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["`<=>` doesn't chain"]
+
+[[step]]
+write = "doc.st"
+text = "fn f() -> Int { 1 }\n//! late\n"
+
+[[step]]
+strata = ["parse", "doc.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["a module doc (`//!`) goes before"]
+
+[[step]]
+write = "dollar.st"
+text = "fn f() -> Int { $v }\n"
+
+[[step]]
+strata = ["parse", "dollar.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["unexpected character '$'"]
+
+[[step]]
+strata = ["parse", "lead.st"]
+has = ["IntLit(7)"]
