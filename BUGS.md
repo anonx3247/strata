@@ -237,8 +237,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.constant_list. Source: speed-2 PR. Confidence: sure.
 - [ ] **`matches` still parses and compiles its pattern on each call when the pattern isn't a literal or needs the Pike VM.** Only a literal pattern a DFA can match (`std.regex.matcher` gives `Deterministic`) is compiled while compiling; `\b`, line anchors and patterns past the DFA's limits go through `match_code` each time.
   Where: codegen.regex_matches, std.regex.match_code. Source: speed-2 PR. Confidence: sure.
-- [ ] **A proven std generic function keeps its checks in the programs that instantiate it.** A program using `SortedSet[Int]` and `SortedDict[Int, Int]` builds with "0 runtime checks left out, 11 kept", though `verify --require proven` proves every clause of `insert`, `remove` and the tree functions. Each kept `ensures … find(old self.root, x)` also holds the old tree, so a change copies its path instead of changing it in place.
-  Where: build (std verdicts for generic instances), codegen.proven. Source: speed-2 PR. Confidence: likely.
 - [ ] **The temporary file name does not include the PID.** Two processes writing the same entry write the same temporary file. One can rename it into place while the other has truncated and is rewriting it, so a reader sees a torn entry.
   Where: cache.write_entry (`tmp := path + ".tmp-" + sha256_hex(path + text)`), write_entry_bytes (`… + to_string(len(bytes))`). Source: review codegen. Confidence: likely.
 - [ ] **Cancellation checks match methods by name.** `Fixed.take` checks for cancellation because `Line.take` waits.
