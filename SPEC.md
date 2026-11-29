@@ -1501,15 +1501,21 @@ Each type parameter of a type definition gets a variance, computed when the type
 ```strata
 trait Shape {
   fn area(self) -> f64
-  fn describe(self) -> String = f"a shape of area {self.area()}"
+  fn describe(self) -> String {
+    f"a shape of area {self.area()}"
+  }
 }
 
 impl Shape for Circle {
-  fn area(self) -> f64 = 3.14159 * self.r * self.r
+  fn area(self) -> f64 {
+    3.14159 * self.r * self.r
+  }
 }
 
 impl Circle {
-  fn diameter(self) -> f64 = 2.0 * self.r
+  fn diameter(self) -> f64 {
+    2.0 * self.r
+  }
 }
 ```
 
