@@ -451,7 +451,7 @@ From tightest to loosest:
 | 17 | `except` `or` | left |
 
 - `-x ** 2` is `-(x ** 2)`, and `2 ** 3 ** 2` is `2 ** (3 ** 2)`.
-- Comparisons don't chain: `a < b < c` is an error.
+- **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, or `>` and `>=` only; `a < b > c`, and any chain with `==`, `!=` or `is`, is an error. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
 - `(e: T)` checks `e` against `T`. It is no node: it sets `e`'s type.
 - A call's `(` and an index's `[` must touch what comes before them (section 1.10).
 
@@ -486,7 +486,7 @@ Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `gro
 - `mut x` and `cap x` mark an argument passed to a `mut` or `cap` parameter. The marks are required and checked (section 6.9), never stored.
 - A method that takes `mut self` is called with the mark before the receiver: `mut queue.claim(2)`. Inside another call it is parenthesized: `f((mut queue.pop()), x)`.
 - **Spreads.** `...r` fills every parameter not given otherwise from the field of `r` with its name. ⇒ the arguments written out, `f(a, r.b, r.c)`, with `r` bound first when it isn't a variable.
-- **Pipes.** `a |> f` is `f(a)`, and `a |> f(limit: 3)` is `f(a, limit: 3)`: the piped value fills `f`'s first `_` parameter. A function with none can't be piped into. ⇒ the nested calls.
+- **Pipes.** `a |> f` is `f(a)`, and `a |> f(limit: 3)` is `f(a, limit: 3)`: the piped value fills `f`'s first `_` parameter. A function with none can't be piped into. ⇒ the nested calls. The printer writes a pipe only for a chain of three or more calls, each feeding the next one's first `_` parameter: `h(g(f(a)))` is printed `a |> f |> g |> h`, while `g(f(a))` stays as it is. A chain that is an argument of another call is printed inside it.
 
 ### 2.7 Values made of parts
 
@@ -556,10 +556,11 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 - `print(t, view)` writes a stored tree under the reader's settings. They are kept in the reader's own configuration, never in `strata.toml`, and a command's flags override them:
   - each type notation of section 2.4 (`T?` or `Option[T]`, `[]T` or `List[T]`, `A ! E` or `Result[A, E]`), all explicit by default;
   - `--types`, which writes every type as `(e: T)`;
-  - `--core`, which writes every sugar as its core form and every constructor inference put in.
+  - `--core`, which writes every sugar as its core form and every constructor inference put in;
+  - the indentation, 2 spaces by default.
 - The parser reads every notation under every setting.
 - The printer writes the shortest form inference gives back exactly: a type left out wherever inference rebuilds it, a constructor left out wherever section 6.4 puts it back, and each sugar for the core form it stands for.
-- Layout is canonical: indentation of 2 spaces, lines broken at 80 columns, a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
+- Layout is canonical: the reader's indentation (2 spaces by default), lines broken at 80 columns, a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
 
 ### 2.11 Laws
 
