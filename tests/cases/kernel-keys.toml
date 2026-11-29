@@ -1,0 +1,49 @@
+# strata kernel check --native: each kernel constant that models a program's
+# definition is named by the definition's key (`--keys`), so a rename keeps
+# it and every cached proof term (the law cache is keyed by keyed hashes,
+# which no rename changes); an edit of a body proves again only the laws
+# that depend on it.
+
+[[step]]
+write = "p/strata.toml"
+text = '''
+name = "p"
+auto_commit = false
+'''
+
+[[step]]
+strata = ["--file", "p/laws.strata", "edit"]
+text = '''
+fn twice(n: Int) -> Int = n + n
+
+fn total(xs: List[Int]) -> Int {
+  match xs {
+    [] => 0,
+    [x, ..rest] => x + total(rest),
+  }
+}
+
+lemma twice_zero()
+  ensures twice(0) == 0
+
+lemma total_one(x: Int)
+  ensures total([x]) == x
+'''
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "cd p && STRATA_CACHE=$TMP/cache $STRATA kernel check --native --keys laws.strata > ../first.txt 2>&1; grep -E '^key #laws' ../first.txt | sed 's/ [^ ]*$//' > ../keys1.txt; grep -E '^proven|proven, ' ../first.txt"]
+has = ["proven twice_zero (", "proven total_one (", "2 proven, 0 failed, 0 open"]
+lacks = ["from the cache"]
+
+# a rename: the same keys, both proofs from the cache, checked again
+[[step]]
+run = ["sh", "-c", "cd p && $STRATA rename laws.twice double > /dev/null 2>&1; STRATA_CACHE=$TMP/cache $STRATA kernel check --native --keys laws.strata > ../second.txt 2>&1; grep -E '^key #laws' ../second.txt | sed 's/ [^ ]*$//' > ../keys2.txt; cmp -s ../keys1.txt ../keys2.txt && echo same keys; grep -E '^key #laws|^proven|proven, ' ../second.txt | sed -E 's/ [(][0-9.]+ ms[)]//'"]
+has = ["same keys", "h.double", "proven twice_zero (its proof term from the cache, checked again)", "proven total_one (its proof term from the cache, checked again)", "2 proven, 0 failed, 0 open"]
+lacks = ["h.twice"]
+
+# an edit of `double`'s body: only the law about it proven again
+[[step]]
+run = ["sh", "-c", "cd p && printf 'fn double(n: Int) -> Int = 2 * n\\n' | $STRATA edit laws > /dev/null 2>&1; STRATA_CACHE=$TMP/cache $STRATA kernel check --native laws.strata 2>&1 | grep -E '^proven|proven, ' | sed -E 's/ [(][0-9.]+ ms[)]//'"]
+has = ["proven twice_zero\n", "proven total_one (its proof term from the cache, checked again)", "2 proven, 0 failed, 0 open"]
+counts = { "from the cache" = 1 }
