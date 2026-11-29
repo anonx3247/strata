@@ -1,0 +1,68 @@
+# a package's verdicts are kept in its certificate, `strata.proofs`: a
+# check whose key (its code, all it depends on, the settings, the compiler)
+# matches isn't run again, with no cache; `--recheck` ignores it; `build`
+# leaves out the checks it proves
+
+[[step]]
+write = "p/strata.toml"
+text = "name = \"p\"\nversion = \"0.1.0\"\n"
+
+[[step]]
+module = "main"
+into = "p"
+text = "type Small = Int where 0 <= it && it <= 10\nfn f(x: Small) -> Int\n  ensures it >= 0\n{\n  x * 2\n}\nfn g(x: Small) -> Int\n  ensures it >= 0\n{\n  f(x) + 1\n}\npub fn h(x: Small) -> Int\n  ensures it <= 10\n{\n  x\n}\nfn main() {\n  print(g(3))\n}\n"
+
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache1" }
+has = ["✓ f ", "✓ g ", "✓ h ", "✓ main "]
+lacks = ["(cached)"]
+
+[[step]]
+run = ["cut", "-f", "1", "p/strata.proofs"]
+out = "f\ng\nh\nmain\n"
+
+# a fresh clone: no cache, the certificate proves all
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache2" }
+counts = { "(cached)" = 4 }
+
+# `f`'s body changes: `f` and what sees its code are checked again
+[[step]]
+module = "main"
+into = "p"
+text = "fn f(x: Small) -> Int\n  ensures it >= 0\n{\n  x * 3\n}\n"
+
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache3" }
+has = ["✓ h                        proven (1 check) (cached)"]
+counts = { "(cached)" = 1 }
+
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache4" }
+counts = { "(cached)" = 4 }
+
+[[step]]
+strata = ["verify", "--recheck"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache4" }
+lacks = ["(cached)"]
+
+# a build with no cache verifies nothing and leaves out what the certificate proves
+[[step]]
+strata = ["build", "-o", "out"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache5" }
+has = ["4 runtime checks left out (proven by `strata verify`), 0 kept"]
+lacks = ["verified"]
+
+[[step]]
+run = ["./p/out"]
+out = "10\n"
