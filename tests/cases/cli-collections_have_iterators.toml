@@ -37,8 +37,24 @@ strata = ["--file", "c.strata", "verify"]
 any_code = true
 lacks = ["may not terminate"]
 
+# a program's own `ListIter` is another type than core's, which `iter()`
+# still gives
 [[step]]
-strata = ["--file", "d.strata", "edit", "--as-given"]
-text = "type ListIter = { n: Int }\n"
-any_code = true
-has = ["`ListIter` is already defined in the prelude"]
+strata = ["--file", "d.strata", "edit"]
+text = '''
+/// A list of numbers being walked.
+type ListIter = { n: Int }
+
+fn main() {
+  mine := ListIter { n: 2 }
+  mut s := 0
+  for x in [1, 2].iter() {
+    s += x
+  }
+  print(mine.n + s)
+}
+'''
+
+[[step]]
+strata = ["run", "d.strata"]
+stdout = "5\n"

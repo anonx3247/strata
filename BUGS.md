@@ -74,6 +74,22 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
+- [ ] **`Option`, `Result`, the refinements and the built-in types are still known by their short names.** The core-types-by-path PR keys the handles, `Panic`, `Real`, the iterators, the operator traits, `Debug`/`Display`, `KeyPath`, `Raw` and core.text's types by their full paths (`builtins.core_path`); core.types' `Option`, `Result`, `Some`/`None`/`Ok`/`Err`, `Natural`, `Positive`, `Negative`, `NonZero`, `Probability`, `Percentage`, `NonEmpty`, `NonEmptyString` and the built-in types (`Int` … `U64`, `List`, `Dict`, `Set`) are matched by short name in about 90 places (`check.lower`, `check.types_of`'s seeded `named`/`ctors`, `codegen`'s `option_of` and `Result` layouts, `desugar`'s `?` sugar, `smt`, `capabilities`, `unique`, `roots`). The root module can't define one again ("already defined in the prelude"); another module's of the same name is qualified, so it doesn't collide.
+  Where: compiler.check, codegen, smt, desugar, derive (`Type.name`). Source: core-types-by-path PR. Confidence: sure.
+- [ ] **std recognises core's types by a `Type`'s short name.** `std.json.kinds_of` and `number_names`, `std.toml`'s equivalents, match `t.name` (`"Real"`, `"Option"`, `"String"`): a program's own record `Real` in a union with `Int` is "two members are written as a JSON number". `derive.type_value_in` gives `name` as `short(n)`, so a `Type` doesn't say which `Real` it is.
+  Where: std.json.kinds_of, number_names; std.toml; compiler.derive.type_value_in. Source: core-types-by-path PR. Confidence: sure (reproduced).
+- [ ] **core.real's code is recognised by its functions' names.** `smt.real_record` takes any function whose last name starts with `real_` for core.real's (a `Real` is then the record of its parts), and `codegen.function` gives no call-stack frame to any `real_…` function; a program's `fn real_total` is taken for core's. Core's functions are flattened into the root module by short name (`main.shared_at`), so their names can't say where they come from.
+  Where: compiler.smt.real_record, compiler.codegen.function. Source: core-types-by-path PR. Confidence: likely (read, not reproduced).
+- [ ] **The prover matches an `impl`'s type and trait by suffix.** `smt.same_def(a, b)` is `a == b || ends_with(a, "." + b) || …`, so `smt.implementation` takes an `impl` on core's `core.real.Real` for a program's own `Real` (a `VRec` named `Real`) and the other way round; likewise a trait `m.Json` for `std.json.Json`.
+  Where: compiler.smt.same_def, implementation. Source: core-types-by-path PR. Confidence: likely (read, not reproduced).
+- [ ] **A desugared `impl`'s name spells core's trait by its full path.** `desugar.decl_name` of `impl Add for Int` is `impl core.ops.Add for Int` once `builtins.core_named` has run (stored, it is `impl Add for Int` unless the root module has its own `Add`). `store.graph` names definitions by their stored form now; any other pass that keys stored data by the name of a desugared `impl` would miss it.
+  Where: compiler.desugar.decl_name and its callers on desugared definitions. Source: core-types-by-path PR. Confidence: possible.
+- [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
+  Where: compiler.codegen (a `MethodCall` on a trait's name). Source: core-types-by-path PR. Confidence: sure (reproduced on main).
+- [ ] **Three compiler modules' `--proofs` views don't parse.** `view variance --proofs` writes a desugared index's local, `$index_0 := u.param; out[$index_0] = …`, and `edit` refuses `$` (`compiler.tree`, `locate`, `variance`; the same on main).
+  Where: compiler.text (printing a stored `$index_k` local), views. Source: core-types-by-path PR. Confidence: sure.
+- [ ] **`view` rewraps a long doc line, so its first round trip changes the definition.** A stored `///` line past the width is written as two; edited back it is stored as two (std.json, std.http, std.agent and 13 compiler modules were re-stored so in the core-types-by-path PR); the second round trip changes nothing.
+  Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **Other passes still label errors by short name.** `decl_type_errors` labels with the full name and `main.qualified` keeps a name already qualified, but `declarations`, `expression_errors_in`, `definition_errors`, `contract_errors_in`, the capability and noalloc passes label with the short name, which `main.qualified` gives the first module defining it.
   Where: compiler.declarations, compiler.check (the passes `main.check_errors_in` joins), main.qualified. Source: full-names PR. Confidence: likely.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
@@ -249,6 +265,11 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A line of input, a variable, an argument and the current folder can't report text that isn't UTF-8.** They read such bytes as U+FFFD (`str_lossy`), since `read_line`, `var`, `args` and `current_dir` give no `Result`. `read_line` also gives `None` on a read error, as at the end of the input.
   Where: runtime.c strata_host_read_line, strata_host_env_var, strata_host_args, strata_host_current_dir; std.io Console.read_line, std.process Environment. Source: PR runtime-concurrency-strings. Confidence: sure.
 
+- [ ] **The task runtime builds only on arm64 macOS.** Tasks are coroutines on carriers (#709): the context switch (`strata_context_swap`) is arm64 assembly, I/O waits use kqueue, and `strata_blocking_call` relies on arm64's argument registers (8 integer, 8 float, in their own order). Another architecture stops at `#error`, and a system without kqueue doesn't build. Linux needs an epoll carrier and x86-64 its own switch and argument registers (6 integer, 8 float).
+  Where: runtime.c (strata_context_swap, the carrier's kqueue, park_fd, blocking_call_job). Source: green-tasks PRs #709, #714. Confidence: sure.
+- [ ] **A `blocking` `extern c` function takes at most 8 integer and 8 float arguments, and no struct by value.** Codegen copies the arguments into a 20-word block (`BlockingCall`), and refuses more with `not_yet`.
+  Where: codegen.foreign_call / blocking_call; runtime.c BlockingCall. Source: green-tasks PR #714. Confidence: sure.
+
 ## std
 
 - [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
@@ -269,6 +290,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **Editors don't know `blocking`.** The tree-sitter grammar and the Helix and VS Code highlighting don't know the `blocking` clause of an `extern c` function (#714); VS Code's grammar lists `noalloc` but not `blocking`.
+  Where: editors/tree-sitter-strata, editors/helix, editors/vscode. Source: green-tasks PR #714. Confidence: sure.
 - [ ] **`strata update` is a test-internal command: it takes a DIR, not names, and always exits 0.** `low_level` makes `update` always the internal step (`… | "update" | … => true`). `update_deps` reads `dir := get(args, 0) ?? "."` and `names := drop(args, 1)`. Errors only `print("error: " + e)`, and `code` stays 0.
   Where: main.command_line (`"update" => update_deps(…)`), main.low_level, main.update_deps. Source: review tools. Confidence: sure.
 - [ ] **Renames may miss the names inside a `CondPat`.** `patterns_renamed` renames the patterns of `match` arms, `:=` bindings, `for` loops and for-patterns. A `CondPat`'s expression is renamed only if the expression pass reaches it; not checked.
