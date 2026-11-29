@@ -1,0 +1,79 @@
+# `verify`'s order for each lemma: a written proof is the dependent kernel's
+# alone (a failure is reported with its step and goal, and the solver isn't
+# asked); a proof `auto()` runs the kernel's `auto`, and if that doesn't
+# close it, the static step, then the solver; no proof: the static step,
+# then the solver. Each verdict notes its rung, and the last line counts
+# them. A second run takes the kernel's terms from the law cache and checks
+# them again.
+
+[[step]]
+write = "p/strata.toml"
+text = '''
+name = "p"
+auto_commit = false
+'''
+
+[[step]]
+strata = ["--file", "p/laws.strata", "edit", "--no-search"]
+text = '''
+fn double(n: Int) -> Int = n + n
+
+/// A written proof: the kernel's.
+pub lemma append_nil[T](xs: List[T])
+  ensures xs + [] == xs {
+  match xs {
+    [] => simplify(),
+    [_, ..rest] => simplify(append_nil(rest)),
+  }
+}
+
+/// A wrong proof: `simplify` alone doesn't finish it.
+pub lemma double_more(n: Int)
+  requires n > 0
+  ensures double(n) > n {
+  simplify()
+}
+
+/// `by auto`, closed by the kernel's `auto`.
+pub lemma double_zero()
+  ensures double(0) == 0 {
+  auto()
+}
+
+/// `by auto`, nonlinear: the kernel's `auto` doesn't close it, z3 does.
+pub lemma square_nonnegative(a: Int)
+  ensures a * a >= 0 {
+  auto()
+}
+
+/// No proof: z3.
+pub lemma double_le(a: Int, b: Int)
+  requires a <= b
+  ensures double(a) <= double(b)
+'''
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "cd p && STRATA_CACHE=$TMP/cache $STRATA verify --no-race 2>&1"]
+code = 1
+has = [
+  "✓ laws.append_nil          proven (1 check)  [kernel]",
+  "○ laws.double_more         incomplete: its written proof fails in the kernel: simplify: the sides differ once unfolded:",
+  "⊢ Eq.{0} Bool (int.lt n (int.add n n)) true",
+  "[kernel: failed, not retried with z3]",
+  "✓ laws.double_zero         proven (1 check)  [kernel]",
+  "✓ laws.square_nonnegative  proven (1 check)  [auto: not closed by the kernel; z3 1]",
+  "✓ laws.double_le           proven (1 check)  [z3 1]",
+  "obligations: 2 kernel, 0 static, 2 z3, 0 fuzzed, 0 refuted, 1 failed proofs, 0 unknown",
+]
+lacks = ["rules given"]
+
+[[step]]
+run = ["sh", "-c", "cd p && STRATA_CACHE=$TMP/cache $STRATA verify --no-race 2>&1"]
+code = 1
+has = [
+  "✓ laws.append_nil          proven (1 check)  [kernel, its term from the law cache, checked again]",
+  "✓ laws.double_zero         proven (1 check)  [kernel, its term from the law cache, checked again]",
+  "[kernel: failed, not retried with z3]",
+  "obligations: 2 kernel, 0 static, 2 z3, 0 fuzzed, 0 refuted, 1 failed proofs, 0 unknown",
+]

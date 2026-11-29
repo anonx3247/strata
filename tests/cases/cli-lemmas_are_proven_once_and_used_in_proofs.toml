@@ -1,11 +1,11 @@
-# A `lemma` exists only for `verify`: its `ensures` is a fact, proven once
-# from its `requires` and its body's steps, and a call of it in a proof
-# gives exactly that fact. A recursive lemma is a proof by induction: its
-# recursive calls give the fact for the subtrees, and it must be shown to
-# terminate like any function. `sum(t) >= 0` for every tree needs that
-# induction: plain `verify` sees through `sum` two levels deep, so
+# A `lemma` exists only for `verify`: its `ensures` is a fact, proven once,
+# and a call of it in a proof gives exactly that fact. A lemma's body is a
+# written proof, which the dependent kernel checks (never the solver); a
+# lemma with no body is the solver's. Induction is a `match` whose arms call
+# the lemma on the parts. `size(t) >= 0` for every tree needs that
+# induction: plain `verify` sees through `size` two levels deep, so
 # `total_plain`'s invariant isn't proven, while `total`, with
-# `assert sum(t) >= 0 by sum_natural(t)`, is. Lemmas are never compiled:
+# `assert size(t) >= 0 by size_natural(t)`, is. Lemmas are never compiled:
 # the program runs without them.
 
 [[step]]
@@ -15,7 +15,7 @@ from = "trees.st"
 [[step]]
 strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache"]
 has = [
-  "✓ sum_natural ",
+  "✓ size_natural             proven (1 check)  [kernel]",
   "✓ total ",
   "~ total_plain ",
   "not proven: invariant `s >= 0` after a pass of `while i < len(ts)`",
@@ -24,6 +24,7 @@ has = [
 [[step]]
 strata = ["--file", "t.strata", "run"]
 has = ["2"]
+lacks = ["3"]
 
 # a false lemma: the solver's counterexample is its verdict (a lemma is
 # never run, so nothing is fuzzed)
@@ -37,7 +38,7 @@ pub lemma wrong(a: Int)
 [[step]]
 strata = ["--file", "t.strata", "verify", "wrong", "--no-race", "--no-cache"]
 has = ["✗ wrong ", "Ensures violation (found by the solver)", "not proven: ensures a * a > a"]
-lacks = ["fuzz"]
+lacks = ["fuzzed:"]
 code = 1
 
 # an empty body: proven from the `requires` alone
@@ -53,7 +54,8 @@ pub lemma double_le(a: Int, b: Int)
 strata = ["--file", "t.strata", "verify", "double_le", "--no-race", "--no-cache"]
 has = ["✓ double_le "]
 
-# a recursion not shown to end proves nothing
+# a recursion on what isn't a part of the value matched proves nothing: the
+# kernel says so, and the solver isn't asked
 [[step]]
 strata = ["--file", "t.strata", "edit", "--no-search"]
 text = '''
@@ -65,18 +67,19 @@ pub lemma circular(x: Int)
 
 [[step]]
 strata = ["--file", "t.strata", "verify", "circular", "--no-race", "--no-cache"]
-has = ["○ circular ", "a lemma is proven only once it is shown to terminate"]
+has = ["○ circular ", "its written proof fails in the kernel: `circular(x)`: not a part of the value matched", "[kernel: failed, not retried with z3]"]
+code = 1
 
 # a lemma is called in proofs only, never by code that runs
 [[step]]
 strata = ["--file", "t.strata", "edit", "--no-search", "--as-given"]
 text = '''
 pub fn uses(t: Tree) -> Int {
-  sum_natural(t)
-  sum(t)
+  size_natural(t)
+  size(t)
 }
 '''
-has = ["`sum_natural` is a lemma: it exists only for `verify`, so call it in a proof"]
+has = ["`size_natural` is a lemma: it exists only for `verify`, so call it in a proof"]
 any_code = true
 
 # and returns nothing
