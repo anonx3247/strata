@@ -4,6 +4,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Verification (soundness)
 
+- [ ] **The cross-check's mock of a trait gives a new value at each call of a pure method.** `fn twice[T: Named](x: T) -> Bool ensures it { x.name() == x.name() }` (with `trait Named { fn name(self) -> String }`) is proven by the solver (a method of its receiver is one function of it, `receiver_term`; a call by contract is `congruent` with the earlier calls of equal arguments), then `✗ Ensures violation (found by the cross-check)`, input `<mock Named>`, "a bug in the prover". The generated mock must give the same result for the same receiver and arguments. This is why `Table.key` carries `ensures it.value == it.value`.
+  Where: the cross-check's generated mocks (compiler verify / codegen of `mock`). Source: orm-through-capability PR #737. Confidence: confirmed.
+
+- [ ] **The solver ignores a record literal's field defaults.** `Query {}` with `limit: Option[Natural] = None`, and `Todo { project: p, title: "x" }` with `id: Int = 0`, leave the record's checks unproven; written out in full they are proven (std.orm's queries are written in full for this reason).
+  Where: compiler.smt (record literals). Source: orm-through-capability PR #737. Confidence: likely (seen; a one-field reproduction still to write).
+
 - [ ] **verify fuzzes an `impl`'s model and can't compile it.** In build-std_sqlite, `impl Database for Unreachable { model rows = no_rows(self) … }` gives `- Unreachable.rows skipped: it can't be compiled yet: error: can't compile the fuzzing of \`strata_verify_0_rows\`: no such function` (also with `model rows = Set[(String, KeyValue)] {}`). The case's verify step allows `skipped` until this is fixed.
   Where: compiler verify (fuzz-compile of models). Source: orm-through-capability PR #737. Confidence: confirmed.
 
@@ -293,6 +299,15 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## std
 
+- [ ] **`KeyValue == SqlValue` is false at run time for equal strings.** `it == v` between a `KeyValue` and an `SqlValue` that both hold the same `String` was false (the cross-check refuted `key_value_of`'s contract with `"13sc4yy"`); matching both to `String` first compares them right. Likely codegen's `==` across two unions sharing a variant type.
+  Where: compiler.codegen (equality of different unions). Source: orm-through-capability PR #737. Confidence: likely (reproduction to cut down from `key_value_of`).
+
+- [ ] **The fuzzer overflows its stack on a recursive union parameter.** Fuzzing a function taking std.orm's `Cond[R]`/std.sqlite's `Filter` (`Both`, `Either`, `Negated` holding filters) crashed with a stack overflow; generation needs a depth bound. Proven functions avoid it (`Todo.filter`).
+  Where: verify's value generator. Source: orm-through-capability PR #737. Confidence: likely.
+
+- [ ] **A refinement of a record read through `db.load` is unknown.** In `examples/todos_db`'s `finish`, `{ ..t, done: true }` of a `t` from `db.load(k)` keeps its refinement check at run time, since `R` is generic in `load`'s contract (see "The result of a generic record operation...").
+  Where: compiler.smt. Source: orm-through-capability PR #737. Confidence: confirmed in todos_db.
+
 - [ ] **A key of several columns can't be loaded or deleted through `Key[R]`.** `key_value_of` gives such a key as one `String` (`debug` of its values), and `Key.values` gives back one value, so `db.load(k)` of a `Key[Slot]` (`derive Table for Slot { key (shelf, slot) }`) is `Err(WrongParameters { given: 1, wanted: 2 })`. `build-std_orm` inserts its `Slot`s without loading them back. `KeyValue` needs a variant holding a list of values, or `Key[R]` the values themselves.
   Where: std.sqlite.key_value_of, std.orm.Key.values. Source: orm-through-capability PR #737. Confidence: confirmed.
 
@@ -313,6 +328,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: the seed's name lookup (lazy std, private names); check whether current compiler/ still does it. Source: std-correctness. Confidence: sure (seen with the seed).
 
 ## Tools
+
+- [ ] **An error in a std.orm function named `std.toml.key_value`.** A checker error in a function of std.orm was reported under std.toml's function of a similar name: the reported definition is looked up by short name across std's modules.
+  Where: the checker's error labels. Source: orm-through-capability PR #737. Confidence: likely.
+
+- [ ] **`strata move` refuses a function that uses `Array`'s impl.** Moving `schema_of` from std.orm to std.sqlite failed with "uses `std.array.impl std.array.Array`, which is private"; an `impl` isn't private and should move with no error. The code was copied by hand.
+  Where: compiler (move's visibility check). Source: orm-through-capability PR #737. Confidence: confirmed once.
 
 - [ ] **Editors don't know `blocking`.** The tree-sitter grammar and the Helix and VS Code highlighting don't know the `blocking` clause of an `extern c` function (#714); VS Code's grammar lists `noalloc` but not `blocking`.
   Where: editors/tree-sitter-strata, editors/helix, editors/vscode. Source: green-tasks PR #714. Confidence: sure.
