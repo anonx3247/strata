@@ -86,8 +86,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.desugar.decl_name and its callers on desugared definitions. Source: core-types-by-path PR. Confidence: possible.
 - [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
   Where: compiler.codegen (a `MethodCall` on a trait's name). Source: core-types-by-path PR. Confidence: sure (reproduced on main).
-- [ ] **`view` of core's own modules writes their own types with the module's prefix.** `strata --file core view iter` writes `iter.Mapped { inner: self, f }` and `impl real.Real` inside core.iter and core.real; not checked whether it reads back the same.
-  Where: compiler.resolve.core_written. Source: core-types-by-path PR. Confidence: sure (seen), round trip unknown.
+- [ ] **Three compiler modules' `--proofs` views don't parse.** `view variance --proofs` writes a desugared index's local, `$index_0 := u.param; out[$index_0] = …`, and `edit` refuses `$` (`compiler.tree`, `locate`, `variance`; the same on main).
+  Where: compiler.text (printing a stored `$index_k` local), views. Source: core-types-by-path PR. Confidence: sure.
+- [ ] **`view` rewraps a long doc line, so its first round trip changes the definition.** A stored `///` line past the width is written as two; edited back it is stored as two (std.json, std.http, std.agent and 13 compiler modules were re-stored so in the core-types-by-path PR); the second round trip changes nothing.
+  Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **Other passes still label errors by short name.** `decl_type_errors` labels with the full name and `main.qualified` keeps a name already qualified, but `declarations`, `expression_errors_in`, `definition_errors`, `contract_errors_in`, the capability and noalloc passes label with the short name, which `main.qualified` gives the first module defining it.
   Where: compiler.declarations, compiler.check (the passes `main.check_errors_in` joins), main.qualified. Source: full-names PR. Confidence: likely.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".

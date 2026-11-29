@@ -8,27 +8,27 @@
 run = ["sh", "-c", "cp -R $ROOT/core c && chmod -R u+w c"]
 
 [[step]]
-run = ["sh", "-c", "for m in iter channel task text values keys real ops types builtins; do \"$STRATA\" --file c view $m --proofs > $m.st || exit 1; \"$STRATA\" --file c edit $m --proofs < $m.st 2>&1 | grep -v '^warning' | sed \"s/^/$m: /\"; \"$STRATA\" --file c view $m --proofs | cmp -s - $m.st && echo \"$m: same view\"; done"]
+run = ["sh", "-c", "for m in iter channel task text values keys real ops types builtins; do \"$STRATA\" --file c view $m --proofs > $m.st || exit 1; \"$STRATA\" --file c edit $m --proofs < $m.st 2>&1 | grep -v '^warning' | sed -e 's/, [0-9]* in all//' -e \"s/^/$m: /\"; \"$STRATA\" --file c view $m --proofs | cmp -s - $m.st && echo \"$m: same view\"; done"]
 out = """
-iter: c: 0 definitions changed, 813 in all
+iter: c: 0 definitions changed
 iter: same view
-channel: c: 0 definitions changed, 813 in all
+channel: c: 0 definitions changed
 channel: same view
-task: c: 0 definitions changed, 813 in all
+task: c: 0 definitions changed
 task: same view
-text: c: 0 definitions changed, 813 in all
+text: c: 0 definitions changed
 text: same view
-values: c: 0 definitions changed, 813 in all
+values: c: 0 definitions changed
 values: same view
-keys: c: 0 definitions changed, 813 in all
+keys: c: 0 definitions changed
 keys: same view
-real: c: 0 definitions changed, 813 in all
+real: c: 0 definitions changed
 real: same view
-ops: c: 0 definitions changed, 813 in all
+ops: c: 0 definitions changed
 ops: same view
-types: c: 0 definitions changed, 813 in all
+types: c: 0 definitions changed
 types: same view
-builtins: c: 0 definitions changed, 813 in all
+builtins: c: 0 definitions changed
 builtins: same view
 """
 
