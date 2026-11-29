@@ -1,0 +1,76 @@
+# A program's own `Natural`, `Positive`, `NonEmpty` and `Percentage` are
+# its own types, not core's refinements (`core.types.Natural`, ...), which
+# the program then writes `types.Natural` and so on: core's still hold
+# their refinements, checked and verified, and the program's are plain
+# records. Run, verified and built; core's refinement is still checked at
+# compile time.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A count the program keeps itself.
+type Natural = { count: Int }
+
+/// A mark that is good.
+type Positive = { mark: String }
+
+/// A box that holds something.
+type NonEmpty = { thing: String }
+
+/// A share the program writes in words.
+type Percentage = { words: String }
+
+fn told(n: Natural, p: Positive, b: NonEmpty, s: Percentage) -> String {
+  f"{n.count} {p.mark} {b.thing} {s.words}"
+}
+
+fn steps(n: types.Natural) -> types.Positive {
+  n + 1
+}
+
+fn head(xs: types.NonEmpty[Int]) -> Int {
+  xs[0]
+}
+
+fn main() {
+  mine := told(Natural { count: -3 }, Positive { mark: "ok" }, NonEmpty { thing: "box" }, Percentage { words: "half" })
+  let share: types.Percentage = 50.0
+  print(f"{mine} {steps(4)} {head([7, 8])} {share}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = "-3 ok box half 5 7 50.0\n"
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "told,steps,head"]
+has = ["✓ told", "✓ steps", "✓ head"]
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+out = "-3 ok box half 5 7 50.0\n"
+memory = true
+
+[[step]]
+save = "wrong.strata"
+text = '''
+/// A count.
+type Natural = { count: Int }
+
+fn steps(n: types.Natural) -> Int {
+  n + 1
+}
+
+fn main() {
+  print(steps(-1))
+}
+'''
+
+[[step]]
+strata = ["--file", "wrong.strata", "check"]
+fails = true
+has = ["error in main: refinement violated at compile time in argument `n` of `steps`: -1 does not satisfy `Natural` (where it >= 0)"]
