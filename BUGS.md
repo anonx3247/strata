@@ -4,8 +4,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Verification (soundness)
 
-- [ ] **The cross-check's mock of a trait gives a new value at each call of a pure method.** `fn twice[T: Named](x: T) -> Bool ensures it { x.name() == x.name() }` (with `trait Named { fn name(self) -> String }`) is proven by the solver (a method of its receiver is one function of it, `receiver_term`; a call by contract is `congruent` with the earlier calls of equal arguments), then `✗ Ensures violation (found by the cross-check)`, input `<mock Named>`, "a bug in the prover". The generated mock must give the same result for the same receiver and arguments. This is why `Table.key` carries `ensures it.value == it.value`.
-  Where: the cross-check's generated mocks (compiler verify / codegen of `mock`). Source: orm-through-capability PR #737. Confidence: confirmed.
+- [ ] **`mock Database` (a capability trait with a model) can't be generated.** Without models (as before) its contracts name `self.rows`, which `mock_method` refuses; letting `mock_of` hold the model for a capability trait gives `$mock_Database does not implement Database`, since `mock_of` leaves out the methods its `ensures` don't determine (`insert_row`'s is a `match`, `select_rows` has none). The mock needs, for a method left out, a generated result checked against its `ensures` with the models as its fields, and a new model value chosen to satisfy them. build-std_sqlite keeps its `Unreachable` stand-in until then.
+  Where: compiler desugar `mock_of`, codegen `mock_method`. Source: orm-through-capability PR #737. Confidence: confirmed.
 
 - [ ] **The solver ignores a record literal's field defaults.** `Query {}` with `limit: Option[Natural] = None`, and `Todo { project: p, title: "x" }` with `id: Int = 0`, leave the record's checks unproven; written out in full they are proven (std.orm's queries are written in full for this reason).
   Where: compiler.smt (record literals). Source: orm-through-capability PR #737. Confidence: likely (seen; a one-field reproduction still to write).
