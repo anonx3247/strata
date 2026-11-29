@@ -1992,7 +1992,8 @@ for req in requests {
 
 - `arena { body }` runs its body with everything it makes going into one region, freed all at once when the body ends.
 - **In:** a value from outside used inside isn't copied. The arena adds one to its count and keeps it on the arena's list, and gives those counts back when it ends. An arena belongs to one task, so these are counts of the same thread.
-- **Out:** a value leaves an arena only by copy: its result, a value it returns or breaks with, or one it assigns to a variable from outside. Nothing outside an arena ever points into it.
+- **Out:** a value leaves an arena only by copy: its result, a value it returns or breaks with, and every value stored into a place outside it (an outer variable, an element or field of one, a `Shared` box), which is made outside the arena. Nothing outside an arena ever points into it.
+- **Changes to outer values are safe.** A `mut` update makes the variable hold a new value; it never changes a value someone else holds. A value the arena took a count on is held at least twice, so an update to it inside the arena makes a new value outside, and the arena keeps the old one it took. No other task can reach these values (section 10.5), and code outside the arena doesn't run while its body does.
 - Inside an arena, blocks are counted as anywhere else, so updates in place still work.
 - `break`, `continue` and `return` leave an arena as they leave any block, and `mut` variables from outside may be assigned inside it.
 
