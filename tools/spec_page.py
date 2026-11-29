@@ -15,7 +15,7 @@ SECTIONS = [
     ("Verification", "waits on kernel round 2"),
     ("Concurrency", "draft"),
     ("Memory", "draft"),
-    ("Runtime and foreign code", "draft"),
+    ("Foreign code", "draft"),
     ("Core library", "after section 11"),
 ]
 
