@@ -1554,7 +1554,7 @@ type Patch[T: Record] = Record { fields: [for f in T.fields: Field { name: f.nam
 - In generic code, value arguments are compared after normalizing linear arithmetic (`R + 1`, `2 * C`). Anything else is an error asking for a simpler form.
 - **Type functions.** A `type` definition with parameters whose value is an expression computes a type while compiling. It must be proven to terminate when it is stored (section 8). A type it makes is identified by the function's key and its arguments' keys: `Patch[User]` is the same type wherever it is written.
 - **`comptime`.** A `comptime` parameter is a value known while compiling. `comptime e` evaluates `e` while compiling; an expression that can't be is an error where it is. `comptime for` unrolls a loop over a list known while compiling.
-- **Ids and hashes while compiling** (to try in the lab). `id(x)` gives the `Key` of what `x` names: a definition (`id(area)`, `id(Point)`), a type or atom declared in a sum (`id(Circle)`), or a field (`id(Point.x)`). `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` give a definition's hashes (section 4.7). Each is evaluated while compiling and gives a constant that run-time code may use. Applied to anything without an id (a local, an expression), it is an error where it is written.
+- **Keys and hashes while compiling** (tried in the lab: #730). `key_of(x)` gives the `Key` of what `x` names: a definition (`key_of(area)`, `key_of(Point)`), a type or atom declared in a sum (`key_of(Circle)`), or a field (`key_of(Point.x)`). `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` give a definition's hashes (section 4.7). Each is evaluated while compiling and gives a constant that run-time code may use. Applied to anything without an id (a local, an expression), it is an error where it is written.
   - A key is stable through edits and renames, so it names the same definition in the proof kernel (section 8), in derived code and in stored data, one to one.
   - Reading a hash makes that definition a dependency of the reader, so a change to it is seen through the reader's stamp. A definition can't read the hash of itself or of a definition that depends on it.
   - `Key` is a core type with `Eq` and `Hash` (section 12).
@@ -1619,9 +1619,9 @@ law matches_exhaustive(m: Match)
   requires stored(m)
   holds covers(m.arms, m.subject._type)
 
-// id gives each definition's own key, and different definitions different keys
+// key_of gives each definition its own key, and different definitions different keys
 law ids_one_to_one(a: Definition, b: Definition)
-  holds (id(a) == id(b)) == (a == b)
+  holds (key_of(a) == key_of(b)) == (a == b)
 
 // a sum's members never overlap, except error types meant to merge
 law sum_members_disjoint(s: SumType, a: Type, b: Type, i: u32, j: u32)
