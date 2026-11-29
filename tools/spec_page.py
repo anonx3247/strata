@@ -11,7 +11,7 @@ SECTIONS = [
     ("Binary format and hashing", "draft"),
     ("Names and modules", "draft"),
     ("Types", "draft"),
-    ("Semantics", "waits on lab trials 3, 4, 5"),
+    ("Semantics", "draft"),
     ("Verification", "waits on kernel round 2"),
     ("Concurrency", "draft"),
     ("Memory", "waits on the memory trial"),

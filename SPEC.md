@@ -1651,6 +1651,106 @@ law variance_safe(g: TypeDefinition where covariant(it, 0), s: Type, t: Type)
   holds subtype(apply(g, [s]), apply(g, [t]))
 ```
 
+## 7. Semantics
+
+What a program does when it runs. Section 8 says which of the checks below are proven away; whatever isn't proven runs as written here.
+
+### 7.1 Evaluation order
+
+Evaluation is strict, and goes left to right in the order the text is written:
+
+- A call evaluates its callee (the receiver of a method call first), then its arguments in parameter order, which is the order they are written (section 2.6), then defaults for the parameters left out, in parameter order, then calls.
+- An operator evaluates its left operand, then its right. `&&`, `||` and `==>` evaluate their right side only when the left doesn't decide; `<=>` evaluates both.
+- A chained comparison `a < b <= c` evaluates `a`, `b` and `c` once each, in that order, and stops at the first comparison that fails.
+- A record literal evaluates its `...r` base first, then its fields in the order they are written. A list, tuple or dict literal evaluates its elements in order.
+- A block runs its statements in order, then gives its last expression.
+- `if` evaluates its condition, then one branch. `match` evaluates its subject once, then tries the arms from the first: the first whose pattern matches and whose guard holds runs.
+- A pipe evaluates its first call, then each step in turn.
+
+### 7.2 Values and bindings
+
+- A value never changes. `ys := xs` gives `ys` the same value as `xs`, and nothing done later to `xs` changes `ys`. Whether the program copies or shares memory underneath (section 10) can't be observed.
+- `x := e` binds `x` to `e`'s value for the rest of the block. A `mut` variable may be assigned again: `x = e` gives it `e`'s value from then on.
+- A `mut` parameter is passed in place: when the call returns, the caller's place holds what the callee left in it. Since `mut` arguments never overlap anything else in the call (section 6.11), this is the same as copying the value in and back out.
+- `==` on two values of a type with core's structural `Eq` compares them part by part. Values have no identity: two equal values can't be told apart.
+- **Defaults** are evaluated at each call that leaves the parameter out, in the callee's scope, after the given arguments. A record field's default is evaluated at each literal that leaves the field out.
+
+### 7.3 Numbers
+
+- **Machine integers** (`s1` … `s128`, `u1` … `u128`) hold their range exactly. An operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12). A shift by as many bits as the width, or more, panics.
+- **`Int`** and **`Natural`** are integers of any size; `Natural` panics below 0. **`Real`** holds exact rationals.
+- **Division.** `/` and `%` on integers are Euclidean: `a == b * (a / b) + a % b` and `0 <= a % b < |b|`, so `-7 / 2 == -4` and `-7 % 2 == 1`. Division by zero panics.
+- **Floats** (`f16`, `f32`, `f64`, `bf16`) hold finite values only. Each operation rounds to nearest, ties to even, as IEEE 754 does; one whose result would be NaN or infinite panics. So `==` is an equivalence and `<` a total order on floats, with `-0.0 == 0.0`.
+- Converting between number types is done by core's functions named after the target type (section 12). A conversion that can lose a value returns an `Option`; one that can't is total.
+
+### 7.4 Strings
+
+A `String` is always valid UTF-8. It is made from bytes only by a function that checks them and returns a `Result` (section 12). Positions in a string are byte offsets, and a string isn't indexed by `[ ]`: its parts are read by named functions (bytes, code points, graphemes).
+
+### 7.5 Errors and panics
+
+- An expected failure is a value: an `Option` or a `Result` (section 6.8), passed on with `!` and `?` and handled with `except` and `or`.
+- A **panic** stops the task at once. In a task that isn't supervised it ends the program (section 9.2); under `strata test`, the test. It prints its message and the trace of calls that led to it. Nothing catches a panic but supervision.
+- A program panics when:
+  - an integer operation overflows, or divides by zero;
+  - a float operation would give NaN or infinity;
+  - an index is out of range;
+  - an unproven `requires`, `ensures`, refinement or `assert` is false when checked (section 7.6);
+  - `panic(message)` runs;
+  - a task's stack overflows, or memory runs out;
+  - every task waits forever (a deadlock, section 9.7).
+- `panic(message)` is core's `fn panic(_message: String) -> Never`, for a state the code holds impossible. Section 8 must prove it unreachable, as any other check; until it does, the call stays and is reported as unproven.
+
+### 7.6 Checks
+
+Every condition the program states or the language implies (section 8 lists them) is either proven, and then never runs, or checked when the program reaches it:
+
+- a `requires`, at the call, after the arguments are evaluated;
+- an `ensures`, when the function returns, with each `old e` evaluated when the function was entered;
+- a refinement, where a value is given the refined type: a call's argument, a return, a binding, a field, a conversion;
+- an `assert`, where it is written; a loop `invariant`, before the first pass and after each pass;
+- an implicit check (overflow, division by zero, range, a float's finiteness), at the operation.
+
+`assumed` contracts are never checked: they are trusted, and `verify` tests them (section 8).
+
+### 7.7 Compile time and debugging
+
+- `comptime` code runs while compiling, with this section's meaning. It has no capability, so it can't reach the outside world, and it must end: a type function is proven to terminate (section 6.7), and other compile-time code that runs too long is an error where it is written.
+- `debug e` prints under `strata run --debug` and does nothing anywhere else (section 2.8).
+
+### 7.8 Laws
+
+Sketched, about running programs: proven against a model of this section, the reference the compiler, the prover and core's contracts are checked against.
+
+```strata
+// equal arguments give equal results to a function without capabilities
+law pure_is_deterministic(f: Function where shown_pure(it), a: Arguments, b: Arguments)
+  requires a == b
+  holds call(f, a) == call(f, b)
+
+// Euclidean division
+law euclidean(a: Int, b: Int where it != 0)
+  holds a == b * (a / b) + a % b && 0 <= a % b < abs(b)
+
+// a value bound once never changes
+law values_never_change(run: Run, x: Binding, at: Time, later: Time)
+  requires at <= later && !mutable(x)
+  holds value_of(run, x, at) == value_of(run, x, later)
+
+// a float operation gives a finite value or panics
+law floats_stay_finite(run: Run, op: Operation where is_float(it))
+  holds is_finite(result(run, op)) || panics_at(run, op)
+
+// a check is left out of the compiled code only when it is proven
+law checks_removed_only_when_proven(d: Definition, check: NodeIndex)
+  requires !compiled_check(d, check)
+  holds proven(d, check)
+
+// a mut argument holds what the callee left in it
+law in_place(run: Run, c: Call, p: Parameter where it.mode == Mutable)
+  holds after_call(run, c, place_of(c, p)) == at_return(run, c, p)
+```
+
 ## 9. Concurrency
 
 Tasks are structured and have no colour: any function can start tasks and wait for them, and no function is marked `async`. A task lives inside the `scope` that started it. Tasks talk through channels. No value is shared mutably between tasks, and no object is counted by two threads.
