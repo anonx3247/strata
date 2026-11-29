@@ -53,7 +53,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 |---|---|
 | definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `blocking` |
 | bindings | `mut` `cap` `comptime` |
-| control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `except` `or` |
+| control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `debug` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
 | tasks | `spawn` `scope` `await` `select` `race` `supervised` |
 | contracts | `requires` `ensures` `holds` `invariant` `decreases` `where` `assumed` `by` |
@@ -164,7 +164,7 @@ fn total(orders: List[Order]) -> s64 {
 ### 1.9 Punctuation
 
 ```ebnf
-punctuation = "==>" | "..." | "..=" | ".." | "|>" | "**" | "<<" | ">>" | "??" | "!!"
+punctuation = "==>" | "..." | "..=" | ".." | "|>" | "**" | "<<" | ">>"
             | ":=" | "->" | "=>" | "==" | "!=" | "<=" | ">=" | "&&" | "||"
             | "+=" | "-=" | "*=" | "/=" | "%="
             | "(" | ")" | "[" | "]" | "{" | "}" | "," | ":" | "." | "="
@@ -188,7 +188,7 @@ A newline ends a statement unless the lexer drops it. It drops a newline when an
 2. The token before the newline is `{`, `,`, or a continuing operator.
 3. The token after the newline is `}`, `)`, `]`, `.`, a continuing operator other than `-`, or a continuing keyword.
 
-The continuing operators are `==>` `..` `..=` `|>` `**` `<<` `>>` `??` `!!` `:=` `->` `=>` `==` `!=` `<=` `>=` `&&` `||` `+=` `-=` `*=` `/=` `%=` `:` `=` `<` `>` `+` `-` `*` `/` `%` `|` `&` `^`.
+The continuing operators are `==>` `..` `..=` `|>` `**` `<<` `>>` `:=` `->` `=>` `==` `!=` `<=` `>=` `&&` `||` `+=` `-=` `*=` `/=` `%=` `:` `=` `<` `>` `+` `-` `*` `/` `%` `|` `&` `^`.
 
 The continuing keywords are `else` `or` `except` `with` `where` `requires` `ensures` `holds` `decreases` `invariant` `by` `as`.
 
@@ -302,12 +302,295 @@ Each difference is a decision recorded in REBUILD.md.
 | markup `<p>…</p>`, three lexer modes | deferred: not in this spec until std.web needs it | not needed (deferred) |
 | `$` names in stored trees | no `$` at all | to try |
 | `;`, `++` punctuation | none | not needed (removal) |
+| `??` and `!!` value fallbacks | none: `x or d`, `x except d` | to try |
 | no power operator | `a ** b` for `Pow.pow(a, b)` | to try |
 | no pipes | `a \|> f` for `f(a)` | to try: trial 5, #661 |
 | record updates written `T { ..r, f: v }` | `T { ...r, f: v }`, as spreads write `f(...p)` | to try |
 | some keywords contextual | every keyword reserved, proof steps included | to try: measure the names it breaks |
 | newline continues only before an operator or `.` | also after an operator, `,` or `{`, and before a continuing keyword | to try |
 | CR, BOM: undefined | CR LF read as LF, BOM skipped at the start | to try |
+
+## 2. Syntax
+
+The parser reads the tokens of section 1 into a tree of section 3. This section gives the grammar, each sugar with the core form it is stored as, and how the printer writes a tree back.
+
+### 2.1 The pipeline
+
+`parse` gives a tree of core nodes, with `Inferred` where a type was left out (section 3.7). `desugar` turns each sugar into its core form, by syntax alone. `elaborate` checks the tree (section 6), fills in what inference gives (types, constructors, call targets) and stores it. `print` writes a stored tree as text, under a reader's settings.
+
+1. Parsing only ever turns sugar into core. A hand-written `match` is stored as a `match`, even when it has a handler's shape.
+2. Choosing sugar is the printer's: it writes a sugar, or leaves out a type or a constructor, only where reading the text back gives the same tree.
+3. A type or a constructor left out is inference, not sugar.
+4. No sugar depends on types. Where a form could mean two things, the grammar decides by its tokens alone.
+
+### 2.2 Modules
+
+```ebnf
+module      = { module_doc } { import } { definition } ;
+import      = "use" module_path [ "as" identifier ]
+            | "from" module_path "use" imported { "," imported } ;
+imported    = identifier [ "as" identifier ] ;
+module_path = identifier { "." identifier } ;
+```
+
+Every `///` line belongs to the definition, field, parameter or member that follows it; any other is an error.
+
+### 2.3 Definitions
+
+```ebnf
+definition  = { doc_comment } [ "pub" ] ( function | type_def | trait | impl | test | extern ) ;
+function    = "fn" identifier [ type_params ] "(" [ params ] ")" [ "->" result ]
+              { contract } ( block | "=" expression ) ;
+type_params = "[" type_param { "," type_param } "]" ;
+type_param  = identifier [ ":" bound { "+" bound } ] ;
+params      = param_group { "," param_group } [ "," ] ;
+param_group = { doc_comment } [ "mut" | "cap" | "comptime" ] identifier { "," identifier }
+              ":" type [ "=" expression ] ;
+result      = type | "(" identifier ":" type { "," identifier ":" type } ")" ;
+contract    = [ "assumed" ] ( "requires" expression | "ensures" expression )
+            | "decreases" expression { "," expression } ;
+type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value ;
+trait       = "trait" identifier [ type_params ] [ ":" bound { "+" bound } ]
+              "{" { method } "}" ;
+impl        = "impl" [ type_params ] [ type "for" ] type "{" { method } "}" ;
+method      = { doc_comment } function ;
+test        = "test" identifier "(" [ params ] ")" block ;
+extern      = "extern" "c" [ "blocking" ] "fn" identifier "(" [ params ] ")"
+              [ "->" type ] { contract } ;
+```
+
+Examples:
+
+```strata
+pub fn clamp(x, lo, hi: s64) -> s64
+  requires lo <= hi
+  ensures lo <= it && it <= hi
+{
+  if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn area(s: Shape) -> f64 = match s { Circle { r } => 3.14159 * r * r, Square(side) => side * side }
+
+fn divide(_n: s64, by: s64) -> (quotient: s64, remainder: s64) requires by != 0 = (_n / by, _n % by)
+
+type Point = { x: f64 = 0.0, y: f64 = 0.0 }
+type Shape = | Circle { r: f64 } | Square(f64) | Empty
+type Definition = | Function { body: Expression } | Test { body: Expression } with { id: Id, public: Bool }
+distinct type Meters = f64
+
+trait Shape2 { fn area(self) -> f64 }
+impl Shape2 for Circle { fn area(self) -> f64 = 3.14159 * self.r * self.r }
+impl[T: Record] Patchable for T { … }
+
+test clamps_high(cap console: Console) { assert clamp(5, lo: 0, hi: 3) == 3 }
+extern c blocking fn read_file(path: String) -> Result[Bytes, IoError]
+```
+
+- **Grouped parameters.** `x, lo, hi: s64` is three parameters of type `s64`. ⇒ each `Parameter` with its type.
+- A parameter whose name starts with `_` is passed without its name (section 2.6). Every such parameter comes before the others.
+- A parameter with `= e` has a default. ⇒ `Parameter.default`.
+- A function with no `->` returns `()`.
+- **Named results.** `-> (quotient: s64, remainder: s64)` ⇒ a `TupleType` result whose elements are named in `local_names`. Contracts read them by name; they are stored as `it.0`, `it.1`.
+- **Expression bodies.** `fn f(…) -> T = e` ⇒ a body that is `e`.
+- **Sums.** `| A { … } | B(T) | C` ⇒ a `SumType` of a `Named` record, a `Named` tuple and an `Atom`. `with { … }` after the last member ⇒ each shared field in every member's record (section 3.4). A member may be a type declared elsewhere: `type Error = NotFound | Denied`.
+- **Records.** A field is `name: type`, with `= default` and `pub` before it as needed.
+- **Impls.** `impl Tr for T` implements a trait; `impl T` gives `T` methods of its own.
+
+### 2.4 Types
+
+A type is an expression (section 6). In the places that hold a type (after `:` in a parameter, field, binding or annotation, after `->`, inside the brackets of a type application, and to the right of `type X =`), these forms read as types:
+
+```ebnf
+type        = sum_type ;
+sum_type    = [ "|" ] error_type { "|" error_type } ;
+error_type  = list_type [ "!" sum_type ] ;
+list_type   = { "[" "]" } option_type ;
+option_type = type_atom { "?" } ;
+type_atom   = named_type | "(" [ type { "," type } ] ")" | record_type
+            | function_type | type_atom "where" expression ;
+named_type  = identifier [ "." identifier ] [ "[" type_argument { "," type_argument } "]" ] ;
+record_type = "{" [ field { "," field } ] [ "," ".." ] "}" ;
+function_type = "(" [ param_group { "," param_group } ] ")" "->" type ;
+```
+
+| written | core |
+|---|---|
+| `T?` | `Option[T]` |
+| `[]T` | `List[T]` |
+| `A ! E` | `Result[A, E]` |
+| `A \| B` | `SumType { members: [A, B] }` |
+| `T where p` | `Refinement { base: T, predicate: p }` |
+| `{ x: f64, .. }` | `RecordType { open: true, … }` |
+
+- Postfix `?` binds tightest, then prefix `[]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
+- A `?` must touch the type before it, with no space or newline.
+- Elsewhere, `|`, `!` and `?` are the value operators of section 2.5.
+
+### 2.5 Expressions and precedence
+
+From tightest to loosest:
+
+| level | forms | associativity |
+|---|---|---|
+| 1 | literals, names, `(e)`, `(e: T)`, tuples, lists, records, blocks, `if`, `match`, lambdas, `spawn`, `scope`, `await`, `select`, `race`, `comptime e`, `old e`, `mock T`, holes | |
+| 2 | calls `f(…)`, `[…]`, `.f`, `.0`, `.m(…)`, postfix `!` and `?` | left |
+| 3 | `**` | right |
+| 4 | prefix `-`, `!`, `mut` | |
+| 5 | `*` `/` `%` | left |
+| 6 | `+` `-` | left |
+| 7 | `<<` `>>` | left |
+| 8 | `&` | left |
+| 9 | `^` | left |
+| 10 | `\|` | left |
+| 11 | `..` `..=` | none |
+| 12 | `\|>` | left |
+| 13 | `==` `!=` `<` `<=` `>` `>=` `is` | none |
+| 14 | `&&` | left |
+| 15 | `\|\|` | left |
+| 16 | `==>` | right |
+| 17 | `except` `or` | left |
+
+- `-x ** 2` is `-(x ** 2)`, and `2 ** 3 ** 2` is `2 ** (3 ** 2)`.
+- Comparisons don't chain: `a < b < c` is an error.
+- `(e: T)` checks `e` against `T`. It is no node: it sets `e`'s type.
+- A call's `(` and an index's `[` must touch what comes before them (section 1.10).
+
+**Operators are calls** of core's traits (section 12):
+
+| written | core |
+|---|---|
+| `a + b`, `a - b`, `a * b`, `a / b`, `a % b`, `a ** b` | `Add.add(a, b)`, `Sub.sub`, `Mul.mul`, `Div.div`, `Rem.rem`, `Pow.pow` |
+| `-a` | `Neg.neg(a)` |
+| `a == b`, `a != b` | `Eq.eq(a, b)`, `Not { Eq.eq(a, b) }` |
+| `a < b`, `a <= b`, `a > b`, `a >= b` | `Ord.lt(a, b)`, `Ord.le`, `Ord.gt`, `Ord.ge` |
+| `a & b`, `a \| b`, `a ^ b`, `a << b`, `a >> b` | `BitAnd.and(a, b)`, `BitOr.or`, `BitXor.xor`, `Shl.shl`, `Shr.shr` |
+| `xs[i]`, `xs[a..b]` | `Index.at(xs, i)`, `Index.at(xs, range(a, b))` |
+| `a..b`, `a..=b`, `..b`, `a..` | `range(a, b)`, `range_inclusive(a, b)`, `range_to(b)`, `range_from(a)` |
+| `a && b`, `a \|\| b`, `a ==> b`, `!a` | the nodes `And`, `Or`, `Implies`, `Not` |
+
+Each call is stored with the trait method as `written_as` (section 3.4), so the printer writes the operator back.
+
+### 2.6 Calls and arguments
+
+```ebnf
+call     = expression "(" [ argument { "," argument } [ "," ] ] ")" ;
+argument = [ identifier ":" ] [ "mut" | "cap" ] expression
+         | "..." expression ;
+```
+
+Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `grow(mut items)`, `report(cap console)`, `connect(host, port: 80, ...options)`, `mut queue.claim(2)`.
+
+- An argument for a parameter named `_x` is written without a name, in order. Every other argument is named: `name: value`. A named argument whose value is a variable of the parameter's name is written bare (punning): `send(to: admin, message)` passes `message` to `message`.
+- Arguments come in the order of the parameters. ⇒ `Call.arguments`, by parameter id, in parameter order.
+- A parameter with a default may be left out.
+- `mut x` and `cap x` mark an argument passed to a `mut` or `cap` parameter. The marks are required and checked (section 6.9), never stored.
+- A method that takes `mut self` is called with the mark before the receiver: `mut queue.claim(2)`. Inside another call it is parenthesized: `f((mut queue.pop()), x)`.
+- **Spreads.** `...r` fills every parameter not given otherwise from the field of `r` with its name. ⇒ the arguments written out, `f(a, r.b, r.c)`, with `r` bound first when it isn't a variable.
+- **Pipes.** `a |> f` is `f(a)`, and `a |> f(limit: 3)` is `f(a, limit: 3)`: the piped value fills `f`'s first `_` parameter. A function with none can't be piped into. ⇒ the nested calls.
+
+### 2.7 Values made of parts
+
+| written | core |
+|---|---|
+| `(a, b)`, `()` | `Tuple` |
+| `[a, b]` | `ListLiteral` |
+| `Point { x: 1.0, y }` | `Construct { named: Point, value: RecordLiteral { … } }`; `y` is punned |
+| `Point { ...p, y: 3.0 }` | `RecordLiteral { base: p, … }` under `Construct` |
+| `{ x: 1, y: 2 }` | `RecordLiteral` alone, a structural record |
+| `Some(x)` | `Construct { named: Some, value: Tuple { [x] } }` |
+| `None`, `true` | `Global` of the atom |
+| `Dict { "a": 1 }`, `Set { 1, 2 }` | `dict([("a", 1)])`, `set([1, 2])` |
+| `[x * x for x in xs where x > 0]` | `xs.filter(x -> x > 0).map(x -> x * x)` |
+| `[(a, b) for a in xs for b in ys]` | `xs.flat_map(a -> ys.map(b -> (a, b)))` |
+| `Dict { w: len(w) for w in words }` | `dict(words.map(w -> (w, len(w))))` |
+| `f"{name} has {n} items"` | `concat([Display.text(name), " has ", Display.text(n), " items"])` |
+
+### 2.8 Statements and blocks
+
+```ebnf
+block     = "{" { statement newline } [ expression ] "}" ;
+statement = [ "mut" ] pattern [ ":" type ] ":=" expression
+          | [ "mut" ] identifier ":" type "=" expression
+          | place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression
+          | "while" expression { loop_clause } block
+          | [ "comptime" ] "for" pattern "in" expression { loop_clause } block
+          | "loop" block
+          | "assert" expression
+          | "debug" expression
+          | expression ;
+loop_clause = "invariant" expression | "decreases" expression { "," expression } ;
+```
+
+| written | core |
+|---|---|
+| `x := e`, `(a, b) := e` | `Bind` |
+| `mut total: s64 = 0` | `Bind` of a mutable `Binding` of type `s64` |
+| `x += e` | `Assign { place: x, value: Add.add(x, e) }` |
+| `xs[i] = v` | `Evaluate { Index.set(mut xs, i, v) }` |
+| `loop { … }` | `While { condition: true, … }` |
+| `comptime for` | `For { unrolled: true, … }` |
+| `debug e` | `Debug { value: e }` |
+
+- A block's value is its last expression, or `()`.
+- `if c { a } else { b }` is an expression. Without `else`, its value is `()`.
+- **`debug e`** prints `e`'s text and value (`total = 42`) under `strata run --debug`, and is removed from every other build: `strata run` without the flag, `test`, `build`, `verify`. Its expression must be pure: no capability, no `mut`.
+
+### 2.9 Handlers
+
+| written | core |
+|---|---|
+| `x!` | `match x { Ok(v) => v, Err(e) => return Err(e) }` |
+| `x?` | `match x { Some(v) => v, None => return None }` |
+| `x except { b }` | `match x { Ok(v) => v, Err(_) => b }` |
+| `x except e { b }` | `match x { Ok(v) => v, Err(e) => b }` |
+| `x except { P => b, … }` | `match x { Ok(v) => v, Err(e) => match e { P => b, … } }`, with an arm returning `Err(r)` for each member of `e`'s type no pattern covers |
+| `x or { b }` | `match x { Some(v) => v, None => b }` |
+| `x except d`, `x or d` | as `x except { d }`, `x or { d }` |
+
+- After `except` or `or`, a `{` starts the block or arm form, and a lowercase identifier followed by `{` starts the binding form. Anything else is one expression, usually a value or a jump: `setting("port") or 8080`, `tx.send(v) except return`, `next() or break`.
+- The binders the core forms introduce (`v`, `e` above) have no names in the tree (section 3.2).
+- `!` returns only errors that fit the function's error type (section 6.8).
+
+### 2.10 Printing
+
+- `print(t, view)` writes a stored tree under the reader's settings. They are kept in the reader's own configuration, never in `strata.toml`, and a command's flags override them:
+  - each type notation of section 2.4 (`T?` or `Option[T]`, `[]T` or `List[T]`, `A ! E` or `Result[A, E]`), all explicit by default;
+  - `--types`, which writes every type as `(e: T)`;
+  - `--core`, which writes every sugar as its core form and every constructor inference put in.
+- The parser reads every notation under every setting.
+- The printer writes the shortest form inference gives back exactly: a type left out wherever inference rebuilds it, a constructor left out wherever section 6.4 puts it back, and each sugar for the core form it stands for.
+- Layout is canonical: indentation of 2 spaces, lines broken at 80 columns, a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
+
+### 2.11 Laws
+
+```strata
+// printing then reading gives back the stored tree, under every setting
+law stored_round_trip(t: Module, view: Settings)
+  requires stored(t)
+  holds elaborate(desugar(parse(print(t, view)))) == Ok(t)
+
+// text the printer wrote prints the same again
+law printing_is_stable(t: Module, view: Settings)
+  requires stored(t)
+  holds print(elaborate(desugar(parse(print(t, view))))!, view) == print(t, view)
+
+// the printer chooses a sugar only where reading it back gives the same node
+law sugar_choice(n: Node, context: Context, view: Settings, text: String)
+  requires chosen_sugar(n, context, view) == Some(text)
+  holds elaborate_in(context, desugar(parse_node(text))) == Ok(n)
+
+// one tree for each text: two stored trees never print the same under one setting
+law print_injective(a: Module, b: Module, view: Settings)
+  requires stored(a) && stored(b) && print(a, view) == print(b, view)
+  holds a == b
+
+// each sugar's builder and reader are inverse (one pair per form)
+law sugar_pairs(form: Sugar, n: Node)
+  requires reads_as(form, n)
+  holds build(form, read(form, n)) == n
+```
+
+`stored_round_trip` follows from `sugar_choice` by induction over the tree. Text back to the same text does not hold and isn't wanted: layout, a written constructor the types decide, a written type inference gives, and a hand-written handler-shaped `match` are all printed in their one canonical form.
 
 ## 3. The tree
 
@@ -380,7 +663,7 @@ type Comment = List[String]
 Example: `use std.time as t` is `WholeModule { module: std.time, alias: Some("t") }`. `from std.time use Clock` is `Names { module: std.time, names: [ImportedName { key: <Clock's key>, alias: None }] }`.
 
 - `names` gives the name of every id in the module, except an `Impl`'s, which has none.
-- `local_names` gives the name of every node that binds a variable without an id (`Binding`, `TypeParameter`, the elements of named results) and of every `Hole`.
+- `local_names` gives the name of every node that binds a variable without an id (`Binding`, `TypeParameter`, the elements of named results) and of every `Hole`. A binder that a sugar's core form introduces (section 2.9) has no name: the text never shows it, and `view --core` gives it a fresh one.
 - `docs` holds the `///` lines of definitions and fields. `comments` holds the `//` lines of definitions, statements, arms, fields and parameters. A comment written above a node and one at the end of its line are both stored for that node. The printer chooses where to write it by the kind of node: above definitions and statements, at the end of the line for parameters and fields.
 - `doc` is the module's `//!` lines. The file gives the module's path, so a module doesn't store it.
 - A rename changes one entry of `names` or `local_names`, and no node.
@@ -391,7 +674,7 @@ law every_id_named(m: Module, id: Id)
   holds m.names.contains(id)
 
 law every_binder_named(m: Module, n: NodeKey)
-  requires binds_without_id(m, n) || node_of(m, n) is Hole
+  requires (binds_without_id(m, n) && !made_by_sugar(m, n)) || node_of(m, n) is Hole
   holds m.local_names.contains(n)
 ```
 
@@ -491,6 +774,8 @@ type Expression =
   | Await { tasks: Expression }
   | Select { arms: List[SelectArm] }
   | Race { arms: List[RaceArm] }
+  // tests
+  | Mock { _trait: Expression, behaviour: MockBehaviour }
   // contracts and compile time
   | Old { value: Expression }
   | Comptime { value: Expression }
@@ -521,6 +806,7 @@ type Target =
 
 type Argument = { parameter: Id, value: Expression }
 type FieldValue = { field: Key, value: Expression }
+type MockBehaviour = | DoesNothing | Model | Random
 type SelectArm = { operation: Expression, binding: Option[Pattern], body: Expression }
 type RaceArm = { supervised: Bool, task: Expression, binding: Option[Pattern], body: Expression }
 ```
@@ -603,6 +889,7 @@ type Statement =
       body: Expression,
     }
   | Assert { condition: Expression }
+  | Debug { value: Expression }
   | Evaluate { value: Expression }
 
 type Pattern =
@@ -828,7 +1115,7 @@ Node = tag:uint  flags:uint  fields
   - an `s32`: an `int`;
   - a `u32` (`TupleElement.index`): a `uint`;
   - a `Bool`: nothing here, its bit is in `flags`;
-  - a sum with no fields (`ParameterMode`, `Variance`, `ForeignLanguage`): a `uint`, its member's position from 0;
+  - a sum with no fields (`ParameterMode`, `Variance`, `ForeignLanguage`, `MockBehaviour`): a `uint`, its member's position from 0;
   - a record that isn't a node (`Argument`, `FieldValue`, `FieldPattern`): its fields in order, by these same rules;
   - a `Target`: its member's position from 0, then that member's fields by these same rules.
 - A decoder keeps a stack of nodes. Reading a node, it takes its children off the stack, the last child first, and refuses a child of the wrong type. After a definition's interface, the stack holds the definition alone. After each body, it holds that body's root alone.
@@ -857,7 +1144,8 @@ NodeLines = node:uint  lines:list(uint)
 | 0–5 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test` |
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
 | 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
-| 64–69 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate` |
+| 57 | `Expression`: `Mock` |
+| 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–87 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives` |
 | 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
 

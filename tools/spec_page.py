@@ -6,7 +6,7 @@ import sys
 
 SECTIONS = [
     ("Lexical structure", "draft"),
-    ("Syntax", "waits on lab trials 3, 4, 5"),
+    ("Syntax", "draft"),
     ("The tree", "draft"),
     ("Binary format and hashing", "draft"),
     ("Names and modules", "draft"),
