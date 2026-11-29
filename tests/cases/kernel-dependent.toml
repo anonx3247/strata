@@ -1,5 +1,5 @@
 # strata kernel dependent: Patch's laws proven once for every record in the
-# dependently typed kernel (kernel_dependent), what it must refuse refused,
+# dependently typed kernel (kernel_core), what it must refuse refused,
 # and the laws applied to `User` and its `Patch[User]` with no proof of their own
 [[step]]
 strata = ["kernel", "dependent", "$ROOT/tests/kernel/types/patch_user.strata"]
