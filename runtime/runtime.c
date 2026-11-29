@@ -2865,7 +2865,48 @@ char *strata_cstr(Str *s, Str *callee) {
 
 void strata_cstr_free(char *c) { free(c); }
 
-static size_t utf8_valid(const char *text, size_t n);
+// How many bytes from the start of `b` (`n` bytes) are valid UTF-8: no
+// overlong form, surrogate, or code point past U+10FFFF.
+static size_t utf8_valid(const char *text, size_t n) {
+  const unsigned char *b = (const unsigned char *)text;
+  size_t i = 0;
+  while (i < n) {
+    unsigned c = b[i];
+    if (c < 0x80) {
+      i++;
+      continue;
+    }
+    size_t k;
+    unsigned lo = 0x80, hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) k = 1;
+    else if (c >= 0xE0 && c <= 0xEF) {
+      k = 2;
+      if (c == 0xE0) lo = 0xA0;
+      if (c == 0xED) hi = 0x9F;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      k = 3;
+      if (c == 0xF0) lo = 0x90;
+      if (c == 0xF4) hi = 0x8F;
+    } else return i;
+    if (i + k >= n) return i;
+    if (b[i + 1] < lo || b[i + 1] > hi) return i;
+    for (size_t j = 2; j <= k; j++)
+      if (b[i + j] < 0x80 || b[i + j] > 0xBF) return i;
+    i += k + 1;
+  }
+  return n;
+}
+
+// C's text `text` (`n` bytes, a length C gives) as a string when it is UTF-8
+// with no NUL; else "" with `*status` 1 (a NUL) or 2 (not UTF-8): for text
+// whose bytes nothing checked, such as a database's.
+const char *std_c_text(const char *text, int64_t n, int32_t *status) {
+  *status = 0;
+  if (!text || n < 0) return "";
+  if (memchr(text, 0, (size_t)n)) *status = 1;
+  else if (utf8_valid(text, (size_t)n) != (size_t)n) *status = 2;
+  return *status ? "" : text;
+}
 
 // A string C returned, copied (C keeps its own); NULL, or text that isn't
 // UTF-8, is a fault.
@@ -4464,38 +4505,6 @@ static _Bool has_nul(Str *s) { return memchr(s->bytes, 0, (size_t)s->len) != NUL
 static void nul_error(Str **kind, Str **msg) {
   *kind = str_c("other");
   *msg = str_c("a path can't hold a NUL byte");
-}
-
-// How many bytes from the start of `b` (`n` bytes) are valid UTF-8: no
-// overlong form, surrogate, or code point past U+10FFFF.
-static size_t utf8_valid(const char *text, size_t n) {
-  const unsigned char *b = (const unsigned char *)text;
-  size_t i = 0;
-  while (i < n) {
-    unsigned c = b[i];
-    if (c < 0x80) {
-      i++;
-      continue;
-    }
-    size_t k;
-    unsigned lo = 0x80, hi = 0xBF;
-    if (c >= 0xC2 && c <= 0xDF) k = 1;
-    else if (c >= 0xE0 && c <= 0xEF) {
-      k = 2;
-      if (c == 0xE0) lo = 0xA0;
-      if (c == 0xED) hi = 0x9F;
-    } else if (c >= 0xF0 && c <= 0xF4) {
-      k = 3;
-      if (c == 0xF0) lo = 0x90;
-      if (c == 0xF4) hi = 0x8F;
-    } else return i;
-    if (i + k >= n) return i;
-    if (b[i + 1] < lo || b[i + 1] > hi) return i;
-    for (size_t j = 2; j <= k; j++)
-      if (b[i + j] < 0x80 || b[i + j] > 0xBF) return i;
-    i += k + 1;
-  }
-  return n;
 }
 
 // The host's text `b` (`n` bytes) as a string, each byte that isn't part of
