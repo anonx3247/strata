@@ -1,0 +1,28 @@
+# an edit is checked where it can have an effect; errors the package already has elsewhere
+# don't refuse it (each can be fixed by an edit of its own) but are said, with their count
+
+[[step]]
+run = ["git", "init", "-q", "-b", "main"]
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit"]
+text = "pub fn one() -> Int {\n  1\n}\n\npub fn two() -> Int {\n  2\n}\n"
+
+[[step]]
+strata = ["--file", "main.strata", "edit", "--as-given"]
+text = "pub fn two() -> Int {\n  2 + true\n}\n"
+fails = true
+has = ["written as given"]
+
+[[step]]
+strata = ["edit"]
+text = "pub fn three() -> Int {\n  3\n}\n"
+has = ["warning: the package has 1 error outside what the edit can affect (run `strata check`):", "  error in two: "]
+
+[[step]]
+strata = ["edit"]
+text = "pub fn two() -> Int {\n  2\n}\n"
+lacks = ["warning: the package has"]

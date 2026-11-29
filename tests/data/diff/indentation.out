@@ -6,7 +6,7 @@ wrapped
 IMPLEMENTATIONS
 
 ~ total  (body changed)
-    implementation only · nothing else needs re-checking
+    implementation only · nothing uses it
     fn total(xs: List[Int]) -> Int {
       mut s := 0
   +   if len(xs) > 0 {

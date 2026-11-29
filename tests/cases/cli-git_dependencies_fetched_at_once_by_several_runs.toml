@@ -1,0 +1,35 @@
+# several `strata` runs fetching one git dependency into an empty cache at once each clone and
+# check out into a folder of their own, renamed into place: every run gets a complete
+# repository and checkout, and no folder is left behind
+
+[[step]]
+write = "json/strata.toml"
+text = "name = \"json\"\n[deps]\n"
+
+[[step]]
+strata = ["--file", "json/", "edit", "main", "--as-given"]
+text = "pub fn parse(s: String) -> Int { 1 }\n"
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "cd json && git -c user.name=t -c user.email=t@t -c init.defaultBranch=main init -q && git add . && git -c user.name=t -c user.email=t@t commit -q -m one && cd .. && git clone -q --bare json json.git && mkdir app && printf 'name = \"app\"\\n[deps]\\njson = \"file://%s/json.git\"\\n' \"$PWD\" > app/strata.toml"]
+
+[[step]]
+strata = ["--file", "app/", "edit", "main", "--as-given"]
+text = "from json use parse\nfn main() { print(parse(\"x\")) }\n"
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "for i in 1 2 3 4 5 6 7 8; do cp -R app app$i; done; for i in 1 2 3 4 5 6 7 8; do (STRATA_CACHE=\"$TMP/cache\" \"$STRATA\" package --std \"$ROOT/std\" app$i > out$i 2>&1; echo $? > code$i) & done; wait; cat code*; grep -h error out*; ls cache/deps/repos | grep -c .; find cache/deps -mindepth 2 -maxdepth 2 | grep -c '[.][A-Za-z0-9]\\{6\\}$' || true"]
+stdout = '''
+0
+0
+0
+0
+0
+0
+0
+0
+1
+0
+'''
