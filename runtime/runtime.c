@@ -4368,6 +4368,79 @@ static List *append(List *l, int64_t x) {
   return l;
 }
 
+// ---- packed arrays (core's `Packed[T]`) ----
+//
+// One counted block: the length, the offset of the elements from the
+// block's start, then the elements at their own width. Elements taking 64
+// bytes or more start at an address aligned to 64 bytes. The generated code
+// reads the length and the elements directly, so codegen depends on this
+// layout.
+
+typedef struct {
+  int64_t len;
+  int64_t offset;
+} Packed;
+
+static Packed *packed_new(int64_t n, int64_t width) {
+  if (n < 0) n = 0;
+  int64_t bytes = n * width;
+  int64_t slack = bytes >= 64 ? 63 : 0;
+  Packed *a = strata_alloc((int64_t)sizeof(Packed) + bytes + slack);
+  uintptr_t start = (uintptr_t)(a + 1);
+  if (slack) start = (start + 63) & ~(uintptr_t)63;
+  a->len = n;
+  a->offset = (int64_t)(start - (uintptr_t)a);
+  return a;
+}
+
+static char *packed_data(Packed *a) { return (char *)a + a->offset; }
+
+void *strata_packed_filled(int64_t n, int64_t width, int64_t bits) {
+  Packed *a = packed_new(n, width);
+  char *d = packed_data(a);
+  if (bits == 0) {
+    memset(d, 0, (size_t)(a->len * width));
+  } else {
+    for (int64_t i = 0; i < a->len; i++) memcpy(d + i * width, &bits, (size_t)width);
+  }
+  return a;
+}
+
+void *strata_packed_copy(Packed *a, int64_t width) {
+  Packed *b = packed_new(a->len, width);
+  memcpy(packed_data(b), packed_data(a), (size_t)(a->len * width));
+  return b;
+}
+
+void *strata_packed_of_list(List *xs, int64_t width) {
+  Packed *a = packed_new(xs->len, width);
+  char *d = packed_data(a);
+  int64_t *slots = xs->buf->data + xs->off;
+  if (width == 8) {
+    memcpy(d, slots, (size_t)(xs->len * 8));
+  } else {
+    for (int64_t i = 0; i < xs->len; i++) memcpy(d + i * width, &slots[i], (size_t)width);
+  }
+  return a;
+}
+
+List *strata_packed_to_list(Packed *a, int64_t width, int64_t is_signed) {
+  List *l = strata_list_new(a->len);
+  char *d = packed_data(a);
+  int64_t *slots = l->buf->data;
+  for (int64_t i = 0; i < a->len; i++) {
+    int64_t x = 0;
+    if (width == 8) memcpy(&x, d + i * 8, 8);
+    else if (width == 4) x = is_signed ? (int64_t)*(int32_t *)(d + i * 4) : (int64_t)*(uint32_t *)(d + i * 4);
+    else if (width == 2) x = is_signed ? (int64_t)*(int16_t *)(d + i * 2) : (int64_t)*(uint16_t *)(d + i * 2);
+    else x = is_signed ? (int64_t)*(int8_t *)(d + i) : (int64_t)*(uint8_t *)(d + i);
+    slots[i] = x;
+  }
+  l->buf->used = a->len;
+  l->len = a->len;
+  return l;
+}
+
 // ---- dictionaries and sets ----
 //
 // A `Dict[K, V]` or a `Set[A]` is a hash table: a block { tag 0, entries,
