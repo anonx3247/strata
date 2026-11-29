@@ -1677,11 +1677,15 @@ Evaluation is strict, and goes left to right in the order the text is written:
 
 ### 7.3 Numbers
 
-- **Machine integers** (`s1` … `s128`, `u1` … `u128`) hold their range exactly. An operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12). A shift by as many bits as the width, or more, panics.
+- **Machine integers** (`s1` … `s128`, `u1` … `u128`) hold their range exactly. An arithmetic operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12).
+- **Bit operations** (`&`, `|`, `^`, `<<`, `>>`) never panic. A shift drops the bits shifted out; a shift by the width or more gives 0, or, for `>>` on a signed number, all sign bits. Rotations are named methods (`rotate_left`, `rotate_right`).
 - **`Int`** and **`Natural`** are integers of any size; `Natural` panics below 0. **`Real`** holds exact rationals.
 - **Division.** `/` and `%` on integers are Euclidean: `a == b * (a / b) + a % b` and `0 <= a % b < |b|`, so `-7 / 2 == -4` and `-7 % 2 == 1`. Division by zero panics.
 - **Floats** (`f16`, `f32`, `f64`, `bf16`) hold finite values only. Each operation rounds to nearest, ties to even, as IEEE 754 does; one whose result would be NaN or infinite panics. So `==` is an equivalence and `<` a total order on floats, with `-0.0 == 0.0`.
-- Converting between number types is done by core's functions named after the target type (section 12). A conversion that can lose a value returns an `Option`; one that can't is total.
+- Converting between number types is done by core's functions named after the target type (section 12), in three kinds:
+  - a value that always fits converts totally: `s64(x)` for an `x: u8`; `Real(x)` for a float, which is its exact value;
+  - a value that may not fit returns a `Result`, with `Err(OutOfRange)` when it doesn't: `u8(300)` is `Err(OutOfRange)`, `u8(200)` is `Ok(200)`; `truncated_s64(3.7)` is `Ok(3)` and `rounded_s64(3.7)` is `Ok(4)`; `f32(x)` of an `f64` beyond `f32`'s range is an error, since it would be infinite. An integer may instead keep its low bits: `wrap_u8(300) == 44`;
+  - a value that only loses precision rounds to nearest, ties to even, and doesn't fail: `f64(x)` of a large `s64`, `f32(x)` of an `f64` in range, `f64(r)` of a `Real` in range.
 
 ### 7.4 Strings
 
@@ -1703,12 +1707,12 @@ A `String` is always valid UTF-8. It is made from bytes only by a function that 
 
 ### 7.6 Checks
 
-Every condition the program states or the language implies (section 8 lists them) is either proven, and then never runs, or checked when the program reaches it:
+Every condition the program states or the language implies (section 8 lists them) is either proven, and then never runs, or checked when the program reaches it. Where each unproven one is checked:
 
 - a `requires`, at the call, after the arguments are evaluated;
 - an `ensures`, when the function returns, with each `old e` evaluated when the function was entered;
 - a refinement, where a value is given the refined type: a call's argument, a return, a binding, a field, a conversion;
-- an `assert`, where it is written; a loop `invariant`, before the first pass and after each pass;
+- an `assert`, where it is written; an unproven loop `invariant`, before the first pass and after each pass (once `verify` has proven it, it is never checked);
 - an implicit check (overflow, division by zero, range, a float's finiteness), at the operation.
 
 `assumed` contracts are never checked: they are trusted, and `verify` tests them (section 8).
