@@ -1,0 +1,62 @@
+# A program's own `Debug` and `Display` are traits of its own, not core's
+# (`core.types.Debug`, `core.types.Display`, which `debug(x)` and `{x}`
+# use), which the program then writes `types.Debug`, `types.Display`. Run
+# and built.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A screen that shows a value.
+trait Display {
+  fn pixels(self) -> Int
+}
+
+/// A step a debugger stops at.
+trait Debug {
+  fn line(self) -> Int
+}
+
+/// A temperature.
+type Celsius = { degrees: Int }
+
+impl types.Display for Celsius {
+  fn to_string(self) -> String {
+    f"{self.degrees}°C"
+  }
+}
+
+impl types.Debug for Celsius {
+  fn debug(self) -> String {
+    f"Celsius({self.degrees})"
+  }
+}
+
+impl Display for Celsius {
+  fn pixels(self) -> Int {
+    self.degrees * 2
+  }
+}
+
+impl Debug for Celsius {
+  fn line(self) -> Int {
+    7
+  }
+}
+
+fn main() {
+  c := Celsius { degrees: 21 }
+  print(f"{c} {debug(c)} {c.pixels()} {c.line()}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = "21°C Celsius(21) 42 7\n"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+out = "21°C Celsius(21) 42 7\n"
+memory = true
