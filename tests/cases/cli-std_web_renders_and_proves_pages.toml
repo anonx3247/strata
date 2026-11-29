@@ -39,3 +39,61 @@ has = ["`Element` is private to module `std.web`"]
 [[step]]
 strata = ["--file", "$ROOT/examples/page", "verify", "--no-cache", "--require", "proven"]
 has = ["✓ page", "✓ row", "✓ app", "✓ language", "✓ handle"]
+
+# nor a `<script>` element, nor `srcdoc` (a page inside an `iframe`)
+[[step]]
+save = "script.strata"
+text = '''
+from std.web use Html, render, element
+fn b() -> String { render(element("script", [], [])) }
+'''
+
+[[step]]
+strata = ["--file", "script.strata", "check"]
+fails = true
+has = ["does not satisfy `std.web.TagName`"]
+
+[[step]]
+save = "srcdoc.strata"
+text = '''
+from std.web use Html, render, attr, element
+fn b() -> String { render(element("iframe", [attr("srcdoc", "<p>x</p>")], [])) }
+'''
+
+[[step]]
+strata = ["--file", "srcdoc.strata", "check"]
+fails = true
+has = ["does not satisfy `std.web.AttrName`"]
+
+# a URL whose scheme could run code becomes `#`, however it is spelled
+[[step]]
+save = "links.strata"
+text = '''
+from std.web use Html, render, a, href, src, attr, img, text
+fn main() {
+  let links: List[Html[()]] = [
+    a([href("javascript:alert(1)")], [text("x")]),
+    a([href(" Java\tScript:alert(1)")], [text("x")]),
+    a([attr("HREF", "data:text/html,<script>alert(1)</script>")], [text("x")]),
+    img([src("vbscript:x")]),
+    a([href("https://example.com/a?q=javascript:")], [text("x")]),
+    a([href("/a:b")], [text("x")]),
+    a([href("mailto:ada@example.com")], [text("x")]),
+  ]
+  for l in links {
+    print(render(l))
+  }
+}
+'''
+
+[[step]]
+strata = ["run", "links.strata"]
+stdout = '''
+<a href="#">x</a>
+<a href="#">x</a>
+<a HREF="#">x</a>
+<img src="#">
+<a href="https://example.com/a?q=javascript:">x</a>
+<a href="/a:b">x</a>
+<a href="mailto:ada@example.com">x</a>
+'''

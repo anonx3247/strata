@@ -231,6 +231,33 @@ strata = ["--file", "bad5.strata", "check"]
 fails = true
 has = ["`Int | Float` can't be JSON: two members are written as a JSON number"]
 
+# a `Real` and an alias of `Int` are numbers too
+[[step]]
+strata = ["--file", "bad5b.strata", "edit", "--as-given"]
+text = '''
+from std.json use Json
+
+type A = { x: Int | Real }
+
+derive Json for A
+'''
+fails = true
+has = ["`Int | Real` can't be JSON: two members are written as a JSON number"]
+
+[[step]]
+strata = ["--file", "bad5c.strata", "edit", "--as-given"]
+text = '''
+from std.json use Json
+
+type Cents = Int where it >= 0
+
+type A = { x: Float | Cents }
+
+derive Json for A
+'''
+fails = true
+has = ["`Float | Cents` can't be JSON: two members are written as a JSON number"]
+
 [[step]]
 strata = ["--file", "bad6.strata", "edit", "--as-given"]
 text = '''

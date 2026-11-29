@@ -1,0 +1,27 @@
+# A run on a thread (a test, compile-time code: `strata_run_begin`) keeps
+# the senders the thread holds for after it (a `close` then failed), and a
+# test run inside a test keeps the outer test's output kept (it was printed).
+[[step]]
+write = "strata.toml"
+text = "name = \"runs\"\n\n[native]\nsources = [\"runs.c\"]\n"
+
+[[step]]
+write = "runs.c"
+from = "runs.c"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "0 5\n"
+
+[[step]]
+strata = ["test"]
+any_code = true
+lacks = ["after 0"]

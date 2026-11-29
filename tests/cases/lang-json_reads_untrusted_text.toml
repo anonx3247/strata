@@ -1,0 +1,68 @@
+# std.json reads text from outside: CRLF line ends are white space; arrays
+# and objects nested past `depth_limit()` (512) are an error, not a stack
+# overflow; an integer too large for a `Float` field is an error from the
+# derived decoder, not a fault; a `distinct` type's refinement is checked
+# when read; a number is read by the RFC 8259 grammar (no `+`, no leading
+# `.` or zero, digits after `.` and `e`).
+
+[[step]]
+strata = ["--file", "j.strata", "edit"]
+text = '''
+from std.json use Json, JsonValue, Object, Integer, parse, depth_limit
+
+distinct type Cents = Int where it >= 0
+
+type Order = { price: Cents, ratio: Float }
+
+derive Json for Order
+
+fn nested(n: Int) -> String {
+  mut s := ""
+  for _ in 0..n {
+    s += "["
+  }
+  for _ in 0..n {
+    s += "]"
+  }
+  s
+}
+
+fn main() {
+  print(parse("{" + chr(13) + "\n\"a\": 1" + chr(13) + "\n}"))
+  print(parse(nested(depth_limit())) is Ok)
+  print(parse(nested(depth_limit() + 1)))
+  print(parse(nested(1000000)) is Err)
+  mut big := 1
+  for _ in 0..400 {
+    big = big * 10
+  }
+  print(Order.from_json(Object([("price", Integer(1)), ("ratio", Integer(big))])) is Err)
+  print(Order.from_json(Object([("price", Integer(-5)), ("ratio", Integer(1))])))
+  print(Order.from_json(Object([("price", Integer(5)), ("ratio", Integer(1))])))
+  for t in ["+5", ".5", "01", "1.", "1e", "-", "1.5.3", "-0.5e+3", "-0", "10E2"] {
+    print(parse(t))
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "j.strata", "run"]
+stdout = '''
+Ok(Object([("a", Integer(1))]))
+true
+Err("at 512: arrays and objects nested deeper than 512")
+true
+true
+Err("price: -5 does not satisfy `Int where it >= 0`")
+Ok(Order { price: Cents(5), ratio: 1.0 })
+Err("at 0: `+5` is not a number")
+Err("at 0: `.5` is not a number")
+Err("at 0: `01` is not a number")
+Err("at 0: `1.` is not a number")
+Err("at 0: `1e` is not a number")
+Err("at 0: `-` is not a number")
+Err("at 0: `1.5.3` is not a number")
+Ok(Number(-500.0))
+Ok(Integer(0))
+Ok(Number(1000.0))
+'''

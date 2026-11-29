@@ -1,0 +1,13 @@
+# A `race` arm's unbuffered `send`, cancelled while it waits for a receiver,
+# takes its value back: nothing is received after the race (it was).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "2\nleft: None\n"

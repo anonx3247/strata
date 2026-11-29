@@ -1,0 +1,36 @@
+# A mock's `mut self` method computes each model it changes from its
+# `ensures`: a model read without `old` is its new value, computed first
+# (`self.n == len(self.items)` after `self.items == old self.items + [x]`),
+# so the mock keeps the trait's own contract.
+
+[[step]]
+save = "m.strata"
+text = '''
+/// Numbers, with how many there are.
+trait Stack {
+  /// The numbers.
+  model items: List[Int]
+  /// How many.
+  model n: Int
+
+  fn push(mut self, x: Int)
+    ensures self.n == len(self.items) && self.items == old self.items + [x]
+  fn count(self) -> Int
+    ensures it == self.n
+}
+
+fn main() {
+  print(1)
+}
+
+test "the mock counts the new items" {
+  mut s := mock Stack
+  mut s.push(4)
+  mut s.push(5)
+  assert s.count() == 2
+}
+'''
+
+[[step]]
+strata = ["--file", "m.strata", "test"]
+has = ["✓ the mock counts the new items", "1 passed, 0 failed"]

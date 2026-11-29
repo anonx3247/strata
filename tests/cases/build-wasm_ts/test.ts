@@ -33,14 +33,14 @@ try {
   check("a negative score is refused", e instanceof StrataError && e.kind === "arguments");
 }
 
-// a broken `requires`: a fault, thrown; the module starts again for the next call
+// a broken `requires`: an answer too, checked before the call
 try {
   clamp(1, 10, 0);
-  check("clamp with lo > hi is a fault", false);
+  check("clamp with lo > hi is refused", false);
 } catch (e) {
-  check("clamp with lo > hi is a fault", e instanceof StrataError && e.kind === "fault" && /requires/.test(e.message));
+  check("clamp with lo > hi is refused", e instanceof StrataError && e.kind === "arguments" && /requires `lo <= hi`/.test(e.message));
 }
-check("calls work after a fault", clamp(5, 0, 10) === 5);
+check("calls work after a refusal", clamp(5, 0, 10) === 5);
 
 // the cost of a call: JSON both ways
 const n = 20000, t0 = performance.now();

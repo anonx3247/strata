@@ -1,0 +1,22 @@
+# Past 12 levels of nesting a match arm is still checked: an arm the arms
+# above already cover is unreachable at any depth the checker decides
+# (up to 200 columns and fields, as for coverage).
+
+[[step]]
+strata = ["--file", "d.strata", "edit"]
+text = '''
+/// Deep.
+fn f(v: Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Option[Int]]]]]]]]]]]]]]) -> Int {
+  match v {
+    Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(1)))))))))))))) => 1,
+    Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(1)))))))))))))) => 2,
+    _ => 3,
+  }
+}
+
+fn main() {
+  print(f(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(1))))))))))))))))
+}
+'''
+fails = true
+has = ["error in f: unreachable match arm `Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(Some(1))))))))))))))`: the arms above already cover it"]

@@ -1,0 +1,42 @@
+# `strata sync` fails when git's merge fails without leaving conflicts (here an untracked file
+# the merge would overwrite), and commits nothing
+
+[[step]]
+run = ["git", "init", "-q", "-b", "main"]
+
+[[step]]
+run = ["git", "config", "user.name", "t"]
+
+[[step]]
+run = ["git", "config", "user.email", "t@example.com"]
+
+[[step]]
+save = "app.strata"
+text = "fn f(x: Int) -> Int {\n  x + 1\n}\n"
+
+[[step]]
+run = ["sh", "-c", "git add . && git commit -q -m base && git checkout -q -b feature"]
+
+[[step]]
+save = "app.strata"
+text = "fn f(x: Int) -> Int {\n  x + 2\n}\n"
+
+[[step]]
+run = ["sh", "-c", "git commit -q -am 'feature: f' && git checkout -q main"]
+
+[[step]]
+save = "more.strata"
+text = "fn g() -> Int {\n  1\n}\n"
+
+[[step]]
+run = ["sh", "-c", "git add more.strata && git commit -q -m 'main: g' && git checkout -q feature && printf 'x\\n' > more.strata && git rev-parse HEAD > .git/head-before"]
+
+[[step]]
+strata = ["sync", "main"]
+fails = true
+has = ["untracked working tree files would be overwritten", "git merge with main failed"]
+lacks = ["merged main"]
+
+[[step]]
+run = ["sh", "-c", "git rev-parse HEAD | diff - .git/head-before && cat more.strata"]
+stdout = "x\n"

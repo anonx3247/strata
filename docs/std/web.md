@@ -9,10 +9,11 @@ Markup (`<p class="x">{name}</p>`) is read by the parser as calls to this module
 
 ```rust
 type TagName = String
-  where matches(it, "[a-z][a-z0-9]*(-[a-z0-9]+)*")
+  where matches(it, "[a-z][a-z0-9]*(-[a-z0-9]+)*") && it != "script"
 ```
 
-Lowercase letters, digits and dashes: `div`, `my-card`.
+Lowercase letters, digits and dashes: `div`, `my-card`. Not `script`:
+pages can't hold scripts (`raw_html` can).
 
 ### AttrName
 
@@ -20,9 +21,12 @@ Lowercase letters, digits and dashes: `div`, `my-card`.
 type AttrName = String
   where matches(it, "[a-zA-Z_:][-a-zA-Z0-9_:.]*")
     && !matches(it, "[oO][nN].*")
+    && !matches(it, "[sS][rR][cC][dD][oO][cC]")
 ```
 
-An attribute's name. Names starting with `on` are inline scripts, which pages can't hold. Use `on(event, msg)` instead.
+An attribute's name. Names starting with `on` are inline scripts, which
+pages can't hold. Use `on(event, msg)` instead. Nor can they hold
+`srcdoc`, a whole page inside an `iframe`.
 
 ### EventName
 
@@ -33,24 +37,6 @@ type EventName = String
 
 A DOM event's name without `on`: `click`, `submit`, `input`.
 
-### Html
-
-```rust
-type Html[M] = { node: Node[M] }
-```
-
-HTML whose events carry messages of type `M`.
-Only this module's functions make one, so names are checked once, where it is made (`element`, `attr`).
-Text is escaped when rendered, so it can't inject markup.
-
-### Attr
-
-```rust
-type Attr[M] = { kind: AttrKind[M] }
-```
-
-An attribute of an element. Made by `attr`, `flag` and `on`.
-
 ### KeyName
 
 ```rust
@@ -58,8 +44,10 @@ type KeyName = String
   where matches(it, "(ctrl\+)?(alt\+)?(meta\+)?.+")
 ```
 
-A key for `on_key`: what the key types (`a`, `/`, `?`) or its name (`Escape`, `Enter`, `ArrowLeft`).
-Modifiers come first, in this order: `ctrl+`, `alt+`, `meta+`. `meta+p` is ⌘P on a Mac.
+A key for `on_key`: what the key types (`a`, `/`, `?`) or its name
+(`Escape`, `Enter`, `ArrowLeft`).
+Modifiers come first, in this order: `ctrl+`, `alt+`, `meta+`. `meta+p` is
+⌘P on a Mac.
 Shift is not named. It is in what the key types (`?`, `A`).
 
 ### Child
@@ -71,6 +59,25 @@ type Child[M] = Html[M] | String | Int | List[Html[M]]
 What goes between an element's tags in markup (`<p>{x}</p>`): an element,
 text, a number, or a list of elements.
 
+### Html
+
+```rust
+type Html[M] = { node: Node[M] }
+```
+
+HTML whose events carry messages of type `M`.
+Only this module's functions make one, so names are checked once, where it
+is made (`element`, `attr`).
+Text is escaped when rendered, so it can't inject markup.
+
+### Attr
+
+```rust
+type Attr[M] = { kind: AttrKind[M] }
+```
+
+An attribute of an element. Made by `attr`, `flag` and `on`.
+
 ### AttrValue
 
 ```rust
@@ -81,6 +88,120 @@ What `name={value}` holds in markup: text, a number, or a flag that is
 there when `true`.
 
 ## Functions
+
+### dispatch
+
+```rust
+fn dispatch[M](
+  h: Html[M],
+  id: Int,
+  value: String,
+  fields: Dict[String, String],
+) -> Option[M]
+```
+
+The message of handler number `id` of the page `h`, or `None` if there is
+no such handler.
+A handler's message is its own (`on`, `every`, `on_key`), or made from a
+field's `value` or a form's `fields`.
+The runtime calls it with the page the user sees when a `data-handle-…`
+event comes.
+
+### a
+
+```rust
+fn a[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M]
+```
+
+### element
+
+```rust
+fn element[M](
+  tag: TagName,
+  attrs: List[Attr[M]],
+  children: List[Html[M]],
+) -> Html[M]
+  requires len(children) == 0
+    || !matches(
+      tag,
+      "area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr",
+    )
+```
+
+Any element. Void elements (`br`, `img`, `input`, …) can't have children.
+The condition is `is_void` written out, so the prover sees it.
+
+### children
+
+```rust
+fn children[M](items: List[Child[M]]) -> List[Html[M]]
+```
+
+The children of an element written as markup, in order: text and numbers
+become escaped text, a list's elements are put in its place.
+Cost: O(n) in the children.
+
+### text
+
+```rust
+fn text[M](s: String) -> Html[M]
+```
+
+Text, escaped when rendered.
+
+### id
+
+```rust
+fn id[M](value: String) -> Attr[M]
+```
+
+### attr
+
+```rust
+fn attr[M](name: AttrName, value: String) -> Attr[M]
+```
+
+Any attribute: `name="value"`. The value of an attribute holding a URL
+(`href`, `src`, `action`, …) goes through `safe_url`.
+
+### name
+
+```rust
+fn name[M](value: String) -> Attr[M]
+```
+
+### value
+
+```rust
+fn value[M](v: String) -> Attr[M]
+```
+
+### document
+
+```rust
+fn document[M](
+  title_text: String,
+  head_items: List[Html[M]],
+  body_items: List[Html[M]],
+) -> String
+```
+
+A whole page: the doctype, a `<head>` with the title and `head`, and a
+`<body>` holding `body`.
+
+### title
+
+```rust
+fn title[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M]
+```
+
+### render
+
+```rust
+fn render[M](h: Html[M]) -> String
+```
+
+`h` as HTML text.
 
 ### escape_text
 
@@ -106,67 +227,6 @@ fn is_void(tag: String) -> Bool
 
 Elements that have no children and no closing tag.
 
-### render
-
-```rust
-fn render[M](h: Html[M]) -> String
-```
-
-`h` as HTML text.
-
-### dispatch
-
-```rust
-fn dispatch[M](
-  h: Html[M],
-  id: Int,
-  value: String,
-  fields: Dict[String, String],
-) -> Option[M]
-```
-
-The message of handler number `id` of the page `h`, or `None` if there is no such handler.
-A handler's message is its own (`on`, `every`, `on_key`), or made from a field's `value` or a form's `fields`.
-The runtime calls it with the page the user sees when a `data-handle-…` event comes.
-
-### document
-
-```rust
-fn document[M](
-  title_text: String,
-  head_items: List[Html[M]],
-  body_items: List[Html[M]],
-) -> String
-```
-
-A whole page: the doctype, a `<head>` with the title and `head`, and a `<body>` holding `body`.
-
-### element
-
-```rust
-fn element[M](
-  tag: TagName,
-  attrs: List[Attr[M]],
-  children: List[Html[M]],
-) -> Html[M]
-  requires len(children) == 0
-    || !matches(
-      tag,
-      "area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr",
-    )
-```
-
-Any element. Void elements (`br`, `img`, `input`, …) can't have children.
-The condition is `is_void` written out, so the prover sees it.
-
-### text
-
-```rust
-fn text[M](s: String) -> Html[M]
-```
-
-Text, escaped when rendered.
-
 ### style_sheet
 
 ```rust
@@ -182,12 +242,6 @@ fn style_link[M](url: String) -> Html[M]
 ```
 
 A `<link rel="stylesheet">` to the style sheet at `url`.
-
-### title
-
-```rust
-fn title[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M]
-```
 
 ### div
 
@@ -205,12 +259,6 @@ fn span[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M]
 
 ```rust
 fn p[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M]
-```
-
-### a
-
-```rust
-fn a[M](attrs: List[Attr[M]], children: List[Html[M]]) -> Html[M]
 ```
 
 ### h1
@@ -407,32 +455,10 @@ fn hr[M]() -> Html[M]
 
 A horizontal rule.
 
-### attr
-
-```rust
-fn attr[M](name: AttrName, value: String) -> Attr[M]
-```
-
-Any attribute: `name="value"`.
-
-### flag
-
-```rust
-fn flag[M](name: AttrName) -> Attr[M]
-```
-
-An attribute without a value, such as `required`.
-
 ### class
 
 ```rust
 fn class[M](names: String) -> Attr[M]
-```
-
-### id
-
-```rust
-fn id[M](value: String) -> Attr[M]
 ```
 
 ### href
@@ -467,18 +493,6 @@ fn input_type[M](kind: String) -> Attr[M]
 
 The `type` attribute of an `input` or a `button`. `type` is a keyword.
 
-### name
-
-```rust
-fn name[M](value: String) -> Attr[M]
-```
-
-### value
-
-```rust
-fn value[M](v: String) -> Attr[M]
-```
-
 ### placeholder
 
 ```rust
@@ -499,6 +513,14 @@ The `for` attribute of a `label`. `for` is a keyword.
 fn disabled[M]() -> Attr[M]
 ```
 
+### flag
+
+```rust
+fn flag[M](name: AttrName) -> Attr[M]
+```
+
+An attribute without a value, such as `required`.
+
 ### checked
 
 ```rust
@@ -511,14 +533,6 @@ fn checked[M]() -> Attr[M]
 fn required[M]() -> Attr[M]
 ```
 
-### on
-
-```rust
-fn on[M](event: EventName, msg: M) -> Attr[M]
-```
-
-Sends `msg` to the program when `event` happens on the element.
-
 ### on_click
 
 ```rust
@@ -526,6 +540,14 @@ fn on_click[M](msg: M) -> Attr[M]
 ```
 
 Sends `msg` when the element is clicked.
+
+### on
+
+```rust
+fn on[M](event: EventName, msg: M) -> Attr[M]
+```
+
+Sends `msg` to the program when `event` happens on the element.
 
 ### on_submit
 
@@ -541,7 +563,8 @@ Sends `msg` when the form is submitted.
 fn on_input[M](make: (String) -> M) -> Attr[M]
 ```
 
-Sends `make(value)` as the user types in a field (`input`, `textarea`): `on_input(s -> SetTitle { title: s })`.
+Sends `make(value)` as the user types in a field (`input`, `textarea`):
+`on_input(s -> SetTitle { title: s })`.
 
 ### on_change
 
@@ -549,7 +572,8 @@ Sends `make(value)` as the user types in a field (`input`, `textarea`): `on_inpu
 fn on_change[M](make: (String) -> M) -> Attr[M]
 ```
 
-Sends `make(value)` when the field's value changes (`select`, checkbox). A checkbox's value is `"true"` or `"false"`.
+Sends `make(value)` when the field's value changes (`select`, checkbox). A
+checkbox's value is `"true"` or `"false"`.
 
 ### on_submit_form
 
@@ -557,7 +581,8 @@ Sends `make(value)` when the field's value changes (`select`, checkbox). A check
 fn on_submit_form[M](make: (Dict[String, String]) -> M) -> Attr[M]
 ```
 
-Sends `make(fields)` when the form is submitted, with its fields by name: `on_submit_form(fields -> Add { fields })`.
+Sends `make(fields)` when the form is submitted, with its fields by name:
+`on_submit_form(fields -> Add { fields })`.
 An unchecked checkbox is not among them.
 
 ### every
@@ -566,18 +591,10 @@ An unchecked checkbox is not among them.
 fn every[M](ms: Int where it >= 100, msg: M) -> Attr[M]
 ```
 
-Sends `msg` every `ms` milliseconds while the element is on the page: `div([every(1500, Refresh)], [...])`.
-A message isn't sent while the previous one is still being handled, so a slow `update` doesn't pile them up.
-
-### on_key
-
-```rust
-fn on_key[M](key: KeyName, msg: M) -> Attr[M]
-```
-
-Sends `msg` when `key` is pressed anywhere on the page while the element is on it. The browser doesn't also act on the key.
-While the user types in a field, only keys with `ctrl+` or `meta+`, and `Escape`, are sent.
-One key per element. For several, use `key_bindings`.
+Sends `msg` every `ms` milliseconds while the element is on the page:
+`div([every(1500, Refresh)], [...])`.
+A message isn't sent while the previous one is still being handled, so a
+slow `update` doesn't pile them up.
 
 ### key_bindings
 
@@ -585,7 +602,20 @@ One key per element. For several, use `key_bindings`.
 fn key_bindings[M](bindings: List[(KeyName, M)]) -> Html[M]
 ```
 
-Several keys and their messages (see `on_key`), as an element that shows nothing. Put it anywhere in the view.
+Several keys and their messages (see `on_key`), as an element that shows
+nothing. Put it anywhere in the view.
+
+### on_key
+
+```rust
+fn on_key[M](key: KeyName, msg: M) -> Attr[M]
+```
+
+Sends `msg` when `key` is pressed anywhere on the page while the element
+is on it. The browser doesn't also act on the key.
+While the user types in a field, only keys with `ctrl+` or `meta+`, and
+`Escape`, are sent.
+One key per element. For several, use `key_bindings`.
 
 ### focused
 
@@ -593,7 +623,8 @@ Several keys and their messages (see `on_key`), as an element that shows nothing
 fn focused[M]() -> Attr[M]
 ```
 
-The element takes the keyboard focus when it appears with this attribute, or the attribute appears on it.
+The element takes the keyboard focus when it appears with this attribute,
+or the attribute appears on it.
 
 ### revealed
 
@@ -601,17 +632,8 @@ The element takes the keyboard focus when it appears with this attribute, or the
 fn revealed[M]() -> Attr[M]
 ```
 
-The page scrolls as little as needed to show the element when it appears with this attribute, or the attribute appears on it.
-
-### children
-
-```rust
-fn children[M](items: List[Child[M]]) -> List[Html[M]]
-```
-
-The children of an element written as markup, in order: text and numbers
-become escaped text, a list's elements are put in its place.
-Cost: O(n) in the children.
+The page scrolls as little as needed to show the element when it appears
+with this attribute, or the attribute appears on it.
 
 ### attribute
 
@@ -630,3 +652,42 @@ fn raw_html[M](html: String) -> Html[M]
 
 HTML written into the page as it is, not escaped. Only for markup from a
 source you trust: text from users must go through `text`.
+
+### holds_url
+
+```rust
+fn holds_url(name: String) -> Bool
+```
+
+Whether the attribute `name` holds a URL a browser follows or loads.
+
+### safe_url
+
+```rust
+fn safe_url(url: String) -> String where allowed_scheme(scheme(it))
+  ensures it == "#" || it == url
+```
+
+`url`, or `#` when its scheme isn't one a page may link to: `http`,
+`https`, `mailto`, `tel`, or none (a relative URL). So `javascript:` and
+`data:` URLs can't run code.
+
+### allowed_scheme
+
+```rust
+fn allowed_scheme(s: String) -> Bool
+```
+
+The schemes `safe_url` keeps.
+
+### scheme
+
+```rust
+fn scheme(url: String) -> String
+  ensures !starts_with(url, "#") || it == ""
+```
+
+The scheme of `url`, lowercase, as a browser reads it: what comes
+before the first `:` when no `/`, `?` or `#` comes first, without the
+spaces, tabs, line breaks and control characters a browser skips. `""`
+when it has none (a relative URL).

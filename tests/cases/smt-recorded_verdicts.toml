@@ -127,7 +127,7 @@ stdout = '''
     postcondition of `bad_field` violated: ensures it (it = false) (stack: bad_field)
 ✓ common                   proven (1 check)
 ✗ bad_common               Refinement violation (found by the solver)
-    input:   One { n: 1, a: 2 }
+    input:   Two { n: 1 }
     result of `bad_common`: 0 does not satisfy `Positive` (where it > 0) (stack: bad_common)
 ✓ pos_test                 proven (1 check)
 ✗ bad_pos_test             Ensures violation (found by the solver)
@@ -360,8 +360,8 @@ any_code = true
 stdout = '''
 ✓ make_sku                 proven (1 check)
 ✗ bad_sku                  Refinement violation (found by the solver)
-    input:   "aaa-0"
-    result of `bad_sku`: "aaa-0" does not satisfy `Sku` (where matches(it, "[a-z]{3}-[0-9]{2}")) (stack: bad_sku)
+    input:   "c-00"
+    result of `bad_sku`: "c-00" does not satisfy `Sku` (where matches(it, "[a-z]{3}-[0-9]{2}")) (stack: bad_sku)
 ✓ upper                    proven (1 check)
 ✓ not_both                 proven (1 check)
 ✓ letters                  proven (1 check)

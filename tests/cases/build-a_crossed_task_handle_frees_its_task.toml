@@ -1,0 +1,15 @@
+# A task whose handle crossed to another thread (sent on a channel) is freed
+# with its result once the last copy of its handle is dropped (it was kept
+# until the program ended).
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+env = { MallocScribble = "1" }
+memory = true
+stdout = "100\n"

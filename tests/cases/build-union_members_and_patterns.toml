@@ -1,0 +1,18 @@
+# Unions whose members a value's tag alone doesn't tell apart: two members
+# with one head (`List[Int] | List[String]`, `Option[Int] | Option[Float]`),
+# a union widened into one that has such members, a call's tuple made a
+# union's value, type patterns inside a tuple pattern, list literals added to
+# a list of union values, and `_` or a name's arm narrowed to the members the
+# arms above left. Built, run, every object freed.
+
+[[step]]
+save = "unions.strata"
+from = "unions.st"
+
+[[step]]
+strata = ["build", "unions.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+golden = "tests/data/build/expected/union_members_and_patterns-unions.out"

@@ -1,0 +1,88 @@
+# the auto-commit of a change takes the module files it wrote and
+# strata.log, nothing else under the package: an untracked file and another
+# file's uncommitted change stay out. A commit git refuses (a failing hook)
+# is an error: exit 1
+
+[[step]]
+run = ["git", "init", "-q", "-b", "main"]
+
+[[step]]
+run = ["git", "config", "user.name", "t"]
+
+[[step]]
+run = ["git", "config", "user.email", "t@example.com"]
+
+[[step]]
+run = ["mkdir", "pkg"]
+
+[[step]]
+strata = ["init"]
+dir = "pkg"
+
+[[step]]
+save = "pkg/main.strata"
+text = '''
+fn tax(amount: Int) -> Int {
+  amount / 10
+}
+
+pub fn total(amount: Int) -> Int {
+  amount + tax(amount)
+}
+'''
+
+[[step]]
+write = "pkg/settings.txt"
+text = "rate 10\n"
+
+[[step]]
+run = ["sh", "-c", "git add . && git commit -q -m base"]
+
+[[step]]
+write = "pkg/settings.txt"
+text = "rate 12\n"
+
+[[step]]
+write = "pkg/notes.md"
+text = "work in progress\n"
+
+[[step]]
+strata = ["edit", "-m", "cheaper tax"]
+dir = "pkg"
+text = "fn tax(amount: Int) -> Int { amount / 20 }"
+has = ["committed to git:", "cheaper tax"]
+
+[[step]]
+run = ["git", "show", "--name-only", "--format=", "HEAD"]
+stdout = "pkg/main.strata\npkg/strata.log\n"
+
+[[step]]
+run = ["git", "status", "--porcelain"]
+has = [" M pkg/settings.txt", "?? pkg/notes.md"]
+
+# a module the change removes is committed as removed
+[[step]]
+strata = ["edit", "util", "-m", "a helper"]
+dir = "pkg"
+text = "pub fn half(n: Int) -> Int { n / 2 }"
+has = ["committed to git:"]
+
+[[step]]
+strata = ["edit", "--rm", "util.half", "-m", "no helper"]
+dir = "pkg"
+has = ["committed to git:"]
+
+[[step]]
+run = ["git", "show", "--name-status", "--format=", "HEAD"]
+stdout = "M\tpkg/strata.log\nD\tpkg/util.strata\n"
+
+# a refused commit
+[[step]]
+run = ["sh", "-c", "printf '#!/bin/sh\\necho no commits today >&2\\nexit 1\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit"]
+
+[[step]]
+strata = ["edit", "-m", "dearer tax"]
+dir = "pkg"
+text = "fn tax(amount: Int) -> Int { amount / 4 }"
+code = 1
+has = ["git commit failed", "no commits today"]

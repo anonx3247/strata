@@ -5,32 +5,6 @@ Command-line options read into a record, and commands into a union, with `derive
 
 ## Types
 
-### CliError
-
-```rust
-type CliError =
-  | ShowHelp { text: String }
-  | BadArgs { message: String }
-```
-
-The help asked for with `--help`, or what is wrong with the arguments.
-
-### OptKind
-
-```rust
-type OptKind =
-  | FlagOpt
-  | OptionalOpt
-  | DefaultedOpt
-  | RepeatedOpt
-  | RestOpt
-  | PositionalOpt
-  | MaybeOpt
-  | CommandOpt
-```
-
-How a field is given on the command line.
-
 ### OptSpec
 
 ```rust
@@ -48,10 +22,28 @@ type OptSpec = {
   choice: Bool,
   /// For a command field, each command's name and doc.
   commands: List[(String, String)],
+  /// For a flag, whether it is on unless `--no-` and its name is given.
+  on: Bool = false,
 }
 ```
 
 One field, as the parser and `--help` see it.
+
+### OptKind
+
+```rust
+type OptKind =
+  | FlagOpt
+  | OptionalOpt
+  | DefaultedOpt
+  | RepeatedOpt
+  | RestOpt
+  | PositionalOpt
+  | MaybeOpt
+  | CommandOpt
+```
+
+How a field is given on the command line.
 
 ### Given
 
@@ -59,7 +51,18 @@ One field, as the parser and `--help` see it.
 type Given = { values: List[(String, List[String])] }
 ```
 
-The texts the arguments gave each field, in order. A field given several times has an entry each time.
+The texts the arguments gave each field, in order. A field given several
+times has an entry each time.
+
+### CliError
+
+```rust
+type CliError =
+  | ShowHelp { text: String }
+  | BadArgs { message: String }
+```
+
+The help asked for with `--help`, or what is wrong with the arguments.
 
 ## Traits
 
@@ -75,22 +78,53 @@ derivable(Record | Union) trait CommandLine {
 }
 ```
 
-A record whose fields are a program's command-line options, or a union of its commands.
+A record whose fields are a program's command-line options, or a union of
+its commands.
 Each field of a record becomes:
 
-- `Bool`: a flag, `--lines`, false unless given.
-- `Option[T]`: an option, `--limit 3` or `--limit=3`, `None` unless given. When its doc starts with its name in brackets (`/// [module] The module.`), an optional positional argument instead, filled after the required ones from the arguments before a `--`.
-- `List[T]`: the remaining positional arguments, in order. Only one field can be this. When its doc starts with its flag (`/// --rm A definition.`), an option that may be repeated: `--rm a --rm b`.
-- a union that derives `CommandLine`: a command, named by the first positional argument, which takes all the arguments after it. The record's other fields are options given before it.
-- anything else: a required positional argument in field order, or an option (`--times 3`) when the field has a default.
+- `Bool`: a flag, `--lines`, false unless given. `--no-lines` makes it
 
+false.
+
+- `Option[T]`: an option, `--limit 3` or `--limit=3`, `None` unless given.
+
+When its doc starts with its name in brackets (`/// [module] The
+module.`), an optional positional argument instead, filled after the
+required ones from the arguments before a `--`.
+
+- `List[T]`: the remaining positional arguments, in order. Only one field
+
+can be this. When its doc starts with its flag (`/// --rm A definition.`),
+an option that may be repeated: `--rm a --rm b`.
+
+- a union that derives `CommandLine`: a command, named by the first
+
+positional argument, which takes all the arguments after it. The record's
+other fields are options given before it.
+
+- anything else: a required positional argument in field order, or an
+
+option (`--times 3`) when the field has a default.
 Other rules:
 
-- A field left out takes its default. A flag's default can be `true`. A list's default is used when no arguments are left.
-- `T` is an `Int`, a `Float`, a `String`, a refinement of one, or a `Choice`: `type Level = Quiet | Loud` is `quiet` or `loud`.
+- A field left out takes its default. A flag's default can be `true`:
+
+`--help` then shows it as `--no-lines`. A list's default is used when no
+arguments are left.
+
+- `T` is an `Int`, a `Float`, a `String`, a refinement of one, or a
+
+`Choice`: `type Level = Quiet | Loud` is `quiet` or `loud`.
+
 - Names are written with dashes: `dry_run` is `--dry-run`.
-- An option or flag whose doc starts with `-` and a letter (`/// -n Stop after…`) also has that short name: `-n 3`.
-- In a union of commands, each member is a record or an atom, named in kebab case (`DryRun` is `dry-run`). `--help` lists the commands, and `tool edit --help` a command's own options.
+- An option or flag whose doc starts with `-` and a letter (`/// -n Stop
+
+after…`) also has that short name: `-n 3`.
+
+- In a union of commands, each member is a record or an atom, named in
+
+kebab case (`DryRun` is `dry-run`). `--help` lists the commands, and `tool
+edit --help` a command's own options.
 
 ## Functions
 
@@ -160,7 +194,8 @@ What `--help` prints for a union of commands.
 fn styled_help(text: String, p: Paint) -> String
 ```
 
-What `--help` prints, with its section headings (`Usage:`, `Options:`, …) in bold when the paint is on.
+What `--help` prints, with its section headings (`Usage:`, `Options:`, …)
+in bold when the paint is on.
 
 ### error_line
 

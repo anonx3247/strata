@@ -1,0 +1,23 @@
+ints 2 42
+strings 3 x
+ints 1 8
+strings 1 w
+ints 3
+text t
+strings 1
+(2, 2)
+pair 2 2
+pair 4 1
+int 4
+[Some(1), Some(2.5), None]
+false
+true
+[Some(1), Some(2.5), None, Some(1)]
+[1, "s", 3]
+[1, "s", "t"]
+1
+q
+3
+x 5
+
+--- exit 0

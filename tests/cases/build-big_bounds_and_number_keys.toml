@@ -1,0 +1,15 @@
+# Ranges with big bounds (`for` and `range`), big integers and `-0.0` as
+# table keys, and a sized number in a generic constructor's field. Built,
+# run, every object freed.
+
+[[step]]
+save = "numbers.strata"
+from = "numbers.st"
+
+[[step]]
+strata = ["build", "numbers.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+golden = "tests/data/build/expected/big_bounds_and_number_keys-numbers.out"

@@ -1,0 +1,61 @@
+# two packages named `util` in one program's dependencies (a diamond reaching two folders) are
+# refused, not resolved to whichever came first; one package reached twice is fine
+
+[[step]]
+write = "util1/strata.toml"
+text = "name = \"util\"\n[deps]\n"
+
+[[step]]
+strata = ["--file", "util1/", "edit", "main"]
+text = "pub fn version() -> Int {\n  1\n}\n"
+
+[[step]]
+write = "util2/strata.toml"
+text = "name = \"util\"\n[deps]\n"
+
+[[step]]
+strata = ["--file", "util2/", "edit", "main"]
+text = "pub fn version() -> Int {\n  2\n}\n"
+
+[[step]]
+write = "a/strata.toml"
+text = "name = \"a\"\n[deps]\nutil = { path = \"../util1\" }\n"
+
+[[step]]
+strata = ["--file", "a/", "edit", "main"]
+text = "use util\n\npub fn a() -> Int {\n  util.version()\n}\n"
+any_code = true
+
+[[step]]
+write = "b/strata.toml"
+text = "name = \"b\"\n[deps]\nutil = { path = \"../util2\" }\n"
+
+[[step]]
+strata = ["--file", "b/", "edit", "main"]
+text = "use util\n\npub fn b() -> Int {\n  util.version()\n}\n"
+any_code = true
+
+[[step]]
+write = "app/strata.toml"
+text = "name = \"app\"\n[deps]\na = { path = \"../a\" }\nb = { path = \"../b\" }\n"
+
+[[step]]
+strata = ["--file", "app/", "edit", "main", "--as-given"]
+text = "use a\n\nuse b\n\nfn main() {\n  print(a.a() + b.b())\n}\n"
+any_code = true
+
+[[step]]
+strata = ["check"]
+dir = "app"
+fails = true
+has = ["two dependencies are named `util`"]
+
+# (the same folder by two paths)
+[[step]]
+write = "b/strata.toml"
+text = "name = \"b\"\n[deps]\nutil = { path = \"../a/../util1\" }\n"
+
+[[step]]
+strata = ["run"]
+dir = "app"
+stdout = "2\n"

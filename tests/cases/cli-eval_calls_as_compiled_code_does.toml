@@ -1,0 +1,69 @@
+# `strata eval` (compile-time code) calls as compiled code does: a
+# built-in that changes a list only for `mut xs.push(x)`, never for a
+# program's own `push` called as `xs.push(x)`; and a method of the trait a
+# type parameter is bounded by (`T: B`), not the first trait's of that name.
+
+[[step]]
+save = "e.strata"
+text = '''
+/// `xs` with `x` twice at the end, a new list.
+fn push(xs: List[Int], x: Int) -> List[Int] = xs + [x, x]
+
+/// The list grown, and the list as given.
+fn both(xs: List[Int]) -> (List[Int], List[Int]) {
+  ys := xs.push(9)
+  (ys, xs)
+}
+
+fn main() {
+  print(both([3, 1, 2]))
+}
+'''
+
+[[step]]
+strata = ["--file", "e.strata", "run"]
+stdout = "([3, 1, 2, 9, 9], [3, 1, 2])\n"
+
+[[step]]
+run = ["sh", "-c", "cd \"$0\" && \"$1\" eval -- \"$2\"", "$ROOT", "$STRATA", "$TMP/e.strata"]
+has = ["([3, 1, 2, 9, 9], [3, 1, 2])"]
+
+[[step]]
+save = "t.strata"
+text = '''
+/// Says A.
+trait A {
+  fn f(self) -> String
+}
+
+/// Says B.
+trait B {
+  fn f(self) -> String
+}
+
+type P = { x: Int }
+
+impl A for P {
+  fn f(self) -> String = "from A"
+}
+
+impl B for P {
+  fn f(self) -> String = "from B"
+}
+
+/// `x`'s `f`, as a `B`.
+fn g[T: B](x: T) -> String = x.f()
+
+fn main() {
+  print(g(P { x: 1 }))
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "run"]
+stdout = "from B\n"
+
+[[step]]
+run = ["sh", "-c", "cd \"$0\" && \"$1\" eval -- \"$2\"", "$ROOT", "$STRATA", "$TMP/t.strata"]
+has = ["from B"]
+lacks = ["from A"]

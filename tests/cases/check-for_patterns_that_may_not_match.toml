@@ -1,0 +1,21 @@
+# A `for` pattern that may not match an element is refused, as `:=` is:
+# a loop over `List[Option[Int]]` can't bind `Some(x)` (it would stop the
+# program at a `None`). A pattern every element matches is fine.
+
+[[step]]
+strata = ["--file", "f.strata", "edit"]
+text = '''
+fn main() {
+  xs := [Some(1), None]
+  for Some(x) in xs {
+    print(x)
+  }
+  for (k, y) in enumerate(xs) {
+    print(k)
+    print(y)
+  }
+}
+'''
+fails = true
+has = ["`for Some(x) in …` doesn't match an element `None`"]
+lacks = ["`for (k, y)"]

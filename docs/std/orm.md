@@ -63,6 +63,36 @@ SQL text.
 
 ## Types
 
+### Cond
+
+```rust
+type Cond[R] = {
+  sql: String,
+  params: List[SqlValue],
+  /// The `Real` column it compares, which SQL can't: running it is an error.
+  unordered: Option[String] = None,
+}
+```
+
+A condition on rows of the table of `R`, such as `Todo.done.eq(false)`:
+SQL with `?` parameters, and their values in order.
+Values are always passed as parameters, never as SQL text.
+
+### Schema
+
+```rust
+type Schema[R] = {
+  table: String,
+  columns: List[Column],
+  condition: Option[String],
+  key: List[String] = [],
+}
+```
+
+A table of records `R`: its name, its columns, the record's own
+refinement (`it.start <= it.end`), as written, and its key's columns.
+`Todo.schema()`.
+
 ### Column
 
 ```rust
@@ -87,51 +117,13 @@ type Column = {
   /// Whether it holds JSONB (a record, union, list or dict deriving
   /// `Json`): written with `jsonb(?)`, read with `json(..)`.
   json: Bool = false,
+  /// Whether it holds a `Real`'s exact text (`0.1`, `1/3`). SQL would
+  /// compare it as text, so no `CHECK` compares it: reading checks it.
+  exact: Bool = false,
 }
 ```
 
 A column of a table, as `CREATE TABLE` declares it.
-
-### Schema
-
-```rust
-type Schema[R] = {
-  table: String,
-  columns: List[Column],
-  condition: Option[String],
-  key: List[String] = [],
-}
-```
-
-A table of records `R`: its name, its columns, the record's own
-refinement (`it.start <= it.end`), as written, and its key's columns.
-`Todo.schema()`.
-
-### Cond
-
-```rust
-type Cond[R] = { sql: String, params: List[SqlValue] }
-```
-
-A condition on rows of the table of `R`, such as `Todo.done.eq(false)`:
-SQL with `?` parameters, and their values in order.
-Values are always passed as parameters, never as SQL text.
-
-### Query
-
-```rust
-type Query[R] = {
-  cond: Option[Cond[R]],
-  /// `"column" ASC` or `"column" DESC`, the first given first.
-  order: List[String],
-  limit: Option[Int],
-}
-```
-
-A query on the table of `R`: the rows meeting a condition, in an order, at
-most so many.
-Made with `Todo.query()` or `Todo.filter(c)`. Run with `all`, `first`,
-`count` or `delete`.
 
 ### Key
 
@@ -144,6 +136,25 @@ A field `project: Key[Project]` is a foreign key: its column holds a
 `Project`'s key and `REFERENCES` its table, and `verify` checks that the
 row exists when a record holding it is inserted or updated. `p.key()`
 gives a row's; `k.load(db)` reads the row.
+
+### Query
+
+```rust
+type Query[R] = {
+  cond: Option[Cond[R]],
+  /// `"column" ASC` or `"column" DESC`, the first given first.
+  order: List[String],
+  limit: Option[Int],
+  /// The `Real` column it compares or orders by, which SQL can't: running it
+  /// is an error.
+  unordered: Option[String] = None,
+}
+```
+
+A query on the table of `R`: the rows meeting a condition, in an order, at
+most so many.
+Made with `Todo.query()` or `Todo.filter(c)`. Run with `all`, `first`,
+`count` or `delete`.
 
 ## Methods
 
@@ -187,7 +198,8 @@ Rows meeting either.
 fn not(self) -> Cond[R]
 ```
 
-Rows not meeting it.
+Rows not meeting it, those SQL makes it NULL for included (an order
+with `None`).
 
 ### Query.filter
 
@@ -200,7 +212,7 @@ Narrows to rows that also meet `c`.
 ### Query.order_by
 
 ```rust
-fn order_by[T](self, col: KeyPath[R, T]) -> Query[R]
+fn order_by[T: Sql](self, col: KeyPath[R, T]) -> Query[R]
 ```
 
 Orders by `col`, smallest first, after the orders given before.
@@ -208,7 +220,7 @@ Orders by `col`, smallest first, after the orders given before.
 ### Query.order_by_desc
 
 ```rust
-fn order_by_desc[T](self, col: KeyPath[R, T]) -> Query[R]
+fn order_by_desc[T: Sql](self, col: KeyPath[R, T]) -> Query[R]
 ```
 
 Orders by `col`, largest first.
@@ -224,10 +236,12 @@ At most `n` rows.
 ### Query.clauses
 
 ```rust
-fn clauses(self) -> (String, List[SqlValue])
+fn clauses(self) -> Result[(String, List[SqlValue]), SqlError]
 ```
 
-What follows `FROM table`: the condition, the order and the limit, with their parameters.
+What follows `FROM table`: the condition, the order and the limit,
+with their parameters. An error for a `Real` column compared or
+ordered.
 
 ### Key.load
 
@@ -265,7 +279,8 @@ trait Compare[R, T] {
 Compares a column with a value of its field's type: `Todo.done.eq(false)`,
 where `Todo.done` is a `KeyPath[Todo, Bool]`.
 `eq` and `ne` match `None` too (SQL's `IS`). An order with `None` holds
-for no row.
+for no row. An order on a `Real` column, kept as its exact text, makes
+running the query an error.
 
 ### Rows
 
