@@ -1,0 +1,50 @@
+# A `MemFiles` keeps the folders `make_dir` makes: the same steps on it and
+# on the `Disk` print the same (an empty folder exists, is listed and can be
+# removed; a folder holding something can't be).
+
+[[step]]
+save = "a.strata"
+text = '''
+from std.fs use Files, Disk, MemFiles, mem_files
+
+fn steps[F: Files](mut fs: F, dir: String) -> List[String] {
+  mut out := []
+  _ := mut fs.make_dir(dir + "/empty")
+  mut out.push(f"{fs.exists(dir + "/empty")} {fs.is_dir(dir + "/empty")} {fs.list(dir + "/empty")}")
+  _ := mut fs.write(dir + "/a.txt", "a")
+  mut out.push(f"{fs.list(dir)}")
+  full := mut fs.remove(dir)
+  mut out.push(f"{full is Err} {fs.list(dir + "/a.txt") is Err}")
+  emptied := mut fs.remove(dir + "/empty")
+  mut out.push(f"{emptied is Ok} {fs.exists(dir + "/empty")}")
+  over_file := mut fs.make_dir(dir + "/a.txt")
+  over_dir := mut fs.write(dir, "x")
+  mut out.push(f"{over_file is Err} {over_dir is Err}")
+  _ := mut fs.remove(dir + "/a.txt")
+  gone := mut fs.remove(dir)
+  mut out.push(f"{gone is Ok} {fs.exists(dir)}")
+  out
+}
+
+fn main(mut disk: Disk) {
+  mut mem := mem_files([])
+  _ := mut disk.remove_all("play")
+  print(steps(mut disk, "play") == steps(mut mem, "play"))
+  mut again := mem_files([])
+  for line in steps(mut again, "play") {
+    print(line)
+  }
+}
+'''
+
+[[step]]
+strata = ["run", "a.strata"]
+stdout = '''
+true
+true true Ok([])
+Ok(["a.txt", "empty"])
+true true
+true false
+true true
+true false
+'''
