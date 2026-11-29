@@ -277,8 +277,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
-- [ ] **A new module with many loops spends 10-20 s of its edit on termination's loop-bound searches.** `verify_inputs` now builds verify's inputs from what the selection reaches (`reached_decls`), so an edit of one function with a loop in compiler/ spends about 1 s there, not 3-8 s. For new code nothing is cached, and `analyze_with` searches a bound for each loop the changed functions reach: a copy of lab-kernel's `kernel_tactics` (84 definitions, 22 loop bounds, 36 measures) spends 12-21 s in `verify: termination`, out of 34-45 s. Analysing only what the targets call, not the targets themselves, didn't help there: the loop functions call each other.
-  Where: main.verify_program (`analyze_with`), termination's loop bounds. Source: verify-inputs PR. Confidence: sure (`STRATA_TIMINGS=1`: `verify: termination: loop bounds`).
 - [ ] **`strata update` is a test-internal command: it takes a DIR, not names, and always exits 0.** `low_level` makes `update` always the internal step (`… | "update" | … => true`). `update_deps` reads `dir := get(args, 0) ?? "."` and `names := drop(args, 1)`. Errors only `print("error: " + e)`, and `code` stays 0.
   Where: main.command_line (`"update" => update_deps(…)`), main.low_level, main.update_deps. Source: review tools. Confidence: sure.
 - [ ] **Renames may miss the names inside a `CondPat`.** `patterns_renamed` renames the patterns of `match` arms, `:=` bindings, `for` loops and for-patterns. A `CondPat`'s expression is renamed only if the expression pass reaches it; not checked.
@@ -331,10 +329,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: tree.changes, diff. Source: PR #630. Confidence: sure.
 - [ ] **The claim lint is tested by examples only.** `compiler/claims` has `test` blocks and no contract. In a sample of 25 flags, 3 were false positives; rule lists and term definitions are the usual kind.
   Where: claims. Source: PR #622. Confidence: sure.
-- [ ] **A whole-std `verify --require proven` takes more than 300 s.**
-  Where: verify. Source: PR #627. Confidence: sure.
-- [ ] **Plain `verify` spends 6-9 s on compiler/ checking the program first.** It runs before the selection is used.
-  Where: main.verify_program (`verify: check the program`). Source: PR #667. Confidence: sure.
+- [ ] **A whole-std `verify --require proven` takes more than 300 s: some std.array cross-checks run for minutes.** `verify 'std.array.*' --require proven --no-cache` prints 118 verdicts and is stopped at 300 s; the solver's share is 10 s. Alone, `std.array.ArrayI32.reshape`, `.row`, `.sum_axis` and `.dot` each go past 120 s, `.add`, `.sub` and `.mul` take about 30 s; `reshape` with `--cross-check 0` is proven in 6 s. A fuzz case's step budget (`cross_checked`: 200,000) counts loop passes and calls (runtime.c `strata_step`), not the work of a builtin: a sample of the stuck run sits in `strata_concat`'s `memmove`, so a few steps on large generated arrays (a stride-0 view's `count(shape)` can be far beyond its data; `gather` does `out.grow(n)`) take minutes.
+  Where: main.cross_checked, main.fuzz_run, runtime.c `strata_step` (what a step counts), std.array.gather. Source: verify-speed PR. Confidence: sure (the time and where it goes); likely (which builtin).
 - [ ] **`docs/std` is behind std.** Regenerating it rewrites 25 pages.
   Where: docs/std. Source: PR #623. Confidence: possible.
 - [ ] **The invariants an edit's search writes are committed apart from the edit.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again. A refused second commit now fails the command (exit 1; `verify --find-invariants` exits 4).
@@ -355,8 +351,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`build-std_sqlite_untrusted` and `build-wasm_ts` fail on main.** The first faults on text that isn't UTF-8 (`sqlite3_column_text` returned text that isn't UTF-8 for a `String`, where a `NotRepresentable` is expected); the second's module imports `utf8_valid`, which the loader doesn't give ("not in a WebAssembly module: utf8_valid"). Both fail with origin/main's std and the 0.5.1 seed.
   Where: std.sqlite column reading; std.ffi's TypeScript loader / wasm runtime. Source: std-correctness. Confidence: sure.
 
-- [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
-  Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
+- [ ] **`verify --termination` spends 70-90 s in `markdown.render`'s invariant search, which finds nothing.** The whole of compiler/ takes about 120 s, `main.*` and `tour.*` about the same, as they reach it. `markdown.render`'s `while i < n` has no bound shown, so `analyze_with` encodes the function again with the search (`Methods.search` 2, `--termination` only): its loops' Houdini questions come one after another, and about 35 of them run to the 20M-unit search limit and answer `unknown` (3-6 s each, string facts: `utf8_len`, `str.in_re` ASCII tests, `str.substr`). The verdict stays unknown. Nothing of `--termination` is cached between runs, so `main.*`, `markdown.*` and `tour.*` each search it again.
+  Where: termination.analyze_with (`verify: termination: searched`), smt.drop_falsifiable, smt.infer_invariants, main.termination_file (no cache). Source: verify-speed PR. Confidence: sure (`STRATA_SOLVER_LOG`).
 
 ## From the old IDEAS.md, to reconcile
 
