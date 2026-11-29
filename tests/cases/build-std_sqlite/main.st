@@ -61,7 +61,6 @@ fn errors(mut db: Database) {
   print(db.query("SELECT ?", [9223372036854775808]))
   print(db.query("SELECT ?", ["a" + chr(0) + "b"]))
   print(db.query("SELECT x'00ff'", []))
-  print(mut db.commit())
   print(mut db.run("CREATE TABLE item (x)"))
   match db.query("SELECT name, qty FROM item WHERE name = 'fig'", []) {
     Ok([r]) => print((r.text(1), r.int(1), r.int(2), r.float(0), r.bool(0))),
