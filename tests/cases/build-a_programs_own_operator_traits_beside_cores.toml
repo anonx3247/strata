@@ -1,0 +1,186 @@
+# A program's own `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg`, `Eq` and `Ord`
+# are traits of its own, not core's operator traits (`core.ops.Add`, ...),
+# which the program then writes `ops.Add`: an operator is a method of
+# core's trait only. Before, the two were one name, so `impl ops.Add for
+# Money` and `impl Add for Money` were the same definition and one was
+# lost. Run and built.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A step that adds to a running total.
+trait Add {
+  fn added(self, total: Int) -> Int
+}
+
+/// A step that takes from a running total.
+trait Sub {
+  fn taken(self, total: Int) -> Int
+}
+
+/// Something that scales.
+trait Mul {
+  fn scaled(self) -> Int
+}
+
+/// Something that splits in parts.
+trait Div {
+  fn parts(self) -> Int
+}
+
+/// What is left over.
+trait Rem {
+  fn left(self) -> Int
+}
+
+/// The opposite of a value, said in words.
+trait Neg {
+  fn opposite(self) -> String
+}
+
+/// Two values alike in some way.
+trait Eq {
+  fn alike(self, other: Self) -> Bool
+}
+
+/// A rank among others.
+trait Ord {
+  fn rank(self) -> Int
+}
+
+/// An amount of money, in cents.
+type Money = { cents: Int }
+
+impl ops.Add for Money {
+  fn add(self, other: Money) -> Money {
+    Money { cents: self.cents + other.cents }
+  }
+}
+
+impl ops.Sub for Money {
+  fn sub(self, other: Money) -> Money {
+    Money { cents: self.cents - other.cents }
+  }
+}
+
+impl ops.Mul for Money {
+  fn mul(self, other: Money) -> Money {
+    Money { cents: self.cents * other.cents }
+  }
+}
+
+impl ops.Div for Money {
+  fn div(self, other: Money) -> Money {
+    if other.cents == 0 {
+      Money { cents: 0 }
+    } else {
+      Money { cents: self.cents / other.cents }
+    }
+  }
+}
+
+impl ops.Rem for Money {
+  fn rem(self, other: Money) -> Money {
+    if other.cents == 0 {
+      Money { cents: 0 }
+    } else {
+      Money { cents: self.cents % other.cents }
+    }
+  }
+}
+
+impl ops.Neg for Money {
+  fn neg(self) -> Money {
+    Money { cents: -self.cents }
+  }
+}
+
+impl ops.Eq for Money {
+  fn eq(self, other: Money) -> Bool {
+    self.cents == other.cents
+  }
+}
+
+impl ops.Ord for Money {
+  fn lt(self, other: Money) -> Bool {
+    self.cents < other.cents
+  }
+}
+
+impl Add for Money {
+  fn added(self, total: Int) -> Int {
+    total + self.cents
+  }
+}
+
+impl Sub for Money {
+  fn taken(self, total: Int) -> Int {
+    total - self.cents
+  }
+}
+
+impl Mul for Money {
+  fn scaled(self) -> Int {
+    self.cents * 10
+  }
+}
+
+impl Div for Money {
+  fn parts(self) -> Int {
+    self.cents / 50
+  }
+}
+
+impl Rem for Money {
+  fn left(self) -> Int {
+    self.cents % 50
+  }
+}
+
+impl Neg for Money {
+  fn opposite(self) -> String {
+    f"owe {self.cents}"
+  }
+}
+
+impl Eq for Money {
+  fn alike(self, other: Money) -> Bool {
+    self.cents % 100 == other.cents % 100
+  }
+}
+
+impl Ord for Money {
+  fn rank(self) -> Int {
+    self.cents / 100
+  }
+}
+
+/// The smallest of `a` and `b` by core's `Ord`.
+fn least[T: ops.Ord](a: T, b: T) -> T {
+  if a < b {
+    a
+  } else {
+    b
+  }
+}
+
+fn main() {
+  a := Money { cents: 150 }
+  b := Money { cents: 250 }
+  got := [(a + b).cents, (b - a).cents, (a * b).cents, (b / a).cents, (b % a).cents, (-a).cents]
+  print(f"{got} {a == b} {a < b} {least(b, a).cents}")
+  print(f"{a.added(1)} {a.taken(1)} {a.scaled()} {a.parts()} {a.left()} {a.opposite()} {a.alike(b)} {b.rank()}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = "[400, 100, 37500, 1, 100, -150] false true 150\n151 -149 1500 3 0 owe 150 true 2\n"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+out = "[400, 100, 37500, 1, 100, -150] false true 150\n151 -149 1500 3 0 owe 150 true 2\n"
+memory = true

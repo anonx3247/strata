@@ -6,15 +6,15 @@ import sys
 
 SECTIONS = [
     ("Lexical structure", "draft"),
-    ("Syntax", "waits on lab trials 3, 4, 5"),
+    ("Syntax", "draft"),
     ("The tree", "draft"),
     ("Binary format and hashing", "draft"),
     ("Names and modules", "draft"),
-    ("Types", "to write"),
-    ("Semantics", "waits on lab trials 3, 4, 5"),
+    ("Types", "draft"),
+    ("Semantics", "draft"),
     ("Verification", "waits on kernel round 2"),
-    ("Concurrency", "to write"),
-    ("Memory", "waits on the memory trial"),
+    ("Concurrency", "draft"),
+    ("Memory", "draft"),
     ("Runtime and extern c", "waits on #557"),
     ("Core library", "after section 11"),
 ]
