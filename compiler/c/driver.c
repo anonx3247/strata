@@ -262,6 +262,13 @@ int64_t timings_clock(void) {
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec + 1;
 }
 
+// The monotonic time in nanoseconds, timing on or off: the kernel's measurements.
+int64_t timings_monotonic(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
 int32_t timings_def_add(const char *name, int32_t field, int64_t amount) {
   if (timings_enabled() <= 0 || field < 0 || field >= DEF_FIELDS) return 0;
   uint64_t h = 1469598103934665603ULL;
