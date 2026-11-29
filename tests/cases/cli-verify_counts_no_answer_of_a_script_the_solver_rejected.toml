@@ -5,7 +5,8 @@
 # after the error counted as proven ("1 of 2 checks proven" here). Each
 # command is now answered (`:print-success`), so the rejected one is seen:
 # no check of such a script is proven, and the verdict says it is a bug in
-# the prover.
+# the prover. Rung 1 is off (`STRATA_STATIC=off`): it would prove these
+# checks without asking the solver.
 [[step]]
 write = "rejecting-solver"
 text = '''
@@ -23,6 +24,6 @@ text = "type Quantity = Int where 1 <= it && it <= 99\nfn keep(x: Quantity) -> Q
 
 [[step]]
 strata = ["--file", "b.strata", "verify", "--no-race", "--no-cache"]
-env = { STRATA_SOLVER = "$TMP/rejecting-solver" }
+env = { STRATA_SOLVER = "$TMP/rejecting-solver", STRATA_STATIC = "off" }
 has = ["~ halve", "0 of", "the solver rejected the script (`declare-", "line 5 column 20: unknown constant valid7 (Int))", "this is a bug in the prover"]
 lacks = ["✓ halve", "proven (", "1 of", "2 of"]

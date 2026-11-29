@@ -1,0 +1,32 @@
+# rung 1 (compiler/static_facts) proves these from ranges and branch conditions; the solver is not asked them
+[[step]]
+save = "x.strata"
+text = """
+fn third(xs: List[Int]) -> Int requires len(xs) >= 3 {
+  xs[2]
+}
+
+fn quotient(a: Int, b: Int) -> Int requires b > 0 {
+  a / b
+}
+
+fn halves(n: Natural) -> Int {
+  quotient(n, 2)
+}
+
+fn last_or_zero(xs: List[Int]) -> Int {
+  if len(xs) > 0 {
+    xs[len(xs) - 1]
+  } else {
+    0
+  }
+}
+"""
+
+[[step]]
+run = ["sh", "-c", "STRATA_STATIC_LOG=$TMP/log.tsv $STRATA --file $TMP/x.strata verify --no-cache > /dev/null && cut -f1,3,7,8 $TMP/log.tsv | sort"]
+out = """halves	proven	static	precondition of `quotient`: requires b > 0
+last_or_zero	proven	static	index in range
+quotient	proven	static	no division by zero
+third	proven	static	index in range
+"""
