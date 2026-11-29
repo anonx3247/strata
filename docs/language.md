@@ -465,7 +465,7 @@ use std.json as j                     // under another name: `j.parse(s)`
 pub fn invoice(o: Order) -> Cents { ... }
 ```
 
-- Every other module, std's included, must be imported with `use`. Only the prelude (`Option`, `Result`, `Int`, `print`, …) needs no import.
+- Every other module, std's included, must be imported with `use`. Only the prelude (`Option`, `Result`, `Int`, `print`, …) and core's names (`Task`, `Sender`, `channel`, …) need no import. A module's own definition of a core name shadows it there, and core's is then written by its module, `task.Task` (the language reference's "Modules").
   - `use m` binds the module to its last name: `use shop.orders` gives `orders.ship(x)`.
   - `use m as a` binds it to `a`.
   - `from m use x, y as z` imports names unqualified. A type comes with its constructors, and a trait with its methods.

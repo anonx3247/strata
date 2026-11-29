@@ -228,6 +228,20 @@ print((Vec2 { x: 1, y: 2 } + Vec2 { x: 3, y: 4 }).x)   // 4
 - Each `.strata` file in a folder (a binary module file) is a module named after its path: `shop/orders.strata` is `shop.orders`, and `main.strata` is the root module.
 - `view MODULE` prints one module as text, and `view --split DIR` writes the codebase as one `.st` file per module. A view that spans several modules (`view a,b`) labels each group with a `// ── module m` comment.
 - In the database, definitions are stored under qualified names, so `orders.Line` and `billing.Line` can coexist. `edit m` targets a module, and `view module:m` shows one.
+- **core's names.** Every module sees core's names as if it began with a `use` of each core module's names (`from core.task use Task, Panic`, `from core.channel use Sender, Receiver, channel`, …): `Task[Int]`, `Sender[T]`, `channel(4)` need no prefix and no import. Only core is seen so: std's names are written by path or imported.
+- **Shadowing a core name.** A name a module defines, or imports explicitly, and that a core module also defines, means the module's own there. Its definitions in the root module count in every module, since every module sees them. For that name the module sees core only as `use core` would give it: core's definition is written with its module's last name, `task.Task[Int]`, `channel.Sender[T]`, and always so in that module (a bare `Task` there is the module's own, so writing it for a task's handle is a type error). The core names the module doesn't shadow stay bare. `view` writes them the same way, so what it prints reads back as the same code, and errors name a shadowed core type with its prefix in that module.
+  ```rust
+  /// A unit of work in a queue: not a task's handle.
+  type Task[T] = { item: T, tries: Natural }
+
+  fn run(t: Task[Int]) -> Int {
+    scope {
+      h: task.Task[Int] = spawn t.item + 1
+      await h
+    }
+  }
+  ```
+- Task and channel handles are core's `core.task.Task[T]`, `core.channel.Sender[T]` and `core.channel.Receiver[T]`, whatever a module calls them: `spawn` gives a `core.task.Task`, `await` and `select` take one, and a program's own `Task[T]` is an ordinary type.
 - `examples/tasks/` has three modules (`model`, `memory`, `print`) that use each other only through their contracts.
 
 ## Mutation
