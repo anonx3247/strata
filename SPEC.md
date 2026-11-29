@@ -998,14 +998,14 @@ A name written in a definition's text refers to the one thing in scope at that p
 1. the **locals** whose binder is in scope there (section 5.4);
 2. the module's own **definitions**, including the types and atoms declared in its sums;
 3. the **imports**: the names `from … use` brings in, and the module names `use` brings in;
-4. the **prelude**: every `pub` name of the module `core`, the root module of the core package.
+4. **core's names**: every module of the core package is imported in every module, as if by `use core.task`, `use core.channel`, …, and every `pub` name of these modules is in scope bare (`Task`, `Sender`, `Option`). std has no such import: its modules are always imported by `use`.
 
-No two of these may have the same name at any point, and no rule picks between them:
+No two of the first three may have the same name at any point, and no rule picks between them:
 
 - Two definitions of a module have different names. A type, a function, a trait and a type declared in a sum all share this one set of names.
-- **No shadowing.** A binder may not take a name already in scope: not a local's, a definition's, an import's or the prelude's. `x := x.trimmed()` is an error. Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
-- An import may not bring in a name the module defines, another import brings in, or the prelude has.
-- A module may not define a name the prelude has.
+- **No shadowing.** A binder may not take a name already in scope: not a local's, a definition's, an import's or core's. `x := x.trimmed()` is an error. Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
+- An import may not bring in a name the module defines or another import brings in.
+- **Core gives way.** A module may define or import a name that core also has. In that module the bare name means the module's own, and core's is written with its core module: `task.Task`, `channel.Sender`. Core's names are keys like any other (section 3), so the two never mix.
 
 An error says which two things have the name, and where each comes from.
 
