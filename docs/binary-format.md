@@ -130,7 +130,7 @@ Payload     = 0 None | 1 Positional(list(TypeExpr)) | 2 Record(list(Field))
 
 FnDecl      = doc:list(str)  comments:list(str)  name:str  type_params:list(str)  bounds:list(Bound)
               params:list(Param)  ret:Result  requires:list(Expr)  ensures:list(Expr)
-              flags:byte  body:Expr  comptime:bool  derived:bool
+              flags:byte  [hints:list(Expr) list(Expr)]  body:Expr  comptime:bool  derived:bool
 Result      = TypeExpr | 5 names:list(str) TypeExpr     -> (next: Q, added: Int): the names, then the tuple
 Param       = name:str  ty:TypeExpr  mutable:bool  comptime:bool
 Bound       = param:str  traits:list(TypeExpr)
@@ -157,7 +157,7 @@ DeriveFnDecl = trait_name:str  function:str  derived:bool  exports:list(str str)
 ExternItem  = 0 Fn(FnDecl) | 1 Type(name:str)
 ```
 
-`module` is the dotted module path (`""` for the root module). A top-level function keeps its doc and comments on its `Decl`; `FnDecl.doc` / `comments` are for methods inside an `impl`. An inherent `impl Item { … }` has `trait_name = ""`. `derive Trait for Type { … }` is an `ImplDecl` with `derived` set (its `methods` are the ones written by hand); `comptime fn` and `derived fn` set those flags of `FnDecl`; its `flags` byte is the sum of `1` for `terminates`, `2` for `noalloc`, `4` for a `law` and `8` for `blocking` (so a file that stored it as a `bool` reads the same), `derivable(t: Record) trait …` the trait's `derivable`. `derive Trait for function` (a lowercase name after `for`) is a `DeriveFnDecl` with `derived` set and no `exports` or `files` (what deriving makes, held only in memory: each exported symbol with its function, each file's extension with the function giving its part); its header `kind` is `8`. `items` is none for `use m` (the module, bound to `alias` or its last name) and the names of `from m use x, y as z` otherwise. An `extern c fn` is an `ExternItem.Fn` whose `FnDecl` has no body (`()`, so it has no body part) and whose name is the C symbol; `extern c type` is `ExternItem.Type`; `extern python "m" fn` is an `ExternItem.Fn` with the `Lang` `Python("m")`. Its header `kind` is `6`. `capability Name { ... }` is a `CapabilityDecl` (its functions written without `self`; their bodies are its body part, in order), `capability trait` sets the trait's `capability`, and a test's `params` are the capabilities it asks for.
+`module` is the dotted module path (`""` for the root module). A top-level function keeps its doc and comments on its `Decl`; `FnDecl.doc` / `comments` are for methods inside an `impl`. An inherent `impl Item { … }` has `trait_name = ""`. `derive Trait for Type { … }` is an `ImplDecl` with `derived` set (its `methods` are the ones written by hand); `comptime fn` and `derived fn` set those flags of `FnDecl`; its `flags` byte is the sum of `1` for `terminates`, `2` for `noalloc`, `4` for a `law`, `8` for `blocking` and `16` when the clauses' hints follow (`requires p by auto(l(x), …)`: one per `requires`, then one per `ensures`, `()` for a clause without one) (so a file that stored it as a `bool` reads the same), `derivable(t: Record) trait …` the trait's `derivable`. `derive Trait for function` (a lowercase name after `for`) is a `DeriveFnDecl` with `derived` set and no `exports` or `files` (what deriving makes, held only in memory: each exported symbol with its function, each file's extension with the function giving its part); its header `kind` is `8`. `items` is none for `use m` (the module, bound to `alias` or its last name) and the names of `from m use x, y as z` otherwise. An `extern c fn` is an `ExternItem.Fn` whose `FnDecl` has no body (`()`, so it has no body part) and whose name is the C symbol; `extern c type` is `ExternItem.Type`; `extern python "m" fn` is an `ExternItem.Fn` with the `Lang` `Python("m")`. Its header `kind` is `6`. `capability Name { ... }` is a `CapabilityDecl` (its functions written without `self`; their bodies are its body part, in order), `capability trait` sets the trait's `capability`, and a test's `params` are the capabilities it asks for.
 
 ### Types
 
@@ -234,6 +234,8 @@ Stmt    = 0 Let(Pattern, option(TypeExpr), Expr)   1 Var(name:str, option(TypeEx
                                                              its invariants); a function's, its body's first
         | 14 AssertBy(cond:Expr, proof:Expr)                 assert e by law(args), assert e by { steps } (verify only)
         | 15 Lemma(name:str, cond:Expr, proof:Expr)          lemma h: e by law(args), lemma h: e by { steps } (a proof step)
+        | 16 Invariant(Expr, hint:Expr)                      `invariant e by auto(l(x), …)`: 12 with its hint
+        | 17 Decreases(Expr, hint:Expr)                      `decreases e by auto(l(x), …)`: 13 with its hint
 
 Pattern = 0 Wild   1 Bind(str)   2 Int(int)   3 Str(str)   4 Bool(bool)
         | 5 Ctor(name:str, CtorPat)

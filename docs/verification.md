@@ -577,6 +577,27 @@ fn total(ts: List[Tree]) -> Int where it >= 0 {
 
 Without the `assert … by`, the invariant `s >= 0` isn't proven after a pass, because the solver knows nothing of `size(ts[i])`.
 
+A contract clause can name the laws it needs: an `ensures`, `requires`, `decreases`, loop `invariant` or `assert` may end in `by auto(law1(args), law2(args), …)`. The laws are for that clause alone. The solver gets each law's `ensures` as a fact, its `requires` checked where the clause is, in the clause's own query and in no other. For an `ensures`, the kernel tries first: the clause is a law of its own (`law strata_ensures_K_of_F(params) requires … ensures p` with `F(params)` for `it`), proven by the kernel's `auto` with the laws as its rewrite rules. So an obligation is closed by the static step, else the kernel, else the solver, and its line says which (`[kernel 1, z3 1]`). The kernel isn't asked for a function with `mut` parameters or named results, nor for the other clauses: they depend on where in the body they are.
+
+```rust
+fn doubled(t: Tree) -> Int
+  ensures it >= 0 by auto(size_natural(t)) {
+  size(t) + size(t)
+}
+
+fn total(ts: List[Tree]) -> Int {
+  mut s := 0
+  for t in ts
+    invariant s >= 0 {
+    assert size(t) >= 0 by auto(size_natural(t))
+    s += size(t)
+  }
+  s
+}
+```
+
+A requires's laws are checked at each call, with the arguments for the parameters. `assert e by auto(…)` is a plain `assert`, with the laws' facts: unlike `assert e by law(args)`, its query keeps the function's other facts. `strata view` hides the hints, as it hides the other proof material; `--proofs` shows them, and `strata edit` keeps them.
+
 `lemma h: e by law(args)` and `lemma h: e by { steps }` are steps of a proof: in a law's body, or among the steps of an `assert … by`. Like `assert … by`, `e` is proven from the steps alone. The fact is then named `h`, so later steps can use it (`simplify(h)`, or `h` alone as a step that finishes the goal). In the kernel a `lemma` step is a `have` with that name; for the solver it is an `assert … by`. Outside a proof, `check` reports it.
 
 ```rust

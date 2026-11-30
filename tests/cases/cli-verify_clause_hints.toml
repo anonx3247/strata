@@ -1,0 +1,132 @@
+# A contract clause may end in `by auto(laws…)`: the laws are the facts of
+# that clause alone. An `ensures` with a hint goes to the kernel's `auto`
+# first (as a law of its own), then to the solver; the other clauses (a
+# `requires` at each call, a loop's `invariant`, an `assert`) to the
+# solver, with the laws' `ensures` as facts. Views hide the hints and
+# `--proofs` shows them; `edit` keeps them.
+
+[[step]]
+write = "p/strata.toml"
+text = '''
+name = "p"
+auto_commit = false
+'''
+
+[[step]]
+strata = ["--file", "p/hints.strata", "edit", "--no-search"]
+text = '''
+pub type Tree =
+  | Leaf
+  | Node { left: Tree, value: Int, right: Tree }
+
+pub fn size(t: Tree) -> Int {
+  match t {
+    Leaf => 0,
+    Node { left, right, .. } => size(left) + 1 + size(right),
+  }
+}
+
+/// A tree's size is never negative: by induction on the tree.
+pub law size_natural(t: Tree)
+  ensures size(t) >= 0 {
+  match t {
+    Leaf => simplify(),
+    Node { left, right, .. } => {
+      assert size(left) >= 0 by size_natural(left)
+      assert size(right) >= 0 by size_natural(right)
+      auto()
+    },
+  }
+}
+
+/// The kernel's `auto` proves the first `ensures`; the solver the second.
+pub fn twice(n: Int) -> Int
+  requires n > 0
+  ensures it > n by auto()
+  ensures it >= 0 {
+  n + n
+}
+
+/// Not the kernel's (its `auto` can't use the law here): the solver's, with
+/// the law's fact.
+pub fn doubled(t: Tree) -> Int
+  ensures it >= 0 by auto(size_natural(t)) {
+  size(t) + size(t)
+}
+
+/// The `requires` is checked at each call, with the law for `t`.
+pub fn half_size(t: Tree) -> Int
+  requires size(t) >= 0 by auto(size_natural(t))
+  ensures it >= 0 {
+  size(t) / 2
+}
+
+pub fn quarter_size(t: Tree) -> Int {
+  half_size(t) / 2
+}
+
+pub fn total(ts: List[Tree]) -> Int {
+  mut s := 0
+  for t in ts
+    invariant s >= 0 {
+    assert size(t) >= 0 by auto(size_natural(t))
+    s += size(t)
+  }
+  s
+}
+
+pub fn countdown(n: Int) -> Int
+  requires n >= 0 {
+  mut i := n
+  while i > 0
+    invariant i >= 0 by auto(size_natural(Leaf))
+    decreases i by auto(size_natural(Leaf)) {
+    i -= 1
+  }
+  i
+}
+'''
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "cd p && STRATA_CACHE=$TMP/cache $STRATA verify --no-race 2>&1"]
+has = [
+  "✓ hints.twice              proven (2 checks)  [kernel 1, z3 1]",
+  "✓ hints.doubled            proven (1 check)  [z3 1]",
+  "✓ hints.half_size          proven (1 check)  [z3 1]",
+  "✓ hints.quarter_size       proven (1 check)  [z3 1]",
+  "✓ hints.total              proven (3 checks)  [z3 3]",
+  "✓ hints.countdown          proven (5 checks)  [z3 5]",
+  "obligations: 2 kernel, 0 static, 12 z3, 0 fuzzed, 0 refuted, 0 failed proofs, 0 unknown",
+]
+
+[[step]]
+strata = ["--file", "p/hints.strata", "view", "hints.twice"]
+has = ["  ensures it > n\n"]
+lacks = ["by auto"]
+
+[[step]]
+strata = ["--file", "p/hints.strata", "view", "hints.twice", "--proofs"]
+has = ["  ensures it > n by auto()\n"]
+
+[[step]]
+strata = ["--file", "p/hints.strata", "view", "hints.doubled", "--proofs"]
+has = ["  ensures it >= 0 by auto(size_natural(t))"]
+
+# a default edit of the view keeps the hidden hint
+[[step]]
+strata = ["--file", "p/hints.strata", "edit", "--no-search"]
+text = '''
+/// The kernel's `auto` proves the first `ensures`; the solver the second.
+pub fn twice(n: Int) -> Int
+  requires n > 0
+  ensures it > n
+  ensures it >= 0 {
+  n + n + 0
+}
+'''
+any_code = true
+
+[[step]]
+strata = ["--file", "p/hints.strata", "view", "hints", "--proofs"]
+has = ["  ensures it > n by auto()\n", "  n + n + 0"]
