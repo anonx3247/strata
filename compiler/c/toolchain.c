@@ -113,6 +113,13 @@ static const char *CPU = "apple-m1";
 
 const char *toolchain_triple(void) { return TRIPLE; }
 
+// Target features beyond the CPU's, from STRATA_TARGET_FEATURES (`+bf16`:
+// BFCVT for BF16, on an M2 or later): a lab trial's switch, off by default.
+static const char *features(void) {
+  const char *f = getenv("STRATA_TARGET_FEATURES");
+  return f ? f : "";
+}
+
 // What an object `toolchain_object` makes depends on besides its IR and
 // optimization level: LLVM's version and what it compiles for. Part of the
 // keys of the objects the caches keep by their IR (std's library, core.rt),
@@ -122,7 +129,7 @@ const char *toolchain_settings(void) {
   static char s[160];
   unsigned major, minor, patch;
   LLVMGetVersion(&major, &minor, &patch);
-  snprintf(s, sizeof s, "LLVM %u.%u.%u %s %s PIC SelectionDAG", major, minor, patch, TRIPLE, CPU);
+  snprintf(s, sizeof s, "LLVM %u.%u.%u %s %s%s PIC SelectionDAG", major, minor, patch, TRIPLE, CPU, features());
   return s;
 }
 
@@ -177,7 +184,7 @@ int32_t toolchain_object(const char *ir, const char *out, int32_t opt) {
   toolchain_frame_pointers(mod);
   // position-independent, as every macOS executable
   LLVMTargetMachineRef tm =
-      LLVMCreateTargetMachine(target, triple, CPU, "", level_of(opt), LLVMRelocPIC, LLVMCodeModelDefault);
+      LLVMCreateTargetMachine(target, triple, CPU, features(), level_of(opt), LLVMRelocPIC, LLVMCodeModelDefault);
   toolchain_selection(tm);
   char *layout = LLVMCopyStringRepOfTargetData(LLVMCreateTargetDataLayout(tm));
   LLVMSetDataLayout(mod, layout);
@@ -658,7 +665,7 @@ static char *compile_part(const char *ir, size_t size, const char *out, int32_t 
   LLVMSetTarget(mod, TRIPLE);
   toolchain_frame_pointers(mod);
   LLVMTargetMachineRef tm =
-      LLVMCreateTargetMachine(target, TRIPLE, CPU, "", level_of(opt), LLVMRelocPIC, LLVMCodeModelDefault);
+      LLVMCreateTargetMachine(target, TRIPLE, CPU, features(), level_of(opt), LLVMRelocPIC, LLVMCodeModelDefault);
   toolchain_selection(tm);
   LLVMTargetDataRef td = LLVMCreateTargetDataLayout(tm);
   char *layout = LLVMCopyStringRepOfTargetData(td);
