@@ -98,7 +98,7 @@ fn main(clock: SystemClock, net: Net) -> Result[(), NetError] {
     },
   }
   out := race {
-    serve(listener, handle) as e => [f"server stopped: {e}"],
+    serve(listener, handle, clock) as e => [f"server stopped: {e}"],
     calls(clock, net, port) as xs => xs,
   }
   for line in out {
