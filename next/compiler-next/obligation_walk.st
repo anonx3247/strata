@@ -20,7 +20,11 @@ use lower_index.{PrimitiveEntry, TraitMethodEntry, entry_of, key_text, build_ind
 
 use lower_numbers.{integer_kind}
 
-use interim_hashes.{interim_code_hash, interim_interface_hash, interim_stamp}
+use hashes.{interface_hash, code_hash, hash_of}
+
+use sha256.{hexadecimal}
+
+use bytes.{text_bytes}
 
 use smt_terms.{
   Sort, IntegerSort, BooleanSort, SequenceSort, DatatypeSort, Standing, Operator, Apply,
@@ -35,8 +39,6 @@ use obligations.{
   Stated, ObligationKind, CalleeRequires, EnsuresAtReturn, RefinementGiven, Asserted, InvariantOnEntry, InvariantAfterPass,
   LawHolds, IntegerInRange, DivisorNotZero, IndexInRange, PanicUnreachable, Terminates, RequiresCanBeMet,
 }
-
-use verdict.{Verdict, Unknown, NeedsKernel}
 
 use logic_sorts.{Logic, find_logic_keys, sort_of, machine_integer, integer_range, whole_constructor, type_definition_of}
 
@@ -464,6 +466,11 @@ fn oblige_constant(mut _walk: Walk, _frame: Frame, _kind: ObligationKind, _node:
   oblige(mut _walk, _frame, _kind, _node, goal, _blocked)
 }
 
+/// Why an obligation with a written proof is not stated to the ladder (SPEC.md 8.2): its proof goes to the kernel alone.
+pub fn kernel_reason() -> String {
+  "its written proof goes to the kernel"
+}
+
 /// The hash of a run that keeps no verdict.
 fn no_hash() -> String {
   "00000000000000000000000000000000"
@@ -475,7 +482,7 @@ fn interface_stamp(mut _walk: Walk, _key: String) -> String {
     Some(found) => found,
     None => {
       text := match _walk.places.get(_key) {
-        Some(placed) => if _walk.hashing { interim_interface_hash(placed.module, placed.top) } else { no_hash() },
+        Some(placed) => if _walk.hashing { hexadecimal(interface_hash(placed.module, placed.top)) } else { no_hash() },
         None => no_hash(),
       }
       mut _walk.interface_hashes.insert(_key, text)
@@ -1106,7 +1113,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   all_plain := signature.parameters.all(parameter -> parameter.mode != Mutable)
   match signature.body {
     Some(body) => if all_plain && _frame.depth < 2 && layout.body >= 0 && ends_plainly(mut _walk, name, mut asking) {
-      code := if _walk.hashing { interim_code_hash(placed.module, placed.top) } else { no_hash() }
+      code := if _walk.hashing { hexadecimal(code_hash(placed.module, placed.top)) } else { no_hash() }
       mut inside := frame_for(_frame, placed.module, name, BodyFrame { callee: name }, code, node)
       mut inside.env = callee.env
       mut inside.before = callee.env
@@ -1644,7 +1651,7 @@ fn run(mut _walk: Walk, mut _frame: Frame, _statement: Statement, _start: Int) {
     },
     Assert { condition, proof } => {
       goal := eval(mut _walk, mut _frame, condition, _start)
-      oblige(mut _walk, _frame, Asserted, node, goal, if proof is Some(_) { Some("its written proof goes to the kernel") } else { None })
+      oblige(mut _walk, _frame, Asserted, node, goal, if proof is Some(_) { Some(kernel_reason()) } else { None })
       origin := origin_at(_frame, node)
       code := _frame.code
       take_fact(mut _walk, mut _frame, origin, code, goal)
@@ -1865,7 +1872,7 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   }
   layout := layout_of(_placed)
   name := key_text(Key { module: _placed.module, id: _placed.function.id })
-  code := if _walk.hashing { interim_code_hash(_placed.module, _placed.top) } else { no_hash() }
+  code := if _walk.hashing { hexadecimal(code_hash(_placed.module, _placed.top)) } else { no_hash() }
   mut fresh_terms := empty_terms()
   mut _walk.yes = boolean(mut fresh_terms, true)
   mut _walk.no = boolean(mut fresh_terms, false)
@@ -1942,7 +1949,7 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   body_node := node_at(body, layout.body)
   match _placed.function.form {
     Law { proof, .. } => {
-      oblige(mut _walk, frame, LawHolds, body_node, value, if proof is Some(_) { Some("its written proof goes to the kernel") } else { None })
+      oblige(mut _walk, frame, LawHolds, body_node, value, if proof is Some(_) { Some(kernel_reason()) } else { None })
     },
     _ => state_ensures(mut _walk, mut frame, value, body_node),
   }
@@ -1950,7 +1957,7 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   for callee in _walk.relied_on.sorted() {
     mut dependencies.push(interface_stamp(mut _walk, callee))
   }
-  stamp := if _walk.hashing { interim_stamp(dependencies) } else { no_hash() }
+  stamp := if _walk.hashing { hexadecimal(hash_of(text_bytes(join(dependencies, "")))) } else { no_hash() }
   mut restamped: List[Stated] = []
   mut index := 0
   for stated in _walk.stated {
@@ -1999,7 +2006,6 @@ pub fn provable(_walk: Walk, _package: Package) -> List[Placed] {
   found
 }
 
-/// A written proof's verdict from rung 3. The kernel's translation from the stored tree is not joined yet: until it is, the obligation is unknown and says so.
 /// What a refutation of an obligation rests on that the encoder did not read, when it rests on any: such a refutation is no counterexample.
 pub fn doubt_of(_walk: Walk, _obligation: Obligation) -> Option[String] {
   mut roots: List[Int] = [_obligation.goal]
@@ -2014,8 +2020,4 @@ pub fn doubt_of(_walk: Walk, _obligation: Obligation) -> Option[String] {
     }
   }
   None
-}
-
-pub fn prove_by_kernel(_obligation: Obligation, _proof: Expression) -> Verdict {
-  Unknown { reason: NeedsKernel }
 }

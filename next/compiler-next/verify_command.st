@@ -1,4 +1,4 @@
-//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--cache] [--times] [--z3 PATH]` (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
+//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--times] [--scripts] [--z3 PATH]` (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict.
 
 use core.interim.{print_line, print_error_line, run_program}
 
@@ -18,13 +18,15 @@ use verdict.{Static, Refuted, Unknown, NotEncoded}
 
 use proof_cache.{empty_cache, prover_version, load, save}
 
-use ladder.{Settings, Outcome}
+use ladder.{Settings, Outcome, NotAsked}
 
-use obligations.{Stated}
+use kernel_translate.{Translator, translator_for, prove_with}
+
+use obligations.{Stated, LawHolds}
 
 use verify.{Line, read_options, verify_stated, counts_of, accepted, report}
 
-use obligation_walk.{Walk, Placed, start_walk, walk_function, provable, doubt_of}
+use obligation_walk.{Walk, Placed, start_walk, walk_function, provable, doubt_of, kernel_reason}
 
 /// The milliseconds since 1970, asked of `perl`: the interim world has no clock. 0 when it can't be asked.
 fn milliseconds() -> Int {
@@ -136,7 +138,7 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
   settings := Settings { solver: solver_path, budget: default_budget(), prover: prover_version(), only: options.rung }
   timed := given.contains("--times")
   selector := selector_of(given)
-  keeps := given.contains("--cache")
+  keeps := !given.contains("--no-cache")
   mut cache := if keeps { load(_folder, prover: prover_version()) } else { empty_cache(prover_version()) }
   mut walk := start_walk(_packages, keeps)
   if options.list_assumed {
@@ -145,6 +147,7 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
     }
   }
   mut lines: List[Line] = []
+  mut translator: Option[Translator] = None
   for placed in provable(walk, package) {
     name := shown_name(walk, placed)
     wanted := match selector {
@@ -175,6 +178,30 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
             None => None,
           },
           _ => None,
+        }
+        by_kernel := match stated.get(asked_at) {
+          Some(asked) => asked.kind == LawHolds && asked.blocked == Some(kernel_reason()),
+          None => false,
+        }
+        if by_kernel {
+          found: Option[Translator] = match translator {
+            Some(kept) => Some(kept),
+            None => match translator_for(_packages) {
+              Ok(begun) => Some(begun),
+              Err(_) => None,
+            },
+          }
+          match found {
+            Some(ready) => {
+              mut prover := ready
+              proven := prove_with(mut prover, Key { module: placed.module, id: placed.function.id })
+              translator = Some(prover)
+              mut decided.push(Line { ...line, outcome: Outcome { verdict: proven, how: NotAsked }, finding: None })
+            },
+            None => mut decided.push(line),
+          }
+          asked_at += 1
+          continue
         }
         match doubt {
           Some(role) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason: f"no counterexample: it rests on {role}" } }, how: line.outcome.how }, finding: None }),
