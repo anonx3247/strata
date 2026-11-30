@@ -1,13 +1,6 @@
 //! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i1` or nothing.
 
-use mir.{
-  Program, Routine, BasicBlock, Instruction, Operation, Terminator, ValueType, ForeignFunction, Signature, signature_of,
-  ArithmeticOperator, Comparison, Word, Bit, Nothing,
-  WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned,
-  Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned,
-  WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress, Dup, Drop,
-  Jump, Branch, ReturnValue, ReturnNothing, Unreachable,
-}
+use mir.{Program, Routine, Instruction, Terminator, ValueType, ForeignFunction, signature_of, ArithmeticOperator, Comparison, Word, Bit, Nothing, WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned, Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned, WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress, Dup, Drop, Jump, Branch, ReturnValue, ReturnNothing, Unreachable}
 
 fn type_text(_type: ValueType) -> String {
   match _type {
@@ -33,9 +26,10 @@ fn hex_digit(_value: Int) -> String {
 /// A text as the bytes of an LLVM `c"…"` constant: every byte as `\XX`.
 fn escaped_bytes(_text: String) -> String {
   mut parts: List[String] = []
+  escape := String.from_code_point(92) or ""
   for byte in _text.bytes() {
     value := Int(byte)
-    mut parts.push("\\" + hex_digit(value / 16) + hex_digit(value % 16))
+    mut parts.push(escape + hex_digit(value / 16) + hex_digit(value % 16))
   }
   concat(parts)
 }

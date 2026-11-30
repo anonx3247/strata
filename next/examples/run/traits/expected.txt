@@ -1,0 +1,7 @@
+15
+shape of area 12
+shape: a square of side 3
+shape of area 3
+15
+told: a square of side 3
+3 a

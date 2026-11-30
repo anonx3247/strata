@@ -8,6 +8,14 @@ pub type Primitive = { pub key: String, pub template: String, pub world: Bool }
 /// A core type, member or atom that prints as one of the lab's own.
 pub type NativeName = { pub key: String, pub lab: String }
 
+/// How the program's `main` ends it: with nothing, with an exit code, or
+/// with a `Result` whose `Err` is printed on standard error and exits with 1
+/// (`code` says its `Ok` holds an exit code).
+pub type Ending =
+  | EndsPlain
+  | EndsWithCode
+  | EndsWithResult { pub code: Bool }
+
 /// Every function primitive. A key is tried from the most exact to the least:
 /// `core.text.slice` (module and name), then `slice`; for an impl's method
 /// `Index.List.at` (trait, target, method), then `Add.add`, with the module
@@ -77,6 +85,7 @@ pub fn primitives() -> List[Primitive] {
     pure_primitive("get", "get($0, $1)"),
     pure_primitive("contains", "contains($0, $1)"),
     pure_primitive("insert", "mut $0.insert($1, $2)"),
+    pure_primitive("Set.insert", "mut $0.insert($1)"),
     pure_primitive("remove", "mut $0.remove($1)"),
     pure_primitive("keys", "keys($0)"),
     pure_primitive("values", "values($0)"),
@@ -133,7 +142,43 @@ pub fn primitives() -> List[Primitive] {
     world_primitive("is_folder", "interim__is_folder(world, $0)"),
     world_primitive(
       "run_program",
-      "interim__run_program(world, $0, $1, $2)",
+      "interim__run_program(world, $0, $1, $2, \"\")",
+    ),
+    world_primitive(
+      "run_program_in",
+      "interim__run_program(world, $0, $1, $2, $3)",
+    ),
+    world_primitive(
+      "print_error_line",
+      "interim__print_error_line(world, $0)",
+    ),
+    world_primitive(
+      "environment_variable",
+      "interim__environment_variable(world, $0)",
+    ),
+    world_primitive(
+      "core.interim.read_bytes",
+      "interim__read_bytes(world, $0)",
+    ),
+    world_primitive(
+      "core.interim.write_bytes",
+      "interim__write_bytes(world, $0, $1)",
+    ),
+    world_primitive(
+      "remove_file",
+      "interim__remove_file(world, $0)",
+    ),
+    world_primitive(
+      "make_folder",
+      "interim__make_folder(world, $0)",
+    ),
+    world_primitive(
+      "file_exists",
+      "interim__file_exists(world, $0)",
+    ),
+    pure_primitive(
+      "text_of_bytes",
+      "(match interim__text_of_bytes($0) { Ok(text) => Ok(text), Err(at) => Err(Core_text__InvalidUtf8 { at: at }) })",
     ),
   ]
 }
@@ -194,23 +239,36 @@ fn all_digits(_text: String, _from: Int) -> Bool {
   digits
 }
 
-/// The lab definitions the `world` primitives call, and the lab `main` that
-/// makes the `world`. `entry` is the lab call of the program's `main`;
-/// `returns_code` says it gives an exit code.
-pub fn prelude(_entry: String, _returns_code: Bool) -> String {
-  start := if _returns_code {
-    "  let code: Int = "
+/// The lines of the lab `main` that call `entry`, the program's `main`, and
+/// give the exit code.
+pub fn start_lines(_entry: String, _ending: Ending) -> String {
+  match _ending {
+    EndsPlain => "  " + _entry + ";\n  0\n",
+    EndsWithCode => "  let code: Int = "
       + _entry
-      + ";\n  if code < 0 || code > 255 { 1 } else { code }\n"
-  } else {
-    "  " + _entry + ";\n  0\n"
+      + ";\n  if code < 0 || code > 255 { 1 } else { code }\n",
+    EndsWithResult { code } => "  match "
+      + _entry
+      + " {\n    Ok(given) => "
+      + if code {
+        "if given < 0 || given > 255 { 1 } else { given }"
+      } else {
+        "0"
+      }
+      + ",\n    Err(problem) => {\n      interim__print_error_line(world, to_string(problem));\n      1\n    },\n  }\n",
   }
+}
+
+/// The lab definitions the `world` primitives call, and the lab `main` that
+/// makes the `world` and runs `start`, lines that give the exit code.
+pub fn lab_prelude(_start: String) -> String {
   join(
     [
+      "from std.io use Console",
       "from std.fs use Disk, Files",
       "from std.process use Process, Environment, Launcher, Commands, ExitCode",
       "",
-      "type Interim__World = { disk: Disk, process: Process, launcher: Launcher }",
+      "type Interim__World = { console: Console, disk: Disk, process: Process, launcher: Launcher }",
       "",
       "fn interim__read_file(world: Interim__World, path: String) -> Result[String, String] {",
       "  match world.disk.read(path) { Ok(text) => Ok(text), Err(problem) => Err(to_string(problem)) }",
@@ -219,6 +277,38 @@ pub fn prelude(_entry: String, _returns_code: Bool) -> String {
       "fn interim__write_file(world: Interim__World, path: String, text: String) -> Result[(), String] {",
       "  mut disk := world.disk;",
       "  match mut disk.write(path, text) { Ok(_) => Ok(()), Err(problem) => Err(to_string(problem)) }",
+      "}",
+      "",
+      "fn interim__read_bytes(world: Interim__World, path: String) -> Result[List[Int], String] {",
+      "  match world.disk.read_bytes(path) { Ok(bytes) => Ok(bytes), Err(problem) => Err(to_string(problem)) }",
+      "}",
+      "",
+      "fn interim__write_bytes(world: Interim__World, path: String, bytes: List[Int]) -> Result[(), String] {",
+      "  mut disk := world.disk;",
+      "  match mut disk.write_bytes(path, bytes) { Ok(_) => Ok(()), Err(problem) => Err(to_string(problem)) }",
+      "}",
+      "",
+      "fn interim__remove_file(world: Interim__World, path: String) -> Result[(), String] {",
+      "  mut disk := world.disk;",
+      "  match mut disk.remove(path) { Ok(_) => Ok(()), Err(problem) => Err(to_string(problem)) }",
+      "}",
+      "",
+      "fn interim__make_folder(world: Interim__World, path: String) -> Result[(), String] {",
+      "  mut disk := world.disk;",
+      "  match mut disk.make_dir(path) { Ok(_) => Ok(()), Err(problem) => Err(to_string(problem)) }",
+      "}",
+      "",
+      "fn interim__file_exists(world: Interim__World, path: String) -> Bool {",
+      "  world.disk.exists(path)",
+      "}",
+      "",
+      "fn interim__print_error_line(world: Interim__World, text: String) {",
+      "  mut console := world.console;",
+      "  mut console.eprint(text)",
+      "}",
+      "",
+      "fn interim__environment_variable(world: Interim__World, name: String) -> Option[String] {",
+      "  world.process.var(name)",
       "}",
       "",
       "fn interim__arguments(world: Interim__World) -> List[String] {",
@@ -233,17 +323,62 @@ pub fn prelude(_entry: String, _returns_code: Bool) -> String {
       "  world.disk.is_dir(path)",
       "}",
       "",
-      "fn interim__run_program(world: Interim__World, program: String, arguments: List[String], input: String) -> Result[(Int, String, String), String] {",
+      "fn interim__run_program(world: Interim__World, program: String, arguments: List[String], input: String, folder: String) -> Result[(Int, String, String), String] {",
       "  mut launcher := world.launcher;",
-      "  match mut launcher.run_with(program, arguments, \"\", std.process.RunOptions { input: input }) {",
+      "  match mut launcher.run_with(program, arguments, folder, std.process.RunOptions { input: input }) {",
       "    Ok(finished) => Ok((finished.code, finished.out, finished.err)),",
       "    Err(problem) => Err(problem),",
       "  }",
       "}",
       "",
-      "fn main(disk: Disk, process: Process, launcher: Launcher) -> ExitCode {",
-      "  let world: Interim__World = Interim__World { disk: disk, process: process, launcher: launcher };",
-      start + "}",
+      "fn interim__text_of_bytes(bytes: List[Int]) -> Result[String, Int] {",
+      "  mut text := \"\";",
+      "  mut at := 0;",
+      "  while at < len(bytes) {",
+      "    let first: Int = bytes[at];",
+      "    mut size := 1;",
+      "    mut code := first;",
+      "    if first >= 128 {",
+      "      if first >= 194 && first < 224 {",
+      "        size = 2;",
+      "        code = first - 192",
+      "      } else if first >= 224 && first < 240 {",
+      "        size = 3;",
+      "        code = first - 224",
+      "      } else if first >= 240 && first < 245 {",
+      "        size = 4;",
+      "        code = first - 240",
+      "      } else {",
+      "        return Err(at)",
+      "      };",
+      "      if at + size > len(bytes) {",
+      "        return Err(at)",
+      "      };",
+      "      mut step := 1;",
+      "      while step < size {",
+      "        let more: Int = bytes[at + step];",
+      "        if more < 128 || more >= 192 {",
+      "          return Err(at)",
+      "        };",
+      "        code = code * 64 + (more - 128);",
+      "        step += 1",
+      "      };",
+      "      if (size == 3 && code < 2048) || (size == 4 && code < 65536) || code > 1114111 || (code >= 55296 && code <= 57343) {",
+      "        return Err(at)",
+      "      }",
+      "    };",
+      "    if first < 0 || code < 0 || code > 1114111 {",
+      "      return Err(at)",
+      "    };",
+      "    text += chr(code);",
+      "    at += size",
+      "  };",
+      "  Ok(text)",
+      "}",
+      "",
+      "fn main(console: Console, disk: Disk, process: Process, launcher: Launcher) -> ExitCode {",
+      "  let world: Interim__World = Interim__World { console: console, disk: disk, process: process, launcher: launcher };",
+      _start + "}",
       "",
     ],
     "\n",

@@ -14,7 +14,9 @@ fn first_line(path: String, cap files: Files) -> String ! IoError {
 }
 
 fn report(cap io: { console: Console, files: Files }) {
-  io.console.print("checked")
+  if io.files.exists("notes.txt") {
+    io.console.print("checked")
+  }
 }
 
 fn main(cap console: Console, cap files: Files, cap process: Process) {

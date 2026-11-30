@@ -124,6 +124,7 @@ pub law lex_render(_text: String)
     Ok(tokens) => forces_some_space(tokens) || renders_back(text_bytes(_text)),
     Err(_) => true,
   }
+  by ?proof_of_lex_render
 
 /// The tokens of `text`, ending with `End`, or the first error.
 pub fn lex(_text: String) -> Result[List[Token], LexError] {
@@ -1700,6 +1701,7 @@ pub law identifiers_are_not_keywords(_text: String)
 /// Section 1.11: a string's value survives rendering.
 pub law strings_round_trip(_value: String)
   holds string_value(render_string(_value)) == Some(_value)
+  by ?proof_of_strings_round_trip
 
 /// The value of a string literal's text; `None` when the text is no string
 /// literal.
@@ -1725,6 +1727,7 @@ pub fn string_value(_text: String) -> Option[String] {
 pub law numbers_round_trip(_number: LiteralNumber)
   requires is_canonical_number(_number)
   holds literal_value(render_number(_number)) == Some(_number)
+  by ?proof_of_numbers_round_trip
 
 /// A literal's value in the one form `lex` gives: `Small` below 2^64, else
 /// `Large` bytes with no zero byte at the most significant end.
@@ -1760,6 +1763,7 @@ pub fn literal_value(_text: String) -> Option[LiteralNumber] {
 /// Section 1.11: the layout rules only ever drop newlines.
 pub law layout_drops_only_newlines(_tokens: List[Token])
   holds without_newlines(layout(_tokens)) == without_newlines(_tokens)
+  by ?proof_of_layout_drops_only_newlines
 
 /// Tokens without their newlines.
 pub fn without_newlines(_tokens: List[Token]) -> List[Token] {

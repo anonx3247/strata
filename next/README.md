@@ -18,7 +18,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
     - `laws`: the laws of section 3 as checks of a stored package; `purity`: the pure functions, over the stored calls; `dump`: a stored definition as lines; `elaborate_tests`: the tests.
   - `lab_backend`: a throwaway backend, a program of stored packages printed as one lab source text (`emit`); `lab_primitives` holds the lab code of each core primitive; `lab_backend_samples` are stored programs built by hand, for its tests.
   - `files`: a package folder read as modules' texts.
-  - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`.
+  - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`, `next test DIR [FILTER]` (each test of the package run in a program of its own run: its name, the first line of its description, `ok` or `failed`; exit 1 when one failed). It reads core (`--core`, `$NEXT_CORE`, else `next/core`), then std when its folder is there (`--std`, `$NEXT_STD`, else `std` beside core), then the package.
 - `prover/`: verification's rungs 1 and 2 (SPEC.md section 8), in the new language, a package of its own until it joins the compiler. `next0 run next/prover` runs each part on sample terms beside z3. `GAPS.md` lists what the new compiler refused on the way.
   - `terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
   - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
@@ -35,6 +35,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
 - `core/`: the interim core library in the new language (section 12.1's modules): `Int`, `Real`, the machine integers and two floats with their operators and conversions, the refinements of 12.2, the collections and strings. A built-in the language can't express yet is declared `?primitive`.
 - `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`.
 - `std/`: std's first modules in the new language (package `std`): `io` (`Console`, `IoError`), `fs` (`Files`), `process` (`Process`), each capability with the type the runtime gives `main`, its methods `?primitive`.
+- `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`, its exit code with its `exit-code.txt`, and what `next test` prints for it with its `expected-tests.txt`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
   - The binary format of section 4:
     - `bytes`: the primitives of 4.1, a writer and a reader each, with the laws that reading gives back what a buffer holds.
@@ -53,6 +54,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
   - `lower`: the stored tree to the IR, with `lower_index` (what keys name, tags, impls), `lower_layout` (node indices of interfaces and bodies), `lower_types` (types put in, record fields, tags, type arguments) and `lower_numbers` (the integers' primitives as runtime calls).
   - `llvm_text`: LLVM IR as text from the IR; `link`: `clang` with the C runtime; `backend`: `build_llvm`, all of it end to end.
 - `runtime/runtime.c`: the C runtime of L0: one region, no counting.
-- `core-next/`: the real core, over the runtime's declarations (`machine.st`): lists, dicts, sets and text written in the new language; the integers lowered to runtime calls. `numbers.st`, `types.st` and `ops.st` are written by `tools/make_core_next.py`.
-- `backend-trial/`: the backend run as a program of its own until the front end runs in the new language: it reads the stored packages `next dump` writes (the lab's `debug` text) and builds them. `tools/run-backend-trial.sh` runs `examples/run` through it.
+- `core-next/`: the real core. `runtime.st` is `core.runtime`: the C runtime as `extern c` declarations with contracts. Lists, dicts (a hash table of the keys' places), sets and text are written in the new language over it; the integers' operations are lowered to runtime calls, and `Int` has any size. `numbers.st`, `types.st` and `ops.st` are written by `tools/make_core_next.py`.
+- `tools/self-build.sh`: the ported compiler built by itself through LLVM (next0, next1, next2, next3), the fixed point `next2.ll == next3.ll` checked, and `examples/run` built and run by next2.
+- `backend-trial/`: the backend alone as a program, fed stored packages by the lab-built `next dump` (the lab's `debug` text, which loses a `\\` in a text). `tools/run-backend-trial.sh` runs `examples/run` through it and `tools/backend-fixed-point.sh` builds it with itself.
 - `examples/`: sample texts in the new language (`.st`), from SPEC.md's own examples, each a module that parses; `grammar.st` holds one of each form. The tests of `lex` and `parse_tests` read them.

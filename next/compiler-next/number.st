@@ -1,30 +1,13 @@
 //! Node indices (SPEC.md 3.1): a definition's nodes in postorder, bodies last, found through `walk.children`.
 
-use tree.{
-  Definition,
-  DefinitionForm,
-  Function,
-  Test,
-  Law,
-  Impl,
-  LawProof,
-  Expression,
-  Id,
-}
+use tree.{Definition, Function, Test, Law, Impl, LawProof, Expression, Id}
 
 use walk.{
   Node,
   DefinitionNode,
   ExpressionNode,
-  PatternNode,
-  StatementNode,
   ParameterNode,
   TypeParameterNode,
-  FieldNode,
-  ArmNode,
-  SelectArmNode,
-  RaceArmNode,
-  ContractNode,
   children,
 }
 
