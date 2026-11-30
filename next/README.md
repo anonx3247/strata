@@ -22,4 +22,16 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
 - `core/`: the interim core library in the new language (section 12.1's modules). A built-in the language can't express yet is declared `?primitive`. `interim.st` reaches the outside world until std's capabilities exist.
 - `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
+  - The binary format of section 4:
+    - `bytes`: the primitives of 4.1, a writer and a reader each, with the laws that reading gives back what a buffer holds.
+    - `sha256`: SHA-256 in whole-number arithmetic.
+    - `nodes`: what the format reads off a node of `walk`: its children with each body left out, a definition's bodies, its ids, keys and type.
+    - `node_writer`: one node's tag, flags and fields (4.4, 4.6), as stored or in the hashed form of 4.7.
+    - `file_layout`: what the writer, the reader and the hashes all compute from a module: the id table, the keys of other modules, the type lists, each definition's texts.
+    - `hashes`: the interface hash, the code hash, the text hash, stamps (4.7).
+    - `encode`: `encode_module`, a module's file (4.2 to 4.5).
+    - `decode`: `decode_file`, `decode_module` and `read_header` (the table of contents alone): total on any bytes (4.10).
+    - `evidence`: the proof cache and the certificate (4.8), their layout.
+    - `samples`: stored modules made from a seed, of every node form.
+    - `binary_laws`: the laws of 4.11, stated, and run over generated modules, changed bytes and cut files; `binary_corpus` runs them over the interim core and the accepted samples, elaborated.
 - `examples/`: sample texts in the new language (`.st`), from SPEC.md's own examples, each a module that parses; `grammar.st` holds one of each form. The tests of `lex` and `parse_tests` read them.
