@@ -42,14 +42,14 @@ code = 1
 [[step]]
 run = ["sh", "-c", "cp -R $ROOT/std s && chmod -R u+w s && for m in typing json toml orm agent; do \"$STRATA\" --file s view $m --proofs > s-$m.st || exit 1; \"$STRATA\" --file s edit $m --proofs < s-$m.st 2>&1 | grep -v '^warning' | sed -e \"s/^/$m: /\"; \"$STRATA\" --file s view $m --proofs | cmp -s - s-$m.st && echo \"$m: same view\"; done"]
 out = """
-typing: no changes
+typing: no changes: every definition given is as stored (nothing written, checked or logged)
 typing: same view
-json: no changes
+json: no changes: every definition given is as stored (nothing written, checked or logged)
 json: same view
-toml: no changes
+toml: no changes: every definition given is as stored (nothing written, checked or logged)
 toml: same view
-orm: no changes
+orm: no changes: every definition given is as stored (nothing written, checked or logged)
 orm: same view
-agent: no changes
+agent: no changes: every definition given is as stored (nothing written, checked or logged)
 agent: same view
 """

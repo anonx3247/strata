@@ -87,7 +87,7 @@ fn fails(teams: List[Team], k: Int) -> Int {
   len(ys) / (k - k)
 }
 
-fn round(teams: List[Team], j: Int) -> String {
+fn play_round(teams: List[Team], j: Int) -> String {
   suffix := f" of round {j}"
   tag := (p: Person) -> p.name + suffix
   mut labels: List[Labelled] = []
@@ -161,7 +161,7 @@ fn main() {
     mut teams.push(team(t))
   }
   for j in 0..3 {
-    print(round(teams, j))
+    print(play_round(teams, j))
     // held once again: changed in place, then shared anew
     mut teams.push(team(10 + j))
   }

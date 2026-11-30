@@ -1,4 +1,3 @@
 ((3, 2), 6, 1, 3) [1, 2, 3, 4] [10, 20, 30, 40]
-warning: in `grow`: `grow` shadows core's `core.builtins.grow`; core's is now written by its path
 
 --- exit 0

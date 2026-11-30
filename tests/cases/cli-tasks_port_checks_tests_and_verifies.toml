@@ -19,7 +19,10 @@ has = [
   "✓ print.PrintProducer.discover",
   "✓ print.demo",
 ]
-lacks = ["✗", "~ ", "skipped", "warning"]
+lacks = ["✗", "~ ", "skipped"]
+# (the one warning: the port keeps the original's name `Task`, which shadows
+# core's)
+counts = { "warning" = 1, "warning: in `model.Task`: `Task` shadows core's `core.task.Task`" = 1 }
 
 [[step]]
 strata = ["--file", "$ROOT/examples/tasks", "run", "print.demo"]

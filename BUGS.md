@@ -247,6 +247,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## std
 
+- [ ] **`std.web.Html` can be built around the name checks again.** #782's rule that a `pub` definition names only `pub` types made `Node` (`Element`, `Text`, `Raw`) `pub`, so another module writes `Html { node: Element { tag: "x y", attrs: [], children: [] } }` and renders a tag or attribute name nothing checked; `Node`'s doc still says it is private for this reason. cli-std_web_renders_and_proves_pages step 6 fails on it, and is left failing. A fix needs a way for a `pub` type to keep its contents private (hidden constructors or private fields): a language question.
+  Where: std.web (`Html`, `Node`), check.pub_signature_errors. Source: main-cases-green-6 PR (suite after the freeze). Confidence: sure (the case's program checks).
 - [ ] **The fuzzer overflows its stack on a recursive union parameter.** Fuzzing a function taking std.orm's `Cond[R]`/std.sqlite's `Filter` (`Both`, `Either`, `Negated` holding filters) crashed with a stack overflow; generation needs a depth bound. Proven functions avoid it (`Todo.filter`).
   Where: verify's value generator. Source: orm-through-capability PR #737. Confidence: likely.
 
@@ -273,6 +275,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **A module's comment before its first definition can be stored on another definition, and `edit` of its view moves it.** core/channel.strata held `// core.channel: channels between tasks.` on `Sender`, while `view` shows it first, above `Receiver`; reading the view back put it on `Receiver` (2 definitions changed, the view the same). core/builtins.strata's `i64` read back with one byte changed the same way. Both files are now stored as `edit` reads their views; what wrote them so (a merge or an upgrade) wasn't found.
+  Where: merge-file or upgrade (the comment's owner), cli-core_modules_round_trip_through_view_and_edit. Source: main-cases-green-6 PR. Confidence: likely (the effect seen; the writer not).
+- [ ] **cli-tasks_port_checks_tests_and_verifies writes examples/tasks/strata.proofs into the repository.** Its `verify --file $ROOT/examples/tasks` keeps the package's certificate there, an untracked file after every suite run.
+  Where: tests/cases/cli-tasks_port_checks_tests_and_verifies (verify of a package under `$ROOT`). Source: main-cases-green-6 PR. Confidence: sure.
 
 - [ ] **`strata move` refuses a function that uses `Array`'s impl.** Moving `schema_of` from std.orm to std.sqlite failed with "uses `std.array.impl std.array.Array`, which is private"; an `impl` isn't private and should move with no error. The code was copied by hand.
   Where: compiler (move's visibility check). Source: orm-through-capability PR #737. Confidence: confirmed once.
@@ -334,5 +340,3 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **`verify --termination`'s invariant search runs questions to the 20M-unit search limit, and nothing of it is cached.** A `while` whose bound isn't shown with the code's own invariants is encoded again with the search (`Methods.search` 2, `--termination` only), and its Houdini questions over string facts (`utf8_len`, `str.in_re` ASCII tests, `str.substr`) ran to the limit, 3-6 s each, finding nothing: 70-90 s in `markdown.render` alone, whose loops are now shown without the search (the table and quote branches take their first line before their inner loop; `inline`'s code span starts after its first backquote; `link_at` ensures its end is past its start), so `markdown.*` takes 2 s and `tour.*` 19 s (from about 120). Any other such loop still pays the same, and `main.*`, `tour.*` and each other selection search it again.
   Where: termination.analyze_with (`verify: termination: searched`), smt.drop_falsifiable, smt.infer_invariants, main.termination_file (no cache). Source: verify-speed PR; narrowed by main-cases-green-6 PR. Confidence: sure (`STRATA_SOLVER_LOG`, `--timings`).
-- [ ] **`cli-core_modules_round_trip_through_view_and_edit` fails on main: `channel` reads back with 2 definitions changed.** Same with main's build (e6918ace) as with this branch's.
-  Where: core/channel (after #771), view or edit of it. Source: front-end-tools-leftovers PR. Confidence: confirmed.
