@@ -451,3 +451,10 @@ extern c fn strata_utf8_fault(_text: s64) -> s64
 pub fn runtime_utf8_fault(_text: s64) -> s64 {
   strata_utf8_fault(_text)
 }
+
+extern c fn strata_read_line() -> s64
+
+/// The next line of standard input without its end, or 0 at the end.
+pub fn runtime_read_line() -> s64 {
+  strata_read_line()
+}
