@@ -1,0 +1,43 @@
+# A refinement fault writes core's refined type as the module writes it: in a
+# module with its own `Natural`, core's is `types.Natural` (before: a bare
+# `Natural`, which there names the program's record).
+
+[[step]]
+save = "main.strata"
+text = '''
+type Natural = { n: Int }
+
+fn take(x: types.Natural) -> Int {
+  x
+}
+
+fn main() {
+  print(Natural { n: 1 }.n)
+  k := byte_len("a") - 2
+  print(take(k))
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+fails = true
+has = ["-1 does not satisfy `types.Natural`"]
+
+[[step]]
+save = "plain.strata"
+text = '''
+fn take(x: Natural) -> Int {
+  x
+}
+
+fn main() {
+  k := byte_len("a") - 2
+  print(take(k))
+}
+'''
+
+[[step]]
+strata = ["--file", "plain.strata", "run"]
+fails = true
+has = ["-1 does not satisfy `Natural`"]
+lacks = ["types.Natural"]

@@ -41,12 +41,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: smt sorts / datatype declarations. Source: review prover; ledger V8, V9. Confidence: sure.
 - [ ] **A literal in an arm that can't be taken fails a `where it` result refinement at compile time.** `fn h(v: Int) -> Bool where it { match Some(v) { Some(s) => s == v, None => false } }` is rejected: "refinement violated at compile time in the value `h` returns: false does not satisfy `Bool where it`". The `None => false` arm is never taken.
   Where: check (compile-time refinement of a function's result). Source: smt-datatypes. Confidence: sure (reproduced).
-- [ ] **smt finds core.real by function name.** `real_record` takes a function for one of core.real's when its last name part starts with `real_` or it holds `Real.`, so a program's own `real_…` function reads `Real` as a record (REBUILD rule 12).
-  Where: smt.real_record, smt.builtin_key. Source: smt-datatypes. Confidence: sure (by reading).
 - [ ] **An implementation's `requires` stronger than its trait's isn't reported on the `impl`.** `impl Div for Int` requires `other != 0`, which `Div.div` doesn't. A call through a bound is unknown for it (`smt.impl_requires`), but the `impl` itself is not flagged. `lint` sees one definition at a time, and core's and std's traits aren't among a program's own definitions; `verify` builds an implementation's method with the trait's `requires` then its own (`main.generic_method_decl`), so it could be a note on that method's verdict, or an obligation that the trait's `requires` imply the implementation's (core's `Div`/`Rem` for `Int` would then be reported).
   Where: smt.impl_requires; core.ops impl Div/Rem for Int. Source: PR runtime-memory-safety; verify-soundness-2 PR. Confidence: sure.
-- [ ] **A selector of several core names finds only the first.** `strata --file core verify 'core.gen.shift_out,core.float.two_to'` says "`core.float.two_to` names no definition and no module"; each name alone is found.
-  Where: the verify selector (main). Source: smt-datatypes. Confidence: sure (reproduced).
 - [ ] **`verify` loses the value under `x!` for capability or trait calls in std.** When `x` is a call on a capability or a trait inside std, the facts about `x!` are lost.
   Where: verify. Source: ledger V3 (#574). Confidence: likely.
 - [ ] **Callees in other modules are not analysed for termination in a by-name run.** A verify run naming some functions sees their callees in other modules only through their contracts.
@@ -126,32 +122,16 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
-- [ ] **The built-in types can't be defined in the root module.** `Int`, `Float`, `Bool`, `String`, `List`, `Dict`, `Set`, `Tuple` and the sized integers `I8` … `U64` (core.types' `builtin type`s) are named bare everywhere, inside the compiler too (about 1000 places: `check.lower`, codegen's layouts, smt's sorts, std's `Type.path`), and literals and conversions make them (`[1]`, `"a"`, `Set { .. }`, `to_i8`). The root module's `type List` is refused ("`List` is a built-in type (pick another name)"); before the core-types-by-path-2 PR a root `type I8` was accepted and crashed where it met a sized integer. Another module's own `List` works (qualified, `shelf.List`; core's written `types.List` there). Keying them by a path (`core.types.List`) would mean the same full-path change as `Option`'s across every pass and every message.
-  Where: compiler.check.builtin_types, definition_errors. Source: core-types-by-path-2 PR. Confidence: sure.
-- [ ] **A root module's own `Some`, `None`, `Ok` or `Err` variant is taken for core's in handlers.** The parser stores `x?`, `x!`, `x ?? v` as a `match` on `Some`/`None`/`Ok`/`Err` written short (`sugar.handler_match`), and `sugar.handler_of` reads a `match` on either core's short or full name (`core.types.Ok`) as a handler. A root module defining its own `type Option[T] = Some(T) | None` shadows core's variants, so its `x?` is resolved to its own `Some`/`None`, and a `match` on its own `Ok`/`Err` is shown and checked as `x!`.
-  Where: compiler.sugar (handler_match, handler_of), parse. Source: core-types-by-path-2 PR. Confidence: likely (read, not reproduced).
-- [ ] **A sum's variant named like one of core's is core's.** `resolve` turns `type Outcome = Ok(Int) | Fail` into a union with core's `Ok` as a member (`core.types_and_variants`, by short name), unless every variant is core's and the type is named like core's; a program can't have a positional variant `Ok`, `Some` of its own.
-  Where: compiler.resolve (the union rewrite around `types_and_variants`). Source: core-types-by-path-2 PR. Confidence: sure (read).
-- [ ] **A refinement fault names core's refined type bare even where it is shadowed.** Faults and the compile-time refinement errors made from them (`main.literal_errors`) write `does not satisfy `Natural`` through codegen's `shown_name`, which drops `core.types.`; a module with its own `Natural` would read `types.Natural` in `check`'s other messages.
-  Where: compiler.codegen.fail_unless, shown_name; main.literal_errors. Source: core-types-by-path-2 PR. Confidence: sure.
-- [ ] **std.ffi recognises core's types by a `Type`'s short name.** `std.ffi`'s C, Rust and TypeScript mappings match `t.name` (`Some("Option")`, `"Int"`, `"String"`, `"Result"`, 33 places), so a program's own record `Option` crossing to Rust or TypeScript is taken for core's. std.json, std.toml, std.orm and std.agent match `Type.path` (core-types-by-path-2 PR).
-  Where: std.ffi. Source: core-types-by-path-2 PR. Confidence: likely (read).
-- [ ] **std.python's and the passes' JSON forms know types by short name.** `capabilities.python_errors` has the types with a JSON form "by short name" (`Int`, `Option`, `Json` impls by `short(i.trait_name)`), as stored; a program's own `Option` record passes as core's.
-  Where: compiler.capabilities.python_errors. Source: core-types-by-path-2 PR. Confidence: likely (read).
-- [ ] **A desugared `impl`'s name spells core's trait by its full path.** `desugar.decl_name` of `impl Add for Int` is `impl core.ops.Add for Int` once `builtins.core_named` has run (stored, it is `impl Add for Int` unless the root module has its own `Add`). `store.graph` names definitions by their stored form now; any other pass that keys stored data by the name of a desugared `impl` would miss it.
-  Where: compiler.desugar.decl_name and its callers on desugared definitions. Source: core-types-by-path PR. Confidence: possible.
+- [ ] **Capabilities and std.python's error type are still known by short name.** `capabilities.not_capability` takes a test parameter for `Console` or `RunMode` when `short(name)` is one, and `python_errors` takes a result `Result[T, E]` when `short(E)` is the language's error (`PythonError`): a program's own `Console`, `RunMode` or `PythonError` passes as std's.
+  Where: compiler.capabilities (not_capability, python_errors). Source: full-names-2 PR. Confidence: likely (read).
 - [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
   Where: compiler.codegen (a `MethodCall` on a trait's name). Source: core-types-by-path PR. Confidence: sure (reproduced on main).
 - [ ] **Three compiler modules' `--proofs` views don't parse.** `view variance --proofs` writes a desugared index's local, `$index_0 := u.param; out[$index_0] = …`, and `edit` refuses `$` (`compiler.tree`, `locate`, `variance`; the same on main).
   Where: compiler.text (printing a stored `$index_k` local), views. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **`view` rewraps a long doc line, so its first round trip changes the definition.** A stored `///` line past the width is written as two; edited back it is stored as two (std.json, std.http, std.agent and 13 compiler modules were re-stored so in the core-types-by-path PR); the second round trip changes nothing.
   Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
-- [ ] **Other passes still label errors by short name.** `decl_type_errors` labels with the full name and `main.qualified` keeps a name already qualified, but `declarations`, `expression_errors_in`, `definition_errors`, `contract_errors_in`, the capability and noalloc passes label with the short name, which `main.qualified` gives the first module defining it.
-  Where: compiler.declarations, compiler.check (the passes `main.check_errors_in` joins), main.qualified. Source: full-names PR. Confidence: likely.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
   Where: compiler.check.implemented_args. Source: full-names PR. Confidence: sure.
-- [ ] **Patterns and union members are matched by short name.** `binding`, `cover_of`, `member_for` and `covers` compare `last_part` of constructor and member names, so a variant or member named like another module's can be taken for it.
-  Where: compiler.check.binding, cover_of, member_for, covers. Source: full-names PR. Confidence: possible.
 
 - [ ] **Union arms are told apart by head only in coverage.** In `match x { Option[Int] => …, Option[Float] => … }` on an `Option[Int] | Option[Float]`, the second arm is "unreachable: the arms above already cover it".
   Where: check.check_coverage (union members by head). Source: codegen-wrong-values PR. Confidence: likely.
@@ -233,8 +213,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Front end
 
-- [ ] **Trait methods go into the module's global namespace.** A type's own methods no longer do; a trait's still do, by their short name (`mut table.insert(qualified(m, tm.decl.name), item)`), so `from m use describe` imports a trait's method as a function, and the trait's `pub` makes the method a public name of the module.
-  Where: resolve.names_of (the `TraitDef` arm). Source: review front-end. Confidence: likely.
 - [ ] **Refinements written as type arguments are hoisted to root-level aliases keyed by their printed text.** `text := type_text(a); if !contains(all, text) { … made.push((base, pred)) }`.
   Where: desugar.inline_refinements (compiler.desugar.st:1431), desugar.unrefined_type. Source: review front-end. Confidence: likely.
 - [ ] **Markup is recognised by call shape, so user code is shown as markup.** `MethodCall { recv: Var("web"), name, args } => Some((name, args))`, and likewise `Call { callee: Var("web.…") }`. Any value named `web` with methods `element`/`children`/`attr` (a local, a parameter, a record) prints as `<…>`, which reparses as `std.web.element(…)`.
@@ -300,6 +278,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
+- [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 25) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
+  Where: compiler.codegen (patterns on a union member that is one of core's variants). Source: full-names-2 PR. Confidence: sure (reproduced).
 - [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
   ```
   trait Parse { fn parse(s: List[String]) -> Result[Self, String] }
@@ -450,8 +430,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
-- [ ] **An error in a std.orm function named `std.toml.key_value`.** A checker error in a function of std.orm was reported under std.toml's function of a similar name: the reported definition is looked up by short name across std's modules.
-  Where: the checker's error labels. Source: orm-through-capability PR #737. Confidence: likely.
 
 - [ ] **`strata move` refuses a function that uses `Array`'s impl.** Moving `schema_of` from std.orm to std.sqlite failed with "uses `std.array.impl std.array.Array`, which is private"; an `impl` isn't private and should move with no error. The code was copied by hand.
   Where: compiler (move's visibility check). Source: orm-through-capability PR #737. Confidence: confirmed once.

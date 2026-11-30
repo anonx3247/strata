@@ -1,0 +1,43 @@
+# A `match` on `a.Circle | b.Circle` missing `b.Circle`'s arm says
+# "`b.Circle` is not covered" (before: "`Circle`", which names neither).
+
+[[step]]
+write = "strata.toml"
+text = 'name = "shapes"'
+
+[[step]]
+module = "a"
+into = "."
+text = '''
+pub type Circle = { r: Int }
+'''
+
+[[step]]
+module = "b"
+into = "."
+text = '''
+pub type Circle = { d: Int }
+'''
+
+[[step]]
+module = "main"
+into = "."
+text = '''
+use a
+use b
+
+fn only(x: a.Circle | b.Circle) -> Int {
+  match x {
+    a.Circle { r } => r,
+  }
+}
+
+fn main() {
+  print(only(a.Circle { r: 1 }))
+}
+'''
+
+[[step]]
+strata = ["--file", ".", "check"]
+fails = true
+has = ["non-exhaustive match on `a.Circle | b.Circle`: `b.Circle` is not covered"]
