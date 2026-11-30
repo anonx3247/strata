@@ -145,6 +145,12 @@ pub fn parameter_count(_environment: Environment, _id: Int) -> Result[Natural, K
   Ok(entry.parameters.len())
 }
 
+/// The group the inductive type `id` was added in: its first member's id and how many members it has.
+pub fn group_of(_environment: Environment, _id: Int) -> Result[(Natural, Natural), KernelError] {
+  entry := inductive_entry(_environment, _id)!
+  Ok((entry.first, entry.group_size))
+}
+
 /// How many constructors the inductive type `id` has.
 pub fn constructor_count(_environment: Environment, _id: Int) -> Result[Natural, KernelError] {
   entry := inductive_entry(_environment, _id)!
