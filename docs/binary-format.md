@@ -123,6 +123,7 @@ DeclKind    = 0 TypeDecl | 1 FnDecl | 2 TestDecl | 3 TraitDecl | 4 ImplDecl | 5 
 
 TypeDecl    = distinct:bool  name:str  params:list(str)  body:TypeBody  refinement:option(Expr)  mock:bool
 TypeBody    = 0 Alias(TypeExpr) | 1 Record(list(Field)) | 2 Sum(list(Variant))
+            | 3 Record(list((public:bool, Field)))   a record with a `pub` field; tag 1 when none is
 Field       = comments:list(str)  doc:list(str)  name:str  ty:TypeExpr  default:option(Expr)
 Variant     = comments:list(str)  doc:list(str)  name:str  payload:Payload
 Payload     = 0 None | 1 Positional(list(TypeExpr)) | 2 Record(list(Field))

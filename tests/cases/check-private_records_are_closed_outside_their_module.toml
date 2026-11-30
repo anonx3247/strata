@@ -1,7 +1,9 @@
-# A record type that isn't `pub` is closed outside its module: another module
-# can hold its values and pass them back, but not read, build, update or
-# assign its fields, so the invariant its module's functions keep holds. A `pub` function
-# can't name it either: `check` says to make it `pub`.
+# A record's fields are private unless marked `pub`. Outside its module, only
+# its `pub` fields can be read, changed or matched, and the record can be
+# built only when all its fields are `pub`. A `pub` type with no `pub` field
+# is opaque: another module holds its values and passes them back, so the
+# invariant its module's functions keep holds. A private field may name a
+# private type; a `pub` one can't.
 
 [[step]]
 strata = ["init"]
@@ -9,11 +11,13 @@ strata = ["init"]
 [[step]]
 save = "acct.strata"
 text = '''
-type Account = { balance: Int }
+pub type Account = { balance: Int, log: Log }
 
-pub type Note = { text: String }
+type Log = { lines: List[String] }
 
-pub fn open() -> Account = Account { balance: 0 }
+pub type Note = { pub text: String, pub at: Int = 0 }
+
+pub fn open() -> Account = Account { balance: 0, log: Log { lines: [] } }
 
 pub fn deposit(a: Account, n: Natural) -> Account = { ..a, balance: a.balance + n }
 
@@ -27,14 +31,17 @@ text = '''
 use acct
 
 fn main() {
-  print(acct.balance(acct.Account { balance: -5 }))
+  print(acct.balance(acct.Account { balance: -5, log: acct.open().log }))
 }
 '''
 
 [[step]]
 strata = ["check"]
 fails = true
-has = ["error in main: `acct.Account` is private to module `acct`"]
+has = [
+  "error in main: `Account` can't be built outside module `acct`: its field `balance` isn't `pub`",
+  "error in main: field `log` of `acct.Account` isn't `pub`, so it can't be used outside module `acct`",
+]
 
 # updating one
 [[step]]
@@ -52,7 +59,7 @@ fn main() {
 [[step]]
 strata = ["check"]
 fails = true
-has = ["error in main: `acct.Account` is private to module `acct`, so its fields can't be read or changed outside it"]
+has = ["error in main: field `balance` of `acct.Account` isn't `pub`, so it can't be used outside module `acct`"]
 
 # assigning a field
 [[step]]
@@ -70,7 +77,7 @@ fn main() {
 [[step]]
 strata = ["check"]
 fails = true
-has = ["error in main: `acct.Account` is private to module `acct`, so its fields can't be read or changed outside it"]
+has = ["error in main: field `balance` of `acct.Account` isn't `pub`, so it can't be used outside module `acct`"]
 
 # reading a field
 [[step]]
@@ -87,10 +94,28 @@ fn main() {
 [[step]]
 strata = ["check"]
 fails = true
-has = ["error in main: `acct.Account` is private to module `acct`, so its fields can't be read or changed outside it"]
+has = ["error in main: field `balance` of `acct.Account` isn't `pub`, so it can't be used outside module `acct`"]
 
-# a `pub` record's fields: allowed; the `pub` functions that name the
-# private record are the errors left
+# matching one
+[[step]]
+save = "main.strata"
+text = '''
+use acct
+
+fn main() {
+  match acct.open() {
+    acct.Account { balance, .. } => print(balance),
+  }
+}
+'''
+
+[[step]]
+strata = ["check"]
+fails = true
+has = ["error in main: field `balance` of `acct.Account` isn't `pub`, so it can't be used outside module `acct`"]
+
+# an opaque record passed back, and a record whose fields are all `pub`:
+# built, updated, assigned, read and matched
 [[step]]
 save = "main.strata"
 text = '''
@@ -102,16 +127,35 @@ fn main() {
   n := acct.Note { text: "a" }
   mut m := { ..n, text: "b" }
   m.text = m.text + "c"
-  print(m.text)
+  match m {
+    acct.Note { text, .. } => print(text),
+  }
 }
+'''
+
+[[step]]
+strata = ["run"]
+stdout = """
+3
+bc
+"""
+
+# a `pub` field naming a private type
+[[step]]
+save = "acct.strata"
+text = '''
+pub type Account = { pub balance: Int, pub log: Log }
+
+type Log = { lines: List[String] }
+'''
+
+[[step]]
+save = "main.strata"
+text = '''
+fn main() {}
 '''
 
 [[step]]
 strata = ["check"]
 fails = true
-has = [
-  "error in acct.open: `Account` is used by pub `open`; make `Account` pub",
-  "error in acct.deposit: `Account` is used by pub `deposit`; make `Account` pub",
-  "error in acct.balance: `Account` is used by pub `balance`; make `Account` pub",
-]
-lacks = ["Note"]
+has = ["error in acct.Account: `Log` is used by pub `Account`; make `Log` pub"]
