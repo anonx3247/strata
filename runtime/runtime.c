@@ -4424,6 +4424,14 @@ void *strata_packed_of_list(List *xs, int64_t width) {
   return a;
 }
 
+// A counted handle (an `extern c type` that implements core's `Release`):
+// one counted word holding C's pointer.
+void *strata_handle_box(void *c) {
+  void **box = strata_alloc(8);
+  *box = c;
+  return box;
+}
+
 List *strata_packed_to_list(Packed *a, int64_t width, int64_t is_signed) {
   List *l = strata_list_new(a->len);
   char *d = packed_data(a);
