@@ -14,19 +14,21 @@ use tree.{
 use program.{Package, Problem}
 use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode}
 use mir.{
-  Program, Routine, ForeignFunction, ValueType, Word, Bit, well_formed,
-  TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress,
+  Program, Routine, ForeignFunction, ValueType, Kind, Plain, Counted, Word, Bit, well_formed,
+  TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, Replace, PartAddress, ReadSlot, WriteSlot, SwapSlot, SlotAddress,
+  Same, Take, Unique, CallNamed, CallAddress, Retain, Release,
   WrappingAdd, AndBits, Equal, LessSigned, LessOrEqualSigned, LessUnsigned,
   Jump, Branch, ReturnValue, Unreachable,
 }
-use mir_builder.{Builder, new_builder, emit, word, effect, constant, truth, new_block, new_slot, end_block, finish}
+use mir_builder.{Builder, new_builder, emit, word, effect, constant, truth, new_block, new_slot, end_block, finish, set_kind}
+use count.{counted_program}
 use lower_index.{
   Index, Home, FunctionEntry, PrimitiveEntry, ForeignEntry, TraitMethodEntry, TypeEntry, MemberEntry, AtomEntry, ConstantEntry,
   build_index, module_text, key_text, tag_limit, head_key, core_key, entry_of, name_of,
 }
 use lower_layout.{FunctionLayout, Interface, PlacedType, interfaces, function_layouts, constant_value_start, impl_type_parameters, type_definition_parameters, type_value_start, field_types}
 use lower_numbers.{RuntimeCall, SameWord, CheckedConversion, CheckedFromInt, integer_primitive, integer_kind, decimal_of_bytes}
-use lower_types.{RecordField, unknown_type, substituted, without_names, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
+use lower_types.{RecordField, unknown_type, unrefined, substituted, without_names, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
 
 /// Where a variable's word is: in a slot of its own, or at the address a slot holds (a `mut` parameter).
 type Variable =
@@ -36,12 +38,14 @@ type Variable =
 /// The blocks a `continue` and a `break` of a loop go to.
 type Loop = { continue_to: Int, break_to: Int }
 
-/// A routine being lowered: its builder, its variables by the node that binds each, the loops around the code, the slot `it` reads (-1 with none), and where a `return` leaves its value and goes.
+/// A routine being lowered: its builder, its variables by the node that binds each and the kind of each one's value, the loops around the code, the slot `it` reads (-1 with none) and the kind of its value, and where a `return` leaves its value and goes.
 type Frame = {
   builder: Builder,
   variables: Dict[Int, Variable],
+  kinds: Dict[Int, Kind],
   loops: List[Loop],
   it_slot: Int,
+  it_kind: Kind,
   result_slot: Int,
   exit_block: Int,
 }
@@ -61,6 +65,10 @@ type InstanceKind =
   | LessInstance { subject: Expression }
   /// A trait's method called on a trait value: the impl of the value's own type, found by its tag.
   | DynamicInstance { implemented: Key, method: String }
+  /// The routine that takes one holder from a value of the type `subject`, and when none is left lets go of what its block holds and frees it.
+  | ReleaseInstance { subject: Expression }
+  /// The routine that gives a block held once with what a value of the type `subject` holds: the value itself, or a copy.
+  | UniqueInstance { subject: Expression }
 
 /// A routine to make: a function for type arguments, a constant, or a generated function.
 type Instance = { name: String, home: Home, arguments: List[Expression], kind: InstanceKind }
@@ -86,6 +94,10 @@ type Lowering = {
   self_type: Expression,
   instance: String,
   lambdas: Int,
+  /// The kind of the values of each type asked so far, by the type's key.
+  kinds: Dict[String, Kind],
+  /// Core's functions that are count operations, by key: `retain`, `release`, `held_once`, `owned_of`.
+  count_operations: Dict[String, String],
 }
 
 fn report(mut _l: Lowering, _message: String) {
@@ -118,7 +130,7 @@ fn new_frame(_name: String, _parameters: Int) -> Frame {
   mut builder := new_builder(_name, _parameters)
   result_slot := new_slot(mut builder)
   exit_block := new_block(mut builder)
-  Frame { builder, variables: Dict {}, loops: [], it_slot: -1, result_slot, exit_block }
+  Frame { builder, variables: Dict {}, kinds: Dict {}, loops: [], it_slot: -1, it_kind: Plain, result_slot, exit_block }
 }
 
 /// Ends a routine whose value is `value`: every `return` and this end meet at the exit block.
@@ -149,6 +161,152 @@ fn foreign_call(mut _l: Lowering, mut _f: Frame, _symbol: String, _arguments: Li
   word(mut _f.builder, CallNamed { function: _symbol, arguments: _arguments })
 }
 
+/// Says the program uses a C function of the runtime that takes `parameters` words.
+fn declare_foreign(mut _l: Lowering, _symbol: String, _parameters: Int) {
+  if !_l.foreign.contains(_symbol) {
+    mut parameters: List[ValueType] = []
+    for _ in 0.._parameters {
+      mut parameters.push(Word)
+    }
+    mut _l.foreign.insert(_symbol, ForeignFunction { name: _symbol, parameters, result: Word })
+  }
+}
+
+/// The kind of a value whose block holds no other value: a text, a large `Int`, a buffer of plain words.
+fn leaf_kind(mut _l: Lowering) -> Kind {
+  declare_foreign(mut _l, "strata_drop", 1)
+  Counted { release: "strata_drop" }
+}
+
+/// The kind of a function value: its block names the routine that lets go of what it captured.
+fn closure_kind(mut _l: Lowering) -> Kind {
+  declare_foreign(mut _l, "strata_drop_closure", 1)
+  Counted { release: "strata_drop_closure" }
+}
+
+/// The kind of the values of a type whose blocks the backend writes a release routine for.
+fn released_kind(mut _l: Lowering, _type: Expression) -> Kind {
+  Counted { release: request_generated(mut _l, "strata$release", _type, ReleaseInstance { subject: _type }) }
+}
+
+/// The type `Buffer[T]` of core: the block a list keeps its items in.
+fn buffer_type(_l: Lowering, _element: List[Expression]) -> Expression {
+  match core_key(_l.index, "collections", "Buffer") {
+    Some(key) => Expression { _type: None, form: TypeApplication { generic: Expression { _type: None, form: Global { key } }, arguments: _element } },
+    None => unknown_type(),
+  }
+}
+
+/// The kind of a sum's values: plain when every member is an atom.
+fn sum_kind(mut _l: Lowering, _type: Expression) -> Kind {
+  mut shapes: List[MemberShape] = []
+  member_shapes(_l, _type, mut shapes)
+  for shape in shapes {
+    if shape.payload is Some {
+      return released_kind(mut _l, _type)
+    }
+  }
+  Plain
+}
+
+fn find_kind(mut _l: Lowering, _type: Expression) -> Kind {
+  match _type.form {
+    TupleType { elements } => {
+      return if elements.len() == 0 {
+        Plain
+      } else {
+        released_kind(mut _l, _type)
+      }
+    },
+    FunctionType { .. } => {
+      return closure_kind(mut _l)
+    },
+    RecordType { .. } => {
+      return released_kind(mut _l, _type)
+    },
+    SumType { .. } => {
+      return sum_kind(mut _l, _type)
+    },
+    _ => {},
+  }
+  key := match head_key(_type) {
+    Some(found) => found,
+    None => {
+      return Plain
+    },
+  }
+  match entry_of(_l.index, key) {
+    Some(entry) => match entry {
+      MemberEntry { .. } => released_kind(mut _l, _type),
+      TypeEntry { definition, .. } => match definition.form {
+        TypeDefinition { is_distinct, value, .. } => {
+          if is_distinct {
+            return released_kind(mut _l, _type)
+          }
+          match unrefined(value).form {
+            Hole { .. } => {
+              name := name_of(_l.index, key)
+              if key.module.package == "core" && (name == "Int" || name == "String") {
+                leaf_kind(mut _l)
+              } else {
+                Plain
+              }
+            },
+            RecordType { .. } => {
+              if is_core(_l, _type, "collections", "Buffer") && !(kind_of(mut _l, type_arguments(_type).get(0) or unknown_type()) is Counted) {
+                leaf_kind(mut _l)
+              } else {
+                released_kind(mut _l, _type)
+              }
+            },
+            TupleType { .. } => released_kind(mut _l, _type),
+            SumType { .. } => sum_kind(mut _l, _type),
+            _ => kind_of(mut _l, payload_type(_l.index, _type, key) or unknown_type()),
+          }
+        },
+        _ => Plain,
+      },
+      _ => Plain,
+    },
+    None => if _l.index.impls.contains(key_text(key)) {
+      released_kind(mut _l, _type)
+    } else {
+      Plain
+    },
+  }
+}
+
+/// The kind of the values of a type: plain for a machine integer, a sum of atoms and the empty tuple; counted for everything held in a block, with the routine that releases it. A type lowering could not find is plain: its values are only passed on.
+fn kind_of(mut _l: Lowering, _given: Expression) -> Kind {
+  _type := without_names(_l.index, _given)
+  match _type.form {
+    Hole { .. } => {
+      return Plain
+    },
+    Local { .. } => {
+      return Plain
+    },
+    _ => {},
+  }
+  key := type_key(_type)
+  match _l.kinds.get(key) {
+    Some(found) => {
+      return found
+    },
+    None => {},
+  }
+  kind := find_kind(mut _l, _type)
+  mut _l.kinds.insert(key, kind)
+  kind
+}
+
+/// Says a value is of a type, for counting; the value.
+fn typed(mut _l: Lowering, mut _f: Frame, _value: Int, _type: Expression) -> Int {
+  kind := kind_of(mut _l, _type)
+  set_kind(mut _f.builder, _value, kind)
+  _value
+}
+
 fn text_address(mut _l: Lowering, mut _f: Frame, _text: String) -> Int {
   mut _l.texts.push(_text)
   word(mut _f.builder, TextAddress { text: _l.texts.len() - 1 })
@@ -166,7 +324,7 @@ fn allocate(mut _l: Lowering, mut _f: Frame, _words: Int) -> Int {
   foreign_call(mut _l, mut _f, "strata_allocate", [count])
 }
 
-/// A new block holding `tag`, then `values`.
+/// A new block holding `tag`, then `values`: a value the routine holds.
 fn make_block(mut _l: Lowering, mut _f: Frame, _tag: Int, _values: List[Int]) -> Int {
   block := allocate(mut _l, mut _f, _values.len() + 1)
   tag := constant(mut _f.builder, _tag)
@@ -176,7 +334,7 @@ fn make_block(mut _l: Lowering, mut _f: Frame, _tag: Int, _values: List[Int]) ->
     effect(mut _f.builder, Store { address: block, offset, value })
     offset += 1
   }
-  block
+  word(mut _f.builder, Take { value: block })
 }
 
 /// The tag of a value of a sum: an atom's word, or the first word of a block.
@@ -214,7 +372,7 @@ fn write_variable(mut _f: Frame, _variable: Variable, _value: Int) {
     SlotVariable { slot } => effect(mut _f.builder, WriteSlot { slot, value: _value }),
     AddressVariable { slot } => {
       address := word(mut _f.builder, ReadSlot { slot })
-      effect(mut _f.builder, Store { address, offset: 0, value: _value })
+      _ := word(mut _f.builder, Replace { address, offset: 0, value: _value })
     },
   }
 }

@@ -1,6 +1,6 @@
 //! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i1` or nothing.
 
-use mir.{Program, Routine, Instruction, Terminator, ValueType, ForeignFunction, signature_of, ArithmeticOperator, Comparison, Word, Bit, Nothing, WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned, Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned, WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress, Dup, Drop, Jump, Branch, ReturnValue, ReturnNothing, Unreachable}
+use mir.{Program, Routine, Instruction, Terminator, ValueType, ForeignFunction, signature_of, slot_kind, is_counted, ArithmeticOperator, Comparison, Word, Bit, Nothing, WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned, Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned, WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, Replace, PartAddress, ReadSlot, WriteSlot, SwapSlot, SlotAddress, Same, Take, Unique, CallNamed, CallAddress, Dup, Drop, Retain, Release, Jump, Branch, ReturnValue, ReturnNothing, Unreachable}
 
 fn type_text(_type: ValueType) -> String {
   match _type {
@@ -34,10 +34,10 @@ fn escaped_bytes(_text: String) -> String {
   concat(parts)
 }
 
-/// The constant of the text at `index`: a header word, the length in bytes, and the bytes.
+/// The constant of the text at `index`: the count of a block that is never freed (-1), then the block: a header word, the length in bytes, and the bytes.
 fn text_constant(_index: Int, _text: String) -> String {
   length := _text.byte_len()
-  f"@text.{_index} = private unnamed_addr constant \{ i64, i64, [{length} x i8] \} \{ i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(_text)}\" \}, align 8"
+  f"@text.{_index} = private unnamed_addr constant \{ i64, i64, i64, [{length} x i8] \} \{ i64 -1, i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(_text)}\" \}, align 8"
 }
 
 fn operator_text(_operator: ArithmeticOperator) -> String {
@@ -85,7 +85,7 @@ fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: Li
       mut lines.push(f"  {name} = add i64 0, {value}")
     },
     TextAddress { text } => {
-      mut lines.push(f"  {name} = ptrtoint ptr @text.{text} to i64")
+      mut lines.push(f"  {name} = ptrtoint ptr getelementptr (i8, ptr @text.{text}, i64 8) to i64")
     },
     FunctionAddress { function } => {
       mut lines.push(f"  {name} = ptrtoint ptr {global_name(function)} to i64")
@@ -109,8 +109,30 @@ fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: Li
       mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
       mut lines.push(f"  store i64 {value_name(value)}, ptr {name}.p")
     },
+    Replace { address, offset, value } => {
+      mut lines.push(f"  {name}.a = inttoptr i64 {value_name(address)} to ptr")
+      mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
+      mut lines.push(f"  {name} = load i64, ptr {name}.p")
+      mut lines.push(f"  store i64 {value_name(value)}, ptr {name}.p")
+    },
+    PartAddress { block, offset } => {
+      mut lines.push(f"  {name} = add i64 {value_name(block)}, {offset * 8}")
+    },
     ReadSlot { slot } => {
       mut lines.push(f"  {name} = load i64, ptr %s{slot}")
+    },
+    SwapSlot { slot, value } => {
+      mut lines.push(f"  {name} = load i64, ptr %s{slot}")
+      mut lines.push(f"  store i64 {value_name(value)}, ptr %s{slot}")
+    },
+    Same { value } => {
+      mut lines.push(f"  {name} = add i64 {value_name(value)}, 0")
+    },
+    Take { value } => {
+      mut lines.push(f"  {name} = add i64 {value_name(value)}, 0")
+    },
+    Unique { value, copy } => {
+      mut lines.push(f"  {name} = call i64 {global_name(copy)}(i64 {value_name(value)})")
     },
     WriteSlot { slot, value } => {
       mut lines.push(f"  store i64 {value_name(value)}, ptr %s{slot}")
@@ -137,8 +159,14 @@ fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: Li
     Dup { value } => {
       mut lines.push(f"  call void @strata_dup(i64 {value_name(value)})")
     },
-    Drop { value } => {
-      mut lines.push(f"  call void @strata_drop(i64 {value_name(value)})")
+    Retain { value } => {
+      mut lines.push(f"  call void @strata_dup(i64 {value_name(value)})")
+    },
+    Drop { value, release } => {
+      mut lines.push(f"  {name} = call i64 {global_name(release)}(i64 {value_name(value)})")
+    },
+    Release { value, release } => {
+      mut lines.push(f"  {name} = call i64 {global_name(release)}(i64 {value_name(value)})")
     },
   }
 }
@@ -165,6 +193,9 @@ fn function_lines(_program: Program, _function: Routine, mut lines: List[String]
   mut lines.push("entry:")
   for slot in 0.._function.slots {
     mut lines.push(f"  %s{slot} = alloca i64, align 8")
+    if is_counted(slot_kind(_function, slot)) {
+      mut lines.push(f"  store i64 0, ptr %s{slot}")
+    }
   }
   mut lines.push("  br label %b0")
   mut index := 0
@@ -199,7 +230,6 @@ pub fn llvm_text(_program: Program) -> String {
   mut lines.push("")
   mut lines.push("declare void @strata_start(i32, ptr)")
   mut lines.push("declare void @strata_dup(i64)")
-  mut lines.push("declare void @strata_drop(i64)")
   for declared in _program.externs {
     mut lines.push(extern_line(declared))
   }
