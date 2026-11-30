@@ -1,0 +1,28 @@
+# `use m` (a failed one too) brings no bare names, so an unknown
+# constructor is still reported; `from m use X` may bring `X`'s.
+
+[[step]]
+save = "main.strata"
+text = '''
+use nosuch
+
+fn f(x: Option[Int]) -> Int {
+  match x {
+    Sume(_) => 1,
+    None => 0,
+  }
+}
+
+fn g() -> Int {
+  Bax { n: 1 }.n
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+fails = true
+has = [
+  "error in use nosuch: there is no module `nosuch`",
+  "error in f: unknown constructor `Sume` in pattern",
+  "error in g: unknown constructor `Bax`",
+]

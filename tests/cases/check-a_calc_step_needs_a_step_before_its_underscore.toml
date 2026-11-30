@@ -1,0 +1,30 @@
+# A `calc` step's `_` stands for the right side of the step before: the first
+# step can't start with it, nor a step after one that isn't a comparison.
+
+[[step]]
+strata = ["--file", "c.strata", "edit"]
+text = '''
+fn f(a: Int, b: Int) -> Bool {
+  calc {
+    _ <= b
+  }
+  true
+}
+'''
+fails = true
+has = ["the first step of a `calc` can't start with `_`: there is no step before it"]
+
+[[step]]
+strata = ["--file", "c.strata", "edit"]
+text = '''
+fn f(a: Int, b: Int) -> Bool {
+  calc {
+    a <= b;
+    b;
+    _ <= b
+  }
+  true
+}
+'''
+fails = true
+has = ["step 3 of a `calc` starts with `_`, but the step before isn't a comparison"]
