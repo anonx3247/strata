@@ -1,8 +1,8 @@
-# Text that isn't UTF-8 (from C) has as many code points for `chars`,
-# `code_points().len()` and `code_points()`: a byte that isn't a continuation
-# byte, or the first, with the continuation bytes after it. One that isn't a
-# code point's UTF-8 reads as U+FFFD (`code_points()` gave 4 values, some
-# negative or past U+10FFFF, and `ord` faulted on a one-character string).
+# Text that isn't UTF-8 from C never reaches `chars` or `code_points()`: a
+# `String` C returns is checked to be UTF-8, and this one is a fault. No other
+# way in makes a `String` that isn't UTF-8 (files, input, arguments and the
+# environment are checked or read as U+FFFD), so the program stops before it
+# counts. Which text from the outside may be a `String` is ISSUES.md 15 and 29.
 [[step]]
 write = "strata.toml"
 text = "name = \"cp\"\n\n[native]\nsources = [\"bytes.c\"]\n"
@@ -20,4 +20,6 @@ strata = ["build", "-o", "prog"]
 
 [[step]]
 run = ["./prog"]
-stdout = "6\n6\n[65533, 98, 65533, 65533, 65533, 65533]\n[1, 1, 2, 2, 4, 2]\n65533\n"
+code = 101
+has = ["`not_utf8` returned text that isn't UTF-8 for a `String`"]
+lacks = ["6\n"]
