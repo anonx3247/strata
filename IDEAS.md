@@ -199,6 +199,12 @@ It fits frozen snapshots (spec §10): an immutable value is immutable all the wa
 
 Open: whether `Locked[T]` between tasks is ever needed beside actors.
 
+Tried in lab trial 10 (branch `lab-shared`, 2026-11-30): `core.shared` built (box, `snapshot`, `mutate(mut x -> …)` lowered to take and put, `same`, `Weak` with `w.shared()`), with the checker's rules (no `==`, no crossing to tasks, cycles through `Shared` named with the link to make `Weak`) and verify's model (a snapshot holds until the next call that may write a box). Found, open:
+- `mut` on the handle doesn't stop writes: a function given `s: Shared[T]` can write `mut t := s` and change the box. Either copying a handle into a `mut` variable needs it to come from a `mut` place, or "may write a box" is an effect found from bodies (what verify does in the trial).
+- The task rule is by type: a record that ever crosses to a task (codegen's `Gen`, sent to its workers) can't have a `Shared` field at all, even one set only after it crosses.
+- A box made in an arena: not settled (the trial doesn't copy the value out of the arena at a write).
+- A `snapshot` or `mutate` of a box while its own `mutate` runs: a fault in the trial; a static rule (the lambda can't reach a box of that type) would follow verify's effect.
+
 ### Self-compile in under a second
 `check` after a one-function edit is under a second; `build` after one is about 4 s. Left: keep resolver errors, lint and unused-definition results per definition; decode lazily or hold the trees in a long-running process; keep each definition's expanded and typed tree by its key; make `unique` and `kept_by` incremental over the call graph; reuse each function's IR; link packages with C through lld; compile std's library in parts. (user, 2026-11-24)
 
