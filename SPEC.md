@@ -443,7 +443,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - **Models.** A trait may declare `model name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `model name = e`. Contracts and laws may read a model; code may not. A mock runs its trait's models (section 6.10).
 - **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`.
 - **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a trait, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A trait-level invariant is a law over `Self`.
-- **Proofs.** `by` takes a single step (`by arithmetic`, `by auto`, `by simplify by append_assoc`, `by use other_law(a, b)`) or a block holding a whole proof (`by { match xs { … } }`). Section 8.4 gives the steps, and section 8.9 the nodes.
+- **Proofs.** `by` takes a single step (`by arithmetic`, `by auto`, `by simplify by append_assoc`, `by other_law(a, b)`) or a block holding a whole proof (`by { match xs { … } }`). Section 8.4 gives the steps, and section 8.9 the nodes.
 - A law, like a test, takes a `///` doc comment as its description. `verify` shows it with the law's verdict.
 - **Sums.** `| A { … } | B(T) | C` ⇒ a `SumType` of a `Named` record, a `Named` tuple and an `Atom`. `with { … }` after the last member ⇒ each shared field in every member's record (section 3.4). A member may be a type declared elsewhere: `type Error = NotFound | Denied`.
 - **Records.** A field is `name: type`, with `= default` and `pub` before it as needed.
@@ -1928,7 +1928,7 @@ impl Hash for Point {
   - At the top level, it is a theorem, proven once. A generic one must follow from its bounds' laws; if it doesn't, that is an error, never a new obligation on callers.
   - In a trait, it is an obligation each impl meets, written `law name by …` in the impl, or left out for the ladder. A trait that adds a requirement across traits names the other as a supertrait (`trait Hash: Eq`).
   - A trait's invariant is a law over `Self`.
-- **A proven law is a fact.** Callers use it by name (`use`, `simplify by`), and the ladder uses the laws of the types in an obligation.
+- **A proven law is a fact.** Callers use it by name (`by l(a, b)`, a line `l(a, b)`, `simplify by l`), and the ladder uses the laws of the types in an obligation.
 - **Induction is recursion.** A proof splits a value with `match` and calls the law on a smaller value in a recursive arm, as `append_associative(rest, b, c)` above. The call is checked to terminate like any recursive call. A condition is split with `if`.
 
 **Proof steps.**
@@ -1938,10 +1938,9 @@ proof      = step | proof_block ;
 proof_block = "{" { proof_line newline } "}" ;
 proof_line = step
            | "match" expression "{" { pattern "=>" proof "," } "}"
-           | "if" expression proof "else" proof
-           | expression ;
+           | "if" expression proof "else" proof ;
 step       = "simplify" [ "once" ] [ "by" expression { "," expression } ]
-           | "use" expression
+           | expression
            | "unfold" identifier { "," identifier }
            | "witness" expression
            | "assume" expression
@@ -1954,8 +1953,7 @@ relation   = "==" | "<" | "<=" | ">" | ">=" ;
 | step | does |
 |---|---|
 | `simplify by l1, l2` | rewrites the goal with the named laws, and the definitions in scope, until nothing changes; `simplify once by l` rewrites once |
-| `use l(a, b)` | closes the goal with a proven law, or a named hypothesis, whose statement matches it; the law's `requires` become goals |
-| `l(a, b)` alone on a line | adds that law's statement, at those arguments, as a fact |
+| `l(a, b)` | a law, or a named hypothesis, at those arguments: on a line, adds its statement as a fact; as the last line, or as `by l(a, b)`, closes the goal when its statement matches it, its `requires` becoming goals |
 | `unfold f` | replaces calls of `f` by its body |
 | `witness e` | gives the value for an `exists` |
 | `assume p` | takes `p` as a hypothesis; the goal becomes `p ==> goal` |
@@ -1966,6 +1964,7 @@ relation   = "==" | "<" | "<=" | ">" | ">=" ;
 | `compute` | evaluates the goal |
 | `auto` | the ladder |
 
+- There is no `use` or `exact`: a law written as a call is the step. `use` is only the import keyword.
 - There is no `intro`: hypotheses are named in `requires`, and the variables are the law's parameters. A `for all` or `==>` inside a goal is stated as a lemma with its own parameters and `requires`.
 - `assert p by proof` in a function body proves `p` there, with the facts of that point.
 - Proofs are erased from compiled code. A law and its proof are definitions like any other: stored in their module, hashed, merged.
@@ -1996,7 +1995,8 @@ Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges'
 - A package keeps its verdicts in one file, `strata.proofs`, beside `strata.toml`. For each obligation it holds the definition's code hash and stamp, the obligation's node, the verdict, and the rung that gave it.
 - A verdict is reused when the definition's code hash and stamp are the ones it was found with, and the prover's version is the same. The compiler's own build doesn't enter the key: rebuilding `strata` invalidates nothing.
 - When a stamp changes, the obligations of that definition are proven again; the others' verdicts stand. `verify` then costs about the work of what changed.
-- The file holds verdicts only, never proofs. It can be deleted at any time: the next `verify` proves everything again.
+- With each Z3 verdict it also keeps the obligation's unsat core: the names of the few facts the solver used (a median of 2 of 27, #644). After an edit that changes a stamp, `verify` asks the solver again with those facts and the facts of what changed, which cost 13% of a full proof in the lab, and falls back to the full query only if that fails. A core is a speed aid, not a proof: it is never checked as one.
+- The file holds no proofs. It can be deleted at any time: the next `verify` proves everything again.
 
 ### 8.8 Certificates
 
@@ -2028,7 +2028,7 @@ type LawProof = { law: Key, proof: Option[Expression] }
 type Statement =
   …
   | Simplify { laws: List[Expression], once: Bool }
-  | Use { fact: Expression }
+  | Fact { law: Expression }
   | Unfold { functions: List[Key] }
   | Witness { value: Expression }
   | Assume { condition: Expression }
