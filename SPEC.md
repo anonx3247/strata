@@ -670,7 +670,7 @@ type ModulePath = { package: Name, path: List[Name] }
 type Name = String where is_identifier(it)
 ```
 
-- These have an `Id`: definitions (methods included), named types and atoms declared inside a sum (section 3.4), fields, and parameters of functions, methods and function types.
+- These have an `Id`: definitions (methods included), named types and atoms declared inside a sum (section 3.4), fields, parameters of functions, methods and function types, a trait's models, and laws (section 8). `edit` gives each its id, so a call's target, a field access and a stamp's dependency can name any of them.
 - An id is unique among the ids of its module, and it stays the same through edits, renames and moves within the module. `edit` draws a new id at random, never 0, and draws again while it is taken.
 - A `Key` names something in any module: the module and the id.
 - A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Contract` reachable from it, except through the `_type` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
@@ -679,6 +679,7 @@ type Name = String where is_identifier(it)
   2. then each body, in postorder, in the order of the functions that have them.
 - A `NodeKey` names a node in its module: its definition's id and its index. Passes keep their results in tables keyed by it.
 - A local variable, a type parameter, a lambda's parameter and a pattern's binding have no id. A use refers to its binder by node index: `Local { binder }`.
+- **Children.** Each node's children are its node-valued fields, in the order this section lists them, each list's items in order. `children(n)` gives them, and `map_children(n, f)` gives `n` with `f` applied to each. Postorder numbering follows the same order. Every pass reads and changes trees through these two, and has its own recursion only where it gives each form a meaning of its own (lowering, inference, printing, encoding) or decides an order and joins (a flow analysis); for the forms it doesn't treat, it calls them.
 
 ```strata
 law children_first(d: Definition, parent: NodeIndex, child: NodeIndex)
@@ -692,6 +693,17 @@ law bodies_last(d: Definition, body: NodeIndex, other: NodeIndex)
 law binder_in_scope(d: Definition, usage: NodeIndex)
   requires node(d, usage) is Local
   holds in_scope(d, binder_of(d, usage), usage)
+
+law map_identity(n: Node)
+  holds map_children(n, x -> x) == n
+
+law map_children_maps(n: Node, f: Node -> Node)
+  holds children(map_children(n, f)) == children(n).map(f)
+
+// what termination proofs over trees rest on
+law children_smaller(n: Node, c: Node)
+  requires c in children(n)
+  holds size(c) < size(n)
 ```
 
 Section 5 defines `in_scope`.
@@ -765,12 +777,14 @@ type Definition =
   | Trait {
       type_parameters: List[TypeParameter],
       supertraits: List[Expression],
+      models: List[ModelDeclaration],
       methods: List[Definition.Function],
     }
   | Impl {
       type_parameters: List[TypeParameter],
       _trait: Option[Expression],
       target: Expression,
+      models: List[ModelValue],
       methods: List[Definition.Function],
     }
   | Test { body: Expression }
@@ -780,6 +794,9 @@ with {
 }
 
 type ForeignLanguage = | C | Rust | Python | TypeScript
+
+type ModelDeclaration = { id: Id, _type: Expression }
+type ModelValue = { model: Key, value: Expression }
 ```
 
 Examples:
@@ -791,6 +808,8 @@ Examples:
 - Named results (`-> (low: s64, high: s64)`) are a `TupleType` result whose elements are named in `local_names`. Contracts refer to the result as `it` (section 3.6) and to its parts as `it.0`, `it.1`; the printer writes them by their names.
 - An `Impl` has no name. Section 5 states how a reader finds it, by its trait and target. An `Impl` with no `_trait` gives its target type methods of its own (section 6.6).
 - A method is a `Definition.Function`, so it has an id of its own. `public` on a method of a trait or impl is the trait's or impl's.
+- A trait's `model name: T` is a `ModelDeclaration`, with an id. An impl's `model name = e` is a `ModelValue`: a field of the impl, not a node; its `value` is.
+- A trait's first type parameter is always its `Self`, never written; a use of the trait (`Mul[Int, Money]`) gives the ones after it. In a default method, a call of another method of the trait is `Bound { type_parameter: <that Self>, … }`, and `SelfType` is that parameter's type.
 - Laws, lemmas and proofs are definitions too. Section 8 adds them.
 
 ### 3.4 Expressions
@@ -894,6 +913,7 @@ Calls:
   - `Bound` is a method of a type parameter's bound. It is made static when the function is compiled for a type.
   - `Dynamic` calls a method through a trait value's method table. The trait value is the first argument.
   - `Value` calls a function value.
+- The printer writes a call of a method that takes `self` as `x.m(…)`, and an operator or index where `written_as` names one. Nothing records which form the source used: `a.add(b)` and `Add.add(a, b)` are one stored call, printed `a.add(b)`.
 - `Call.arguments` holds the arguments given, in the order of the parameters. A parameter left out takes its default (section 7). A method's receiver is the first argument. The marks `mut` and `cap` at a call are not stored: they are the callee's parameter modes (section 6.9).
 
 Values made of parts:
@@ -914,7 +934,8 @@ Types:
 - `Never`, the type with no value, is core's empty sum.
 - An open `RecordType` (`{ x: s64, .. }`) stands for any record with at least these fields (section 6.2).
 - A record has named fields (`Field`, with ids). A tuple has unnamed elements, which are only types; `.0`, `.1` read them.
-- A sum with shared fields (`| A { x: s64 } | B with { id: Id }`) is stored with each shared field in every member's record, under one id. Every member must then be a `Named` record. The printer writes `with` when every member holds the same fields under the same ids.
+- A sum with shared fields (`| A { x: s64 } | B with { id: Id }`) is stored with each shared field in every member's record, under one id, and **first**, in the same order in every member: a read of a shared field finds it at one position whatever the member. Every member must then be a `Named` record. The printer writes `with` when every member starts with the same fields under the same ids.
+- On a sum value, `T { ...d, f: v }` with `f` shared updates that field and keeps the member; `M { ...d, own: v }` makes member `M` from any member, copying the shared fields; `f(...d)` spreads the shared fields. Shared fields may have defaults.
 - `TypeApplication` is a generic type with its arguments: `List[Int]`, `Result[Config, NotFound]`, `Patch[User]`, `Matrix[3, 4]`. It isn't a `Call`, because a call's arguments are by parameter id and a type parameter has none.
 - `Refinement` binds `it` in its predicate. A `Local` for that `it` refers to the `Refinement` node.
 
@@ -1044,7 +1065,7 @@ Section 2 states how `print`, `parse`, `desugar` and `elaborate` round-trip on s
 
 ### 3.8 Laws
 
-Stated above: `children_first`, `bodies_last`, `binder_in_scope`, `every_id_named`, `every_binder_named`, `one_form`, `types_end`, `stored_has_no_markers`. Further laws, sketched, proven on the code that builds and checks trees:
+Stated above: `children_first`, `bodies_last`, `binder_in_scope`, `map_identity`, `map_children_maps`, `children_smaller`, `every_id_named`, `every_binder_named`, `one_form`, `types_end`, `stored_has_no_markers`. Further laws, sketched, proven on the code that builds and checks trees:
 
 ```strata
 // ids are unique in their module
@@ -1069,6 +1090,11 @@ law shared_fields_one_id(s: SumType, f: Id)
   requires shared_field(s, f)
   holds s.members.all(m -> has_field(m, f))
 
+// shared fields come first, at one position in every member
+law shared_fields_first(s: SumType, f: Id)
+  requires shared_field(s, f)
+  holds s.members.all(m -> field_position(m, f) == shared_position(s, f))
+
 // every stored tree is well typed: each node's type follows from its children's (section 6, rule 14)
 law stored_is_typed(d: Definition where stored(it))
   holds well_typed(d)
@@ -1086,7 +1112,7 @@ A module is stored as one module file, `NAME.strata`, holding the tree of sectio
 | `int` | a 64-bit signed integer, zigzag-encoded (`0, -1, 1, -2` become `0, 1, 2, 3`), then written as a `uint`. |
 | `bool` | one byte, `0` or `1`. |
 | `id` | 4 bytes, least significant first: a `u32`, never 0. |
-| `hash` | 32 bytes: a SHA-256 digest. |
+| `hash` | 16 bytes: the first 16 bytes of a SHA-256 digest. |
 | `offset` | 8 bytes, least significant first: a position in the file, in bytes from its start. Fixed width, so the offsets at the start of a file can be written before the sections they point to are laid out. |
 | `bytes` | a `uint` length, then that many bytes. |
 | `text` | `bytes` that are valid UTF-8. |
@@ -1101,20 +1127,19 @@ Every encoding is canonical: one value has exactly one encoding, and the decoder
 
 ```text
 module-file = "STRATA" version:uint kind:uint
-              interfaces_start:offset  bodies_start:offset  constants_start:offset  evidence_start:offset
-              header  interfaces  bodies  constants  evidence
+              interfaces_start:offset  bodies_start:offset  constants_start:offset  texts_start:offset
+              header  interfaces  bodies  constants
 ```
 
-- A file starts with the six ASCII bytes `STRATA` (`53 54 52 41 54 41`), then the format version, `2`, then `0` for a module file. Version 1 is the lab's format, which this one doesn't read.
-- The four offsets say where the interfaces, the bodies, the constants and the evidence begin, so a reader jumps to the section it needs. The header starts right after them.
+- A file starts with the six ASCII bytes `STRATA` (`53 54 52 41 54 41`), then the format version, `2`, then `0` for a module file (`1` for an evidence file, section 4.8). Version 1 is the lab's format, which this one doesn't read.
+- The four offsets say where the interfaces, the bodies and the constants begin, and where in the constants the texts' own constants begin (section 4.5), so a reader jumps to the part it needs. The header starts right after them.
 - The sections hold, in order:
   1. **the header** (section 4.3): the module's doc, imports, ids and one entry per definition;
   2. **the interfaces**: each definition's interface, in the order of the entries;
   3. **the bodies**: each definition's bodies, in the same order;
-  4. **the constants** (section 4.5): every string and large number of the file, once each, then each definition's local names, docs and comments;
-  5. **the evidence** (section 4.8).
-- Checking code against the module, listing it, or recomputing its stamps reads the header and the interfaces, and the constants for names. Bodies are read only for the definitions being compiled, proven or shown.
-- The file ends exactly after the evidence.
+  4. **the constants** (section 4.5): every string and large number of the file, once each, those only the texts use last, then each definition's local names, docs and comments.
+- Checking code against the module, listing it, or recomputing its stamps reads the header and the interfaces, and the constants before `texts_start` for names. Bodies are read only for the definitions being compiled, proven or shown, and texts only for what is shown.
+- The file ends exactly after the constants. Proof evidence is in a file of its own beside it (section 4.8).
 
 ### 4.3 The header
 
@@ -1130,7 +1155,7 @@ ImportedName = key:uint  alias:option(uint)
 Declared   = id:id  name:option(uint)  owner:uint
 Ref        = module:uint  id:id  name:uint
 Entry      = definition:uint  public:bool  variant:uint
-             interface_hash:hash  code_hash:hash  text_hash:hash
+             interface_hash:hash  code_hash:hash
              dependencies:list(uint)  stamp:hash
              interface_size:uint  body_size:uint  text_size:uint
 ```
@@ -1138,22 +1163,24 @@ Entry      = definition:uint  public:bool  variant:uint
 - Every name, path part, alias and line of doc in the header is a `uint`: an index into the constants pool (section 4.5).
 - `doc` is the module's `//!` lines.
 - `modules` lists every other module the file names, in imports or in references, sorted by package, then by path, comparing the bytes of their names. An `Import`'s and a `Ref`'s `module` is an index into it.
-- `declared` lists every id of the module (section 3.1). For each definition in order: the definition's own id, then each id it declares (methods, named types and atoms, fields, parameters), in node order.
+- `declared` lists every id of the module (section 3.1). For each definition in order: the definition's own id, then each id it declares (methods, models, named types and atoms, fields, parameters), in node order: its interface's, then its bodies'.
   - `name` is the id's name, from the module's `names` table. It is none only for an `Impl`.
   - `owner` is the index in `declared` of the definition that declares the id. A definition is its own owner.
 - `refs` lists every key of another module that the file refers to, sorted by module index, then by id. `name` is the name its module gave it when this file was written. Section 5 says which name a reader uses when the two differ.
 - **The id table** is `declared`, then `refs`. Everywhere else in the file, a key is a `uint`: its index in this table.
 - `entries` has one entry per definition, in the module's order.
   - `definition` is the index in `declared` of the definition's id, `public` its `public`, and `variant` its tag in the `Definition` sum (section 4.6).
-  - `dependencies` lists the keys whose interfaces the definition's check relied on (section 6), as id-table indices in increasing order.
-  - The three hashes and the stamp are in section 4.7.
+  - `dependencies` lists the keys whose interfaces the definition's check relied on (section 6), as id-table indices, sorted by key (module path, then id) so the order doesn't depend on the file's tables. A key may name a part of a definition, a member, a field or a method, when the check relied on that part only.
+  - The two hashes and the stamp are in section 4.7.
   - `interface_size`, `body_size` and `text_size` are the sizes in bytes of the definition's interface, of its bodies, and of its texts in the constants section. A definition's interface starts where the interfaces section starts plus the `interface_size`s of the entries before it, and likewise for the other two.
 
 ### 4.4 Interfaces and bodies
 
 ```text
-interface = types:list(TypeEntry)  nodes:list(Node)
-bodies    = types:list(TypeEntry)  bodies:list(list(Node))
+interfaces = types:list(TypeEntry)  list(interface)
+interface  = local_types:list(TypeEntry)  nodes:list(Node)
+bodies     = types:list(TypeEntry)  list(definition_bodies)
+definition_bodies = local_types:list(TypeEntry)  bodies:list(list(Node))
 TypeEntry = nodes:list(Node)
 ```
 
@@ -1171,7 +1198,7 @@ Node = tag:uint  flags:uint  fields
   - an `Option` of a node: nothing here, its bit is in `flags`;
   - a `List` of nodes: a `uint`, the number of children;
   - a body (`Function.body`, `Test.body`): nothing here, its bit is in `flags`; its nodes are in the bodies section;
-  - the `_type` of an expression or pattern: a `uint`, `0` for none (only `Type` itself), else 1 plus an index into the definition's type list;
+  - the `_type` of an expression or pattern: a `uint`, `0` for none (only `Type` itself), else 1 plus an index into the module's type list, or into the definition's own (`local_types`, numbered after the module's) for a type holding a `Local`;
   - a `Key`, or an `Id` the node declares: a `uint`, its index in the id table;
   - a `NodeIndex`: a `uint`;
   - a `LiteralNumber`: tag `0` then a `uint` (`Small`), or tag `1` then a `uint`, the index of its constant (`Large`);
@@ -1180,11 +1207,11 @@ Node = tag:uint  flags:uint  fields
   - a `u32` (`TupleElement.index`): a `uint`;
   - a `Bool`: nothing here, its bit is in `flags`;
   - a sum with no fields (`ParameterMode`, `Variance`, `ForeignLanguage`, `MockBehaviour`): a `uint`, its member's position from 0;
-  - a record that isn't a node (`Argument`, `FieldValue`, `FieldPattern`): its fields in order, by these same rules;
+  - a record that isn't a node (`Argument`, `FieldValue`, `FieldPattern`, `ModelDeclaration`, `ModelValue`): its fields in order, by these same rules, except that its `Bool`s are each a `bool` and an `Option` of a non-node an `option`, since it has no `flags`. `Argument.parameter` is a key: the callee's parameter, an index in the id table;
   - a `Target`: its member's position from 0, then that member's fields by these same rules.
-- A decoder keeps a stack of nodes. Reading a node, it takes its children off the stack, the last child first, and refuses a child of the wrong type. After a definition's interface, the stack holds the definition alone. After each body, it holds that body's root alone.
+- A decoder keeps a stack of nodes. Reading a node, it takes its children off the stack, the last child first, and refuses a child of the wrong type. A count of children is checked against the stack, not the bytes left. After a definition's interface, the stack holds the definition alone. After each body, it holds that body's root alone.
 
-**Types.** Each distinct type stored in a `_type` field is written once per definition, as a `TypeEntry`: the type's nodes, in postorder. The interface's `types` hold the types the interface's nodes use, and the bodies' `types` the further types the bodies use, with indices continuing. A type enters the list the first time a node being written needs it, after the types its own nodes need. A type's nodes are not nodes of the definition (section 3.1), but a `Local` in a type (`Array[u8, size]`) refers to a node of the definition.
+**Types.** Each distinct type stored in a `_type` field is written once per module, as a `TypeEntry`: the type's nodes, in postorder. The interfaces section starts with the types every interface uses, and the bodies section with the further types the bodies use, with indices continuing. A type enters the list the first time a node being written needs it, after the types its own nodes need. A type's nodes are not nodes of any definition (section 3.1), and write no `_type` of their own: a type expression's type follows from its form. A type holding a `Local` (`Array[u8, size]`) refers to a node of one definition, so it is written in that definition's part instead, as before. Measured on the compiler, one list per module instead of one per definition saves 7% of the file (#792).
 
 ### 4.5 Constants
 
@@ -1198,7 +1225,7 @@ NodeLines = node:uint  lines:list(uint)
 ```
 
 - The **pool** holds every string of the file (names, local names, docs, comments, `Text` literals) as a `text`, and every `Large` number as its `bytes`, least significant first. Each distinct constant is there once.
-- The pool is in order of first use, reading the file from its start: the header, the interfaces, the bodies, then the texts. Elsewhere a constant is a `uint`, its index in the pool.
+- The pool is in order of first use, reading the file from its start: the header, the interfaces, the bodies, then the texts. So the constants only the texts use (local names, docs, comments) come last; `texts_start` is the offset of the first of them. On the compiler they are 64% of the pool, which a reader of interfaces never reads. Elsewhere a constant is a `uint`, its index in the pool.
 - `texts` has one `DefinitionTexts` per definition, in the order of the entries: its entries of `local_names`, `docs` and `comments` (section 3.2), each sorted by node index.
 
 ### 4.6 Tags
@@ -1217,7 +1244,7 @@ Within a row, tags are numbered from the first in the order listed: `Integer` is
 
 ### 4.7 Hashes and stamps
 
-All hashes are SHA-256. `strata` shows a hash as the hex of its first 8 bytes.
+All hashes are SHA-256, kept to their first 16 bytes. `strata` shows a hash as the hex of its first 8 bytes. 16 bytes are far past any accidental collision; they don't stop someone forging a file, which no part of this format tries to.
 
 The hashes are taken over a definition's **hashed form**: its interface and bodies as stored, with each index into a file-wide table written out in full. A constant is written as its `text` or `bytes`. A key of the file's own module is `0` then its `id`; a key of another module is `1`, its `ModulePath` with each part as `text`, then its `id`. So a definition's hashes don't depend on the rest of the file.
 
@@ -1225,10 +1252,11 @@ The hashes are taken over a definition's **hashed form**: its interface and bodi
 |---|---|---|
 | `interface_hash` | `public`, the variant's tag, and the hashed interface part | what other code relies on changes: types, signatures, contracts, visibility |
 | `code_hash` | `interface_hash` and the hashed body part | anything the definition does changes |
-| `text_hash` | `code_hash`, the names of the ids the definition declares (in `declared` order), and its local names, docs and comments, each written out in full | anything a reader of this definition sees changes, names, docs and comments included |
+| `text_hash`, computed when needed, not stored | `code_hash`, the names of the ids the definition declares (in `declared` order), and its local names, docs and comments, each written out in full | anything a reader of this definition sees changes, names, docs and comments included |
 
 - No hash holds a name of another definition. So a rename changes the `text_hash` of the renamed definition only. Every cache keyed by `interface_hash` or `code_hash` (checks, proofs, compiled code) stays valid. Compiled code names its symbols by key.
-- `stamp` is the SHA-256 of the `interface_hash`es of the definition's `dependencies`, written one after another, in their order, as they were when the definition was last checked.
+- `stamp` is the hash of the definition's `dependencies`' hashes, written one after another, in their order, as they were when the definition was last checked. A dependency on a whole definition contributes its `interface_hash`. One on a part (a member, a field, a method) contributes the hash of that part's hashed form alone, computed from the interface when stamps are recomputed. So a change to one field re-checks only the definitions that used that field: after a pull, the trial re-checked 0 to 497 of about 6,000 definitions (#785).
+- Per definition the header holds 48 bytes of hashes (two hashes and the stamp), against 128 with three 32-byte hashes and a 32-byte stamp, which were 13% of the compiler's file and 29% of core's (#792).
 - A reader recomputes each stamp from the current headers of the modules it reads. A definition whose stamp differs is checked again before it is used (after a pull, a merge, a checkout or a fetched dependency). `strata check --full` checks every definition whatever its stamp.
 
 ```strata
@@ -1240,15 +1268,15 @@ law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
 ### 4.8 Evidence
 
 ```text
-evidence           = list(DefinitionEvidence)
-DefinitionEvidence = definition:uint  stamp:hash  obligations:list(ObligationEvidence)
+evidence-file      = "STRATA" version:uint kind:uint  hashes:list(hash)  definitions:list(DefinitionEvidence)
+DefinitionEvidence = definition:id  stamp:hash  obligations:list(ObligationEvidence)
 ```
 
-- The evidence part keeps the result of each proof, so a proof is replayed from the facts it used instead of searched for again (section 8). `definition` is an index into `entries`, and the list is in that order.
+- Proof evidence is kept in its own file beside the module, `NAME.evidence`, kind `1`. Measured with evidence shaped by #644's numbers, it is 26% of the compiler's module file, 37% of std's and 40% of core's (#792), large enough to keep out of every read that doesn't replay a proof.
+- The evidence keeps the result of each proof, so a proof is replayed from the facts it used instead of searched for again (section 8). `definition` is the definition's id, and the list is in the module's order. `hashes` pools the hashes the evidence names, each once, in order of first use; elsewhere a hash is an index into it.
 - Its `stamp` is the proof's: the SHA-256 of the hashes the proof relied on, as section 8 lists them. Evidence whose stamp differs from the current one is stale. It is ignored and the proof is redone, never trusted.
 - Section 8 gives `ObligationEvidence`: the obligation's node, its verdict, the solver and its version, the resources used and the facts used (the unsat core).
-- The evidence is outside every hash. Adding or dropping it never changes a definition's hashes.
-- How large the evidence part grows on core, std and the compiler is to measure in the lab, before deciding whether it moves to a file of its own.
+- The evidence is outside every hash. Adding, dropping or deleting the file never changes a definition's hashes. A module file without its evidence file is complete: its proofs are searched for again.
 
 ### 4.9 Reading safely
 
@@ -1261,9 +1289,13 @@ A decoder never crashes on a file. It reports the first of these as an error:
 - an unknown tag, a child of the wrong type, or a stack holding anything but the expected root at the end of a part;
 - a key given twice, an id that is 0, or two ids of the module that are equal;
 - a list out of its stated order, or sizes that don't add up to the length of their section;
-- a `Large` number below 2^64, or a `Decimal` whose `digits` end in a zero.
+- a `Large` number below 2^64, or a `Decimal` whose `digits` end in a zero;
+- an entry whose `variant` or `public` differs from its definition's;
+- an `owner` that isn't the definition whose nodes declare the id, or ids in `declared` out of the order the nodes declare them;
+- a key, module, constant or evidence hash that nothing uses;
+- a kernel term in the evidence that isn't one tree.
 
-The decoder checks no hash: hashes are computed when a definition is stored. `strata check --full` recomputes them.
+The decoder checks no hash: hashes are computed when a definition is stored, and trusted on read, which keeps reading fast. `strata check --full`, and every merge, recompute them and refuse a file whose hashes are wrong. Fuzzing the reader found every other kind of change refused or written back the same (#792).
 
 ### 4.10 Laws
 
@@ -1271,11 +1303,11 @@ The decoder checks no hash: hashes are computed when a definition is stored. `st
 law decode_encode(m: Module where stored(it))
   holds decode(encode(m)) == Ok(m)
 
-law encode_decode(b: Bytes where decode(it) is Ok)
+law encode_decode(b: Bytes where decode(it) is Ok && hashes_right(it))
   holds encode(decode(b)!) == b
 ```
 
-The second law is what canonical means: any file the decoder accepts is exactly the file the encoder writes for its module.
+The second law is what canonical means: any file the decoder accepts, with right hashes, is exactly the file the encoder writes for its module. A file with a wrong hash is accepted by `decode` and refused by `check --full`.
 
 Further laws, sketched, proven on the encoder and decoder:
 
