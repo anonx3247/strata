@@ -1,4 +1,4 @@
-# `ensures` naming `result` (a list of a union of records) kept as a runtime
+# `ensures` on the result (a list of a union of records) kept as a runtime
 # check; `[]` on either side of `==` in a test; a union that includes a
 # sum (`Cancel` its variant) (agents' codegen gaps, STRATA-ISSUES.md #5)
 
@@ -15,8 +15,8 @@ type Command = | Add(Int) | Cancel(Int) | Print
 type Line = Blank | Malformed | Command
 
 fn events(n: Int) -> List[Ev]
-  ensures len(result) == n
-  ensures result.all(e -> match e {
+  ensures len(it) == n
+  ensures it.all(e -> match e {
     Fill { qty, .. } => qty > 0,
     Stp { id } => id >= 0,
   })

@@ -190,3 +190,26 @@ Direction: a language question, not decided.
 ### 26. A trait's methods as names of its module
 
 A trait's methods are names of the module that declares the trait (`resolve.names_of`, the `TraitDef` arm): `describe(p)` calls `Describe.describe`, `from m use describe` imports it, and `from m use Describe` imports the trait's methods with it. SPEC.md names a method only after a value (`p.describe()`) or its trait (`Describe.describe(p)`), and the language reference says `handle(app, req)` calls a function, not a method. Whether trait methods stay callable and importable as functions is undecided; making them not would need every such call in std, the compiler and the examples rewritten. (From BUGS.md, review front-end; moved by the full-names-2 PR.)
+
+### 27. Type checker gaps kept as design questions
+
+Moved from BUGS.md's "Type checker" section in wave 4 (checker-holes-3): entries marked "Known:", or whose fix decides a language question. Undecided.
+
+- **Known: a match on a value the checker doesn't type is covered by no one.** A method of a std type the checker doesn't see (`SortedDict.get`) or a built-in method it doesn't type (`xs.first()`) gives `TAny`, and `coverage_checked` skips `TAny`: `match xs.first() { Some(x) => x }` passes `check`, and `verify` skips the function ("not covered by compiler/smt yet: the method `first`").
+  Where: compiler.check.coverage_checked, infer_method. Source: review checker; ledger C20. Confidence: sure.
+- **Known: a generic `List` overload and a `String` overload let a call that fits neither pass.** IDEAS.md line ~2535: "`xs["a"]` on a `List[Int]` … fixed on branch `std-math`, #573, not on main". Assumed still present at v0.5.0.
+  Where: compiler.check.builtin_call / fitting_builtins. Source: review checker; ledger C2 (fixed only on unmerged #573). Confidence: sure.
+- **Known: core is never type-checked.** IDEAS.md line ~2558: "`strata --file core check` only decodes core's files; it never type-checks core's code". Not claimed fixed.
+  Where: main / check entry for `--file core`. Source: review checker; ledger C18. Confidence: sure.
+- **A `comptime` parameter is `TAny`.** `fn_inferred` gives it `TAny` ("worked on while compiling: not modelled"), so a union asked for of it passes unchecked. Three comparisons in std: `std.orm.key_value` (twice) and `impl std.sqlite.Sql for Option[T]`, the last of the 18 that #628 let through as unknown. Typing it needs dependent parameters: `comptime t: Type` typed as its declared type, `x: t` as an opaque type named by `t`, `match comptime t { Int => … }` arms substituting the arm's type for `t` in the environment (`Option[y]` binding `y` as a type parameter), and a call instantiating `t` in the later parameters' types with the type its argument names (`key_value(y, v)`).
+  Where: compiler.check.fn_inferred (`p.compile_time`). Source: checker-narrowing. Confidence: sure.
+- **Known: a non-exhaustive error is reported against the wrong function on a rejected edit.** IDEAS.md "Known gaps" (line ~2532): "On a rejected edit, non-exhaustive-match errors are reported against the wrong functions (e.g. `lint.refined_by` …)". No PR claims a fix.
+  Where: compiler.exhaustive / main error labelling. Source: review checker; ledger C11. Confidence: sure.
+- **Known: what is left of a mixed union isn't narrowed after its variants are matched.** IDEAS.md "Known gaps" line ~2529 (std-net). Not claimed fixed.
+  Where: compiler.check.arm_members / arm_variants. Source: review checker; ledger C9. Confidence: sure.
+- **Known: `List[B[M]] =>` refused for a local generic record.** IDEAS.md line ~2530 (std-pages): "unknown constructor `M` in pattern". Not claimed fixed.
+  Where: compiler.check.cover_of / declarations.pattern_errors. Source: review checker; ledger C10. Confidence: sure.
+- **A record's fields have no `pub` of their own.** Outside its module, a `pub` record shows every field and a private record none.
+  Where: check.closed_fields, check.Types.private. Source: PR #649. Confidence: sure.
+- **List length conditions in unions are only "empty" or "not empty".**
+  Where: check (variants as types). Source: old IDEAS.md, "Unions, variants as types". Confidence: not rechecked.
