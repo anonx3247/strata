@@ -348,3 +348,32 @@ extern c fn strata_folder_entry(_index: s64) -> s64
 pub fn runtime_folder_entry(_index: s64) -> s64 {
   strata_folder_entry(_index)
 }
+
+extern c fn strata_run_argument(_text: s64) -> s64
+
+/// Gives the next of a program's name and arguments, before `runtime_run`.
+pub fn runtime_run_argument(_text: s64) -> s64 {
+  strata_run_argument(_text)
+}
+
+extern c fn strata_run(_input: s64) -> s64
+  ensures it >= -1
+
+/// Runs the program whose name and arguments were given, with a text as its standard input: its exit code, or -1 when it can't be started.
+pub fn runtime_run(_input: s64) -> s64 {
+  strata_run(_input)
+}
+
+extern c fn strata_run_output() -> s64
+
+/// What the last program run wrote to its standard output.
+pub fn runtime_run_output() -> s64 {
+  strata_run_output()
+}
+
+extern c fn strata_run_errors() -> s64
+
+/// What the last program run wrote to its standard error.
+pub fn runtime_run_errors() -> s64 {
+  strata_run_errors()
+}

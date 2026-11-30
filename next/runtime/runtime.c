@@ -5,6 +5,7 @@
 // the bytes. A truth value is 0 or 1.
 
 #include <dirent.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,9 +19,39 @@ typedef __int128 wide;
 static int started_argc;
 static char **started_argv;
 
+// A fault of the machine is a panic too: a stack too deep (an address near
+// the stack's own), or an address that is no value's.
+static char *stack_top;
+
+static void on_fault(int signal_number, siginfo_t *info, void *context) {
+  (void)signal_number;
+  (void)context;
+  fflush(stdout);
+  char *address = (char *)info->si_addr;
+  long distance = (long)(stack_top - address);
+  static const char deep[] = "panic: the stack is too deep\n";
+  static const char wild[] = "panic: a memory fault: an address is not a value's\n";
+  if (distance >= 0 && distance < ((long)1 << 31)) {
+    if (write(2, deep, sizeof deep - 1) < 0) {}
+  } else {
+    if (write(2, wild, sizeof wild - 1) < 0) {}
+  }
+  _exit(3);
+}
+
+static char fault_stack[1 << 16];
+
 void strata_start(int argc, char **argv) {
   started_argc = argc;
   started_argv = argv;
+  stack_t alternate = {.ss_sp = fault_stack, .ss_size = sizeof fault_stack, .ss_flags = 0};
+  sigaltstack(&alternate, NULL);
+  stack_top = (char *)&argc;
+  struct sigaction action = {0};
+  action.sa_sigaction = on_fault;
+  action.sa_flags = SA_ONSTACK | SA_SIGINFO;
+  sigaction(SIGSEGV, &action, NULL);
+  sigaction(SIGBUS, &action, NULL);
 }
 
 // Counting comes at L2: these hold the place of it.
@@ -335,3 +366,84 @@ word strata_text_hash(word text) {
   for (word at = 0; at < text_length(text); at++) hash = (hash ^ (unsigned char)text_bytes(text)[at]) * 1099511628211ull;
   return (word)(hash & 0x7FFFFFFFFFFFFFFFull);
 }
+
+// Running a program: its name and arguments are given one by one, then it is
+// run with a text as its standard input, and its output is read back.
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+extern char **environ;
+static char **run_arguments;
+static size_t run_count, run_room;
+static word run_output, run_errors;
+
+word strata_run_argument(word text) {
+  if (run_count + 2 > run_room) {
+    run_room = run_room ? run_room * 2 : 16;
+    run_arguments = realloc(run_arguments, run_room * sizeof *run_arguments);
+  }
+  run_arguments[run_count++] = c_string(text);
+  run_arguments[run_count] = NULL;
+  return 0;
+}
+
+static word file_text(int descriptor) {
+  off_t length = lseek(descriptor, 0, SEEK_END);
+  lseek(descriptor, 0, SEEK_SET);
+  word text = new_text((word)length);
+  off_t got = 0;
+  while (got < length) {
+    ssize_t part = read(descriptor, text_bytes(text) + got, (size_t)(length - got));
+    if (part <= 0) break;
+    got += part;
+  }
+  close(descriptor);
+  return text;
+}
+
+static int scratch_file(void) {
+  char name[] = "/tmp/strata-run-XXXXXX";
+  int descriptor = mkstemp(name);
+  if (descriptor >= 0) unlink(name);
+  return descriptor;
+}
+
+// Runs the program whose name and arguments were given: its exit code, or -1
+// with the reason in `strata_last_error` when it can't be started.
+word strata_run(word input) {
+  fflush(stdout);
+  int in = scratch_file(), out = scratch_file(), err = scratch_file();
+  if (in < 0 || out < 0 || err < 0 || run_count == 0) {
+    run_count = 0;
+    note_error("cannot be run", "a program");
+    return -1;
+  }
+  if (write(in, text_bytes(input), (size_t)text_length(input)) < 0) {}
+  lseek(in, 0, SEEK_SET);
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_adddup2(&actions, in, 0);
+  posix_spawn_file_actions_adddup2(&actions, out, 1);
+  posix_spawn_file_actions_adddup2(&actions, err, 2);
+  pid_t child;
+  int failed = posix_spawnp(&child, run_arguments[0], &actions, NULL, run_arguments, environ);
+  posix_spawn_file_actions_destroy(&actions);
+  close(in);
+  int status = 0;
+  if (failed) {
+    note_error("cannot be run", run_arguments[0]);
+    run_count = 0;
+    close(out);
+    close(err);
+    return -1;
+  }
+  waitpid(child, &status, 0);
+  run_count = 0;
+  run_output = file_text(out);
+  run_errors = file_text(err);
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+word strata_run_output(void) { return run_output ? run_output : text_of("", 0); }
+word strata_run_errors(void) { return run_errors ? run_errors : text_of("", 0); }

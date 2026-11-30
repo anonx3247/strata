@@ -27,7 +27,7 @@ use lower_index.{
 }
 use lower_layout.{FunctionLayout, Interface, PlacedType, interfaces, function_layouts, constant_value_start, impl_type_parameters, type_definition_parameters, type_value_start, field_types}
 use lower_numbers.{IntegerCall, RuntimeCall, SameWord, CheckedConversion, integer_primitive, integer_kind}
-use lower_types.{RecordField, unknown_type, substituted, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
+use lower_types.{RecordField, unknown_type, substituted, without_names, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
 
 /// Where a variable's word is: in a slot of its own, or at the address a slot holds (a `mut` parameter).
 type Variable =
@@ -99,10 +99,10 @@ fn skip(mut _l: Lowering, _node: Node) {
   mut _l.next = _l.next + size(_node)
 }
 
-/// A type read in the definition being walked, with its type parameters put in.
+/// A type read in the definition being walked, with its type parameters put in and the names of refinements at its top replaced by what they refine.
 fn concrete(_l: Lowering, _type: Expression?) -> Expression {
   match _type {
-    Some(found) => substituted(_l.bindings, found),
+    Some(found) => without_names(_l.index, substituted(_l.bindings, found)),
     None => unknown_type(),
   }
 }
@@ -324,7 +324,8 @@ fn is_core(_l: Lowering, _type: Expression, _module: String, _name: String) -> B
 }
 
 /// The hash of a value of a type, a word that is never negative.
-fn hash_value(mut _l: Lowering, mut _f: Frame, _type: Expression, _value: Int) -> Int {
+fn hash_value(mut _l: Lowering, mut _f: Frame, _given: Expression, _value: Int) -> Int {
+  _type := without_names(_l.index, _given)
   if is_core(_l, _type, "text", "String") {
     return foreign_call(mut _l, mut _f, "strata_text_hash", [_value])
   }
@@ -584,7 +585,8 @@ fn call_method(mut _l: Lowering, mut _f: Frame, _implemented: Key, _name: String
 }
 
 /// What a trait's method is for the type `subject`: an impl's method, or the generated structural `==`.
-fn method_target(mut _l: Lowering, _implemented: Key, _name: String, _subject: Expression) -> MethodTarget {
+fn method_target(mut _l: Lowering, _implemented: Key, _name: String, _given: Expression) -> MethodTarget {
+  _subject := without_names(_l.index, _given)
   for candidate in _l.index.impls.get(key_text(_implemented)) or [] {
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[Int, Expression] = Dict {}

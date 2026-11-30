@@ -33,9 +33,10 @@ fn hex_digit(_value: Int) -> String {
 /// A text as the bytes of an LLVM `c"…"` constant: every byte as `\XX`.
 fn escaped_bytes(_text: String) -> String {
   mut parts: List[String] = []
+  escape := String.from_code_point(92) or ""
   for byte in _text.bytes() {
     value := Int(byte)
-    mut parts.push("\\" + hex_digit(value / 16) + hex_digit(value % 16))
+    mut parts.push(escape + hex_digit(value / 16) + hex_digit(value % 16))
   }
   concat(parts)
 }
