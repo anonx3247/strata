@@ -84,6 +84,10 @@ impl String {
   pub fn replace(self, _old: String, _new: String) -> String {
     ?primitive
   }
+  /// The text `_count` times over.
+  pub fn repeat(self, _count: Int) -> String {
+    ?primitive
+  }
   /// Less than 0 when the text comes before `_other` by its bytes, 0 when they are equal, more than 0 when it comes after.
   pub fn compare(self, _other: String) -> Int {
     ?primitive
