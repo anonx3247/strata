@@ -1,0 +1,28 @@
+# A `Packed[T]` is one counted block of machine numbers at their own width,
+# written in place when held once and copied first otherwise. It crosses
+# `extern c` as the address of its elements (64-byte aligned from 64 bytes
+# on), written in place for a `mut` parameter. An `extern c type` that
+# implements core's `Release` is counted: its last holder runs `release`.
+[[step]]
+write = "strata.toml"
+text = "name = \"packed\"\n\n[native]\nsources = [\"arrays.c\"]\n"
+
+[[step]]
+write = "arrays.c"
+from = "arrays.c"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "14.0\n[2.0, 2.0, 2.0, 10.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]\n[1.0, 1.0, 1.0, 5.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]\n0\n256\n[1, 2, 3, 250]\n[0, -7, 0]\n[false, true]\n1\n0\n"
+
+[[step]]
+strata = ["run", "."]
+stdout = "14.0\n[2.0, 2.0, 2.0, 10.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]\n[1.0, 1.0, 1.0, 5.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]\n0\n256\n[1, 2, 3, 250]\n[0, -7, 0]\n[false, true]\n1\n0\n"

@@ -1,0 +1,10 @@
+# tools/bindings over a small C++ library of this folder's own (c/mini.h):
+#   strata run tools/bindings -- mini.yaml --cpp c/bindings.cpp --strata torch.st
+#   clang++ -std=c++17 -O2 -dynamiclib -Ic -o lib/libminibind.dylib c/bindings.cpp \
+#     -install_name @rpath/libminibind.dylib
+#   strata edit torch < torch.st
+name = "mini"
+
+[native]
+lib_dirs = ["lib"]
+libs = ["minibind"]
