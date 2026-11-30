@@ -1,0 +1,12 @@
+zero negative large positive
+no a.txt
+denied
+late by 3
+42
+13
+4
+11
+6 over 3
+3
+4 -1
+true
