@@ -162,3 +162,38 @@ has = ["warning: removed from `sum_to`: the loop invariant `i <= n` (hidden in t
 [[step]]
 strata = ["view", "sum_to", "--level", "2", "--proofs"]
 lacks = ["invariant"]
+
+# a proof alone in its block goes back with the statement around it
+[[step]]
+strata = ["edit", "--no-search", "-m", "lone"]
+text = '''
+fn pick(n: Int) -> Int
+  requires n >= 0 {
+  mut m := n
+  if n > 0 {
+  }
+  m
+}
+'''
+lacks = ["removed", "not used"]
+
+[[step]]
+strata = ["view", "pick", "--level", "2", "--proofs"]
+has = ["  if n > 0 {\n    assert n + n >= 0 + 0 by double_le(0, n)\n  }\n"]
+
+# that statement gone, a default edit is refused rather than remove the
+# proof
+[[step]]
+strata = ["edit", "--no-search", "-m", "lone gone"]
+text = '''
+fn pick(n: Int) -> Int
+  requires n >= 0 {
+  n
+}
+'''
+code = 1
+has = ["the edit would remove from `pick`: the proof `assert n + n >= 0 + 0 by double_le(0, n)`", "strata edit --proofs"]
+
+[[step]]
+strata = ["view", "pick", "--level", "2", "--proofs"]
+has = ["by double_le(0, n)"]

@@ -25,3 +25,11 @@ fn count(n: Int) -> Int
     count(n - 1) + 1
   }
 }
+
+fn pick(n: Int) -> Int
+  requires n >= 0 {
+  if n > 0 {
+    assert n + n >= 0 + 0 by double_le(0, n)
+  }
+  n
+}
