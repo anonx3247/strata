@@ -1,0 +1,134 @@
+# `view`, `edit`, `find`, `log` and `tour` given no target open a picker
+# only for someone at the terminal (standard input and output both on it):
+# piped, redirected or run by an agent they behave as without it. At a
+# terminal (a pty here), `STRATA_PICKER=off` turns it off, `=list` gives the
+# numbered list, and fzf (a stand-in on the PATH that picks the line
+# holding `discounted`) is given each choice as `KEY<tab>LINE`.
+
+[[step]]
+run = ["mkdir", "pkg"]
+
+[[step]]
+strata = ["init"]
+dir = "pkg"
+
+[[step]]
+run = ["sh", "-c", "printf '/// The total price.\\nfn total(prices: List[Int]) -> Int {\\n  fold(prices, 0, (sum, p) -> sum + p)\\n}\\n' | \"$STRATA\" edit -m 'add total' --no-commit"]
+dir = "pkg"
+
+[[step]]
+run = ["sh", "-c", "printf '/// With a discount in percent.\\nfn discounted(prices: List[Int], percent: Int) -> Int {\\n  total(prices) * (100 - percent) / 100\\n}\\n\\ntest \"discounts\" {\\n  assert discounted([100], 10) == 90\\n}\\n' | \"$STRATA\" edit -m 'add discounted' --no-commit"]
+dir = "pkg"
+
+# piped: as without a picker
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" view | cat"]
+dir = "pkg"
+has = ["fn     discounted", "fn     total"]
+lacks = ["a number, text to narrow"]
+
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" find < /dev/null"]
+dir = "pkg"
+code = 2
+has = ["usage: strata find NAME"]
+
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" log | cat"]
+dir = "pkg"
+has = ["● add total", "● add discounted"]
+
+[[step]]
+run = ["sh", "-c", "EDITOR=false VISUAL=false \"$STRATA\" edit < /dev/null"]
+dir = "pkg"
+code = 2
+has = ["nothing to edit"]
+
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" tour < /dev/null"]
+dir = "pkg"
+any_code = true
+lacks = ["a number, text to narrow"]
+
+[[step]]
+write = "pty.py"
+text = '''
+import os, pty, sys, select, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+out = b""
+typed = os.environ.get("TYPED", "")
+def pump(seconds):
+    global out
+    end = time.time() + seconds
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.1)
+        if r:
+            try:
+                d = os.read(fd, 65536)
+            except OSError:
+                return False
+            if not d:
+                return False
+            out += d
+    return True
+pump(3)
+for line in typed.split("|") if typed else []:
+    os.write(fd, (line + "\n").encode())
+    pump(2)
+while pump(1):
+    pass
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode(errors="replace").replace("\r", ""))
+'''
+
+# at a terminal, turned off: as without it
+[[step]]
+needs = "python3"
+run = ["sh", "-c", "cd pkg && STRATA_PICKER=off python3 ../pty.py \"$STRATA\" --no-pager view"]
+has = ["fn     discounted", "fn     total"]
+lacks = ["a number, text to narrow"]
+
+# the numbered list: narrowed by what is typed, then a number
+[[step]]
+needs = "python3"
+run = ["sh", "-c", "cd pkg && STRATA_PICKER=list TYPED='disc|1' python3 ../pty.py \"$STRATA\" --no-pager view"]
+has = ["a number, text to narrow", "discounted", "fn discounted(prices: List[Int], percent: Int) -> Int {", "calls", "total", "called by", "test \"discounts\""]
+
+# an empty line gives up
+[[step]]
+needs = "python3"
+run = ["sh", "-c", "cd pkg && STRATA_PICKER=list TYPED='' python3 ../pty.py \"$STRATA\" --no-pager find; true"]
+has = ["a number, text to narrow", "discounted"]
+
+# fzf: given `KEY<tab>LINE`, the key of the line it prints is the target
+[[step]]
+write = "bin/fzf"
+text = '''
+#!/bin/sh
+tee "$(dirname "$0")/given" | grep discounted | head -1
+'''
+
+[[step]]
+run = ["chmod", "+x", "bin/fzf"]
+
+[[step]]
+needs = "python3"
+run = ["sh", "-c", "cd pkg && PATH=\"$PWD/../bin:$PATH\" python3 ../pty.py \"$STRATA\" --no-pager view"]
+has = ["fn discounted(prices: List[Int], percent: Int) -> Int {", "called by"]
+
+[[step]]
+needs = "python3"
+run = ["grep", "-c", "main.discounted\tdiscounted", "bin/given"]
+stdout = "1\n"
+
+[[step]]
+needs = "python3"
+run = ["sh", "-c", "cd pkg && PATH=\"$PWD/../bin:$PATH\" python3 ../pty.py \"$STRATA\" --no-pager log"]
+has = ["patch 2 of 2", "+ discounted"]
+
+[[step]]
+needs = "python3"
+run = ["sh", "-c", "cd pkg && PATH=\"$PWD/../bin:$PATH\" python3 ../pty.py \"$STRATA\" --no-pager find"]
+has = ["fn        discounted(prices: List[Int], percent: Int) -> Int"]
