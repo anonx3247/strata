@@ -1,17 +1,20 @@
 #!/bin/bash
 # What to run before a pull request: builds the compiler if it is not built
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
-#   next check   compiler-next, kernel and prover, with core-next and std
-#                (an example's check reads core-next and std alone)
+#   next check   compiler-next and prover, with core-next and std-next
+#                (an example's check reads core-next and std-next alone)
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
 #                exit-code.txt
+#   kernel       next/tools/kernel-check.sh: the kernel's goals, the laws of
+#                next/examples/laws proven from their text, none of
+#                next/examples/laws-refused proven
 #   next test    where there are tests: the example `tested`, and
 #                compiler-next (the laws as tests: lexer, parser, elaborate,
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
 #                known-failures.txt, no more and no fewer.
-# A name given runs that part only: check, examples, tests. Heavy commands
+# A name given runs that part only: check, examples, kernel, tests. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
 set -u
@@ -22,19 +25,18 @@ run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 
 next="$root/next/target/next"
 logs="$root/next/target/logs"
-cap=${NEXT_BUILD_MB:-9000}
+cap=${NEXT_BUILD_MB:-4000}
 core="$root/next/core-next"
-std="$root/next/std"
+std="$root/next/std-next"
 runtime="$root/next/runtime/runtime.c"
 export STRATA_JOBS=${STRATA_JOBS:-4}
 if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check examples tests}
-# Examples the LLVM backend does not build yet: `capabilities` calls through
-# trait values (std's capabilities). Take a name out when its gap is closed.
-not_yet=${NEXT_NOT_YET-capabilities}
+parts=${*:-check examples kernel tests}
+# Examples the LLVM backend does not build yet, by name: none today.
+not_yet=${NEXT_NOT_YET-}
 failed=0
 
 # step NAME COMMAND…: runs the command, its output in the logs; prints the
@@ -74,7 +76,7 @@ example() {
 tests() {
   local folder=$1 expected=${2:-} code
   mkdir -p "$folder/.next"
-  (cd "$folder" && NEXT_CORE="$root/next/core" NEXT_STD="$std" run "$cap" 1800 "$next" test . > .next/tests.txt 2>&1)
+  (cd "$folder" && NEXT_CORE="$root/next/core" NEXT_STD="$root/next/std" run "$cap" 1800 "$next" test . > .next/tests.txt 2>&1)
   code=$?
   if [ -n "$expected" ]; then
     echo "exit $code" >> "$folder/.next/tests.txt"
@@ -95,7 +97,7 @@ for part in $parts; do
   case $part in
     check)
       step "check core-next and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
-      for package in compiler-next kernel prover; do
+      for package in compiler-next prover; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"
       done ;;
     examples)
@@ -107,10 +109,12 @@ for part in $parts; do
           *) step "example $(basename "$folder")" example "$folder" ;;
         esac
       done ;;
+    kernel)
+      step "the kernel's goals and the laws" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
       step "test the example tested" tests "$root/next/examples/run/tested" "$root/next/examples/run/tested/expected-tests.txt"
       step "test compiler-next" tests "$root/next/compiler-next" ;;
-    *) echo "check.sh: no part \`$part\` (check, examples, tests)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, examples, kernel, tests)"; exit 2 ;;
   esac
 done
 exit $failed

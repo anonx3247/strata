@@ -12,9 +12,8 @@
 #   an older compiler they may differ; then stage 3 (stage 2 builds it) must
 #   give stage 2's text.
 # Then the built compiler is copied over the seed. Heavy commands run under
-# GUARD when there is one; the runtime never frees, so a build of the compiler
-# takes more than 6 GB (NEXT_BUILD_MB is the guard's cap, 9000). Each step prints its
-# time; its output is in next/target/logs.
+# GUARD when there is one (NEXT_BUILD_MB is its cap for a build of the
+# compiler). Each step prints its time; its output is in next/target/logs.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 guard=${GUARD:-$root/.claude/guard.sh}
@@ -22,7 +21,7 @@ guard=${GUARD:-$root/.claude/guard.sh}
 run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 
 seed=${NEXT_SEED:-$HOME/.cache/strata-next/seed}
-cap=${NEXT_BUILD_MB:-9000}
+cap=${NEXT_BUILD_MB:-4000}
 source="$root/next/compiler-next"
 target="$root/next/target"
 logs="$target/logs"
@@ -46,7 +45,7 @@ step() {
 # build COMPILER FOLDER: the compiler builds next/compiler-next through LLVM
 # into FOLDER/next, beside its LLVM text FOLDER/next.ll.
 build() {
-  run "$cap" 900 "$1" build "$source" --core "$root/next/core-next" --std "$root/next/std" \
+  run "$cap" 900 "$1" build "$source" --core "$root/next/core-next" --std "$root/next/std-next" \
     --backend llvm --runtime "$root/next/runtime/runtime.c" -o "$2/next"
 }
 
