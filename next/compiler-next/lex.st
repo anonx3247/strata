@@ -391,7 +391,7 @@ fn is_scalar_value(_code: Int) -> Bool {
 /// The text of one code point; empty for what is no scalar value.
 fn character_text(_code: Int) -> String {
   if _code >= 0 && _code <= 1114111 && !(_code >= 55296 && _code <= 57343) {
-    chr(_code)
+    String.from_code_point(_code) or ""
   } else {
     ""
   }

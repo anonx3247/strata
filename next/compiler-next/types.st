@@ -107,7 +107,7 @@ pub fn joined(
     _solver = trial
     return _right
   }
-  wide := widened(_world, head(_solver, _world, _left))
+  wide := as_sum(_world, head(_solver, _world, _left))
   trial = _solver
   if fits(mut trial, _world, _core, _left, wide)
     && fits(mut trial, _world, _core, _right, wide) {
@@ -183,7 +183,7 @@ pub fn fits(
     _ => (),
   }
   match wanted {
-    TypeVariable { index } => return bind(mut _solver, _core, index, widened(_world, given)),
+    TypeVariable { index } => return bind(mut _solver, _core, index, widened(_world, _core, given)),
     _ => (),
   }
   match flattened_members(_world, wanted) {
@@ -191,10 +191,11 @@ pub fn fits(
       match given {
         TypeNamed { key, arguments } => match wanted {
           TypeNamed { key: wanted_key, arguments: wanted_arguments } => if key == wanted_key {
-            return unify_all(
+            return fits_arguments(
               mut _solver,
               _world,
               _core,
+              key,
               arguments,
               wanted_arguments,
             )
@@ -309,11 +310,56 @@ pub fn occurs(_solver: Solver, _index: Int, _declared: Type) -> Bool {
   }
 }
 
-/// A member type as its sum, any other type as it is: what a variable is
-/// given when a value of the type meets it, so that later values of other
-/// members fit.
-pub fn widened(_world: World, _declared: Type) -> Type {
-  declaring_sum(_world, _declared) or _declared
+/// What a type variable is given when a value of a type meets it: a member of
+/// `Bool`, `Option` or `Result` as its sum, so that later values of the other
+/// members fit; any other type as it is.
+pub fn widened(_world: World, _core: CoreKeys, _declared: Type) -> Type {
+  match declaring_sum(_world, _declared) {
+    Some(TypeNamed { key, arguments }) => if key == _core.bool || key == _core.option || key == _core.result {
+      TypeNamed { key, arguments }
+    } else {
+      _declared
+    },
+    _ => _declared,
+  }
+}
+
+/// The type arguments of one generic type, compared by its variance (SPEC.md
+/// 6.3): core's `List`, `Dict`, `Set`, `Option` and `Result`, and the members
+/// of the last two, are covariant; every other type's arguments must be
+/// equal, since variance is not computed yet.
+fn fits_arguments(
+  mut _solver: Solver,
+  _world: World,
+  _core: CoreKeys,
+  _key: Key,
+  _given: List[Type],
+  _wanted: List[Type],
+) -> Bool {
+  covariant := _key == _core.list
+    || _key == _core.dict
+    || _key == _core.set
+    || _key == _core.option
+    || _key == _core.result
+    || _key == _core.some
+    || _key == _core.none
+    || _key == _core.ok
+    || _key == _core.err
+  if !covariant {
+    return unify_all(mut _solver, _world, _core, _given, _wanted)
+  }
+  if len(_given) != len(_wanted) {
+    return false
+  }
+  mut index := 0
+  for item in _given {
+    other := get(_wanted, index) or item
+    if !fits(mut _solver, _world, _core, item, other) {
+      return false
+    }
+    index += 1
+  }
+  true
 }
 
 fn unify_all(
@@ -480,17 +526,18 @@ fn fits_plain(
   _wanted: Type,
 ) -> Bool {
   match _wanted {
-    TypeVariable { index } => return bind(mut _solver, _core, index, widened(_world, _given)),
+    TypeVariable { index } => return bind(mut _solver, _core, index, widened(_world, _core, _given)),
     _ => (),
   }
   match _given {
     TypeVariable { index } => bind(mut _solver, _core, index, _wanted),
     TypeNamed { key, arguments } => match _wanted {
       TypeNamed { key: wanted_key, arguments: wanted_arguments } => key == wanted_key
-        && unify_all(
+        && fits_arguments(
           mut _solver,
           _world,
           _core,
+          key,
           arguments,
           wanted_arguments,
         ),
@@ -601,6 +648,11 @@ fn has_fields(
     },
     None => false,
   }
+}
+
+/// A member type as the sum that declares it, any other type as it is.
+pub fn as_sum(_world: World, _declared: Type) -> Type {
+  declaring_sum(_world, _declared) or _declared
 }
 
 /// SPEC.md 6.12 `subtype_reflexive`.

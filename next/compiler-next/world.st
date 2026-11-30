@@ -129,6 +129,7 @@ pub type TraitInfo = {
   pub defaults: List[Option[Type]],
   pub supertraits: List[Key],
   pub methods: List[MethodName],
+  pub laws: List[MethodName],
 }
 
 pub type MethodName = { pub name: String, pub key: Key }

@@ -1,5 +1,7 @@
 //! `elaborate`: names and types, from the written tree to the stored tree (SPEC.md sections 5 and 6). A package's modules are opened in the order of their imports; then every interface is elaborated, twice (first for the types alone, so that an interface's contracts, defaults and refinements may use any definition of the package); then every body.
 
+use tree
+
 use types
 
 use tree.{
@@ -1325,4 +1327,103 @@ fn named_in(_declared: Type, mut _found: List[Key]) {
     TypeGeneric { .. } => (),
     TypeVariable { .. } => (),
   }
+}
+
+/// R4 (SPEC.md 6.1): the types and atoms a private sum declares that nothing
+/// in the package uses. A warning for `check` and a build, an error for a
+/// release build: the caller decides which.
+pub fn unused_members(_written: WrittenPackage, _stored: Package) -> List[Problem] {
+  mut used: List[Key] = []
+  for module in _stored.modules {
+    for definition in module.module.definitions {
+      for node in nodes(definition) {
+        match node {
+          ExpressionNode(expression) => match expression.form {
+            Global { key } => if !contains(used, key) {
+              mut used.push(key)
+            },
+            Construct { named, .. } => if !contains(used, named) {
+              mut used.push(named)
+            },
+            _ => (),
+          },
+          PatternNode(pattern) => match pattern.form {
+            NamedPattern { named, .. } => if !contains(used, named) {
+              mut used.push(named)
+            },
+            _ => (),
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  mut problems: List[Problem] = []
+  for source in _written.modules {
+    for module in _stored.modules {
+      if module.path == source.path {
+        for definition in source.module.definitions {
+          match definition.form {
+            WrittenTypeDefinition { value, .. } => match value.form {
+              WrittenSumType { members, .. } => {
+                for member in members {
+                  match member.form {
+                    WrittenDeclared { name, .. } => {
+                      for id in keys(module.module.names) {
+                        if module.module.names.get(id) == Some(name)
+                          && !definition.public
+                          && is_member(module.module, id)
+                          && !contains(
+                            used,
+                            Key { module: module.path, id },
+                          ) {
+                          mut problems.push(
+                            problem(
+                              module.path,
+                              member.position,
+                              f"`{name}` is a member of `{definition.name}` that nothing uses",
+                            ),
+                          )
+                        }
+                      }
+                    },
+                    _ => (),
+                  }
+                }
+              },
+              _ => (),
+            },
+            _ => (),
+          }
+        }
+      }
+    }
+  }
+  problems
+}
+
+/// Whether an id is a type's or an atom's declared in a sum of the module.
+fn is_member(_module: Module, _id: Id) -> Bool {
+  for definition in _module.definitions {
+    match definition.form {
+      TypeDefinition { value, .. } => match value.form {
+        tree.SumType { members } => {
+          for member in members {
+            match member.form {
+              tree.Named { id: member_id, .. } => if member_id == _id {
+                return true
+              },
+              tree.Atom { id: member_id } => if member_id == _id {
+                return true
+              },
+              _ => (),
+            }
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  false
 }

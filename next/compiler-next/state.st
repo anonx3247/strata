@@ -67,6 +67,8 @@ pub type State = {
   pub targets: List[Option[SettledTarget]],
   pub slots_checked: Int,
   pub member_owner: Dict[Id, Id],
+  // the byte offsets of the matches found not to cover their subject
+  pub uncovered: List[Int],
 }
 
 /// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.
@@ -165,6 +167,7 @@ pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> 
     targets: [],
     slots_checked: 0,
     member_owner: Dict {},
+    uncovered: [],
   }
 }
 
@@ -413,9 +416,9 @@ pub fn to_snake_case(_name: String) -> String {
       if index > 0 {
         text += "_"
       }
-      text += chr(byte + 32)
+      text += String.from_code_point(byte + 32) or ""
     } else if is_lower(byte) || is_digit_byte(byte) || byte == 95 {
-      text += chr(byte)
+      text += String.from_code_point(byte) or ""
     }
     index += 1
   }
@@ -519,12 +522,12 @@ pub fn to_upper_camel(_name: String) -> String {
     if byte == 95 {
       raise = true
     } else if is_lower(byte) && raise {
-      text += chr(byte - 32)
+      text += String.from_code_point(byte - 32) or ""
       raise = false
     } else if is_lower(byte)
       || is_upper(byte)
       || is_digit_byte(byte) && text != "" {
-      text += chr(byte)
+      text += String.from_code_point(byte) or ""
       raise = false
     }
     index += 1
