@@ -120,7 +120,11 @@ pub fn definition_lines(
         Some(id) => f"Parameter {key_text(_names, Key { module: _path, id })}",
         None => "Parameter",
       },
-      TypeParameterNode(_) => "TypeParameter",
+      TypeParameterNode(parameter) => match parameter.variance {
+        tree.Covariant => "TypeParameter covariant",
+        tree.Contravariant => "TypeParameter contravariant",
+        tree.Invariant => "TypeParameter invariant",
+      },
       FieldNode(field) => f"Field {key_text(_names, Key { module: _path, id: field.id })}",
       ArmNode(_) => "Arm",
       SelectArmNode(_) => "SelectArm",

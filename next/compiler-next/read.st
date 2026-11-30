@@ -1,5 +1,7 @@
 //! Reads stored modules into the world: the names of a module, and what each of its definitions is.
 
+use tree
+
 use tree.{
   Module,
   ModulePath,
@@ -30,6 +32,7 @@ use tree.{
   Hole,
   Parameter,
   Field,
+  TypeParameter,
 }
 
 use world.{
@@ -79,7 +82,13 @@ use world.{
   ImplInfo,
   ConstantInfo,
   generic_arguments,
+  Bound,
+  TraitBound,
+  RecordBound,
+  ModelInfo,
 }
+
+use walk
 
 use number.{nodes, type_parameter_indices}
 
@@ -90,6 +99,9 @@ type ReadContext = {
   names: Dict[Id, String],
   binders: List[Int],
   self_type: Option[Type],
+  // every type parameter of the definition, with its node index
+  all_binders: List[Int],
+  all_parameters: List[TypeParameter],
 }
 
 /// Puts a module's names in the world.
@@ -201,6 +213,8 @@ fn read_definition(
     names: _module.names,
     binders: all_binders,
     self_type: None,
+    all_binders,
+    all_parameters: type_parameters_in(nodes(_definition)),
   }
   match _definition.form {
     Function { .. } => match function_info(base, _definition, FreeFunction)! {
@@ -283,6 +297,10 @@ fn read_definition(
           RefinementShape { base: stored_type(base, value)! }
         },
       }
+      mut variances: List[tree.Variance] = []
+      for parameter in type_parameters {
+        mut variances.push(parameter.variance)
+      }
       mut _world.types.insert(
         key,
         TypeInfo {
@@ -290,12 +308,17 @@ fn read_definition(
           name,
           public: _definition.public,
           generics,
+          variances,
+          bounds: bounds_of(ReadContext {
+            ...base,
+            binders: slice(all_binders, 0, generics),
+          })!,
           is_distinct,
           shape,
         },
       )
     },
-    Trait { type_parameters, supertraits, laws, methods, .. } => {
+    Trait { type_parameters, supertraits, models, laws, methods, .. } => {
       generics := len(type_parameters)
       context := ReadContext {
         ...base,
@@ -319,6 +342,16 @@ fn read_definition(
           },
           _ => (),
         }
+      }
+      mut stored_models: List[ModelInfo] = []
+      for model_declaration in models {
+        mut stored_models.push(
+          ModelInfo {
+            name: name_in(context, model_declaration.id),
+            key: key_in(context, model_declaration.id),
+            _type: stored_type(context, model_declaration._type)!,
+          },
+        )
       }
       mut start := generics
       mut stated_laws: List[MethodName] = []
@@ -359,6 +392,7 @@ fn read_definition(
           supertraits: parents,
           methods: read,
           laws: stated_laws,
+          models: stored_models,
         },
       )
     },
@@ -402,6 +436,7 @@ fn read_definition(
           key,
           module: _path,
           generics,
+          bounds: bounds_of(outer)!,
           _trait: implemented_key,
           arguments,
           target: target_type,
@@ -430,6 +465,18 @@ fn read_definition(
     Conflict { .. } => (),
   }
   ()
+}
+
+/// The type parameters among a definition's nodes, in order.
+fn type_parameters_in(_ordered: List[walk.Node]) -> List[TypeParameter] {
+  mut found: List[TypeParameter] = []
+  for node in _ordered {
+    match node {
+      walk.TypeParameterNode(parameter) => mut found.push(parameter),
+      _ => (),
+    }
+  }
+  found
 }
 
 fn function_info(
@@ -473,6 +520,7 @@ fn function_info(
         name: name_in(_context, _definition.id),
         public: _definition.public,
         generics: len(_context.binders),
+        bounds: bounds_of(_context)!,
         parameters: read,
         result: stored_type(_context, result)!,
         has_self,
@@ -509,6 +557,7 @@ fn signature_info(
     name: name_in(_context, _definition.id),
     public: _definition.public,
     generics: len(_context.binders),
+    bounds: bounds_of(_context)!,
     parameters: read,
     result: _result,
     has_self: false,
@@ -606,6 +655,49 @@ fn stored_types(
     mut read.push(stored_type(_context, expression)!)
   }
   read
+}
+
+/// The bounds of each type parameter in scope.
+fn bounds_of(_context: ReadContext) -> Result[List[List[Bound]], String] {
+  mut all: List[List[Bound]] = []
+  for binder in _context.binders {
+    mut bounds: List[Bound] = []
+    mut place := 0
+    for candidate in _context.all_binders {
+      if candidate == binder {
+        match get(_context.all_parameters, place) {
+          Some(parameter) => {
+            for bound in parameter.bounds {
+              match bound.form {
+                Global { key } => mut bounds.push(
+                  TraitBound { _trait: key, arguments: [] },
+                ),
+                TypeApplication { generic, arguments } => match generic.form {
+                  Global { key } => mut bounds.push(
+                    TraitBound {
+                      _trait: key,
+                      arguments: stored_types(_context, arguments)!,
+                    },
+                  ),
+                  _ => return "a bound that is no trait",
+                },
+                RecordType { .. } => mut bounds.push(
+                  RecordBound {
+                    _type: stored_type(_context, bound)!,
+                  },
+                ),
+                _ => return "a bound that is neither a trait nor a record",
+              }
+            }
+          },
+          None => (),
+        }
+      }
+      place += 1
+    }
+    mut all.push(bounds)
+  }
+  all
 }
 
 fn stored_fields(

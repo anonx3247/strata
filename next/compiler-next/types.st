@@ -1,5 +1,7 @@
 //! Type equality, subtyping and unification (SPEC.md 6.2, 6.4), and the stored expression of a type.
 
+use tree
+
 use tree.{
   Key,
   Expression,
@@ -39,6 +41,7 @@ use world.{
   declaring_sum,
   fields_of,
   structural_id,
+  substitute,
 }
 
 use builtin_keys.{CoreKeys, integer_type}
@@ -54,16 +57,6 @@ pub type Solver = {
 
 pub fn empty_solver() -> Solver {
   Solver { bindings: [], integer: [], decimal: [], cyclic: false }
-}
-
-/// A new type variable. An `integer` one can only become a machine integer
-/// type.
-pub fn fresh(mut _solver: Solver, _integer: Bool) -> Type {
-  index := len(_solver.bindings)
-  mut _solver.bindings.push(None)
-  mut _solver.integer.push(_integer)
-  mut _solver.decimal.push(false)
-  TypeVariable { index }
 }
 
 /// A new type variable for a decimal literal's type: it can only become a
@@ -318,10 +311,9 @@ pub fn widened(_world: World, _core: CoreKeys, _declared: Type) -> Type {
   }
 }
 
-/// The type arguments of one generic type, compared by its variance (SPEC.md
-/// 6.3): core's `List`, `Dict`, `Set`, `Option` and `Result`, and the members
-/// of the last two, are covariant; every other type's arguments must be
-/// equal, since variance is not computed yet.
+/// The type arguments of one generic type, compared by the variance of each
+/// parameter (SPEC.md 6.2 rule 6): a subtype for a covariant one, a supertype
+/// for a contravariant one, the same type for an invariant one.
 fn fits_arguments(
   mut _solver: Solver,
   _world: World,
@@ -330,25 +322,19 @@ fn fits_arguments(
   _given: List[Type],
   _wanted: List[Type],
 ) -> Bool {
-  covariant := _key == _core.list
-    || _key == _core.dict
-    || _key == _core.set
-    || _key == _core.option
-    || _key == _core.result
-    || _key == _core.some
-    || _key == _core.none
-    || _key == _core.ok
-    || _key == _core.err
-  if !covariant {
-    return unify_all(mut _solver, _world, _core, _given, _wanted)
-  }
   if len(_given) != len(_wanted) {
     return false
   }
+  variances := variances_of(_world, _key)
   mut index := 0
   for item in _given {
     other := get(_wanted, index) or item
-    if !fits(mut _solver, _world, _core, item, other) {
+    held := match get(variances, index) or tree.Invariant {
+      tree.Covariant => fits(mut _solver, _world, _core, item, other),
+      tree.Contravariant => fits(mut _solver, _world, _core, other, item),
+      tree.Invariant => unify(mut _solver, _world, _core, item, other),
+    }
+    if !held {
       return false
     }
     index += 1
@@ -356,25 +342,19 @@ fn fits_arguments(
   true
 }
 
-fn unify_all(
-  mut _solver: Solver,
-  _world: World,
-  _core: CoreKeys,
-  _left: List[Type],
-  _right: List[Type],
-) -> Bool {
-  if len(_left) != len(_right) {
-    return false
+/// The variance of each type parameter of a type, or of the sum a member was
+/// declared in.
+fn variances_of(_world: World, _key: Key) -> List[tree.Variance] {
+  match _world.types.get(_key) {
+    Some(info) => info.variances,
+    None => match _world.members.get(_key) {
+      Some(member) => match _world.types.get(member.sum) {
+        Some(info) => info.variances,
+        None => [],
+      },
+      None => [],
+    },
   }
-  mut index := 0
-  for item in _left {
-    other := get(_right, index) or item
-    if !unify(mut _solver, _world, _core, item, other) {
-      return false
-    }
-    index += 1
-  }
-  true
 }
 
 /// Makes two types equal by giving variables their types; false, with nothing
@@ -484,6 +464,27 @@ pub fn unify(
   }
 }
 
+fn unify_all(
+  mut _solver: Solver,
+  _world: World,
+  _core: CoreKeys,
+  _left: List[Type],
+  _right: List[Type],
+) -> Bool {
+  if len(_left) != len(_right) {
+    return false
+  }
+  mut index := 0
+  for item in _left {
+    other := get(_right, index) or item
+    if !unify(mut _solver, _world, _core, item, other) {
+      return false
+    }
+    index += 1
+  }
+  true
+}
+
 fn is_sum(_world: World, _declared: Type) -> Bool {
   flattened_members(_world, _declared) is Some(_)
 }
@@ -526,15 +527,27 @@ fn fits_plain(
   match _given {
     TypeVariable { index } => bind(mut _solver, _core, index, _wanted),
     TypeNamed { key, arguments } => match _wanted {
-      TypeNamed { key: wanted_key, arguments: wanted_arguments } => key == wanted_key
-        && fits_arguments(
-          mut _solver,
-          _world,
-          _core,
-          key,
-          arguments,
-          wanted_arguments,
-        ),
+      TypeNamed { key: wanted_key, arguments: wanted_arguments } => {
+        if key == wanted_key {
+          return fits_arguments(
+            mut _solver,
+            _world,
+            _core,
+            key,
+            arguments,
+            wanted_arguments,
+          )
+        }
+        _world.traits.contains(wanted_key)
+          && implements(
+            mut _solver,
+            _world,
+            _core,
+            _given,
+            wanted_key,
+            wanted_arguments,
+          )
+      },
       TypeRecord { fields, open } => open && has_fields(mut _solver, _world, _core, _given, fields),
       _ => false,
     },
@@ -608,6 +621,143 @@ fn fits_plain(
   }
 }
 
+/// Whether a type implements a trait, by an impl or by being a value of a
+/// trait below it (SPEC.md 6.2 rule 8).
+pub fn implements(
+  mut _solver: Solver,
+  _world: World,
+  _core: CoreKeys,
+  _given: Type,
+  _wanted: Key,
+  _wanted_arguments: List[Type],
+) -> Bool {
+  match _given {
+    TypeNamed { key, .. } => {
+      mut above: List[Key] = [key]
+      mut place := 0
+      while place < len(above) {
+        match _world.traits.get(get(above, place) or key) {
+          Some(info) => {
+            for parent in info.supertraits {
+              if parent == _wanted {
+                return true
+              }
+              if !contains(above, parent) {
+                mut above.push(parent)
+              }
+            }
+          },
+          None => (),
+        }
+        place += 1
+      }
+    },
+    _ => (),
+  }
+  for place in _world.impls_of.get(_wanted) or [] {
+    match get(_world.impls, place) {
+      Some(implementation) => {
+        mut trial := _solver
+        mut instantiation: List[Type] = []
+        mut count := 0
+        while count < implementation.generics {
+          mut instantiation.push(fresh(mut trial, false))
+          count += 1
+        }
+        if unify(
+            mut trial,
+            _world,
+            _core,
+            _given,
+            substitute(implementation.target, instantiation),
+          )
+          && same_arguments(
+            mut trial,
+            _world,
+            _core,
+            implementation.arguments,
+            instantiation,
+            _wanted_arguments,
+          ) {
+          _solver = trial
+          return true
+        }
+        mut wide := _solver
+        mut wide_instantiation: List[Type] = []
+        count = 0
+        while count < implementation.generics {
+          mut wide_instantiation.push(fresh(mut wide, false))
+          count += 1
+        }
+        if unify(
+            mut wide,
+            _world,
+            _core,
+            as_sum(_world, _given),
+            substitute(implementation.target, wide_instantiation),
+          )
+          && same_arguments(
+            mut wide,
+            _world,
+            _core,
+            implementation.arguments,
+            wide_instantiation,
+            _wanted_arguments,
+          ) {
+          _solver = wide
+          return true
+        }
+      },
+      None => (),
+    }
+  }
+  false
+}
+
+/// A new type variable. An `integer` one can only become a machine integer
+/// type.
+pub fn fresh(mut _solver: Solver, _integer: Bool) -> Type {
+  index := len(_solver.bindings)
+  mut _solver.bindings.push(None)
+  mut _solver.integer.push(_integer)
+  mut _solver.decimal.push(false)
+  TypeVariable { index }
+}
+
+/// Whether the type arguments an impl gives its trait are those wanted, as
+/// far as both are written.
+fn same_arguments(
+  mut _solver: Solver,
+  _world: World,
+  _core: CoreKeys,
+  _given: List[Type],
+  _instantiation: List[Type],
+  _wanted: List[Type],
+) -> Bool {
+  mut place := 0
+  for argument in _given {
+    match get(_wanted, place) {
+      Some(other) => if !unify(
+        mut _solver,
+        _world,
+        _core,
+        substitute(argument, _instantiation),
+        other,
+      ) {
+        return false
+      },
+      None => (),
+    }
+    place += 1
+  }
+  true
+}
+
+/// A member type as the sum that declares it, any other type as it is.
+pub fn as_sum(_world: World, _declared: Type) -> Type {
+  declaring_sum(_world, _declared) or _declared
+}
+
 /// Whether a record type has each of `fields`, of a type that fits.
 fn has_fields(
   mut _solver: Solver,
@@ -642,11 +792,6 @@ fn has_fields(
     },
     None => false,
   }
-}
-
-/// A member type as the sum that declares it, any other type as it is.
-pub fn as_sum(_world: World, _declared: Type) -> Type {
-  declaring_sum(_world, _declared) or _declared
 }
 
 /// SPEC.md 6.12 `subtype_reflexive`.
