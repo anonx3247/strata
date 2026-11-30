@@ -1,6 +1,7 @@
 # A record type that isn't `pub` is closed outside its module: another module
 # can hold its values and pass them back, but not read, build, update or
-# assign its fields, so the invariant its module's functions keep holds
+# assign its fields, so the invariant its module's functions keep holds. A `pub` function
+# can't name it either: `check` says to make it `pub`.
 
 [[step]]
 strata = ["init"]
@@ -88,7 +89,8 @@ strata = ["check"]
 fails = true
 has = ["error in main: `acct.Account` is private to module `acct`, so its fields can't be read or changed outside it"]
 
-# through the module's functions, and a `pub` record's fields: allowed
+# a `pub` record's fields: allowed; the `pub` functions that name the
+# private record are the errors left
 [[step]]
 save = "main.strata"
 text = '''
@@ -105,5 +107,11 @@ fn main() {
 '''
 
 [[step]]
-strata = ["run"]
-out = "3\nbc\n"
+strata = ["check"]
+fails = true
+has = [
+  "error in acct.open: `Account` is used by pub `open`; make `Account` pub",
+  "error in acct.deposit: `Account` is used by pub `deposit`; make `Account` pub",
+  "error in acct.balance: `Account` is used by pub `balance`; make `Account` pub",
+]
+lacks = ["Note"]
