@@ -23,7 +23,7 @@ has = ["0 failed"]
 # the header, read without decoding the definitions
 [[step]]
 strata = ["header", "$ROOT/examples/tasks/task_model.strata"]
-has = ["module model:", "uses "]
+has = ["module task_model:", "uses "]
 
 # rendered back as text, module by module, it is the package's text with
 # its proofs (`--split` leaves none out)
@@ -31,8 +31,8 @@ has = ["module model:", "uses "]
 strata = ["--file", "tasks.strata", "view", "--split", "out"]
 
 [[step]]
-strata = ["--file", "$ROOT/examples/tasks", "view", "model", "--proofs"]
-out_file = "out/model.st"
+strata = ["--file", "$ROOT/examples/tasks", "view", "task_model", "--proofs"]
+out_file = "out/task_model.st"
 
 [[step]]
 strata = ["--file", "$ROOT/examples/tasks", "view", "memory", "--proofs"]

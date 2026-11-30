@@ -5,8 +5,8 @@
 strata = ["--file", "$ROOT/examples/tasks", "view", "--split", "split"]
 
 [[step]]
-strata = ["--file", "$ROOT/examples/tasks", "view", "model", "--proofs"]
-out_file = "split/model.st"
+strata = ["--file", "$ROOT/examples/tasks", "view", "task_model", "--proofs"]
+out_file = "split/task_model.st"
 
 [[step]]
 strata = ["--file", "$ROOT/examples/tasks", "view", "memory", "--proofs"]
@@ -21,12 +21,12 @@ strata = ["view", "main", "--file", "$ROOT/examples/tasks/task_model.strata"]
 capture = "model-alone.st"
 
 [[step]]
-strata = ["--file", "$ROOT/examples/tasks", "view", "model"]
+strata = ["--file", "$ROOT/examples/tasks", "view", "task_model"]
 out_file = "model-alone.st"
 
 [[step]]
 strata = ["--file", "$ROOT/examples/tasks", "view"]
-has = ["model.", "memory.", "print."]
+has = ["task_model.", "memory.", "print."]
 
 # `module` blocks are gone: a file is a module
 [[step]]
@@ -36,7 +36,7 @@ fails = true
 
 # the contract shows public definitions only
 [[step]]
-strata = ["--file", "$ROOT/examples/tasks", "interface", "model"]
+strata = ["--file", "$ROOT/examples/tasks", "interface", "task_model"]
 has = ["pub fn run_worker"]
 lacks = ["same_ids"]
 
@@ -73,7 +73,7 @@ strata = ["add", "$ROOT/examples/tasks"]
 dir = "pkg"
 
 [[step]]
-run = ["test", "-f", "pkg/model.strata"]
+run = ["test", "-f", "pkg/task_model.strata"]
 
 [[step]]
 run = ["test", "-f", "pkg/memory.strata"]
@@ -82,13 +82,13 @@ run = ["test", "-f", "pkg/memory.strata"]
 run = ["test", "-f", "pkg/print.strata"]
 
 [[step]]
-strata = ["edit", "model"]
+strata = ["edit", "task_model"]
 dir = "pkg"
 text = "fn same_ids(claimed: List[TaskId], reported: List[TaskId]) -> Bool ensures it ==> len(reported) == len(claimed) && reported.unique() { len(claimed) == len(reported) && unique(reported) && all(claimed, c -> count(reported, r -> r == c) == 1) && all(reported, r -> contains(claimed, r)) }"
-has = ["model.same_ids", "implementation only"]
+has = ["task_model.same_ids", "implementation only"]
 
 [[step]]
-strata = ["view", "main", "--file", "pkg/model.strata"]
+strata = ["view", "main", "--file", "pkg/task_model.strata"]
 has = ["all(reported, r -> contains(claimed, r))"]
 
 [[step]]

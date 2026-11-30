@@ -13,7 +13,7 @@ run = ["cp", "fmt.st", "c/fmt.strata"]
 
 [[step]]
 strata = ["resolve", "c/fmt.strata"]
-has = ["c/fmt.strata: 2 definitions stored"]
+has = ["c/fmt.strata: 3 definitions stored"]
 
 [[step]]
 strata = ["--file", "c", "view", "fmt", "--proofs"]
