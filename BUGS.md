@@ -279,6 +279,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 ## Code generation
 
 - [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 25) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
+  In codegen the scrutinee's type is `Outcome$own | _`: the member `Ok[Int]` lowers to `TAny`, and the pattern keeps the short name `Ok`, which `types.ctors` doesn't hold (it holds `core.types.Ok`), so `binds` binds nothing (seen with a debug build in the codegen-runtime-3 PR). Which reading of `Ok(Int)` holds is ISSUES.md 25.
   Where: compiler.codegen (patterns on a union member that is one of core's variants). Source: full-names-2 PR. Confidence: sure (reproduced).
 - [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
   ```
@@ -317,8 +318,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.constant_list. Source: speed-2 PR. Confidence: sure.
 - [ ] **`matches` still parses and compiles its pattern on each call when the pattern isn't a literal or needs the Pike VM.** Only a literal pattern a DFA can match (`std.regex.matcher` gives `Deterministic`) is compiled while compiling; `\b`, line anchors and patterns past the DFA's limits go through `match_code` each time.
   Where: codegen.regex_matches, std.regex.match_code. Source: speed-2 PR. Confidence: sure.
-- [ ] **The temporary file name does not include the PID.** Two processes writing the same entry write the same temporary file. One can rename it into place while the other has truncated and is rewriting it, so a reader sees a torn entry.
-  Where: cache.write_entry (`tmp := path + ".tmp-" + sha256_hex(path + text)`), write_entry_bytes (`… + to_string(len(bytes))`). Source: review codegen. Confidence: likely.
 - [ ] **Cancellation checks match methods by name.** `Fixed.take` checks for cancellation because `Line.take` waits.
   Where: codegen (cancellation). Source: ledger G13 (#435). Confidence: likely.
 - [ ] **Remaining codegen gaps.** `[]` in a record literal, a list of a union of records inside a run-time `ensures`, the built-in `level_or_empty` on a Dict, the constructor `Cancel` in `strata_run_call`.
@@ -329,6 +328,25 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.kept_by, codegen.escapes, codegen.stack_let, unique.head_of, unique.builtin_head. Source: PR #654, PR #662, PR #669. Confidence: sure.
 - [ ] **`mut_method` trusts `exit` of every short-name candidate for an unresolved receiver.** That is sound while every `impl` method is registered, and only while built-ins and mocks keep a `mut self` held once.
   Where: unique.mut_method. Source: PR #647. Confidence: possible.
+- [ ] **A concrete value passed as a `mut` trait parameter that the callee assigns crashes.** `for_impls` compiles the callee for the argument's own type (`impl.N`), so `b = after` (a trait value, from `(k, after) := grown(b)`) is stored in a slot of the concrete type. Called from `mut c := Named { n: "a" }; looped(mut c, clock)`: signal 11 in `Named.grow`, or memory growing past 2 GB without the `race`; `mut c: Box = Named { … }` runs. Keeping the parameter a trait value in the callee instead makes every such call crash (signal 10), as the caller then passes the concrete slot. Whether a concrete variable may be passed as a `mut` trait parameter the callee may give another type's value is ISSUES.md 27. std.http's `answer` writes `mut c: Stream = conn` for this reason (`serve_connection` assigns `conn`).
+  ```
+  trait Box { fn name(self) -> String
+    fn grow(mut self) }
+  type Named = { n: String }
+  impl Box for Named { fn name(self) -> String { self.n }
+    fn grow(mut self) { self.n = self.n + "!" } }
+  fn grown(b: Box) -> (Int, Box) { mut c := b
+    mut c.grow()
+    (1, c) }
+  fn looped(mut b: Box) -> Int { mut n := 0
+    while n < 3 { (k, after) := grown(b)
+      b = after
+      n += k }
+    n }
+  fn main() { mut c := Named { n: "a" }
+    print(looped(mut c)) }
+  ```
+  Where: codegen.for_impls (instances for trait parameters). Source: codegen-runtime-3 PR (std.http's server hung). Confidence: confirmed.
 - [ ] **Proven checks stay in trait methods' compiled code.** Compiled names differ from verify's labels.
   Where: codegen (removing proven checks). Source: old IDEAS.md, "Proven checks leave the compiled code". Confidence: not rechecked.
 - [ ] **A nested comprehension whose inner source is an iterator needs a lazy `flat_map`.**
@@ -350,25 +368,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Runtime and core
 
-- [ ] **`Taken` is a `FiniteIterator` over any iterator, but its `next` need not end.** The `take` doc says "Finite even when this iterator is not", and the `FiniteIterator` doc says "`verify` proves that a `for` loop over one ends".
-  Where: core.iter `impl[I: Iterator[T], T] FiniteIterator[T] for Taken[I, T]` (core.iter.st:124); `Filtered.next`'s `loop`. Source: review core-runtime. Confidence: likely.
 - [ ] **The JIT never frees modules.** `jit_fuzz_load` keeps up to 4096 (`static LLVMOrcLLJITRef fuzz_jits[4096]`), so a long-lived process grows with every `check`, then fails with "too many modules compiled".
   Where: compiler/c/jit.c. Source: ledger R2. Confidence: sure.
 - [ ] **Every program linked with std polls for cancellation after each runtime call that may panic.** Recorded in IDEAS.md lab-fleet bugs: "Every program linked with std counts as supervising, so it polls for cancellation after every runtime call that may panic".
   Where: runtime.c soft_fault / strata_cancel_any (and codegen's cancel points). Source: review core-runtime; ledger G12. Confidence: sure.
 - [ ] **A big integer literal is re-parsed on every evaluation.** `int_lit(s)` builds the number from its decimal digits each time it is called. IDEAS.md lab-fleet bugs: "An integer literal of 2^62 or more is re-parsed from its digits each time it is evaluated; `to_u64`'s precondition holds one, so every `n.to_u64()` allocates".
   Where: core.int.int_lit. Source: review core-runtime; ledger G11. Confidence: sure.
-- [ ] **`len` on `Taken` and `Filtered` runs a copy, with the side effects of a real run.** `for _ in self { n += 1 }` on a copy. For a `Receiver`, the copy shares the channel, so `rx.take(3).len()` consumes up to 3 messages. A `Mapped` or `Filtered` closure runs twice.
-  Where: core.iter Taken.len ("Counted by running a copy"), Filtered.len, FiniteIterator.get/at. Source: review core-runtime. Confidence: likely. Not fixed in the codegen-runtime-2 PR: it needs a decision. `len` of a `Taken` over an iterator that isn't finite can only be counted by running it, and making `Taken` finite only over a `FiniteIterator` (`len` = the smaller of `left` and the inner `len`) takes `to_list`, `fold` and `for`'s termination away from `gen.take(n)`. The `Taken` entry above (a `next` that need not end: `Filtered.next`'s `loop` over an iterator that isn't finite) is the same question.
 - [ ] **The prover takes `matches` and `sum` of Floats to always return.** They have no `requires`, but `matches` fails on an invalid pattern and `sum(xs: List[Float])` on a total that isn't finite (core.builtins' header says so). `verify` of `print(matches("abc", "a(b"))` proves every check, then the cross-check faults ("a bug in the prover").
   Where: core.builtins `matches`, `sum`; smt (how a builtin without `requires` is encoded). Source: review core-runtime; codegen-runtime-2 PR. Confidence: sure.
-- [ ] **`strata_host_run` leaks `argv` on early errors and is macOS-only.** `return NULL` after `cloexec_pipe` fails skips `free(argv[i])`. It uses `posix_spawn_file_actions_addinherit_np` and `addchdir_np` (Apple or very recent glibc), and `F_SETNOSIGPIPE` (macOS).
+- [ ] **`strata_host_run` is macOS-only.** It uses `posix_spawn_file_actions_addinherit_np` and `addchdir_np` (Apple or very recent glibc), and `F_SETNOSIGPIPE` (macOS). (Its leak of `argv` on early errors was fixed in the codegen-runtime-3 PR.)
   Where: runtime.c strata_host_run. Source: review core-runtime. Confidence: sure.
 - [ ] **Recursion depth depends on how a program runs.** A native binary's `main` runs on the default stack; the JIT uses a larger one.
   Where: runtime (stack). Source: ledger R6. Confidence: likely.
-- [ ] **A line of input, a variable, an argument and the current folder can't report text that isn't UTF-8.** They read such bytes as U+FFFD (`str_lossy`), since `read_line`, `var`, `args` and `current_dir` give no `Result`. `read_line` also gives `None` on a read error, as at the end of the input.
-  Where: runtime.c strata_host_read_line, strata_host_env_var, strata_host_args, strata_host_current_dir; std.io Console.read_line, std.process Environment. Source: PR runtime-concurrency-strings. Confidence: sure.
-
 - [ ] **The task runtime builds only on arm64 macOS.** Tasks are coroutines on carriers (#709): the context switch (`strata_context_swap`) is arm64 assembly, I/O waits use kqueue, and `strata_blocking_call` relies on arm64's argument registers (8 integer, 8 float, in their own order). Another architecture stops at `#error`, and a system without kqueue doesn't build. Linux needs an epoll carrier and x86-64 its own switch and argument registers (6 integer, 8 float).
   Where: runtime.c (strata_context_swap, the carrier's kqueue, park_fd, blocking_call_job). Source: green-tasks PRs #709, #714. Confidence: sure.
 - [ ] **A `blocking` `extern c` function takes at most 8 integer and 8 float arguments, and no struct by value.** Codegen copies the arguments into a 20-word block (`BlockingCall`), and refuses more with `not_yet`.
@@ -388,9 +399,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## std
 
-- [ ] **`KeyValue == SqlValue` is false at run time for equal strings.** `it == v` between a `KeyValue` and an `SqlValue` that both hold the same `String` was false (the cross-check refuted `key_value_of`'s contract with `"13sc4yy"`); matching both to `String` first compares them right. Likely codegen's `==` across two unions sharing a variant type.
-  Where: compiler.codegen (equality of different unions). Source: orm-through-capability PR #737. Confidence: likely (reproduction to cut down from `key_value_of`).
-
 - [ ] **The fuzzer overflows its stack on a recursive union parameter.** Fuzzing a function taking std.orm's `Cond[R]`/std.sqlite's `Filter` (`Both`, `Either`, `Negated` holding filters) crashed with a stack overflow; generation needs a depth bound. Proven functions avoid it (`Todo.filter`).
   Where: verify's value generator. Source: orm-through-capability PR #737. Confidence: likely.
 
@@ -402,21 +410,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **Bodies are UTF-8 text only, and have no streaming limit.** Recorded in IDEAS.md (std.http, "bodies are UTF-8 text. Not built: streaming bodies…, binary bodies"). So no images, uploads or gzip. `Body.rest()` reads with no `body_limit`.
   Where: std.http (Request.body, Response.body: String), Body.rest. Source: review std. Confidence: sure.
-- [ ] **No byte-order mark.** A leading U+FEFF is read as a key and fails ("expected a key"). Editors on Windows write one.
-  Where: std.toml.parse. Source: review std. Confidence: likely.
 - [ ] **`Real` in a declared union is a new atom.** `type V = String | Real` makes `Real` an atom member of `V` (`V$own`), not core's `Real`: `Real.from_int(1)` as a `V` is "the built-in `from_int` on (V$own, Int)", and `derive Json for V` fails with "`make()` builds an atom". A union written inline (`{ v: String | Real }`) holds core's `Real`.
   Where: compiler resolve/check of union declarations. Source: std-correctness. Confidence: sure.
 - [ ] **The prover gives up on `byte_slice` and `replace` of text that may not be ASCII.** `event_data(line)` (`byte_slice(line, 6, …)` after `starts_with(line, "data: ")`) can't be proven to satisfy `"data: " + it == line`, and `py_doc_line` can't keep `!contains(out, "\"\"")` through `out += "\\\""` (the solver gives up), so both carry weaker contracts than they meet.
   Where: compiler/smt string encoding (byte offsets, `str.contains` over concatenation). Source: std-correctness. Confidence: sure.
-- [ ] **A query on a `Real` column is refused only when it runs.** `Item.price.lt(v)` and `order_by(Item.price)` give `NotRepresentable` from `all`/`first`/`count`/`delete`, not an error at check time: `match comptime T` isn't compiled in a generic function, and a bound can't say "not `Real`". A trait for SQL-ordered types would need user `distinct` types to implement it.
-  Where: std.orm Compare for KeyPath, Query.order_by. Source: std-correctness. Confidence: sure.
-
-- [ ] **A private std function hides a compiler function of the same name, under the 0.5.1 seed.** With a private `is_digit` in std.json, building compiler/ with the 0.5.1 release fails: "error in diff.name_prefix: `is_digit` is private to module `std.json`", though diff has its own `is_digit`. std's helpers were renamed around it (`json_digit`, `json_number_end`, `loose_char`, `ordered_cond`).
-  Where: the seed's name lookup (lazy std, private names); check whether current compiler/ still does it. Source: std-correctness. Confidence: sure (seen with the seed).
 - [ ] **std.regex.samples has no law: the one tried is unprovable.** The invariant fails when the predicate's receiver is a sum-typed value (element facts dropped), and `matcher`/`run_matcher` aren't shown to terminate. Work in progress on branch `regex-samples-law` (714f5aa). On main, `samples` has no `ensures`.
   Where: std.regex.samples, smt (element facts of sum-typed receivers), termination. Source: old IDEAS.md, "std.regex.samples matches its pattern"; rechecked by reading std.regex. Confidence: sure.
-- [ ] **std.json's decoder crashes on an integer too large for a `Float`.** `verify` of examples/wasm reports `std.json.decode_as.for.Summary.10` refuted.
-  Where: std.json (decode of numbers). Source: old IDEAS.md, "Derives on functions". Confidence: not rechecked.
 - [ ] **Two tasks using copies of one connection aren't synchronized.**
   Where: std.net. Source: old IDEAS.md, "Networking". Confidence: not rechecked.
 - [ ] **A web page's handler number can be stale if the page changes before its turn.** std.web's session runtime was deleted with Rust (ISSUES.md 19), so this holds once it is back.
