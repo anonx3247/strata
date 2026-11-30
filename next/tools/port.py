@@ -690,7 +690,7 @@ def settle_shapes(tokens, state, report):
                     text = ", ".join(f"{value}.{field_name(field)}" for field in rest)
                     tokens[start:end] = [Token("name", text, tokens[start].space)]
         elif token.text == "{" and index and tokens[index - 1].kind == "name" \
-                and is_upper(tokens[index - 1].text) and state["kinds"].get(id(token), "record") == "record":
+                and is_upper(tokens[index - 1].text) and state["kinds"].get(id(tokens[index + 1]), "record") == "record":
             close = matching(tokens, index)
             fields = tables.fields(tokens[index - 1].text, module, imports)
             items = top_items(tokens, index, close)

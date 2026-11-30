@@ -720,7 +720,7 @@ fn declare_module(
       mut aliases.insert(name, alias)
     }
   }
-  mut state.module_scope = ModuleScope { ...state.module_scope, prelude, aliases, _law: [] }
+  mut state.module_scope = ModuleScope { ...state.module_scope, aliases, prelude, _law: [] }
   mut state.expressions = _expressions
   mut state.next_id = _work.first_free_id
   mut state.names = _work.opened_names
