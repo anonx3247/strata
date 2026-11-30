@@ -243,25 +243,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.kept_by, codegen.escapes, codegen.stack_let, unique.head_of, unique.builtin_head. Source: PR #654, PR #662, PR #669. Confidence: sure.
 - [ ] **`mut_method` trusts `exit` of every short-name candidate for an unresolved receiver.** That is sound while every `impl` method is registered, and only while built-ins and mocks keep a `mut self` held once.
   Where: unique.mut_method. Source: PR #647. Confidence: possible.
-- [ ] **A concrete value passed as a `mut` trait parameter that the callee assigns crashes.** `for_impls` compiles the callee for the argument's own type (`impl.N`), so `b = after` (a trait value, from `(k, after) := grown(b)`) is stored in a slot of the concrete type. Called from `mut c := Named { n: "a" }; looped(mut c, clock)`: signal 11 in `Named.grow`, or memory growing past 2 GB without the `race`; `mut c: Box = Named { … }` runs. Keeping the parameter a trait value in the callee instead makes every such call crash (signal 10), as the caller then passes the concrete slot. Whether a concrete variable may be passed as a `mut` trait parameter the callee may give another type's value is ISSUES.md 31. std.http's `answer` writes `mut c: Stream = conn` for this reason (`serve_connection` assigns `conn`).
-  ```
-  trait Box { fn name(self) -> String
-    fn grow(mut self) }
-  type Named = { n: String }
-  impl Box for Named { fn name(self) -> String { self.n }
-    fn grow(mut self) { self.n = self.n + "!" } }
-  fn grown(b: Box) -> (Int, Box) { mut c := b
-    mut c.grow()
-    (1, c) }
-  fn looped(mut b: Box) -> Int { mut n := 0
-    while n < 3 { (k, after) := grown(b)
-      b = after
-      n += k }
-    n }
-  fn main() { mut c := Named { n: "a" }
-    print(looped(mut c)) }
-  ```
-  Where: codegen.for_impls (instances for trait parameters). Source: codegen-runtime-3 PR (std.http's server hung). Confidence: confirmed.
+- [ ] **A concrete variable passed as a `mut` trait parameter that the callee assigns a trait value is refused while compiling.** `for_impls` compiles the callee for the argument's own type (`impl.N`), so `b = after` (a trait value, from `(k, after) := grown(b)`) can't be stored in the concrete slot: `run` and `build` say "not compiled yet: assigning a trait value to `b`, a `mut` trait parameter given a concrete variable (ISSUES.md 31)" (it crashed with signal 11 or grew past 2 GB before the checker-codegen-leftovers PR). Assigning a value of the instance's own type (`mut c := b; …; b = c`) runs, and so does a caller's variable of the trait's type (`mut c: Box = Named { … }`). Keeping the parameter a trait value in the callee instead makes every such call crash, as the caller passes the concrete slot. Whether such an argument is refused by the checker, or the caller's variable must be a trait value, is ISSUES.md 31; std.http's `answer` writes `mut c: Stream = conn` until then (`serve_connection` assigns `conn`). Case: `build-a_trait_value_assigned_to_a_concrete_mut_parameter`.
+  Where: codegen.for_impls (instances for trait parameters), codegen.stmt_node (the refusal). Source: codegen-runtime-3 PR (std.http's server hung); checker-codegen-leftovers PR. Confidence: confirmed.
 - [ ] **Proven checks stay in trait methods' compiled code.** Compiled names differ from verify's labels.
   Where: codegen (removing proven checks). Source: old IDEAS.md, "Proven checks leave the compiled code". Confidence: not rechecked.
 - [ ] **A nested comprehension whose inner source is an iterator needs a lazy `flat_map`.**
