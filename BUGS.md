@@ -194,6 +194,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
+- [ ] **A program's own function named like one std calls takes std's calls in a `--target wasm32` build.** A package defining `pub fn at(xs: List[Int], i: Int) -> Int` with `derive TypeScript` fails to build for wasm32: std.json's `json_number_end` calls core's `at` (a string's character), and the IR calls `strata:at`, the program's, comparing its `i64` with a string constant (`clang for wasm64 failed: constant expression type mismatch`). The native build of the same names works (std precompiled).
+  Where: codegen's call lookup by short name when std is compiled with the program (wasm32). Source: main-cases-green-6 PR (writing build-wasm_ts's fault step). Confidence: sure (reproduced; renaming the function to `element` builds).
+
 - [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 25) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
   In codegen the scrutinee's type is `Outcome$own | _`: the member `Ok[Int]` lowers to `TAny`, and the pattern keeps the short name `Ok`, which `types.ctors` doesn't hold (it holds `core.types.Ok`), so `binds` binds nothing (seen with a debug build in the codegen-runtime-3 PR). Which reading of `Ok(Int)` holds is ISSUES.md 25.
   Where: compiler.codegen (patterns on a union member that is one of core's variants). Source: full-names-2 PR. Confidence: sure (reproduced).
@@ -410,9 +413,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main repl. Source: old IDEAS.md, "strata repl". Confidence: not rechecked.
 
 ## Test cases failing on main
-
-- [ ] **Nothing checks that a WebAssembly module starts again after a fault.** `build-wasm_ts` checked it with `clamp`'s broken `requires`, which is an `arguments` answer since #721 (`Self.try_call` checks the `requires`); examples/wasm has no other function that can fault, so the loader's restart after `strata_wasm_fault` is untested.
-  Where: tests/cases/build-wasm_ts, examples/wasm, the TypeScript loader (derive TypeScript). Source: main-cases-green-5 PR. Confidence: sure.
 
 - [ ] **`verify --termination` spends 70-90 s in `markdown.render`'s invariant search, which finds nothing.** The whole of compiler/ takes about 120 s, `main.*` and `tour.*` about the same, as they reach it. `markdown.render`'s `while i < n` has no bound shown, so `analyze_with` encodes the function again with the search (`Methods.search` 2, `--termination` only): its loops' Houdini questions come one after another, and about 35 of them run to the 20M-unit search limit and answer `unknown` (3-6 s each, string facts: `utf8_len`, `str.in_re` ASCII tests, `str.substr`). The verdict stays unknown. Nothing of `--termination` is cached between runs, so `main.*`, `markdown.*` and `tour.*` each search it again.
   Where: termination.analyze_with (`verify: termination: searched`), smt.drop_falsifiable, smt.infer_invariants, main.termination_file (no cache). Source: verify-speed PR. Confidence: sure (`STRATA_SOLVER_LOG`).

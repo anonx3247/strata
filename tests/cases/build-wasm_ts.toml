@@ -3,9 +3,9 @@
 # per record and union, the loader), called from TypeScript under node:
 # values both ways, an `Err` thrown as a StrataError with its value, a
 # refinement broken by an argument and a `requires` broken (answers, not
-# faults; the next call works). The module imports nothing a host
-# lacks. An unknown target and a package with nothing to export are
-# errors. Skipped without node, wasm-ld or wasm-opt.
+# faults; the next call works), and a fault inside a call (the module starts
+# again). The module imports nothing a host lacks. An unknown target and a
+# package with nothing to export are errors. Skipped without node, wasm-ld or wasm-opt.
 
 [[step]]
 write = "w/package.json"
@@ -42,6 +42,37 @@ ok   absent
 ok   a negative score is refused
 ok   clamp with lo > hi is refused
 ok   calls work after a refusal
+'''
+
+# a fault inside a call (an index past the end): thrown as a "fault", and
+# the module starts again for the next call
+[[step]]
+module = "main"
+into = "$TMP/fault/"
+text = '''
+from std.ffi use TypeScript
+
+/// The `i`-th of `xs`.
+derive TypeScript for
+pub fn element(xs: List[Int], i: Int) -> Int {
+  xs[i]
+}
+'''
+
+[[step]]
+strata = ["--file", "fault", "build", "--target", "wasm32", "--no-verify", "-o", "$TMP/w/lib.wasm"]
+has = ["lib.wasm and lib.ts"]
+
+[[step]]
+write = "w/fault_test.ts"
+from = "fault_test.ts"
+
+[[step]]
+run = ["node", "w/fault_test.ts"]
+stdout = '''
+ok   element([4, 5], 1) is 5
+ok   an index past the end is a fault
+ok   the module starts again after a fault
 '''
 
 # (what the module imports: only the loader's host functions)
