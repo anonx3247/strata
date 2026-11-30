@@ -1,16 +1,20 @@
 # cli.rs: verify_keeps_one_verdict_per_function_of_a_closure: functions that
 # call each other share a closure hash, not a verdict
+# (its own cache: verify's keys hold no path since #775, so a verdict of an
+# earlier run of the same text would be read back)
 [[step]]
 save = "c.strata"
 text = "type Small = Int where 0 <= it && it <= 10\nfn a(x: Small) -> Int\n  ensures it >= 0\n{\n  if x == 0 { 0 } else { b(x - 1) }\n}\nfn b(x: Small) -> Int {\n  if x == 0 { 1 } else { a(x - 1) }\n}\n"
 
 [[step]]
 strata = ["--file", "c.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
 any_code = true
 capture = "first.txt"
 
 [[step]]
 strata = ["--file", "c.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
 any_code = true
 capture = "second.txt"
 has = ["(cached)"]
