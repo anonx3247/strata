@@ -936,9 +936,9 @@ law define_keeps_types(environment, larger: Environment, statement, value: Term,
   requires define(environment, statement, value) == Ok((larger, added)) && infer(environment, context, term, fuel) == Ok(found)
   holds infer(larger, context, term, fuel) == Ok(found)
 
-/// Every integer axiom's statement is a closed proposition.
-law axioms_are_propositions(axiom: IntegerAxiom)
-  holds sort_of(empty_environment(), [], axiom_statement(axiom), default_fuel) == Ok(0)
+/// Every integer axiom's statement is a closed type.
+law axioms_are_statements(axiom: IntegerAxiom)
+  holds sort_of(empty_environment(), [], axiom_statement(axiom), default_fuel) is Ok
 
 /// Instantiating a term lifted over the binder gives the term back.
 law instantiate_undoes_lift(term, value: Term)

@@ -321,3 +321,16 @@ pub fn with_inductive(
     Err(error) => Err(refused(named, f"add the inductive type {_name}", _name, error)),
   }
 }
+
+/// What is to be proven: `statement`, in the context of hypotheses and variables with the types `context` and the names `names`, the outermost first.
+pub type Goal = { pub context: List[Term], pub names: List[String], pub statement: Term }
+
+/// A proof error at `step` for `goal`.
+pub fn failed(_library: Library, _step: String, _goal: Goal, _reason: String) -> ProofError {
+  ProofError { step: _step, goal: show(_library, _goal.names, _goal.statement), reason: _reason }
+}
+
+/// A proof error for a kernel error at `step` for `goal`.
+pub fn refused_goal(_library: Library, _step: String, _goal: Goal, _error: KernelError) -> ProofError {
+  failed(_library, _step, _goal, explain(_library, _error))
+}
