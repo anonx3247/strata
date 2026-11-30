@@ -122,6 +122,8 @@ use layout.{
 use lex.{render_number, render_decimal, render_string}
 
 use print_scope.{
+  mentions_kept,
+  writing_as,
   Settings,
   Site,
   closed_type,
@@ -198,12 +200,14 @@ use world.{
   DistinctShape,
   SumShape,
   WrapperPayload,
+  TuplePayload,
+  TupleShape,
   unrefined,
   substitute,
   fields_of,
 }
 
-use types.{empty_solver, fits_without_change}
+use types.{empty_solver, fits_without_change, as_sum}
 
 use builtin_keys.{is_number}
 
@@ -336,7 +340,7 @@ fn written_form(
         if index > 0 {
           parts += [Words(" " + (get(symbols, index - 1) or "==") + " ")]
         }
-        mut parts.push(operand(_site, item, of_operand(_place), 12))
+        mut parts.push(infix_operand(_site, item, of_operand(_place), 12))
         index += 1
       }
       Sequence(parts)
@@ -511,7 +515,11 @@ fn plain_form(_site: Site, _part: Placed, _place: Place) -> Document {
     Local { binder } => Words(binder_name(_site, binder)),
     Global { key } => Words(global_text(_site, key)),
     SelfType => Words("Self"),
-    It => Words("it"),
+    It => Words(if _site.it_is_self && !_place.refined {
+      "self"
+    } else {
+      "it"
+    }),
     Call { .. } => match sugar_readers.read_call(_site, _part) {
       Some(reading) => written_form(_site, _part, _place, reading),
       None => Words("?"),
@@ -529,7 +537,7 @@ fn plain_form(_site: Site, _part: Placed, _place: Place) -> Document {
           fields,
           named,
         )]),
-        Tuple { elements } => if len(elements) >= 2 {
+        Tuple { elements } => if len(elements) >= 2 && holds_tuple(_site, named) {
           Sequence([
             Words(name),
             listed("(", placed_in_order(elements, _part.start).map(
@@ -584,7 +592,9 @@ fn plain_form(_site: Site, _part: Placed, _place: Place) -> Document {
       }
       Sequence([base, Words(f".{index}")])
     },
-    Block { .. } => block_form(_site, _part, _place, true),
+    Block { .. } => element_argument_form(_site, _part, _place) or {
+      block_form(_site, _part, _place, true)
+    },
     If { condition, then, otherwise } => if_form(_site, _part, _place, condition, then, otherwise),
     Match { subject, name, arms } => {
       mut head: List[Document] = [Words("match "), operand(
@@ -1059,19 +1069,22 @@ pub fn type_form(_site: Site, _part: Placed, _place: Place, _value: Bool) -> Doc
     TupleType { elements } => listed("(", placed_in_order(elements, _part.start).map(
       element -> type_document(_site, element, inside(_place)),
     ), ")"),
-    Named { .. } => member_form(_site, _part, _place, 0),
-    Atom { .. } => member_form(_site, _part, _place, 0),
+    Named { .. } => member_form(_site, _part, _place, 0, true),
+    Atom { .. } => member_form(_site, _part, _place, 0, true),
     SumType { members } => {
       parts := placed_in_order(members, _part.start)
       if declares_members(members) {
         shared := shared_fields(members)
         mut lines: List[Document] = []
+        mut position := 0
         for member in parts {
+          position += 1
           lines += [Forced, member_form(
             _site,
             member,
             Place { ..._place, head: false },
             shared,
+            position == len(parts),
           )]
         }
         if shared > 0 {
@@ -1125,22 +1138,25 @@ pub fn type_form(_site: Site, _part: Placed, _place: Place, _value: Bool) -> Doc
         type_operand(_site, placed(result, result_start), _place, 5),
       ])
     },
-    Refinement { base, predicate } => Sequence([
-      type_operand(_site, placed(base, _part.start), _place, 0),
-      Words(" where "),
-      operand(
-        _site,
-        placed(predicate, _part.start + expression_size(base)),
-        Place {
-          ..._place,
-          in_type: false,
-          refined: true,
-          chained: false,
-          argument: false,
-        },
-        17,
-      ),
-    ]),
+    Refinement { base, predicate } => Sequence([match base.form {
+      RecordType { fields, open } => if _value {
+        fields_form(_site, fields, open, _part.start, _place, true)
+      } else {
+        type_operand(_site, placed(base, _part.start), _place, 0)
+      },
+      _ => type_operand(_site, placed(base, _part.start), _place, 0),
+    }, Words(" where "), operand(
+      _site,
+      placed(predicate, _part.start + expression_size(base)),
+      Place {
+        ..._place,
+        in_type: false,
+        refined: true,
+        chained: false,
+        argument: false,
+      },
+      17,
+    )]),
     TypeApplication { generic, arguments } => {
       listed_arguments := placed_in_order(
         arguments,
@@ -1175,8 +1191,9 @@ pub fn type_form(_site: Site, _part: Placed, _place: Place, _value: Bool) -> Doc
 }
 
 /// Fields between braces; `pub` is written for the fields a type
-/// definition declares, never in a structural record type; one per line when
-/// any has a doc or a comment, the
+/// definition declares, never in a structural record type; a field's
+/// comments stand on the lines after it, where the parser reads them as
+/// its own; one per line when any has a doc or a comment, the
 /// comment after the field's comma.
 pub fn fields_form(
   _site: Site,
@@ -1196,7 +1213,7 @@ pub fn fields_form(
     mut items.push(line.written)
     mut with_comment: List[Document] = [line.written, Words(",")]
     for comment in comments_of(_site, index) {
-      mut with_comment.push(Words(" " + marked_line("//", comment)))
+      with_comment += [Forced, Words(marked_line("//", comment))]
     }
     mut commented.push(Sequence(with_comment))
     if line.lined {
@@ -1298,12 +1315,15 @@ pub fn expression(_site: Site, _part: Placed, _place: Place) -> Document {
 }
 
 /// A member a sum declares, `Name { … }`, `Name(T)` or `Name`, without its
-/// first `shared` fields; any other member is a type.
+/// first `shared` fields; any other member is a type. Its comments stand
+/// on the lines after it, where the parser reads them as its own; the last
+/// member's at the end of its line.
 fn member_form(
   _site: Site,
   _part: Placed,
   _place: Place,
   _shared: Int,
+  _last: Bool,
 ) -> Document {
   index := node_index(_part)
   mut parts: List[Document] = []
@@ -1354,7 +1374,11 @@ fn member_form(
     _ => mut parts.push(type_operand(_site, _part, _place, 2)),
   }
   for comment in comments_of(_site, index) {
-    mut parts.push(Words(" " + marked_line("//", comment)))
+    if _last {
+      mut parts.push(Words(" " + marked_line("//", comment)))
+    } else {
+      parts += [Forced, Words(marked_line("//", comment))]
+    }
   }
   Sequence(parts)
 }
@@ -1576,6 +1600,24 @@ fn field_type(_declared: List[FieldInfo], _field: Key) -> Option[Type] {
   None
 }
 
+/// Whether a named type holds a tuple of its own, `Pair(a, b)`; a wrapper
+/// over one type that is a tuple is written `Ok((a, b))`.
+fn holds_tuple(_site: Site, _named: Key) -> Bool {
+  match get(_site.world.members, _named) {
+    Some(member) => match member.payload {
+      TuplePayload { .. } => true,
+      _ => false,
+    },
+    None => match get(_site.world.types, _named) {
+      Some(info) => match info.shape {
+        TupleShape { .. } => true,
+        _ => false,
+      },
+      None => false,
+    },
+  }
+}
+
 /// A place that expects a type.
 pub fn expecting(_place: Place, _expected: Option[Type]) -> Place {
   Place { ..._place, expected: _expected }
@@ -1713,6 +1755,116 @@ fn field_name(_site: Site, _field: Key) -> String {
   }
 }
 
+/// `f(mut xs[i])`: the call a block is the stored form of, when the block
+/// copies an element under a binder no program named, calls with the copy
+/// and sets the element back.
+fn element_argument_form(
+  _site: Site,
+  _part: Placed,
+  _place: Place,
+) -> Option[Document] {
+  if _site.settings.core {
+    return None
+  }
+  match _part.written.form {
+    Block { statements, result } => {
+      if len(statements) != 3 {
+        return None
+      }
+      first_start := _part.start
+      (copied, second_start) := match get(statements, 0) {
+        Some(Bind { pattern, value }) => match pattern.form {
+          Binding { .. } => if local_name(_site, first_start) == None {
+            (
+              value,
+              first_start + statement_size(Bind { pattern, value }),
+            )
+          } else {
+            return None
+          },
+          _ => return None,
+        },
+        _ => return None,
+      }
+      plain := without_types(_site)
+      copied_text := flat_text(
+        plain,
+        placed(copied, first_start + 1),
+        inside(_place),
+      )
+      second := get(statements, 1)?
+      third_start := second_start + statement_size(second)
+      set := match get(statements, 2) {
+        Some(Evaluate { value: setting }) => read_index_set(_site, placed(setting, third_start))?,
+        _ => return None,
+      }
+      match set.value.written.form {
+        Local { binder } => if binder != first_start {
+          return None
+        },
+        _ => return None,
+      }
+      if flat_text(plain, set.base, inside(_place))
+        + "["
+        + keys_text(plain, set.keys, inside(_place))
+        + "]" != copied_text {
+        return None
+      }
+      through := writing_as(_site, first_start, copied_text)
+      match second {
+        Bind { pattern, value: call } => match (pattern.form, result.form) {
+          (Binding { .. }, Local { binder }) => if binder == second_start
+            && local_name(_site, second_start) == None {
+            operand(
+              through,
+              placed(call, second_start + 1),
+              _place,
+              18,
+            )
+          } else {
+            None
+          },
+          _ => None,
+        },
+        Evaluate { value: call } => if is_unit(result) {
+          operand(through, placed(call, second_start), _place, 18)
+        } else {
+          None
+        },
+        _ => None,
+      }
+    },
+    _ => None,
+  }
+}
+
+/// The site under the same settings but that no type is written.
+fn without_types(_site: Site) -> Site {
+  Site {
+    ..._site,
+    settings: Settings { ..._site.settings, types: false },
+  }
+}
+
+/// An expression's text on one line.
+fn flat_text(_site: Site, _part: Placed, _place: Place) -> String {
+  render(
+    operand(_site, _part, Place { ..._place, chained: false }, 2),
+    1000000,
+    2,
+  )
+}
+
+/// The keys of an index as text.
+fn keys_text(_site: Site, _keys: List[Placed], _around: Place) -> String {
+  join(
+    _keys.map(
+      key -> render(expression(_site, key, _around), 1000000, 2),
+    ),
+    ", ",
+  )
+}
+
 /// A block: `{}`, `{ value }` when it holds one value that fits its line,
 /// else a line for each statement. `()` is written as the value only after
 /// an expression statement, which would be read as the value otherwise.
@@ -1750,7 +1902,7 @@ pub fn block_form(_site: Site, _part: Placed, _place: Place, _lined: Bool) -> Do
           Words("}"),
         ]))
       }
-      if !is_unit(result) || last_is_expression {
+      if !is_unit(result) || last_is_expression && !_place.proof {
         mut lines.push(value)
       }
       braced_lines(lines)
@@ -2080,10 +2232,37 @@ fn bare_statement(
 pub fn binding_type_left_out(_site: Site, _pattern: Pattern, _part: Placed) -> Bool {
   value := _part.written
   match (_pattern._type, value._type) {
-    (Some(bound), Some(given)) => bound == without_refinement(given)
+    (Some(bound), Some(given)) => !mentions_kept(_site, bound)
+      && is_binding_type_of(_site, _pattern, bound, given)
       && (synthesizes(_site, value)
         || some_arms_settle(_site, _part, given)),
     _ => false,
+  }
+}
+
+/// Whether `bound` is the type a binding with no written type gets from a
+/// value of type `given`: the value's type without refinement, and for a
+/// `mut` binding of a member of a sum, that sum.
+fn is_binding_type_of(
+  _site: Site,
+  _pattern: Pattern,
+  _bound: Expression,
+  _given: Expression,
+) -> Bool {
+  mutable := match _pattern.form {
+    Binding { mutable: is_mutable } => is_mutable,
+    _ => false,
+  }
+  match (closed_type(_bound), closed_type(_given)) {
+    (Some(wanted), Some(found)) => {
+      plain := unrefined(_site.world, found)
+      if mutable {
+        wanted == as_sum(_site.world, plain)
+      } else {
+        wanted == plain
+      }
+    },
+    _ => _bound == without_refinement(_given),
   }
 }
 
@@ -2104,6 +2283,10 @@ fn without_refinement(_written: Expression) -> Expression {
 pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
   match _written.form {
     Local { .. } => true,
+    Global { key } => match get(_site.world.members, key) {
+      Some(member) => member.generics == 0,
+      None => get(_site.world.constants, key) != None,
+    },
     FieldAccess { .. } => true,
     TupleElement { .. } => true,
     Integer { .. } => has_core_type(_site, _written, "Int"),
@@ -2119,7 +2302,15 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
       key := named_key(target) or { return false }
       signature := signature_of(_site, key) or { return false }
       if signature.generic {
-        return false
+        if len(arguments) == 0 {
+          return false
+        }
+        for argument in arguments {
+          if !synthesizes(_site, argument.value) {
+            return false
+          }
+        }
+        return true
       }
       if !signature.method {
         return true
@@ -2135,14 +2326,14 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
       anchored
     },
     Construct { named, value } => declared_without_parameters(_site, named)
-      || synthesizes(_site, value),
+      || synthesizes(_site, value) && has_head(_written, named),
     Tuple { elements } => {
       for element in elements {
         if !synthesizes(_site, element) {
           return false
         }
       }
-      true
+      is_tuple_of_its_elements(_written, elements)
     },
     ListLiteral { elements } => {
       if len(elements) == 0 {
@@ -2154,7 +2345,7 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
           return false
         }
       }
-      true
+      is_list_of(_written, first)
     },
     Block { result, .. } => synthesizes(_site, result),
     If { then, otherwise, .. } => branch_settles(_site, then, _written._type)
@@ -2185,6 +2376,7 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
       true
     },
     Old { value } => synthesizes(_site, value),
+    Mock { .. } => true,
     _ => false,
   }
 }
@@ -2207,6 +2399,67 @@ fn is_literal(_written: Expression) -> Bool {
   }
 }
 
+/// Whether an expression's stored type is the type of that key, with
+/// arguments or without.
+fn has_head(_written: Expression, _key: Key) -> Bool {
+  match _written._type {
+    Some(stored) => match stored.form {
+      Global { key: head } => head == _key,
+      TypeApplication { generic, .. } => match generic.form {
+        Global { key: head } => head == _key,
+        _ => false,
+      },
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// Whether a tuple's stored type is the tuple of its elements' stored
+/// types: the type it has with no expected type.
+fn is_tuple_of_its_elements(
+  _value: Expression,
+  _elements: List[Expression],
+) -> Bool {
+  match _value._type {
+    Some(stored) => match stored.form {
+      TupleType { elements: types } => {
+        if len(types) != len(_elements) {
+          return false
+        }
+        mut index := 0
+        for element in _elements {
+          match (get(types, index), element._type) {
+            (Some(wanted), Some(found)) => if wanted.form != found.form {
+              return false
+            },
+            _ => return false,
+          }
+          index += 1
+        }
+        true
+      },
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// Whether a list's stored type is the list of its first element's stored
+/// type: the type it has with no expected type.
+fn is_list_of(_list: Expression, _first: Expression) -> Bool {
+  match (_list._type, _first._type) {
+    (Some(stored), Some(element)) => match stored.form {
+      TypeApplication { arguments, .. } => match get(arguments, 0) {
+        Some(argument) => len(arguments) == 1 && argument.form == element.form,
+        None => false,
+      },
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
 /// Whether a branch gives its `if` or `match` the stored type with no
 /// expected type: it has that type by its form alone; or it leaves (a
 /// `return`, a `break`, a `continue`) and is stored as `Never`; or it is a
@@ -2216,12 +2469,15 @@ fn branch_settles(
   _branch: Expression,
   _whole: Option[Expression],
 ) -> Bool {
-  if leaves(_branch) {
-    has_core_type(_site, _branch, "Never")
-  } else {
-    (synthesizes(_site, _branch) || is_literal_branch(_branch))
-      && _branch._type == _whole
+  if has_core_type(_site, _branch, "Never") {
+    return true
   }
+  if leaves(_branch) || gives_generic_member(_site, _branch) {
+    return false
+  }
+  synthesizes(_site, _branch)
+    || is_literal_branch(_branch) && _branch._type == _whole
+    || is_bare_member(_branch)
 }
 
 /// Whether an expression is a jump, or a block that ends in one.
@@ -2231,6 +2487,17 @@ fn leaves(_written: Expression) -> Bool {
     Break { .. } => true,
     Continue => true,
     Block { result, .. } => leaves(result),
+    _ => false,
+  }
+}
+
+/// Whether a branch gives a value under a constructor of a generic sum:
+/// whether the constructor was written or put back can't be told from the
+/// stored branch, so the binding's type is written.
+fn gives_generic_member(_site: Site, _branch: Expression) -> Bool {
+  match _branch.form {
+    Construct { named, .. } => !declared_without_parameters(_site, named),
+    Block { result, .. } => gives_generic_member(_site, result),
     _ => false,
   }
 }
@@ -2252,6 +2519,17 @@ fn is_literal_branch(_branch: Expression) -> Bool {
       true
     },
     _ => is_literal(_branch),
+  }
+}
+
+/// Whether a branch is an atom of a generic sum stored with the atom's own
+/// type, `None` as `None[T]`: the type it has with no expected type, its
+/// arguments from the branches beside it.
+fn is_bare_member(_branch: Expression) -> Bool {
+  match _branch.form {
+    Global { key } => has_head(_branch, key),
+    Block { statements, result } => len(statements) == 0 && is_bare_member(result),
+    _ => false,
   }
 }
 
@@ -2322,7 +2600,7 @@ pub fn pattern_form(
             written
           }
         },
-        TuplePattern { elements } => if len(elements) >= 2 {
+        TuplePattern { elements } => if len(elements) >= 2 && holds_tuple(_site, named) {
           Sequence([
             Words(name),
             patterns_listed(_site, elements, _start, "(", ")"),
@@ -2443,14 +2721,6 @@ fn patterns_listed(
     next += pattern_size(element)
   }
   Sequence([Words(_opening), joined(items, ", "), Words(_closing)])
-}
-
-/// The site under the same settings but that no type is written.
-fn without_types(_site: Site) -> Site {
-  Site {
-    ..._site,
-    settings: Settings { ..._site.settings, types: false },
-  }
 }
 
 /// A place before a block.
@@ -2644,15 +2914,6 @@ fn read_place(
   }
 }
 
-/// An expression's text on one line.
-fn flat_text(_site: Site, _part: Placed, _place: Place) -> String {
-  render(
-    operand(_site, _part, Place { ..._place, chained: false }, 2),
-    1000000,
-    2,
-  )
-}
-
 /// A place and the value it is given, with each record update of the place
 /// itself read as an assignment to the field: `p = { ...p, f: v }` is
 /// `p.f = v`.
@@ -2681,16 +2942,6 @@ fn through_updates(_site: Site, _read: PlaceRead, _around: Place) -> PlaceRead {
     },
     _ => _read,
   }
-}
-
-/// The keys of an index as text.
-fn keys_text(_site: Site, _keys: List[Placed], _around: Place) -> String {
-  join(
-    _keys.map(
-      key -> render(expression(_site, key, _around), 1000000, 2),
-    ),
-    ", ",
-  )
 }
 
 /// `if c { a } else { b }`; with no `else` when the other branch is `()`.
@@ -2806,16 +3057,16 @@ fn infix_form(
   around := of_operand(_place)
   if _level == 11 {
     return Sequence([
-      operand(_site, _left, around, 10),
+      infix_operand(_site, _left, around, 10),
       Words(_symbol),
-      operand(_site, _right, around, 10),
+      infix_operand(_site, _right, around, 10),
     ])
   }
   if _level == 3 {
     return Sequence([
       operand_base(_site, _left, around),
       Words(" ** "),
-      operand(_site, _right, around, 4),
+      infix_operand(_site, _right, around, 4),
     ])
   }
   if side != 1 {
@@ -2825,13 +3076,14 @@ fn infix_form(
     } else {
       _level - 1
     }
-    return Group(Sequence(
-      [operand(_site, _left, around, left_limit), Nested(Sequence([
+    return Group(Sequence([
+      infix_operand(_site, _left, around, left_limit),
+      Nested(Sequence([
         Line(" "),
         Words(_symbol + " "),
-        operand(_site, _right, around, right_limit),
-      ]))],
-    ))
+        infix_operand(_site, _right, around, right_limit),
+      ])),
+    ]))
   }
   mut symbols_reversed: List[String] = [_symbol]
   mut operands_reversed: List[Placed] = [_right]
@@ -2869,14 +3121,15 @@ fn infix_form(
           mut rest.push(Line(" "))
           mut rest.push(Words(sign + " "))
         }
-        mut rest.push(operand(_site, next, around, _level - 1))
+        mut rest.push(infix_operand(_site, next, around, _level - 1))
       },
       None => (),
     }
   }
-  Group(Sequence(
-    [operand(_site, first, around, _level), Nested(Sequence(rest))],
-  ))
+  Group(Sequence([
+    infix_operand(_site, first, around, _level),
+    Nested(Sequence(rest)),
+  ]))
 }
 
 /// The side an operator of a level groups on: 1 left, 2 right, 0 neither.
@@ -2887,6 +3140,48 @@ fn grouping_side(_symbol: String, _level: Int) -> Int {
     2
   } else {
     1
+  }
+}
+
+/// An operand of an operator. A handler whose fallback has no braces is
+/// parenthesized: `x or d - y` is refused (SPEC.md section 2.9).
+fn infix_operand(
+  _site: Site,
+  _part: Placed,
+  _place: Place,
+  _limit: Int,
+) -> Document {
+  match read(_site, _part, false) {
+    Handled { fallback, binder, .. } => {
+      braced := match fallback {
+        FallbackBlock(body) => binder != None || tight_fallback(_site, body) == None,
+        _ => true,
+      }
+      if !braced && !_site.settings.types {
+        return parenthesized(operand(_site, _part, inside(_place), 18))
+      }
+      operand(_site, _part, _place, _limit)
+    },
+    _ => operand(_site, _part, _place, _limit),
+  }
+}
+
+/// A handler's fallback written without braces: the one value of its
+/// block, when that is a tight operand.
+fn tight_fallback(_site: Site, _body: Placed) -> Option[Placed] {
+  match _body.written.form {
+    Block { statements, result } => {
+      if len(statements) != 0 || is_unit(result) {
+        return None
+      }
+      value := placed(result, _body.start)
+      if is_tight(_site, value) && !_site.settings.types {
+        value
+      } else {
+        None
+      }
+    },
+    _ => None,
   }
 }
 
@@ -3038,25 +3333,6 @@ fn handler_subject(_site: Site, _part: Placed, _place: Place) -> Document {
   }
 }
 
-/// A handler's fallback written without braces: the one value of its
-/// block, when that is a tight operand.
-fn tight_fallback(_site: Site, _body: Placed) -> Option[Placed] {
-  match _body.written.form {
-    Block { statements, result } => {
-      if len(statements) != 0 || is_unit(result) {
-        return None
-      }
-      value := placed(result, _body.start)
-      if is_tight(_site, value) && !_site.settings.types {
-        value
-      } else {
-        None
-      }
-    },
-    _ => None,
-  }
-}
-
 /// An f-string; a call of `concat` when a piece can't stand on one line.
 fn formatted_form(
   _site: Site,
@@ -3159,12 +3435,28 @@ pub fn constructor_left_out(
   _named: Key,
   _value: Expression,
 ) -> Bool {
-  if _site.settings.core || _site.settings.types {
+  if _site.settings.core
+    || _site.settings.types
+    || contains(_site.kept, _named) {
     return false
   }
   literal := is_number_literal(_site, _value)
   if !literal && !synthesizes(_site, _value) {
     return false
+  }
+  match _value.form {
+    Construct { named: inner, .. } => if !declared_without_parameters(_site, inner) {
+      return false
+    },
+    Tuple { elements } => if !is_tuple_of_its_elements(_value, elements) {
+      return false
+    },
+    ListLiteral { .. } => return false,
+    If { .. } => return false,
+    Match { .. } => return false,
+    Block { .. } => return false,
+    RecordLiteral { .. } => return false,
+    _ => (),
   }
   if !literal {
     fits_whole := match _value._type {

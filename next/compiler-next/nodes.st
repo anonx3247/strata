@@ -199,7 +199,7 @@ pub fn stored_type(_node: Node) -> Option[Expression] {
 }
 
 /// A node's children in the order of section 3.1, each body left out: the
-/// order nodes are numbered and written in. `walk.children` but for a
+/// order nodes are numbered and written in. `children` but for a
 /// definition, whose bodies are numbered after its other nodes.
 pub fn interface_children(_node: Node) -> List[Node] {
   match _node {

@@ -2,14 +2,14 @@
 # Builds next/kernel-check (the compiler's modules and the kernel, with a main
 # of its own) with the self-built compiler through LLVM, then runs the
 # kernel's own goals, proves the laws of next/examples/laws from their text,
-# and checks that none of next/examples/laws-refused is proven. NEXT is the compiler to build with (next2 of tools/self-build.sh).
+# and checks that none of next/examples/laws-refused is proven. NEXT is the compiler to build with (next/target/next, which tools/bootstrap.sh builds).
 # SKIP_BUILD=1 keeps the program already built.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 guard=${GUARD:-$root/.claude/guard.sh}
 [ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
 run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
-next=${NEXT:-$root/next/compiler-next/.next/next2}
+next=${NEXT:-$root/next/target/next}
 core="$root/next/core-next"
 out="$root/next/kernel-check/.next"
 mkdir -p "$out"
