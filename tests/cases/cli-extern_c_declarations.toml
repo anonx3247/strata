@@ -70,7 +70,7 @@ into = "$TMP/p/"
 text = '''
 pub extern c fn abs(x: Int) -> List[Int]
 
-extern c fn f(mut s: String)
+extern c fn f(mut s: ())
 
 extern c type H
 
@@ -80,7 +80,7 @@ fn forge() -> H { H(1) }
 [[step]]
 strata = ["--file", "p", "check"]
 fails = true
-has = ["`extern c` definitions are never `pub`", "`extern c fn abs`, parameter `x`: `Int` has no fixed size", "`extern c fn abs`, result: `List[Int]` doesn't cross to C", "`extern c fn f`, parameter `s`: a `String` can't be `mut`", "unknown constructor `bad.H`"]
+has = ["`extern c` definitions are never `pub`", "`extern c fn abs`, parameter `x`: `Int` has no fixed size", "`extern c fn abs`, result: `List[Int]` doesn't cross to C", "`extern c fn f`, parameter `s`: `()` is no value to pass", "unknown constructor `bad.H`"]
 
 [[step]]
 run = ["rm", "p/bad.strata"]

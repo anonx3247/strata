@@ -218,7 +218,6 @@ error in Name: `type Name = String` adds nothing: constrain it (`type Name = Str
 error in abs: `extern c fn abs`, parameter `x`: `Int` has no fixed size: use a sized integer (`I32`, `I64`, `U8`, ...)
 error in abs: `extern c fn abs`, result: `List[Int]` doesn't cross to C: use a sized integer, `Float`, `Bool`, `String`, `()`, an `extern c type` or an `Option` of one
 error in builtin: `mut xs`: `len` has no `mut` parameters
-error in fill: `extern c fn fill`, parameter `s`: a `String` can't be `mut` (an out-pointer): return it instead
 error in forge: unknown constructor `Handle`
 error in impl Line: `tick` changes its receiver (`mut self`): write `mut self.tick(…)` to show that `self` may change
 error in impl Line: `tick` changes its receiver (`mut self`): write `mut self.tick(…)` to show that `self` may change
@@ -431,6 +430,8 @@ run = ["sh", "-c", "\"$STRATA\" --file results.strata check 2>&1 | grep -E \"^(e
 stdout = '''
   at(List[A], I64) -> A
   at(List[A], Int) -> A
+  at(Packed[A], I64) -> A
+  at(Packed[A], Int) -> A
 error in a: argument of `Ok`: expected `String`, found `Int`
 error in b: `except` fallback: expected `Int`, found `String`
 error in b: function body: expected `String`, found `Int`
