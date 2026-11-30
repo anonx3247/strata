@@ -229,9 +229,9 @@ Fuzz drivers are compiled only for definitions with a check to run.
 - A call to an `extern c` function is assumed through its contract.
 - It loads only the std definitions the program reaches, and builds and loads a package's `[native]` C for the code it runs.
 
-**Parallelism.** Functions are checked on all cores, with at most one solver process per core. A function's obligations are solved in one solver script, each between `push` and `pop`.
+**Parallelism.** `--jobs N` checks N functions at once, with at most N solver processes (default: `STRATA_JOBS`, else the cores, at most 4; past 4 the wall time hardly falls and CPU time rises). A function's obligations are split into pieces, an even share for each process and at least 16 each; a piece is one solver script, each obligation between `push` and `pop`. The pieces are joined back in order, so the output doesn't depend on N.
 
-- Z3 stays running, one process per core for the whole run, and each script is sent after `(reset)` with its limits set again. Starting Z3 takes longer than most queries, so it is paid once per core. A script already answered in the run isn't sent again.
+- Z3 stays running, N processes for the whole run, and each script is sent after `(reset)` with its limits set again. Starting Z3 takes longer than most queries, so it is paid once per process. A script already answered in the run isn't sent again.
 - A solver that is a script, or that doesn't answer a command as it reads it, gets one process per script instead. `STRATA_SOLVER_POOL=0` forces this.
 - `STRATA_SOLVER_LOG=FILE` writes one line per script: its time, flags, size, hash and first answer.
 - `STRATA_SOLVER_DUMP=DIR` writes each script asked as `DIR/HASH.smt2`, then the solver's output as `; out:` comments. A function's batch and single queries start with `; fn NAME` (only while dumping, so scripts and their hashes are otherwise the same). `tools/obligation_theories.py` reads these dumps.
