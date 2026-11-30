@@ -539,7 +539,7 @@ argument = [ identifier ":" ] [ "mut" | "cap" ] expression
 Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `grow(mut items)`, `report(cap console)`, `connect(host, port: 80, ...options)`, `mut queue.claim(2)`.
 
 - An argument for a parameter named `_x` is written without a name, in order. Every other argument is named: `name: value`. A named argument whose value is a variable of the parameter's name is written bare (punning): `send(to: admin, message)` passes `message` to `message`.
-- A bare variable named like one of the callee's named parameters is a pun for it, unless a `_` parameter without a default is still to be filled: then it fills that one. So for `fn f(_a: s64 = 0, b: s64)`, `f(b)` passes `b` to `b` and `_a` keeps its default; for `fn f(_a: s64, b: s64 = 0)`, `f(b)` passes `b` to `_a`. The rule reads only the callee's parameters, never types.
+- A bare variable named like one of the callee's named parameters is a pun for it, unless a `_` parameter without a default is still to be filled: then it fills that one. So for `fn f(_a: s64 = 0, b: s64)`, `f(b)` passes `b` to `b` and `_a` keeps its default; for `fn f(_a: s64, b: s64 = 0)`, `f(b)` passes `b` to `_a`. The rule reads only the callee's parameters, never types. Where a bare variable fills a `_` parameter while a named parameter of its name keeps its default, the printer writes that parameter too, so the call can't be misread: `f(b, b: 0)`.
 - Arguments come in the order of the parameters. ⇒ `Call.arguments`, by parameter id, in parameter order.
 - A parameter with a default may be left out.
 - `mut x` and `cap x` mark an argument passed to a `mut` or `cap` parameter. The marks are required and checked (section 6.9), never stored.
