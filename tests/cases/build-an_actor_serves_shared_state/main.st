@@ -25,7 +25,7 @@ fn counter() -> (Option[Int], Int) {
     (counter, server) := actor(0, counted)
     last := spawn server.run()
     counter.send(Add(3)) except { () }
-    total := counter.ask(reply -> Get(reply))
+    total := counter.ask((reply: Reply[Int]) -> Get(reply))
     counter.close()
     (total, await last)
   }
