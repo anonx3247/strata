@@ -4514,6 +4514,17 @@ void *strata_packed_mapped(int32_t fd) {
 #endif
 }
 
+void *strata_packed_filled(int64_t n, int64_t width, int64_t bits) {
+  Packed *a = packed_new(n, width);
+  char *d = packed_data(a);
+  if (bits == 0) {
+    memset(d, 0, (size_t)(a->len * width));
+  } else {
+    for (int64_t i = 0; i < a->len; i++) memcpy(d + i * width, &bits, (size_t)width);
+  }
+  return a;
+}
+
 void *strata_packed_copy(Packed *a, int64_t width) {
   Packed *b = packed_new(a->len, width);
   memcpy(packed_data(b), packed_data(a), (size_t)(a->len * width));
