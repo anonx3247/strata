@@ -3038,7 +3038,7 @@ Every command behaves in one of two ways, decided when it starts:
 - `check`, `verify`, `test`, `build` and `run` stream their results as they come and never page. `edit` never pages.
 
 **Pickers.**
-- `view`, `edit`, `find`, `doc`, `history` and `tour`, given no target at a terminal, open a fuzzy picker over what they could act on. Typing narrows the list; Enter runs the command on the choice; Escape gives up (exit 130).
+- `view`, `edit`, `find`, `refs`, `doc`, `history` and `tour`, given no target at a terminal, open a fuzzy picker over what they could act on. Typing narrows the list; Enter runs the command on the choice; Escape gives up (exit 130).
 - The picker is `fzf` with a preview pane when it is on the `PATH`, else a numbered list narrowed by typing. `STRATA_PICKER=off` turns pickers off, `=list` forces the list.
 - Each line holds what is matched: a name, its kind, its signature with its contracts, and its doc's first line, so typing any of them finds it.
 - The preview is the command's own output for that line, made by `strata pick-preview`, so any front end (fzf, an editor, the viewer) shows the same thing. Keys switch the preview where a command has several (below).
@@ -3058,7 +3058,7 @@ Every command behaves in one of two ways, decided when it starts:
 
 **`find [TEXT]`** finds names: definitions, members, fields and methods, in the package and its dependencies, bindings included. Each result is one line: name, kind, signature, doc's first line, and its place. With no text at a terminal it opens the picker over every name; the preview is the place shown as code with six lines around it.
 
-**`refs NAME`** lists every use of what `NAME` refers to, each shown inside the definition that makes it. `--used-by` lists the definitions instead.
+**`refs [NAME]`** lists every use of what `NAME` refers to, each shown inside the definition that makes it. `--used-by` lists the definitions instead. With no name at a terminal, a picker over every name, whose preview is its uses. At a terminal its results open in a picker too, one line per use, whose preview is the definition around that use, highlighted, with the use marked; Enter shows it through the pager.
 
 **`doc [SELECTOR]`** shows docs as a reader of the API wants them: a module's doc and its `pub` definitions' signatures and docs, then one definition's with its laws and examples. With no selector at a terminal, the picker lists every documented name; the preview is its doc.
 
