@@ -307,20 +307,19 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   fn main() { print(get(S { n: 1 })) }
   ```
   `strata build` then `STRATA_MEMORY=check ./prog`: `15 allocated, 13 freed, 2 live`.
-  Where: compiler.codegen (drops in default methods' instances) or the checker's type of `[]` there. Source: orm-through-capability PR #737. Confidence: confirmed.
+  Cause (codegen-runtime-3 PR): `check.typed_one` writes the inferred types of `x := e` into `FnDef` and `ImplDef` bodies only, not into a trait's default methods, so codegen types `out` as `List[_]` until the first `push`, and the drop at the `!` before it is `drop:List[_]`. Annotating default methods there (as `mark_method_calls`' `in_trait` infers them, `Self` bounded by the trait) is the fix; left for the type checker's group, which changes `check.typed` in the same wave.
+  Where: check.typed_one; codegen (drops in default methods' instances). Source: orm-through-capability PR #737. Confidence: confirmed.
 
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. An integer literal's check is decided while compiling (`codegen.literal_satisfies`), so two `mut i: Natural = 0` lose theirs; any other value keeps it. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure. Not done in the codegen-runtime-2 PR: smt and codegen would have to number the occurrences of a text the same way (both see only the expression, no position), so it is one change across smt and codegen.
 
-- [ ] **No type checks and no verifier on the fast IR path.** `value(r, t)` returns a local of whatever type it has, never compared with `t`, so `store i64 %p` with `%p` a `ptr` builds an invalid instruction. LLParser would reject it (known bug #6 shows codegen does make such IR).
-  Where: ir.c value (st:429), instruction, read_module; no `LLVMVerifyModule` anywhere in compiler/c. Source: review codegen. Confidence: sure.
 - [ ] **A list literal of tuples or records is built again on every evaluation.** `constant_list` makes a constant block only of `Int` literals, string constants and field-less constructors, so `comptime decode(…)` in std.unicode (`perl_word`, `perl_space`, `perl_digit`, the grapheme tables) allocates hundreds of tuples on each call. std.unicode's property tests use flat `Int` tables (`flat`, `contains_bound`) for this reason.
   Where: codegen.constant_list. Source: speed-2 PR. Confidence: sure.
 - [ ] **`matches` still parses and compiles its pattern on each call when the pattern isn't a literal or needs the Pike VM.** Only a literal pattern a DFA can match (`std.regex.matcher` gives `Deterministic`) is compiled while compiling; `\b`, line anchors and patterns past the DFA's limits go through `match_code` each time.
   Where: codegen.regex_matches, std.regex.match_code. Source: speed-2 PR. Confidence: sure.
 - [ ] **Cancellation checks match methods by name.** `Fixed.take` checks for cancellation because `Line.take` waits.
   Where: codegen (cancellation). Source: ledger G13 (#435). Confidence: likely.
-- [ ] **Remaining codegen gaps.** `[]` in a record literal, a list of a union of records inside a run-time `ensures`, the built-in `level_or_empty` on a Dict, the constructor `Cancel` in `strata_run_call`.
+- [ ] **Remaining codegen gaps.** A list of a union of records inside a run-time `ensures`, the built-in `level_or_empty` on a Dict, the constructor `Cancel` in `strata_run_call`. (`[]` in a record literal compiles and frees everything: `Bag { items: [], name: "a" }`, checked in the codegen-runtime-3 PR.)
   Where: codegen. Source: ledger G21 (#455 partial). Confidence: possible.
 - [ ] **Cold and warm builds of the same compiler differ by a few bytes.** `compile_part` reads parts with LLVM's IR parser, not c/ir.c's; one `eval` function's alignment differs.
   Where: codegen.compile_part. Source: ledger G26 (#434, #427). Confidence: likely.
