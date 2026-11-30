@@ -1375,7 +1375,7 @@ A name written in a definition's text refers to the one thing in scope at that p
 1. the **locals** whose binder is in scope there (section 5.4);
 2. the module's own **definitions**, including the types and atoms declared in its sums;
 3. the **imports**: the names `from … use` brings in, and the module names `use` brings in;
-4. **core's names**: the modules of core's prelude (`types`, `builtins`, `iter`, `text`, `task`, `channel`, `keys`) are imported in every module, as if by `use core.task`, `use core.channel`, …, and every `pub` name of these modules is in scope bare (`Task`, `Sender`, `Option`). Core's other modules, the runtime's among them, are never bare: they are imported by `use` like any other. std has no such import: its modules are always imported by `use`.
+4. **core's names**: every module of core but `core.runtime` (section 12.1) is imported in every module, as if by `use core.task`, `use core.channel`, …, and every `pub` name of these modules is in scope bare (`Task`, `Sender`, `Option`). `core.runtime` is never bare, and only core and std may import it (section 12.12). std has no such import: its modules are always imported by `use`.
 
 A module's own definition may take one of core's names. In that module the bare name is the module's own, and core's is written by its path (`core.task.Task`, or `task.Task`). A root module's definition does so in every module. `edit` warns when it adds such a definition, and `check` warns for each: "`Task` shadows core's `core.task.Task`; core's is now written by its path".
 
@@ -2777,3 +2777,212 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
   requires passes_cstring(d, call, i)
   holds argument(d, call, i) |> no_nul |> proven(d, _)
 ```
+
+## 12. The core library
+
+`core` is the package every program has, below std. Its modules are imported in every module and their `pub` names are bare (section 5.3), except `core.runtime`. Core is Strata wherever it can be; what must be C is declared in `core.runtime` with contracts (section 11.1).
+
+### 12.1 Modules
+
+| module | holds |
+|---|---|
+| `types` | `Bool`, `Option`, `Result`, `Type`, `Never`, the refinements of section 12.2 |
+| `numbers` | the integer and float types, `Int`, `Real`, conversions, `OutOfRange`, the named arithmetic of section 12.4 |
+| `ops` | the operator traits, `Eq`, `Ord`, `Hash` (section 12.3) |
+| `text` | `String`, `Display`, `Debug`, `concat`, the string functions (section 12.5) |
+| `collections` | `List`, `Dict`, `Set`, the ranges, `dict`, `set` (section 12.6) |
+| `iter` | `Iterator`, `FiniteIterator`, `Iterable` (section 12.7) |
+| `errors` | `Error`, `panic` |
+| `task` | `Task`, `Panic`, `Placement`, `carriers` (section 12.8) |
+| `channel` | `channel`, `Sender`, `Receiver`, `NoReceiver`, `Reply` |
+| `resource` | `Resource`, `Capability` |
+| `memory` | `Shared`, `Weak`, `Owned`, `same` (section 12.9) |
+| `keys` | `Key`, `key_of`, the hashes, `KeyPath` (section 12.10) |
+| `foreign` | `Ptr`, `CString`, `Packed`, `Machine`, `ForeignError` (section 12.11) |
+| `runtime` | the C runtime's declarations (section 12.12); never bare |
+
+### 12.2 Types
+
+- **Numbers:** `Int` (any size), `Real` (exact rationals), the machine integers `s1` … `s128` and `u1` … `u128`, the floats `f16`, `f32`, `f64`, `bf16` (section 7.3).
+- **Refinements of `Int`**, each a plain refinement, so a value outside one is an obligation like any other (section 8.1):
+
+| type | is | so |
+|---|---|---|
+| `Natural` | `Int where it >= 0` | 0, 1, 2, … (ℕ with 0) |
+| `Positive` | `Int where it > 0` | 1, 2, 3, … (strictly) |
+| `Negative` | `Int where it < 0` | −1, −2, … (strictly) |
+| `NonZero` | `Int where it != 0` | |
+
+  Each name means the same in every language: `Positive` never includes 0. `NonEmpty[T]` is `List[T] where len(it) > 0`, and `NonEmptyString` is `String where byte_len(it) > 0`.
+- `Bool` is the sum of the atoms `True` and `False`, written `true` and `false`. `()` is the empty tuple.
+- `Option[T]` is `Some(T) | None`, `Result[T, E]` is `Ok(T) | Err(E)`, `Never` is the empty sum, and `Type` the type of types (section 6.1).
+
+### 12.3 Operator traits, equality and order
+
+```strata
+trait Add[Right, Output] {
+  fn add(self, other: Right) -> Output
+}
+
+trait Index[K, V] {
+  fn at(self, key: K) -> V
+  fn set(mut self, key: K, value: V)
+}
+
+trait Eq {
+  fn eq(self, other: Self) -> Bool
+  law reflexive(a: Self) holds a == a
+  law symmetric(a, b: Self) holds (a == b) == (b == a)
+  law transitive(a, b, c: Self)
+    requires a == b && b == c
+    holds a == c
+}
+
+trait Ord: Eq {
+  fn lt(self, other: Self) -> Bool
+  fn le(self, other: Self) -> Bool {
+    self < other || self == other
+  }
+  law irreflexive(a: Self) holds !(a < a)
+  law transitive(a, b, c: Self)
+    requires a < b && b < c
+    holds a < c
+  law total(a, b: Self) holds a < b || a == b || b < a
+}
+
+trait Hash: Eq {
+  fn hash(self) -> u64
+  law agrees_with_eq(a, b: Self)
+    requires a == b
+    holds a.hash() == b.hash()
+}
+```
+
+- **The operators:** `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Pow`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, written as section 2.5's table says. A binary one's `Right` and `Output` are `Self` unless an impl names them: `impl Mul[s64, Money] for Money` is `Money * s64` giving `Money`. `Neg` has one method, `neg(self) -> Self`.
+- `Index` is `[ ]` (section 2.5). A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
+- `Ord`'s `gt` and `ge` are written from `lt` and `le` the same way. `Eq`, `Hash`, `Debug` and `Display` have a structural impl for every type (section 6.6); `Ord` has none, and is written or derived.
+- A float's `Eq` and `Ord` are IEEE's, which with finite values only are an equivalence and a total order (section 7.3).
+
+### 12.4 Numbers
+
+- **Conversions** are named by the target type: `s8(x)` … `u64(x)`, `f16(x)`, `bf16(x)`, `f32(x)`, `f64(x)`, `Int(x)`, `Real(x)`. Each gives a plain value when every value of the argument's type fits (its refinement included), and `Result[_, OutOfRange]` otherwise (section 7.3).
+- Floats to integers: `truncated_s64(x)`, `rounded_s64(x)`, `floor_s64(x)`, `ceiling_s64(x)` and the same for every integer target, each a `Result[_, OutOfRange]`.
+- **Named arithmetic** on machine integers, for when overflow is wanted: `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `saturating_add`, `saturating_sub`, `saturating_mul`, `checked_add`, … (giving `Option`), `rotate_left`, `rotate_right`, and `wrap_u8(x)` … to keep an integer's low bits.
+- On floats: `sqrt`, `abs`, `min`, `max`, `floor`, `ceiling`, `exp`, `ln`, `sin`, `cos` and the like, each with the obligation that its result is finite.
+- `/` and `%` on integers are Euclidean (section 7.3). `min(_a, _b)` and `max(_a, _b)` work on any `Ord`.
+
+### 12.5 Text
+
+- A `String` is valid UTF-8, read by byte offsets (section 7.4). `byte_len(s)`, and its parts as iterators: `s.bytes()`, `s.code_points()`, `s.graphemes()`. `s.slice(a, b)` requires `a` and `b` to be on code point boundaries.
+- `String.from_utf8(b: Bytes) -> Result[String, InvalidUtf8]` is the one way from bytes to text. `s.to_bytes()` goes back.
+- `Display.text(x)` is what a user reads; `Debug.debug(x)` what a programmer reads (`dbg` writes it). An f-string is `concat` of its parts' `text` (section 2.7).
+- `trimmed`, `lowercase`, `uppercase`, `split`, `join`, `starts_with`, `ends_with`, `contains`, `replace`, `parse_int`, `parse_float`, each total or giving a `Result`.
+
+### 12.6 Collections
+
+- **`List[T]`:** `len`, `push`, `pop`, `insert`, `remove`, `map`, `filter`, `flat_map`, `fold`, `all`, `any`, `find`, `sorted`, `reversed`, `take`, `drop`, `slice`, `contains`, `enumerate`, `zip`, and `+` to concatenate. An update is in place when the list is held once (section 10.1).
+- **`Dict[K: Hash, V]`:** `d[k]`, `get`, `contains`, `insert`, `remove`, `keys`, `values`, `items`, `len`. Its items come in no promised order.
+- **`Set[T: Hash]`:** `contains`, `insert`, `remove`, `union`, `intersection`, `difference`, `len`.
+- **Ranges:** `range(a, b)` is `a..b`, `range_inclusive(a, b)` is `a..=b`, `range_to(b)` is `..b`, `range_from(a)` is `a..`. A range is a value: iterable, and a slice when indexed with.
+- `dict(pairs)` and `set(items)` build what `Dict { … }` and `Set { … }` write (section 2.7).
+- **Laws** sit next to the functions they are about, so the ladder finds them by the types in an obligation (section 8.3): `slice_step`, `slice_all`, `map_append`, `set_push`, and the like (#683 closed 11 of 17 goals with four of them). std's `lemmas` module moves here.
+
+### 12.7 Iteration
+
+- `Iterator[T]` has `next(mut self) -> Option[T]`. `FiniteIterator[T]` is one proven to end, which `for` loops in a proof need. `Iterable[T]` has `iter(self)`, and `for x in e` takes any `Iterable`.
+- `map`, `filter`, `take`, `drop`, `enumerate` on an iterator are lazy: they build adapters, and nothing runs until a value is asked for.
+- A `Receiver[T]` is an `Iterator[T]` (section 9.3).
+
+### 12.8 Tasks and channels
+
+- `Task[T]`, the handle `spawn` gives (section 9.1); `Panic`, what a supervised task's `await` gives on a panic, with its message and trace.
+- `Placement` and `carriers()` (section 9.9).
+- `channel()` and `channel(capacity: n)`, `Sender[T]` with `send` and `close`, `Receiver[T]` with `recv`, `NoReceiver`, and `Reply[T]` (section 9.3).
+- A `select`'s `clock.after(d)` arm gives a core `Deadline` the runtime waits on, so core never names std's `Clock`.
+
+### 12.9 Resources and memory
+
+- `Resource` has `close(self)`; `Sender` implements it (section 9.3). `Capability` has no methods (section 6.9). Core declares no capability: std does (section 13).
+- `Shared[T]` and `Weak[T]` (section 10.6), built late; `Owned[T]` (section 10.7), to try. `same(a, b)` says whether two handles share one value.
+
+### 12.10 Keys and compile time
+
+- `Key` (section 3.1) has `Eq` and `Hash`. `key_of(x)` gives the key of what `x` names; `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` its hashes, at compile time (section 6.7).
+- `KeyPath[R, T] = { pub name: String, pub get: (R) -> T }` is what `R.field` gives (section 5.5).
+
+### 12.11 Foreign values
+
+- `Ptr`, a pointer C made; a handle type is `distinct type H = Ptr` (section 11.1).
+- `CString` is `String where !it.contains("\0")`.
+- `Packed[T: Machine]`, with views (section 6.1). `Machine` is implemented by the machine numbers and `Bool`.
+- `ForeignError = { code: s32, message: String }`, the error of an extern that returns `Result[T, ForeignError]`.
+
+### 12.12 The runtime module
+
+- `core.runtime` holds the `extern c` declarations of the C runtime: allocation and counts, park and unpark, timers, descriptors, helper calls, stacks (section 9). It is one module, so its parts refer to each other freely (section 5.7).
+- Only core and std may import it. A program never does: it waits through channels and capabilities, never by parking a task itself.
+- Its contracts are part of the trusted base (section 8.6), and `verify` fuzzes those of its `pure` declarations.
+- Three things write without a capability, through the runtime directly: a panic's message and trace, `dbg`, and the deadlock report.
+
+### 12.13 Laws
+
+The laws of core's traits are those above (`Eq`'s, `Ord`'s, `Hash`'s), obligations of every impl. Further laws, sketched, proven on core:
+
+```strata
+// sorting keeps every element, and only those
+law sorted_permutes[T: Ord](xs: List[T])
+  holds len(xs.sorted()) == len(xs) && xs.all(x -> xs.sorted().contains(x))
+
+// concatenation keeps lengths
+law append_len[T](a, b: List[T])
+  holds len(a + b) == len(a) + len(b)
+
+// mapping distributes over concatenation
+law map_append[T, U](a, b: List[T], f: (T) -> U)
+  holds (a + b).map(f) == a.map(f) + b.map(f)
+
+// a dict holds what was inserted, and nothing else changed
+law insert_then_get[K: Hash, V](d: Dict[K, V], k, other: K, v: V)
+  holds d.inserted(k, v).get(other) == (if other == k { Some(v) } else { d.get(other) })
+
+// a range has as many elements as its bounds say
+law range_len(a, b: Int)
+  requires a <= b
+  holds len(range(a, b)) == b - a
+```
+
+## 13. The standard library
+
+std is the package above core that programs import by `use std.…`. It is written in Strata, and reaches the outside world only through capabilities. This section gives its shape; each module's own documentation gives the rest.
+
+### 13.1 Capabilities
+
+| capability | gives | in tests |
+|---|---|---|
+| `Console` | standard input, output and error; `print` (section 6.9) | a mock that keeps what was written |
+| `Files` | files and folders | a temporary folder |
+| `Net` | TCP connections and listeners | a mock |
+| `Clock` | the time, sleeps, `after` | `VirtualClock` (section 9.7) |
+| `Random` | random bytes and numbers | `SeededRandom`, seeded per test like the scheduler |
+| `Process` | arguments, environment, exit code, programs run | a mock |
+| `Terminal` | raw mode, size, keys | a mock |
+
+- The runtime gives them to `main`'s parameters by their full paths, through the entry point the compiler generates for the program. A test asks for them as parameters (section 6.10).
+- A capability's own code is the only place `assumed` is written in std (section 8.1).
+
+### 13.2 Modules
+
+- **Data:** `json`, `toml`, `regex`, `unicode`, `utf8`, `typing`, `code`.
+- **Programs:** `cli` (`derive CommandLine`), `term`, `process`, `fs`, `io`, `time`.
+- **Networks:** `net`, `http` (a client, and a server with a `Router`; handlers run in a task of their own, each request's work in an `arena`, section 10.3), `web` (pages as values, live pages through `serve_app`).
+- **Concurrency:** `actor(initial, update)`, with `ask` over a `Reply` (section 9.6); subscriptions send back a receiver (section 9.3).
+- **Numbers:** `array`, N-dimensional arrays over `Packed`, with BLAS for products.
+- **Storage:** `sqlite`, `orm` (the mapping between records and tables; every operation on the `Database` capability).
+- **Agents:** `agent`, an LLM loop with tools.
+- Calls into Python, Rust and TypeScript are bindings (section 11.2), not std modules: `std.python`, `std.rust` and `std.ts` give way to them.
+
+### 13.3 To build
+
+- `Random` and `SeededRandom` (std has no random source: session ids are the clock and a counter today).
+- Streaming HTTP responses: a response's body is `Bytes | Stream(Receiver[Bytes])`.
+- std's `lemmas` moves to core, next to the functions (section 12.6).

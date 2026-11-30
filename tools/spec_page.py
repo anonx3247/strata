@@ -16,7 +16,8 @@ SECTIONS = [
     ("Concurrency", "draft"),
     ("Memory", "draft"),
     ("Foreign code", "draft"),
-    ("Core library", "after section 11"),
+    ("Core library", "draft"),
+    ("Standard library", "draft"),
 ]
 
 KEYWORDS = set("""fn type trait impl test law lemma extern pub use from as mock derive with
