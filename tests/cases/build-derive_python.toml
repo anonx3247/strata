@@ -6,7 +6,7 @@
 # library exports nothing else.
 [[step]]
 save = "geo.strata"
-from = "geo.st"
+source = "geo.st"
 
 [[step]]
 strata = ["build", "geo.strata", "--lib"]
@@ -35,7 +35,7 @@ has = [
 
 [[step]]
 write = "use.py"
-from = "use.py"
+source = "use.py"
 
 [[step]]
 run = ["python3", "use.py"]

@@ -8,16 +8,16 @@ text = "name = \"blocking\"\n\n[native]\nsources = [\"blocking.c\"]\n"
 
 [[step]]
 write = "blocking.c"
-from = "blocking.c"
+source = "blocking.c"
 
 [[step]]
 module = "c"
 into = "."
-from = "c.st"
+source = "c.st"
 
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["build", "-o", "prog"]

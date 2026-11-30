@@ -12,7 +12,7 @@
 
 [[step]]
 save = "known.strata"
-from = "known.st"
+source = "known.st"
 
 [[step]]
 strata = ["--file", "known.strata", "build", "--no-verify", "--memory-sites", "-o", "sites"]

@@ -2,7 +2,7 @@
 # where (its location, as `strata check` shows its errors)
 [[step]]
 save = "many.strata"
-from = "many.st"
+source = "many.st"
 
 [[step]]
 strata = ["build", "many.strata", "--emit-llvm"]

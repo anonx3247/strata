@@ -4,7 +4,7 @@
 
 [[step]]
 save = "channels.strata"
-from = "channels.st"
+source = "channels.st"
 
 [[step]]
 strata = ["build", "channels.strata", "-o", "prog"]
@@ -21,7 +21,7 @@ golden = "tests/data/build/expected/channels-channels.out"
 
 [[step]]
 save = "ended.strata"
-from = "ended.st"
+source = "ended.st"
 
 [[step]]
 strata = ["build", "ended.strata", "-o", "prog"]
@@ -33,7 +33,7 @@ golden = "tests/data/build/expected/channels-ended.out"
 
 [[step]]
 save = "unclosed.strata"
-from = "unclosed.st"
+source = "unclosed.st"
 
 [[step]]
 strata = ["build", "unclosed.strata", "-o", "prog"]

@@ -6,7 +6,7 @@
 
 [[step]]
 save = "grow.strata"
-from = "grow.st"
+source = "grow.st"
 
 [[step]]
 strata = ["build", "grow.strata", "-o", "prog"]

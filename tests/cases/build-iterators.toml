@@ -3,7 +3,7 @@
 
 [[step]]
 save = "iterators.strata"
-from = "iterators.st"
+source = "iterators.st"
 
 [[step]]
 strata = ["build", "iterators.strata", "-o", "prog"]
@@ -15,7 +15,7 @@ golden = "tests/data/build/expected/iterators-iterators.out"
 
 [[step]]
 save = "lazy.strata"
-from = "lazy.st"
+source = "lazy.st"
 
 [[step]]
 strata = ["build", "lazy.strata", "-o", "prog"]
@@ -27,7 +27,7 @@ golden = "tests/data/build/expected/iterators-lazy.out"
 
 [[step]]
 save = "comps.strata"
-from = "comps.st"
+source = "comps.st"
 
 [[step]]
 strata = ["build", "comps.strata", "-o", "prog"]
@@ -39,7 +39,7 @@ golden = "tests/data/build/expected/iterators-comps.out"
 
 [[step]]
 save = "collections.strata"
-from = "collections.st"
+source = "collections.st"
 
 [[step]]
 strata = ["build", "collections.strata", "-o", "prog"]
@@ -51,7 +51,7 @@ golden = "tests/data/build/expected/iterators-collections.out"
 
 [[step]]
 save = "units.strata"
-from = "units.st"
+source = "units.st"
 
 [[step]]
 strata = ["build", "units.strata", "-o", "prog"]
@@ -63,7 +63,7 @@ golden = "tests/data/build/expected/iterators-units.out"
 
 [[step]]
 save = "indexing.strata"
-from = "indexing.st"
+source = "indexing.st"
 
 [[step]]
 strata = ["build", "indexing.strata", "-o", "prog"]

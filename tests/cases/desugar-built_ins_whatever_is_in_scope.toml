@@ -11,7 +11,7 @@
 
 [[step]]
 save = "locals.strata"
-from = "locals.st"
+source = "locals.st"
 
 [[step]]
 strata = ["--file", "locals.strata", "run"]
@@ -27,7 +27,7 @@ out = "[7, 2, 3, 1, 4, 4, 22, 4, 2, 4, 2, 34]\n1\t0\towned\tshadowed\tset_at(gri
 
 [[step]]
 save = "toplevel.strata"
-from = "toplevel.st"
+source = "toplevel.st"
 
 [[step]]
 strata = ["--file", "toplevel.strata", "run"]
@@ -40,7 +40,7 @@ has = ["main", "proven (10 checks)"]
 # `?`, `comptime`, `mut` methods, f-strings and tests with shadowing locals
 [[step]]
 save = "more.strata"
-from = "more.st"
+source = "more.st"
 
 [[step]]
 strata = ["--file", "more.strata", "run"]

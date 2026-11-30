@@ -6,11 +6,11 @@ text = "name = \"ffi\"\n\n[native]\nsources = [\"ffi.c\"]\n"
 
 [[step]]
 write = "ffi.c"
-from = "ffi.c"
+source = "ffi.c"
 
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["build", "-o", "prog", "--no-verify"]

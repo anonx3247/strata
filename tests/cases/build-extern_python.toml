@@ -16,17 +16,17 @@ needs = "python3"
 
 [[step]]
 write = "p/worker.py"
-from = "worker.py"
+source = "worker.py"
 
 [[step]]
 module = "m"
 into = "$TMP/p/"
-from = "m.st"
+source = "m.st"
 
 [[step]]
 module = "main"
 into = "$TMP/p/"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["--file", "p", "view", "m"]

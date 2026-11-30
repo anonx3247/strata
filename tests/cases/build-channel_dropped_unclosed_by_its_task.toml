@@ -4,7 +4,7 @@
 
 [[step]]
 save = "made.strata"
-from = "made.st"
+source = "made.st"
 
 [[step]]
 strata = ["build", "made.strata", "-o", "prog", "--no-verify"]

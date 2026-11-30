@@ -5,7 +5,7 @@
 
 [[step]]
 save = "calls.strata"
-from = "calls.st"
+source = "calls.st"
 
 [[step]]
 strata = ["build", "calls.strata", "-o", "prog", "--no-verify"]

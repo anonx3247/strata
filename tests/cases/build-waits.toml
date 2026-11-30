@@ -4,7 +4,7 @@
 
 [[step]]
 save = "deadlock.strata"
-from = "deadlock.st"
+source = "deadlock.st"
 
 [[step]]
 strata = ["build", "deadlock.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/waits-deadlock.out"
 
 [[step]]
 save = "not-deadlocked.strata"
-from = "not-deadlocked.st"
+source = "not-deadlocked.st"
 
 [[step]]
 strata = ["build", "not-deadlocked.strata", "-o", "prog"]
@@ -33,7 +33,7 @@ golden = "tests/data/build/expected/waits-not-deadlocked.out"
 
 [[step]]
 save = "virtual-time.strata"
-from = "virtual-time.st"
+source = "virtual-time.st"
 
 [[step]]
 strata = ["build", "virtual-time.strata", "-o", "prog"]

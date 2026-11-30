@@ -4,7 +4,7 @@
 
 [[step]]
 save = "errors.strata"
-from = "errors.st"
+source = "errors.st"
 
 [[step]]
 strata = ["build", "errors.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/data-errors.out"
 
 [[step]]
 save = "field_refinement.strata"
-from = "field_refinement.st"
+source = "field_refinement.st"
 
 [[step]]
 strata = ["build", "field_refinement.strata", "-o", "prog"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/data-field_refinement.out"
 
 [[step]]
 save = "main_err.strata"
-from = "main_err.st"
+source = "main_err.st"
 
 [[step]]
 strata = ["build", "main_err.strata", "-o", "prog"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/data-main_err.out"
 
 [[step]]
 save = "own_methods.strata"
-from = "own_methods.st"
+source = "own_methods.st"
 
 [[step]]
 strata = ["build", "own_methods.strata", "-o", "prog"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/data-own_methods.out"
 
 [[step]]
 save = "refined_argument.strata"
-from = "refined_argument.st"
+source = "refined_argument.st"
 
 [[step]]
 strata = ["build", "refined_argument.strata", "-o", "prog"]
@@ -64,7 +64,7 @@ golden = "tests/data/build/expected/data-refined_argument.out"
 
 [[step]]
 save = "tree.strata"
-from = "tree.st"
+source = "tree.st"
 
 [[step]]
 strata = ["build", "tree.strata", "-o", "prog"]

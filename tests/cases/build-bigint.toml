@@ -6,7 +6,7 @@
 
 [[step]]
 save = "bigint.strata"
-from = "bigint.st"
+source = "bigint.st"
 
 [[step]]
 strata = ["build", "bigint.strata", "-o", "prog", "--ignore-check-errors"]

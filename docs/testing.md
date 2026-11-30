@@ -22,7 +22,7 @@ A case is a file `tests/cases/NAME.toml` holding a list of `[[step]]`s, run in o
 
 A step does one of these:
 
-- stores a module: `save = "x.strata"` with `text`, or `from = "x.st"` for a file under `tests/cases/NAME/`. `module` and `into` target a module of a folder or package.
+- stores a module: `save = "x.strata"` with `text`, or `source = "x.st"` for a file under `tests/cases/NAME/`. `module` and `into` target a module of a folder or package.
 - writes a file (`write`)
 - runs `strata` (`strata = [...]`) or another program (`run = [...]`)
 

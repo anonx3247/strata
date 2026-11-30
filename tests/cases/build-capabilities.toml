@@ -4,7 +4,7 @@
 
 [[step]]
 save = "args.strata"
-from = "args.st"
+source = "args.st"
 
 [[step]]
 strata = ["build", "args.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/capabilities-args.out"
 
 [[step]]
 save = "console.strata"
-from = "console.st"
+source = "console.st"
 
 [[step]]
 strata = ["build", "console.strata", "-o", "prog"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/capabilities-console.out"
 
 [[step]]
 save = "files_and_environment.strata"
-from = "files_and_environment.st"
+source = "files_and_environment.st"
 
 [[step]]
 strata = ["build", "files_and_environment.strata", "-o", "prog"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/capabilities-files_and_environment.out"
 
 [[step]]
 save = "mut_params.strata"
-from = "mut_params.st"
+source = "mut_params.st"
 
 [[step]]
 strata = ["build", "mut_params.strata", "-o", "prog"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/capabilities-mut_params.out"
 
 [[step]]
 save = "one_function_two_consoles.strata"
-from = "one_function_two_consoles.st"
+source = "one_function_two_consoles.st"
 
 [[step]]
 strata = ["build", "one_function_two_consoles.strata", "-o", "prog"]

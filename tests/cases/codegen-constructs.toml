@@ -4,7 +4,7 @@
 
 [[step]]
 save = "self_calls.strata"
-from = "self_calls.st"
+source = "self_calls.st"
 
 [[step]]
 strata = ["build", "self_calls.strata", "-o", "self_calls"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/codegen-constructs-self_calls.out"
 
 [[step]]
 save = "inferred.strata"
-from = "inferred.st"
+source = "inferred.st"
 
 [[step]]
 strata = ["build", "inferred.strata", "-o", "inferred"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/codegen-constructs-inferred.out"
 
 [[step]]
 save = "std_traits.strata"
-from = "std_traits.st"
+source = "std_traits.st"
 
 [[step]]
 strata = ["build", "std_traits.strata", "-o", "std_traits"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/codegen-constructs-std_traits.out"
 
 [[step]]
 save = "trait_places.strata"
-from = "trait_places.st"
+source = "trait_places.st"
 
 [[step]]
 strata = ["build", "trait_places.strata", "-o", "trait_places"]

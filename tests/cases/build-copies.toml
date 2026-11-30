@@ -8,7 +8,7 @@
 
 [[step]]
 save = "in_place.strata"
-from = "in_place.st"
+source = "in_place.st"
 
 [[step]]
 strata = ["--file", "in_place.strata", "run", "--copies"]
@@ -28,7 +28,7 @@ stdout = "[667, 500, 1500, 4000, 2000, 3000, 5000, 120, 2998]\n[2667, 2000, 6000
 
 [[step]]
 save = "shared.strata"
-from = "shared.st"
+source = "shared.st"
 
 [[step]]
 strata = ["--file", "shared.strata", "build", "--no-verify", "--copies", "-o", "shared"]

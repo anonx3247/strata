@@ -4,7 +4,7 @@
 
 [[step]]
 save = "mut_field_breaks_invariant.strata"
-from = "mut_field_breaks_invariant.st"
+source = "mut_field_breaks_invariant.st"
 
 [[step]]
 strata = ["build", "mut_field_breaks_invariant.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/dyn-mut_field_breaks_invariant.out"
 
 [[step]]
 save = "mut_proven_fits.strata"
-from = "mut_proven_fits.st"
+source = "mut_proven_fits.st"
 
 [[step]]
 strata = ["build", "mut_proven_fits.strata", "-o", "prog"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/dyn-mut_proven_fits.out"
 
 [[step]]
 save = "trait_values_are_values.strata"
-from = "trait_values_are_values.st"
+source = "trait_values_are_values.st"
 
 [[step]]
 strata = ["build", "trait_values_are_values.strata", "-o", "prog"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/dyn-trait_values_are_values.out"
 
 [[step]]
 save = "trait_values_in_fields.strata"
-from = "trait_values_in_fields.st"
+source = "trait_values_in_fields.st"
 
 [[step]]
 strata = ["build", "trait_values_in_fields.strata", "-o", "prog"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/dyn-trait_values_in_fields.out"
 
 [[step]]
 save = "trait_values_in_lists.strata"
-from = "trait_values_in_lists.st"
+source = "trait_values_in_lists.st"
 
 [[step]]
 strata = ["build", "trait_values_in_lists.strata", "-o", "prog"]

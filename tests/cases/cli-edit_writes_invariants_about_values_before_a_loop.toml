@@ -13,7 +13,7 @@
 
 [[step]]
 strata = ["--file", "q.strata", "edit"]
-from = "q.st"
+source = "q.st"
 has = [
   '''warning: in `quoted_end`: added `invariant at <= byte_len(src)`, `invariant at >= from` to `while at < n && char_at(src, at) != "\""` (found by search)''',
   '''warning: in `quoted_after`: added `invariant at <= byte_len(src)`, `invariant at >= start_at_2` to `while at < n && char_at(src, at) != "\""` and `start_at_2 := at` before it (found by search)''',

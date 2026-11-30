@@ -11,27 +11,27 @@ needs = "python3"
 
 [[step]]
 write = "drive.py"
-from = "drive.py"
+source = "drive.py"
 
 [[step]]
 write = "demo.st"
-from = "demo.st"
+source = "demo.st"
 
 [[step]]
 write = "demo3.st"
-from = "demo3.st"
+source = "demo3.st"
 
 [[step]]
 write = "keepsp.st"
-from = "keepsp.st"
+source = "keepsp.st"
 
 [[step]]
 write = "noshare.st"
-from = "noshare.st"
+source = "noshare.st"
 
 [[step]]
 write = "callsmall.st"
-from = "callsmall.st"
+source = "callsmall.st"
 
 [[step]]
 run = ["python3", "-I", "drive.py", "$STRATA", "demo.st", "keepsp.st", "noshare.st"]

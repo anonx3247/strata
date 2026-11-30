@@ -6,11 +6,11 @@ text = "name = \"loc\"\n\n[native]\nsources = [\"loc.c\"]\n"
 
 [[step]]
 write = "loc.c"
-from = "loc.c"
+source = "loc.c"
 
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["build", "-o", "prog"]

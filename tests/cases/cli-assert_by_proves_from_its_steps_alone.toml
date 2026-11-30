@@ -8,7 +8,7 @@
 
 [[step]]
 strata = ["--file", "f.strata", "edit", "--no-search"]
-from = "frames.st"
+source = "frames.st"
 
 # by default a fact about every element is stated at the positions the
 # code takes, and `zeroed`'s `done == set(ks[..i])` needs it at every

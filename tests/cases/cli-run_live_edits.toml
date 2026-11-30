@@ -6,47 +6,47 @@
 # drive.sh makes each edit once the run has said what it did with the last.
 [[step]]
 save = "srv.strata"
-from = "srv.st"
+source = "srv.st"
 
 [[step]]
 write = "drive.sh"
-from = "drive.sh"
+source = "drive.sh"
 
 [[step]]
 write = "world.st"
-from = "world.st"
+source = "world.st"
 
 [[step]]
 write = "unknown.st"
-from = "unknown.st"
+source = "unknown.st"
 
 [[step]]
 write = "helper.st"
-from = "helper.st"
+source = "helper.st"
 
 [[step]]
 write = "louder.st"
-from = "louder.st"
+source = "louder.st"
 
 [[step]]
 write = "signature.st"
-from = "signature.st"
+source = "signature.st"
 
 [[step]]
 write = "type.st"
-from = "type.st"
+source = "type.st"
 
 [[step]]
 write = "restored.st"
-from = "restored.st"
+source = "restored.st"
 
 [[step]]
 write = "counterexample.st"
-from = "counterexample.st"
+source = "counterexample.st"
 
 [[step]]
 write = "stop.st"
-from = "stop.st"
+source = "stop.st"
 
 [[step]]
 run = ["sh", "drive.sh", "$STRATA"]

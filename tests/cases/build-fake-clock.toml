@@ -4,7 +4,7 @@
 
 [[step]]
 save = "fake-clock.strata"
-from = "fake-clock.st"
+source = "fake-clock.st"
 
 [[step]]
 strata = ["build", "fake-clock.strata", "-o", "prog"]

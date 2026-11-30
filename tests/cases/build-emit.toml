@@ -1,7 +1,7 @@
 # build.rs: emits_llvm_ir
 [[step]]
 save = "p.strata"
-from = "p.st"
+source = "p.st"
 
 [[step]]
 strata = ["build", "p.strata", "--emit-llvm"]

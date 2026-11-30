@@ -4,7 +4,7 @@
 
 [[step]]
 save = "console.strata"
-from = "console.st"
+source = "console.st"
 
 [[step]]
 strata = ["build", "console.strata", "-o", "console"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/codegen-programs-console.out"
 
 [[step]]
 save = "recorder.strata"
-from = "recorder.st"
+source = "recorder.st"
 
 [[step]]
 strata = ["build", "recorder.strata", "-o", "recorder"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/codegen-programs-recorder.out"
 
 [[step]]
 save = "own_capability.strata"
-from = "own_capability.st"
+source = "own_capability.st"
 
 [[step]]
 strata = ["build", "own_capability.strata", "-o", "own_capability"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/codegen-programs-own_capability.out"
 
 [[step]]
 save = "disk_and_process.strata"
-from = "disk_and_process.st"
+source = "disk_and_process.st"
 
 [[step]]
 strata = ["build", "disk_and_process.strata", "-o", "disk_and_process"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/codegen-programs-disk_and_process.out"
 
 [[step]]
 save = "console_input.strata"
-from = "console_input.st"
+source = "console_input.st"
 
 [[step]]
 strata = ["build", "console_input.strata", "-o", "console_input"]
@@ -64,7 +64,7 @@ golden = "tests/data/build/expected/codegen-programs-console_input.out"
 
 [[step]]
 save = "json_and_regex.strata"
-from = "json_and_regex.st"
+source = "json_and_regex.st"
 
 [[step]]
 strata = ["build", "json_and_regex.strata", "-o", "json_and_regex"]
@@ -76,7 +76,7 @@ golden = "tests/data/build/expected/codegen-programs-json_and_regex.out"
 
 [[step]]
 save = "launcher_and_json.strata"
-from = "launcher_and_json.st"
+source = "launcher_and_json.st"
 
 [[step]]
 strata = ["build", "launcher_and_json.strata", "-o", "launcher_and_json"]
@@ -88,7 +88,7 @@ golden = "tests/data/build/expected/codegen-programs-launcher_and_json.out"
 
 [[step]]
 save = "tasks_and_channels.strata"
-from = "tasks_and_channels.st"
+source = "tasks_and_channels.st"
 
 [[step]]
 strata = ["build", "tasks_and_channels.strata", "-o", "tasks_and_channels"]
@@ -100,7 +100,7 @@ golden = "tests/data/build/expected/codegen-programs-tasks_and_channels.out"
 
 [[step]]
 save = "channel_in_scope.strata"
-from = "channel_in_scope.st"
+source = "channel_in_scope.st"
 
 [[step]]
 strata = ["build", "channel_in_scope.strata", "-o", "channel_in_scope"]
@@ -112,7 +112,7 @@ golden = "tests/data/build/expected/codegen-programs-channel_in_scope.out"
 
 [[step]]
 save = "select_race_supervised.strata"
-from = "select_race_supervised.st"
+source = "select_race_supervised.st"
 
 [[step]]
 strata = ["build", "select_race_supervised.strata", "-o", "select_race_supervised"]
@@ -124,7 +124,7 @@ golden = "tests/data/build/expected/codegen-programs-select_race_supervised.out"
 
 [[step]]
 save = "cancelling_and_timers.strata"
-from = "cancelling_and_timers.st"
+source = "cancelling_and_timers.st"
 
 [[step]]
 strata = ["build", "cancelling_and_timers.strata", "-o", "cancelling_and_timers"]
@@ -136,7 +136,7 @@ golden = "tests/data/build/expected/codegen-programs-cancelling_and_timers.out"
 
 [[step]]
 save = "panic_in_a_task.strata"
-from = "panic_in_a_task.st"
+source = "panic_in_a_task.st"
 
 [[step]]
 strata = ["build", "panic_in_a_task.strata", "-o", "panic_in_a_task"]
@@ -148,7 +148,7 @@ golden = "tests/data/build/expected/codegen-programs-panic_in_a_task.out"
 
 [[step]]
 save = "options_without_numbers.strata"
-from = "options_without_numbers.st"
+source = "options_without_numbers.st"
 
 [[step]]
 strata = ["build", "options_without_numbers.strata", "-o", "options_without_numbers"]

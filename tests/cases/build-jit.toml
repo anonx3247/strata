@@ -2,7 +2,7 @@
 # std.regex's engine and messages, on the JIT and built)
 [[step]]
 save = "lists.strata"
-from = "lists.st"
+source = "lists.st"
 
 [[step]]
 strata = ["run", "lists.strata"]

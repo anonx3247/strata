@@ -4,7 +4,7 @@
 
 [[step]]
 save = "assert.strata"
-from = "assert.st"
+source = "assert.st"
 
 [[step]]
 strata = ["build", "assert.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/faults-assert.out"
 
 [[step]]
 save = "assignment.strata"
-from = "assignment.st"
+source = "assignment.st"
 
 [[step]]
 strata = ["build", "assignment.strata", "-o", "prog"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/faults-assignment.out"
 
 [[step]]
 save = "division.strata"
-from = "division.st"
+source = "division.st"
 
 [[step]]
 strata = ["build", "division.strata", "-o", "prog"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/faults-division.out"
 
 [[step]]
 save = "early_return.strata"
-from = "early_return.st"
+source = "early_return.st"
 
 [[step]]
 strata = ["build", "early_return.strata", "-o", "prog"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/faults-early_return.out"
 
 [[step]]
 save = "ensures.strata"
-from = "ensures.st"
+source = "ensures.st"
 
 [[step]]
 strata = ["build", "ensures.strata", "-o", "prog"]
@@ -64,7 +64,7 @@ golden = "tests/data/build/expected/faults-ensures.out"
 
 [[step]]
 save = "exit_code.strata"
-from = "exit_code.st"
+source = "exit_code.st"
 
 [[step]]
 strata = ["build", "exit_code.strata", "-o", "prog"]
@@ -76,7 +76,7 @@ golden = "tests/data/build/expected/faults-exit_code.out"
 
 [[step]]
 save = "floats.strata"
-from = "floats.st"
+source = "floats.st"
 
 [[step]]
 strata = ["build", "floats.strata", "-o", "prog"]
@@ -88,7 +88,7 @@ golden = "tests/data/build/expected/faults-floats.out"
 
 [[step]]
 save = "invariant.strata"
-from = "invariant.st"
+source = "invariant.st"
 
 [[step]]
 strata = ["build", "invariant.strata", "-o", "prog"]
@@ -100,7 +100,7 @@ golden = "tests/data/build/expected/faults-invariant.out"
 
 [[step]]
 save = "loops.strata"
-from = "loops.st"
+source = "loops.st"
 
 [[step]]
 strata = ["build", "loops.strata", "-o", "prog"]
@@ -112,7 +112,7 @@ golden = "tests/data/build/expected/faults-loops.out"
 
 [[step]]
 save = "requires.strata"
-from = "requires.st"
+source = "requires.st"
 
 [[step]]
 strata = ["build", "requires.strata", "-o", "prog"]

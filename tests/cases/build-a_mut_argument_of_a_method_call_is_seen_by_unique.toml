@@ -6,7 +6,7 @@
 
 [[step]]
 save = "lent.strata"
-from = "lent.st"
+source = "lent.st"
 
 [[step]]
 strata = ["--file", "lent.strata", "build", "--no-verify", "-o", "prog"]

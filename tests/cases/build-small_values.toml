@@ -7,7 +7,7 @@
 
 [[step]]
 save = "small.strata"
-from = "small.st"
+source = "small.st"
 
 [[step]]
 strata = ["--file", "small.strata", "build", "--no-verify", "-o", "small"]
@@ -26,7 +26,7 @@ stdout = "3 2\nhalf 5\n1\nnegative: -3\n8\nn7 7\n[(0, 0), (2, 1), (4, 2), (7, 0)
 # result was a block)
 [[step]]
 save = "loops.strata"
-from = "loops.st"
+source = "loops.st"
 
 [[step]]
 strata = ["--file", "loops.strata", "build", "--no-verify", "-o", "loops"]
@@ -41,7 +41,7 @@ out = "memory: 4 allocated, 4 freed, 0 live\n23204686205\n"
 # still held them)
 [[step]]
 save = "shared.strata"
-from = "shared.st"
+source = "shared.st"
 
 [[step]]
 strata = ["--file", "shared.strata", "build", "--no-verify", "-o", "shared"]

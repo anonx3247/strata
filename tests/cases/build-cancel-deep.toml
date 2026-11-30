@@ -8,7 +8,7 @@
 
 [[step]]
 save = "cancel.strata"
-from = "cancel.st"
+source = "cancel.st"
 
 [[step]]
 strata = ["build", "cancel.strata", "-o", "prog"]

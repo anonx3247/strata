@@ -4,7 +4,7 @@
 
 [[step]]
 save = "derived.strata"
-from = "derived.st"
+source = "derived.st"
 
 [[step]]
 strata = ["build", "derived.strata", "-o", "prog"]

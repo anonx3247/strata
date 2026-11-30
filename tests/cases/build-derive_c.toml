@@ -4,7 +4,7 @@
 # refused at the `derive`.
 [[step]]
 save = "calc.strata"
-from = "calc.st"
+source = "calc.st"
 
 [[step]]
 strata = ["--file", "calc.strata", "view", "main"]
@@ -29,7 +29,7 @@ has = [
 
 [[step]]
 write = "use.c"
-from = "use.c"
+source = "use.c"
 
 [[step]]
 run = ["clang", "-o", "use", "use.c", "-L.", "-lcalc", "-Wl,-rpath,@executable_path"]

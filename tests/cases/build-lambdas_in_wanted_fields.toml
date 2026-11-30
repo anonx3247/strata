@@ -4,7 +4,7 @@
 
 [[step]]
 save = "by_key.strata"
-from = "by_key.st"
+source = "by_key.st"
 
 [[step]]
 strata = ["build", "by_key.strata", "-o", "prog"]

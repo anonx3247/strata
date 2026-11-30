@@ -6,7 +6,7 @@
 
 [[step]]
 save = "flip.strata"
-from = "flip.st"
+source = "flip.st"
 
 [[step]]
 strata = ["build", "flip.strata", "-o", "prog", "--no-verify", "--ignore-check-errors"]

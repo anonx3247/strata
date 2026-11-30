@@ -1,7 +1,7 @@
 # build.rs: verify_fuzzes_compiled (no solver: everything is fuzzed)
 [[step]]
 save = "v.strata"
-from = "v.st"
+source = "v.st"
 
 [[step]]
 strata = ["verify", "--file", "v.strata"]

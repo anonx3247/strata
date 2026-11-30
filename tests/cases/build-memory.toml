@@ -4,7 +4,7 @@
 
 [[step]]
 save = "features.strata"
-from = "features.st"
+source = "features.st"
 
 [[step]]
 strata = ["build", "features.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/memory-features.out"
 
 [[step]]
 save = "in_place.strata"
-from = "in_place.st"
+source = "in_place.st"
 
 [[step]]
 strata = ["build", "in_place.strata", "-o", "prog"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/memory-in_place.out"
 
 [[step]]
 save = "insert_in_place.strata"
-from = "insert_in_place.st"
+source = "insert_in_place.st"
 
 [[step]]
 strata = ["build", "insert_in_place.strata", "-o", "prog"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/memory-insert_in_place.out"
 
 [[step]]
 save = "more_in_place.strata"
-from = "more_in_place.st"
+source = "more_in_place.st"
 
 [[step]]
 strata = ["build", "more_in_place.strata", "-o", "prog"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/memory-more_in_place.out"
 
 [[step]]
 save = "nested_assign.strata"
-from = "nested_assign.st"
+source = "nested_assign.st"
 
 [[step]]
 strata = ["build", "nested_assign.strata", "-o", "prog"]
@@ -64,7 +64,7 @@ golden = "tests/data/build/expected/memory-nested_assign.out"
 
 [[step]]
 save = "stack.strata"
-from = "stack.st"
+source = "stack.st"
 
 [[step]]
 strata = ["build", "stack.strata", "-o", "prog"]
@@ -98,7 +98,7 @@ has = ["@strata_tbl_remove_at(ptr"]
 # a chain too long to drop recursively
 [[step]]
 save = "chain.strata"
-from = "chain.st"
+source = "chain.st"
 
 [[step]]
 strata = ["build", "chain.strata", "-o", "chain"]

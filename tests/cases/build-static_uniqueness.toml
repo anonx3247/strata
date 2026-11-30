@@ -8,7 +8,7 @@
 
 [[step]]
 save = "unique.strata"
-from = "unique.st"
+source = "unique.st"
 
 [[step]]
 strata = ["--file", "unique.strata", "build", "--no-verify", "--memory-sites", "-o", "prog"]

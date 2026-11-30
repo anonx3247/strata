@@ -4,7 +4,7 @@
 
 [[step]]
 save = "hello.strata"
-from = "hello.st"
+source = "hello.st"
 
 [[step]]
 strata = ["--file", "hello.strata", "build", "--no-verify", "-o", "hello"]

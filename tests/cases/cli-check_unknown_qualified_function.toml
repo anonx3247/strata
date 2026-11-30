@@ -9,12 +9,12 @@ text = "name = \"p\"\n"
 [[step]]
 module = "tools"
 into = "$TMP/p/"
-from = "tools.st"
+source = "tools.st"
 
 [[step]]
 module = "tests"
 into = "$TMP/p/"
-from = "tests.st"
+source = "tests.st"
 
 [[step]]
 strata = ["--file", "p", "check"]

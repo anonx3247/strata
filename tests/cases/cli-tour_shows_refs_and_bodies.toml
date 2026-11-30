@@ -33,7 +33,7 @@ fn cancel(o: Order, reason: NonEmptyString) -> Order {
 
 [[step]]
 write = ".tours/main.md"
-from = "main.md"
+source = "main.md"
 
 [[step]]
 strata = ["tour"]

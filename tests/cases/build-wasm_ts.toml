@@ -14,7 +14,7 @@ needs = "node"
 
 [[step]]
 write = "w/test.ts"
-from = "test.ts"
+source = "test.ts"
 needs = "wasm-ld"
 
 [[step]]

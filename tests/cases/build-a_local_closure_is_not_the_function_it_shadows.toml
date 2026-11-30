@@ -6,7 +6,7 @@
 
 [[step]]
 save = "closure.strata"
-from = "closure.st"
+source = "closure.st"
 
 [[step]]
 strata = ["--file", "closure.strata", "build", "--no-verify", "-o", "prog"]

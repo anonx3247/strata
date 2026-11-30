@@ -3,7 +3,7 @@
 # until the program ended).
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["build", "main.strata", "-o", "prog"]

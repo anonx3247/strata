@@ -17,11 +17,11 @@ strata = ["init"]
 
 [[step]]
 save = "a.strata"
-from = "a1.st"
+source = "a1.st"
 
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 run = ["git", "add", "."]
@@ -31,7 +31,7 @@ run = ["git", "commit", "-q", "-m", "base"]
 
 [[step]]
 save = "a.strata"
-from = "a2.st"
+source = "a2.st"
 
 [[step]]
 write = "notes.txt"
@@ -45,7 +45,7 @@ run = ["git", "commit", "-q", "-m", "change"]
 
 [[step]]
 write = ".tours/main.md"
-from = "main.md"
+source = "main.md"
 
 # every page, each change shown by its changed nodes, then the renderer's
 # last one: `a.third` and notes.txt
@@ -79,7 +79,7 @@ has = ["error: `a.third` changed (added) and no page names it"]
 
 [[step]]
 write = ".tours/bad.md"
-from = "bad.md"
+source = "bad.md"
 
 [[step]]
 strata = ["tour", ".tours/bad.md", "--check"]

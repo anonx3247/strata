@@ -4,7 +4,7 @@
 
 [[step]]
 save = "pushed.strata"
-from = "pushed.st"
+source = "pushed.st"
 
 [[step]]
 # (--no-verify: verify of `type U = A | B` overflows its stack in smt.sort_type, issue 4a, fixed apart)

@@ -7,7 +7,7 @@ strata = ["init"]
 
 [[step]]
 strata = ["edit", "--no-search", "--proofs"]
-from = "kinds.st"
+source = "kinds.st"
 
 [[step]]
 strata = ["view", "main"]

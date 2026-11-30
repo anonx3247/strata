@@ -6,7 +6,7 @@
 
 [[step]]
 save = "shared.strata"
-from = "shared.st"
+source = "shared.st"
 
 [[step]]
 strata = ["build", "shared.strata", "-o", "prog"]

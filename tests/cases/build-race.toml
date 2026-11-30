@@ -4,7 +4,7 @@
 
 [[step]]
 save = "race.strata"
-from = "race.st"
+source = "race.st"
 
 [[step]]
 strata = ["build", "race.strata", "-o", "prog"]

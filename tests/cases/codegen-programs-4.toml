@@ -4,7 +4,7 @@
 
 [[step]]
 save = "assert_records.strata"
-from = "assert_records.st"
+source = "assert_records.st"
 
 [[step]]
 strata = ["build", "assert_records.strata", "-o", "assert_records"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/codegen-programs-assert_records.out"
 
 [[step]]
 save = "counting.strata"
-from = "counting.st"
+source = "counting.st"
 
 [[step]]
 strata = ["build", "counting.strata", "-o", "counting"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/codegen-programs-counting.out"
 
 [[step]]
 save = "held_operand.strata"
-from = "held_operand.st"
+source = "held_operand.st"
 
 [[step]]
 strata = ["build", "held_operand.strata", "-o", "held_operand"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/codegen-programs-held_operand.out"
 
 [[step]]
 save = "lists.strata"
-from = "lists.st"
+source = "lists.st"
 
 [[step]]
 strata = ["build", "lists.strata", "-o", "lists"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/codegen-programs-lists.out"
 
 [[step]]
 save = "list_index_out_of_range.strata"
-from = "list_index_out_of_range.st"
+source = "list_index_out_of_range.st"
 
 [[step]]
 strata = ["build", "list_index_out_of_range.strata", "-o", "list_index_out_of_range"]
@@ -64,7 +64,7 @@ golden = "tests/data/build/expected/codegen-programs-list_index_out_of_range.out
 
 [[step]]
 save = "closures_and_generics.strata"
-from = "closures_and_generics.st"
+source = "closures_and_generics.st"
 
 [[step]]
 strata = ["build", "closures_and_generics.strata", "-o", "closures_and_generics"]
@@ -76,7 +76,7 @@ golden = "tests/data/build/expected/codegen-programs-closures_and_generics.out"
 
 [[step]]
 save = "generic_result_wanted.strata"
-from = "generic_result_wanted.st"
+source = "generic_result_wanted.st"
 
 [[step]]
 strata = ["build", "generic_result_wanted.strata", "-o", "generic_result_wanted"]
@@ -88,7 +88,7 @@ golden = "tests/data/build/expected/codegen-programs-generic_result_wanted.out"
 
 [[step]]
 save = "builtins_sets_dicts_formats.strata"
-from = "builtins_sets_dicts_formats.st"
+source = "builtins_sets_dicts_formats.st"
 
 [[step]]
 strata = ["build", "builtins_sets_dicts_formats.strata", "-o", "builtins_sets_dicts_formats"]
@@ -100,7 +100,7 @@ golden = "tests/data/build/expected/codegen-programs-builtins_sets_dicts_formats
 
 [[step]]
 save = "unicode.strata"
-from = "unicode.st"
+source = "unicode.st"
 
 [[step]]
 strata = ["build", "unicode.strata", "-o", "unicode"]
@@ -112,7 +112,7 @@ golden = "tests/data/build/expected/codegen-programs-unicode.out"
 
 [[step]]
 save = "methods_and_traits.strata"
-from = "methods_and_traits.st"
+source = "methods_and_traits.st"
 
 [[step]]
 strata = ["build", "methods_and_traits.strata", "-o", "methods_and_traits"]
@@ -124,7 +124,7 @@ golden = "tests/data/build/expected/codegen-programs-methods_and_traits.out"
 
 [[step]]
 save = "failures_as_values.strata"
-from = "failures_as_values.st"
+source = "failures_as_values.st"
 
 [[step]]
 strata = ["build", "failures_as_values.strata", "-o", "failures_as_values"]
@@ -136,7 +136,7 @@ golden = "tests/data/build/expected/codegen-programs-failures_as_values.out"
 
 [[step]]
 save = "main_result_code.strata"
-from = "main_result_code.st"
+source = "main_result_code.st"
 
 [[step]]
 strata = ["build", "main_result_code.strata", "-o", "main_result_code"]
@@ -148,7 +148,7 @@ golden = "tests/data/build/expected/codegen-programs-main_result_code.out"
 
 [[step]]
 save = "mutation.strata"
-from = "mutation.st"
+source = "mutation.st"
 
 [[step]]
 strata = ["build", "mutation.strata", "-o", "mutation"]

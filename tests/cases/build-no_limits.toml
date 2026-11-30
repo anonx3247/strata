@@ -1,7 +1,7 @@
 # build.rs: recursion_runs_until_the_stack_is_out
 [[step]]
 save = "deep.strata"
-from = "deep.st"
+source = "deep.st"
 
 [[step]]
 strata = ["run", "deep.strata"]

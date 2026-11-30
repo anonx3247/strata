@@ -12,7 +12,7 @@ strata = ["init"]
 
 [[step]]
 strata = ["edit", "--no-search"]
-from = "sums.st"
+source = "sums.st"
 
 [[step]]
 strata = ["view", "main"]

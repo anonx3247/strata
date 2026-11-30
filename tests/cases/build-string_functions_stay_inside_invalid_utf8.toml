@@ -9,11 +9,11 @@ text = "name = \"bytes\"\n\n[native]\nsources = [\"bytes.c\"]\n"
 
 [[step]]
 write = "bytes.c"
-from = "bytes.c"
+source = "bytes.c"
 
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["build", "-o", "prog"]

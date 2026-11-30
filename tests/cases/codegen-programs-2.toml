@@ -4,7 +4,7 @@
 
 [[step]]
 save = "refined_options.strata"
-from = "refined_options.st"
+source = "refined_options.st"
 
 [[step]]
 strata = ["build", "refined_options.strata", "-o", "refined_options"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/codegen-programs-refined_options.out"
 
 [[step]]
 save = "regex_matches.strata"
-from = "regex_matches.st"
+source = "regex_matches.st"
 
 [[step]]
 strata = ["build", "regex_matches.strata", "-o", "regex_matches"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/codegen-programs-regex_matches.out"
 
 [[step]]
 save = "container_refinements.strata"
-from = "container_refinements.st"
+source = "container_refinements.st"
 
 [[step]]
 strata = ["build", "container_refinements.strata", "-o", "container_refinements"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/codegen-programs-container_refinements.out"
 
 [[step]]
 save = "container_refinement_fault.strata"
-from = "container_refinement_fault.st"
+source = "container_refinement_fault.st"
 
 [[step]]
 strata = ["build", "container_refinement_fault.strata", "-o", "container_refinement_fault"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/codegen-programs-container_refinement_fault.
 
 [[step]]
 save = "refined_record_assigned.strata"
-from = "refined_record_assigned.st"
+source = "refined_record_assigned.st"
 
 [[step]]
 strata = ["build", "refined_record_assigned.strata", "-o", "refined_record_assigned"]
@@ -64,7 +64,7 @@ golden = "tests/data/build/expected/codegen-programs-refined_record_assigned.out
 
 [[step]]
 save = "refined_record_broken.strata"
-from = "refined_record_broken.st"
+source = "refined_record_broken.st"
 
 [[step]]
 strata = ["build", "refined_record_broken.strata", "-o", "refined_record_broken"]
@@ -76,7 +76,7 @@ golden = "tests/data/build/expected/codegen-programs-refined_record_broken.out"
 
 [[step]]
 save = "refined_union.strata"
-from = "refined_union.st"
+source = "refined_union.st"
 
 [[step]]
 strata = ["build", "refined_union.strata", "-o", "refined_union"]
@@ -88,7 +88,7 @@ golden = "tests/data/build/expected/codegen-programs-refined_union.out"
 
 [[step]]
 save = "refined_union_broken.strata"
-from = "refined_union_broken.st"
+source = "refined_union_broken.st"
 
 # (`show_id(30)` breaks `Small` where check sees it: built all the same,
 # for its runtime check)
@@ -102,7 +102,7 @@ golden = "tests/data/build/expected/codegen-programs-refined_union_broken.out"
 
 [[step]]
 save = "iterator_parameter.strata"
-from = "iterator_parameter.st"
+source = "iterator_parameter.st"
 
 [[step]]
 strata = ["build", "iterator_parameter.strata", "-o", "iterator_parameter"]
@@ -114,7 +114,7 @@ golden = "tests/data/build/expected/codegen-programs-iterator_parameter.out"
 
 [[step]]
 save = "supervised_string_panic.strata"
-from = "supervised_string_panic.st"
+source = "supervised_string_panic.st"
 
 [[step]]
 strata = ["build", "supervised_string_panic.strata", "-o", "supervised_string_panic"]
@@ -126,7 +126,7 @@ golden = "tests/data/build/expected/codegen-programs-supervised_string_panic.out
 
 [[step]]
 save = "iterator_let.strata"
-from = "iterator_let.st"
+source = "iterator_let.st"
 
 [[step]]
 strata = ["build", "iterator_let.strata", "-o", "iterator_let"]
@@ -138,7 +138,7 @@ golden = "tests/data/build/expected/codegen-programs-iterator_let.out"
 
 [[step]]
 save = "iterators.strata"
-from = "iterators.st"
+source = "iterators.st"
 
 [[step]]
 strata = ["build", "iterators.strata", "-o", "iterators"]
@@ -150,7 +150,7 @@ golden = "tests/data/build/expected/codegen-programs-iterators.out"
 
 [[step]]
 save = "iterator_loops.strata"
-from = "iterator_loops.st"
+source = "iterator_loops.st"
 
 [[step]]
 strata = ["build", "iterator_loops.strata", "-o", "iterator_loops"]

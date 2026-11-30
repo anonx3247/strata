@@ -38,7 +38,7 @@ golden = "tests/data/build/expected/tests-page.out"
 
 [[step]]
 save = "t.strata"
-from = "t.st"
+source = "t.st"
 
 [[step]]
 strata = ["test", "--file", "t.strata"]

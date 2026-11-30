@@ -6,7 +6,7 @@
 # random-pattern runs of regex.rs leave with Rust.
 [[step]]
 save = "p.strata"
-from = "p.st"
+source = "p.st"
 
 [[step]]
 strata = ["run", "p.strata"]

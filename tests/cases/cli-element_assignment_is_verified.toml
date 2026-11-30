@@ -6,7 +6,7 @@
 
 [[step]]
 save = "v.strata"
-from = "v.st"
+source = "v.st"
 
 [[step]]
 strata = ["--file", "v.strata", "verify"]
@@ -22,7 +22,7 @@ has = [
 
 [[step]]
 save = "w.strata"
-from = "w.st"
+source = "w.st"
 
 [[step]]
 strata = ["--file", "w.strata", "verify"]

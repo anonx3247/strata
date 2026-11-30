@@ -9,7 +9,7 @@
 
 [[step]]
 strata = ["--file", "m.strata", "edit"]
-from = "stored.st"
+source = "stored.st"
 
 [[step]]
 strata = ["--file", "m.strata", "view", "main"]

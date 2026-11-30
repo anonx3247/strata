@@ -8,7 +8,7 @@
 
 [[step]]
 save = "fields.strata"
-from = "fields.st"
+source = "fields.st"
 
 [[step]]
 strata = ["--file", "fields.strata", "build", "--no-verify", "--memory-sites", "-o", "sites"]

@@ -5,7 +5,7 @@
 
 [[step]]
 save = "methods.strata"
-from = "methods.st"
+source = "methods.st"
 
 [[step]]
 strata = ["--file", "methods.strata", "build", "--no-verify", "--memory-sites", "-o", "prog"]

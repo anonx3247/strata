@@ -4,7 +4,7 @@
 
 [[step]]
 save = "arity.strata"
-from = "arity.st"
+source = "arity.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file arity.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -20,7 +20,7 @@ error in n: constructor `Pt` expects 2 positional arguments
 
 [[step]]
 save = "bad_derives.strata"
-from = "bad_derives.st"
+source = "bad_derives.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file bad_derives.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -32,7 +32,7 @@ error in derive std.json.Json for Pairs: deriving `to_json_at`: `Two` has severa
 
 [[step]]
 save = "bounds.strata"
-from = "bounds.st"
+source = "bounds.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file bounds.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -46,7 +46,7 @@ error in impl Box[T]: function body: expected `Int`, found `T`
 
 [[step]]
 save = "builtins.strata"
-from = "builtins.st"
+source = "builtins.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file builtins.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -69,7 +69,7 @@ error in m: function body: expected `String`, found `Int`
 
 [[step]]
 save = "capabilities.strata"
-from = "capabilities.st"
+source = "capabilities.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file capabilities.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -94,7 +94,7 @@ error in test "asks": test parameter `p: Pt`: a test asks only for capabilities 
 
 [[step]]
 save = "clashes.strata"
-from = "clashes.st"
+source = "clashes.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file clashes.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -105,7 +105,7 @@ error in List: `List` is a built-in type (pick another name)
 
 [[step]]
 save = "contracts.strata"
-from = "contracts.st"
+source = "contracts.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file contracts.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -136,7 +136,7 @@ error in test "t": test parameter `xs: List[Int]`: a test asks only for capabili
 
 [[step]]
 save = "core_mem.strata"
-from = "core_mem.st"
+source = "core_mem.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file core_mem.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -154,7 +154,7 @@ error in main: `store_i64` is core's: only core's modules can use raw memory (`c
 
 [[step]]
 save = "core_static.strata"
-from = "core_static.st"
+source = "core_static.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file core_static.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -164,7 +164,7 @@ error in mine: `builtin` definitions are only in `core`: `mine` is what the comp
 
 [[step]]
 save = "declarations.strata"
-from = "declarations.st"
+source = "declarations.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file declarations.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -188,7 +188,7 @@ error in k: unknown constructor `Zap` in pattern
 
 [[step]]
 save = "derive_builtins.strata"
-from = "derive_builtins.st"
+source = "derive_builtins.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file derive_builtins.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -196,7 +196,7 @@ stdout = ""
 
 [[step]]
 save = "early.strata"
-from = "early.st"
+source = "early.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file early.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -209,7 +209,7 @@ error in d: `!` returns the error early, so the result type must be `Result[Int,
 
 [[step]]
 save = "front.strata"
-from = "front.st"
+source = "front.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file front.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -236,7 +236,7 @@ error in unmarked: `tick` changes its receiver (`mut self`): write `mut l.tick(â
 
 [[step]]
 save = "generic_derive.strata"
-from = "generic_derive.st"
+source = "generic_derive.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file generic_derive.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -244,7 +244,7 @@ stdout = ""
 
 [[step]]
 save = "generics.strata"
-from = "generics.st"
+source = "generics.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file generics.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -263,7 +263,7 @@ error in m: function body: expected `Option[Int]`, found `Int`
 
 [[step]]
 save = "handles.strata"
-from = "handles.st"
+source = "handles.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file handles.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -277,7 +277,7 @@ error in c: a closure or `spawn` can't hold `h`, a task's handle: await it where
 
 [[step]]
 save = "imports.strata"
-from = "imports.st"
+source = "imports.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file imports.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -291,7 +291,7 @@ error in e: call to `std.unicode.next_code`, argument 1: expected `Int`, found `
 
 [[step]]
 save = "json.strata"
-from = "json.st"
+source = "json.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file json.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -299,7 +299,7 @@ stdout = ""
 
 [[step]]
 save = "matches.strata"
-from = "matches.st"
+source = "matches.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file matches.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -314,7 +314,7 @@ error in m: non-exhaustive match on `Option[Sh]`: `Some` is not covered
 
 [[step]]
 save = "methods.strata"
-from = "methods.st"
+source = "methods.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file methods.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -327,7 +327,7 @@ error in impl Pt: function body: expected `String`, found `Int`
 
 [[step]]
 save = "misuse.strata"
-from = "misuse.st"
+source = "misuse.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file misuse.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -345,7 +345,7 @@ error in k: format spec `+`: `+` and `0` apply to numbers, not `String`
 
 [[step]]
 save = "muts.strata"
-from = "muts.st"
+source = "muts.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file muts.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -371,7 +371,7 @@ error in c: cannot assign to `n`: it is not mutable (declare it with `mut n := â
 
 [[step]]
 save = "narrowed.strata"
-from = "narrowed.st"
+source = "narrowed.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file narrowed.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -385,7 +385,7 @@ error in h: `return` value: expected `Int`, found `Sq`
 
 [[step]]
 save = "raw_values.strata"
-from = "raw_values.st"
+source = "raw_values.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file raw_values.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -396,7 +396,7 @@ error in peek: `Raw` is core's: reading compiled values (`core.values`) is for c
 
 [[step]]
 save = "records.strata"
-from = "records.st"
+source = "records.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file records.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -416,7 +416,7 @@ error in m: function body: expected `Int`, found `Bool`
 
 [[step]]
 save = "refined.strata"
-from = "refined.st"
+source = "refined.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file refined.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -424,7 +424,7 @@ stdout = ""
 
 [[step]]
 save = "results.strata"
-from = "results.st"
+source = "results.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file results.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -444,7 +444,7 @@ error in h: argument of `Some`: expected `String`, found `Int`
 
 [[step]]
 save = "sized.strata"
-from = "sized.st"
+source = "sized.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file sized.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -460,7 +460,7 @@ error in bad: let annotation: expected `U32`, found `Int`
 
 [[step]]
 save = "statements.strata"
-from = "statements.st"
+source = "statements.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file statements.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -481,7 +481,7 @@ error in l: invariant: expected `Bool`, found `Int`
 
 [[step]]
 save = "static.strata"
-from = "static.st"
+source = "static.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file static.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -496,7 +496,7 @@ error in f: function body: expected `String`, found `Item`
 
 [[step]]
 save = "sums.strata"
-from = "sums.st"
+source = "sums.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file sums.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -511,7 +511,7 @@ error in h: `==` operands: expected `Sh`, found `Int`
 
 [[step]]
 save = "tasks.strata"
-from = "tasks.st"
+source = "tasks.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file tasks.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -524,7 +524,7 @@ error in c: function body: expected `Int`, found `Task[Int]`
 
 [[step]]
 save = "trait_values.strata"
-from = "trait_values.st"
+source = "trait_values.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file trait_values.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -539,7 +539,7 @@ error in e: function body: expected `String`, found `Int`
 
 [[step]]
 save = "traits.strata"
-from = "traits.st"
+source = "traits.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file traits.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -552,7 +552,7 @@ error in impl Pt: function body: expected `Pt`, found `Int`
 
 [[step]]
 save = "tuples.strata"
-from = "tuples.st"
+source = "tuples.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file tuples.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -571,7 +571,7 @@ error in h: function body: expected `List[Int]`, found `List[String]`
 
 [[step]]
 save = "types.strata"
-from = "types.st"
+source = "types.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file types.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -590,7 +590,7 @@ error in p: function body: expected `Float`, found `Int`
 
 [[step]]
 save = "union_arms.strata"
-from = "union_arms.st"
+source = "union_arms.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file union_arms.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -603,7 +603,7 @@ error in c: match arm: expected `Bool`, found `Int`
 
 [[step]]
 save = "unions.strata"
-from = "unions.st"
+source = "unions.st"
 
 # (`h`, -1 returned as a `Natural`: not Rust's; a literal returned is checked since
 # the literals of arguments are)
@@ -625,7 +625,7 @@ error in k: function body: expected `Int`, found `Int | String`
 
 [[step]]
 save = "unknown.strata"
-from = "unknown.st"
+source = "unknown.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file unknown.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -645,7 +645,7 @@ error in main: unknown variable `nope`
 
 [[step]]
 save = "unreachable.strata"
-from = "unreachable.st"
+source = "unreachable.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file unreachable.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
@@ -661,7 +661,7 @@ error in go: `go` is both a function and a method of trait `T`
 
 [[step]]
 save = "whole_arms.strata"
-from = "whole_arms.st"
+source = "whole_arms.st"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file whole_arms.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]

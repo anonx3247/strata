@@ -140,7 +140,7 @@ golden = "tests/data/build/expected/options-12-wc.out"
 # a mutable options parameter, in a script
 [[step]]
 save = "opts.strata"
-from = "opts.st"
+source = "opts.st"
 
 [[step]]
 strata = ["build", "opts.strata", "-o", "opts"]

@@ -4,7 +4,7 @@
 
 [[step]]
 save = "sized.strata"
-from = "sized.st"
+source = "sized.st"
 
 [[step]]
 strata = ["build", "sized.strata", "-o", "sized"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/codegen-programs-sized.out"
 
 [[step]]
 save = "arithmetic.strata"
-from = "arithmetic.st"
+source = "arithmetic.st"
 
 [[step]]
 strata = ["build", "arithmetic.strata", "-o", "arithmetic"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/codegen-programs-arithmetic.out"
 
 [[step]]
 save = "big_integers.strata"
-from = "big_integers.st"
+source = "big_integers.st"
 
 [[step]]
 strata = ["build", "big_integers.strata", "-o", "big_integers"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/codegen-programs-big_integers.out"
 
 [[step]]
 save = "strings.strata"
-from = "strings.st"
+source = "strings.st"
 
 [[step]]
 strata = ["build", "strings.strata", "-o", "strings"]
@@ -52,7 +52,7 @@ golden = "tests/data/build/expected/codegen-programs-strings.out"
 
 [[step]]
 save = "loops.strata"
-from = "loops.st"
+source = "loops.st"
 
 [[step]]
 strata = ["build", "loops.strata", "-o", "loops"]
@@ -64,7 +64,7 @@ golden = "tests/data/build/expected/codegen-programs-loops.out"
 
 [[step]]
 save = "exit_code.strata"
-from = "exit_code.st"
+source = "exit_code.st"
 
 [[step]]
 strata = ["build", "exit_code.strata", "-o", "exit_code"]
@@ -76,7 +76,7 @@ golden = "tests/data/build/expected/codegen-programs-exit_code.out"
 
 [[step]]
 save = "assert_fails.strata"
-from = "assert_fails.st"
+source = "assert_fails.st"
 
 [[step]]
 strata = ["build", "assert_fails.strata", "-o", "assert_fails"]
@@ -88,7 +88,7 @@ golden = "tests/data/build/expected/codegen-programs-assert_fails.out"
 
 [[step]]
 save = "assert_strings.strata"
-from = "assert_strings.st"
+source = "assert_strings.st"
 
 [[step]]
 strata = ["build", "assert_strings.strata", "-o", "assert_strings"]
@@ -100,7 +100,7 @@ golden = "tests/data/build/expected/codegen-programs-assert_strings.out"
 
 [[step]]
 save = "division_by_zero.strata"
-from = "division_by_zero.st"
+source = "division_by_zero.st"
 
 [[step]]
 strata = ["build", "division_by_zero.strata", "-o", "division_by_zero"]
@@ -112,7 +112,7 @@ golden = "tests/data/build/expected/codegen-programs-division_by_zero.out"
 
 [[step]]
 save = "float_overflow.strata"
-from = "float_overflow.st"
+source = "float_overflow.st"
 
 [[step]]
 strata = ["build", "float_overflow.strata", "-o", "float_overflow"]
@@ -124,7 +124,7 @@ golden = "tests/data/build/expected/codegen-programs-float_overflow.out"
 
 [[step]]
 save = "records.strata"
-from = "records.st"
+source = "records.st"
 
 [[step]]
 strata = ["build", "records.strata", "-o", "records"]
@@ -136,7 +136,7 @@ golden = "tests/data/build/expected/codegen-programs-records.out"
 
 [[step]]
 save = "sums.strata"
-from = "sums.st"
+source = "sums.st"
 
 [[step]]
 strata = ["build", "sums.strata", "-o", "sums"]
@@ -148,7 +148,7 @@ golden = "tests/data/build/expected/codegen-programs-sums.out"
 
 [[step]]
 save = "generic.strata"
-from = "generic.st"
+source = "generic.st"
 
 [[step]]
 strata = ["build", "generic.strata", "-o", "generic"]

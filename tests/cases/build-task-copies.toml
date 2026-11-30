@@ -5,7 +5,7 @@
 
 [[step]]
 save = "copies.strata"
-from = "copies.st"
+source = "copies.st"
 
 [[step]]
 strata = ["build", "copies.strata", "-o", "prog"]

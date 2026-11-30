@@ -5,7 +5,7 @@
 
 [[step]]
 save = "lists.strata"
-from = "lists.st"
+source = "lists.st"
 
 [[step]]
 strata = ["build", "lists.strata", "--no-verify", "-o", "prog"]

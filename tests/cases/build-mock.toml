@@ -4,7 +4,7 @@
 
 [[step]]
 save = "mock.strata"
-from = "mock.st"
+source = "mock.st"
 
 [[step]]
 strata = ["build", "mock.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/mock-mock.out"
 
 [[step]]
 save = "orders.strata"
-from = "orders.st"
+source = "orders.st"
 
 [[step]]
 strata = ["build", "orders.strata", "-o", "prog"]

@@ -4,7 +4,7 @@
 
 [[step]]
 save = "fault.strata"
-from = "fault.st"
+source = "fault.st"
 
 [[step]]
 strata = ["build", "fault.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/tasks-fault.out"
 
 [[step]]
 save = "tasks.strata"
-from = "tasks.st"
+source = "tasks.st"
 
 [[step]]
 strata = ["build", "tasks.strata", "-o", "prog"]
@@ -33,7 +33,7 @@ golden = "tests/data/build/expected/tasks-tasks.out"
 
 [[step]]
 save = "push.strata"
-from = "shared-push.st"
+source = "shared-push.st"
 
 [[step]]
 strata = ["build", "push.strata", "-o", "push"]

@@ -5,7 +5,7 @@
 
 [[step]]
 save = "server.strata"
-from = "server.st"
+source = "server.st"
 
 [[step]]
 strata = ["--file", "server.strata", "build", "--no-verify", "--memory-sites", "-o", "prog"]

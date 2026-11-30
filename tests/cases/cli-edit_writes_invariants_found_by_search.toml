@@ -13,7 +13,7 @@
 
 [[step]]
 strata = ["--file", "q.strata", "edit"]
-from = "q.st"
+source = "q.st"
 has = [
   '''warning: in `quoted_end`: added `invariant lx.at <= n` to `while lx.at < n && char_at(lx, lx.at) != "\"" && col >= 0` (found by search)''',
 ]
@@ -37,7 +37,7 @@ lacks = ["search", "added"]
 # written without the search: `verify` says how to go on
 [[step]]
 strata = ["--file", "n.strata", "edit", "--no-search"]
-from = "q.st"
+source = "q.st"
 lacks = ["added"]
 
 [[step]]

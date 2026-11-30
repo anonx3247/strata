@@ -2,7 +2,7 @@
 # (`blocked`: standard input held open, nothing written, through a fifo; `lines`: the input ends)
 [[step]]
 save = "lines.strata"
-from = "lines.st"
+source = "lines.st"
 
 [[step]]
 strata = ["build", "lines.strata", "-o", "lines"]
@@ -21,7 +21,7 @@ stdout = "first | second | the end of the input\n"
 
 [[step]]
 save = "blocked.strata"
-from = "blocked.st"
+source = "blocked.st"
 
 [[step]]
 strata = ["build", "blocked.strata", "-o", "blocked"]

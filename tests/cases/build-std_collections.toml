@@ -5,7 +5,7 @@
 
 [[step]]
 save = "ordered.strata"
-from = "ordered.st"
+source = "ordered.st"
 
 [[step]]
 strata = ["build", "ordered.strata", "-o", "prog"]
@@ -21,7 +21,7 @@ stdout = "[(\"apple\", 6), (\"banana\", 4), (\"cherry\", 5), (\"fig\", 2), (\"ki
 
 [[step]]
 save = "lists.strata"
-from = "lists.st"
+source = "lists.st"
 
 [[step]]
 strata = ["build", "lists.strata", "-o", "lists"]
@@ -33,7 +33,7 @@ stdout = "[-1, 0, 1]\n[-1, 1, 1]\n[1, -1]\n[-1, -1, 1]\n-1\n1\n([\"a\", \"B\", \
 
 [[step]]
 save = "proofs.strata"
-from = "proofs.st"
+source = "proofs.st"
 
 [[step]]
 strata = ["verify", "proofs.strata"]

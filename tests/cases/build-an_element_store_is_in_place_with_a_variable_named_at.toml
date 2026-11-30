@@ -8,7 +8,7 @@
 
 [[step]]
 save = "held.strata"
-from = "held.st"
+source = "held.st"
 
 [[step]]
 strata = ["--file", "held.strata", "build", "--no-verify", "--memory-sites", "-o", "prog"]

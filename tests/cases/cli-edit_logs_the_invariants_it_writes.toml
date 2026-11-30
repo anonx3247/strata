@@ -8,7 +8,7 @@ strata = ["init"]
 
 [[step]]
 strata = ["edit"]
-from = "q.st"
+source = "q.st"
 has = ["warning: in `quoted_end`: added `invariant lx.at <= n`"]
 
 [[step]]

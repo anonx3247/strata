@@ -4,7 +4,7 @@
 
 [[step]]
 save = "trait_methods.strata"
-from = "trait_methods.st"
+source = "trait_methods.st"
 
 [[step]]
 strata = ["build", "trait_methods.strata", "-o", "prog"]

@@ -5,11 +5,11 @@
 
 [[step]]
 save = "server.strata"
-from = "server.st"
+source = "server.st"
 
 [[step]]
 save = "client.strata"
-from = "client.st"
+source = "client.st"
 
 [[step]]
 strata = ["build", "server.strata", "-o", "server", "--no-verify"]

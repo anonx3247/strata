@@ -11,11 +11,11 @@ needs = "python3"
 
 [[step]]
 write = "harness.py"
-from = "harness.py"
+source = "harness.py"
 
 [[step]]
 write = "base.st"
-from = "base.st"
+source = "base.st"
 
 [[step]]
 run = ["python3", "-I", "harness.py", "$STRATA", "plain"]

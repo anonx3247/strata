@@ -3,7 +3,7 @@
 # about 100 MB for 3 million strings).
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["build", "main.strata", "-o", "prog"]

@@ -7,7 +7,7 @@
 
 [[step]]
 save = "roots.strata"
-from = "roots.st"
+source = "roots.st"
 
 [[step]]
 strata = ["--file", "roots.strata", "build", "--no-verify", "--memory-sites", "-o", "prog"]

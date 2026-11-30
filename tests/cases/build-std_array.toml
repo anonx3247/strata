@@ -5,7 +5,7 @@
 
 [[step]]
 save = "arrays.strata"
-from = "arrays.st"
+source = "arrays.st"
 
 [[step]]
 strata = ["build", "arrays.strata", "-o", "prog"]
@@ -21,7 +21,7 @@ stdout = "([2, 3], [3, 1], [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])\n(Some(5.0), None, No
 
 [[step]]
 save = "proofs.strata"
-from = "proofs.st"
+source = "proofs.st"
 
 [[step]]
 strata = ["verify", "proofs.strata"]

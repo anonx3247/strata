@@ -8,7 +8,7 @@
 
 [[step]]
 save = "a.strata"
-from = "a.st"
+source = "a.st"
 
 [[step]]
 strata = ["--file", "a.strata", "view", "main"]
@@ -45,7 +45,7 @@ stdout = "[7, 2, 8]\n[7, 100, 8]\n[7, 2, 8]\n[[0, 0], [5, 0], [0, 9]]\nShop { it
 
 [[step]]
 save = "e.strata"
-from = "e.st"
+source = "e.st"
 fails = true
 has = [
   "error in a: cannot assign to `xs`: it is not mutable",

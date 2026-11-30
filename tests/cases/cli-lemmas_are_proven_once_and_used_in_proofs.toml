@@ -10,7 +10,7 @@
 
 [[step]]
 strata = ["--file", "t.strata", "edit", "--no-search"]
-from = "trees.st"
+source = "trees.st"
 
 [[step]]
 strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache"]

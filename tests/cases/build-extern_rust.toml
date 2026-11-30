@@ -23,21 +23,21 @@ needs = "cargo"
 
 [[step]]
 write = "p/worker/Cargo.toml"
-from = "Cargo.toml"
+source = "Cargo.toml"
 
 [[step]]
 write = "p/worker/src/lib.rs"
-from = "lib.rs"
+source = "lib.rs"
 
 [[step]]
 module = "m"
 into = "$TMP/p/"
-from = "m.st"
+source = "m.st"
 
 [[step]]
 module = "main"
 into = "$TMP/p/"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["--file", "p", "view", "m"]
@@ -135,7 +135,7 @@ cargo = "no-such-cargo-for-strata"
 
 [[step]]
 write = "q/worker/Cargo.toml"
-from = "Cargo.toml"
+source = "Cargo.toml"
 
 [[step]]
 module = "main"

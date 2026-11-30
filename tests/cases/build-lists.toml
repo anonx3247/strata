@@ -4,7 +4,7 @@
 
 [[step]]
 save = "constant_ctors.strata"
-from = "constant_ctors.st"
+source = "constant_ctors.st"
 
 [[step]]
 strata = ["build", "constant_ctors.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/lists-constant_ctors.out"
 
 [[step]]
 save = "constants.strata"
-from = "constants.st"
+source = "constants.st"
 
 [[step]]
 strata = ["build", "constants.strata", "-o", "prog"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/lists-constants.out"
 
 [[step]]
 save = "math.strata"
-from = "math.st"
+source = "math.st"
 
 [[step]]
 strata = ["build", "math.strata", "-o", "prog"]
@@ -40,7 +40,7 @@ golden = "tests/data/build/expected/lists-math.out"
 
 [[step]]
 save = "range.strata"
-from = "range.st"
+source = "range.st"
 
 [[step]]
 strata = ["build", "range.strata", "-o", "prog"]

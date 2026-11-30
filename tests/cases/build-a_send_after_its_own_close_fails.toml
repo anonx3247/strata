@@ -2,7 +2,7 @@
 # task's copy is still open (the value was sent).
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["build", "main.strata", "-o", "prog"]

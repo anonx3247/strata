@@ -28,7 +28,7 @@ lacks = ["✗"]
 
 [[step]]
 save = "http.strata"
-from = "http.st"
+source = "http.st"
 
 [[step]]
 strata = ["build", "http.strata", "-o", "http"]
@@ -58,7 +58,7 @@ has = ["NoKey"]
 # and the request written back with its reasoning signed
 [[step]]
 save = "sse.strata"
-from = "sse.st"
+source = "sse.st"
 
 [[step]]
 strata = ["build", "sse.strata", "-o", "sse"]

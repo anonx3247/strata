@@ -8,12 +8,12 @@ text = "name = \"shop\"\n"
 [[step]]
 module = "jobs"
 into = "$TMP/p/"
-from = "jobs.st"
+source = "jobs.st"
 
 [[step]]
 module = "main"
 into = "$TMP/p/"
-from = "main.st"
+source = "main.st"
 
 # where names are defined: short, member, glob, fuzzy, by kind
 [[step]]

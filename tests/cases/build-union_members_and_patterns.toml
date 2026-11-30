@@ -7,7 +7,7 @@
 
 [[step]]
 save = "unions.strata"
-from = "unions.st"
+source = "unions.st"
 
 [[step]]
 strata = ["build", "unions.strata", "-o", "prog", "--no-verify"]

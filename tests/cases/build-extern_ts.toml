@@ -17,7 +17,7 @@ needs = "node"
 
 [[step]]
 write = "p/worker.ts"
-from = "worker.ts"
+source = "worker.ts"
 
 # (an ES module, so Node doesn't guess from a package.json above)
 [[step]]
@@ -27,12 +27,12 @@ text = '{ "type": "module" }'
 [[step]]
 module = "m"
 into = "$TMP/p/"
-from = "m.st"
+source = "m.st"
 
 [[step]]
 module = "main"
 into = "$TMP/p/"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["--file", "p", "view", "m"]

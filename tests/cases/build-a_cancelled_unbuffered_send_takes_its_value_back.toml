@@ -2,7 +2,7 @@
 # takes its value back: nothing is received after the race (it was).
 [[step]]
 save = "main.strata"
-from = "main.st"
+source = "main.st"
 
 [[step]]
 strata = ["build", "main.strata", "-o", "prog"]

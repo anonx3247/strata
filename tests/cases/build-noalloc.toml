@@ -3,7 +3,7 @@
 
 [[step]]
 save = "noalloc.strata"
-from = "noalloc.st"
+source = "noalloc.st"
 
 [[step]]
 strata = ["--file", "noalloc.strata", "view", "main"]

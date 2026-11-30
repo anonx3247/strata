@@ -4,7 +4,7 @@
 
 [[step]]
 save = "generic_unions.strata"
-from = "generic_unions.st"
+source = "generic_unions.st"
 
 [[step]]
 strata = ["build", "generic_unions.strata", "-o", "prog"]

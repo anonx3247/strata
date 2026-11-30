@@ -4,7 +4,7 @@
 
 [[step]]
 save = "live.strata"
-from = "live.st"
+source = "live.st"
 
 [[step]]
 strata = ["--file", "live.strata", "build", "--no-verify", "--memory-sites", "-o", "prog"]

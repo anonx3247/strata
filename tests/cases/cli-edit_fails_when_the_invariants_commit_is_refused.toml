@@ -19,7 +19,7 @@ run = ["chmod", "+x", ".git/hooks/commit-msg"]
 
 [[step]]
 strata = ["edit"]
-from = "q.st"
+source = "q.st"
 fails = true
 has = ["warning: in `quoted_end`: added `invariant lx.at <= n`", "git commit failed"]
 

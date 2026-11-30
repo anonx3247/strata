@@ -4,7 +4,7 @@
 
 [[step]]
 save = "union_methods.strata"
-from = "union_methods.st"
+source = "union_methods.st"
 
 [[step]]
 strata = ["build", "union_methods.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/unions-union_methods.out"
 
 [[step]]
 save = "unions.strata"
-from = "unions.st"
+source = "unions.st"
 
 [[step]]
 strata = ["build", "unions.strata", "-o", "prog"]

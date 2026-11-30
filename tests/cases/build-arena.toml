@@ -5,7 +5,7 @@
 
 [[step]]
 save = "arena.strata"
-from = "arena.st"
+source = "arena.st"
 
 [[step]]
 strata = ["build", "arena.strata", "-o", "prog"]

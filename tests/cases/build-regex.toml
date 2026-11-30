@@ -4,7 +4,7 @@
 
 [[step]]
 save = "bad_regex.strata"
-from = "bad_regex.st"
+source = "bad_regex.st"
 
 [[step]]
 strata = ["build", "bad_regex.strata", "-o", "prog"]
@@ -16,7 +16,7 @@ golden = "tests/data/build/expected/regex-bad_regex.out"
 
 [[step]]
 save = "regex.strata"
-from = "regex.st"
+source = "regex.st"
 
 [[step]]
 strata = ["build", "regex.strata", "-o", "prog"]
@@ -28,7 +28,7 @@ golden = "tests/data/build/expected/regex-regex.out"
 
 [[step]]
 save = "shown_functions.strata"
-from = "shown_functions.st"
+source = "shown_functions.st"
 
 [[step]]
 strata = ["build", "shown_functions.strata", "-o", "prog"]
