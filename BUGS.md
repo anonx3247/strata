@@ -285,6 +285,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Runtime and core
 
+- [ ] **A connect to 127.0.0.1 fails at once with "connect: Operation timed out" on a loaded machine.** build-std_net's HTTP program, run once right after its build at load ~10, gave `Failed { message: "connect: Operation timed out" }` for 3 of its 4 requests within seconds (a real connect timeout takes 75 s, `net.inet.tcp.keepinit`); 246 runs after it, up to 16 at once at load 16-18, all passed. A suspect, not tested: the Mac's Proton VPN transparent-proxy network extension, which sees every new process's flows. The case now makes a request again while its connect fails (up to 4 times), and cli-markup_pages waits up to 40 s for its server, with curl's retries.
+  Where: runtime.c `std_net_connect` (or the machine), tests/cases/build-std_net/http.st. Source: main-cases-green-6 PR (bugfix-wave-4 log: "build-std_net failed once with connect timeouts at load ~80"). Confidence: unsure (seen once; cause not found).
 - [ ] **The JIT never frees modules.** `jit_fuzz_load` keeps up to 4096 (`static LLVMOrcLLJITRef fuzz_jits[4096]`), so a long-lived process grows with every `check`, then fails with "too many modules compiled".
   Where: compiler/c/jit.c. Source: ledger R2. Confidence: sure.
 - [ ] **Every program linked with std polls for cancellation after each runtime call that may panic.** Recorded in IDEAS.md lab-fleet bugs: "Every program linked with std counts as supervising, so it polls for cancellation after every runtime call that may panic".
