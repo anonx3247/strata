@@ -183,7 +183,15 @@ A dict can't be read as `d[k]` (docs/language-reference.md: "a dict key (`d[k]`,
 
 Direction: a language question, not decided.
 
-### 25. Type checker gaps kept as design questions
+### 25. A sum's positional variant named like one of core's
+
+`type Outcome = Ok(Int) | Fail` makes `Ok(Int)` a member that is core's `Ok[Int]` (`resolve`, around `core.types_and_variants`), as the language reference documents for `type Answer = Some(Int) | None` ("is `Option[Int]`"). SPEC.md's "Core gives way" says a module may define a name core also has, and its sums declare named types in place (`Named` in a `SumType`), which would make `Ok(Int)` the program's own variant. Which reading holds is undecided; a program can't have a positional variant `Ok` or `Some` of its own until it is. (From BUGS.md, core-types-by-path-2 PR; moved by the full-names-2 PR.)
+
+### 26. A trait's methods as names of its module
+
+A trait's methods are names of the module that declares the trait (`resolve.names_of`, the `TraitDef` arm): `describe(p)` calls `Describe.describe`, `from m use describe` imports it, and `from m use Describe` imports the trait's methods with it. SPEC.md names a method only after a value (`p.describe()`) or its trait (`Describe.describe(p)`), and the language reference says `handle(app, req)` calls a function, not a method. Whether trait methods stay callable and importable as functions is undecided; making them not would need every such call in std, the compiler and the examples rewritten. (From BUGS.md, review front-end; moved by the full-names-2 PR.)
+
+### 27. Type checker gaps kept as design questions
 
 Moved from BUGS.md's "Type checker" section in wave 4 (checker-holes-3): entries marked "Known:", or whose fix decides a language question. Undecided.
 
