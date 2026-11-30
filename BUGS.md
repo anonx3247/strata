@@ -53,8 +53,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: smt.sort_type (`"Float" | "_" => Some(opaque_sort(...))`), smt.eq (`VData` with `x == y` gives `"true"`, else `(= x y)`). Source: review prover. Confidence: possible.
 - [ ] **A set made of a list of refined values isn't known to be valid.** `fn ids(xs: List[TaskId]) -> Set[TaskId] { set(xs) }` leaves its result unknown: `list_set` doesn't state that a set of valid elements is valid (that needs every member, a quantifier; the elements' facts are stated per position). The other half is fixed: a member of a valid `Set[TaskId]` or key of a `Dict[TaskId, _]` is a valid key (`smt.map_op`'s `contains`).
   Where: smt.list_set, smt.valid_term. Source: ledger V11; verify-precision-6. Confidence: sure (reproduced).
-- [ ] **Refined records pushed to a list in a loop are not proven element by element.** Fixed by #612 only for types holding a `Real`.
-  Where: smt. Source: ledger V13 (#612). Confidence: likely.
 - [ ] **`old` inside a trait `ensures` lambda makes the method "skipped".** The method is not verified.
   Where: verify. Source: ledger V14 (#529). Confidence: likely.
 - [ ] **`verify` reports an insert naming a missing row as "not proven" instead of refuted.** `sqlite.memory()` doesn't carry its empty model through `create`; a `delete` of a referenced row is refused only at run time.
