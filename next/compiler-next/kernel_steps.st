@@ -1,5 +1,5 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
-use kernel_core.{Term, Variable, Pi, Lambda, Apply, Constant, Inductive, Recursor, Reflexive, EqualRecursor, Integer, Axiom, LessEqualTransitive, Theorem, weak_head, infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, equal, less_equal, prove, constructor_count, constant_value, default_fuel, statement_of, proof_of}
+use kernel_core.{Term, Variable, Pi, Lambda, Apply, Constant, Inductive, Recursor, Reflexive, EqualRecursor, Integer, Axiom, LessEqualTransitive, Theorem, weak_head, infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, equal, less_equal, prove, constructor_count, constant_value, default_fuel, statement_of, proof_of, group_of, instantiate}
 use kernel_names.{NamedTerm, ForAll, Library, ProofError, Goal, resolve, show, failed, refused_goal, with_constant}
 use kernel_rewrite.{simplified, rewritten, equality_sides}
 use linear_arithmetic.{linear}
@@ -282,10 +282,18 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
         if by_rewriting is Ok {
           return by_rewriting
         }
-        match linear(_library, _goal) {
-          Ok(proof) => Ok(proof),
-          Err(_) => Err(failed(_library, "auto", _goal, "evaluation, rewriting with the hypotheses and linear arithmetic all leave the goal open")),
+        by_arithmetic := linear(_library, _goal)
+        if by_arithmetic is Ok {
+          return by_arithmetic
         }
+        for index in 0.._goal.context.len() {
+          position := _goal.context.len() - 1 - index
+          by_cases := split_alike(_library, _goal, _goal.names[position], [Simplify { laws: [], once_only: false }])
+          if by_cases is Ok {
+            return by_cases
+          }
+        }
+        Err(failed(_library, "auto", _goal, "evaluation, rewriting with the hypotheses, linear arithmetic and one split of a variable all leave the goal open"))
       },
     },
     Match { subject, arms } => split(_library, _goal, subject, arms),
@@ -318,6 +326,36 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
       }
       Ok(apply(leveled, [motive, cases[0], cases[1], resolved.0, apply(Reflexive(0), [bool, resolved.0])]))
     },
+  }
+}
+
+/// The proof of `goal` by cases on the variable `subject`, every case by the same `steps`.
+fn split_alike(_library: Library, _goal: Goal, _subject: String, _steps: List[Step]) -> Result[Term, ProofError] {
+  mut position := -1
+  for index in 0.._goal.names.len() {
+    if _goal.names[index] == _subject {
+      position = index
+    }
+  }
+  if position < 0 {
+    return Err(failed(_library, "match", _goal, f"no `{_subject}` is in scope"))
+  }
+  reduced := weak_head(_library.environment, _goal.context[position], default_fuel) except error {
+    return Err(refused_goal(_library, "match", _goal, error))
+  }
+  (head, _) := spine(reduced)
+  match head {
+    Inductive(id) => {
+      count := constructor_count(_library.environment, id) except error {
+        return Err(refused_goal(_library, "match", _goal, error))
+      }
+      mut arms: List[ProofArm] = []
+      for index in 0..count {
+        mut arms.push(ProofArm { names: [], proof: _steps })
+      }
+      split(_library, _goal, _subject, arms)
+    },
+    _ => Err(failed(_library, "match", _goal, f"`{_subject}` is not of an inductive type")),
   }
 }
 
@@ -388,36 +426,73 @@ fn split(_library: Library, _goal: Goal, _subject: String, _arms: List[ProofArm]
       level := sort_of(environment, outer + [subject_type], motive_body, default_fuel) except error {
         return Err(refused_goal(_library, "match", _goal, error))
       }
-      mut recursor := apply(
-        Recursor { inductive: id, level },
-        parameters + [Lambda { domain: subject_type, body: motive_body }],
-      )
-      for index in 0..count {
-        recursor_type := infer(environment, outer, recursor, default_fuel) except error {
-          return Err(refused_goal(_library, "match", _goal, error))
+      group := group_of(environment, id) except error {
+        return Err(refused_goal(_library, "match", _goal, error))
+      }
+      truth := library_term(_library, "True", _goal)!
+      trivially := library_term(_library, "trivial", _goal)!
+      mut recursor := apply(Recursor { inductive: id, level }, parameters)
+      mut remaining := infer(environment, [], Recursor { inductive: id, level }, default_fuel) except error {
+        return Err(refused_goal(_library, "match", _goal, error))
+      }
+      for parameter in parameters {
+        match remaining {
+          Pi { body, .. } => {
+            remaining = instantiate(body, parameter, 0)
+          },
+          _ => {},
         }
-        expected := weak_head(environment, recursor_type, default_fuel) except error {
-          return Err(refused_goal(_library, "match", _goal, error))
-        }
-        match expected {
-          Pi { domain, .. } => {
-            (binders, conclusion) := peeled(domain, 1000000)
-            names := padded(_arms[index].names, binders.len())
-            opened := weak_head(environment, conclusion, default_fuel) except error {
-              return Err(refused_goal(_library, "match", _goal, error))
+      }
+      for member in 0..group.1 {
+        match remaining {
+          Pi { domain: motive_type, body } => {
+            given := if group.0 + member == id {
+              Lambda { domain: subject_type, body: motive_body }
+            } else {
+              match motive_type {
+                Pi { domain: carrier, .. } => Lambda { domain: carrier, body: truth },
+                _ => truth,
+              }
             }
-            (later_binders, statement) := peeled(opened, later.len())
-            arm_goal := Goal {
-              context: outer + binders + later_binders,
-              names: outer_names + names + later_names,
-              statement,
-            }
-            arm_proof := run(_library, arm_goal, _arms[index].proof)!
-            recursor = Apply { function: recursor, argument: lambdas(binders + later_binders, arm_proof) }
+            remaining = instantiate(body, given, 0)
+            recursor = Apply { function: recursor, argument: given }
           },
           _ => {
-            return Err(failed(_library, "match", _goal, "the recursor takes no case here"))
+            return Err(failed(_library, "match", _goal, "the recursor takes no motive here"))
           },
+        }
+      }
+      for member in 0..group.1 {
+        own := group.0 + member == id
+        cases := constructor_count(environment, group.0 + member) except error {
+          return Err(refused_goal(_library, "match", _goal, error))
+        }
+        for index in 0..cases {
+          match remaining {
+            Pi { domain, body } => {
+              (binders, conclusion) := peeled(domain, 1000000)
+              mut built := lambdas(binders, trivially)
+              if own {
+                names := padded(_arms[index].names, binders.len())
+                opened := weak_head(environment, conclusion, default_fuel) except error {
+                  return Err(refused_goal(_library, "match", _goal, error))
+                }
+                (later_binders, statement) := peeled(opened, later.len())
+                arm_goal := Goal {
+                  context: outer + binders + later_binders,
+                  names: outer_names + names + later_names,
+                  statement,
+                }
+                arm_proof := run(_library, arm_goal, _arms[index].proof)!
+                built = lambdas(binders + later_binders, arm_proof)
+              }
+              remaining = instantiate(body, built, 0)
+              recursor = Apply { function: recursor, argument: built }
+            },
+            _ => {
+              return Err(failed(_library, "match", _goal, "the recursor takes no case here"))
+            },
+          }
         }
       }
       mut result := lift(recursor, size - position, 0)
