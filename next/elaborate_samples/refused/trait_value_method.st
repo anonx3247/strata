@@ -1,4 +1,4 @@
-// expect: a method called through a trait value (`print`): not built yet
+// expect: this call can't change it
 trait Console {
   fn print(mut self, _line: String)
 }
