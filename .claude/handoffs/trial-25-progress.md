@@ -8,7 +8,7 @@ Built on origin/main + origin/lab-pytorch (trial 18: `Result[T, ForeignError]` e
 - examples/foreign/{sqlite,regex,python,bench}.
 - Prototypes in target/proto (not committed).
 
-## Where it stopped (2026-11-30, paused by the coordinator: memory)
+## Where it stopped (2026-11-30): finished but TypeScript; see PR #765
 
 Done and running:
 - C: examples/foreign/sqlite runs (`SQLite 3.51.0 (3051000)`, `3 three 4.5`). Binding: 189 externs, 476 constants, 12 handles, a 189-method `Sqlite` capability (5,030 lines viewed), 96 functions left out (67 buffers/untyped pointers, 21 callbacks, 8 variadic). Notes: 23 lines (prepare_v2 with an I64 tail, step blocking, libversion_number `ensures`, Release for Sqlite3 and Sqlite3Stmt). std.sqlite by hand: 31 externs, 68 lines.
