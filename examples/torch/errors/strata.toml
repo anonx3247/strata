@@ -1,0 +1,9 @@
+# C++ errors as `Result`: c/throwing.cpp throws; its C entries catch every
+# exception. Build the library first:
+#   clang++ -std=c++17 -O2 -dynamiclib -o lib/liblabthrow.dylib c/throwing.cpp \
+#     -install_name @rpath/liblabthrow.dylib
+name = "errors"
+
+[native]
+lib_dirs = ["lib"]
+libs = ["labthrow"]

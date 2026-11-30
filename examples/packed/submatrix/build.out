@@ -1,0 +1,2 @@
+verified 5 changed: 2 proven, 2 fuzzed
+built prog (compiler/codegen): 4 runtime checks left out (proven by `strata verify`), 17 kept

@@ -1,0 +1,10 @@
+# Accelerate's BLAS and Metal's MPS through `extern c`. Build the shim first:
+#   clang -O2 -fobjc-arc -dynamiclib -o lib/liblabgpu.dylib c/gpu.m \
+#     -framework Metal -framework MetalPerformanceShaders -framework Foundation \
+#     -install_name @rpath/liblabgpu.dylib
+# The second lib_dirs entry is the SDK's vecLib (`xcrun --show-sdk-path`).
+name = "gpu"
+
+[native]
+lib_dirs = ["lib", "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A"]
+libs = ["labgpu", "BLAS"]

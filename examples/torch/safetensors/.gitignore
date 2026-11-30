@@ -1,0 +1,6 @@
+*.strata
+!safetensors.strata
+!io/file_io.strata
+.strata/
+prog
+strata.log
