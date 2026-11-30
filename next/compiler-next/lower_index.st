@@ -22,7 +22,7 @@ pub type Entry =
   /// A type definition. Its values hold `tag` when it is a record, a tuple or `distinct`.
   | TypeEntry { pub module: ModulePath, pub definition: Definition, pub tag: Int }
   /// A member a sum declares over `inner`.
-  | MemberEntry { pub module: ModulePath, pub inner: Expression, pub tag: Int }
+  | MemberEntry { pub module: ModulePath, pub owner: Definition, pub inner: Expression, pub tag: Int }
   | AtomEntry { pub tag: Int }
   | ConstantEntry { pub home: Home }
 
@@ -132,7 +132,7 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
                 member_key := Key { module: _path, id }
                 mut _index.named.insert(module_text(_path) + "." + member_name, member_key)
                 mut _index.names.insert(key_text(member_key), member_name)
-                mut _index.entries.insert(key_text(member_key), MemberEntry { module: _path, inner, tag: member_tag(mut _tags, core, member_name) })
+                mut _index.entries.insert(key_text(member_key), MemberEntry { module: _path, owner: _definition, inner, tag: member_tag(mut _tags, core, member_name) })
               },
               Atom { id } => {
                 member_name := _source.names.get(id) or ""

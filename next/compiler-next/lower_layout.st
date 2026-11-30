@@ -158,3 +158,15 @@ pub fn constant_value_start(_top: Definition) -> Int {
     _ => 0,
   }
 }
+
+/// The node of each type parameter of an impl.
+pub fn impl_type_parameters(_top: Definition) -> List[Int] {
+  mut nodes: List[Int] = []
+  match _top.form {
+    Impl { type_parameters, .. } => {
+      _ := type_parameter_nodes(type_parameters, 0, mut nodes)
+    },
+    _ => {},
+  }
+  nodes
+}
