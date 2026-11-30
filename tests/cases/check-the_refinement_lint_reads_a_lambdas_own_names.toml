@@ -1,0 +1,15 @@
+# The lint that turns an `ensures` naming only the result into a refinement
+# leaves alone one where the result's name is a lambda's own parameter.
+
+[[step]]
+save = "r.strata"
+text = '''
+fn pair() -> (front: Int, back: List[Int])
+  ensures [1, 2].all(back -> back > 0) {
+  (1, [3])
+}
+'''
+
+[[step]]
+strata = ["--file", "r.strata", "check"]
+lacks = ["only constrains"]
