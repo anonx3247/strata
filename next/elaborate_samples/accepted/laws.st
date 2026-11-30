@@ -52,3 +52,20 @@ fn checked(numbers: List[Int]) -> Int {
   assert len(numbers + numbers) == len(numbers) + len(numbers) by append_length(a: numbers, b: numbers)
   len(numbers)
 }
+
+trait Combine: Eq {
+  fn combine(self, _other: Self) -> Self
+  /// Combining is associative.
+  law combine_associative(_a: Self, _b: Self, _c: Self)
+    holds _a.combine(_b).combine(_c) == _a.combine(_b.combine(_c))
+}
+
+/// A generic law names the laws of its bounds.
+law combine_four[T: Combine](_a: T, _b: T, _c: T, _d: T)
+  holds _a.combine(_b).combine(_c).combine(_d) == _a.combine(_b.combine(_c.combine(_d)))
+  by {
+    simplify by combine_associative
+    simplify by Combine.combine_associative
+    Combine.combine_associative(_a, _b, _c)
+    combine_associative(_b, _c, _d)
+  }

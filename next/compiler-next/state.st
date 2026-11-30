@@ -81,6 +81,8 @@ pub type State = {
   // the `scope` blocks, task bodies and arenas open around the code at hand
   pub scopes: Int,
   pub task_depth: Int,
+  // the loops open around the innermost task's body, where it was spawned
+  pub loops_around_task: Int,
   pub arenas: Int,
   // the names `frozen … as name` binds, each with the scopes open where it was bound
   pub frozen_names: List[FrozenName],
@@ -219,6 +221,7 @@ pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> 
     used_fields: [],
     scopes: 0,
     task_depth: 0,
+    loops_around_task: 0,
     arenas: 0,
     frozen_names: [],
     linear: [],
@@ -256,6 +259,7 @@ pub fn begin_definition(mut _state: State, _id: Id) {
   mut _state.used_fields = []
   mut _state.scopes = 0
   mut _state.task_depth = 0
+  mut _state.loops_around_task = 0
   mut _state.arenas = 0
   mut _state.frozen_names = []
   mut _state.linear = []
