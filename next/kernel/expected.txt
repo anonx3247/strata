@@ -1,0 +1,62 @@
+base library: 21 constants, 7 inductive types
+proven   Natural.add_zero
+proven   Natural.add_successor
+proven   Natural.add_commutative
+proven   Natural.add_associative
+proven   List.append_associative
+proven   List.length_append
+proven   List.append_empty
+proven   fact_closes_the_goal
+proven   hypothesis_rewrites
+proven   chain_of_equalities
+proven   lemma_then_fact
+proven   witness_for_exists
+proven   assumed_condition
+proven   unfolded_not
+proven   Integer.add_zero_by_arithmetic
+proven   Integer.add_commutative_by_arithmetic
+proven   Integer.rearranged
+proven   Integer.cancelled
+proven   Integer.bounds_chain
+proven   Integer.doubled_bound
+proven   Integer.equality_as_bound
+proven   Integer.squeezed
+proven   Integer.from_contradiction
+refused  false: a <= a - 1: arithmetic
+refused  false: a + b == a: arithmetic
+refused  false: a <= b gives b <= a: arithmetic
+refused  false: a <= b gives b <= a, by auto: auto
+refused  false by compute: compute
+refused  false by simplify: the end of the proof
+refused  false by simplify by a law: the end of the proof
+refused  false by arithmetic: arithmetic
+refused  false by nonlinear: nonlinear
+refused  false by bits: bits
+refused  false by auto: auto
+refused  false by trust: assume
+refused  false by no step: the end of the proof
+refused  false by a fact: a fact
+refused  false by a forged fact: a fact
+refused  false by induction: auto
+refused  false by a chain: auto
+refused  false by a witness: witness
+refused  false by a lemma: auto
+refused  false by unfold: the end of the proof
+refused  false by assume: assume
+holds    the kernel refuses a forged proof term
+holds    Type is not of type Type
+holds    a free variable is refused
+holds    a value of the wrong type is refused
+holds    a declared proof of False is refused
+holds    a declared family of types is taken
+holds    a type used to the left of an arrow in its own field is refused
+holds    a field larger than its type is refused
+holds    3 <= 2 is no literal fact
+holds    2 <= 3 is refuted by no literal fact
+holds    a negative level is refused
+holds    axioms_are_statements, for each axiom
+holds    inferred_type_checks, for each constant's value
+holds    define_keeps_constants and define_adds_its_constant, for each constant
+holds    steps_agree_with_kernel and theorem_is_well_typed, on a law
+holds    instantiate_undoes_lift, on a sample
+0 failures
