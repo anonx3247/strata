@@ -329,7 +329,7 @@ The parser reads the tokens of section 1 into a tree of section 3. This section 
 
 `parse` gives a tree of core nodes, with `Inferred` where a type was left out (section 3.7). `desugar` turns each sugar into its core form, by syntax alone. `elaborate` checks the tree (section 6), fills in what inference gives (types, constructors, call targets) and stores it. `print` writes a stored tree as text, under a reader's settings.
 
-1. Parsing only ever turns sugar into core. A hand-written `match` is stored as a `match`, even when it has a handler's shape.
+1. Parsing only ever turns sugar into core. A hand-written `match` is stored as a `match`, even when it is written like a handler.
 2. Choosing sugar is the printer's: it writes a sugar, or leaves out a type or a constructor, only where reading the text back gives the same tree.
 3. A type or a constructor left out is inference, not sugar.
 4. No parse depends on types. Where a form could mean two things, the grammar decides by its tokens alone. What names and types settle is `elaborate`'s, after parsing, and the parsed tree keeps the form as written until then: the constructors left out (section 6.4), a call's target, a bare argument's pun (section 2.6), a spread `...r` (which fields `r` gives), `x[a, b]` as a type application or an index, and which conversion a call names (section 12.4).
@@ -577,7 +577,7 @@ place        = identifier { "." identifier | "[" expression { "," expression } "
 - A comparison's operands are `piped`, so a comparison is never an operand of another without parentheses; `less` chains and `greater` chains are the one form that reads several.
 - In the head of `if`, `while`, `match` and `for` (between the keyword and its block), `record` and the `named_type { … }` pattern are not read: `{` starts the block (below).
 - `identifier ":" type` in a pattern tests the value's type and binds it narrowed (`e: NotFound`). In a `record`, `identifier ":"` is a field.
-- A bare name in a pattern is a constant when it names an atom or another value in scope (`None`), and a new binding otherwise (`x`). By section 5.6 atoms are capitalised and bindings aren't, so a reader sees which; `elaborate` decides by what the name refers to.
+- A bare name in a pattern is a constant when it refers to an atom or another value in scope (`None`), and a new binding otherwise (`x`). By section 5.6 atoms are capitalised and bindings aren't, so a reader sees which; `elaborate` decides by what the name refers to.
 - A refinement's predicate runs as far as an expression can, so a refined member of a sum is parenthesized: `(Int where it > 0) | String`. A parenthesized type is grouping: `-> ({ x: f64 })` gives a structural record as a result, where a bare `{` would open the body.
 - A `type_value` is read as a type when its tokens form one whole type, and as an expression otherwise (`Record { … }` in a type function).
 - In `type X = | A | B`, a name in scope is that type, and any other declares a new atom of the module. A misspelt type therefore becomes an atom nobody uses, which R4 reports (section 6.1).
@@ -586,7 +586,7 @@ place        = identifier { "." identifier | "[" expression { "," expression } "
 - A handler's `identifier block` is the binding form only for a lowercase identifier; an uppercase one is a `tight` value followed by a block (section 2.9).
 - `return` with a value is `primary` here, but as a handler's operand only the bare jumps are allowed; `break` and `continue` never take a value.
 - A `tight` operand's `primary` is never a lambda: `x or a -> b` is an error, written `x or (a -> b)`.
-- In an expression, `{` starts a block. A structural record literal names each field, `{ x: 1, y: 2 }` (no puns), so `{ x }` is a block giving `x`, and `{}` an empty block. A `{` whose first item is `name:` followed by an expression and then `,` or `}` is a structural record; one whose first item holds `=` or `:=` at its top level is a block. After `except {` or `or {`, the arms form when the first item holds `=>` at its top level, else the block form.
+- In an expression, `{` starts a block. A structural record literal writes each field's name, `{ x: 1, y: 2 }` (no puns), so `{ x }` is a block giving `x`, and `{}` an empty block. A `{` whose first item is `name:` followed by an expression and then `,` or `}` is a structural record; one whose first item holds `=` or `:=` at its top level is a block. After `except {` or `or {`, the arms form when the first item holds `=>` at its top level, else the block form.
 - A `Bind`'s pattern can't fail: a tuple, a record, a name. A pattern that can (`Some(v) := opt`) is an error; write `v := opt or …`, or a `match`. A type test is never a `Bind`'s pattern.
 - A prefix `mut` marks the last call of the chain it stands before: `mut a.f().g()` marks `g`; `f`'s mark needs parentheses, `(mut a.f()).g()`.
 - A pattern in parentheses with no comma is grouped, never a one-element tuple: `(Circle { r })` is the record pattern.
@@ -1528,11 +1528,11 @@ module_path  = identifier { "." identifier } ;
 
 Examples: `use orders`, `use std.time as t`, `use money.{Money, Currency as Cur}`, `use std.time.Clock`.
 
-- A `module_path` whose first part is the name of a module or folder of the package names a module of the package (`use orders`, `use billing.invoice`). One whose first part is a dependency's name, `core` or `std` names a module of that package (`use money.rates`, `use std.time`).
+- A `module_path` whose first part is the name of a module or folder of the package refers to a module of the package (`use orders`, `use billing.invoice`). One whose first part is a dependency's name, `core` or `std` names a module of that package (`use money.rates`, `use std.time`).
 - A package may also name its own modules through its own name: inside std, `use std.json` is `use json`. The printer writes the short form.
 - A dependency named like a top-level module or folder of the package is refused when `strata.toml` is read, naming both, so no `use` is ever ambiguous.
 - `use m` puts the name of its last part (`time` for `use std.time`), or its alias, in scope as a module name. `m.x` then refers to the `pub` definition `x` of `m`.
-- `use m.{x, y as z}` puts `x` and `z` in scope as the definitions `x` and `y` of `m`, which must be `pub`. `use m.x`, whose last part names a definition rather than a module, is the same as `use m.{x}`.
+- `use m.{x, y as z}` puts `x` and `z` in scope as the definitions `x` and `y` of `m`, which must be `pub`. `use m.x`, whose last part is a definition rather than a module, is the same as `use m.{x}`.
 - An import used nowhere is an error at edit, naming the import.
 
 ### 5.3 What a name refers to
@@ -1781,7 +1781,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f.
 - **Type functions.** A `type` definition with parameters whose value is an expression computes a type while compiling. It must be proven to terminate when it is stored (section 8). A type it makes is identified by the function's key and its arguments' keys: `Patch[User]` is the same type wherever it is written.
 - **`comptime`.** A `comptime` parameter is a value known while compiling. `comptime e` evaluates `e` while compiling; an expression that can't be is an error where it is. `comptime for` unrolls a loop over a list known while compiling.
 - **Keys and hashes while compiling**. `key_of(x)` gives the `Key` of what `x` names: a definition (`key_of(area)`, `key_of(Point)`), a type or atom declared in a sum (`key_of(Circle)`), or a field (`key_of(Point.x)`). `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` give a definition's hashes (section 4.7). Each is evaluated while compiling and gives a constant that run-time code may use. Applied to anything without an id (a local, an expression), it is an error where it is written.
-  - A key is stable through edits and renames, so it names the same definition in the proof kernel (section 8), in derived code and in stored data, one to one.
+  - A key is stable through edits and renames, so it refers to the same definition in the proof kernel (section 8), in derived code and in stored data, one to one.
   - Reading a hash makes that definition a dependency of the reader, so a change to it is seen through the reader's stamp. A definition can't read the hash of itself or of a definition that depends on it.
   - `Key` is a core type with `Eq` and `Hash` (section 12).
 
@@ -1824,7 +1824,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f.
 - Two `mut` arguments of one call can't overlap, and a `mut` argument can't overlap another argument of the call: `f(mut xs[i], len(xs))` is an error; bind `n := len(xs)` first.
 - No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
 - **Mutability belongs to the variable**. A `mut` variable reaches everything it holds: its fields, its elements, their fields. There is no `mut` inside a type (`List[mut T]`) or a comprehension. Fields that must never change are kept so by the type's API, not by a mark.
-- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument names the list, changed by the callee, and set back with `Index.set` after the call.
+- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument refers to the list, changed by the callee, and set back with `Index.set` after the call.
 - `Shared[T]` and `Weak[T]` are section 10's, and so is `Owned[T]` (section 10.7, to try in the lab), whose moves are written `move x` and checked by the same path analysis as section 9.3's duty to close.
 
 ### 6.12 Laws
@@ -2182,7 +2182,7 @@ Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges'
   - by rung 1: nothing more; the static step is deterministic and is run again to check;
   - by rung 2: the facts the solver used (its unsat core), each named by origin, stamp and a hash of its term, so the solver is asked again on those facts alone;
   - by rung 3: the kernel term, checked again by `kernel_core`.
-- **Tying it to the executable.** The certificate names the executable's SHA-256, the compiler's version and hash, and the code hash of every definition compiled into it. A build is reproducible: its bytes depend only on the code and the compiler. So a reader rebuilds from the source, compares the hash, and checks the proofs. Signing a certificate is outside this specification.
+- **Tying it to the executable.** The certificate records the executable's SHA-256, the compiler's version and hash, and the code hash of every definition compiled into it. A build is reproducible: its bytes depend only on the code and the compiler. So a reader rebuilds from the source, compares the hash, and checks the proofs. Signing a certificate is outside this specification.
 - `strata check-certificate NAME.certificate` does that check and reports each proof that doesn't replay.
 
 ### 8.9 Nodes
@@ -2673,7 +2673,7 @@ frozen routes as shared {
 ```
 
 - **When to use one.** Many tasks read one large value that doesn't change: a server's routes and settings, a search index queried by several workers, a game's static map. Small values, values one task uses, and data that changes (an actor's) don't need it. A frozen value lives as long as its block: a snapshot published again and again (an actor's state for readers) needs another form, to settle with the memory trial.
-- `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's shape and size.
+- `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's structure and size.
 - Blocks of a frozen region are never counted. Any task may read `name`: a `spawn` captures it, and a channel sends it, without a copy.
 - `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
 - A value holding a channel end or a task handle can't be frozen.
@@ -2782,7 +2782,7 @@ extern c fn edit_distance(a, b: String) -> s32 where it >= 0
 extern c blocking fn sqlite3_step(statement: Statement) -> s32
 ```
 
-- An `extern c` declaration names a C function by its symbol, with a signature and contracts and no body. Section 5.5's rule holds: it isn't `pub`, and its module, or a binding (section 11.2), wraps it.
+- An `extern c` declaration declares a C function by its symbol, with a signature and contracts and no body. Section 5.5's rule holds: it isn't `pub`, and its module, or a binding (section 11.2), wraps it.
 - **Values that cross:**
 
 | Strata | C |
@@ -2873,7 +2873,7 @@ law versions_agree()
   by assume
 ```
 
-  - An `extern` written there replaces the generated declaration of the same name. `edit` checks that it agrees with the library: the same number of parameters, and each, and the result, of the same C shape (a number of the same width, or a pointer: a `String`, a `CString` where the header has `char *`, a handle or an `Option` of one).
+  - An `extern` written there replaces the generated declaration of the same name. `edit` checks that it agrees with the library: the same number of parameters, and each, and the result, of the same C form (a number of the same width, or a pointer: a `String`, a `CString` where the header has `char *`, a handle or an `Option` of one).
   - For C, a note may also add an `extern` for a function the binding left out (one whose parameter doesn't cross, such as `sqlite3_prepare_v2`'s `const char **`), since `extern c` may be written anywhere.
   - A function a note names as a handle's `close` leaves the capability: only the `Resource` calls it, so no handle is freed twice.
   - An `impl` there may implement a trait for the binding's types, as if written in the binding.
@@ -3143,7 +3143,7 @@ law range_len(a, b: Int)
 
 ## 13. The standard library
 
-std is the package above core that programs import by `use std.…`. It is written in Strata, and reaches the outside world only through capabilities. This section gives its shape; each module's own documentation gives the rest.
+std is the package above core that programs import by `use std.…`. It is written in Strata, and reaches the outside world only through capabilities. This section gives its outline; each module's own documentation gives the rest.
 
 ### 13.1 Capabilities
 
