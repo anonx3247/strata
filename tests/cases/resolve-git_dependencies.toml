@@ -56,7 +56,7 @@ lacks = ["error"]
 run = ["cmp", "lock.before", "app/strata.lock"]
 
 [[step]]
-strata = ["update", "app"]
+strata = ["--file", "app", "update"]
 env = { "STRATA_CACHE" = "$TMP/cache" }
 
 [[step]]

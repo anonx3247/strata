@@ -348,7 +348,7 @@ fn room_left(q: Bounded) -> Natural { q.capacity() - q.size() }   // proven by t
 ```
 
 - Contracts name a model as a field (`self.items`, `q.items`). Code never reads one: it calls the trait's methods.
-- A contract that names a model is proven by `verify` but not checked at run time, since that would compute the model on every call.
+- A contract that names a model is checked like any other: left out where `verify` proves it, else checked at run time, which computes the model on every call.
 - `examples/bank.strata` (a ledger with a law about transfers) and `examples/orders.strata` (a store of orders) are larger examples. The [reference](language-reference.md#traits) has the rules.
 
 **Capabilities are traits.** Strata has no separate effect system. A backend such as a database, queue, console or clock is a trait. Code that uses one takes an implementation as a parameter or stores it in a field: `fn ship(mut db: Db, ...)`, `type PrintWorker = { console: Console }`. A trait used as a type means "any implementation": `db: Db` is shorthand for `fn ship[D: Db](db: D, ...)`. Name the type parameter only when it must link several types, as in `combine_all[T: Combine](first: T, rest: List[T]) -> T`. A method that changes its receiver takes `mut self` (`fn save(mut self, o: Order)`). Tests pass a `mock Db`. Iterators and tasks are separate language features (see Iterators and Tasks).
@@ -686,7 +686,8 @@ loop {
       Some(x) => run(x),
       None => break,
     },
-    results.send(last) => {
+    results.send(last) as result => {
+      result except break
       sent += 1
     },
     await download as d => show(d),
@@ -694,7 +695,7 @@ loop {
 }
 ```
 
-An arm is `rx.recv()` (its `as` name is an `Option`), `tx.send(v)` (nothing to name) or `await h` (the task's result). An arm that is not chosen has no effect: its value is not sent, and the task it awaits keeps running. A `recv` on an ended channel is always ready and yields `None`, so a loop over several channels can tell when each one ends. When several arms are ready, which one runs is unspecified.
+An arm is `rx.recv()` (its `as` name is an `Option`), `tx.send(v)` (its `as` name, which a send arm must have, is the `Result[(), NoReceiver]`: `Err` once no receiver is left, and then the arm is ready at once) or `await h` (the task's result). An arm that is not chosen has no effect: its value is not sent, and the task it awaits keeps running. A `recv` on an ended channel is always ready and yields `None`, so a loop over several channels can tell when each one ends. When several arms are ready, which one runs is unspecified.
 
 ### `race`
 

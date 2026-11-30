@@ -1,0 +1,31 @@
+# A view parses back: an assignment through an element whose index is named
+# first, alone in a block (`if c { out[u.k] = v }`), and comprehensions
+# stored with core's functions by their own names (`map`, `fold`, `filter`),
+# as compiler/'s `tree` and `locate` are.
+
+[[step]]
+save = "main.strata"
+text = '''
+type Use = { k: Int }
+
+fn bump(xs: List[Int], u: Use) -> List[Int] {
+  mut out := xs
+  if u.k >= 0 && u.k < len(out) {
+    out[u.k] = out[u.k] + 1
+  }
+  out
+}
+
+fn main() {
+  print(bump([1, 2], Use { k: 1 }))
+}
+'''
+
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" --file main.strata view main --proofs > a.st && \"$STRATA\" --file b.strata edit --as-given --proofs < a.st > /dev/null 2>&1; \"$STRATA\" --file b.strata view main --proofs | diff - a.st && grep -c 'index_' a.st"]
+any_code = true
+out = "0\n"
+
+[[step]]
+run = ["sh", "-c", "for m in tree locate variance; do \"$STRATA\" --file \"$ROOT/compiler\" view $m --proofs > $m.st; \"$STRATA\" --file $m.strata edit --as-given --proofs < $m.st 2>&1 | grep 'parse error'; \"$STRATA\" --file $m.strata view main --proofs | diff -q - $m.st; done; echo done"]
+out = "done\n"

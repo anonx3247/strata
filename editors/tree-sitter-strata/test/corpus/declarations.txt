@@ -821,6 +821,40 @@ extern python "text_utils" fn slugify(title: String) -> Result[String, PythonErr
         (type_identifier)))))
 
 ================================================================================
+extern c, blocking and noalloc
+================================================================================
+
+extern c fn wait_flag(ms: I64) -> Bool
+  blocking
+
+extern c fn add(a: I64, b: I64) -> I64 noalloc
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (extern_declaration
+    (identifier)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (contract))
+  (extern_declaration
+    (identifier)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type_identifier))
+      (parameter
+        (identifier)
+        (type_identifier)))
+    (type_identifier)
+    (contract)))
+
+================================================================================
 Structural types and anonymous records
 ================================================================================
 

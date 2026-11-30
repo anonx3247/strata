@@ -28,9 +28,7 @@ stdout = '''
 ✓ count                    proven (1 check)
 ✓ checks                   proven (2 checks)
 ✓ masks                    proven (1 check)
-✗ shifts                   Runtime violation (found by the solver)
-    input:   0, -1
-    `<<` by a negative number of bits (stack: shifts)
+✓ shifts                   proven (nothing to check)
 ✓ greet                    proven (1 check)
 ✓ bump                     proven (1 check)
 ✓ use_bump                 proven (5 checks)
@@ -48,9 +46,7 @@ stdout = '''
 ✓ lits                     proven (nothing to check)
 ✓ masked                   proven (1 check)
 ✓ bounded                  proven (1 check)
-✗ neg_shift                Runtime violation (found by the solver)
-    input:   0
-    `>>` by a negative number of bits (stack: neg_shift)
+✓ neg_shift                proven (nothing to check)
 ✓ chain                    proven (2 checks)
 ✗ wrong_chain              Refinement violation (found by the solver)
     input:   5
@@ -538,7 +534,6 @@ stdout = '''
     input:   Item { name: "", qty: 0 }, -1
     constructing `Item`: Item.qty: -1 does not satisfy `Natural` (where it >= 0) (stack: Item.restock)
 ✓ Color.to_json            proven (nothing to check)
-    may not terminate: it calls `to_json_at`, which may not terminate
 ✓ Color.to_json_at         proven (nothing to check)
 ✓ Color.from_json_at       proven (nothing to check)
     may not terminate: it calls `std.json.tag_of`, which may not terminate

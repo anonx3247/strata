@@ -73,4 +73,4 @@ fn main() {
 [[step]]
 strata = ["--file", "wrong.strata", "check"]
 fails = true
-has = ["error in main: refinement violated at compile time in argument `n` of `steps`: -1 does not satisfy `Natural` (where it >= 0)"]
+has = ["error in main: refinement violated at compile time in argument `n` of `steps`: -1 does not satisfy `types.Natural` (where it >= 0)"]

@@ -1,0 +1,26 @@
+# A `comptime` in a trait's default method is folded in each impl that
+# doesn't write the method (codegen refused the `comptime` before).
+
+[[step]]
+save = "p.strata"
+text = '''
+fn answer() -> Int {
+  41 + 1
+}
+
+trait T {
+  fn d(self) -> Int {
+    comptime answer()
+  }
+}
+
+impl T for Int {}
+
+fn main() {
+  print(3.d())
+}
+'''
+
+[[step]]
+strata = ["run", "p.strata"]
+out = "42\n"

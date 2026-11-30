@@ -1,0 +1,22 @@
+# A parameter read only in another parameter's refinement, or in the
+# result's, is used: no warning names it.
+
+[[step]]
+save = "p.strata"
+text = '''
+fn below(n: Int, xs: List[Int where it < n]) -> Int {
+  len(xs)
+}
+
+fn capped(limit: Int, x: Int) -> Int where it <= limit + x {
+  x
+}
+
+fn main() {
+  print(below(5, [1, 2]) + capped(3, 1))
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "check"]
+lacks = ["never used"]

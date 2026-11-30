@@ -1,0 +1,64 @@
+# smt: a function value given to a builtin that applies it (`xs.map(f)`)
+# gets each element checked against its parameter's type, as a call `f(x)`
+# does; a lambda's written parameter types too, and `fold`'s accumulator
+# on its first value and each result
+[[step]]
+save = "c.strata"
+text = '''
+fn apply_all(xs: List[Int], f: (Natural) -> Natural) -> List[Int] {
+  xs.map(f)
+}
+
+fn apply_valid(xs: List[Natural], f: (Natural) -> Natural) -> List[Natural] {
+  xs.map(f)
+}
+
+fn kept(xs: List[Int], f: (Natural) -> Bool) -> List[Int] {
+  xs.filter(f)
+}
+
+fn total(xs: List[Int], f: (Int, Natural) -> Int) -> Int {
+  xs.fold(0, f)
+}
+
+fn lambda_all(xs: List[Int]) -> List[Int] {
+  xs.map((x: Natural) -> x + 1)
+}
+
+fn sum_up(xs: List[Natural]) -> Int {
+  xs.fold(0, (acc: Natural, x) -> acc + x)
+}
+
+fn sum_down(xs: List[Int]) -> Int {
+  xs.fold(0, (acc: Natural, x) -> acc + x)
+}
+
+fn one(x: Int, f: (Natural) -> Natural) -> Natural {
+  f(x)
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "verify", "--no-cache", "--no-race", "--obligations"]
+out = '''
+fn apply_all
+  unknown argument 1 of a function value `map` applies: Natural
+fn apply_valid
+  proven argument 1 of a function value `map` applies: Natural
+  unknown result of `apply_valid`: List[Natural]
+fn kept
+  unknown argument 1 of a function value `filter` applies: Natural
+fn total
+  unknown argument 2 of a function value `fold` applies: Natural
+fn lambda_all
+  unknown argument `x` of a lambda: Natural
+fn sum_up
+  proven the first value of `fold`'s accumulator: Natural
+  proven a value of `fold`'s accumulator: Natural
+fn sum_down
+  proven the first value of `fold`'s accumulator: Natural
+  unknown a value of `fold`'s accumulator: Natural
+fn one
+  unknown argument 1 of a function value: Natural
+  proven result of `one`: Natural
+'''

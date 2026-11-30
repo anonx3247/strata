@@ -1,10 +1,10 @@
 # `strata cache` shows the own cache (STRATA_CACHE, here a scratch folder) folder by folder, an
 # older compiler's folder marked; `strata cache clean` refuses while another strata's scratch is
-# in use, `--obsolete` removes only what nothing reads (and the scratch of runs that ended), and
+# in use, `--obsolete` removes only what nothing reads (and the scratch of runs that ended, such as the `smt/PID` a SIGKILL leaves), and
 # a plain clean removes the whole own cache, never a release's shipped one
 
 [[step]]
-run = ["sh", "-c", "mkdir -p cache/objects cache/termination cache/run/999999 shipped/x && head -c 300000 /dev/zero > cache/objects/a && head -c 5000 /dev/zero > cache/termination/b && head -c 5000 /dev/zero > shipped/x/c"]
+run = ["sh", "-c", "mkdir -p cache/objects cache/termination cache/run/999999 cache/smt/999998 shipped/x && head -c 300000 /dev/zero > cache/objects/a && head -c 5000 /dev/zero > cache/termination/b && head -c 5000 /dev/zero > shipped/x/c"]
 
 [[step]]
 strata = ["cache"]
@@ -19,7 +19,7 @@ has = ["another strata is running (its scratch: build/", "--force", "code=2"]
 [[step]]
 strata = ["cache", "clean", "--obsolete"]
 env = { "STRATA_CACHE" = "$TMP/cache", "STRATA_SHIPPED_CACHE" = "$TMP/shipped" }
-has = ["removed termination (", "removed run/999999 (", "freed "]
+has = ["removed termination (", "removed run/999999 (", "removed smt/999998 (", "freed "]
 lacks = ["objects"]
 
 [[step]]

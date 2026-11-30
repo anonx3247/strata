@@ -1,9 +1,15 @@
 # std.time
 
-The clock, waiting, and timers in `select`.
-`main` asks for a `SystemClock`. A test asks for a `VirtualClock`, whose timeouts happen at once.
-
 ## Types
+
+### Instant
+
+```rust
+distinct type Instant = Int
+```
+
+Nanoseconds since the clock's own start. Only the difference of two
+instants means something.
 
 ### Duration
 
@@ -13,21 +19,14 @@ distinct type Duration = Int
 
 Nanoseconds.
 
-### Instant
-
-```rust
-distinct type Instant = Int
-```
-
-Nanoseconds since the clock's own start. Only the difference of two instants means something.
-
 ### SystemClock
 
 ```rust
 capability SystemClock {}
 ```
 
-The system's monotonic clock. Only the runtime makes one, for `main` and tests.
+The system's monotonic clock. Only the runtime makes one, for `main` and
+tests.
 
 ### VirtualClock
 
@@ -36,9 +35,12 @@ capability VirtualClock {}
 ```
 
 A clock for tests whose time jumps instead of passing.
-Each run (the program, or each test) has its own, at 0 at the start, shared by its tasks.
-When every task of the run waits and one waits on this clock, its time jumps to the nearest deadline.
-A test asks for it by name: `test "times out" (clock: VirtualClock) { … }`.
+Each run (the program, or each test) has its own, at 0 at the start,
+shared by its tasks.
+When every task of the run waits and one waits on this clock, its time
+jumps to the nearest deadline.
+A test asks for it by name: `test "times out" (clock: VirtualClock) { …
+}`.
 
 ## Traits
 
@@ -57,7 +59,8 @@ capability trait Clock {
 ```
 
 A source of time: `SystemClock`, `VirtualClock` or a mock.
-In a `select`, `clock.after(d) => …` is an arm that fires once `d` has passed since the `select` began.
+In a `select`, `clock.after(d) => …` is an arm that fires once `d` has
+passed since the `select` began.
 
 ## Functions
 

@@ -1,0 +1,38 @@
+# A root-module type named like a module of the package: `Point.origin`
+# would name both the type's method and the module's function (codegen
+# called the module's), so it is refused.
+
+[[step]]
+write = "p/strata.toml"
+text = "name = \"p\"\n"
+
+[[step]]
+module = "Point"
+into = "$TMP/p/"
+text = '''
+pub fn origin() -> Int {
+  5
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/p/"
+text = '''
+type Point = { x: Int }
+
+impl Point {
+  fn origin() -> Point {
+    Point { x: 3 }
+  }
+}
+
+fn main() {
+  print(Point.origin().x)
+}
+'''
+
+[[step]]
+strata = ["--file", "p", "check"]
+fails = true
+has = ["error in Point: `Point` names both a type of the root module and the module `Point`"]

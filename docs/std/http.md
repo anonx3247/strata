@@ -122,8 +122,12 @@ type Body = {
   /// Bytes left: of the `content-length`, or of the current chunk. -1: up
   /// to the end of the stream.
   left: Int,
-  /// Bytes read from the connection, not yet given out.
+  /// Bytes read from the connection; those before `start` were given out.
   pending: List[Int] = [],
+  /// Where the bytes not yet given out start in `pending`.
+  start: Natural = 0,
+  /// `pending` holds no `\n` from `start` up to here.
+  scanned: Natural = 0,
   ended: Bool = false,
 }
 ```
@@ -138,7 +142,24 @@ when done (`Body.close`).
 type Headers = List[(String, String)]
 ```
 
-Header fields, in order: a name given twice (two `set-cookie`s) is there twice.
+Header fields, in order: a name given twice (two `set-cookie`s) is there
+twice.
+
+### ServerLimits
+
+```rust
+type ServerLimits = {
+  /// Connections open at once. More wait in the listener's backlog.
+  connections: Positive,
+  /// The longest wait for the next request on a connection, read whole.
+  read: Duration,
+  /// The longest wait to send a response.
+  write: Duration,
+}
+```
+
+How long `serve` waits on a connection, and how many connections it
+keeps open.
 
 ## Methods
 
@@ -409,14 +430,14 @@ The largest body read: 64 MB.
 ### serve
 
 ```rust
-fn serve(listener: Listener, handler: (Request) -> Response) -> NetError
+fn serve(
+  listener: Listener,
+  handler: (Request) -> Response,
+  clock: Clock,
+) -> NetError
 ```
 
-Accepts connections on `listener` and answers each in a task of its
-own (`serve_connection`), until the listener is closed or the task is
-cancelled. Returns why it stopped.
-An `accept` the system refuses (no file descriptors left, say) is
-skipped after a pause of 10 ms, and the connection waits in the backlog.
+`serve_limited` with `server_limits()`.
 
 ### serve_connection
 
@@ -424,6 +445,8 @@ skipped after a pause of 10 ms, and the connection waits in the backlog.
 fn serve_connection(
   mut conn: Stream,
   handler: (Request) -> Response,
+  clock: Clock,
+  limits: ServerLimits,
 ) -> Result[Natural, NetError]
 ```
 
@@ -432,6 +455,10 @@ closes it or asks to (`connection: close`), then closes it. Returns how
 many requests were answered.
 
 - A request it can't read gets a 400 and ends the connection.
+- A request not read whole within `limits.read` ends the connection, as
+
+a response not sent within `limits.write` does.
+
 - Each request is handled in a supervised task, a thread of its own: a
 
 handler that panics gets the request a 500 and ends the connection.
@@ -528,3 +555,31 @@ fn write_head(mut conn: Stream, r: Response) -> Result[(), NetError]
 
 Writes the head of `r` alone, with the `content-length` of its body:
 the answer to a `HEAD` request.
+
+### server_limits
+
+```rust
+fn server_limits() -> ServerLimits
+```
+
+256 connections, 30 seconds to read a request and 30 to send a
+response.
+
+### serve_limited
+
+```rust
+fn serve_limited(
+  listener: Listener,
+  handler: (Request) -> Response,
+  clock: Clock,
+  limits: ServerLimits,
+) -> NetError
+```
+
+Accepts connections on `listener` and answers each in a task of its
+own (`serve_connection`), until the listener is closed or the task is
+cancelled. Returns why it stopped.
+At most `limits.connections` are open at once: the next waits in the
+backlog until one closes.
+An `accept` the system refuses (no file descriptors left, say) is
+skipped after a pause of 10 ms, and the connection waits in the backlog.

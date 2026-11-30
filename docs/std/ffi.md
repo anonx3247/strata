@@ -16,13 +16,21 @@ derivable(Function) trait C {
 }
 ```
 
-A function C code calls. A library built with `strata build --lib` exports it under its own name and declares it in the library's header, `<name>.h`.
+A function C code calls. A library built with `strata build --lib` exports
+it under its own name and declares it in the library's header, `<name>.h`.
 The types that cross are `extern c`'s:
 
-- `I8` … `U64` as `int8_t` … `uint64_t`, `Float` as `double`, `Bool` as `bool`, `()` as `void`
-- `String` as a NUL-terminated copy: `const char *` in, and a `char *` out that the caller frees with `free`
-- an `extern c type` handle as `void *`, and an `Option` of one as NULL for `None`
+- `I8` … `U64` as `int8_t` … `uint64_t`, `Float` as `double`, `Bool` as
 
+`bool`, `()` as `void`
+
+- `String` as a NUL-terminated copy: `const char *` in, and a `char *` out
+
+that the caller frees with `free`
+
+- an `extern c type` handle as `void *`, and an `Option` of one as NULL
+
+for `None`
 A function with another type, or with type parameters, can't be derived.
 
 ### Python
@@ -36,8 +44,10 @@ derivable(Function) trait Python {
 }
 ```
 
-A function Python calls. A library built with `strata build --lib` exports it as `NAME_json`, which takes and returns JSON (`json_call`).
-The library's Python module, `<name>.py`, wraps it in a typed function, with a class for each record and union that crosses.
+A function Python calls. A library built with `strata build --lib` exports
+it as `NAME_json`, which takes and returns JSON (`json_call`).
+The library's Python module, `<name>.py`, wraps it in a typed function,
+with a class for each record and union that crosses.
 
 ### TypeScript
 
@@ -66,10 +76,26 @@ in Node, Bun, Deno and browsers with no native code.
 fn json_call(comptime f: Type, args: String) -> String
 ```
 
-Calls `f` with `args`, a JSON object of its arguments by name, and returns its answer as JSON.
+Calls `f` with `args`, a JSON object of its arguments by name, and returns
+its answer as JSON.
 
-- Each argument is read with its type's `Json`, refinements checked. An `Option` left out is `None`.
-- The answer is `{"ok": RESULT}` or `{"error": {"kind": K, "message": M}}`.
-- K is `"json"` when `args` isn't JSON, and `"arguments"` when it isn't an object or an argument is missing, unknown, of the wrong type or breaks its refinements.
-- K is `"result"` for a result JSON can't hold, such as an integer past 2^53.
-- K is `"err"` for the function's own `Err`, whose value is also in `"value"` as JSON.
+- Each argument is read with its type's `Json`, refinements checked. An
+
+`Option` left out is `None`.
+
+- The answer is `{"ok": RESULT}` or `{"error": {"kind": K, "message":
+
+M}}`.
+
+- K is `"json"` when `args` isn't JSON, and `"arguments"` when it isn't an
+
+object or an argument is missing, unknown, of the wrong type or breaks its
+refinements.
+
+- K is `"result"` for a result JSON can't hold, such as an integer past
+
+2^53.
+
+- K is `"err"` for the function's own `Err`, whose value is also in
+
+`"value"` as JSON.
