@@ -543,3 +543,42 @@ impl[T] Set[T] {
     self.items
   }
 }
+
+impl[T] Eq for List[T] {
+  fn eq(self, other: List[T]) -> Bool {
+    if self.length != other.length {
+      return false
+    }
+    mut at: Int = 0
+    for item in self {
+      if !(item == other.item(at)) {
+        return false
+      }
+      at += 1
+    }
+    true
+  }
+}
+
+impl[K, V] Eq for Dict[K, V] {
+  fn eq(self, other: Dict[K, V]) -> Bool {
+    if self.len() != other.len() {
+      return false
+    }
+    mut at: Int = 0
+    for key in self.held_keys {
+      place := other.place(key)
+      if place < 0 || !(self.held_values.item(at) == other.held_values.item(place)) {
+        return false
+      }
+      at += 1
+    }
+    true
+  }
+}
+
+impl[T] Eq for Set[T] {
+  fn eq(self, other: Set[T]) -> Bool {
+    self.len() == other.len() && self.items.all(item -> other.contains(item))
+  }
+}

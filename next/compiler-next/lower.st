@@ -15,7 +15,7 @@ use tree.{
 use program.{Package, PackageModule, Problem}
 use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode}
 use mir.{
-  Program, Routine, ForeignFunction, ValueType, Word, Bit,
+  Program, Routine, ForeignFunction, ValueType, Word, Bit, well_formed,
   WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress,
   WrappingAdd, Equal, LessSigned, LessUnsigned,
   Jump, Branch, ReturnValue, Unreachable,
@@ -1909,3 +1909,10 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
   }
   Ok(Program { functions: l.routines, externs: l.foreign.values(), texts: l.texts, entry: "strata$entry" })
 }
+
+/// What lowering gives is well formed: the types of the stored tree's values, all words, are the types the mid-level IR's instructions take.
+law lowering_is_well_formed(_packages: List[Package])
+  holds match lower_program(_packages) {
+    Ok(lowered) => well_formed(lowered),
+    Err(_) => true,
+  }

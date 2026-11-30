@@ -254,3 +254,32 @@ pub fn first_misfit(_program: Program) -> String? {
   }
   None
 }
+
+/// The names a routine calls or takes the address of.
+pub fn called_names(_routine: Routine) -> List[String] {
+  mut names: List[String] = []
+  for block in _routine.blocks {
+    for instruction in block.instructions {
+      match instruction.operation {
+        CallNamed { function, .. } => {
+          mut names.push(function)
+        },
+        FunctionAddress { function } => {
+          mut names.push(function)
+        },
+        _ => {},
+      }
+    }
+  }
+  names
+}
+
+/// Every name a well-formed program calls is one of its routines or foreign functions: so the LLVM text of it names only what it defines or declares.
+law calls_are_defined(_program: Program where well_formed(it), _routine: Routine, _name: String)
+  requires _program.functions.contains(_routine) && called_names(_routine).contains(_name)
+  holds signature_of(_program, name: _name) is Some
+
+/// In a well-formed program every routine fits: each value is defined once, before its uses in its block, with the type each use takes, and each block ends in one terminator that names blocks of the routine.
+law routines_fit(_program: Program where well_formed(it), _routine: Routine)
+  requires _program.functions.contains(_routine)
+  holds function_fits(_program, _routine)
