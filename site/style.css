@@ -44,6 +44,7 @@ hr.strata { border: 0; height: 1px; background: linear-gradient(90deg, transpare
 .pane .bar .count { font-weight: 600; padding: 1px 8px; border-radius: 999px; }
 .count.bad { background: #ff6b6b1f; color: var(--bad); }
 .count.ok { background: #5fd07a1f; color: var(--ok); }
+.count.illus { background: #8ea2ff1f; color: var(--accent, #8ea2ff); font-style: italic; margin-left: auto; }
 .pane .body { padding: 16px 18px; font: 13px/1.6 var(--mono); white-space: pre; overflow: auto; max-height: 560px; }
 .pane .body.wrap { white-space: pre-wrap; word-break: break-word; }
 .pane.tall .body { max-height: 720px; }
