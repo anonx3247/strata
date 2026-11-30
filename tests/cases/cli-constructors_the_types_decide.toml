@@ -1,0 +1,189 @@
+# The stored tree holds every constructor; `view` leaves out those the
+# types decide (R2: a generic sum's member whose field is a type parameter,
+# when exactly one takes the value; R3: a `distinct` type, from a value of
+# its underlying type, never from another `distinct` type), and `edit` puts
+# them back, so the text reads back as stored. A binding without a written
+# type keeps its constructor, and so does a `Result[String, String]`. R1
+# refuses definitions that add nothing; R4 makes a variant never used an
+# error in `build --release`.
+
+[[step]]
+write = "q/strata.toml"
+text = 'name = "q"'
+
+[[step]]
+module = "a"
+into = "$TMP/q/"
+text = '''
+pub type Expr = | IntLit(Int) | StrLit(String) | Neg(Expr)
+
+pub distinct type Key = Int | String
+
+pub distinct type Name = String
+
+pub type Box = { n: Int }
+
+pub type DivideByZero = { a: Int }
+
+pub fn div(a: Int, b: Int) -> Result[Int, DivideByZero] {
+  if b == 0 {
+    Err(DivideByZero { a })
+  } else {
+    Ok(a / b)
+  }
+}
+
+pub fn opt(n: Int) -> Option[Expr] {
+  Some(IntLit(n + 1))
+}
+
+pub fn deep(n: Int) -> Option[Option[Int]] {
+  Some(Some(n))
+}
+
+pub fn keys() -> List[Key] {
+  [Key(1), Key("a")]
+}
+
+pub fn okey() -> Option[Key] {
+  Some(Key(3))
+}
+
+pub fn name() -> Name {
+  Name("x")
+}
+
+pub fn untyped() -> Option[Int] {
+  x := Some(5)
+  x
+}
+
+pub fn both() -> Result[String, String] {
+  Ok("a")
+}
+
+impl Box {
+  fn get(self) -> Option[Int] {
+    if self.n > 0 {
+      Some(self.n)
+    } else {
+      None
+    }
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "q", "view", "a"]
+capture = "shown.st"
+has = [
+  "  if b == 0 {\n    DivideByZero { a }\n  } else {\n    a / b\n  }",
+  "  IntLit(n + 1)\n",
+  "  Some(n)\n",
+  "  [1, \"a\"]",
+  "  3\n",
+  "  \"x\"\n",
+  "  x := Some(5)\n",
+  "  Ok(\"a\")\n",
+  "      self.n\n    } else {\n      None",
+]
+
+[[step]]
+strata = ["--file", "q", "edit", "a"]
+from_tmp = "shown.st"
+has = ["no changes: every definition given is as stored"]
+
+[[step]]
+module = "a"
+into = "$TMP/q/"
+text = '''
+pub fn other() -> Key {
+  name()
+}
+'''
+fails = true
+has = ["expected `a.Key`, found `a.Name`"]
+
+[[step]]
+write = "r/strata.toml"
+text = 'name = "r"'
+
+[[step]]
+module = "b"
+into = "$TMP/r/"
+text = '''
+pub type Bar
+
+pub type Plain = Int | String
+
+pub type One = Int | Bar
+
+pub type Two = Bar | Int
+
+pub type Wrapped = List[Int]
+
+pub type Reused = None | Bar
+
+pub distinct type Kept = Int | String
+'''
+fails = true
+has = [
+  "R1a: `Plain` has no member of its own module",
+  "R1b: `One` and `b.Two` are the same union",
+  "R1c: `type Wrapped = List[Int]` hides what it is",
+  "R1d: `Reused` lists `None`, an atom of `core.types`, by itself",
+]
+
+[[step]]
+write = "s/strata.toml"
+text = 'name = "s"'
+
+[[step]]
+module = "main"
+into = "$TMP/s/"
+text = '''
+type Mood = | Happy | Sad
+
+fn main() {
+  m := Happy
+  print(m is Happy)
+}
+'''
+has = ["variant `Sad` of `Mood` is never used"]
+
+[[step]]
+dir = "s"
+strata = ["build", "--release", "-o", "prog"]
+fails = true
+has = ["variant `Sad` of `Mood` is never used"]
+
+# a handler's fallback is a place, and so is a `return` written in it
+[[step]]
+write = "h/strata.toml"
+text = 'name = "h"'
+
+[[step]]
+module = "a"
+into = "$TMP/h/"
+text = '''
+pub distinct type Key = Int | String
+
+pub fn first_or_three(keys: List[Key]) -> Key {
+  get(keys, 0) or 3
+}
+
+pub fn parsed(s: String) -> Result[Int, String] {
+  n := parse_int(s) or { return "not a number" }
+  n + 1
+}
+'''
+
+[[step]]
+strata = ["--file", "h", "view", "a"]
+capture = "handlers.st"
+has = ["  get(keys, 0) or 3\n", "  n := parse_int(s) or { return \"not a number\" }\n  n + 1\n"]
+
+[[step]]
+strata = ["--file", "h", "edit", "a"]
+from_tmp = "handlers.st"
+has = ["no changes: every definition given is as stored"]

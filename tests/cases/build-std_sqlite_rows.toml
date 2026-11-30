@@ -15,9 +15,9 @@ run = ["./prog"]
 memory = true
 stdout = '''
 CREATE TABLE IF NOT EXISTS "note" ("id" INTEGER PRIMARY KEY NOT NULL, "text" TEXT NOT NULL)
-1
+KeyValue(1)
 Ok(true)
-Ok(Some(Row { values: [1, "tea"] }))
+Ok(Some(Row { values: [Some(SqlValue(1)), Some(SqlValue("tea"))] }))
 Ok(true)
 Ok(None)
 Ok(false)

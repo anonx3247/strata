@@ -1,4 +1,4 @@
-type K = Int | String
+type K = Int | String | NoKey
 
 type Row = { key: (String, K) }
 

@@ -256,15 +256,15 @@ type ParseError =
 
 fn parse_qty(s: String) -> Result[Quantity, ParseError] {
   if trim(s) == "" {
-    return Err(Blank)
+    return Blank
   }
   match parse_int(trim(s)) {
     Some(n) => if 1 <= n && n <= 99 {
-      Ok(n)
+      n
     } else {
-      Err(NotANumber { text: s })
+      NotANumber { text: s }
     },
-    None => Err(NotANumber { text: s }),
+    None => NotANumber { text: s },
   }
 }
 
@@ -272,11 +272,11 @@ fn parse_qty(s: String) -> Result[Quantity, ParseError] {
 // e?  : the Some value, or return None from this function.
 fn double_qty(s: String) -> Result[Int, ParseError] {
   q := parse_qty(s)!
-  Ok(q * 2)
+  q * 2
 }
 
 fn first_upper(words: List[String]) -> Option[String] {
-  Some(to_upper(words.find(w -> w != "")?))
+  to_upper(words.find(w -> w != "")?)
 }
 
 // Handle it here instead. A Result: `e except fallback`, or `e except err { … }`.
@@ -506,9 +506,9 @@ fn ship(
     Pending { id, lines } => {
       o := Shipped { id, lines, tracking }
       mut db.save(o)
-      Ok(o)
+      o
     },
-    _ => Err(NotPending),
+    _ => NotPending,
   }
 }
 

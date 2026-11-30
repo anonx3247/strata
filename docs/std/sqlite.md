@@ -37,11 +37,12 @@ A column of a table, as `CREATE TABLE` declares it.
 ### SqlValue
 
 ```rust
-type SqlValue = KeyValue | Float | Bool | Null
+type SqlValue = KeyValue | Float | Bool
 ```
 
-A value crossing to SQLite or back: SQLite's storage classes, plus `Bool`.
-A `Bool` is stored as 0 or 1 and read back as an `Int`.
+A value crossing to SQLite or back: what SQLite stores, plus `Bool`.
+A `Bool` is stored as 0 or 1 and read back as an `Int`. A value that
+may be NULL is an `Option[SqlValue]`, `None` for NULL.
 Not supported: blobs. SQL's `hex` and `unhex` pass them as text.
 
 ### KeyValue
@@ -54,14 +55,6 @@ A key as the model `Database.rows` holds it: a key of one integer
 column its value (a `Bool`'s 0 or 1), of one text column its text, any
 other (a `REAL` column, a key of several columns) its values written out
 (`[1, "a"]`).
-
-### Null
-
-```rust
-type Null
-```
-
-SQL's NULL, as a type of its own.
 
 ### Sqlite
 
@@ -126,10 +119,10 @@ Why a database operation failed.
 ### Row
 
 ```rust
-type Row = { values: List[SqlValue] }
+type Row = { values: List[Option[SqlValue]] }
 ```
 
-A result row's values, by column.
+A result row's values, by column: `None` for NULL.
 
 ### Statement
 
@@ -191,8 +184,9 @@ How a column is compared with a value in a `Filter`.
 
 ```rust
 type Filter =
-  /// Rows whose column `column` compares to `value` as `comparison` says.
-  | Compared { column: String, comparison: Comparison, value: SqlValue }
+  /// Rows whose column `column` compares to `value` as `comparison` says
+  /// (`None`: NULL).
+  | Compared { column: String, comparison: Comparison, value: Option[SqlValue] }
   /// Rows meeting both.
   | Both { left: Filter, right: Filter }
   /// Rows meeting either.
@@ -230,10 +224,10 @@ one), in `order` (the first given first), at most `limit`.
 ### Row.value
 
 ```rust
-fn value(self, i: Int) -> Result[SqlValue, SqlError]
+fn value(self, i: Int) -> Result[Option[SqlValue], SqlError]
 ```
 
-The value of column `i`, from 0.
+The value of column `i`, from 0: `None` for NULL.
 
 ### Row.int
 
@@ -336,15 +330,16 @@ The name of column `i`, from 0.
 ### Statement.bind
 
 ```rust
-fn bind(mut self, i: Int, v: SqlValue) -> Result[(), SqlError]
+fn bind(mut self, i: Int, v: Option[SqlValue]) -> Result[(), SqlError]
 ```
 
-Binds parameter `i` to `v`. Parameters count from 1, as in SQLite.
+Binds parameter `i` to `v` (`None`: NULL). Parameters count from 1,
+as in SQLite.
 
 ### Statement.bind_all
 
 ```rust
-fn bind_all(mut self, params: List[SqlValue]) -> Result[(), SqlError]
+fn bind_all(mut self, params: List[Option[SqlValue]]) -> Result[(), SqlError]
 ```
 
 Binds every parameter in order. `params` must have one value per parameter.
@@ -360,10 +355,10 @@ Steps to the next row. `true` when there is one to read, `false` once done.
 ### Statement.value
 
 ```rust
-fn value(self, i: Int) -> Result[SqlValue, SqlError]
+fn value(self, i: Int) -> Result[Option[SqlValue], SqlError]
 ```
 
-Column `i` of the current row.
+Column `i` of the current row: `None` for NULL.
 
 ### Statement.row
 
@@ -395,15 +390,15 @@ Frees the statement. It can't be used after.
 
 ```rust
 trait Sql {
-  /// This value as SQLite stores it.
-  fn to_sql(self) -> SqlValue
+  /// This value as SQLite stores it: `None` for NULL.
+  fn to_sql(self) -> Option[SqlValue]
   /// Whether SQL orders these values as Strata does (`<`, `ORDER BY`): not a
   /// `Real`, stored as its exact text.
   fn sql_order() -> SqlOrder[Self]
 }
 ```
 
-Values that cross to SQLite as an `SqlValue`.
+Values that cross to SQLite as an `SqlValue`, or as NULL.
 
 ### Database
 
@@ -421,7 +416,7 @@ capability trait Database {
   fn create_table(mut self, schema: Schema) -> Result[(), SqlError]
     ensures self.rows == old self.rows
       && self.in_transaction == old self.in_transaction
-  /// Adds a row: `values` a column's each, in order (a column whose
+  /// Adds a row: `values` a column's each, in order, `None` for NULL (a column whose
   /// values the database gives, `generated`, is left out). Returns its
   /// key, which was no row's before. A row the database refuses (a key in
   /// use, a reference to no row, a `CHECK`) is `Constraint`, and nothing
@@ -429,7 +424,7 @@ capability trait Database {
   fn insert_row(
     mut self,
     schema: Schema,
-    values: List[SqlValue],
+    values: List[Option[SqlValue]],
   ) -> Result[KeyValue, SqlError]
     ensures self.in_transaction == old self.in_transaction
     ensures match it {
@@ -442,7 +437,7 @@ capability trait Database {
   fn update_row(
     mut self,
     schema: Schema,
-    values: List[SqlValue],
+    values: List[Option[SqlValue]],
   ) -> Result[Bool, SqlError]
     ensures self.rows == old self.rows
       && self.in_transaction == old self.in_transaction
@@ -493,17 +488,18 @@ capability trait Database {
     schema: Schema,
     filter: Option[Filter],
   ) -> Result[Natural, SqlError]
-  /// Runs one statement with its `?` parameters in order. Returns how many rows it changed.
+  /// Runs one statement with its `?` parameters in order (`None` binds
+  /// NULL). Returns how many rows it changed.
   fn execute(
     mut self,
     sql: String,
-    params: List[SqlValue],
+    params: List[Option[SqlValue]],
   ) -> Result[Int, SqlError]
   /// Runs one statement with its parameters. Returns its rows.
   fn query(
     self,
     sql: String,
-    params: List[SqlValue],
+    params: List[Option[SqlValue]],
   ) -> Result[List[Row], SqlError]
   /// Runs statements without parameters one after the other, such as a schema.
   fn run(mut self, sql: String) -> Result[(), SqlError]
@@ -599,10 +595,10 @@ Database` with its own `rows` is another.
 ### sql
 
 ```rust
-fn sql[T: Sql](x: T) -> SqlValue
+fn sql[T: Sql](x: T) -> Option[SqlValue]
 ```
 
-`x` as an `SqlValue`. An `Option` gives its value or `Null`.
+`x` as SQLite stores it: `None` for NULL (an `Option`'s `None`).
 
 ### key_value_of
 
@@ -629,7 +625,7 @@ The `KeyValue` of a row's key: its columns' values, in order.
 ### key_of
 
 ```rust
-fn key_of(schema: Schema, values: List[SqlValue]) -> KeyValue
+fn key_of(schema: Schema, values: List[Option[SqlValue]]) -> KeyValue
 ```
 
 The key of a row of the table `schema` describes, as the model `rows`

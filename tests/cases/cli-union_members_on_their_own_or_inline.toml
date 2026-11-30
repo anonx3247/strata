@@ -1,4 +1,5 @@
-# cli.rs: union_members_on_their_own_or_inline
+# cli.rs: union_members_on_their_own_or_inline. A union is shown as written,
+# never as another union's name (`Mark`).
 
 [[step]]
 strata = ["--file", "s.strata", "edit"]
@@ -38,7 +39,7 @@ stdout = "dot\nmoved 2\nsquare 3\n5\n"
 [[step]]
 strata = ["--file", "s.strata", "view", "main", "--members", "inline"]
 capture = "inline.st"
-has = ["type Shape =\n  | Square { side: Int }\n  | Mark\n", "type Mark =\n  | Dot\n  | Moved(Int)\n"]
+has = ["type Shape =\n  | Square { side: Int }\n  | Dot\n  | Moved\n", "type Mark = Dot | Moved\n", "type Moved(Int)\n"]
 
 [[step]]
 strata = ["--file", "i.strata", "edit"]
@@ -50,4 +51,4 @@ stdout = "dot\nmoved 2\nsquare 3\n5\n"
 
 [[step]]
 strata = ["--file", "i.strata", "view", "main", "--members", "separate"]
-has = ["type Square = { side: Int }\n", "type Dot\n", "type Moved(Int)\n", "type Shape = Square | Mark\n"]
+has = ["type Square = { side: Int }\n", "type Dot\n", "type Moved(Int)\n", "type Shape = Square | Dot | Moved\n"]

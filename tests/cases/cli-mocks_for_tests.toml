@@ -48,7 +48,7 @@ impl Files for MemDisk {
 
   fn write(mut self, path: String, text: String) -> Result[(), FsError] {
     mut self.files.insert(path, text)
-    Ok(())
+    ()
   }
 }
 
