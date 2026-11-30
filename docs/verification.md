@@ -511,7 +511,7 @@ A `law` is a function that exists only for `verify`. Its `ensures` is the fact i
 
 `verify` closes each obligation by the first rung that applies, and notes it on the verdict's line (`[kernel]`, `[z3 3]`, `[static 1, z3 2]`):
 
-- **A written proof** is checked by the dependent kernel alone, in its steps (docs/kernel-laws.md: `match`, `if`, `simplify`, `unfold`, `arithmetic`, `assert … by`, `calc`, …). A proof that fails is reported with the step and the goal it left, and the solver is not asked.
+- **A written proof** is checked by the dependent kernel alone, in its steps (docs/kernel-laws.md: `match`, `if`, `simplify`, `unfold`, `arithmetic`, `assert … by`, `lemma`, …). A proof that fails is reported with the step and the goal it left, and the solver is not asked.
 - **`auto()`** as the whole proof means "prove this automatically": the kernel's `auto` (simplification and linear arithmetic, by kernel steps) first; if it doesn't close it, the static step, then the solver. The line says which closed it (`[auto: not closed by the kernel; z3 1]`). A solver's answer counts as the solver's, not the kernel's.
 - **No proof**: the static step, then the solver, as for any contract.
 
@@ -553,7 +553,7 @@ law size_natural(t: Tree)
 
 The kernel doesn't yet assume a field's refinement (`value: Int where it >= 0`), so a proof that needs one fails there.
 
-`assert e by law(args)` and `assert e by { steps }` use a proof inside a function or a law. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be law calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), `lemma` steps, nested `assert … by`, `if` and `match` case splits, and `calc` chains. Inside a function, `assert … by` and `calc` are still the solver's. A loop that adds up the sizes of trees needs the law: plain `verify` sees through `size` only two levels deep.
+`assert e by law(args)` and `assert e by { steps }` use a proof inside a function or a law. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be law calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), `lemma` steps, nested `assert … by`, and `if` and `match` case splits. Inside a function, `assert … by` is still the solver's. A loop that adds up the sizes of trees needs the law: plain `verify` sees through `size` only two levels deep.
 
 ```rust
 fn total(ts: List[Tree]) -> Int where it >= 0 {
@@ -588,16 +588,14 @@ law double_twice(a: Int, b: Int)
 }
 ```
 
-`calc { a == b; _ <= c }` proves a chain one step at a time, each step in its own query. Each `_` is the right side of the step before it. Inside a proof, a step sees that proof's facts. The chain then gives `a <= c`. A chain of `==`, `<=` and `<` gives `<` if any step is `<`, `<=` if any step is `<=`, and `==` otherwise. The same holds for `>=` and `>`, and a chain of `==>` and `==` gives `==>`.
+A chain of facts is a sequence of `assert`s. Each is proven, then known for the ones after it:
 
 ```rust
 fn chain(x: Int, y: Int) -> Int
   requires x <= y {
   assert x + x <= y + y by double_le(x, y)
-  calc {
-    x + x <= y + y
-    _ == 2 * y
-  }
+  assert y + y == 2 * y
+  assert x + x <= 2 * y
   x + x
 }
 ```
@@ -629,7 +627,7 @@ fn zeroed(d: Dict[Int, Int], ks: List[Int]) -> Dict[Int, Int]
 }
 ```
 
-Proofs are part of the stored code, but `strata view` hides them by default (see [Tools](tools-reference.md#proofs-in-views)). `assert … by`, `lemma` steps, `calc` and laws compile to nothing. A step that fails to prove is reported like any check (`not proven: assert size(t) >= 0 by …`). A law is proven or it isn't: it is never fuzzed. A counterexample the solver finds is the law's verdict, unless the counterexample depends on something the solver doesn't model; then the law stays open.
+Proofs are part of the stored code, but `strata view` hides them by default (see [Tools](tools-reference.md#proofs-in-views)). `assert … by`, `lemma` steps and laws compile to nothing. A step that fails to prove is reported like any check (`not proven: assert size(t) >= 0 by …`). A law is proven or it isn't: it is never fuzzed. A counterexample the solver finds is the law's verdict, unless the counterexample depends on something the solver doesn't model; then the law stays open.
 
 ## Bugs the solver finds
 

@@ -102,7 +102,6 @@ A proof is a block of steps, one per line. Each step works on what is left to pr
 | `assumption()` | Finishes the goal with a fact that is it. |
 | `assert p by { steps }` | Proves `p`, then knows it for the rest of the proof. `assert p` alone proves it by the ladder. |
 | `lemma h: p by { steps }` | Proves `p` as `assert … by` does, and names the fact `h`: later steps use it by name (`simplify(h)`, or `h` alone to finish a goal that is `p`). |
-| `calc { a == b; _ == c }` | A chain of equations, each step proven by the ladder (which knows the facts in scope). It ends at the goal's two sides. |
 | `extensionality()` | On `f == g` between functions: proves `f(x) == g(x)` for a new `x` (kernel steps: the equation under a lambda, then `eta` on both sides). |
 | `witness(e)` | On `exists(x -> p)`: proves `p` at `e`. |
 | `arithmetic()` | Linear integer arithmetic, by kernel steps. It first simplifies the facts and the goal (`Task { priority: Low, due: a } < Task { priority: Low, due: b }` becomes `a < b`), then refutes the goal's negation from them. `len(xs) >= 0` holds, since `len` returns a `Natural`. |

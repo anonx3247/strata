@@ -1,7 +1,7 @@
-# In a proof (an `assert … by`, a lemma), a call of a helper a contract
+# In a proof (an `assert … by`, a law), a call of a helper a contract
 # sees through equals the helper's body at its arguments, which are valid
-# there as a lemma's parameters are. So `assert ran(d, n, k) by { … }`
-# follows from the steps' facts about `ran`'s body, with no lemma stating
+# there as a law's parameters are. So `assert ran(d, n, k) by { … }`
+# follows from the steps' facts about `ran`'s body, with no law stating
 # `ran`'s definition, and `ran(before, after, k)` proven so is the fact
 # `ran_push`'s `requires` asks for. The bodies stay out of the function's
 # other queries.
@@ -40,7 +40,7 @@ pub law ran_push(
   requires ran(before, after, k)
   ensures all_ran(before, after, ks + [k])
 
-/// `d` with job `k` run: `ran` by its definition, no lemma stating it.
+/// `d` with job `k` run: `ran` by its definition, no law stating it.
 pub fn run_one(d: Dict[String, Job], k: String, j: Job) -> Dict[String, Job]
   requires d.get(k) == Some(j)
   ensures ran(d, it, k) {

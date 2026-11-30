@@ -233,8 +233,7 @@ Stmt    = 0 Let(Pattern, option(TypeExpr), Expr)   1 Var(name:str, option(TypeEx
         | 13 Decreases(Expr)                                 a loop's `decreases e`, first in its body (with
                                                              its invariants); a function's, its body's first
         | 14 AssertBy(cond:Expr, proof:Expr)                 assert e by law(args), assert e by { steps } (verify only)
-        | 15 Calc(list(Expr))                                calc { a == b; _ <= c } (verify only; `_` is Var("_"))
-        | 16 Lemma(name:str, cond:Expr, proof:Expr)          lemma h: e by law(args), lemma h: e by { steps } (a proof step)
+        | 15 Lemma(name:str, cond:Expr, proof:Expr)          lemma h: e by law(args), lemma h: e by { steps } (a proof step)
 
 Pattern = 0 Wild   1 Bind(str)   2 Int(int)   3 Str(str)   4 Bool(bool)
         | 5 Ctor(name:str, CtorPat)

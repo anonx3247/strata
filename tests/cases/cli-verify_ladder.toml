@@ -1,4 +1,4 @@
-# `verify`'s order for each lemma: a written proof is the dependent kernel's
+# `verify`'s order for each law: a written proof is the dependent kernel's
 # alone (a failure is reported with its step and goal, and the solver isn't
 # asked); a proof `auto()` runs the kernel's `auto`, and if that doesn't
 # close it, the static step, then the solver; no proof: the static step,

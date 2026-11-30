@@ -9,7 +9,7 @@ There are two ways to give it laws:
 
 ## 1. Laws as in docs/kernel-laws.md
 
-Write the module exactly as docs/kernel-laws.md says: the same statements, the same proof steps (`match`, `if`, `simplify(…)`, `unfold`, `assert … by`, `calc`, `witness`, `arithmetic()`, `auto()`, …), and induction as a recursive call. Then run:
+Write the module exactly as docs/kernel-laws.md says: the same statements, the same proof steps (`match`, `if`, `simplify(…)`, `unfold`, `assert … by`, `lemma`, `witness`, `arithmetic()`, `auto()`, …), and induction as a recursive call. Then run:
 
 ```
 strata kernel check --dependent tests/kernel/laws/lists.strata

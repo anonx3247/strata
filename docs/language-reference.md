@@ -308,7 +308,7 @@ An `extern c fn` can be marked `noalloc`. Like `terminates`, that is the C code'
 
 core's own `strata.toml` declares its runtime modules (core.rt, the allocator, and the modules it uses) and core.mem this way.
 
-## Laws and proofs: `law`, `assert … by`, `lemma`, `calc`
+## Laws and proofs: `law`, `assert … by`, `lemma`
 
 A `law` states a fact for `verify` to prove once and for proofs to use. It is written like a function with no result: its `requires` are its hypotheses, its `ensures` is the fact, and its body (optional) holds the proof's steps. It is never compiled, and only proofs call it. A recursive law is a proof by induction, so it must be shown to terminate.
 
@@ -320,11 +320,10 @@ law double_le(a: Int, b: Int)
 
 The statements of a proof:
 
-- `assert e by law(args)` and `assert e by { steps }`: `e` is proven from the steps alone, and is then known. The steps are law calls, `assert`s, `lemma` steps, nested `assert … by`, `if` and `match` case splits, and `calc`s.
+- `assert e by law(args)` and `assert e by { steps }`: `e` is proven from the steps alone, and is then known. The steps are law calls, `assert`s, `lemma` steps, nested `assert … by`, and `if` and `match` case splits.
 - `lemma h: e by law(args)` and `lemma h: e by { steps }`: a step inside a proof (a law's body, or the steps of an `assert … by`). `e` is proven from the steps alone, as with `assert … by`, and the steps after it can use the fact by its name `h`. A `lemma` step anywhere else is an error from `check`.
-- `calc { a == b; _ <= c }`: a chain of steps, each proven alone. Each `_` is the right side of the step before it. The chain gives `a <= c`.
 
-`law` is a keyword. A `law` at the top level is a proven statement; inside a `trait` it is what every implementation must satisfy. `lemma`, `by` and `calc` are contextual keywords: `lemma` before a name and `:` at the start of a statement, `by` after a condition, and `calc` before `{` at the start of a statement. A top-level `lemma` is an error that says to write `law`. Proofs compile to nothing, and views hide them by default. See [Verification](verification.md#laws-and-written-proofs).
+`law` is a keyword. A `law` at the top level is a proven statement; inside a `trait` it is what every implementation must satisfy. `lemma` and `by` are contextual keywords: `lemma` before a name and `:` at the start of a statement, and `by` after a condition. A chain of steps is written as `assert … by` steps, one per link. A top-level `lemma` is an error that says to write `law`. Proofs compile to nothing, and views hide them by default. See [Verification](verification.md#laws-and-written-proofs).
 
 ## Errors
 
