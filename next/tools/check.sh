@@ -1,0 +1,108 @@
+#!/bin/bash
+# What to run before a pull request: builds the compiler if it is not built
+# (next/tools/bootstrap.sh; BUILD=1 builds it again), then
+#   next check   compiler-next, kernel and prover, with core-next and std
+#                (an example's check reads core-next and std alone)
+#   examples     each program of next/examples/run built through LLVM and
+#                run: its output against expected.txt, its exit code against
+#                exit-code.txt
+#   next test    where there are tests: the example `tested`, and
+#                compiler-next (the laws as tests: lexer, parser, elaborate,
+#                printer and binary round trips over the samples)
+# A name given runs that part only: check, examples, tests. Heavy commands
+# run under GUARD when there is one. Each step prints its time; its output is
+# in next/target/logs.
+set -u
+root=$(cd "$(dirname "$0")/../.." && pwd)
+guard=${GUARD:-$root/.claude/guard.sh}
+[ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
+run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
+
+next="$root/next/target/next"
+logs="$root/next/target/logs"
+cap=${NEXT_BUILD_MB:-9000}
+core="$root/next/core-next"
+std="$root/next/std"
+runtime="$root/next/runtime/runtime.c"
+export STRATA_JOBS=${STRATA_JOBS:-4}
+if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
+  "$root/next/tools/bootstrap.sh" || exit 1
+fi
+mkdir -p "$logs"
+parts=${*:-check examples tests}
+# Examples the LLVM backend does not build yet: `capabilities` calls through
+# trait values (std's capabilities). Take a name out when its gap is closed.
+not_yet="capabilities"
+failed=0
+
+# step NAME COMMAND…: runs the command, its output in the logs; prints the
+# time it took, or the end of its output when it fails.
+step() {
+  local name=$1; shift
+  local start=$SECONDS
+  if "$@" > "$logs/$name.log" 2>&1; then
+    printf 'ok    %-40s %4d s\n' "$name" $((SECONDS - start))
+  else
+    printf 'FAIL  %-40s %4d s\n' "$name" $((SECONDS - start))
+    grep -v '^warning' "$logs/$name.log" | tail -30
+    failed=1
+  fi
+}
+
+# example FOLDER: builds the program through LLVM, runs it with its
+# arguments, and compares what it prints and its exit code.
+example() {
+  local folder=$1 out="$1/.next/check" code arguments=()
+  mkdir -p "$out"
+  if [ -f "$folder/arguments.txt" ]; then
+    while IFS= read -r line; do arguments+=("$line"); done < "$folder/arguments.txt"
+  fi
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --backend llvm --runtime "$runtime" -o "$out/program" || return 1
+  (cd "$folder" && perl -e 'alarm 60; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/output.txt" 2>&1
+  code=$?
+  diff -u "$folder/expected.txt" "$out/output.txt" || return 1
+  if [ -f "$folder/exit-code.txt" ] && [ "$code" != "$(cat "$folder/exit-code.txt")" ]; then
+    echo "it exits with $code, not $(cat "$folder/exit-code.txt")"
+    return 1
+  fi
+}
+
+# tests FOLDER [EXPECTED]: `next test` in the folder, through the lab backend
+# and its core; against the expected output when there is one.
+tests() {
+  local folder=$1 expected=${2:-} code
+  mkdir -p "$folder/.next"
+  (cd "$folder" && NEXT_CORE="$root/next/core" NEXT_STD="$std" run "$cap" 1800 "$next" test . > .next/tests.txt 2>&1)
+  code=$?
+  if [ -n "$expected" ]; then
+    echo "exit $code" >> "$folder/.next/tests.txt"
+    diff -u "$expected" "$folder/.next/tests.txt"
+  else
+    grep -v '^ok ' "$folder/.next/tests.txt"
+    return $code
+  fi
+}
+
+for part in $parts; do
+  case $part in
+    check)
+      step "check core-next and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
+      for package in compiler-next kernel prover; do
+        step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"
+      done ;;
+    examples)
+      for folder in "$root"/next/examples/run/*/; do
+        folder=${folder%/}
+        [ -f "$folder/strata.toml" ] || continue
+        case " $not_yet " in
+          *" $(basename "$folder") "*) echo "gap   example $(basename "$folder"): the LLVM backend does not build it yet" ;;
+          *) step "example $(basename "$folder")" example "$folder" ;;
+        esac
+      done ;;
+    tests)
+      step "test the example tested" tests "$root/next/examples/run/tested" "$root/next/examples/run/tested/expected-tests.txt"
+      step "test compiler-next" tests "$root/next/compiler-next" ;;
+    *) echo "check.sh: no part \`$part\` (check, examples, tests)"; exit 2 ;;
+  esac
+done
+exit $failed

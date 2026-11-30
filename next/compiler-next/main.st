@@ -264,7 +264,7 @@ fn usage() -> String {
       "  run FOLDER -- ARGS      build, then run with ARGS",
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",
-      "  dump FOLDER -o OUT      write the stored packages as the lab's debug text (read by next/backend-trial)",
+      "  dump FOLDER -o OUT      write the stored packages as debug text",
       "",
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
       "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
