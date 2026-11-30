@@ -1,5 +1,5 @@
 # A program's own `Debug` and `Display` are traits of its own, not core's
-# (`core.types.Debug`, `core.types.Display`, which `debug_text(x)` and `{x}`
+# (`core.types.Debug`, `core.types.Display`, which `debug(x)` and `{x}`
 # use), which the program then writes `types.Debug`, `types.Display`. Run
 # and built.
 
@@ -26,7 +26,7 @@ impl types.Display for Celsius {
 }
 
 impl types.Debug for Celsius {
-  fn debug_text(self) -> String {
+  fn debug(self) -> String {
     f"Celsius({self.degrees})"
   }
 }
@@ -45,7 +45,7 @@ impl Debug for Celsius {
 
 fn main() {
   c := Celsius { degrees: 21 }
-  print(f"{c} {debug_text(c)} {c.pixels()} {c.line()}")
+  print(f"{c} {debug(c)} {c.pixels()} {c.line()}")
 }
 '''
 

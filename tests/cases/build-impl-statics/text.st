@@ -16,7 +16,7 @@ distinct type Id = Int
 type Secret = { key: String }
 
 impl Debug for Secret {
-  fn debug_text(self) -> String {
+  fn debug(self) -> String {
     "Secret { key: *** }"
   }
 }
@@ -37,8 +37,8 @@ fn main() {
   print(f"total: {Money { cents: 99 }} / {Money { cents: 7 }:>8}|")
   print(Secret { key: "k" })
   print(Some(Secret { key: "k" }))
-  print(debug_text("x"))
-  print(Money { cents: 1 }.debug_text())
+  print(debug("x"))
+  print(Money { cents: 1 }.debug())
   print(to_string(Money { cents: 100 }))
   print(show_all([1, 2]))
   print(Ok(3) == Ok(3))
