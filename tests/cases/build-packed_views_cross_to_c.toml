@@ -1,0 +1,29 @@
+# Packed arrays across `extern c` for any element type (`[T: Machine]`, one
+# declaration), views (`a[i..j]`, not copied; written to, copied first),
+# `mut a[i..j]` lent to a function or to C and written in place, `view_as`
+# (bytes read as another element type, `None` when misaligned) and a file
+# mapped (`map_file`) and viewed. Run under `memory = true`: every view and
+# the mapping are freed.
+[[step]]
+write = "strata.toml"
+text = "name = \"views\"\n\n[native]\nsources = [\"arrays.c\"]\n"
+
+[[step]]
+write = "arrays.c"
+from = "arrays.c"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "1212\n256\n3\n[2, 3]\n5\n[0, 0, 42, 0, 0, 0]\n[0, 0, 0, 0, 0, 0]\n[0, 0, 42, 7, 7, 7]\n[9, 0, 42]\n[0, 0, 42, 7, 7, 7]\n[-100466175]\nmisaligned\ntrue\ntrue\n"
+
+[[step]]
+strata = ["run", "."]
+has = ["[0, 0, 42, 7, 7, 7]\n[9, 0, 42]\n"]

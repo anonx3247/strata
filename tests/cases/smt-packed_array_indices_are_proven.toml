@@ -47,4 +47,4 @@ extern c fn gives() -> Packed[Float]
 [[step]]
 strata = ["--file", "bad.strata", "check"]
 fails = true
-has = ["`extern c fn takes`, parameter `xs`: a `Packed` crosses to C only of a sized integer, `Float` or `Bool`", "`extern c fn gives`, result: a `Packed` isn't a result: pass a `mut` one for C to fill"]
+has = ["`extern c fn takes`, parameter `xs`: a `Packed` crosses to C only of a sized integer, `Float`, `Bool` or a type parameter bounded by `Machine`", "`extern c fn gives`, result: a `Packed` isn't a result: pass a `mut` one for C to fill"]
