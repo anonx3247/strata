@@ -1,0 +1,23 @@
+4
+-1
+0
+2
+10
+0
+-64
+-4
+3
+192
+192
+3
+150
+Err(OutOfRange {})
+Ok(-128)
+Ok(-3)
+Ok(4)
+Err(OutOfRange {})
+Ok(1.2345678901234567e+19)
+true
+fault (Runtime): panic: index checked by the caller
+
+--- exit 101
