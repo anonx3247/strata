@@ -212,7 +212,7 @@ Open: whether `Locked[T]` between tasks is ever needed beside actors.
 ### `Owned[T]`: one owner, no count, on the values that ask for it (user, 2026-11-30; for a memory trial)
 Counting stays the default, and a better default than Rust's `Rc<T>`: values are immutable and updated in place when held once, so no `RefCell` or `make_mut`. `Owned[T]` is ownership asked for on a few values, as C++'s `unique_ptr` or Rust's `Box`: a borrow check on those values only.
 - **One owner, no count word.** It can't be copied, only moved. It's freed at its owner's last use, which is the earliest correct moment, so there's no `free` to write.
-- **Moves.** `y := x` moves, and a later use of `x` is an error at edit that names the line of the move. A plain parameter borrows (§10's parameters are borrowed), `mut x` changes it in place, and `move x` at a call gives it away, as `mut x` and `cap x` are written today.
+- **Moves are written.** Every move says `move`, at a binding as at a call (user, 2026-11-30): `y := move x` is correct, and `y := x` is an error at edit ("`x` is `Owned`: write `move x` to give it to `y`"). The same for `return move x`, a field (`T { f: move x }`) and an assignment (`y = move x`). A later use of `x` is an error that names the line of the move. A plain parameter borrows (§10's parameters are borrowed), `mut x` changes it in place, and `move x` at a call gives it away, as `mut x` and `cap x` are written today. So a reader sees every place ownership changes hands, as `mut` and `cap` show changes and authority.
 - **What it's for:**
   - handing a large value to another task with no copy and no `frozen`: the same memory changes hands, and no two threads ever count it;
   - foreign memory and handles (C buffers, GPU memory, mapped files, trial 17's device buffers) held without a count;
@@ -223,10 +223,11 @@ Counting stays the default, and a better default than Rust's `Rc<T>`: values are
 Example:
 ```strata
 buf: Owned[Bytes] := Owned(read_file(path)!)
+alias := buf                  // error: `buf` is `Owned`: write `move buf`
 total := checksum(buf)        // borrowed: buf is still yours
 compress(mut buf)             // changed in place
 tx.send(move buf)             // the receiving task owns it now, no copy
-print(buf.len())              // error: `buf` was moved to `tx.send` on line 4
+print(buf.len())              // error: `buf` was moved to `tx.send` on line 5
 ```
 
 The trial measures first: how many count operations are left in std.http's server and the compiler's hot paths after Perceus and in-place updates, and what handing a large buffer to another task costs as `Owned`, `frozen` and a copy. If counting barely shows, only task handoff and foreign memory justify the type.
