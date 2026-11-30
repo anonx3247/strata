@@ -1,54 +1,54 @@
 //! The integer lemmas the arithmetic procedure builds its terms from, each proven from the kernel's integer axioms by written steps and checked by `kernel_core`.
-use names.{Named, Name, Number, Library, ProofError, call, for_all, equals}
-use library.{base_library}
-use steps.{Step, Simplify, Fact, Calc, CalcLink, IsEqual, IsLessEqual, proven}
+use kernel_names.{NamedTerm, Name, Number, Library, ProofError, call, for_all, equals}
+use kernel_library.{base_library}
+use kernel_steps.{Step, Simplify, Fact, Calc, CalcLink, IsEqual, IsLessEqual, proven}
 
-fn integer() -> Named {
+fn integer() -> NamedTerm {
   Name("Integer")
 }
 
-fn plus(_left: Named, _right: Named) -> Named {
+fn plus(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   call("Integer.add", [_left, _right])
 }
 
-fn times(_left: Named, _right: Named) -> Named {
+fn times(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   call("Integer.multiply", [_left, _right])
 }
 
-fn at_most(_left: Named, _right: Named) -> Named {
+fn at_most(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   call("Integer.less_equal", [_left, _right])
 }
 
-fn same(_left: Named, _right: Named) -> Named {
+fn same(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   equals(integer(), _left, _right)
 }
 
 /// The proof of `right == left` from `proof` of `left == right`.
-fn turned(_left: Named, _right: Named, _proof: Named) -> Named {
+fn turned(_left: NamedTerm, _right: NamedTerm, _proof: NamedTerm) -> NamedTerm {
   call("equal_symmetric", [integer(), _left, _right, _proof])
 }
 
-fn integers(_names: List[String]) -> List[(String, Named)] {
+fn integers(_names: List[String]) -> List[(String, NamedTerm)] {
   _names.map(name -> (name, integer()))
 }
 
-fn by_fact(_proof: Named) -> List[Step] {
+fn by_fact(_proof: NamedTerm) -> List[Step] {
   [Fact { name: "known", proof: _proof }]
 }
 
-fn by_rewriting(_laws: List[Named]) -> List[Step] {
+fn by_rewriting(_laws: List[NamedTerm]) -> List[Step] {
   [Simplify { laws: _laws, once_only: false }]
 }
 
-fn equal_to(_value: Named, _proof: List[Step]) -> CalcLink {
+fn equal_to(_value: NamedTerm, _proof: List[Step]) -> CalcLink {
   CalcLink { relation: IsEqual, value: _value, proof: _proof }
 }
 
-fn at_most_link(_value: Named, _proof: List[Step]) -> CalcLink {
+fn at_most_link(_value: NamedTerm, _proof: List[Step]) -> CalcLink {
   CalcLink { relation: IsLessEqual, value: _value, proof: _proof }
 }
 
-fn added(_library: Library, _name: String, _statement: Named, _steps: List[Step]) -> Result[Library, ProofError] {
+fn added(_library: Library, _name: String, _statement: NamedTerm, _steps: List[Step]) -> Result[Library, ProofError] {
   result := proven(_library, _name, _statement, _steps)!
   Ok(result.0)
 }

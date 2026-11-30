@@ -1,18 +1,15 @@
 //! The base library, as kernel declarations: the logical connectives, equality's lemmas, natural numbers and lists. Each is checked by `kernel_core` as it is added.
-use names.{
-  Named, Name, Number, Call, ForAll, Function, Exactly, Library, ProofError, call, for_all, function_of, implies,
-  equals, empty_library, with_definition, with_inductive,
-}
+use kernel_names.{NamedTerm, Name, Library, ProofError, call, for_all, function_of, implies, equals, empty_library, with_definition, with_inductive, Number}
 
-fn type_of_types() -> Named {
+fn type_of_types() -> NamedTerm {
   Name("Type")
 }
 
-fn natural() -> Named {
+fn natural() -> NamedTerm {
   Name("Natural")
 }
 
-fn list_of(_item: Named) -> Named {
+fn list_of(_item: NamedTerm) -> NamedTerm {
   call("List", [_item])
 }
 
@@ -238,10 +235,64 @@ fn with_lists(_library: Library) -> Result[Library, ProofError] {
   )
 }
 
+/// `Bool` with `Bool.not`, `Bool.and` and `Bool.or`, each by cases on its first argument.
+fn with_booleans(_library: Library) -> Result[Library, ProofError] {
+  bool := Name("Bool")
+  constant := function_of([("_", bool)], bool)
+  mut library := with_inductive(_library, "Bool", [], 0, [("true", []), ("false", [])])!
+  library = with_definition(
+    library,
+    "Bool.not",
+    implies(bool, bool),
+    function_of([("a", bool)], call("Bool.recursor", [constant, Name("false"), Name("true"), Name("a")])),
+  )!
+  library = with_definition(
+    library,
+    "Bool.and",
+    implies(bool, implies(bool, bool)),
+    function_of([("a", bool), ("b", bool)], call("Bool.recursor", [constant, Name("b"), Name("false"), Name("a")])),
+  )!
+  with_definition(
+    library,
+    "Bool.or",
+    implies(bool, implies(bool, bool)),
+    function_of([("a", bool), ("b", bool)], call("Bool.recursor", [constant, Name("true"), Name("b"), Name("a")])),
+  )
+}
+
+/// `List.count`, a list's length as an integer.
+fn with_counts(_library: Library) -> Result[Library, ProofError] {
+  item := ("item", type_of_types())
+  items := list_of(Name("item"))
+  with_definition(
+    _library,
+    "List.count",
+    for_all([item], implies(items, Name("Integer"))),
+    function_of(
+      [item, ("xs", items)],
+      call(
+        "List.recursor",
+        [
+          Name("item"),
+          function_of([("_", items)], Name("Integer")),
+          Number(0),
+          function_of(
+            [("head", Name("item")), ("tail", items), ("counted", Name("Integer"))],
+            call("Integer.add", [Number(1), Name("counted")]),
+          ),
+          Name("xs"),
+        ],
+      ),
+    ),
+  )
+}
+
 /// The library every proof starts from.
 pub fn base_library() -> Result[Library, ProofError] {
   logic := with_logic(empty_library())!
   equality := with_equality(logic)!
   naturals := with_naturals(equality)!
-  with_lists(naturals)
+  lists := with_lists(naturals)!
+  booleans := with_booleans(lists)!
+  with_counts(booleans)
 }
