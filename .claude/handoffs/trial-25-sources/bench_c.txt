@@ -1,0 +1,12 @@
+bench_direct 0 19307977
+bench_direct 0 17395543
+bench_direct 0 17368560
+bench_direct 10000000 1438793321
+bench_direct 10000000 1438207481
+bench_direct 10000000 1437968553
+bench_binding 0 18213947
+bench_binding 0 17376769
+bench_binding 0 17560168
+bench_binding 10000000 2598768940
+bench_binding 10000000 2598852250
+bench_binding 10000000 2599824150
