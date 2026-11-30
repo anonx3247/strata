@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds `next` once (next/compiler/target/next0), then builds and runs each
+# Builds `next` once (next/compiler/target/next0; or takes the one NEXT names), then builds and runs each
 # program of next/examples/run (or those named), and compares what it prints
 # with its expected.txt. A program's arguments are the lines of its
 # arguments.txt, its exit code is its exit-code.txt when it has one, and what
@@ -11,14 +11,17 @@ guard=${GUARD:-$root/.claude/guard.sh}
 [ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
 run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 
-cd "$root/next/compiler" || exit 1
-mkdir -p target
-if ! STRATA_JOBS=4 run 4000 600 strata build --no-verify -o target/next0 > target/next0.log 2>&1; then
-  grep -v '^warning' target/next0.log | tail -40
-  echo "next did not build"
-  exit 1
+next=${NEXT:-}
+if [ -z "$next" ]; then
+  cd "$root/next/compiler" || exit 1
+  mkdir -p target
+  if ! STRATA_JOBS=4 run 4000 600 strata build --no-verify -o target/next0 > target/next0.log 2>&1; then
+    grep -v '^warning' target/next0.log | tail -40
+    echo "next did not build"
+    exit 1
+  fi
+  next="$root/next/compiler/target/next0"
 fi
-next="$root/next/compiler/target/next0"
 export NEXT_CORE="$root/next/core"
 export NEXT_STD="$root/next/std"
 

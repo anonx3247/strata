@@ -1,4 +1,4 @@
-//! The `next` command: checks a package of the new language, prints it as lab code, and builds and runs it through the lab's `strata`. It has no `test` and no `dump` command yet.
+//! The `next` command: checks a package of the new language, prints it as lab code, builds and runs it through the lab's `strata`, runs its tests, and writes its stored form.
 
 use core.interim.{
   print_line,
@@ -11,6 +11,7 @@ use core.interim.{
   remove_file,
   make_folder,
   file_exists,
+  is_folder,
 }
 
 use files.{SourcePackage, SourceModule, read_package}
@@ -23,19 +24,22 @@ use parse.{parse_module}
 
 use elaborate.{elaborate_package}
 
-use lab_backend.{emit}
+use lab_backend.{emit, emit_tests}
 
-/// A command line: `next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--
-/// ARGUMENTS]`.
+/// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
+/// [--std FOLDER] [-- ARGUMENTS]`.
 type Options = {
   command: String,
   folder: String,
   output: Option[String],
   core: Option[String],
+  std: Option[String],
+  filter: String,
   rest: List[String],
 }
 
-/// A loaded program: core and the program's package as read, and as stored.
+/// A loaded program: core, std when it is there, and the program's package,
+/// as read and as stored.
 type Loaded = { sources: List[SourcePackage], packages: List[Package] }
 
 fn main() -> Int {
@@ -47,6 +51,15 @@ fn main() -> Int {
   }
   if options.command == "check" {
     return 0
+  }
+  if options.command == "test" {
+    return run_tests(options, loaded)
+  }
+  if options.command == "dump" {
+    return match write_file(options.output or "stored.txt", debug(loaded.packages)) {
+      Ok(_) => 0,
+      Err(problem) => failed([problem]),
+    }
   }
   text := lab_text(loaded) except messages {
     return failed(messages)
@@ -80,23 +93,104 @@ fn main() -> Int {
   if options.command == "build" {
     return 0
   }
-  program := if contains(output, "/") {
-    output
-  } else {
-    "./" + output
-  }
-  match run_program(program, options.rest, "") {
+  match run_program(program_path(output), options.rest, "") {
     Ok(finished) => {
-      print_line(finished.1)
-      print_error_line(finished.2)
-      if finished.0 == 0 {
-        0
-      } else {
-        1
-      }
+      print_lines(finished.1)
+      print_error_lines(finished.2)
+      exit_code(Int(finished.0))
     },
-    Err(problem) => failed([program + ": " + problem]),
+    Err(problem) => failed([program_path(output) + ": " + problem]),
   }
+}
+
+/// A path the system runs as a program: one with no `/` is in this folder.
+fn program_path(_output: String) -> String {
+  if contains(_output, "/") {
+    _output
+  } else {
+    "./" + _output
+  }
+}
+
+/// A program's exit code as this one's: 1 for one outside 0 to 255.
+fn exit_code(_code: Int) -> Int {
+  if _code >= 0 && _code <= 255 {
+    _code
+  } else {
+    1
+  }
+}
+
+/// Prints a captured output, line by line, without the empty line after its
+/// last newline.
+fn print_lines(_output: String) {
+  lines := split(_output, "\n")
+  mut index := 0
+  while index < len(lines) {
+    if index + 1 < len(lines) || lines[index] != "" {
+      print_line(lines[index])
+    }
+    index += 1
+  }
+}
+
+/// `print_lines` on standard error.
+fn print_error_lines(_output: String) {
+  lines := split(_output, "\n")
+  mut index := 0
+  while index < len(lines) {
+    if index + 1 < len(lines) || lines[index] != "" {
+      print_error_line(lines[index])
+    }
+    index += 1
+  }
+}
+
+fn parse_options(_arguments: List[String]) -> Result[Options, String] {
+  mut command := ""
+  mut folder := ""
+  mut output: Option[String] = None
+  mut core: Option[String] = None
+  mut std: Option[String] = None
+  mut filter := ""
+  mut filtered := false
+  mut rest: List[String] = []
+  mut expecting := ""
+  mut after_dashes := false
+  for argument in _arguments {
+    if after_dashes {
+      mut rest.push(argument)
+    } else if expecting == "-o" {
+      output = Some(argument)
+      expecting = ""
+    } else if expecting == "--core" {
+      core = Some(argument)
+      expecting = ""
+    } else if expecting == "--std" {
+      std = Some(argument)
+      expecting = ""
+    } else if argument == "--" {
+      after_dashes = true
+    } else if argument == "-o" || argument == "--core" || argument == "--std" {
+      expecting = argument
+    } else if command == "" {
+      command = argument
+    } else if folder == "" {
+      folder = argument
+    } else if command == "test" && !filtered {
+      filter = argument
+      filtered = true
+    } else {
+      return Err("unexpected argument `" + argument + "`")
+    }
+  }
+  if expecting != "" {
+    return Err("`" + expecting + "` needs a value")
+  }
+  if command == "" || folder == "" {
+    return Err("a command and a folder are needed")
+  }
+  Ok(Options { command, folder, output, core, std, filter, rest })
 }
 
 /// Prints the messages on standard error; the exit code of a failure.
@@ -107,26 +201,163 @@ fn failed(_messages: List[String]) -> Int {
   1
 }
 
+fn usage() -> String {
+  join(
+    [
+      "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [-- ARGUMENTS]",
+      "",
+      "  check FOLDER            read the package in FOLDER (every .st file is a module, strata.toml names it),",
+      "                          and print its problems as path:line:column: message",
+      "  emit FOLDER -o OUT.st   write the program as lab source text",
+      "  build FOLDER -o EXE     build an executable, through the lab's strata",
+      "  run FOLDER -- ARGS      build, then run with ARGS",
+      "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
+      "                          and ok or failed; exit 1 when one failed",
+      "  dump FOLDER -o OUT      write the stored packages as the lab's debug text (read by next/backend-trial)",
+      "",
+      "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
+      "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
+      "  The lab's strata is $NEXT_LAB_STRATA, else `strata`.",
+    ],
+    "\n",
+  )
+}
+
+/// Reads and stores core, then std when its folder is there, then the
+/// program's package against them.
 fn load(_options: Options) -> Result[Loaded, List[String]] {
   core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core" }
   core_source := read_package(core_folder, Some("core")) except problem {
     return Err([problem])
   }
   core := stored_package(core_source, [])!
+  mut sources: List[SourcePackage] = [core_source]
+  mut packages: List[Package] = [core]
+  std_folder := _options.std or {
+    environment_variable("NEXT_STD") or beside(core_folder, "std")
+  }
+  if is_folder(std_folder) {
+    std_source := read_package(std_folder, Some("std")) except problem {
+      return Err([problem])
+    }
+    std_package := stored_package(std_source, [core])!
+    mut sources.push(std_source)
+    mut packages.push(std_package)
+  }
   source := read_package(_options.folder, None) except problem {
     return Err([problem])
   }
-  match stored_package(source, [core]) {
+  match stored_package(source, packages) {
     Ok(package) => Ok(Loaded {
-      sources: [core_source, source],
-      packages: [core, package],
+      sources: sources + [source],
+      packages: packages + [package],
     }),
     Err(messages) => Err(messages),
   }
 }
 
+/// The folder `name` beside the folder at `path`.
+fn beside(_path: String, _name: String) -> String {
+  slice(_path, 0, name_start(_path)) + _name
+}
+
+/// The byte offset after the last `/` of a path, 0 when it has none.
+fn name_start(_path: String) -> Int {
+  mut start := 0
+  mut i := 0
+  while i < byte_len(_path) {
+    if Int(byte_at(_path, i)) == 47 {
+      start = i + 1
+    }
+    i += 1
+  }
+  start
+}
+
+/// `next test FOLDER [FILTER]`: builds a program of the package's tests,
+/// runs it once for each test whose name holds FILTER, and prints each
+/// test's name, the first line of its description, and `ok` or `failed`
+/// (with what the failed run printed). The exit code is 1 when a test
+/// failed.
+fn run_tests(_options: Options, _loaded: Loaded) -> Int {
+  tests := emit_tests(_loaded.packages, _options.filter) except problems {
+    return failed(problem_messages(_loaded, problems))
+  }
+  match make_folder(_options.folder + "/.next") {
+    Ok(_) => (),
+    Err(problem) => return failed([problem]),
+  }
+  output := _options.output or { _options.folder + "/.next/tests" }
+  match build_lab(tests.text, output) {
+    Ok(_) => (),
+    Err(messages) => return failed(messages),
+  }
+  mut passed := 0
+  mut failures := 0
+  mut position := 0
+  for case in tests.tests {
+    title := match get(case.description, 0) {
+      Some(line) => case.name + ": " + line,
+      None => case.name,
+    }
+    match run_program(program_path(output), [Display.text(position)], "") {
+      Ok(finished) => if finished.0 == 0 {
+        passed += 1
+        print_line("ok      " + title)
+      } else {
+        failures += 1
+        print_line("failed  " + title)
+        for line in split(finished.1 + finished.2, "\n") {
+          if line != "" {
+            print_line("          " + line)
+          }
+        }
+      },
+      Err(problem) => {
+        failures += 1
+        print_line("failed  " + title)
+        print_line("          " + problem)
+      },
+    }
+    position += 1
+  }
+  print_line(Display.text(passed) + " passed, " + Display.text(failures) + " failed")
+  if failures > 0 {
+    1
+  } else {
+    0
+  }
+}
+
+/// The backend's problems as messages, each after its module's file.
+fn problem_messages(_loaded: Loaded, _problems: List[Problem]) -> List[String] {
+  mut messages: List[String] = []
+  for problem in _problems {
+    mut found := join(problem.module.path, ".") + ": " + problem.message
+    for source in _loaded.sources {
+      for module in source.modules {
+        if module.path == problem.module {
+          found = module.file + ": " + problem.message
+        }
+      }
+    }
+    mut messages.push(found)
+  }
+  messages
+}
+
+/// The program's lab source text.
+fn lab_text(_loaded: Loaded) -> Result[String, List[String]] {
+  match emit(_loaded.packages) {
+    Ok(text) => Ok(text),
+    Err(problems) => Err(problem_messages(_loaded, problems)),
+  }
+}
+
 /// Builds the lab text into the executable `output`: stored beside it as
-/// `output.lab.st` and `output_lab.strata`, then built by the lab's `strata`.
+/// `output.lab.st` and `output_lab.strata`, then built by the lab's `strata`,
+/// run in the output's folder so that the file is a program of its own
+/// whatever package folder is around it.
 fn build_lab(_text: String, _output: String) -> Result[(), List[String]] {
   strata := environment_variable("NEXT_LAB_STRATA") or "strata"
   stored := _output + "_lab.strata"
@@ -171,75 +402,6 @@ fn build_lab(_text: String, _output: String) -> Result[(), List[String]] {
     },
     Err(problem) => Err([strata + ": " + problem]),
   }
-}
-
-/// The byte offset after the last `/` of a path, 0 when it has none.
-fn name_start(_path: String) -> Int {
-  mut start := 0
-  mut i := 0
-  while i < byte_len(_path) {
-    if Int(byte_at(_path, i)) == 47 {
-      start = i + 1
-    }
-    i += 1
-  }
-  start
-}
-
-fn parse_options(_arguments: List[String]) -> Result[Options, String] {
-  mut command := ""
-  mut folder := ""
-  mut output: Option[String] = None
-  mut core: Option[String] = None
-  mut rest: List[String] = []
-  mut expecting := ""
-  mut after_dashes := false
-  for argument in _arguments {
-    if after_dashes {
-      mut rest.push(argument)
-    } else if expecting == "-o" {
-      output = argument
-      expecting = ""
-    } else if expecting == "--core" {
-      core = argument
-      expecting = ""
-    } else if argument == "--" {
-      after_dashes = true
-    } else if argument == "-o" || argument == "--core" {
-      expecting = argument
-    } else if command == "" {
-      command = argument
-    } else if folder == "" {
-      folder = argument
-    } else {
-      return "unexpected argument `" + argument + "`"
-    }
-  }
-  if expecting != "" {
-    return "`" + expecting + "` needs a value"
-  }
-  if command == "" || folder == "" {
-    return "a command and a folder are needed"
-  }
-  Options { command, folder, output, core, rest }
-}
-
-fn usage() -> String {
-  join(
-    [
-      "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [-- ARGUMENTS]",
-      "",
-      "  check FOLDER            read the package in FOLDER (every .st file is a module, strata.toml names it),",
-      "                          and print its problems as path:line:column: message",
-      "  emit FOLDER -o OUT.st   write the program as lab source text",
-      "  build FOLDER -o EXE     build an executable, through the lab's strata",
-      "  run FOLDER -- ARGS      build, then run with ARGS",
-      "",
-      "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
-      "  The lab's strata is $NEXT_LAB_STRATA, else `strata`.",
-    ],
-    "\n",
-  )
 }
 
 /// The stored package of a package's texts: lexed, parsed and elaborated
@@ -306,28 +468,6 @@ fn problem_text(_source: SourcePackage, _problem: Problem) -> String {
     }
   }
   join(_problem.module.path, ".") + ": " + _problem.message
-}
-
-/// The program's lab source text.
-fn lab_text(_loaded: Loaded) -> Result[String, List[String]] {
-  match emit(_loaded.packages) {
-    Ok(text) => Ok(text),
-    Err(problems) => {
-      mut messages: List[String] = []
-      for problem in problems {
-        mut found := join(problem.module.path, ".") + ": " + problem.message
-        for source in _loaded.sources {
-          for module in source.modules {
-            if module.path == problem.module {
-              found = module.file + ": " + problem.message
-            }
-          }
-        }
-        mut messages.push(found)
-      }
-      Err(messages)
-    },
-  }
 }
 
 /// The lines of a lab compiler's output that are not warnings.
