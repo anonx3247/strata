@@ -1369,7 +1369,9 @@ module_path  = identifier { "." identifier } ;
 
 Examples: `use orders`, `use std.time as t`, `from money use Money, Currency as Cur`.
 
-- A `module_path` whose first part is the name of a module or folder of the package names a module of the package (`use orders`, `use billing.invoice`). One whose first part is a dependency's name, `core` or `std` names a module of that package (`use money.rates`, `use std.time`). A first part that is both is an error at the `use`.
+- A `module_path` whose first part is the name of a module or folder of the package names a module of the package (`use orders`, `use billing.invoice`). One whose first part is a dependency's name, `core` or `std` names a module of that package (`use money.rates`, `use std.time`).
+- A package may also name its own modules through its own name: inside std, `use std.json` is `use json`. The printer writes the short form.
+- A dependency named like a top-level module or folder of the package is refused when `strata.toml` is read, naming both, so no `use` is ever ambiguous.
 - `use m` puts the name of its last part (`time` for `use std.time`), or its alias, in scope as a module name. `m.x` then refers to the `pub` definition `x` of `m`.
 - `from m use x` puts `x`, or its alias, in scope as the definition `x` of `m`, which must be `pub`.
 - An import used nowhere is an error at edit, naming the import.
@@ -1381,16 +1383,16 @@ A name written in a definition's text refers to the one thing in scope at that p
 1. the **locals** whose binder is in scope there (section 5.4);
 2. the module's own **definitions**, including the types and atoms declared in its sums;
 3. the **imports**: the names `from … use` brings in, and the module names `use` brings in;
-4. **core's names**: every module of the core package is imported in every module, as if by `use core.task`, `use core.channel`, …, and every `pub` name of these modules is in scope bare (`Task`, `Sender`, `Option`). std has no such import: its modules are always imported by `use`.
+4. **core's names**: the modules of core's prelude (`types`, `builtins`, `iter`, `text`, `task`, `channel`, `keys`) are imported in every module, as if by `use core.task`, `use core.channel`, …, and every `pub` name of these modules is in scope bare (`Task`, `Sender`, `Option`). Core's other modules, the runtime's among them, are never bare: they are imported by `use` like any other. std has no such import: its modules are always imported by `use`.
 
 A module's own definition may take one of core's names. In that module the bare name is the module's own, and core's is written by its path (`core.task.Task`, or `task.Task`). A root module's definition does so in every module. `edit` warns when it adds such a definition, and `check` warns for each: "`Task` shadows core's `core.task.Task`; core's is now written by its path".
 
 No two of the first three may have the same name at any point, and no rule picks between them:
 
 - Two definitions of a module have different names. A type, a function, a trait and a type declared in a sum all share this one set of names.
-- **No shadowing.** A binder may not take a name already in scope: not a local's, a definition's, an import's or core's. `x := x.trimmed()` is an error. Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
+- **No shadowing.** A binder may not take a name already in scope: not a local's, a definition's or an import's. `x := x.trimmed()` is an error. A binder may take one of core's bare names (`count`, `text`): core gives way, as below, and in that binder's scope core's is written with its module (`iter.count`). Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
 - An import may not bring in a name the module defines or another import brings in.
-- **Core gives way.** A module may define or import a name that core also has. In that module the bare name means the module's own, and core's is written with its core module: `task.Task`, `channel.Sender`. Core's names are keys like any other (section 3), so the two never mix.
+- **Core gives way.** A module may define or import a name that core also has, and a local may take one. There the bare name means the module's own or the local, and core's is written with its core module: `task.Task`, `channel.Sender`. A sum's member named like one of core's (`Some`) is the module's own in every pass. Core's names are keys like any other (section 3), so the two never mix.
 
 An error says which two things have the name, and where each comes from.
 
@@ -1424,7 +1426,9 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 - The types and atoms declared in a sum are as visible as the sum. A `pub` sum makes its atoms, records and wrappers `pub`: other modules build them and name them in matches.
 - A `pub` definition's interface may name only `pub` types. That covers a `pub` function's signature, a `pub` trait's or capability's methods, the methods of an `impl` of a `pub` type, and a `pub` type's fields and members. `check` reports any other type: "`X` is used by pub `f`; make `X` pub".
 - A trait's methods are as visible as the trait. An impl's methods can be called wherever both its trait and its target type are visible (section 6 gives which impl a call takes).
-- An extern function can't be `pub`. Its module wraps it in a function, whose contracts say what the foreign code promises. An extern type can be `pub`, so a `pub` type can hold one.
+- An extern function can't be `pub`. Its module wraps it in a function, whose contracts say what the foreign code promises. An extern type can be `pub`, so a `pub` type can hold one. The one exception is core: its `builtin` declarations are visible to every module as if `pub`.
+- **A sugar expands to code that is legal where it is written.** A key path `Todo.title` written outside `Todo`'s module needs `title` to be `pub`, as `x.title` does. Every core type a sugar builds (`KeyPath`, ranges, iterators) has `pub` fields, so its expansion can build it in any module.
+- Fields private unless `pub` were tried in the lab (#745, then #800 on the checker): kept.
 
 ### 5.6 Naming conventions
 
@@ -1437,12 +1441,15 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 
 - Core's machine types (`s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
 - A leading `_` means something only on a parameter (section 2).
+- A test is named like a function, in `snake_case`; its sentence is its `///` doc (section 2.3). The lab's tests, named by sentences, are renamed by script.
+- A foreign function keeps its foreign name as its symbol (section 11.2).
 
 ### 5.7 No cycles
 
 - A module depends on another when it imports it or refers to one of its keys. The modules of a package, with these dependencies, form a graph without cycles. So do packages with their dependencies.
 - An import or reference that would close a cycle is an error at edit, naming the modules on the cycle.
 - Within a module, definitions may refer to each other in any order, recursion included.
+- Core's runtime is one module, `core.runtime` (section 11.1). Its parts refer to each other freely, which as separate modules would be a cycle.
 - So checking and compile-time evaluation go module by module in dependency order, and a stamp never depends on its own definition's module through another module.
 
 ### 5.8 Names when reading
@@ -1500,6 +1507,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 | a refinement | `s64 where it > 0` | the base's values for which the predicate holds |
 | a distinct type | `distinct type Meters = f64` | `Meters(3.0)` |
 | a generic type applied | `List[s64]`, `Patch[User]`, `Matrix[3, 4]` | |
+| a packed array | `Packed[f32]`, for an element type implementing core's `Machine` | elements of a machine type, packed at their own size (section 10.2), passed to C as a pointer (section 11.1); `a[i..j]` and `mut a[i..j]` are views of part of it, read or changed without a copy; an element type's refinement holds of every element read (#784) |
 | a trait used as a type | `Shape` where `Shape` is a trait | any value whose type implements it (section 6.6) |
 | `Type` | `Type` | the types |
 | `Never` | `Never` | none |
@@ -1512,7 +1520,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
   - R1d. A sum doesn't list another module's atom by itself (`None | Bar`: `None` is core's). It may list that module's whole sum or generic sum (`s64 | Option[s64] | MyAtom`, `std.io.IoError | ParseFailed`).
 - R4. A variant that is never used is a warning in `check` and in a build, and an error in `build --release`.
 - A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
-- **A type parameter in a sum is wrapped**, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Set(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
+- **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Set(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
 - `T?` is `Option[T]`, `[]T` is `List[T]` and `A ! E` is `Result[A, E]`: notations section 2 gives, chosen per reader. They never change the tree.
 - There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
 
@@ -1557,7 +1565,8 @@ Each type parameter of a type definition gets a variance, computed when the type
 
 - In the part of the code an `is` test or a `match` arm covers (the table of section 5.4), the tested variable has the narrower type: in `if s is Circle { … }`, `s` is a `Circle`.
 - After an `if` one of whose branches always leaves the block (`return`, `break`, `continue`, a panic), the variable keeps the type the other branch narrowed it to, for the rest of the block: after `if !(s is Circle) { return }`, `s` is a `Circle`.
-- Narrowing ends at the first assignment to the variable.
+- `!(x is V)` narrows the other way: in its true part, `x` has its type without `V`.
+- Narrowing ends at the first assignment to the variable, wherever it is narrowed: in a branch or after an exit, it holds up to that assignment and not after.
 - Every `match` covers every value of its subject's type: each member of a sum, each atom, each value of a refinement's base the patterns leave. A `match` that doesn't is an error listing what is missing. An arm with a guard covers nothing for this count. An arm no value can reach is an error.
 
 ### 6.6 Traits and impls
@@ -1628,9 +1637,10 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f.
 - A capability is held only in parameters and locals. A named record can't hold one in a field. Several travel together only as a structural record holding nothing but capabilities: `cap io: { files: Files, net: Net }`.
 - A lambda can't capture a capability. A lambda that needs one takes it as a `cap` parameter. A function type is therefore always pure.
 - A `spawn` may use the capabilities in scope, each passed with its mark, as in any call.
-- **Marks.** A capability parameter is declared `cap name: T`, and is passed in place, as a `mut` parameter is (`cap` implies `mut`). A call passing one writes `cap x`; a call passing a `mut` parameter writes `mut x`. The marks are not stored: they are the callee's parameter modes. The printer always writes them, and `edit` refuses text that leaves one out or writes a wrong one.
+- **Marks.** A capability parameter is declared `cap name: T`, and is passed in place, as a `mut` parameter is (`cap` implies `mut`). A call passing one writes `cap x`; a call passing a `mut` parameter writes `mut x`. The marks are not stored: they are the callee's parameter modes. The printer always writes them, and `edit` refuses text that leaves one out or writes a wrong one. This holds for every call, through a bound or a trait value too: `mut x.push(v)` where `x: T` and `T: Stack` asks the mark, since `Stack.push` takes `mut self`.
 - **A capability passed must be used.** A function given a capability it never uses, itself or through a callee, is an error naming the parameter; `strata fix --dead` removes it. Each field of a record of capabilities counts on its own.
-- A function with no capability parameter, no call of an `extern` other than a `pure` one (section 11.1), and no `spawn` is pure. `view` shows which functions are.
+- A function with no capability parameter, no call of an `extern` other than a `pure` one (section 11.1), and no `spawn` is pure. Purity is worked out over the calls' stored targets (section 3.4), to a fixed point. `view` shows which functions are.
+- Output needs a capability: `print` is a method of `Console`. Only `dbg` writes without one, and it is removed from every build but `strata run --debug`.
 
 ### 6.10 Mocks
 
@@ -1644,7 +1654,9 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f.
 - A binding is immutable unless declared `mut`. A `mut` parameter is passed in place: the callee's changes are made to the caller's variable. Its argument must be a place: a `mut` variable, a `mut` parameter, a field of one, or an element (`bump(mut xs[i])`).
 - Two `mut` arguments of one call can't overlap, and a `mut` argument can't overlap another argument of the call.
 - No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
-- **To try in the lab** (proposals from the memory trial): mutability belongs to the variable and reaches everything it holds, with no `mut` inside types; `Shared[T]` for several places in one task that must see each other's changes, with `Weak[T]` for links back, and a cycle of strong `Shared` links a type error.
+- **Mutability belongs to the variable** (tried in the lab: #752, kept). A `mut` variable reaches everything it holds: its fields, its elements, their fields. There is no `mut` inside a type (`List[mut T]`) or a comprehension. Fields that must never change are kept so by the type's API, not by a mark.
+- `f(mut xs[i])` lends one element: it is taken out of the list when no other argument names the list, changed by the callee, and set back with `Index.set` after the call.
+- `Shared[T]` and `Weak[T]` are section 10's.
 
 ### 6.12 Laws
 
