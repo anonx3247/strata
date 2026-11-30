@@ -14,7 +14,7 @@ pub type Entry =
   /// A C function of the runtime, by its symbol.
   | ForeignEntry { pub symbol: String, pub parameters: Int }
   /// A trait's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
-  | TraitMethodEntry { pub implemented: Key, pub name: String }
+  | TraitMethodEntry { pub implemented: Key, pub name: String, pub home: Home, pub has_body: Bool }
   /// A type definition. Its values hold `tag` when it is a record, a tuple or `distinct`.
   | TypeEntry { pub module: ModulePath, pub definition: Definition, pub tag: Int }
   /// A member a sum declares over `inner`.
@@ -90,11 +90,8 @@ fn member_tag(mut _tags: Tags, _core: Bool, _name: String) -> Int {
 }
 
 fn add_function(mut _index: Index, _path: ModulePath, _key: Key, _name: String, _parameters: List[Parameter], _body: Expression?, _home: Home) {
-  runtime := _path.package == "core" && (_path.path == ["runtime"] || _path.path == ["machine"])
   entry := if !hole_body(_body) {
     FunctionEntry { home: _home }
-  } else if runtime && _name.starts_with("strata_") {
-    ForeignEntry { symbol: _name, parameters: _parameters.len() }
   } else {
     PrimitiveEntry { name: _name }
   }
@@ -146,11 +143,23 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
     },
     Trait { methods, .. } => {
       mut _index.named.insert(qualified, key)
+      mut position := 0
       for method in methods {
         method_name := _source.names.get(method.id) or ""
         method_key := Key { module: _path, id: method.id }
         mut _index.names.insert(key_text(method_key), method_name)
-        mut _index.entries.insert(key_text(method_key), TraitMethodEntry { implemented: key, name: method_name })
+        match method.form {
+          Function { body, .. } => {
+            mut _index.entries.insert(key_text(method_key), TraitMethodEntry {
+              implemented: key,
+              name: method_name,
+              home: Home { module: _path, top: _definition, method: position },
+              has_body: !hole_body(body),
+            })
+            position += 1
+          },
+          _ => {},
+        }
       }
     },
     Impl { _trait, target, methods, .. } => {

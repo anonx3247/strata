@@ -49,6 +49,11 @@ pub type Negative = Int where it < 0
 /// Every integer but 0.
 pub type NonZero = Int where it != 0
 
+/// A number made from a value, the same for equal values. Every type has the structural impl; a type's own impl replaces it.
+pub trait Hash: Eq {
+  fn hash(self) -> u64
+}
+
 /// What a conversion gives for a value its target type doesn't hold.
 pub type ConversionError =
   | OutOfRange
@@ -111,6 +116,36 @@ impl Ord for Int {
     ?primitive
   }
   fn ge(self, other: Int) -> Bool {
+    ?primitive
+  }
+}
+
+impl BitAnd for Int {
+  fn bit_and(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl BitOr for Int {
+  fn bit_or(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl BitXor for Int {
+  fn bit_xor(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Shl for Int {
+  fn shl(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Shr for Int {
+  fn shr(self, other: Int) -> Int {
     ?primitive
   }
 }
