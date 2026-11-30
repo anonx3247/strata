@@ -30,7 +30,7 @@ void strata_drop(word value) { (void)value; }
 static void fail(const char *message) {
   fflush(stdout);
   fprintf(stderr, "panic: %s\n", message);
-  exit(101);
+  exit(3);
 }
 
 static char *region;
@@ -88,7 +88,7 @@ word strata_panic(word message) {
   fputs("panic: ", stderr);
   fwrite(text_bytes(message), 1, (size_t)text_length(message), stderr);
   fputc('\n', stderr);
-  exit(101);
+  exit(3);
 }
 
 // Raw memory.

@@ -6,7 +6,7 @@ use tree.{
   TypeDefinition, Constant,
   Integer, Text, Local, Global, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral,
   FieldAccess, TupleElement, Block, If, Match, Return, Break, Continue, And, Or, Implies, Iff, Not, Is, It, Comptime,
-  RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole,
+  RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole, Refinement,
   Static, Value, Small, Mutable,
   Bind, Assign, While, For, Assert, Evaluate,
   Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives,
@@ -17,7 +17,7 @@ use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode}
 use mir.{
   Program, Routine, ForeignFunction, ValueType, Word, Bit, well_formed,
   WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress,
-  WrappingAdd, Equal, LessSigned, LessUnsigned,
+  WrappingAdd, AndBits, Equal, LessSigned, LessUnsigned,
   Jump, Branch, ReturnValue, Unreachable,
 }
 use mir_builder.{Builder, new_builder, emit, word, effect, constant, truth, new_block, new_slot, end_block, finish}
@@ -25,7 +25,7 @@ use lower_index.{
   Index, Entry, Home, ImplEntry, FunctionEntry, PrimitiveEntry, ForeignEntry, TraitMethodEntry, TypeEntry, MemberEntry, AtomEntry, ConstantEntry,
   build_index, module_text, key_text, tag_limit, head_key, core_key, entry_of, name_of,
 }
-use lower_layout.{FunctionLayout, Interface, interfaces, function_layouts, constant_value_start, impl_type_parameters}
+use lower_layout.{FunctionLayout, Interface, PlacedType, interfaces, function_layouts, constant_value_start, impl_type_parameters, type_definition_parameters, type_value_start, field_types}
 use lower_numbers.{IntegerCall, RuntimeCall, SameWord, CheckedConversion, integer_primitive}
 use lower_types.{RecordField, unknown_type, substituted, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
 
@@ -52,6 +52,8 @@ type InstanceKind =
   | ConstantInstance
   /// The structural `==` of the type `subject`.
   | EqualInstance { subject: Expression }
+  /// Whether a value is in a named refinement.
+  | RefinementInstance
 
 /// A routine to make: a function for type arguments, a constant, or a generated function.
 type Instance = { name: String, home: Home, arguments: List[Expression], kind: InstanceKind }
@@ -370,6 +372,123 @@ fn equal_values(mut _l: Lowering, mut _f: Frame, _type: Expression, _left: Int, 
       constant(mut _f.builder, 0)
     },
   }
+}
+
+/// The definition a named refinement is, when a type names one: `Natural`, a record declared with a `where`.
+fn refinement_home(_l: Lowering, _declared: Expression) -> Home? {
+  key := head_key(_declared)?
+  match entry_of(_l.index, key)? {
+    TypeEntry { module, definition, .. } => match definition.form {
+      TypeDefinition { value, .. } => if value.form is Refinement {
+        Some(Home { module, top: definition, method: 0 })
+      } else {
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// Whether the value in `slot` is in the refinements of a type, as a truth word; nothing for a type that refines nothing. The type is written at node `start` of the definition being walked, or is no node of it (-1).
+fn refinement_holds(mut _l: Lowering, mut _f: Frame, _declared: Expression, _start: Int, _slot: Int) -> Int? {
+  match _declared.form {
+    Refinement { base, predicate } => {
+      outer := refinement_holds(mut _l, mut _f, base, _start, _slot)
+      kept_so_far := match outer {
+        Some(value) => value,
+        None => constant(mut _f.builder, 1),
+      }
+      result := kept(mut _f, kept_so_far)
+      next := _l.next
+      it_before := _f.it_slot
+      if _start < 0 {
+        mut _l.next = 1000000000
+      } else {
+        mut _l.next = _start + size(ExpressionNode(base))
+      }
+      mut _f.it_slot = _slot
+      value := lower_expression(mut _l, mut _f, predicate)
+      mut _l.next = next
+      mut _f.it_slot = it_before
+      before := read_slot(mut _f, result)
+      Some(word(mut _f.builder, WordArithmetic { operator: AndBits, left: before, right: value }))
+    },
+    _ => {
+      home := refinement_home(_l, _declared)?
+      subject := substituted(_l.bindings, _declared)
+      routine := request(mut _l, Instance { name: "strata$refined<" + type_key(subject) + ">", home, arguments: type_arguments(subject), kind: RefinementInstance })
+      value := read_slot(mut _f, _slot)
+      Some(word(mut _f.builder, CallNamed { function: routine, arguments: [value] }))
+    },
+  }
+}
+
+/// Stops the program unless the value in `slot` is in the refinements of the type it is given.
+fn check_refinement(mut _l: Lowering, mut _f: Frame, _declared: Expression, _start: Int, _slot: Int, _what: String) {
+  match refinement_holds(mut _l, mut _f, _declared, _start, _slot) {
+    Some(truth_word) => check(mut _l, mut _f, truth_word, "a value is outside its refined type: " + _what),
+    None => {},
+  }
+}
+
+/// Whether a type refines anything at its top.
+fn refines(_l: Lowering, _declared: Expression) -> Bool {
+  _declared.form is Refinement || refinement_home(_l, _declared) is Some
+}
+
+/// `check_refinement` for a type written in another definition: a field's.
+fn check_in_definition(mut _l: Lowering, mut _f: Frame, _module: ModulePath, _top: Definition, _placed: PlacedType, _slot: Int, _what: String) {
+  if !refines(_l, _placed.declared) {
+    return
+  }
+  module := _l.module
+  source := _l.source
+  definition := _l.definition
+  next := _l.next
+  bindings := _l.bindings
+  variables := _f.variables
+  mut _l.module = _module
+  mut _l.source = _l.index.modules.get(module_text(_module)) or source
+  mut _l.definition = _top.id
+  mut _l.bindings = Dict {}
+  mut _f.variables = Dict {}
+  check_refinement(mut _l, mut _f, _placed.declared, _placed.start, _slot, _what)
+  mut _l.module = module
+  mut _l.source = source
+  mut _l.definition = definition
+  mut _l.next = next
+  mut _l.bindings = bindings
+  mut _f.variables = variables
+}
+
+/// The routine of a named refinement: whether its one parameter is in it.
+fn lower_refinement_instance(mut _l: Lowering, _instance: Instance) {
+  enter(mut _l, _instance)
+  mut position := 0
+  for node in type_definition_parameters(_instance.home.top) {
+    mut _l.bindings.insert(node, _instance.arguments.get(position) or unknown_type())
+    position += 1
+  }
+  mut f := new_frame(_instance.name, 1)
+  slot := kept(mut f, 0)
+  mut result := -1
+  match _instance.home.top.form {
+    TypeDefinition { value, .. } => {
+      match refinement_holds(mut _l, mut f, value, type_value_start(_instance.home.top), slot) {
+        Some(truth_word) => {
+          result = truth_word
+        },
+        None => {},
+      }
+    },
+    _ => {},
+  }
+  if result < 0 {
+    result = constant(mut f.builder, 1)
+  }
+  finish_frame(mut _l, mut f, result)
+  return_frame(mut _l, mut f)
 }
 
 /// Expressions lowered in order; their values, each usable in the block open afterwards.
@@ -878,8 +997,63 @@ fn lower_record(mut _l: Lowering, mut _f: Frame, _tag: Int, _declared: List[Id],
   make_block(mut _l, mut _f, _tag, values)
 }
 
-/// A value of a named type built from its contents.
+/// A value of a named type built from its contents, checked against the refinements of its fields' types and of its own.
 fn lower_construct(mut _l: Lowering, mut _f: Frame, _expression: Expression, _named: Key, _value: Expression) -> Int {
+  built := build_construct(mut _l, mut _f, _expression, _named, _value)
+  mut owner: Home? = None
+  match entry_of(_l.index, _named) {
+    Some(entry) => match entry {
+      MemberEntry { module, owner: definition, .. } => {
+        owner = Some(Home { module, top: definition, method: 0 })
+      },
+      TypeEntry { module, definition, .. } => {
+        owner = Some(Home { module, top: definition, method: 0 })
+      },
+      _ => {},
+    },
+    None => {},
+  }
+  slot := kept(mut _f, built)
+  match owner {
+    Some(home) => {
+      match _value.form {
+        RecordLiteral { .. } => {
+          placed := field_types(home.top)
+          payload := payload_type(_l.index, concrete(_l, _expression._type), _named) or unknown_type()
+          match payload.form {
+            RecordType { fields, .. } => {
+              mut offset := 1
+              for field in fields {
+                match placed.get(field.id) {
+                  Some(found) => {
+                    if refines(_l, found.declared) {
+                      whole := read_slot(mut _f, slot)
+                      held := word(mut _f.builder, Load { address: whole, offset })
+                      part := kept(mut _f, held)
+                      check_in_definition(mut _l, mut _f, home.module, home.top, found, part, "a field")
+                    }
+                  },
+                  None => {},
+                }
+                offset += 1
+              }
+            },
+            _ => {},
+          }
+        },
+        _ => {},
+      }
+    },
+    None => {},
+  }
+  match _expression._type {
+    Some(declared) => check_refinement(mut _l, mut _f, declared, -1, slot, "a value built"),
+    None => {},
+  }
+  read_slot(mut _f, slot)
+}
+
+fn build_construct(mut _l: Lowering, mut _f: Frame, _expression: Expression, _named: Key, _value: Expression) -> Int {
   mut tag := 0
   match entry_of(_l.index, _named) {
     Some(entry) => match entry {
@@ -1448,6 +1622,14 @@ fn lower_statement(mut _l: Lowering, mut _f: Frame, _statement: Statement) {
       bound := lower_expression(mut _l, mut _f, value)
       slot := kept(mut _f, bound)
       bind_pattern(mut _l, mut _f, slot, pattern, start)
+      match pattern._type {
+        Some(declared) => {
+          if pattern.form is Binding {
+            check_refinement(mut _l, mut _f, declared, -1, slot, "a binding")
+          }
+        },
+        None => {},
+      }
       _ := take(mut _l)
     },
     Assign { place, value } => {
@@ -1617,6 +1799,19 @@ fn lower_function_instance(mut _l: Lowering, _instance: Instance) {
     position += 1
   }
   position = 0
+  for parameter in interface.parameters {
+    if refines(_l, parameter._type) {
+      given := if parameter.mode is Mutable {
+        address := word(mut f.builder, Load { address: position, offset: 0 })
+        kept(mut f, address)
+      } else {
+        kept(mut f, position)
+      }
+      check_refinement(mut _l, mut f, parameter._type, layout.parameter_types.get(position) or 0, given, f"an argument of `{_instance.name}`")
+    }
+    position += 1
+  }
+  position = 0
   for contract in interface.contracts {
     match contract.form {
       Requires { condition } => {
@@ -1658,6 +1853,8 @@ fn lower_function_instance(mut _l: Lowering, _instance: Instance) {
     }
     position += 1
   }
+  result_slot := f.result_slot
+  check_refinement(mut _l, mut f, interface.result, layout.result, result_slot, f"the result of `{_instance.name}`")
   return_frame(mut _l, mut f)
 }
 
@@ -1892,6 +2089,7 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
     match l.pending.get(position) {
       Some(instance) => match instance.kind {
         FunctionInstance => lower_function_instance(mut l, instance),
+        RefinementInstance => lower_refinement_instance(mut l, instance),
         ConstantInstance => lower_constant_instance(mut l, instance),
         EqualInstance { subject } => lower_equal_instance(mut l, instance, subject),
       },

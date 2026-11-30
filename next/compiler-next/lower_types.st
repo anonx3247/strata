@@ -8,6 +8,14 @@ use tree.{
 use lower_index.{Index, Entry, TypeEntry, MemberEntry, AtomEntry, key_text, module_text, entry_of, head_key}
 use lower_layout.{type_definition_parameters}
 
+/// A type without the refinements around it.
+pub fn unrefined(_type: Expression) -> Expression {
+  match _type.form {
+    Refinement { base, .. } => unrefined(base),
+    _ => _type,
+  }
+}
+
 /// The type of what lowering could not find the type of.
 pub fn unknown_type() -> Expression {
   Expression { _type: None, form: Hole { choices: [] } }
@@ -158,7 +166,7 @@ pub fn record_fields(_index: Index, _source: Module, _type: Expression) -> List[
             TypeDefinition { value, .. } => {
               bindings := bindings_of(type_definition_parameters(definition), type_arguments(_type))
               names := names_of(_index, module)
-              match value.form {
+              match unrefined(value).form {
                 RecordType { fields, .. } => Some(fields_of(names, bindings, fields)),
                 SumType { members } => {
                   for member in members {
@@ -244,7 +252,11 @@ pub fn tags_of(_index: Index, _type: Expression) -> List[Int] {
               match value.form {
                 RecordType { .. } => [tag],
                 TupleType { .. } => [tag],
-                Refinement { base, .. } => tags_of(_index, base),
+                Refinement { base, .. } => match base.form {
+                  RecordType { .. } => [tag],
+                  TupleType { .. } => [tag],
+                  _ => tags_of(_index, base),
+                },
                 SumType { members } => {
                   mut tags: List[Int] = []
                   for member in members {

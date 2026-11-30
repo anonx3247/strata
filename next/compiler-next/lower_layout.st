@@ -3,13 +3,16 @@
 use tree.{
   Definition, Expression, Parameter, TypeParameter, Contract,
   Function, Impl, TypeDefinition, Constant, Test, Law,
+  RecordType, SumType, Named, Refinement,
 }
-use walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ContractNode}
+use walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ContractNode, FieldNode}
 
-/// A function among its definition's nodes: the node of each type parameter (an impl's first, then its own) and of each parameter, the first node of each parameter's default (-1 with none) and of each contract, and the first node of its body.
+/// A function among its definition's nodes: the node of each type parameter (an impl's first, then its own) and of each parameter, the first node of each parameter's type, of its default (-1 with none), of the result type and of each contract, and the first node of its body.
 pub type FunctionLayout = {
   pub type_parameters: List[Int],
   pub parameters: List[Int],
+  pub parameter_types: List[Int],
+  pub result: Int,
   pub defaults: List[Int],
   pub contracts: List[Int],
   pub body: Int,
@@ -39,8 +42,10 @@ fn lay_interface(_interface: Interface, _outer: List[Int], _start: Int, mut _lay
   mut type_parameters := _outer
   mut next := type_parameter_nodes(_interface.type_parameters, _start, mut type_parameters)
   mut parameters: List[Int] = []
+  mut parameter_types: List[Int] = []
   mut defaults: List[Int] = []
   for parameter in _interface.parameters {
+    mut parameter_types.push(next)
     if parameter.default is Some {
       mut defaults.push(next + size(ExpressionNode(parameter._type)))
     } else {
@@ -49,13 +54,14 @@ fn lay_interface(_interface: Interface, _outer: List[Int], _start: Int, mut _lay
     next += size(ParameterNode(parameter))
     mut parameters.push(next - 1)
   }
+  result := next
   next += size(ExpressionNode(_interface.result))
   mut contracts: List[Int] = []
   for contract in _interface.contracts {
     mut contracts.push(next)
     next += size(ContractNode(contract))
   }
-  mut _layouts.push(FunctionLayout { type_parameters, parameters, defaults, contracts, body: -1 })
+  mut _layouts.push(FunctionLayout { type_parameters, parameters, parameter_types, result, defaults, contracts, body: -1 })
   next + 1
 }
 
@@ -169,4 +175,48 @@ pub fn impl_type_parameters(_top: Definition) -> List[Int] {
     _ => {},
   }
   nodes
+}
+
+/// A type written in a definition: the type, and its first node.
+pub type PlacedType = { pub declared: Expression, pub start: Int }
+
+/// The first node of a type definition's value.
+pub fn type_value_start(_top: Definition) -> Int {
+  mut nodes: List[Int] = []
+  match _top.form {
+    TypeDefinition { type_parameters, .. } => type_parameter_nodes(type_parameters, 0, mut nodes),
+    _ => 0,
+  }
+}
+
+fn place_fields(_type: Expression, _start: Int, mut _found: Dict[Int, PlacedType]) {
+  match _type.form {
+    RecordType { fields, .. } => {
+      mut next := _start
+      for field in fields {
+        mut _found.insert(field.id, PlacedType { declared: field._type, start: next })
+        next += size(FieldNode(field))
+      }
+    },
+    SumType { members } => {
+      mut next := _start
+      for member in members {
+        place_fields(member, next, mut _found)
+        next += size(ExpressionNode(member))
+      }
+    },
+    Named { inner, .. } => place_fields(inner, _start, mut _found),
+    Refinement { base, .. } => place_fields(base, _start, mut _found),
+    _ => {},
+  }
+}
+
+/// The type each field of a type definition is declared with, by the field's id, as written in the definition.
+pub fn field_types(_top: Definition) -> Dict[Int, PlacedType] {
+  mut found: Dict[Int, PlacedType] = Dict {}
+  match _top.form {
+    TypeDefinition { value, .. } => place_fields(value, type_value_start(_top), mut found),
+    _ => {},
+  }
+  found
 }
