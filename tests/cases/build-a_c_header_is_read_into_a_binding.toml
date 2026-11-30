@@ -49,4 +49,4 @@ any_code = true
 [[step]]
 strata = ["check"]
 fails = true
-has = "foreign/lab.strata: `lab_counter_add`: parameter 2 is `Float`; the header's crosses as `I64`"
+has = ["foreign/lab.strata: `lab_counter_add`: parameter 2 is `Float`; the header's crosses as `I64`"]
