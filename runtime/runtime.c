@@ -101,11 +101,40 @@ static _Bool checking;
 // (`strata.dup`, `strata.release` in the IR).
 int32_t strata_slow_counts = 0;
 
+// `arena { … }` blocks open on any thread: each needs counts to go through
+// the runtime, which keeps its list (core.rt's `strata_dup_word`).
+static int32_t slow_blocks = 0;
+
+static void slow_counts_set(void) {
+  int32_t n;
+  do {
+    n = __atomic_load_n(&slow_blocks, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&strata_slow_counts, checking || n > 0, __ATOMIC_SEQ_CST);
+  } while (__atomic_load_n(&slow_blocks, __ATOMIC_SEQ_CST) != n);
+}
+
+// STRATA_ARENAS=off: `arena { … }` blocks run without an arena
+// (core.rt's `strata_block_arenas_off`), and counts stay inline.
+static _Bool arenas_off;
+
+// An `arena { … }` block opens (`on`) or ends.
+void strata_counts_slow(_Bool on) {
+  if (arenas_off) return;
+  __atomic_add_fetch(&slow_blocks, on ? 1 : -1, __ATOMIC_SEQ_CST);
+  slow_counts_set();
+}
+
+// A scope sharing its tasks' captures opens (`on`) or ends.
+static void counts_slow_sharing(_Bool on) {
+  __atomic_add_fetch(&slow_blocks, on ? 1 : -1, __ATOMIC_SEQ_CST);
+  slow_counts_set();
+}
+
 void strata_memory_threaded(_Bool on);
 
 static void set_threaded(int v) {
   __atomic_store_n(&threaded, v, __ATOMIC_RELAXED);
-  __atomic_store_n(&strata_slow_counts, checking, __ATOMIC_RELAXED);
+  slow_counts_set();
 #ifdef STRATA_CORE_RT
   strata_memory_threaded(v);
 #endif
@@ -338,6 +367,8 @@ int64_t strata_memory_allocated(void);
 int64_t strata_memory_freed(void);
 int64_t *strata_memory_made(int64_t i);
 void strata_memory_start(_Bool check);
+void strata_block_arenas_set(_Bool off);
+void strata_shares_set(_Bool on);
 void strata_memory_threaded(_Bool on);
 void strata_memory_thread_end(void);
 void strata_memory_spawning(void);
@@ -2191,7 +2222,48 @@ typedef struct TaskScope {
   Task *first, *last;
   struct TaskScope *up;
   int64_t alone_ended;  // tasks freed at their end, counted out at its end (`forget_task`)
+  // captures shared by the scope (STRATA_SHARE_CAPTURES=on): core.rt's
+  // table of the blocks marked, and the closures of its ended tasks,
+  // dropped at its end once the blocks are counted again
+  void *shares;
+  void **kept;
+  int64_t nkept, capkept;
 } TaskScope;
+
+static pthread_mutex_t kept_lock = PTHREAD_MUTEX_INITIALIZER;
+void *strata_shares_new(void);
+void strata_shares_restore(void *t);
+
+// The table of the captures scope `s` shares (core.rt's `strata_shares_new`),
+// NULL when sharing is off. Counts go through the runtime while it is open:
+// the scope's thread counts shared blocks in their marks, others don't.
+void *strata_scope_shares(TaskScope *s) {
+#ifdef STRATA_CORE_RT
+  if (!s->shares) {
+    s->shares = strata_shares_new();
+    if (s->shares) counts_slow_sharing(1);
+  }
+#endif
+  return s->shares;
+}
+
+// At the end of a sharing scope, its tasks all ended: the shared blocks are
+// counted again, then the closures its tasks kept are dropped.
+static void shares_end(TaskScope *s) {
+#ifdef STRATA_CORE_RT
+  if (!s->shares) return;
+  strata_shares_restore(s->shares);
+  s->shares = NULL;
+  counts_slow_sharing(0);
+  for (int64_t i = 0; i < s->nkept; i++) {
+    void *c = s->kept[i];
+    if (strata_release(c)) ((void (*)(void *))(uintptr_t)((int64_t *)c)[1])(c);
+  }
+  free(s->kept);
+  s->kept = NULL;
+  s->nkept = s->capkept = 0;
+#endif
+}
 
 
 // Whether the code context `c` runs should stop at its next cancellation point.
@@ -2360,7 +2432,16 @@ static void task_main(void *arg) {
   if (!contained || sigsetjmp(here, 1) == 0) {
     t->run(t->clo, &t->out);
     t->cancelled_out = unwound;
-    if (strata_release(t->clo)) ((void (*)(void *))(uintptr_t)((int64_t *)t->clo)[1])(t->clo);
+    TaskScope *sc = t->scope_of;
+    if (sc && sc->shares) {
+      pthread_mutex_lock(&kept_lock);
+      if (sc->nkept == sc->capkept) {
+        sc->capkept = sc->capkept ? sc->capkept * 2 : 16;
+        sc->kept = realloc(sc->kept, sc->capkept * sizeof(void *));
+      }
+      sc->kept[sc->nkept++] = t->clo;
+      pthread_mutex_unlock(&kept_lock);
+    } else if (strata_release(t->clo)) ((void (*)(void *))(uintptr_t)((int64_t *)t->clo)[1])(t->clo);
     t->clo = NULL;
   } else if (!t->fail) {
     t->faulted = 1;
@@ -2686,6 +2767,7 @@ void strata_scope_end(TaskScope *s) {
   }
   pthread_mutex_unlock(&r->lock);
   for (Task *t = s->first; t; t = t->next) join(t);
+  shares_end(s);
   open_scopes = s->up;
   for (int64_t i = 0; i < s->alone_ended; i++) forget_task();
   for (Task *t = s->first; t; t = t->next) {
@@ -5475,6 +5557,13 @@ void strata_init(int32_t argc, char **argv) {
 #else
   allocated = freed = 0;
   nmade = 0;
+#endif
+  const char *ar = getenv("STRATA_ARENAS");
+  arenas_off = ar && !strcmp(ar, "off");
+#ifdef STRATA_CORE_RT
+  strata_block_arenas_set(arenas_off);
+  const char *sh = getenv("STRATA_SHARE_CAPTURES");
+  strata_shares_set(sh && !strcmp(sh, "on"));
 #endif
   set_threaded(THREADED);
   if (m && !registered) registered = 1, atexit(memory_stats);
