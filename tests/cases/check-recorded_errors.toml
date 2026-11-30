@@ -257,7 +257,6 @@ error in f: argument of `Some`: expected `Int`, found `String`
 error in g: argument of `Err`: expected `String`, found `Int`
 error in h: `or` fallback: expected `Int`, found `String`
 error in k: argument of `Some`: expected `String`, found `Int`
-error in m: function body: expected `Option[Int]`, found `Int`
 '''
 
 [[step]]
@@ -609,6 +608,7 @@ from = "unions.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file unions.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
+error in Id: R1a: `Id` has no member of its own module, so it is another name for `Int | String`: make it `distinct type Id`, or declare a member in it
 error in a2: function body: expected `Float`, found `Bool | Int | String`
 error in a: function body: expected `String`, found `Int`
 error in b2: if branch: expected `Float`, found `Int`

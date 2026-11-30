@@ -2,7 +2,8 @@
 # checked for a type the checker can't print (a function), calling a value
 # of unknown type makes it a function (so `x -> x(x)` is a type that
 # contains itself), and a generic named union's `impl` covers the unions
-# it stands for, its own bounds met
+# it stands for, its own bounds met; such a union, of no member of its own
+# module, is refused as an alias (R1a)
 
 [[step]]
 save = "p.strata"
@@ -82,6 +83,8 @@ has = [
   "error in fn_for_bound: calling `measure`: `(Int) -> Int` does not implement `Area`",
   "error in self_apply: a type that contains itself",
   "error in many_mixed: using it as a `Show`: `List[Int] | Option[String]` does not implement `Show`",
+  "error in Many: R1a: `Many` has no member of its own module",
+  "error in Pair: R1a: `Pair` has no member of its own module",
 ]
 lacks = [
   "error in upcast",
@@ -89,6 +92,4 @@ lacks = [
   "error in apply_twice",
   "error in many:",
   "error in pair_met",
-  "error in Many",
-  "error in Pair",
 ]

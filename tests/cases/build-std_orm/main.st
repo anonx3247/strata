@@ -1,4 +1,4 @@
-from std.sqlite use Sqlite, SqlError, Sql, SqlValue, Database, create_sql
+from std.sqlite use Sqlite, SqlError, Sql, SqlValue, Database, sql, create_sql
 
 from std.orm use Table, Compare, Key
 
@@ -9,8 +9,8 @@ distinct type ProjectId = Int
 distinct type TodoId = Int
 
 impl Sql for TodoId {
-  fn to_sql(self) -> SqlValue {
-    self.value
+  fn to_sql(self) -> Option[SqlValue] {
+    sql(self.value)
   }
 }
 

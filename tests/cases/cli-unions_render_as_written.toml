@@ -1,4 +1,4 @@
-# cli.rs: unions_render_by_their_names
+# A union is shown as it is written, never as another union's name.
 
 [[step]]
 strata = ["--file", "r.strata", "edit"]
@@ -33,7 +33,7 @@ fn main() { }
 [[step]]
 strata = ["--file", "r.strata", "view", "main"]
 capture = "r.st"
-has = ["type S2 = A | D\n", "fn f(x: A) -> Int", "fn g(x: S2) -> Int", "fn h(e: Problem) -> Int", "fn k(w: B | D) -> Int"]
+has = ["type S2 = B | C | D\n", "fn f(x: B | C) -> Int", "fn g(x: B | C | D) -> Int", "fn h(e: Empty | TooBig) -> Int", "fn k(w: B | D) -> Int"]
 
 # and it reads back as the same program
 [[step]]

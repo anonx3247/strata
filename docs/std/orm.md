@@ -213,8 +213,9 @@ derivable(Record) trait Table {
   derived fn table() -> TableOf[Self]
   /// The name of its table (the type's, in snake case).
   derived fn table_name(self) -> String
-  /// Its values, a column's each, in order (a JSON one as text).
-  derived fn values(self) -> Result[List[SqlValue], SqlError]
+  /// Its values, a column's each, in order (a JSON one as text, `None`
+  /// for NULL).
+  derived fn values(self) -> Result[List[Option[SqlValue]], SqlError]
   /// Its key (of several columns: their values written out, as
   /// `key_value_of` writes them).
   derived fn key(self) -> Key[Self]

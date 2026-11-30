@@ -13,7 +13,7 @@ type Shape = Circle | Square { side: Float } | Moved(Int) | Dot
 
 derive Json for Shape
 
-type Id = Int | String
+distinct type Id = Int | String
 
 derive Json for Id
 
