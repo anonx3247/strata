@@ -1,0 +1,188 @@
+# a trait is split in parts as its implementations are: one method's
+# contract edited checks again that method of each implementation and the
+# callers that see it by that contract; a default method's body, the
+# implementations that take it (and a generic caller's cross-check, which
+# runs their code)
+[[step]]
+save = "p.strata"
+text = '''
+/// A store of numbers.
+trait Store {
+  fn size(self) -> Int
+    ensures it >= 0
+  fn put(self, x: Int) -> Int
+    ensures it >= 1
+  fn peak(self) -> Int
+    ensures it >= 0
+  fn first(self) -> Int
+    ensures it >= -1
+  fn total(self) -> Int
+    ensures it >= 0
+  {
+    self.size() + self.peak()
+  }
+  law size_natural(s: Self) {
+    s.size() >= 0
+  }
+  law put_positive(s: Self, x: Int) {
+    s.put(x) >= 1
+  }
+}
+
+type ListStore = { xs: List[Int] }
+
+impl Store for ListStore {
+  fn size(self) -> Int
+    ensures it >= 0
+  {
+    len(self.xs)
+  }
+  fn put(self, x: Int) -> Int
+    ensures it >= 1
+  {
+    len(self.xs) + 1
+  }
+  fn peak(self) -> Int
+    ensures it >= 0
+  {
+    mut best := 0
+    for x in self.xs {
+      if x > best {
+        best = x
+      }
+    }
+    best
+  }
+  fn first(self) -> Int
+    ensures it >= -1
+  {
+    match self.xs {
+      [x, ..] => if x >= 0 { x } else { -1 },
+      [] => -1,
+    }
+  }
+}
+
+type CountStore = { n: Int, top: Int }
+
+impl Store for CountStore {
+  fn size(self) -> Int
+    ensures it >= 0
+  {
+    if self.n < 0 { 0 } else { self.n }
+  }
+  fn put(self, x: Int) -> Int
+    ensures it >= 1
+  {
+    if self.n < 0 { 1 } else { self.n + 1 }
+  }
+  fn peak(self) -> Int
+    ensures it >= 0
+  {
+    if self.top < 0 { 0 } else { self.top }
+  }
+  fn first(self) -> Int
+    ensures it >= -1
+  {
+    if self.n > 0 && self.top >= 0 { self.top } else { -1 }
+  }
+}
+
+fn grown(s: ListStore, x: Int) -> Int
+  ensures it >= 1
+{
+  s.put(x)
+}
+
+fn counted(c: CountStore) -> Int
+  ensures it >= 0
+{
+  c.size() + c.peak()
+}
+
+fn summed[T: Store](t: T) -> Int
+  ensures it >= 0
+{
+  t.total() + t.size()
+}
+
+fn leading(c: CountStore) -> Int
+  ensures it >= -1
+{
+  c.first()
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
+lacks = ["(cached)"]
+
+# `first`'s contract in the trait: `first` of each implementation, and
+# `leading`, which sees `CountStore.first` by its contract
+[[step]]
+strata = ["--file", "p.strata", "edit"]
+text = '''
+/// A store of numbers.
+trait Store {
+  fn size(self) -> Int
+    ensures it >= 0
+  fn put(self, x: Int) -> Int
+    ensures it >= 1
+  fn peak(self) -> Int
+    ensures it >= 0
+  fn first(self) -> Int
+    ensures it >= -2
+  fn total(self) -> Int
+    ensures it >= 0
+  {
+    self.size() + self.peak()
+  }
+  law size_natural(s: Self) {
+    s.size() >= 0
+  }
+  law put_positive(s: Self, x: Int) {
+    s.put(x) >= 1
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["✓ ListStore.first          proven (2 checks)\n", "✓ CountStore.first         proven (2 checks)\n", "✓ leading                  proven (1 check)\n"]
+counts = { "(cached)" = 15 }
+
+# the default `total`'s body: `total` of each implementation, and `summed`
+[[step]]
+strata = ["--file", "p.strata", "edit"]
+text = '''
+/// A store of numbers.
+trait Store {
+  fn size(self) -> Int
+    ensures it >= 0
+  fn put(self, x: Int) -> Int
+    ensures it >= 1
+  fn peak(self) -> Int
+    ensures it >= 0
+  fn first(self) -> Int
+    ensures it >= -2
+  fn total(self) -> Int
+    ensures it >= 0
+  {
+    self.peak() + self.size()
+  }
+  law size_natural(s: Self) {
+    s.size() >= 0
+  }
+  law put_positive(s: Self, x: Int) {
+    s.put(x) >= 1
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["✓ ListStore.total          proven (1 check)\n", "✓ CountStore.total         proven (1 check)\n", "✓ summed                   proven (1 check)\n"]
+counts = { "(cached)" = 15 }
