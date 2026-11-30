@@ -598,6 +598,8 @@ fn total(ts: List[Tree]) -> Int {
 
 A requires's laws are checked at each call, with the arguments for the parameters. `assert e by auto(…)` is a plain `assert`, with the laws' facts: unlike `assert e by law(args)`, its query keeps the function's other facts. `strata view` hides the hints, as it hides the other proof material; `--proofs` shows them, and `strata edit` keeps them.
 
+`verify` says which of a hint's laws a proof didn't use: `unused hint: \`always(3)\` in \`doubled\`'s \`ensures it >= 0\``. Each law's facts hold under a Bool of its own, which the clause's checks assume (`check-sat-assuming`), and the solver's unsat core names those a proof used. A law is reported when every check of its clause was proven by the solver without it; a check the kernel or the static step closed, or that isn't proven, keeps its laws. `strata fix --unused-hints` verifies afresh and removes them; a hint left with no law goes, and `assert e by auto()` becomes `assert e`. The kernel's proof terms aren't read for this yet.
+
 `lemma h: e by law(args)` and `lemma h: e by { steps }` are steps of a proof: in a law's body, or among the steps of an `assert … by`. Like `assert … by`, `e` is proven from the steps alone. The fact is then named `h`, so later steps can use it (`simplify(h)`, or `h` alone as a step that finishes the goal). In the kernel a `lemma` step is a `have` with that name; for the solver it is an `assert … by`. Outside a proof, `check` reports it.
 
 ```rust

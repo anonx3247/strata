@@ -1,0 +1,68 @@
+# `verify` reports the laws of a clause's hint that no proof used (the
+# solver's unsat cores, each law's facts under a Bool the check assumes),
+# and `strata fix --unused-hints` removes them.
+
+[[step]]
+strata = ["--file", "main.strata", "edit", "--no-search"]
+text = '''
+pub type Tree =
+  | Leaf
+  | Node { left: Tree, value: Int, right: Tree }
+
+pub fn size(t: Tree) -> Int {
+  match t {
+    Leaf => 0,
+    Node { left, right, .. } => size(left) + 1 + size(right),
+  }
+}
+
+/// A tree's size is never negative: by induction on the tree.
+law size_natural(t: Tree)
+  ensures size(t) >= 0 {
+  match t {
+    Leaf => simplify(),
+    Node { left, right, .. } => {
+      assert size(left) >= 0 by size_natural(left)
+      assert size(right) >= 0 by size_natural(right)
+      auto()
+    },
+  }
+}
+
+law plus_zero(n: Int)
+  ensures n + 0 == n
+
+pub fn doubled(t: Tree) -> Int
+  ensures it >= 0 by auto(size_natural(t), plus_zero(3)) {
+  size(t) + size(t)
+}
+
+pub fn total(ts: List[Tree]) -> Int {
+  mut s := 0
+  for t in ts {
+    assert size(t) >= 0 by auto(plus_zero(1))
+    s += size(t)
+  }
+  s
+}
+'''
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "STRATA_CACHE=$TMP/cache $STRATA --file main.strata verify --no-race 2>&1"]
+any_code = true
+has = [
+  "unused hint: `plus_zero(3)` in `doubled`'s `ensures it >= 0`: its proof didn't use it (`strata fix --unused-hints` removes it)",
+]
+lacks = ["unused hint: `size_natural(t)`", "unused hint: `plus_zero(1)`"]
+
+[[step]]
+run = ["sh", "-c", "STRATA_CACHE=$TMP/cache $STRATA fix --unused-hints --file main.strata 2>&1"]
+has = ["fixed: removed the unused hint `plus_zero(3)` from `doubled`'s `ensures it >= 0`"]
+
+[[step]]
+strata = ["--file", "main.strata", "view", "main", "--proofs"]
+has = [
+  "  ensures it >= 0 by auto(size_natural(t)) {",
+  "    assert size(t) >= 0 by auto(plus_zero(1))",
+]
