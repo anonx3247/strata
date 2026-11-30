@@ -1,0 +1,28 @@
+aarch64
+carriers: 11
+1000 tasks: sum right (332833500), on 10 threads
+round trip on one carrier: right, 0.15 us each
+round trip between carriers: right, 174.48 us each
+100 sleeps of 20 ms: all done in 28 ms (each at least 20: yes)
+socket echo through the poller: right (served 5 bytes)
+OwnThread: right, on another thread: yes
+all right
+exit 0
+carriers: 11
+1000 tasks: sum right (332833500), on 9 threads
+round trip on one carrier: right, 0.16 us each
+round trip between carriers: right, 160.56 us each
+100 sleeps of 20 ms: all done in 28 ms (each at least 20: yes)
+socket echo through the poller: right (served 5 bytes)
+OwnThread: right, on another thread: yes
+all right
+exit 0
+carriers: 11
+1000 tasks: sum right (332833500), on 11 threads
+round trip on one carrier: right, 0.20 us each
+round trip between carriers: right, 187.46 us each
+100 sleeps of 20 ms: all done in 28 ms (each at least 20: yes)
+socket echo through the poller: right (served 5 bytes)
+OwnThread: right, on another thread: yes
+all right
+exit 0

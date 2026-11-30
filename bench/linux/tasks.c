@@ -40,16 +40,24 @@ static int64_t now_ns(void) {
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-typedef struct { End *tx; int64_t i; } Sender;
+// A closure as compiled code makes one: its count (before the address the
+// code holds), a word, its drop, then what it holds.
+#define CLOSURE int64_t count; int64_t head; void (*drop)(void *)
+#define HELD(T, clo) ((T *)((int64_t *)(clo) - 1))
+#define AS_CLOSURE(x) ((void *)&(x).head)
+static void nothing(void *clo) { (void)clo; }
+
+typedef struct { CLOSURE; End *tx; int64_t i; } Sender;
 static void send_one(void *clo, void *out) {
-  Sender *s = clo;
+  Sender *s = HELD(Sender, clo);
   strata_channel_send(s->tx, s->i * s->i);
   *(int64_t *)out = (int64_t)(uintptr_t)pthread_self();
 }
 
-typedef struct { End *in, *out; int64_t n; } Echo;
+typedef struct { CLOSURE; End *in, *out; int64_t n; } Echo;
+typedef struct { CLOSURE; int64_t ms; } Sleep;
 static void echo(void *clo, void *out) {
-  Echo *e = clo;
+  Echo *e = HELD(Echo, clo);
   int64_t v;
   for (int64_t i = 0; i < e->n; i++) {
     strata_channel_recv(e->in, &v);
@@ -59,14 +67,14 @@ static void echo(void *clo, void *out) {
 }
 
 static void sleeper(void *clo, void *out) {
-  int64_t ms = (int64_t)(uintptr_t)clo, t0 = now_ns();
+  int64_t ms = HELD(Sleep, clo)->ms, t0 = now_ns();
   strata_host_sleep(ms * 1000000);
   *(int64_t *)out = (now_ns() - t0) / 1000000;
 }
 
-typedef struct { uint64_t listener; } Server;
+typedef struct { CLOSURE; uint64_t listener; } Server;
 static void serve_one(void *clo, void *out) {
-  Server *s = clo;
+  Server *s = HELD(Server, clo);
   uint64_t c = std_net_accept(s->listener);
   int64_t n = std_net_read_exact_bytes(c, 5);
   char got[6] = {0};
@@ -76,8 +84,6 @@ static void serve_one(void *clo, void *out) {
   *(int64_t *)out = n;
 }
 
-static void nothing(void *clo) { (void)clo; }
-
 int main(void) {
   int failures = 0;
   printf("carriers: %lld\n", (long long)strata_carriers());
@@ -85,19 +91,22 @@ int main(void) {
   {
     void *scope = strata_scope_begin();
     End *rx;
-    End *tx = strata_channel_new(0, NULL, &rx);
+    End *tx = strata_channel_new(1000, NULL, &rx);
     enum { N = 1000 };
     static Sender s[N];
     void *h[N];
     for (int i = 0; i < N; i++) {
-      s[i] = (Sender){tx, i};
-      h[i] = strata_task_begin(&s[i], send_one, nothing, NULL, NULL, 0);
+      s[i] = (Sender){1 << 40, 0, nothing, tx, i};
+      h[i] = strata_task_begin(AS_CLOSURE(s[i]), send_one, nothing, NULL, NULL, 0);
     }
     int64_t sum = 0, v;
+    int missed = 0;
     for (int i = 0; i < N; i++) {
-      strata_channel_recv(rx, &v);
+      v = 0;
+      if (!strata_channel_recv(rx, &v)) missed++;
       sum += v;
     }
+    if (missed) printf("recv gave nothing %d times\n", missed);
     int64_t threads[64];
     int nthreads = 0;
     for (int i = 0; i < N; i++) {
@@ -109,7 +118,7 @@ int main(void) {
     strata_channel_close(tx);
     strata_scope_end(scope);
     int64_t want = (int64_t)(N - 1) * N * (2 * N - 1) / 6;
-    printf("1000 tasks: sum %s, on %d threads\n", sum == want ? "right" : "WRONG", nthreads);
+    printf("1000 tasks: sum %s (%lld), on %d threads\n", sum == want ? "right" : "WRONG", (long long)sum, nthreads);
     failures += sum != want;
   }
   // 2. round trips with a task on this carrier (Here), then on another
@@ -118,9 +127,9 @@ int main(void) {
     End *in_rx, *out_rx;
     End *in_tx = strata_channel_new(0, NULL, &in_rx), *out_tx = strata_channel_new(0, NULL, &out_rx);
     static Echo e;
-    e = (Echo){in_rx, out_tx, 100000};
+    e = (Echo){1 << 40, 0, nothing, in_rx, out_tx, 100000};
     strata_next_task_place(place);
-    void *h = strata_task_begin(&e, echo, nothing, NULL, NULL, 0);
+    void *h = strata_task_begin(AS_CLOSURE(e), echo, nothing, NULL, NULL, 0);
     int64_t t0 = now_ns(), v = 0, bad = 0;
     for (int64_t i = 0; i < e.n; i++) {
       strata_channel_send(in_tx, i);
@@ -140,7 +149,11 @@ int main(void) {
     void *scope = strata_scope_begin();
     void *h[100];
     int64_t t0 = now_ns();
-    for (int i = 0; i < 100; i++) h[i] = strata_task_begin((void *)(uintptr_t)20, sleeper, nothing, NULL, NULL, 0);
+    static Sleep sl[100];
+    for (int i = 0; i < 100; i++) {
+      sl[i] = (Sleep){1 << 40, 0, nothing, 20};
+      h[i] = strata_task_begin(AS_CLOSURE(sl[i]), sleeper, nothing, NULL, NULL, 0);
+    }
     int64_t worst = 0;
     for (int i = 0; i < 100; i++) {
       int64_t ms = *(int64_t *)strata_await(h[i]);
@@ -157,8 +170,8 @@ int main(void) {
     int32_t port = std_net_local_port(l);
     void *scope = strata_scope_begin();
     static Server sv;
-    sv.listener = l;
-    void *h = strata_task_begin(&sv, serve_one, nothing, NULL, NULL, 0);
+    sv = (Server){1 << 40, 0, nothing, l};
+    void *h = strata_task_begin(AS_CLOSURE(sv), serve_one, nothing, NULL, NULL, 0);
     strata_host_sleep(5000000);
     uint64_t c = std_net_connect("127.0.0.1", port);
     std_net_write(c, "hello", 5);
@@ -178,9 +191,9 @@ int main(void) {
     static Sender s;
     End *rx;
     End *tx = strata_channel_new(1, NULL, &rx);
-    s = (Sender){tx, 3};
+    s = (Sender){1 << 40, 0, nothing, tx, 3};
     strata_next_task_place(-3);
-    void *h = strata_task_begin(&s, send_one, nothing, NULL, NULL, 0);
+    void *h = strata_task_begin(AS_CLOSURE(s), send_one, nothing, NULL, NULL, 0);
     int64_t v;
     strata_channel_recv(rx, &v);
     int64_t t = *(int64_t *)strata_await(h);
@@ -192,3 +205,10 @@ int main(void) {
   printf("%s\n", failures ? "FAILED" : "all right");
   return failures != 0;
 }
+
+// (core.rt's, for values crossing to a task: nothing to copy here)
+void *strata_cross_flat(void *p, _Bool own) {
+  (void)own;
+  return p;
+}
+_Bool strata_freezing(void) { return 0; }

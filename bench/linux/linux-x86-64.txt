@@ -1,0 +1,28 @@
+x86_64
+carriers: 11
+1000 tasks: sum right (332833500), on 9 threads
+round trip on one carrier: right, 2.91 us each
+round trip between carriers: right, 190.80 us each
+100 sleeps of 20 ms: all done in 40 ms (each at least 20: yes)
+socket echo through the poller: right (served 5 bytes)
+OwnThread: right, on another thread: yes
+all right
+exit 0
+carriers: 11
+1000 tasks: sum right (332833500), on 9 threads
+round trip on one carrier: right, 2.17 us each
+round trip between carriers: right, 115.49 us each
+100 sleeps of 20 ms: all done in 34 ms (each at least 20: yes)
+socket echo through the poller: right (served 5 bytes)
+OwnThread: right, on another thread: yes
+all right
+exit 0
+carriers: 11
+1000 tasks: sum right (332833500), on 11 threads
+round trip on one carrier: right, 1.89 us each
+round trip between carriers: right, 134.52 us each
+100 sleeps of 20 ms: all done in 27 ms (each at least 20: yes)
+socket echo through the poller: right (served 5 bytes)
+OwnThread: right, on another thread: yes
+all right
+exit 0
