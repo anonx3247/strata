@@ -1,0 +1,66 @@
+# A sum is a sum of types: it may hold another module's whole type
+# (`Option[Int]`), never one of its atoms on its own (`None`); a type a sum
+# declares is a name of its module, so no function may have it
+
+[[step]]
+save = "a.strata"
+text = '''
+type Later = { at: Int }
+
+type Reply =
+  | None
+  | Later
+
+fn main() {
+  print(1)
+}
+'''
+
+[[step]]
+strata = ["--file", "a.strata", "check"]
+fails = true
+has = ["`Reply` lists `None`, an atom of `core.types`: a union may hold another module's whole type, not one of its atoms"]
+
+[[step]]
+save = "b.strata"
+text = '''
+type Waiting = { at: Int }
+
+type Reply =
+  | Waiting
+  | Gone
+  | Maybe(Option[Int])
+
+fn gone() -> Reply {
+  Gone
+}
+
+fn main() {
+  print(gone())
+}
+'''
+
+[[step]]
+strata = ["--file", "b.strata", "check"]
+has = ["ok"]
+
+[[step]]
+save = "c.strata"
+text = '''
+type Answer =
+  | Yes
+  | No
+
+fn Yes() -> Int {
+  1
+}
+
+fn main() {
+  print(Yes())
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "check"]
+fails = true
+has = ["variant `Yes` of `Answer` has the same name as the function `Yes`"]

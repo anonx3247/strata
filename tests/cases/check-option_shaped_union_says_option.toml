@@ -1,5 +1,6 @@
 # a union of `Option`'s own variants adds nothing: the one error says it is
-# `Option[Int]`; `distinct` makes it a type of its own
+# `Option[Int]`; `distinct` doesn't make it one, since a union can't list
+# core's atom `None` on its own
 
 [[step]]
 save = "a.strata"
@@ -30,4 +31,5 @@ fn main() {
 
 [[step]]
 strata = ["--file", "b.strata", "check"]
-has = ["ok"]
+fails = true
+has = ["`Answer` lists `None`, an atom of `core.types`"]

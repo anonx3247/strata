@@ -1,12 +1,12 @@
-# `distinct type Answer = Some(Int) | None` is a type of its own holding an
-# `Option[Int]`: built as `Answer(Some(3))`, read with `.value`, under
+# `distinct type Answer = Option[Int]` is a type of its own holding an
+# `Option[Int]` (a union can't list core's atom `None` on its own): built as `Answer(Some(3))`, read with `.value`, under
 # `run` and built.
 
 [[step]]
 save = "a.strata"
 text = '''
 /// An answer, or none.
-distinct type Answer = Some(Int) | None
+distinct type Answer = Option[Int]
 
 /// Three, as an answer.
 fn three() -> Answer = Answer(Some(3))
