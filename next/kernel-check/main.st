@@ -60,13 +60,16 @@ fn loaded(_folder: String) -> Result[List[Package], List[String]] {
 }
 
 /// Proves each law of the last package, and prints one line a law. Gives how many are not proven.
-fn proved(_packages: List[Package]) -> Int {
+fn proved(_packages: List[Package], _filter: String) -> Int {
   mut translator := translator_for(_packages) except error {
     print_error_line(f"{error.step}: {error.reason} ({error.goal})")
     return 1
   }
   mut open := 0
   for stated in laws_of(_packages[len(_packages) - 1]) {
+    if !contains(stated.0, _filter) {
+      continue
+    }
     match prove_with(mut translator, stated.1) {
       KernelProven { basis } => if len(basis) == 0 {
         print_line(f"proven [kernel]  {stated.0}")
@@ -110,7 +113,7 @@ fn main() -> Int {
     return 0
   }
   if given[0] == "prove" {
-    return proved(packages)
+    return proved(packages, if len(given) > 2 { given[2] } else { "" })
   }
   print_error_line("kernel-check goals | kernel-check dump FOLDER NAME | kernel-check prove FOLDER")
   1
