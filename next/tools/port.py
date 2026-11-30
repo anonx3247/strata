@@ -1185,6 +1185,21 @@ def port_module(module, text, report, tables):
             raise SystemExit(f"port: {module}: a definition starting with `{word}` is not understood")
     out = "".join(pieces)
     out = import_members(out, module, tokens, tables, state["imports"], report)
+    # `m.name` where `name` is imported from `m` is `name`: the printer writes
+    # it so, and `use m` would then be used nowhere.
+    imported = [(match.group(1), [name.strip() for name in match.group(2).split(",") if name.strip()])
+                for match in re.finditer(r"^use ([a-z_]+)\.\{([^}]*)\}", out, re.M)]
+    chunks = re.split(r"(\n\n(?=\S))", out)
+    for index, chunk in enumerate(chunks):
+        if chunk.startswith("use "):
+            continue
+        for other, names in imported:
+            if re.search(r"(?<![.\w])_?" + other + r"\b(?!\.)", chunk):
+                continue
+            for name in names:
+                chunk = re.sub(r"(?<![.\w])" + other + r"\." + name + r"\b", name, chunk)
+        chunks[index] = chunk
+    out = "".join(chunks)
     for other in qualifiers(tokens, module):
         if re.search(r"(?<![.\w])" + other + r"\.\w", out):
             out = add_import(out, f"use {other}")
