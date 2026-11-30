@@ -1,0 +1,149 @@
+//! Terms as rung 1 reads them: linear forms and formulas over the terms' unknowns, with a stand-in variable for each term it does not read.
+
+use terms.{
+  Terms, TermId, IntegerSort, BooleanSort,
+  Unknown, IntegerLiteral, BooleanLiteral, Apply,
+  Not, And, Or, Implies, Equal, Distinct, Add, Subtract, Multiply, Negate,
+  Less, LessEqual, Greater, GreaterEqual, SequenceLength, IsConstructor,
+  has_term, print_term, standing_name, datatype_named,
+}
+
+use static_rung.{
+  Linear, Formula, Truth, AtMostZero, IsZero, NotZero, Flag, MadeBy, Both, Either, Unread,
+  number, variable, plus, minus, scaled, negated,
+}
+
+/// The stand-in variable of a term.
+fn stand_in(_terms: Terms, _id: TermId) -> String
+  requires has_term(_terms, _id) {
+  "term:" + print_term(_terms, _id)
+}
+
+/// The name of a term as a variable: an unknown's own name, else a stand-in.
+fn variable_name(_terms: Terms, _id: TermId) -> String
+  requires has_term(_terms, _id) {
+  match _terms.nodes[_id].form {
+    Unknown { standing } => standing_name(standing),
+    _ => stand_in(_terms, _id),
+  }
+}
+
+/// An integer term as a linear form. A term that is not linear is one variable.
+pub fn linear_of(_terms: Terms, _id: TermId) -> Linear
+  requires has_term(_terms, _id)
+  decreases _id {
+  match _terms.nodes[_id].form {
+    IntegerLiteral { value } => number(value),
+    Apply { operator, arguments } => {
+      if !arguments.all(argument -> 0 <= argument && argument < _id) {
+        return variable(variable_name(_terms, _id))
+      }
+      match operator {
+        Add => {
+          mut sum := number(0)
+          for argument in arguments {
+            sum = plus(sum, linear_of(_terms, argument))
+          }
+          sum
+        },
+        Subtract => if arguments.len() == 2 {
+          minus(linear_of(_terms, arguments[0]), linear_of(_terms, arguments[1]))
+        } else {
+          variable(variable_name(_terms, _id))
+        },
+        Negate => if arguments.len() == 1 {
+          scaled(linear_of(_terms, arguments[0]), times: -1)
+        } else {
+          variable(variable_name(_terms, _id))
+        },
+        Multiply => {
+          mut factor := 1
+          mut rest: Option[Linear] = None
+          for argument in arguments {
+            form := linear_of(_terms, argument)
+            if form.parts.len() == 0 {
+              factor = factor * form.constant
+            } else if rest is None {
+              rest = Some(form)
+            } else {
+              return variable(variable_name(_terms, _id))
+            }
+          }
+          match rest {
+            Some(form) => scaled(form, times: factor),
+            None => number(factor),
+          }
+        },
+        SequenceLength => if arguments.len() == 1 {
+          variable("len:" + variable_name(_terms, arguments[0]))
+        } else {
+          variable(variable_name(_terms, _id))
+        },
+        _ => variable(variable_name(_terms, _id)),
+      }
+    },
+    _ => variable(variable_name(_terms, _id)),
+  }
+}
+
+/// `left <= right + slack` over two integer terms.
+fn at_most(_terms: Terms, _left: TermId, _right: TermId, slack: Int) -> Formula
+  requires has_term(_terms, _left) && has_term(_terms, _right) {
+  AtMostZero { form: plus(minus(linear_of(_terms, _left), linear_of(_terms, _right)), number(0 - slack)) }
+}
+
+/// A Boolean term as a formula. A term the pass does not read is a flag of its own, which says only that the same term is the same Boolean.
+pub fn formula_of(_terms: Terms, _id: TermId) -> Formula
+  requires has_term(_terms, _id)
+  decreases _id {
+  if _terms.nodes[_id].sort != BooleanSort {
+    return Unread
+  }
+  opaque := Flag { variable: variable_name(_terms, _id), value: true }
+  match _terms.nodes[_id].form {
+    BooleanLiteral { value } => Truth { value },
+    Apply { operator, arguments } => {
+      if !arguments.all(argument -> 0 <= argument && argument < _id) {
+        return Unread
+      }
+      match operator {
+        Not => if arguments.len() == 1 { negated(formula_of(_terms, arguments[0])) } else { opaque },
+        And => Both { parts: arguments.map(argument -> formula_of(_terms, argument)) },
+        Or => Either { parts: arguments.map(argument -> formula_of(_terms, argument)) },
+        Implies => if arguments.len() == 2 {
+          Either { parts: [negated(formula_of(_terms, arguments[0])), formula_of(_terms, arguments[1])] }
+        } else {
+          opaque
+        },
+        LessEqual => if arguments.len() == 2 { at_most(_terms, arguments[0], arguments[1], slack: 0) } else { opaque },
+        Less => if arguments.len() == 2 { at_most(_terms, arguments[0], arguments[1], slack: -1) } else { opaque },
+        GreaterEqual => if arguments.len() == 2 { at_most(_terms, arguments[1], arguments[0], slack: 0) } else { opaque },
+        Greater => if arguments.len() == 2 { at_most(_terms, arguments[1], arguments[0], slack: -1) } else { opaque },
+        Equal => if arguments.len() == 2 && _terms.nodes[arguments[0]].sort == IntegerSort {
+          IsZero { form: minus(linear_of(_terms, arguments[0]), linear_of(_terms, arguments[1])) }
+        } else {
+          opaque
+        },
+        Distinct => if arguments.len() == 2 && _terms.nodes[arguments[0]].sort == IntegerSort {
+          NotZero { form: minus(linear_of(_terms, arguments[0]), linear_of(_terms, arguments[1])) }
+        } else {
+          opaque
+        },
+        IsConstructor { datatype, constructor } => match datatype_named(_terms, datatype) {
+          Some(declaration) => if arguments.len() == 1 {
+            MadeBy {
+              variable: variable_name(_terms, arguments[0]),
+              variants: [constructor],
+              among: declaration.constructors.map(declared -> declared.name),
+            }
+          } else {
+            opaque
+          },
+          None => opaque,
+        },
+        _ => opaque,
+      }
+    },
+    _ => opaque,
+  }
+}

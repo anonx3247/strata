@@ -1,0 +1,466 @@
+//! The proof cache, `strata.proofs` (SPEC.md 8.7): a package's verdicts, each found for a definition's code hash and stamp under one prover's version, with the rung, the solver's core and the stamps of the origins the facts came from.
+//!
+//! The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `2`; the prover's version as `text`; a `list` of verdicts, each the definition's key as `text`, its code hash and its stamp as `hash`, the node as `uint`, the verdict and the rung as `uint`, the core as a `list` of `text`, and the origins as a `list` of `text` and `hash`.
+
+use facts.{OriginStamp, is_hash}
+
+/// The verdict kinds a cache keeps, in the order of their numbers in the file.
+pub type CachedKind =
+  | CachedProven
+  | CachedProvenIfItEnds
+  | CachedRefuted
+  | CachedFuzzed
+  | CachedUnknown
+  | CachedFailedProof
+
+/// One obligation's verdict as kept: for which definition, code hash, stamp and node, by which rung (1 to 3, 0 for none), with the names of the facts the solver used and the stamp each origin had.
+pub type CachedVerdict = {
+  pub definition: String,
+  pub code_hash: String where is_hash(it),
+  pub stamp: String where is_hash(it),
+  pub node: Int where it >= 0,
+  pub kind: CachedKind,
+  pub rung: Int where 0 <= it && it <= 3,
+  pub core: List[String],
+  pub origins: List[OriginStamp],
+}
+
+/// A package's proof cache.
+pub type ProofCache = { pub prover: String, pub verdicts: List[CachedVerdict] }
+
+/// Why bytes are not a proof cache.
+pub type CacheError =
+  | NotAProofCache
+  | CutShort { pub at: Int }
+  | NotCanonical { pub at: Int }
+  | NotText { pub at: Int }
+  | BytesLeftOver { pub at: Int }
+
+/// What a cache gives for an obligation: its verdict as it stands, a proven verdict whose core is worth asking again with the origins that changed, or nothing.
+pub type Lookup =
+  | Reuse { pub entry: CachedVerdict }
+  | Replay { pub entry: CachedVerdict, pub changed: List[String] }
+  | Fresh { pub reason: String }
+
+/// Bytes being read, and the offset reached.
+type Reader = { bytes: List[Int], at: Int }
+
+/// The version of this prover: a cache made by another is not read.
+pub fn prover_version() -> String {
+  "next-prover 1"
+}
+
+/// A cache with no verdict.
+pub fn empty_cache(_prover: String) -> ProofCache {
+  ProofCache { prover: _prover, verdicts: [] }
+}
+
+/// The number a verdict kind has in the file.
+pub fn kind_number(_kind: CachedKind) -> Int
+  ensures 0 <= it && it <= 5 {
+  match _kind {
+    CachedProven => 0,
+    CachedProvenIfItEnds => 1,
+    CachedRefuted => 2,
+    CachedFuzzed => 3,
+    CachedUnknown => 4,
+    CachedFailedProof => 5,
+  }
+}
+
+/// The verdict kind of a number.
+fn kind_of(_number: Int) -> Option[CachedKind] {
+  if _number == 0 {
+    Some(CachedProven)
+  } else if _number == 1 {
+    Some(CachedProvenIfItEnds)
+  } else if _number == 2 {
+    Some(CachedRefuted)
+  } else if _number == 3 {
+    Some(CachedFuzzed)
+  } else if _number == 4 {
+    Some(CachedUnknown)
+  } else if _number == 5 {
+    Some(CachedFailedProof)
+  } else {
+    None
+  }
+}
+
+/// The bytes every proof cache starts with: `STRATA`, the format's version, the kind.
+fn file_start() -> List[Int] {
+  [83, 84, 82, 65, 84, 65, 2, 2]
+}
+
+/// Adds a `uint`: 7 bits a byte, the low bits first, the high bit set on every byte but the last.
+fn write_unsigned(mut _out: List[Int], _value: Int)
+  requires _value >= 0 {
+  mut rest := _value
+  while rest >= 128
+    decreases rest {
+    mut _out.push(rest % 128 + 128)
+    rest = rest / 128
+  }
+  mut _out.push(rest)
+}
+
+/// Adds a `text`: its length in bytes, then its bytes.
+fn write_text(mut _out: List[Int], _text: String) {
+  write_unsigned(mut _out, _text.byte_len())
+  for byte in _text.bytes() {
+    mut _out.push(Int(byte))
+  }
+}
+
+/// The value of a hex digit's byte, or -1.
+fn hex_value(_byte: Int) -> Int
+  ensures -1 <= it && it <= 15 {
+  if 48 <= _byte && _byte <= 57 {
+    _byte - 48
+  } else if 97 <= _byte && _byte <= 102 {
+    _byte - 87
+  } else {
+    -1
+  }
+}
+
+/// Adds a `hash`: the 16 bytes its hex digits write.
+fn write_hash(mut _out: List[Int], _hash: String)
+  requires is_hash(_hash) {
+  digits := _hash.bytes()
+  for place in 0..16 {
+    if 2 * place + 1 < digits.len() {
+      mut _out.push(hex_value(Int(digits[2 * place])).max(0) * 16 + hex_value(Int(digits[2 * place + 1])).max(0))
+    }
+  }
+}
+
+/// The bytes of a proof cache.
+pub fn encode(_cache: ProofCache) -> List[Int] {
+  mut out := file_start()
+  write_text(mut out, _cache.prover)
+  write_unsigned(mut out, _cache.verdicts.len())
+  for cached in _cache.verdicts {
+    write_text(mut out, cached.definition)
+    write_hash(mut out, cached.code_hash)
+    write_hash(mut out, cached.stamp)
+    write_unsigned(mut out, cached.node)
+    write_unsigned(mut out, kind_number(cached.kind))
+    write_unsigned(mut out, cached.rung)
+    write_unsigned(mut out, cached.core.len())
+    for name in cached.core {
+      write_text(mut out, name)
+    }
+    write_unsigned(mut out, cached.origins.len())
+    for origin in cached.origins {
+      write_text(mut out, origin.origin)
+      write_hash(mut out, origin.stamp)
+    }
+  }
+  out
+}
+
+/// Reads a `uint`, refusing one that is cut, longer than 64 bits, or not in its shortest form.
+fn read_unsigned(mut _reader: Reader) -> Result[Int, CacheError] {
+  start := _reader.at
+  mut value := 0
+  mut scale := 1
+  for count in 0..10 {
+    if _reader.at >= _reader.bytes.len() {
+      return Err(CutShort { at: _reader.at })
+    }
+    byte := _reader.bytes[_reader.at]
+    mut _reader.at = _reader.at + 1
+    if byte < 0 || byte > 255 {
+      return Err(NotCanonical { at: start })
+    }
+    if byte < 128 {
+      if byte == 0 && count > 0 {
+        return Err(NotCanonical { at: start })
+      }
+      value += byte * scale
+      if value >= 18446744073709551616 {
+        return Err(NotCanonical { at: start })
+      }
+      return Ok(value)
+    }
+    value += (byte - 128) * scale
+    scale = scale * 128
+  }
+  Err(NotCanonical { at: start })
+}
+
+/// The number of bytes of the UTF-8 sequence a byte starts, or 0 when it starts none.
+fn sequence_length(_first: Int) -> Int
+  ensures 0 <= it && it <= 4 {
+  if _first < 128 {
+    1
+  } else if 194 <= _first && _first <= 223 {
+    2
+  } else if 224 <= _first && _first <= 239 {
+    3
+  } else if 240 <= _first && _first <= 244 {
+    4
+  } else {
+    0
+  }
+}
+
+/// The least code point a UTF-8 sequence of a length may write.
+fn least_of_length(_length: Int) -> Int {
+  if _length == 2 {
+    128
+  } else if _length == 3 {
+    2048
+  } else if _length == 4 {
+    65536
+  } else {
+    0
+  }
+}
+
+/// Reads a `text`, refusing bytes that are not UTF-8 in its shortest form.
+fn read_text(mut _reader: Reader) -> Result[String, CacheError] {
+  length := read_unsigned(mut _reader)!
+  start := _reader.at
+  end := start + length
+  if end > _reader.bytes.len() {
+    return Err(CutShort { at: start })
+  }
+  mut parts: List[String] = []
+  mut at := start
+  while at < end
+    decreases end - at {
+    first := _reader.bytes[at]
+    count := sequence_length(first)
+    if count == 0 || at + count > end {
+      return Err(NotText { at })
+    }
+    mut point := if count == 1 {
+      first
+    } else if count == 2 {
+      first - 192
+    } else if count == 3 {
+      first - 224
+    } else {
+      first - 240
+    }
+    for offset in 1..count {
+      next := _reader.bytes[at + offset]
+      if next < 128 || next > 191 {
+        return Err(NotText { at })
+      }
+      point = point * 64 + next - 128
+    }
+    if point < least_of_length(count) {
+      return Err(NotText { at })
+    }
+    part := String.from_code_point(point) or {
+      return Err(NotText { at })
+    }
+    mut parts.push(part)
+    at += count
+  }
+  mut _reader.at = end
+  Ok(concat(parts))
+}
+
+/// Reads a `hash`: 16 bytes, as their hex digits.
+fn read_hash(mut _reader: Reader) -> Result[String, CacheError] {
+  start := _reader.at
+  if start + 16 > _reader.bytes.len() {
+    return Err(CutShort { at: start })
+  }
+  digits := "0123456789abcdef"
+  mut text := ""
+  for place in start..start + 16 {
+    byte := _reader.bytes[place]
+    if byte < 0 || byte > 255 {
+      return Err(NotCanonical { at: place })
+    }
+    text = text + digits.slice(byte / 16, byte / 16 + 1) + digits.slice(byte % 16, byte % 16 + 1)
+  }
+  mut _reader.at = start + 16
+  Ok(text)
+}
+
+/// The proof cache these bytes are, or why they are none. Total on any bytes.
+pub fn decode(_bytes: List[Int]) -> Result[ProofCache, CacheError] {
+  start := file_start()
+  if _bytes.len() < start.len() {
+    return Err(NotAProofCache)
+  }
+  for place in 0..start.len() {
+    if _bytes[place] != start[place] {
+      return Err(NotAProofCache)
+    }
+  }
+  mut reader := Reader { bytes: _bytes, at: start.len() }
+  prover := read_text(mut reader)!
+  count := read_unsigned(mut reader)!
+  mut verdicts: List[CachedVerdict] = []
+  for position in 0..count {
+    definition := read_text(mut reader)!
+    code_hash := read_hash(mut reader)!
+    stamp := read_hash(mut reader)!
+    node := read_unsigned(mut reader)!
+    kind_at := reader.at
+    kind := kind_of(read_unsigned(mut reader)!) or {
+      return Err(NotCanonical { at: kind_at })
+    }
+    rung := read_unsigned(mut reader)!
+    if rung > 3 {
+      return Err(NotCanonical { at: kind_at })
+    }
+    core_count := read_unsigned(mut reader)!
+    mut core: List[String] = []
+    for each in 0..core_count {
+      name := read_text(mut reader)!
+      mut core.push(name)
+    }
+    origin_count := read_unsigned(mut reader)!
+    mut origins: List[OriginStamp] = []
+    for each in 0..origin_count {
+      origin := read_text(mut reader)!
+      origin_stamp := read_hash(mut reader)!
+      mut origins.push(OriginStamp { origin, stamp: origin_stamp })
+    }
+    mut verdicts.push(CachedVerdict { definition, code_hash, stamp, node, kind, rung, core, origins })
+  }
+  if reader.at != _bytes.len() {
+    return Err(BytesLeftOver { at: reader.at })
+  }
+  Ok(ProofCache { prover, verdicts })
+}
+
+/// Bytes as hex text: the form the file has until the interim world writes bytes.
+pub fn hex_text(_bytes: List[Int]) -> String {
+  digits := "0123456789abcdef"
+  mut parts: List[String] = []
+  for byte in _bytes {
+    if 0 <= byte && byte <= 255 {
+      mut parts.push(digits.slice(byte / 16, byte / 16 + 1) + digits.slice(byte % 16, byte % 16 + 1))
+    }
+  }
+  concat(parts)
+}
+
+/// The bytes a hex text writes, when it writes whole bytes.
+pub fn bytes_of_hex(_text: String) -> Option[List[Int]] {
+  digits := _text.trimmed().bytes()
+  if digits.len() % 2 != 0 {
+    return None
+  }
+  mut bytes: List[Int] = []
+  for place in 0..digits.len() / 2 {
+    high := hex_value(Int(digits[2 * place]))
+    low := hex_value(Int(digits[2 * place + 1]))
+    if high < 0 || low < 0 {
+      return None
+    }
+    mut bytes.push(high * 16 + low)
+  }
+  Some(bytes)
+}
+
+/// The proof cache of the package folder at `folder`: an empty one when the file is absent, unreadable, or another prover's.
+pub fn load(_folder: String, prover: String) -> ProofCache {
+  text := read_file(_folder + "/strata.proofs") except {
+    return empty_cache(prover)
+  }
+  bytes := bytes_of_hex(text) or {
+    return empty_cache(prover)
+  }
+  match decode(bytes) {
+    Ok(cache) => if cache.prover == prover { cache } else { empty_cache(prover) },
+    Err(_) => empty_cache(prover),
+  }
+}
+
+/// Writes a package's proof cache beside its `strata.toml`.
+pub fn save(_folder: String, _cache: ProofCache) -> Result[(), String] {
+  write_file(_folder + "/strata.proofs", hex_text(encode(_cache)) + "\n")
+}
+
+/// The entry kept for a definition's node.
+pub fn entry_for(_cache: ProofCache, definition: String, node: Int) -> Option[CachedVerdict] {
+  _cache.verdicts.find(cached -> cached.definition == definition && cached.node == node)
+}
+
+/// What the cache gives for an obligation of a definition with this code hash and stamp, whose facts come from `origins`.
+pub fn look_up(
+  _cache: ProofCache,
+  prover: String,
+  definition: String,
+  code_hash: String,
+  stamp: String,
+  node: Int,
+  origins: List[OriginStamp],
+) -> Lookup {
+  if _cache.prover != prover {
+    return Fresh { reason: "the prover's version changed" }
+  }
+  entry := entry_for(_cache, definition, node) or {
+    return Fresh { reason: "no verdict is kept" }
+  }
+  if entry.code_hash == code_hash && entry.stamp == stamp {
+    return Reuse { entry }
+  }
+  if entry.kind == CachedProven && entry.rung == 2 {
+    changed := origins
+      .filter(now -> !entry.origins.any(before -> before.origin == now.origin && before.stamp == now.stamp))
+      .map(now -> now.origin)
+    return Replay { entry, changed }
+  }
+  Fresh { reason: "a stamp changed" }
+}
+
+/// Keeps a verdict, in place of the one kept for its definition's node.
+pub fn record(mut _cache: ProofCache, _entry: CachedVerdict) {
+  mut verdicts: List[CachedVerdict] = []
+  for cached in _cache.verdicts {
+    if !(cached.definition == _entry.definition && cached.node == _entry.node) {
+      mut verdicts.push(cached)
+    }
+  }
+  mut verdicts.push(_entry)
+  mut _cache.verdicts = verdicts
+}
+
+/// A cached verdict is used only for the code it was found for (SPEC.md 8.11, `cache_exact`).
+law cache_exact(cache: ProofCache, prover: String, definition: String, code_hash: String, stamp: String, node: Int, origins: List[OriginStamp])
+  holds match look_up(cache, prover, definition, code_hash, stamp, node, origins) {
+    Reuse { entry } => entry.code_hash == code_hash && entry.stamp == stamp && cache.prover == prover
+      && entry.definition == definition && entry.node == node,
+    _ => true,
+  }
+
+/// Only a verdict the solver proved is asked again by its core.
+law replay_only_solver_proofs(cache: ProofCache, prover: String, definition: String, code_hash: String, stamp: String, node: Int, origins: List[OriginStamp])
+  holds match look_up(cache, prover, definition, code_hash, stamp, node, origins) {
+    Replay { entry, .. } => entry.kind == CachedProven && entry.rung == 2,
+    _ => true,
+  }
+
+/// Reading a written cache gives the cache back.
+law cache_round_trip(cache: ProofCache)
+  holds decode(encode(cache)) == Ok(cache)
+
+/// One cache has one encoding: bytes that decode are the encoding of what they decode to.
+law cache_encoding_is_canonical(bytes: List[Int])
+  holds match decode(bytes) {
+    Ok(cache) => encode(cache) == bytes,
+    Err(_) => true,
+  }
+
+/// A verdict just kept is the one found for its definition's node.
+law recorded_is_found(cache: ProofCache, entry: CachedVerdict)
+  holds {
+    mut changed := cache
+    record(mut changed, entry)
+    entry_for(changed, definition: entry.definition, node: entry.node) == Some(entry)
+  }
+
+/// Hex text gives its bytes back.
+law hex_round_trip(bytes: List[Int] where it.all(byte -> 0 <= byte && byte <= 255))
+  holds bytes_of_hex(hex_text(bytes)) == Some(bytes)

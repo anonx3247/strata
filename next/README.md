@@ -19,6 +19,15 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
   - `lab_backend`: a throwaway backend, a program of stored packages printed as one lab source text (`emit`); `lab_primitives` holds the lab code of each core primitive; `lab_backend_samples` are stored programs built by hand, for its tests.
   - `files`: a package folder read as modules' texts.
   - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`.
+- `prover/`: verification's rungs 1 and 2 (SPEC.md section 8), in the new language, a package of its own until it joins the compiler. `next0 run next/prover` runs each part on sample terms beside z3. `GAPS.md` lists what the new compiler refused on the way.
+  - `terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
+  - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
+  - `verdict`: the verdicts, and the one function from a solver's answer to a verdict.
+  - `facts`: facts named by origin and term hash, with the origin's stamp; obligations.
+  - `proof_cache`: `strata.proofs`, its layout, and what it gives for an obligation: the kept verdict, a core to ask again, or nothing.
+  - `static_rung`: rung 1, one pass over formulas (ranges, nonzero, differences, lengths, Booleans, variants, one or two linear facts); `static_terms` reads terms as its formulas.
+  - `ladder`: one obligation through the cache, rung 1 and rung 2.
+  - `obligations`: the kinds of section 8.1, when a callee's body may be read, the vacuity checks; `verify`: the command's options, lines and counts.
 - `kernel/`: rung 3 of the verification ladder (SPEC.md section 8.5), written in the new language; its own package until it joins the compiler. `next0 run next/kernel` proves its goals and prints `expected.txt`.
   - `kernel_core`: the trusted part. Terms, `infer`, `check`, `weak_head`, `convertible`, inductive types with recursors, the built-in equality, integers and integer axioms, and `define`, `declare`, `add_inductives`, `prove`.
   - Untrusted, checked by it: `names` (terms written with names, the library's name table), `library` (connectives, equality's lemmas, natural numbers, lists), `rewrite` (normal forms and rewriting), `steps` (the proof steps of section 8.4 and `proven`), `linear_arithmetic` (the `arithmetic` procedure), `integers` (its lemmas), `main` (the tests).
