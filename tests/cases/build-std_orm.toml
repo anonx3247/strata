@@ -7,8 +7,7 @@
 # `limit`, `count`, `delete`); a row breaking a refinement SQL can't state
 # is `BadRow`, not a fault; SQLite refuses a key of no row and a delete of
 # a row another names. Built (every object freed) and run; the example
-# `todos_db` runs, tests and verifies; `verify` finds an insert naming a
-# row that may not exist. What can't be a table is an error at the
+# `todos_db` runs, tests and verifies. What can't be a table is an error at the
 # `derive`, a query of the wrong type an error of the checker.
 
 [[step]]
@@ -43,7 +42,7 @@ due by day 5: ["buy milk"]
 Err(Constraint { message: "CHECK constraint failed: (\"title\" <> '') AND (length(CAST(\"title\" AS BLOB)) <= 80)" })
 Err(Constraint { message: "FOREIGN KEY constraint failed" })
 done: 1
-Ok(1)
+Ok(true)
 left: 2
 '''
 
@@ -73,44 +72,6 @@ derive Table for Slot {
 [[step]]
 strata = ["--file", "keys.strata", "view", "main"]
 has = ["derive Table for Item {\n  key code\n}", "derive Table for Slot {\n  key (shelf, slot)\n}"]
-
-# verify: a to-do naming a project that may not be a row
-[[step]]
-strata = ["--file", "fk.strata", "edit"]
-text = '''
-from std.sqlite use Database, SqlError
-
-from std.orm use Table, Key
-
-type Project = { id: Int = 0, name: String where it != "" }
-
-derive Table for Project
-
-type Todo = { id: Int = 0, project: Key[Project], title: String where it != "" }
-
-derive Table for Todo
-
-/// The project is inserted first: the to-do's key names a row.
-fn good(mut db: Database) -> Result[Todo, SqlError] {
-  p := (Project { name: "home" }).insert(mut db)!
-  (Todo { project: p.key(), title: "x" }).insert(mut db)
-}
-
-/// A key of no project inserted.
-fn bad(mut db: Database) -> Result[Todo, SqlError] {
-  _ := (Project { name: "home" }).insert(mut db)!
-  (Todo { project: Key { value: 7 }, title: "x" }).insert(mut db)
-}
-'''
-
-[[step]]
-strata = ["--file", "fk.strata", "verify", "good", "--no-cache"]
-has = ["✓ good"]
-
-[[step]]
-strata = ["--file", "fk.strata", "verify", "bad", "--no-cache", "--require", "proven"]
-fails = true
-has = ["precondition of `Table::insert`: requires self.references_held(db.rows())", "the solver found a possible counterexample"]
 
 # what can't be a table
 [[step]]

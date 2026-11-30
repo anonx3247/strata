@@ -1,0 +1,34 @@
+# termination: a loop's bound over sized integers (`n - j` of `I64`s) is
+# measured as integers, without wrapping, so a counter going up from 0 to
+# `n` ends; one that ends only by wrapping around is not shown to
+[[step]]
+save = "g.strata"
+text = '''
+fn count_up(n: I64) -> I64 {
+  mut j: I64 = 0
+  mut total: I64 = 0
+  while j < n {
+    total = total + 1
+    j = j + 1
+  }
+  total
+}
+
+fn wraps(n: I64) -> I64 {
+  mut j: I64 = n
+  while j != 0 {
+    j = j + 1
+  }
+  j
+}
+'''
+
+[[step]]
+strata = ["--file", "g.strata", "verify", "--no-cache", "--termination"]
+out = '''
+fn count_up
+  proven: `while j < n` ends: `n - j` goes down on every pass
+  transparent
+fn wraps
+  unknown: the loop `while j != 0`: no bound was shown to go down (tried `j - 0`, `0 - j`, singly and in pairs compared in order)
+'''
