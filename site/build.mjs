@@ -285,6 +285,10 @@ fn discount(amount: Cents) -> Cents {
 }
 `, say: 'Nothing that doesn\'t check gets in. The codebase is exactly as it was.' });
 
+  // one definition's history: the commits that changed `refund`, read as changes to it
+  const hist = args => ({ cmd: `strata ${args.join(' ')}`, out: clean(run(dir, args).out) });
+  const history = { short: hist(['history', 'refund', '--no-patch']), last: hist(['history', 'refund', '-n', '1']), now: run(dir, ['view', 'refund', '--level', '2']).out.trim() };
+
   // Two agents, two branches: B rewrites line_total, main renames it.
   git(dir, 'checkout', '-q', '-b', 'agent-b');
   const b = run(dir, ['edit', '-m', 'b: tidy line_total'], 'fn line_total(l: Line) -> Cents\n  ensures it == l.qty * l.unit_price {\n  l.unit_price * l.qty\n}\n');
@@ -306,7 +310,7 @@ fn discount(amount: Cents) -> Cents {
   const holes = session[1].out;
   const at = t => session.findIndex(x => x.title === t);
   const couponsDiff = lineDiff(texts[at('A breaking change becomes holes')][0], texts[at('It fills them, and closes the change')][1]);
-  emit('orders', { traceCmd: `strata run total '${TRACE_ARG}' --trace`, couponsDiff, levels, trace: clean(trace.out), badInput: clean(badInput.out), holes, merge, source: levels[3] });
+  emit('orders', { traceCmd: `strata run total '${TRACE_ARG}' --trace`, couponsDiff, levels, trace: clean(trace.out), badInput: clean(badInput.out), holes, merge, history, source: levels[3] });
   // the page draws each step's codebase as a graph; it needs the Changes view only for the diffs it shows
   const DIFFS = ['It fills them, and closes the change', 'A rename is one change', 'It fixes it, and proves it'];
   emit('session', session.map(x => ({ ...x, state: undefined, changes: DIFFS.includes(x.title) ? x.changes : undefined, graph: graph(x.state) })));
@@ -797,6 +801,85 @@ fn main() {
     const proofs = prog('proofs', readFileSync(join(ROOT, 'tests/cases/cli-lemmas_are_proven_once_and_used_in_proofs/trees.st'), 'utf8'));
     C.proofs = defs(run(proofs, ['view', '--level', '2', '--proofs']).out, ['type Tree', 'fn sum(', 'lemma sum_natural', 'fn total_plain', 'fn total(']);
     C.proofs_verify = out(proofs, ['verify', '--no-race']);
+    // a law of our own, stated, then proven by induction written as code
+    const LAWS = ['type Tree', 'fn mirror(', 'fn size(', 'lemma mirror_twice', 'lemma mirror_keeps_size'];
+    const short = v => ({ ...v, out: v.out.split('\n').filter(l => /^[✓✗~○≈-] /.test(l)).map(l => l.replace(/: the solver found .*$/, ': the solver found a counterexample past what it unfolds …')).join('\n') });
+    const stated = prog('laws-stated', `type Tree =
+  | Leaf
+  | Node { left: Tree, value: Int, right: Tree }
+
+/// The tree seen in a mirror: left and right swapped at every node.
+fn mirror(t: Tree) -> Tree {
+  match t {
+    Leaf => Leaf,
+    Node { left, value, right } => Node { left: mirror(right), value, right: mirror(left) },
+  }
+}
+
+/// How many values a tree holds.
+fn size(t: Tree) -> Int {
+  match t {
+    Leaf => 0,
+    Node { left, right, .. } => size(left) + 1 + size(right),
+  }
+}
+
+/// Mirroring twice gives the tree back.
+lemma mirror_twice(t: Tree)
+  ensures mirror(mirror(t)) == t
+
+/// A mirror holds as many values.
+lemma mirror_keeps_size(t: Tree)
+  ensures size(mirror(t)) == size(t)
+`);
+    C.laws_stated = defs(run(stated, ['view', '--level', '2', '--proofs']).out, LAWS);
+    C.laws_open = short(out(stated, ['verify', '--no-race']));
+    const proved = prog('laws-proved', `type Tree =
+  | Leaf
+  | Node { left: Tree, value: Int, right: Tree }
+
+/// The tree seen in a mirror: left and right swapped at every node.
+fn mirror(t: Tree) -> Tree {
+  match t {
+    Leaf => Leaf,
+    Node { left, value, right } => Node { left: mirror(right), value, right: mirror(left) },
+  }
+}
+
+/// How many values a tree holds.
+fn size(t: Tree) -> Int {
+  match t {
+    Leaf => 0,
+    Node { left, right, .. } => size(left) + 1 + size(right),
+  }
+}
+
+/// Mirroring twice gives the tree back: by induction on the tree.
+lemma mirror_twice(t: Tree)
+  ensures mirror(mirror(t)) == t {
+  match t {
+    Leaf => (),
+    Node { left, right, .. } => {
+      mirror_twice(left)
+      mirror_twice(right)
+    },
+  }
+}
+
+/// A mirror holds as many values: by induction, each side keeping its size.
+lemma mirror_keeps_size(t: Tree)
+  ensures size(mirror(t)) == size(t) {
+  match t {
+    Leaf => (),
+    Node { left, right, .. } => {
+      mirror_keeps_size(left)
+      mirror_keeps_size(right)
+    },
+  }
+}
+`);
+    C.laws_proved = defs(run(proved, ['view', '--level', '2', '--proofs']).out, LAWS);
+    C.laws_verify = out(proved, ['verify', '--no-race']);
     V.behaviour = C;
   }
   // more of the language: data types, traits, values, comptime
@@ -1024,6 +1107,117 @@ fn main(clock: VirtualClock) {
 }
 `);
     L.tasks = { spawn: tk, channels: ch, race: rc };
+    // the duty to close, and an actor
+    const ev = one('evens', `/// Sends the even numbers below \`n\` to a worker that adds them up.
+fn evens(n: Int) -> Int {
+  (tx, rx) := channel()
+  scope {
+    total := spawn {
+      mut s := 0
+      for v in rx { s += v }
+      s
+    }
+    for i in 0..n {
+      if i % 2 == 0 {
+        tx.send(i) except break
+      }
+    }
+    tx.close()
+    await total
+  }
+}
+
+fn main() {
+  print(evens(10))
+}
+`);
+    L.resources = { evens: ev, refused: { ...refused(ev.dir, `/// Sends the even numbers below \`n\` to a worker that adds them up, and
+/// stops early on a negative \`n\`.
+fn evens(n: Int) -> Int {
+  (tx, rx) := channel()
+  scope {
+    total := spawn {
+      mut s := 0
+      for v in rx { s += v }
+      s
+    }
+    if n < 0 {
+      return 0
+    }
+    for i in 0..n {
+      if i % 2 == 0 {
+        tx.send(i) except break
+      }
+    }
+    tx.close()
+    await total
+  }
+}
+`), input: `/// Sends the even numbers below \`n\` to a worker that adds them up, and
+/// stops early on a negative \`n\`.
+fn evens(n: Int) -> Int {
+  (tx, rx) := channel()
+  scope {
+    total := spawn {
+      mut s := 0
+      for v in rx { s += v }
+      s
+    }
+    if n < 0 {
+      return 0
+    }
+    for i in 0..n {
+      if i % 2 == 0 {
+        tx.send(i) except break
+      }
+    }
+    tx.close()
+    await total
+  }
+}` }, actor: one('counter', `from std.actor use actor
+
+/// What a counter is asked: to add to it, or for its value, which comes
+/// back through the \`Reply\` the request carries.
+type Request =
+  | Increase(Int)
+  | Get(Reply[Int])
+
+/// The counter after one request.
+fn counted(count: Int, request: Request) -> Int {
+  match request {
+    Increase(n) => count + n,
+    Get(reply) => {
+      reply.send(count) except { () }
+      count
+    },
+  }
+}
+
+/// Three tasks add to one counter, then one asks for its value.
+fn main() {
+  scope {
+    (counter, server) := actor(0, counted)
+    last := spawn server.run()
+    adders := [spawn {
+      for _ in 0..100 { counter.send(Increase(k)) except break }
+    } for k in 1..=3]
+    _ := await adders
+    total := counter.ask((reply: Reply[Int]) -> Get(reply))
+    print(f"asked: {total or -1}")
+    counter.close()
+    print(f"final: {await last}")
+  }
+}
+`) };
+    // other languages: the examples calling Rust, TypeScript and Python
+    L.foreign = {};
+    for (const lang of ['rust', 'ts', 'python']) {
+      const dir = join(WORK, 'x-' + lang);
+      cpSync(join(EX, lang), dir, { recursive: true });
+      const text = run(dir, ['view', 'text']).out;
+      const externs = text.split('\n\n').filter(c => /^(\/\/\/.*\n)*extern /.test(c.trim())).map(c => c.trim()).join('\n\n');
+      L.foreign[lang] = { externs, main: run(dir, ['view', 'main', '--level', '2']).out.trim(), run: out(dir, ['run']) };
+    }
     V.lang = L;
   }
   emit('verify', V);

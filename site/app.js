@@ -395,6 +395,10 @@ feature('points', {
 feature('proofs', {
   kicker: 'Proving over testing', title: 'Proofs, written where the solver needs help.',
   steps: [
+    { file: 'trees', code: V.behaviour.laws_stated, hot: /^lemma/, where: '~/trees', outs: [V.behaviour.laws_open],
+      say: 'Two laws about trees: mirroring a tree twice gives it back, and a mirror holds as many values. A <code>lemma</code> states each one. The solver unfolds <code>mirror</code> and <code>size</code> only a few levels, so on its own it can\'t show them for every tree: both stay open, which is not the same as refuted.' },
+    { title: 'The proof is code.', file: 'trees', code: V.behaviour.laws_proved, hot: /^lemma|mirror_twice\(|mirror_keeps_size\(|match t|Leaf => \(\)/, where: '~/trees', outs: [V.behaviour.laws_verify],
+      say: 'The proof is by induction, written as a function: <code>match</code> splits the cases, and the recursive calls give the law for both subtrees. The solver checks each case with those facts alone, so each law is proven once, for every tree, and cached. A lemma is never compiled.' },
     { file: 'trees', code: V.behaviour.proofs, hot: /^lemma|sum_natural|assert .* by/, where: '~/trees', outs: [V.behaviour.proofs_verify],
       say: 'Some facts need induction, which the solver doesn\'t do by itself: a tree\'s sum is never negative because each subtree\'s isn\'t. A <code>lemma</code> states it and proves it by recursion on the tree, and <code>assert … by</code> uses it inside a loop. <code>total</code> is proven; <code>total_plain</code>, the same loop without the proof, is not. A lemma is never compiled, and views hide proofs unless asked for.' },
   ],
@@ -865,6 +869,30 @@ function drawTree(el, roots, fast) {
         say: '<code>derive Json</code> generates the encoder and the decoder: a signup is written to JSON and read back. Reading checks every constraint, and an error names the field and the condition it broke.' },
     ],
   });
+  feature('resources', {
+    kicker: K, title: 'Closed on every path.',
+    steps: [
+      { file: 'evens', code: L.resources.evens.src, hot: /channel\(|\.close\(\)|\.send/, where: '~/evens', outs: [L.resources.evens.run],
+        say: 'A <code>Sender</code> is a <code>Resource</code>: whoever makes one must close it, give it to a task, or return it, on every path. Here the worker adds up what it receives until the channel ends, so the channel has to end: <code>tx.close()</code>.' },
+      { title: 'A path that forgets is refused.', file: 'evens', code: L.resources.refused.input, hot: /return 0/, where: '~/evens', outs: [L.resources.refused],
+        say: 'An early <code>return</code> leaves the sender open, and the worker would wait forever. <code>strata edit</code> refuses the change and names the path. The same duty holds for a listener, or any record holding a resource.' },
+      { title: 'Actors: state behind a channel.', file: 'counter', code: L.resources.actor.src, hot: /actor\(|Reply\[Int\]|reply\.send|\.ask\(|spawn server/, where: '~/counter', outs: [L.resources.actor.run],
+        say: '<code>std.actor</code> keeps a state that tasks change by sending requests, one at a time. A request that wants an answer carries a <code>Reply</code>: answering it is its close. Three tasks add to one counter, then one asks for its value.' },
+    ],
+  });
+  const FL = { rust: 'Rust', ts: 'TypeScript', python: 'Python' };
+  feature('foreign', {
+    kicker: 'Side effects', title: 'Calling other languages.',
+    steps: Object.entries(FL).map(([lang, name], i) => ({
+      ...(i ? { title: `${name}, the same way.` } : {}),
+      file: `examples/${lang}`, code: L.foreign[lang].externs + '\n\n' + L.foreign[lang].main, hot: /^extern|tools\./, where: `~/${lang}`, outs: [L.foreign[lang].run],
+      say: [
+        'An <code>extern rust</code> function is a function of a Rust crate beside the package. <code>strata run</code> builds the crate with cargo and calls it in the same process. Values cross as JSON, through the types\' <code>derive Json</code>, so a result that breaks its refinement is an error, not a value. Each call returns a <code>Result</code>, and the externs sit behind a capability, so a signature shows what can reach Rust.',
+        '<code>extern ts</code> calls a TypeScript function in a Node worker: the same declarations, the same JSON at the boundary, the same <code>Result</code>. An exception thrown in TypeScript comes back as an error value.',
+        '<code>extern python</code> calls a Python module the same way. The three programs print the same, from three languages.',
+      ][i],
+    })),
+  });
   feature('tasks', {
     kicker: K, title: 'Concurrency, without coloring.',
     steps: [
@@ -877,6 +905,17 @@ function drawTree(el, roots, fast) {
     ],
   });
 }
+
+// ───────────────────────── one definition's history ─────────────────────────
+feature('history', {
+  kicker: 'The code is the AST', title: 'One definition\'s history.',
+  steps: [
+    { file: 'shop', code: D.orders.history.now, hot: /^fn refund/, where: '~/shop', outs: [D.orders.history.short],
+      say: 'Every change made through Strata is a git commit, and git\'s history can be read one definition at a time. <code>strata history refund</code> lists the commits that changed <code>refund</code>, newest first, and skips those that changed only other definitions.' },
+    { title: 'Each change, as a change.', file: 'shop', code: D.orders.history.now, hot: /Sent/, where: '~/shop', outs: [D.orders.history.last],
+      say: 'Without <code>--no-patch</code>, each commit comes with its structural diff: here the rename of a variant, which reached <code>refund</code>. <code>strata revert refund COMMIT</code> puts back that one definition as it was before a commit, and leaves the rest of the file alone.' },
+  ],
+});
 
 // ───────────────────────── under the hood ─────────────────────────
 {
