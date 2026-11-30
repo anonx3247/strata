@@ -64,6 +64,10 @@ KEYWORD_NAMES = {"bits": "width"}
 # Words of the lab's syntax that the lab also takes as names.
 CONTEXTUAL = set("invariant decreases requires ensures lemma test distinct old where".split())
 
+# Lab builtins whose core function gives another type: the conversion that
+# wraps each call.
+WRAPPED = {"byte_at": "Int"}
+
 # Lab builtins whose core function has another name.
 BUILTINS = {"print": "print_line"}
 INTERIM = {"print_line"}
@@ -305,7 +309,7 @@ def matching(tokens, open_index):
                 depth -= 1
                 if depth == 0:
                     return index
-    raise SystemExit("port: an unclosed bracket")
+    raise RuntimeError("port: an unclosed bracket " + render(tokens[max(0,open_index-30):open_index+10]))
 
 
 def split_definitions(tokens):
@@ -521,6 +525,8 @@ def port_law(item, head, report, module, state):
     kinds = contexts(item)
     tokens = rename_names(item, set(parameters), kinds, range(open_index, close), report, module)
     tokens[head] = Token("name", "law", tokens[head].space)
+    state["kinds"] = {id(token): kind for token, kind in zip(tokens, contexts(tokens))}
+    tokens = settle_shapes(tokens, state, report)
     requires, ensures, proof = [], [], None
     current = None
     depth = 0
@@ -533,7 +539,7 @@ def port_law(item, head, report, module, state):
             (requires if token.text == "requires" else ensures).append(current)
             continue
         if depth == 0 and token.text == "=" and tokens[index + 1].kind == "hole":
-            proof = tokens[index + 1].text
+            report.note(f"{module}: the law `{tokens[head + 1].text}` loses its proof hole {tokens[index + 1].text}")
             break
         if depth == 0 and token.text == "{" and "\n" not in token.space \
                 and tokens[index - 1].text != "match" and current is not None \
@@ -602,7 +608,325 @@ def port_function(item, head, report, module, state):
     kinds = contexts(tokens, body_open)
     tokens = spread_updates(tokens, kinds)
     tokens = mark_places(tokens, contexts(tokens, body_open))
+    state["kinds"] = {id(token): kind for token, kind in zip(tokens, contexts(tokens, body_open))}
+    tokens = settle_shapes(tokens, state, report)
+    tokens = typed_collections(tokens)
+    tokens = hoist_overlaps(tokens, body_open, state, report)
     return render(tokens)
+
+
+def field_name(field):
+    if field in FIELDS:
+        return FIELDS[field]
+    if field in NEW_KEYWORDS and field not in LAB_SYNTAX:
+        return KEYWORD_NAMES.get(field, field + "_")
+    return field
+
+
+def top_items(tokens, open_index, close):
+    """The ranges of the comma-separated items between two brackets."""
+    items = []
+    start = open_index + 1
+    depth = 0
+    for index in range(open_index + 1, close):
+        token = tokens[index]
+        if token.kind == "mark" and token.text in OPEN:
+            depth += 1
+        elif token.kind == "mark" and token.text in CLOSE:
+            depth -= 1
+        elif depth == 0 and token.text == ",":
+            items.append((start, index))
+            start = index + 1
+    if start < close:
+        items.append((start, close))
+    return items
+
+
+def settle_shapes(tokens, state, report):
+    """What needs the declarations: a member named bare in a pattern gets its
+    payload (`Some` to `Some(_)`), a call's spread is written out, a record
+    literal's fields go in the declared order, `xs[..n]` is `xs[0..n]`, and
+    a wrapped builtin is wrapped."""
+    tables, module, imports = state["tables"], state["module"], state["imports"]
+    for token in tokens:
+        if token.kind == "format":
+            token.parts = [part if isinstance(part, str) else settle_shapes(part, state, report)
+                           for part in token.parts]
+    # spreads and field order, innermost first
+    index = len(tokens) - 1
+    while index >= 0:
+        token = tokens[index]
+        if token.text == "(" and not token.space and index and tokens[index - 1].kind == "name":
+            close = matching(tokens, index)
+            items = top_items(tokens, index, close)
+            name = tokens[index - 1].text
+            method = index > 1 and tokens[index - 2].text == "."
+            if name in WRAPPED and not method:
+                tokens.insert(close + 1, Token("mark", ")", ""))
+                space = tokens[index - 1].space
+                tokens[index - 1].space = ""
+                tokens[index - 1:index - 1] = [Token("name", WRAPPED[name], space), Token("mark", "(", "")]
+                index -= 1
+                continue
+            if items and tokens[items[-1][0]].text == "...":
+                start, end = items[-1]
+                parameters = None if method else tables.parameters(name, module)
+                value = render(tokens[start + 1:end]).strip()
+                if parameters is None or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.]*", value):
+                    report.note(f"{module}: the spread in a call of `{name}` is not written out")
+                else:
+                    rest = parameters[len(items) - 1:]
+                    text = ", ".join(f"{value}.{field_name(field)}" for field in rest)
+                    tokens[start:end] = [Token("name", text, tokens[start].space)]
+        elif token.text == "{" and index and tokens[index - 1].kind == "name" \
+                and is_upper(tokens[index - 1].text) and state["kinds"].get(id(token), "record") == "record":
+            close = matching(tokens, index)
+            fields = tables.fields(tokens[index - 1].text, module, imports)
+            items = top_items(tokens, index, close)
+            labels = [tokens[start].text.split(":")[0] for start, end in items]
+            if fields and len(items) > 1 and all(tokens[start].kind == "name" for start, end in items):
+                order = [field_name(field) for field in fields]
+                if all(label in order for label in labels):
+                    wanted = sorted(range(len(items)), key=lambda k: order.index(labels[k]))
+                    if wanted != list(range(len(items))):
+                        texts = [tokens[start:end] for start, end in items]
+                        spaces = [tokens[start].space for start, end in items]
+                        new = []
+                        for place, k in enumerate(wanted):
+                            piece = texts[k]
+                            piece[0].space = spaces[place]
+                            new.extend(piece)
+                            if place + 1 < len(wanted):
+                                new.append(Token("mark", ",", ""))
+                        tokens[items[0][0]:items[-1][1]] = new
+        index -= 1
+    out = []
+    for index, token in enumerate(tokens):
+        out.append(token)
+        if token.kind != "name" or not is_upper(token.text):
+            if token.text == "[" and not token.space and index + 1 < len(tokens) \
+                    and tokens[index + 1].text == "..":
+                out.append(Token("number", "0", ""))
+            continue
+        before = tokens[index - 1].text if index else ""
+        after = tokens[index + 1] if index + 1 < len(tokens) else Token("end", "", "")
+        if before == "." or after.text in ("(", "{", "[", ".") and not (after.text == "{" and after.space and before == "is"):
+            if not (after.text == "{" and before == "is"):
+                continue
+        pattern = before == "is" or after.text in ("=>", "|") and before in ("{", ",", "|", "(") \
+            or before == "|" and after.text in ("=>", "|")
+        if not pattern:
+            continue
+        shape = tables.shape(token.text, module, imports)
+        if isinstance(shape, int):
+            token.text += "(" + ", ".join(["_"] * shape) + ")"
+        elif isinstance(shape, list):
+            token.text += " { .. }"
+            if before == "is":
+                token.text = "(" + token.text + ")"
+    return out
+
+
+def typed_collections(tokens):
+    """The lab's `Dict[K, V] {}` as `Dict {}`: `x := Dict[K, V] {}` becomes
+    `x: Dict[K, V] = Dict {}`, and elsewhere the place gives the type."""
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token.kind == "name" and token.text in ("Dict", "Set") \
+                and tokens[index + 1].text == "[" and tokens[index - 1].text != "->":
+            close = matching(tokens, index + 1)
+            if tokens[close + 1].text == "{":
+                arguments = tokens[index + 1:close + 1]
+                del tokens[index + 1:close + 1]
+                if tokens[index - 1].text == ":=" and tokens[index - 2].kind == "name":
+                    tokens[index - 1] = Token("mark", "=", " ")
+                    tokens[index - 1:index - 1] = [Token("mark", ":", ""), Token("name", token.text, " ")] + arguments
+        index += 1
+    return tokens
+
+
+def name_roots(tokens):
+    return {token.text for index, token in enumerate(tokens)
+            if token.kind == "name" and (index == 0 or tokens[index - 1].text != ".")}
+
+
+def format_roots(tokens):
+    roots = name_roots(tokens)
+    for token in tokens:
+        if token.kind == "format":
+            for part in token.parts:
+                if not isinstance(part, str):
+                    roots |= format_roots(part)
+    return roots
+
+
+CONTINUES = {"else", "or", "except", "requires", "ensures", "invariant", "decreases", "where"}
+
+
+def hoist_overlaps(tokens, body_open, state, report):
+    """A `mut` argument can't overlap another argument of its call (SPEC.md
+    6.11): the other argument is bound first, in a local named for the
+    parameter it fills."""
+    tables, module = state["tables"], state["module"]
+    rounds = 0
+    skipped = set()
+    while True:
+        rounds += 1
+        if rounds > 400:
+            raise SystemExit(f"port: {module}: hoisting does not end")
+        found = find_overlap(tokens, skipped)
+        if found is None:
+            return tokens
+        call_start, open_index, start, end, callee, place = found
+        kinds = contexts(tokens, body_open)
+        # the innermost block around the call
+        depth = 0
+        block = None
+        for index in range(call_start - 1, -1, -1):
+            token = tokens[index]
+            if token.kind == "mark" and token.text in CLOSE:
+                depth += 1
+            elif token.kind == "mark" and token.text in OPEN:
+                if depth == 0 and token.text == "{" and (index == body_open or kinds[index + 1] == "block"):
+                    block = index
+                    break
+                if depth > 0:
+                    depth -= 1
+        if block is None:
+            report.note(f"{module}: an overlapping argument of `{callee}` is outside any block")
+            skipped.add(id(tokens[open_index]))
+            continue
+        statement = block + 1
+        arm = False
+        depth = 0
+        for index in range(block + 1, call_start + 1):
+            token = tokens[index]
+            if depth == 0:
+                if token.text == "=>":
+                    statement, arm = index + 1, True
+                elif token.text == "," :
+                    statement, arm = index + 1, False
+                elif "\n" in token.space and not (
+                        token.kind == "mark" and token.text not in ("(", "[", "{", "!", "-")
+                        or token.kind == "name" and token.text in CONTINUES):
+                    statement, arm = index, False
+            if token.kind == "mark" and token.text in OPEN:
+                depth += 1
+            elif token.kind == "mark" and token.text in CLOSE:
+                depth -= 1
+        if tokens[statement].text in ("while",):
+            report.note(f"{module}: an overlapping argument of `{callee}` in a loop's head stays")
+            skipped.add(id(tokens[open_index]))
+            continue
+        parameters = tables.parameters(callee, module) if callee else None
+        base = "value"
+        if parameters and place < len(parameters):
+            base = parameters[place]
+        if base in NEW_KEYWORDS or base in FIELDS:
+            base = base + "_value"
+        used = format_roots(tokens) | {token.text for token in tokens if token.kind == "name"}
+        name = base
+        count = 1
+        while name in used or "_" + name in used:
+            count += 1
+            name = f"{base}_{count}"
+        argument = tokens[start:end]
+        first_space = argument[0].space
+        argument[0].space = " "
+        indent = ""
+        for index in range(statement, -1, -1):
+            if "\n" in tokens[index].space:
+                indent = tokens[index].space.split("\n")[-1]
+                break
+        tokens[start:end] = [Token("name", name, first_space)]
+        if arm:
+            # wrap the arm's value in a block
+            depth = 0
+            stop = statement
+            for index in range(statement, len(tokens)):
+                token = tokens[index]
+                if token.kind == "mark" and token.text in OPEN:
+                    depth += 1
+                elif token.kind == "mark" and token.text in CLOSE:
+                    if depth == 0:
+                        stop = index
+                        break
+                    depth -= 1
+                elif depth == 0 and token.text == ",":
+                    stop = index
+                    break
+            tokens[stop:stop] = [Token("mark", "}", "\n" + indent)]
+            body_space = tokens[statement].space
+            tokens[statement].space = "\n" + indent + "  "
+            tokens[statement:statement] = [Token("mark", "{", body_space),
+                                           Token("name", name, "\n" + indent + "  "),
+                                           Token("mark", ":=", " ")] + argument
+        else:
+            lead = tokens[statement].space
+            if "\n" not in lead:
+                # the block's first statement, on the line of its `{`
+                tokens[statement].space = "\n" + indent + "  "
+                tokens[statement:statement] = [Token("name", name, "\n" + indent + "  "),
+                                               Token("mark", ":=", " ")] + argument
+            else:
+                tokens[statement].space = "\n" + indent
+                tokens[statement:statement] = [Token("name", name, lead), Token("mark", ":=", " ")] + argument
+        if body_open is not None and statement <= body_open:
+            raise SystemExit(f"port: {module}: hoisting before a body")
+
+
+def find_overlap(tokens, skipped):
+    """The first call with a `mut` argument that another argument overlaps:
+    where the call starts, its `(`, the other argument's range, the callee's
+    name and the argument's place among the parameters."""
+    closes = {}
+    stack = []
+    for index, token in enumerate(tokens):
+        if token.kind == "mark" and token.text in OPEN:
+            stack.append(index)
+        elif token.kind == "mark" and token.text in CLOSE:
+            closes[stack.pop()] = index
+    for index, token in enumerate(tokens):
+        if token.kind != "mark" or token.text != "(" or token.space or index == 0 \
+                or id(token) in skipped:
+            continue
+        callee = tokens[index - 1]
+        if callee.kind != "name":
+            continue
+        close = closes[index]
+        if not any(tokens[k].text == "mut" for k in range(max(0, index - 6), close)):
+            continue
+        items = top_items(tokens, index, close)
+        muts = []
+        call_start = index - 1
+        method = index > 1 and tokens[index - 2].text == "."
+        receiver = False
+        if method:
+            # the receiver's chain: names and dots back to a `mut`
+            at = index - 2
+            while at > 0 and tokens[at].text == "." and tokens[at - 1].kind == "name":
+                at -= 2
+            if tokens[at].text == "mut" and tokens[at].kind == "name":
+                muts.append(tokens[at + 1].text)
+                call_start = at
+                receiver = True
+            else:
+                call_start = at + 1
+        for start, end in items:
+            if tokens[start].text == "mut" and tokens[start].kind == "name" and start + 1 < end:
+                muts.append(tokens[start + 1].text)
+        if not muts:
+            continue
+        for place, (start, end) in enumerate(items):
+            if tokens[start].text == "mut" and tokens[start].kind == "name":
+                continue
+            if end - start == 1 and tokens[start].kind in ("number", "string"):
+                continue
+            if format_roots(tokens[start:end]) & set(muts):
+                name = None if method else callee.text
+                return call_start, index, start, end, name, place + (1 if receiver else 0)
+    return None
 
 
 def spread_updates(tokens, kinds):
@@ -680,6 +1004,8 @@ def port_module(module, text, report, tables):
             raise SystemExit(f"port: {module}: a definition starting with `{word}` is not understood")
     out = "".join(pieces)
     out = import_members(out, module, tokens, tables, state["imports"], report)
+    for other in qualifiers(tokens, module):
+        out = add_import(out, f"use {other}")
     used = sorted(name for name in INTERIM if re.search(r"\b" + name + r"\(", out))
     if used:
         out = add_import(out, f"use core.interim.{{{', '.join(used)}}}")
@@ -688,6 +1014,28 @@ def port_module(module, text, report, tables):
             raise SystemExit(f"port: {module}: the fix-up for {old!r} finds nothing")
         out = out.replace(old, new)
     return out.rstrip("\n") + "\n"
+
+
+def qualifiers(tokens, module):
+    """The modules the text names as `module.name` without importing them
+    whole: the lab reaches them through any import."""
+    whole = set()
+    found = []
+    for item in split_definitions(tokens):
+        head = head_of(item)
+        if head < len(item) and item[head].text == "use":
+            whole.add(item[head + 1].text)
+            continue
+        variables = {token.text for index, token in enumerate(item[:-1])
+                     if token.kind == "name" and item[index + 1].text != "."
+                     and item[index - 1].text != "."} if len(item) > 1 else set()
+        for index, token in enumerate(item[:-2]):
+            if token.kind == "name" and token.text in MODULES and token.text != module \
+                    and item[index + 1].text == "." and item[index + 2].kind == "name" \
+                    and (index == 0 or item[index - 1].text != ".") \
+                    and token.text not in variables and token.text not in found:
+                found.append(token.text)
+    return [other for other in found if other not in whole]
 
 
 def import_members(out, module, tokens, tables, imports, report):

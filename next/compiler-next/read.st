@@ -112,7 +112,7 @@ pub fn read_names(mut _world: World, _path: ModulePath, _module: Module) {
 /// The entry of each name a module defines: its definitions and the types and
 /// atoms its sums declare.
 pub fn entries_of(_path: ModulePath, _module: Module) -> Dict[String, Entry] {
-  mut entries := Dict[String, Entry] {}
+  mut entries: Dict[String, Entry] = Dict {}
   for definition in _module.definitions {
     key := Key { module: _path, id: definition.id }
     name := _module.names.get(definition.id) or ""
@@ -426,7 +426,7 @@ fn function_info(
             name: name_in(_context, id),
             _type: stored_type(_context, parameter._type)!,
             mode: parameter.mode,
-            has_default: parameter.default is Some,
+            has_default: parameter.default is Some(_),
           },
         )
       }
@@ -442,7 +442,7 @@ fn function_info(
         parameters: read,
         result: stored_type(_context, result)!,
         has_self,
-        has_body: body is Some,
+        has_body: body is Some(_),
         home: _home,
       })
     },
@@ -553,7 +553,7 @@ fn stored_fields(
         name: name_in(_context, field.id),
         public: field.public,
         _type: stored_type(_context, field._type)!,
-        has_default: field.default is Some,
+        has_default: field.default is Some(_),
       },
     )
   }

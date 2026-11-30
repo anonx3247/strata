@@ -74,7 +74,7 @@ pub fn start(_tokens: List[Token]) -> Parser {
       _ => {
         mut kept.push(token)
         last_is_newline = false
-        last_opens_a_line = opens_a_line(...token)
+        last_opens_a_line = opens_a_line(token.kind)
       },
     }
   }
@@ -104,7 +104,7 @@ fn opens_a_line(_kind: TokenKind) -> Bool {
 
 /// Whether the token `offset` places ahead is an identifier.
 pub fn identifier_ahead(_p: Parser, _offset: Int) -> Bool {
-  peek_at(_p, _offset).kind is Identifier
+  peek_at(_p, _offset).kind is Identifier(_)
 }
 
 /// The token `offset` places after the current one; `End` past the last.
@@ -284,7 +284,7 @@ pub fn is_lowercase(_name: String) -> Bool {
   if byte_len(_name) == 0 {
     false
   } else {
-    first := byte_at(_name, 0)
+    first := Int(byte_at(_name, 0))
     first >= 97 && first <= 122 || first == 95
   }
 }
@@ -315,7 +315,8 @@ pub fn matching_close(_p: Parser, _open: Int) -> Int {
 
 /// The comments above the node that starts at the current token.
 pub fn comments_above(mut _p: Parser) -> List[String] {
-  claim(mut _p, _p.at + 1, false)
+  limit := _p.at + 1
+  claim(mut _p, limit, false)
 }
 
 /// The comments not yet taken that stand before token `limit`, and with
@@ -343,7 +344,8 @@ fn claim(mut _p: Parser, _limit: Int, _with_trailing: Bool) -> List[String] {
 /// The comments inside the node that ends before the current token, and
 /// the one at the end of its line.
 pub fn comments_within(mut _p: Parser) -> List[String] {
-  claim(mut _p, _p.at, true)
+  limit := _p.at
+  claim(mut _p, limit, true)
 }
 
 /// Hands comments back, for the next node that takes comments.

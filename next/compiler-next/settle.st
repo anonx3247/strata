@@ -137,7 +137,7 @@ fn settle_typed(
   match _typed {
     Some(marker) => match marker.form {
       Atom { id } => {
-        if marker._type is Some {
+        if marker._type is Some(_) {
           return _typed
         }
         match get(_context.slots, id - 1) {

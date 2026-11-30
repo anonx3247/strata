@@ -445,7 +445,7 @@ pub fn unify(
 }
 
 fn is_sum(_world: World, _declared: Type) -> Bool {
-  flattened_members(_world, _declared) is Some
+  flattened_members(_world, _declared) is Some(_)
 }
 
 fn fits_a_member(
@@ -457,12 +457,13 @@ fn fits_a_member(
 ) -> Bool {
   for member in _members {
     mut trial := _solver
+    wanted := head(trial, _world, member)
     if fits_plain(
       mut trial,
       _world,
       _core,
       _given,
-      head(trial, _world, member),
+      wanted,
     ) {
       _solver = trial
       return true
@@ -616,10 +617,10 @@ law fits_reflexive(
 pub fn has_variable(_declared: Type) -> Bool {
   match _declared {
     TypeNamed { arguments, .. } => any(arguments, argument -> has_variable(argument)),
-    TypeRecord { fields, .. } => any(fields, field -> has_variable(...field)),
+    TypeRecord { fields, .. } => any(fields, field -> has_variable(field._type)),
     TypeTuple { elements } => any(elements, element -> has_variable(element)),
     TypeSum { members } => any(members, member -> has_variable(member)),
-    TypeFunction { parameters, result } => any(parameters, parameter -> has_variable(...parameter))
+    TypeFunction { parameters, result } => any(parameters, parameter -> has_variable(parameter._type))
       || has_variable(result),
     TypeRefined { base, .. } => has_variable(base),
     TypeGeneric { .. } => false,
@@ -664,8 +665,8 @@ law unifier_unifies(
   _left: Type,
   _right: Type,
 )
-  requires unified(_solver, _world, _core, _left, _right) is Some
-    && !(flattened_members(_world, _left) is Some)
+  requires unified(_solver, _world, _core, _left, _right) is Some(_)
+    && !(flattened_members(_world, _left) is Some(_))
   holds settled_after(_solver, _world, _core, _left, _right, _left) == settled_after(_solver, _world, _core, _left, _right, _right)
 
 /// The solver after unifying two types, when they unify.
@@ -811,7 +812,7 @@ pub fn type_expression(
       for field in fields {
         mut stored.push(
           Field {
-            id: structural_id(...field),
+            id: structural_id(field.name),
             public: true,
             _type: type_expression(
               _core,
@@ -836,7 +837,7 @@ pub fn type_expression(
       for parameter in parameters {
         mut stored.push(
           Parameter {
-            id: structural_id(...parameter),
+            id: structural_id(parameter.name),
             _type: type_expression(
               _core,
               _binders,
@@ -922,7 +923,7 @@ pub fn type_text(_world: World, _generics: List[String], _declared: Type) -> Str
           Plain => "",
           Mutable => "mut ",
           Capability => "cap ",
-          Comptime => "comptime ",
+          Comptime { .. } => "comptime ",
         }
         mut parts.push(
           f"{mark}{parameter.name}: {type_text(_world, _generics, parameter._type)}",

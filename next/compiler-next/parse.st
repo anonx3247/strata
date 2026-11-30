@@ -830,7 +830,7 @@ fn parse_constant(mut _p: Parser) -> Result[Named, ParseError] {
       advance(mut _p)
       literal
     },
-    None => if token.kind is FormatStringToken {
+    None => if token.kind is FormatStringToken(_) {
       parse_expression_here(mut _p)!
     } else {
       return unexpected(_p, "a literal, or `comptime` and an expression")

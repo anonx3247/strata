@@ -547,10 +547,10 @@ fn signature(
         )
         return constructors
       }
-      if tuple_elements(_world, plain) is Some {
+      if tuple_elements(_world, plain) is Some(_) {
         return Some([TupleConstructor])
       }
-      if fields_of(_world, plain) is Some {
+      if fields_of(_world, plain) is Some(_) {
         return Some([RecordConstructor])
       }
       None
@@ -578,5 +578,5 @@ pub fn reachable(
   for earlier in _before {
     mut rows.push([earlier])
   }
-  missed(_world, _core, rows, [_arm], [_subject]) is Some
+  missed(_world, _core, rows, [_arm], [_subject]) is Some(_)
 }

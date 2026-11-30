@@ -290,7 +290,7 @@ fn parse_field_patterns(
 
 /// Whether a token writes a number.
 pub fn is_number(_token: Token) -> Bool {
-  _token.kind is IntegerToken || _token.kind is DecimalToken
+  _token.kind is IntegerToken(_) || _token.kind is (DecimalToken { .. })
 }
 
 /// `()`, a grouped pattern `(P)`, or a tuple pattern `(P, Q)`.

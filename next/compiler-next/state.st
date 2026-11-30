@@ -1,5 +1,11 @@
 //! What elaboration carries while it works on a module: the world, the module's names (SPEC.md 5.3), the tables it fills, and for the definition at hand its locals, its type variables and its node count. Every node of the stored tree is made here, so each gets its index as it is made.
 
+use types
+
+use builtin_keys
+
+use tree
+
 use tree.{
   Key,
   ModulePath,
@@ -131,10 +137,10 @@ pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> 
     expressions: true,
     scratch: false,
     next_id: 1,
-    names: Dict[Id, String] {},
-    local_names: Dict[NodeKey, String] {},
-    docs: Dict[NodeKey, List[String]] {},
-    comments: Dict[NodeKey, List[String]] {},
+    names: Dict {},
+    local_names: Dict {},
+    docs: Dict {},
+    comments: Dict {},
     definition: 1,
     next_node: 0,
     slots: [],
@@ -156,7 +162,7 @@ pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> 
     capability_type: false,
     targets: [],
     slots_checked: 0,
-    member_owner: Dict[Id, Id] {},
+    member_owner: Dict {},
   }
 }
 
@@ -192,8 +198,9 @@ pub fn not_built(mut _state: State, _position: Int, _what: String) {
 
 /// Reports a problem at a byte offset of the module's text.
 pub fn report(mut _state: State, _position: Int, _message: String) {
+  value := Problem { module: _state.module_scope.path, position: _position, message: _message }
   mut _state.problems.push(
-    Problem { module: _state.module_scope.path, position: _position, message: _message },
+    value,
   )
 }
 
@@ -251,8 +258,9 @@ fn slot(mut _state: State, _position: Int, _declared: Type) -> Option[Expression
 /// Records the name of the node at `index`: a binder with no id, or a hole.
 pub fn name_node(mut _state: State, _index: Int, _name: String) {
   if !_state.scratch && _index >= 0 && _index < 4294967296 {
+    value := NodeKey { definition: _state.definition, node: _index }
     mut _state.local_names.insert(
-      NodeKey { definition: _state.definition, node: _index },
+      value,
       _name,
     )
   }
@@ -261,8 +269,9 @@ pub fn name_node(mut _state: State, _index: Int, _name: String) {
 /// Records the `///` lines of the node at `index`.
 pub fn document(mut _state: State, _index: Int, _doc: List[String]) {
   if !_state.scratch && len(_doc) > 0 && _index >= 0 && _index < 4294967296 {
+    value := NodeKey { definition: _state.definition, node: _index }
     mut _state.docs.insert(
-      NodeKey { definition: _state.definition, node: _index },
+      value,
       _doc,
     )
   }
@@ -274,8 +283,9 @@ pub fn comment(mut _state: State, _index: Int, _lines: List[String]) {
     && len(_lines) > 0
     && _index >= 0
     && _index < 4294967296 {
+    value := NodeKey { definition: _state.definition, node: _index }
     mut _state.comments.insert(
-      NodeKey { definition: _state.definition, node: _index },
+      value,
       _lines,
     )
   }
@@ -298,7 +308,7 @@ pub fn bind_local(
   _capability: Bool,
 ) {
   if is_written_name(_name) {
-    if find_local(_state, _name) is Some {
+    if find_local(_state, _name) is Some(_) {
       report(
         mut _state,
         _position,
@@ -320,8 +330,7 @@ pub fn bind_local(
       )
     }
   }
-  mut _state.locals.push(
-    LocalBinding {
+  value := LocalBinding {
       name: _name,
       binder: _binder,
       _type: _declared,
@@ -330,7 +339,9 @@ pub fn bind_local(
       capability: _capability,
       depth: _state.lambda_depth,
       narrowing: false,
-    },
+    }
+  mut _state.locals.push(
+    value,
   )
 }
 
@@ -340,7 +351,7 @@ pub fn is_written_name(_name: String) -> Bool {
   if byte_len(_name) == 0 {
     return false
   }
-  first := byte_at(_name, 0)
+  first := Int(byte_at(_name, 0))
   !(first >= 48 && first <= 57)
 }
 
@@ -373,7 +384,7 @@ pub fn is_snake_case(_name: String) -> Bool {
   }
   mut index := 0
   while index < byte_len(_name) {
-    byte := byte_at(_name, index)
+    byte := Int(byte_at(_name, index))
     if !(is_lower(byte) || byte == 95 || index > 0 && is_digit_byte(byte)) {
       return false
     }
@@ -395,7 +406,7 @@ pub fn to_snake_case(_name: String) -> String {
   mut text := ""
   mut index := 0
   while index < byte_len(_name) {
-    byte := byte_at(_name, index)
+    byte := Int(byte_at(_name, index))
     if is_upper(byte) {
       if index > 0 {
         text += "_"
@@ -484,7 +495,7 @@ pub fn is_upper_camel(_name: String) -> Bool {
   }
   mut index := 0
   while index < byte_len(_name) {
-    byte := byte_at(_name, index)
+    byte := Int(byte_at(_name, index))
     if index == 0 && !is_upper(byte) {
       return false
     }
@@ -502,7 +513,7 @@ pub fn to_upper_camel(_name: String) -> String {
   mut raise := true
   mut index := 0
   while index < byte_len(_name) {
-    byte := byte_at(_name, index)
+    byte := Int(byte_at(_name, index))
     if byte == 95 {
       raise = true
     } else if is_lower(byte) && raise {

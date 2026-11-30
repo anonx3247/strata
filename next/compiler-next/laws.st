@@ -1,5 +1,7 @@
 //! The laws of SPEC.md section 3 as checks of a stored package: what `elaborate` gives is tested against them.
 
+use tree
+
 use tree.{
   Module,
   ModulePath,
@@ -73,7 +75,7 @@ pub fn violations(_dependencies: List[Package], _stored: Package) -> List[String
   known := known_of(_dependencies + [_stored])
   mut problems: List[String] = []
   for module in _stored.modules {
-    for problem in id_problems(...module) {
+    for problem in id_problems(module.path, module.module) {
       mut problems.push(problem)
     }
     for definition in module.module.definitions {
@@ -92,8 +94,8 @@ pub fn violations(_dependencies: List[Package], _stored: Package) -> List[String
 
 fn known_of(_packages: List[Package]) -> Known {
   mut type_of_types := Key { module: ModulePath { package: "", path: [] }, id: 1 }
-  mut parameters := Dict[Key, List[Id]] {}
-  mut fields := Dict[Key, List[Id]] {}
+  mut parameters: Dict[Key, List[Id]] = Dict {}
+  mut fields: Dict[Key, List[Id]] = Dict {}
   for package in _packages {
     for module in package.modules {
       for definition in module.module.definitions {
@@ -223,7 +225,7 @@ fn definition_problems(
   for node in ordered {
     match node {
       DefinitionNode(inner) => match inner.form {
-        Function { body, .. } => if inner.id == _definition.id && body is Some && index != own {
+        Function { body, .. } => if inner.id == _definition.id && body is Some(_) && index != own {
           mut problems.push(
             "bodies_last: a function's own node is not the last of its interface",
           )

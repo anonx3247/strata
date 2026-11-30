@@ -259,7 +259,7 @@ pub fn parse_comparison(mut _p: Parser) -> Result[WrittenExpression, ParseError]
       },
     }
   }
-  if at_keyword(_p, "is") || comparison_at(_p) is Some {
+  if at_keyword(_p, "is") || comparison_at(_p) is Some(_) {
     return ParseError {
       position: here(_p),
       message: "comparisons do not chain here: a chain uses `<` and `<=` only, `>` and `>=` only, or `==` only; put the inner comparison in parentheses",
@@ -1052,7 +1052,7 @@ fn parse_parenthesized(mut _p: Parser) -> Result[WrittenExpression, ParseError] 
     annotation := parse_type(mut _p)!
     pass_punctuation(mut _p, ")")!
     mut _p.head = was
-    if first.annotation is Some {
+    if first.annotation is Some(_) {
       return ParseError {
         position,
         message: "this expression already has a type written for it",
@@ -1218,8 +1218,8 @@ fn parse_bracket(
     _p = as_values
     return expression(_position, WrittenBracket { base: _base, items: values! })
   }
-  record_follows := values is Ok && at_punctuation(as_values, "{") && !_p.head
-  if values is Ok && !record_follows {
+  record_follows := values is Ok(_) && at_punctuation(as_values, "{") && !_p.head
+  if values is Ok(_) && !record_follows {
     _p = as_values
     return expression(_position, WrittenBracket { base: _base, items: values! })
   }
@@ -1334,7 +1334,7 @@ fn parse_handler(
     } else {
       fallback = parse_tight(mut _p)!
     }
-    if starts_expression(_p) && fallback.form is WrittenReturn {
+    if starts_expression(_p) && fallback.form is (WrittenReturn { .. }) {
       return unexpected(
         _p,
         "the end of the handler: a jump with a value goes in a block, `{ return … }`",

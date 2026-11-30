@@ -168,7 +168,7 @@ pub fn type_parameter_indices(_ordered: List[Node]) -> List[Int] {
 
 /// The index of each parameter that has an id, by that id.
 pub fn parameter_indices(_ordered: List[Node]) -> Dict[Id, Int] {
-  mut indices := Dict[Id, Int] {}
+  mut indices: Dict[Id, Int] = Dict {}
   mut index := 0
   for node in _ordered {
     match node {
