@@ -3,20 +3,20 @@
 /// A reading of a sensor.
 pub type Reading =
   /// A value, in millivolts.
-  | Value { level: s64 } // the usual case
+  | Value { level: Int } // the usual case
   | Missing
-  | Broken { code: s64, detail: String }
+  | Broken { code: Int, detail: String }
   with {
     /// When it was taken.
-    at: s64, // seconds
+    at: Int, // seconds
   }
 
-type Pair = { left: s64, right: s64 }
+type Pair = { left: Int, right: Int }
 
-type Wrapped[T] = { inner: T, count: s64 }
+type Wrapped[T] = { inner: T, count: Int }
 
 /// Keeps a value between two bounds.
-pub fn clamp(_x, lo, hi: s64) -> s64
+pub fn clamp(_x, lo, hi: Int) -> Int
   requires lo <= hi
   ensures lo <= it <= hi {
   if _x < lo {
@@ -28,20 +28,20 @@ pub fn clamp(_x, lo, hi: s64) -> s64
   }
 }
 
-fn divide(_n: s64, divisor: s64 where it != 0) -> (quotient: s64, remainder: s64)
+fn divide(_n: Int, divisor: Int where it != 0) -> (quotient: Int, remainder: Int)
   ensures quotient * divisor + remainder == _n {
   (_n / divisor, _n % divisor)
 }
 
-fn chains(a, b, c: s64) -> Bool {
+fn chains(a, b, c: Int) -> Bool {
   a < b <= c && a != c || !(a == b) && a + b * c - (a - b) > 0
 }
 
-fn middle(a, c: s64) -> Bool {
+fn middle(a, c: Int) -> Bool {
   a < a + c < c
 }
 
-fn handlers(values: List[s64], names: Dict[String, s64]) -> s64 ! String {
+fn handlers(values: List[Int], names: Dict[String, Int]) -> Int ! String {
   // the first, or nothing
   first := values.get(0) or 0
   second := values.get(1) or {
@@ -68,19 +68,19 @@ fn handlers(values: List[s64], names: Dict[String, s64]) -> s64 ! String {
 
 fn collections(words: List[String]) -> Dict[String, Int] {
   sizes := Dict { word: byte_len(word) for word in words }
-  fixed: Dict[String, s64] = Dict { "a": 1, "b": 2 }
-  set: Set[s64] = Set { 1, 2, 3 }
+  fixed: Dict[String, Int] = Dict { "a": 1, "b": 2 }
+  set: Set[Int] = Set { 1, 2, 3 }
   pairs := [(a, b) for a in words for b in words]
   text := f"{len(words)} words, \{braces\} and {sizes.len()}"
   sizes
 }
 
-fn lambdas(values: List[s64]) -> List[s64] {
-  double := (value: s64) -> value * 2
+fn lambdas(values: List[Int]) -> List[Int] {
+  double := (value: Int) -> value * 2
   values.map(double).filter(value -> value > 2)
 }
 
-fn patterns(reading: Reading, pair: Pair, values: List[s64]) -> s64 {
+fn patterns(reading: Reading, pair: Pair, values: List[Int]) -> Int {
   Pair { left, right: other } := pair
   (one, two) := (left, other)
   match reading {
@@ -95,11 +95,11 @@ fn patterns(reading: Reading, pair: Pair, values: List[s64]) -> s64 {
   }
 }
 
-fn long_call(first_argument: s64, second_argument: s64, third_argument: s64) -> s64 {
+fn long_call(first_argument: Int, second_argument: Int, third_argument: Int) -> Int {
   clamp(first_argument * second_argument + third_argument, lo: first_argument - second_argument, hi: third_argument)
 }
 
-fn update(mut grid: List[List[s64]], mut pair: Pair, row: s64) {
+fn update(mut grid: List[List[Int]], mut pair: Pair, row: Int) {
   mut grid[row] = [1]
   mut pair.left = 2
   mut pair.right += 3
@@ -109,8 +109,8 @@ test clamps_high {
   assert clamp(5, lo: 0, hi: 3) == 3
 }
 
-law clamp_is_idempotent(x, lo, hi: s64)
+law clamp_is_idempotent(x, lo, hi: Int)
   requires lo <= hi
   holds clamp(clamp(x, lo, hi), lo, hi) == clamp(x, lo, hi)
 
-let limit: s64 = 100
+let limit: Int = 100

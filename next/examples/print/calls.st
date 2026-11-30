@@ -3,14 +3,14 @@
 type Failure =
   | NotFound
   | Denied { reason: String }
-  | Late(s64)
+  | Late(Int)
 
-distinct type Meters = s64
+distinct type Meters = Int
 
 type Box[T] = { inner: T }
 
 trait Sized {
-  fn size(self) -> s64
+  fn size(self) -> Int
 }
 
 trait Named: Sized {
@@ -21,7 +21,7 @@ trait Named: Sized {
 }
 
 impl[T] Sized for Box[T] {
-  fn size(self) -> s64 {
+  fn size(self) -> Int {
     1
   }
 }
@@ -34,38 +34,38 @@ fn pick[T](first: T, second: T, prefer_first: Bool) -> T {
   }
 }
 
-fn step(_value: s64) -> s64 {
+fn step(_value: Int) -> Int {
   _value + 1
 }
 
-fn scale(_value: s64, factor: s64 = 2) -> s64 {
+fn scale(_value: Int, factor: Int = 2) -> Int {
   _value * factor
 }
 
-fn piped(start: s64) -> s64 {
+fn piped(start: Int) -> Int {
   step(start) |> step |> scale(factor: 3) |> step
 }
 
-fn nested(start: s64) -> s64 {
+fn nested(start: Int) -> Int {
   scale(step(step(start)), factor: 3) + step(scale(step(start)))
 }
 
-fn puns(factor: s64, value: s64) -> s64 {
+fn puns(factor: Int, value: Int) -> Int {
   scale(value, factor) - scale(value, factor: factor + 1)
 }
 
-fn lookup(names: Dict[String, s64], key: String) -> s64 ! Failure {
+fn lookup(names: Dict[String, Int], key: String) -> Int ! Failure {
   names.get(key) or {
     return NotFound
   }
 }
 
-fn handled(names: Dict[String, s64]) -> s64 {
+fn handled(names: Dict[String, Int]) -> Int {
   first := lookup(names, key: "a") except 0
   second := lookup(names, key: "b") except failure {
     match failure {
       NotFound => 1,
-      Denied { reason } => s64(byte_len(reason)) except 0,
+      Denied { reason } => byte_len(reason),
       Late(delay) => delay,
     }
   }
@@ -76,18 +76,18 @@ fn handled(names: Dict[String, s64]) -> s64 {
   first + second + third
 }
 
-fn propagated(names: Dict[String, s64]) -> s64 ! Failure {
+fn propagated(names: Dict[String, Int]) -> Int ! Failure {
   value := lookup(names, key: "a")!
   other := lookup(names, key: "b")! + 1
   value + other
 }
 
-fn optional(values: List[s64]) -> Option[s64] {
+fn optional(values: List[Int]) -> Option[Int] {
   first := values.get(0)?
   values.get(first)? + 1
 }
 
-fn tested(failure: Failure) -> s64 {
+fn tested(failure: Failure) -> Int {
   if failure is Denied {
     return 1
   }
@@ -97,31 +97,31 @@ fn tested(failure: Failure) -> s64 {
   }
 }
 
-fn tuples(pair: (s64, String)) -> s64 {
+fn tuples(pair: (Int, String)) -> Int {
   (count, text) := pair
   swapped := (text, count)
   swapped.1 + pair.0 + byte_len(swapped.0)
 }
 
-fn structural(point: { x: s64, y: s64 }) -> ({ x: s64, y: s64 }) {
+fn structural(point: { x: Int, y: Int }) -> ({ x: Int, y: Int }) {
   moved := { x: point.x + 1, y: point.y }
   moved
 }
 
-fn updated(box: Box[s64]) -> Box[s64] {
+fn updated(box: Box[Int]) -> Box[Int] {
   Box { ...box, inner: box.inner + 1 }
 }
 
 fn literals() -> String {
-  negative: s64 = -5
-  large: s64 = 1_000_000
-  hexadecimal: s64 = 0xff
+  negative: Int = -5
+  large: Int = 1_000_000
+  hexadecimal: Int = 0xff
   escaped := "a \"quoted\" line\n\ttab \\ back \u{e9}"
   f"{negative} {large} {hexadecimal} {escaped}"
 }
 
-fn loops(values: List[s64], pairs: List[(s64, s64)]) -> s64 {
-  mut total: s64 = 0
+fn loops(values: List[Int], pairs: List[(Int, Int)]) -> Int {
+  mut total: Int = 0
   for (left, right) in pairs {
     if left > right {
       continue
@@ -138,7 +138,7 @@ fn loops(values: List[s64], pairs: List[(s64, s64)]) -> s64 {
   total
 }
 
-fn sliced(values: List[s64]) -> List[s64] {
+fn sliced(values: List[Int]) -> List[Int] {
   values[1..3] + values[0..2]
 }
 
@@ -150,6 +150,6 @@ fn meters(distance: Meters) -> Meters {
   Meters(distance.value + 1)
 }
 
-fn unfinished(value: s64) -> s64 {
+fn unfinished(value: Int) -> Int {
   ?later
 }
