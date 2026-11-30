@@ -1,8 +1,0 @@
-# For every std module, `view --proofs` then `edit --proofs`, and `view`
-# then a default `edit` (the proof material hidden in the view put back),
-# give back the same tree: the module's file is byte for byte the same.
-
-[[step]]
-run = ["sh", "-c", "cp -R \"$ROOT/std\" std && cp -R std orig && fails=0 && for f in std/*.strata; do m=$(basename $f .strata); \"$STRATA\" --file std view $m --proofs > p.st && \"$STRATA\" --file std edit $m --no-search --proofs < p.st > /dev/null 2>&1; cmp -s $f orig/$m.strata || { echo \"view --proofs, edit --proofs: $m changed\"; fails=$((fails+1)); }; \"$STRATA\" --file std view $m > v.st && \"$STRATA\" --file std edit $m --no-search < v.st > /dev/null 2>&1; cmp -s $f orig/$m.strata || { echo \"view, edit: $m changed\"; fails=$((fails+1)); }; done; echo \"round trips: $fails failed\""]
-has = ["round trips: 0 failed"]
-lacks = ["changed"]

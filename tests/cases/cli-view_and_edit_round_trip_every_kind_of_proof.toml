@@ -1,0 +1,27 @@
+# `view --proofs` then `edit --proofs`, and `view` then a default `edit`
+# (the proof material the view hid put back), give back the same tree: on
+# a definition with every kind of proof material a view hides, at every
+# kind of place, the module's file is byte for byte the same.
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit", "--no-search", "--proofs"]
+from = "kinds.st"
+
+[[step]]
+run = ["sh", "-c", "cp main.strata orig.strata && \"$STRATA\" view main --proofs > p.st && \"$STRATA\" edit --no-search --proofs < p.st && cmp main.strata orig.strata && echo 'view --proofs, edit --proofs: the same'"]
+has = ["view --proofs, edit --proofs: the same"]
+lacks = ["warning: removed", "differ"]
+
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" view main > v.st && \"$STRATA\" edit --no-search < v.st && cmp main.strata orig.strata && echo 'view, edit: the same'"]
+has = ["view, edit: the same"]
+lacks = ["warning: removed", "not used", "differ"]
+
+# the default view hid all of it
+[[step]]
+run = ["sh", "-c", "cat v.st"]
+has = ["  // ⋯ decreases\n  // ⋯ 1 proof\n  mut i := 0", "    // ⋯ 2 invariants, decreases\n    // ⋯ 1 proof\n    s += 1\n    // after the first step\n    // ⋯ 1 proof\n    i += 1"]
+lacks = ["invariant ", "assert", "lemma", "decreases n"]
