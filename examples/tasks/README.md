@@ -6,7 +6,7 @@ It has three modules, one per file, which use each other only through their publ
 
 | Module | What it holds |
 |---|---|
-| `model` | the types (`Task`, `TaskResult`, `TaskPolicy`, `Status`, `Entry`), the `Producer` / `Worker` traits, the `shared trait Queue` with its model and contracts, and the `run_producer` / `run_worker` / `drain` entrypoints |
+| `task_model` | the types (`Task`, `TaskResult`, `TaskPolicy`, `Status`, `Entry`), the `Producer` / `Worker` traits, the `shared trait Queue` with its model and contracts, and the `run_producer` / `run_worker` / `drain` entrypoints |
 | `memory` | the in-memory backend: a `MemQueue` value implementing `Queue` (its model is its table), and the reference test suite's scenarios |
 | `print` | the reference's example task family and its `demo` entrypoint |
 
@@ -14,7 +14,7 @@ It has three modules, one per file, which use each other only through their publ
 strata --file examples/tasks test                 # the reference scenarios
 strata --file examples/tasks run print.demo       # producer + worker entrypoints
 strata --file examples/tasks verify               # the queue's contracts and laws
-strata --file examples/tasks interface model       # what the other modules can use
+strata --file examples/tasks interface task_model  # what the other modules can use
 ```
 
 ## How the reference maps onto Strata
@@ -46,7 +46,7 @@ The reference has the same bug in both Python and TypeScript. `_release` puts ta
 
 The property is stated once, as `Entry`'s refinement, so every backend must preserve it wherever it writes an entry; a backend that releases to Pending on the last attempt doesn't type-check. The queue's contracts describe the component as a whole, not the input and output of single calls:
 
-- Each method is specified against the model. `claim` hands out only pending tasks, each once (`unique`), each now `Running` under `by`'s lease with one more attempt, and changes nothing else: `self.entries.excluding(ids) == (old self.entries).excluding(ids)`, a frame the solver reads as the table's array with those keys masked. `record` and `release` succeed exactly when `by` holds every task and no result is reported twice, and a refused call changes nothing. `expire` gives back exactly the overdue tasks.
+- Each method is specified against the model. `claim` hands out only pending tasks, each once (`unique`), each now `Running` under `claimant`'s lease with one more attempt, and changes nothing else: `self.entries.excluding(ids) == (old self.entries).excluding(ids)`, a frame the solver reads as the table's array with those keys masked. `record` and `release` succeed exactly when `claimant` holds every task and no result is reported twice, and a refused call changes nothing. `expire` gives back exactly the overdue tasks.
 - Every method (the trait's `ensures`) keeps the policy unchanged, never removes or alters a task, and starts each new entry as Pending with no attempt.
 - Three laws, all proven for `MemQueue`: enqueuing again adds nothing, two claims never hand out the same task, and a worker whose lease expired can't report.
 - The queue is `shared`, since many workers use it, so entrypoints rely only on what each call returns: `run_worker` returns one result per claimed attempt, at most a batch, each id once.

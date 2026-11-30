@@ -22,7 +22,7 @@ has = ["0 failed"]
 
 # the header, read without decoding the definitions
 [[step]]
-strata = ["header", "$ROOT/examples/tasks/model.strata"]
+strata = ["header", "$ROOT/examples/tasks/task_model.strata"]
 has = ["module model:", "uses "]
 
 # rendered back as text, module by module, it is the package's text with

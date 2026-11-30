@@ -17,7 +17,7 @@ strata = ["--file", "$ROOT/examples/tasks", "view", "print", "--proofs"]
 out_file = "split/print.st"
 
 [[step]]
-strata = ["view", "main", "--file", "$ROOT/examples/tasks/model.strata"]
+strata = ["view", "main", "--file", "$ROOT/examples/tasks/task_model.strata"]
 capture = "model-alone.st"
 
 [[step]]
