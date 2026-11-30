@@ -1,0 +1,25 @@
+# Code nested past 1000 levels of expressions, types and patterns is
+# refused where it is parsed, with an error, before any pass recurses on
+# it: a list nested 3000 deep (a stack overflow in the parser before), a
+# sum of 1200 terms (built by the parser's loop), a type nested 1200 deep.
+# A list nested 990 deep is stored, checked and printed.
+
+[[step]]
+run = ["sh", "-c", "awk 'BEGIN { s = \"\"; for (i = 0; i < 3000; i++) s = s \"[\"; s = s \"1\"; for (i = 0; i < 3000; i++) s = s \"]\"; print \"fn f() -> Int {\\n  len(\" s \")\\n}\" }' > p.st && \"$STRATA\" --file p.strata edit < p.st"]
+fails = true
+has = ["nested too deeply: at most 1000 levels"]
+lacks = ["stack overflow"]
+
+[[step]]
+run = ["sh", "-c", "awk 'BEGIN { s = \"x\"; for (i = 0; i < 1200; i++) s = s \" + 1\"; print \"fn f(x: Int) -> Int {\\n  \" s \"\\n}\" }' > q.st && \"$STRATA\" --file q.strata edit < q.st"]
+fails = true
+has = ["nested too deeply"]
+
+[[step]]
+run = ["sh", "-c", "awk 'BEGIN { s = \"Int\"; for (i = 0; i < 1200; i++) s = \"List[\" s \"]\"; print \"fn f(x: \" s \") -> Int {\\n  1\\n}\" }' > t.st && \"$STRATA\" --file t.strata edit < t.st"]
+fails = true
+has = ["nested too deeply"]
+
+[[step]]
+run = ["sh", "-c", "awk 'BEGIN { s = \"\"; for (i = 0; i < 990; i++) s = s \"[\"; s = s \"1\"; for (i = 0; i < 990; i++) s = s \"]\"; print \"fn f() -> Int {\\n  len(\" s \")\\n}\" }' > r.st && \"$STRATA\" --file r.strata edit < r.st > /dev/null && \"$STRATA\" --file r.strata check && \"$STRATA\" --file r.strata view main | grep -c ''"]
+has = ["ok: 1 definitions check", "1985\n"]
