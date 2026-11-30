@@ -3,10 +3,10 @@
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use mir.{
-  Program, Routine, BasicBlock, Instruction, Operation, ValueType, Kind, Plain, Counted, Word, Nothing,
-  WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, Replace, PartAddress,
+  Program, Routine, BasicBlock, Instruction, Operation, ValueType, Kind, Plain, Counted, Word, Bit, Nothing,
+  WordConstant, TextAddress, FunctionAddress, WordArithmetic, BitWord, Load, Store, Replace, PartAddress,
   ReadSlot, WriteSlot, SwapSlot, SlotAddress, Same, Take, Unique, CallNamed, CallAddress, Dup, Drop, Retain, Release,
-  ReturnValue, ReturnNothing, Unreachable,
+  Compare, NotEqual, Jump, Branch, ReturnValue, ReturnNothing, Unreachable,
   is_counted, successors, counts_balance, owning_routines,
 }
 
@@ -896,4 +896,122 @@ pub fn counted(_results: Dict[String, Kind], _routine: Routine) -> Routine {
     result_kind: _routine.result_kind,
     by_hand: false,
   }
+}
+
+/// A routine of `blocks` with `parameters` word parameters, `values` values and `slots` slots, whose values `counted_values` are of a counted kind and whose result is counted when `gives`.
+fn sample_routine(_name: String, _parameters: Int, _values: Int, _slots: Int, _blocks: List[BasicBlock], _counted_values: List[Int], _gives: Bool) -> Routine {
+  kind := Counted { release: "release" }
+  mut parameters: List[ValueType] = []
+  for _ in 0.._parameters {
+    mut parameters.push(Word)
+  }
+  mut value_kinds: List[Kind] = []
+  for value in 0.._values {
+    if _counted_values.contains(value) {
+      mut value_kinds.push(kind)
+    } else {
+      mut value_kinds.push(Plain)
+    }
+  }
+  Routine {
+    name: _name,
+    parameters,
+    result: Word,
+    values: _values,
+    slots: _slots,
+    blocks: _blocks,
+    value_kinds,
+    slot_kinds: [],
+    result_kind: if _gives {
+      kind
+    } else {
+      Plain
+    },
+    by_hand: false,
+  }
+}
+
+fn sample_instruction(_defines: Int, _operation: Operation) -> Instruction {
+  gives := match _operation {
+    WriteSlot { .. } => Nothing,
+    Store { .. } => Nothing,
+    _ => Word,
+  }
+  Instruction { defines: _defines, gives, operation: _operation }
+}
+
+/// Sample routines the laws are run on: a result kept in a slot and returned; a parameter kept, stored in a block and returned; a slot written on one path of two and read after both; a loop that writes a slot again each time round.
+fn sample_program() -> Program {
+  make := sample_routine("make", 0, 1, 0, [
+    BasicBlock { instructions: [sample_instruction(0, WordConstant { value: 0 })], end: ReturnValue { value: 0 } },
+  ], [], true)
+  kept := sample_routine("kept", 0, 2, 1, [
+    BasicBlock { instructions: [
+      sample_instruction(0, CallNamed { function: "make", arguments: [] }),
+      sample_instruction(1, WriteSlot { slot: 0, value: 0 }),
+    ], end: Jump { block: 1 } },
+    BasicBlock { instructions: [], end: Unreachable },
+  ], [], true)
+  stored := sample_routine("stored", 2, 7, 1, [
+    BasicBlock { instructions: [
+      sample_instruction(2, WriteSlot { slot: 0, value: 0 }),
+      sample_instruction(3, ReadSlot { slot: 0 }),
+      sample_instruction(4, Store { address: 1, offset: 1, value: 3 }),
+      sample_instruction(5, CallNamed { function: "make", arguments: [] }),
+      sample_instruction(6, ReadSlot { slot: 0 }),
+    ], end: ReturnValue { value: 6 } },
+  ], [0], true)
+  mut branch_blocks: List[BasicBlock] = []
+  mut branch_blocks.push(BasicBlock { instructions: [
+    sample_instruction(1, WordConstant { value: 0 }),
+    Instruction { defines: 2, gives: Bit, operation: Compare { comparison: NotEqual, left: 0, right: 1 } },
+  ], end: Branch { condition: 2, then: 1, otherwise: 2 } })
+  mut branch_blocks.push(BasicBlock { instructions: [
+    sample_instruction(3, CallNamed { function: "make", arguments: [] }),
+    sample_instruction(4, WriteSlot { slot: 0, value: 3 }),
+  ], end: Jump { block: 2 } })
+  mut branch_blocks.push(BasicBlock { instructions: [
+    sample_instruction(5, ReadSlot { slot: 0 }),
+    sample_instruction(6, CallNamed { function: "kept", arguments: [] }),
+    sample_instruction(7, WriteSlot { slot: 0, value: 6 }),
+  ], end: Jump { block: 1 } })
+  branches := sample_routine("branches", 1, 8, 1, branch_blocks, [5], false)
+  Program { functions: [make, kept, stored, branches], externs: [], texts: [], entry: "make" }
+}
+
+/// the pass's laws hold of the sample routines: counts balance, drops come last, no parameter is dropped, nothing but counts is added
+test the_laws_hold_of_the_samples {
+  program := sample_program()
+  results := result_kinds(program)
+  whole := counted_program(program)
+  owning := owning_routines(whole)
+  for routine in program.functions {
+    made := counted(results, routine)
+    assert counts_balance(owning, made)
+    assert drops_last(made)
+    assert drops_no_parameter(made)
+    assert changes_only_unique(made)
+    assert same_work(without_copies(complete_kinds(results, routine), routine), made)
+  }
+}
+
+/// a routine that holds a call's result and lets it go nowhere does not balance, and neither does one that drops its parameter
+test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
+  program := sample_program()
+  owning := owning_routines(program)
+  leak := sample_routine("leak", 0, 2, 0, [
+    BasicBlock { instructions: [
+      sample_instruction(0, CallNamed { function: "make", arguments: [] }),
+      sample_instruction(1, WordConstant { value: 0 }),
+    ], end: ReturnValue { value: 1 } },
+  ], [0], false)
+  assert !counts_balance(owning, leak)
+  taken := sample_routine("taken", 1, 3, 0, [
+    BasicBlock { instructions: [
+      sample_instruction(1, WordConstant { value: 0 }),
+      Instruction { defines: 2, gives: Nothing, operation: Drop { value: 0, release: "release" } },
+    ], end: ReturnValue { value: 1 } },
+  ], [0], false)
+  assert !counts_balance(owning, taken)
+  assert !drops_no_parameter(taken)
 }

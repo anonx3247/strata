@@ -337,6 +337,48 @@ word strata_release(word value) {
   return 0;
 }
 
+// A release routine lets go of what a block holds by calling the routines of
+// those values, which call others: a long chain of blocks would be as deep a
+// chain of calls. Past RELEASE_DEPTH calls the block is put aside with its
+// routine, still held once, and released when the calls under way are done.
+#define RELEASE_DEPTH 200
+typedef struct {
+  word value;
+  word (*routine)(word);
+} put_aside;
+static put_aside *aside;
+static size_t aside_count, aside_room, release_depth;
+static int releasing_aside;
+
+// `strata_release` for a release routine, which gives its own address: 1 when no holder is left and the routine goes on now.
+word strata_release_last(word value, word routine) {
+  if (!strata_release(value)) return 0;
+  if (release_depth >= RELEASE_DEPTH) {
+    if (aside_count == aside_room) {
+      aside_room = aside_room ? aside_room * 2 : 1024;
+      aside = realloc(aside, aside_room * sizeof *aside);
+      if (!aside) fail("out of memory");
+    }
+    aside[aside_count++] = (put_aside){value, (word (*)(word))routine};
+    return 0;
+  }
+  release_depth++;
+  return 1;
+}
+
+// Frees the block a release routine is done with, then releases the blocks put aside when no routine is under way.
+word strata_free_last(word value) {
+  strata_free(value);
+  if (--release_depth > 0 || releasing_aside) return 0;
+  releasing_aside = 1;
+  while (aside_count > 0) {
+    put_aside next = aside[--aside_count];
+    next.routine(next.value);
+  }
+  releasing_aside = 0;
+  return 0;
+}
+
 // One place fewer holds a value whose block holds no other value: a text, a large `Int`, a buffer of plain words.
 word strata_drop(word value) {
   if (strata_release(value)) strata_free(value);
@@ -345,11 +387,10 @@ word strata_drop(word value) {
 
 // One place fewer holds a closure: its own routine lets go of what it captured.
 word strata_drop_closure(word value) {
-  if (!strata_release(value)) return 0;
+  if (!strata_release_last(value, (word)strata_drop_closure)) return 0;
   word (*release)(word) = (word (*)(word))((word *)value)[2];
   if (release) release(value);
-  strata_free(value);
-  return 0;
+  return strata_free_last(value);
 }
 
 // A block of its own with the words of another, held once.

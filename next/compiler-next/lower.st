@@ -3263,7 +3263,7 @@ fn count_parts(mut _l: Lowering, mut _f: Frame, _block_slot: Int, _groups: List[
   }
 }
 
-/// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. A trait value is released as the type its tag says it is of; a list's buffer releases the items written to it.
+/// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A trait value is released as the type its tag says it is of; a list's buffer releases the items written to it.
 fn lower_release_instance(mut _l: Lowering, _instance: Instance, _subject: Expression) {
   enter(mut _l, _instance)
   mut f := new_frame(_instance.name, 1)
@@ -3305,7 +3305,8 @@ fn lower_release_instance(mut _l: Lowering, _instance: Instance, _subject: Expre
     return_frame(mut _l, mut f)
     return
   }
-  reached := foreign_call(mut _l, mut f, "strata_release", [0])
+  own := word(mut f.builder, FunctionAddress { function: _instance.name })
+  reached := foreign_call(mut _l, mut f, "strata_release_last", [0, own])
   bit := truth(mut f.builder, reached)
   last := new_block(mut f.builder)
   end_block(mut f.builder, Branch { condition: bit, then: last, otherwise: exit }, last)
@@ -3342,7 +3343,7 @@ fn lower_release_instance(mut _l: Lowering, _instance: Instance, _subject: Expre
       None => report(mut _l, f"a release of the type {type_key(_subject)}, whose blocks the backend does not know the words of"),
     }
   }
-  _ := foreign_call(mut _l, mut f, "strata_free", [0])
+  _ := foreign_call(mut _l, mut f, "strata_free_last", [0])
   done := constant(mut f.builder, 0)
   finish_frame(mut _l, mut f, done)
   return_frame(mut _l, mut f)
