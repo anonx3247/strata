@@ -1010,6 +1010,10 @@ fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
           + inner
           + "\n}\n"]
       }
+      if needs_world(_p, key) {
+        skip_expression(mut _p, body)
+        return []
+      }
       inner := print_inner(mut _p, body)
       ["test "
         + quoted(module_text(_p.module) + " " + name)
