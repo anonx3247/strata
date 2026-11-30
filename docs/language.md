@@ -348,7 +348,7 @@ fn room_left(q: Bounded) -> Natural { q.capacity() - q.size() }   // proven by t
 ```
 
 - Contracts name a model as a field (`self.items`, `q.items`). Code never reads one: it calls the trait's methods.
-- A contract that names a model is proven by `verify` but not checked at run time, since that would compute the model on every call.
+- A contract that names a model is checked like any other: left out where `verify` proves it, else checked at run time, which computes the model on every call.
 - `examples/bank.strata` (a ledger with a law about transfers) and `examples/orders.strata` (a store of orders) are larger examples. The [reference](language-reference.md#traits) has the rules.
 
 **Capabilities are traits.** Strata has no separate effect system. A backend such as a database, queue, console or clock is a trait. Code that uses one takes an implementation as a parameter or stores it in a field: `fn ship(mut db: Db, ...)`, `type PrintWorker = { console: Console }`. A trait used as a type means "any implementation": `db: Db` is shorthand for `fn ship[D: Db](db: D, ...)`. Name the type parameter only when it must link several types, as in `combine_all[T: Combine](first: T, rest: List[T]) -> T`. A method that changes its receiver takes `mut self` (`fn save(mut self, o: Order)`). Tests pass a `mock Db`. Iterators and tasks are separate language features (see Iterators and Tasks).

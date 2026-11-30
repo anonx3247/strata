@@ -1,0 +1,57 @@
+# std.json and std.toml tell core's types from a program's own of the same
+# name by their paths (`Type.path`): a record `Real` in a union with `Int`
+# is a JSON object, not a second number, and a record `Option` is a TOML
+# table in a union, not an optional value. Core's `real.Real` is still a number.
+
+[[step]]
+save = "main.strata"
+text = '''
+from std.json use Json, stringify
+from std.toml use Toml
+
+/// A reading with how sure the sensor is.
+type Real = { value: Int, sure: Bool }
+
+derive Json for Real
+
+/// A measure: counted, read, or exact.
+type Measure = Int | Real
+
+derive Json for Measure
+
+/// Both kinds side by side.
+type Pair = { counted: Measure, read: Measure, exact: real.Real }
+
+derive Json for Pair
+
+/// A setting the user may turn on.
+type Option = { on: Bool }
+
+derive Toml for Option
+
+/// A setting: a switch or a level.
+type Setting = Option | Int
+
+derive Toml for Setting
+
+/// A config with two settings.
+type Config = { dark: Setting, size: Setting }
+
+derive Toml for Config
+
+fn main() {
+  p := Pair { counted: 3, read: Real { value: 4, sure: true }, exact: 0.5 }
+  match p.to_json() {
+    Ok(j) => print(stringify(j)),
+    Err(e) => print(e),
+  }
+  print(Config { dark: Option { on: true }, size: 3 }.write_toml())
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = '''
+{"type":"Pair","counted":3,"read":{"type":"Real","value":4,"sure":true},"exact":0.5}
+Ok("size = 3\n\n[dark]\ntype = \"Option\"\non = true\n")
+'''
