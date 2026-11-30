@@ -62,7 +62,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 
 The groups are only for reading; every keyword is reserved alike, `arena` and `frozen` included (section 10 makes them blocks; std has no function of either name). `self`, `Self` and `it` are keywords read as expressions: they can't be names. `debug` is no keyword: it is the method of core's `Debug` trait, `x.debug()`, while the statement is `dbg e`.
 
-The proof steps follow the proposed proof syntax (IDEAS.md "Proofs for the kernel"). Section 8 fixes the final list, and any change to it is made here too.
+The proof steps are section 8.4's.
 
 The names of built-in types (`Int`, `Natural`, `Real`, `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them (rule 12), and section 5 forbids binding them to anything else.
 
@@ -443,7 +443,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - **Models.** A trait may declare `model name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `model name = e`. Contracts and laws may read a model; code may not. A mock runs its trait's models (section 6.10).
 - **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`.
 - **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a trait, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A trait-level invariant is a law over `Self`.
-- **Proofs.** `by` takes a single step (`by arithmetic`, `by auto`, `by simplify by append_assoc`, `by use other_law(a, b)`) or a block holding a whole proof (`by { match xs { … } }`). Section 8 gives the steps and the laws' nodes.
+- **Proofs.** `by` takes a single step (`by arithmetic`, `by auto`, `by simplify by append_assoc`, `by other_law(a, b)`) or a block holding a whole proof (`by { match xs { … } }`). Section 8.4 gives the steps, and section 8.9 the nodes.
 - A law, like a test, takes a `///` doc comment as its description. `verify` shows it with the law's verdict.
 - **Sums.** `| A { … } | B(T) | C` ⇒ a `SumType` of a `Named` record, a `Named` tuple and an `Atom`. `with { … }` after the last member ⇒ each shared field in every member's record (section 3.4). A member may be a type declared elsewhere: `type Error = NotFound | Denied`.
 - **Records.** A field is `name: type`, with `= default` and `pub` before it as needed.
@@ -810,7 +810,7 @@ Examples:
 - A method is a `Definition.Function`, so it has an id of its own. `public` on a method of a trait or impl is the trait's or impl's.
 - A trait's `model name: T` is a `ModelDeclaration`, with an id. An impl's `model name = e` is a `ModelValue`: a field of the impl, not a node; its `value` is.
 - A trait's first type parameter is always its `Self`, never written; a use of the trait (`Mul[Int, Money]`) gives the ones after it. In a default method, a call of another method of the trait is `Bound { type_parameter: <that Self>, … }`, and `SelfType` is that parameter's type.
-- Laws, lemmas and proofs are definitions too. Section 8 adds them.
+- Laws are definitions too, with proofs as their bodies. Section 8.9 gives their nodes.
 
 ### 3.4 Expressions
 
@@ -1005,7 +1005,7 @@ Examples:
 - `Some(x)` as a pattern is `NamedPattern { named: <Some>, inner: TuplePattern { elements: [Binding] } }`. `None` as a pattern is `LiteralPattern { value: Global { key: <None> } }`. `e: NotFound => …` is a `TypeTest`.
 
 - A `Binding` binds a variable. Its type is the variable's.
-- `Assert`'s proof steps (`assert … by …`) come with section 8.
+- `Assert`'s proof (`assert … by …`) and the proof statements are section 8.9's.
 - `Evaluate` is an expression used as a statement.
 
 ### 3.6 Parameters, fields, contracts
@@ -1131,7 +1131,7 @@ module-file = "STRATA" version:uint kind:uint
               header  interfaces  bodies  constants
 ```
 
-- A file starts with the six ASCII bytes `STRATA` (`53 54 52 41 54 41`), then the format version, `2`, then `0` for a module file (`1` for an evidence file, section 4.8). Version 1 is the lab's format, which this one doesn't read.
+- A file starts with the six ASCII bytes `STRATA` (`53 54 52 41 54 41`), then the format version, `2`, then `0` for a module file (`1` for a certificate, section 4.8). Version 1 is the lab's format, which this one doesn't read.
 - The four offsets say where the interfaces, the bodies and the constants begin, and where in the constants the texts' own constants begin (section 4.5), so a reader jumps to the part it needs. The header starts right after them.
 - The sections hold, in order:
   1. **the header** (section 4.3): the module's doc, imports, ids and one entry per definition;
@@ -1139,7 +1139,7 @@ module-file = "STRATA" version:uint kind:uint
   3. **the bodies**: each definition's bodies, in the same order;
   4. **the constants** (section 4.5): every string and large number of the file, once each, those only the texts use last, then each definition's local names, docs and comments.
 - Checking code against the module, listing it, or recomputing its stamps reads the header and the interfaces, and the constants before `texts_start` for names. Bodies are read only for the definitions being compiled, proven or shown, and texts only for what is shown.
-- The file ends exactly after the constants. Proof evidence is in a file of its own beside it (section 4.8).
+- The file ends exactly after the constants. Proofs are kept outside it (section 4.8).
 
 ### 4.3 The header
 
@@ -1240,7 +1240,7 @@ NodeLines = node:uint  lines:list(uint)
 | 80–87 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives` |
 | 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
 
-Within a row, tags are numbered from the first in the order listed: `Integer` is 16, `Hole` 51. The gaps leave room for the nodes of section 8.
+Within a row, tags are numbered from the first in the order listed: `Integer` is 16, `Hole` 51. Section 8.9 adds `Law` (6) and the proof statements (71 to 78).
 
 ### 4.7 Hashes and stamps
 
@@ -1265,18 +1265,11 @@ law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
   holds checks(d, now)
 ```
 
-### 4.8 Evidence
+### 4.8 Proofs outside the module file
 
-```text
-evidence-file      = "STRATA" version:uint kind:uint  hashes:list(hash)  definitions:list(DefinitionEvidence)
-DefinitionEvidence = definition:id  stamp:hash  obligations:list(ObligationEvidence)
-```
-
-- Proof evidence is kept in its own file beside the module, `NAME.evidence`, kind `1`. Measured with evidence shaped by #644's numbers, it is 26% of the compiler's module file, 37% of std's and 40% of core's (#792), large enough to keep out of every read that doesn't replay a proof.
-- The evidence keeps the result of each proof, so a proof is replayed from the facts it used instead of searched for again (section 8). `definition` is the definition's id, and the list is in the module's order. `hashes` pools the hashes the evidence names, each once, in order of first use; elsewhere a hash is an index into it.
-- Its `stamp` is the proof's: the SHA-256 of the hashes the proof relied on, as section 8 lists them. Evidence whose stamp differs from the current one is stale. It is ignored and the proof is redone, never trusted.
-- Section 8 gives `ObligationEvidence`: the obligation's node, its verdict, the solver and its version, the resources used and the facts used (the unsat core).
-- The evidence is outside every hash. Adding, dropping or deleting the file never changes a definition's hashes. A module file without its evidence file is complete: its proofs are searched for again.
+- A module file holds no proof result. Verdicts are kept in the package's proof cache, `strata.proofs`, and the proofs themselves only in a certificate, written on request (sections 8.7 and 8.8).
+- Neither enters any hash. Adding, changing or deleting either never changes a definition's hashes, and a module file is complete without them.
+- A certificate's file starts like a module file, with kind `1`. Section 8.8 gives what it holds. Measured with evidence shaped by #644's numbers, the proofs of a module are 26% of the compiler's module file, 37% of std's and 40% of core's (#792): one reason they are written only for a release.
 
 ### 4.9 Reading safely
 
@@ -1292,8 +1285,7 @@ A decoder never crashes on a file. It reports the first of these as an error:
 - a `Large` number below 2^64, or a `Decimal` whose `digits` end in a zero;
 - an entry whose `variant` or `public` differs from its definition's;
 - an `owner` that isn't the definition whose nodes declare the id, or ids in `declared` out of the order the nodes declare them;
-- a key, module, constant or evidence hash that nothing uses;
-- a kernel term in the evidence that isn't one tree.
+- a key, module or constant that nothing uses.
 
 The decoder checks no hash: hashes are computed when a definition is stored, and trusted on read, which keeps reading fast. `strata check --full`, and every merge, recompute them and refuse a file whose hashes are wrong. Fuzzing the reader found every other kind of change refused or written back the same (#792).
 
@@ -1327,9 +1319,9 @@ law bodies_outside_interface(d: Definition, e: Definition)
   requires same_interface(d, e)
   holds interface_hash(d) == interface_hash(e)
 
-// evidence is outside every hash
-law evidence_outside_hashes(m: Module, ev: Evidence)
-  holds all_hashes(with_evidence(m, ev)) == all_hashes(m)
+// proofs are outside every hash
+law proofs_outside_hashes(m: Module, proofs: Certificate)
+  holds all_hashes(with_proofs(m, proofs)) == all_hashes(m)
 
 // decoding is total: an answer for every byte string, never a crash
 law decode_total(b: Bytes)
@@ -1838,6 +1830,265 @@ law checks_removed_only_when_proven(d: Definition, check: NodeIndex)
 law in_place(run: Run, c: Call, p: Parameter where it.mode == Mutable)
   holds after_call(run, c, place_of(c, p)) == at_return(run, c, p)
 ```
+
+## 8. Verification
+
+What `verify` proves, how, and what a verdict means. Every condition a program states or the language implies is an obligation. A proven obligation is never checked at run time; one that isn't proven runs as section 7.6 says. Proving never changes what a program computes.
+
+### 8.1 Obligations
+
+`verify` makes one obligation for each of these, keyed by its node (section 3.1):
+
+- **Written conditions:**
+  - a callee's `requires`, at each call;
+  - a function's `ensures`, at each of its returns;
+  - a refinement, wherever a value is given the refined type: an argument, a return, a binding, a field, a conversion, a subtype `T where p <: T where q` (section 6.2);
+  - an `assert`, where it is written, and a loop's `invariant`, on entry and after each pass;
+  - a law (section 8.4), and each trait law at each impl of the trait;
+  - the contracts of a mock's do-nothing methods, and its trait's laws, at the mock (section 6.10).
+- **Implicit conditions** (section 7):
+  - an integer operation stays in its type's range, and a divisor isn't zero;
+  - a float operation's exact result stays below its format's overflow threshold (section 7.3);
+  - an index is in range (`Index.at`, `Index.set`, slices);
+  - `panic(message)` is unreachable;
+  - an extern's `requires`, and a `CString`'s refinement, at each call (section 11.1).
+- **Termination:** a function whose body a proof sees through, and every type function (section 6.7), ends (section 8.3).
+- **Outside the logic** (`verify` makes no obligation): a capability's own effects, a non-`pure` extern's `ensures` (checked after each call, section 11.1), and the conditions the checker decides at edit (types, exhaustiveness, the duty to close).
+
+`assumed` is written only in capability code, where a contract states what the outside world does. An `assumed` contract is trusted and never checked; `verify --assumed` lists every one.
+
+### 8.2 The ladder
+
+Each obligation climbs until a rung proves or refutes it. A rung that can't decide passes it up.
+
+| rung | what | decides |
+|---|---|---|
+| 1. static | one pass over the typed tree: integer ranges, values known nonzero, difference bounds `x - y <= c`, lengths, Booleans, the variants a value may be made by | deterministic, no search; proves or refutes, else passes up |
+| 2. solver | Z3 under a budget of 2M resource units per query, on hash-consed terms | proves, refutes with a counterexample, or passes up when the budget is spent |
+| 3. kernel | a written proof (section 8.4), checked by the kernel (section 8.5) | proves, or fails with the step and goal |
+| fuzzing | random inputs meeting the `requires`, for what no rung decided | reported as fuzzed, never as proven |
+
+- **The order for one obligation:**
+  - a law or `assert` with a written proof goes to the kernel alone. A failed proof is reported with its step and its goal, and the solver is never asked;
+  - `by auto` runs the kernel's own `auto` first, then the ladder from rung 1;
+  - an obligation with no proof starts at rung 1.
+- **Measured** (#736, #644): rung 1 proved 63% of the obligations of its sample, with no disagreement with Z3. A Z3 proof's unsat core is a median of 2 of 27 facts.
+- **Quantifiers.** A quantifier the encoder adds (an `all` over a list, every key of a dict) is instantiated by the encoder at the positions the code reads, so the solver gets ground facts only. Where that doesn't prove it, the obligation is reported as needing a lemma (rung 3), never sent again with the quantifier. A quantifier a person writes (a law's parameters, `holds` over a generic) goes to the kernel.
+- **Arithmetic** in the kernel is our own procedure for linear integer arithmetic, which produces kernel steps. Other theories (nonlinear arithmetic, bit vectors) reach Z3 as named oracles, recorded in the theorem's basis (section 8.6).
+- **Verdicts.** Each obligation gets one: proven (by which rung), refuted (with a counterexample), fuzzed, unknown, or a failed proof. `verify` prints each with its rung (`[static]`, `[z3]`, `[kernel]`), and ends with the count per verdict. `--require proven` fails on any verdict but proven. `--rung static`, `--rung z3` or `--rung kernel` lets only that rung decide, and leaves the rest unknown.
+- **Vacuity.** `verify` also reports a `requires` that no value meets, and an `ensures` that the types alone imply: both say nothing.
+
+### 8.3 What the logic means
+
+The solver and the kernel read a program through one translation of its stored tree. Its meanings:
+
+- **Values.** Integers are mathematical integers, with each machine type's range as a fact. A float is a real number with each operation's rounding error bounded by its format's (section 7.3). A `String` is a sequence of bytes that is valid UTF-8.
+- **Collections.** A `List[T]` is a sequence. A `Set[T]` is a membership predicate, `(T) -> Bool`, and two sets are equal when they have the same members. A `Dict[K, V]` is a function `(K) -> Option[V]`; its `items()` have no order in the logic. `xs[i]` out of range is an unknown value: the obligation that it is in range is separate.
+- **Core's functions** (`len`, `map`, `filter`, `sorted`, …) are Strata code with their own names in the logic, never clashing with a module's own `all` or `contains`. Core's built-ins that are C have models in core, tied to the C by contracts that `verify` fuzzes (section 11.1).
+- **Refinements** are facts wherever a value has the refined type. In a kernel proof they are hypotheses, assumed at the binder. A refinement the logic can't state (a regular expression, a length in graphemes) is left out: the obligation that needs it stays unknown and is checked at run time.
+- **Calls.** A call is known by its callee's contracts. Its body is seen through only when the callee is non-recursive, or its termination is proven: a body is used in a proof only once it is known to end. Two calls with equal arguments give equal results, except across a write to a `Shared` (section 10.6).
+- **Loops.** A `for` loop that changes one variable is a fold over its elements, and gets an `ensures` over the elements visited. A loop that changes several variables is a fold over a tuple of them (to try in the lab). Any other loop is known by its invariants. `verify` and `build` never search for invariants: `edit` and `fix` do, and write what they find.
+- **Termination** is proven in order: structural recursion on a sum, then a measure inferred from the code, then a written `decreases`. A traversal of a tree through `children` (section 3.1) terminates by the law `children_smaller`.
+- **Generics.** A generic function or law is proven once, for every type meeting its bounds, from the bounds' contracts and laws only (parametricity). The proof holds for types written later. A law over every record (the `Patch` laws) is proven once over the record's fields, in the kernel.
+- **Keys.** Every constant in the logic is named by its definition's key (section 3.1): a rename changes no proof. Generated items take keys derived from their parent's (a recursor, a constructor, an equation lemma: parent, part, index), and a made type (`Patch[User]`) the key of its type function with its arguments' keys. Locals and lambdas need no names.
+
+### 8.4 Laws and proofs
+
+```strata
+/// Appending is associative.
+law append_associative[T](a, b, c: List[T])
+  holds (a + b) + c == a + (b + c)
+  by {
+    match a {
+      [] => simplify,
+      [head, ..rest] => {
+        append_associative(rest, b, c)
+        simplify
+      },
+    }
+  }
+
+trait Hash: Eq {
+  fn hash(self) -> u64
+  law agrees_with_eq(a, b: Self)
+    requires a == b
+    holds a.hash() == b.hash()
+}
+
+impl Hash for Point {
+  fn hash(self) -> u64 {
+    combine(self.x.hash(), self.y.hash())
+  }
+  law agrees_with_eq by auto
+}
+```
+
+- **`law`** is the one form for a named, proven statement. Its parameters are what it holds for, its `requires` its hypotheses, and `holds` its statement: an expression, or a block ending in one (so a `mut` method can be stated without `old`). With no `by`, the ladder proves it.
+- **Where a law sits says who proves it.**
+  - At the top level, it is a theorem, proven once. A generic one must follow from its bounds' laws; if it doesn't, that is an error, never a new obligation on callers.
+  - In a trait, it is an obligation each impl meets, written `law name by …` in the impl, or left out for the ladder. A trait that adds a requirement across traits names the other as a supertrait (`trait Hash: Eq`).
+  - A trait's invariant is a law over `Self`.
+- **A proven law is a fact.** Callers use it by name (`by l(a, b)`, a line `l(a, b)`, `simplify by l`), and the ladder uses the laws of the types in an obligation.
+- **Induction is recursion.** A proof splits a value with `match` and calls the law on a smaller value in a recursive arm, as `append_associative(rest, b, c)` above. The call is checked to terminate like any recursive call. A condition is split with `if`.
+
+**Proof steps.**
+
+```ebnf
+proof      = step | proof_block ;
+proof_block = "{" { proof_line newline } "}" ;
+proof_line = step
+           | "match" expression "{" { pattern "=>" proof "," } "}"
+           | "if" expression proof "else" proof ;
+step       = "simplify" [ "once" ] [ "by" expression { "," expression } ]
+           | expression
+           | "unfold" identifier { "," identifier }
+           | "witness" expression
+           | "assume" expression
+           | "lemma" identifier ":" expression "by" proof
+           | "calc" "{" { [ relation ] expression [ "by" proof ] newline } "}"
+           | "arithmetic" | "nonlinear" | "bits" | "compute" | "auto" ;
+relation   = "==" | "<" | "<=" | ">" | ">=" ;
+```
+
+| step | does |
+|---|---|
+| `simplify by l1, l2` | rewrites the goal with the named laws, and the definitions in scope, until nothing changes; `simplify once by l` rewrites once |
+| `l(a, b)` | a law, or a named hypothesis, at those arguments: on a line, adds its statement as a fact; as the last line, or as `by l(a, b)`, closes the goal when its statement matches it, its `requires` becoming goals |
+| `unfold f` | replaces calls of `f` by its body |
+| `witness e` | gives the value for an `exists` |
+| `assume p` | takes `p` as a hypothesis; the goal becomes `p ==> goal` |
+| `lemma h: p by …` | proves `p` and names it `h` for the rest of the proof |
+| `calc { a == b by … < c }` | a chain of equalities and inequalities, each step with its own proof |
+| `arithmetic` | linear integer arithmetic, after simplifying the facts |
+| `nonlinear`, `bits` | nonlinear arithmetic, bit vectors (Z3 as a named oracle) |
+| `compute` | evaluates the goal |
+| `auto` | the ladder |
+
+- There is no `use` or `exact`: a law written as a call is the step. `use` is only the import keyword.
+- There is no `intro`: hypotheses are named in `requires`, and the variables are the law's parameters. A `for all` or `==>` inside a goal is stated as a lemma with its own parameters and `requires`.
+- `assert p by proof` in a function body proves `p` there, with the facts of that point.
+- Proofs are erased from compiled code. A law and its proof are definitions like any other: stored in their module, hashed, merged.
+
+### 8.5 The kernel
+
+- The kernel checks written proofs. Its logic is a dependent type theory with inductive types and their recursors, chosen over higher-order logic in the lab (#680): its trusted part is smaller (1,350 lines against 1,719), it proves a law once for every record where higher-order logic needed a proof per type, and all 152 lab laws prove natively.
+- **The trusted part, `kernel_core`:** terms, type inference, reduction and conversion, inductive types and recursors, the built-in constants and axioms, and the three ways to add a constant (`define`, `declare`, `add_inductives`), each checking that its terms are closed and well typed. It has no name table: constants are numbered, and named only in messages.
+- **Everything else is untrusted** and checked by it: the proof checker (names to constants), the translation from the stored tree, the proof steps, the arithmetic procedure. Each untrusted function states, as a proven contract, that its answer is `kernel_core`'s.
+- **Datatypes** are made from the program's types by one function, `datatype_of(T: Type)`, over the same type values as section 6. `kernel_core` still checks each one it is given.
+- **Axioms are definitions:** each is a function of the statements it is about, returning the theorem (`and_gives_left(p, q)`), built as kernel terms. A law's text never makes an axiom.
+- A proof's term is cached by the law's keyed code hash (section 8.3), and a term read from the cache is checked again.
+
+### 8.6 What is trusted
+
+A verdict "proven" rests on:
+
+- `kernel_core`, for rung 3;
+- Z3, for rung 2 and for the named oracles of a kernel proof. Checking Z3's proof objects in the kernel is a later option;
+- the contracts of core's runtime externs (`core.runtime`), and of any extern a proof relies on;
+- the `assumed` contracts of capability code (section 8.1);
+- the compiler, for compiling what was proven.
+
+Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges' join, the soundness of each operation on them) are proven by the kernel alone, `verify --rung kernel`, with written proofs. So its soundness rests on `kernel_core`, never on itself or on Z3.
+
+### 8.7 The proof cache
+
+- A package keeps its verdicts in one file, `strata.proofs`, beside `strata.toml`. For each obligation it holds the definition's code hash and stamp, the obligation's node, the verdict, and the rung that gave it.
+- A verdict is reused when the definition's code hash and stamp are the ones it was found with, and the prover's version is the same. The compiler's own build doesn't enter the key: rebuilding `strata` invalidates nothing.
+- When a stamp changes, the obligations of that definition are proven again; the others' verdicts stand. `verify` then costs about the work of what changed.
+- With each Z3 verdict it also keeps the obligation's unsat core: the names of the few facts the solver used (a median of 2 of 27, #644). After an edit that changes a stamp, `verify` asks the solver again with those facts and the facts of what changed, which cost 13% of a full proof in the lab, and falls back to the full query only if that fails. A core is a speed aid, not a proof: it is never checked as one.
+- The file holds no proofs. It can be deleted at any time: the next `verify` proves everything again.
+
+### 8.8 Certificates
+
+- A certificate is a file holding the proofs themselves, so a reader can check a release's verdicts without trusting the machine that found them. It is made only on request: `strata build --release --certify` writes `NAME.certificate` beside the executable.
+- For each obligation proven:
+  - by rung 1: nothing more; the static step is deterministic and is run again to check;
+  - by rung 2: the facts the solver used (its unsat core), each named by origin, stamp and a hash of its term, so the solver is asked again on those facts alone;
+  - by rung 3: the kernel term, checked again by `kernel_core`.
+- **Tying it to the executable.** The certificate names the executable's SHA-256, the compiler's version and hash, and the code hash of every definition compiled into it. A build is reproducible: its bytes depend only on the code and the compiler. So a reader rebuilds from the source, compares the hash, and checks the proofs. Signing a certificate is outside this specification.
+- `strata check-certificate NAME.certificate` does that check and reports each proof that doesn't replay.
+
+### 8.9 Nodes
+
+Section 3 gains:
+
+```strata
+type Definition =
+  …
+  | Law {
+      type_parameters: List[TypeParameter],
+      parameters: List[Parameter],
+      requires: Option[Expression],
+      holds: Expression,
+      proof: Option[Expression],
+    }
+
+type LawProof = { law: Key, proof: Option[Expression] }
+
+type Statement =
+  …
+  | Simplify { laws: List[Expression], once: Bool }
+  | Fact { law: Expression }
+  | Unfold { functions: List[Key] }
+  | Witness { value: Expression }
+  | Assume { condition: Expression }
+  | Lemma { condition: Expression, proof: Expression }
+  | Calc { first: Expression, steps: List[CalcStep] }
+  | Decide { procedure: Procedure }
+
+type CalcStep = { relation: Key, value: Expression, proof: Option[Expression] }
+type Procedure = | Arithmetic | Nonlinear | Bits | Compute | Auto
+```
+
+- An `Impl` gains `laws: List[LawProof]`, a field like its models. `Assert` gains `proof: Option[Expression]`.
+- A proof is an `Expression`: a `Block` of proof statements, or a `Match` or `If` whose arms are proofs. A single step `by s` is a block holding `s`.
+- A `Lemma` binds its name in `local_names`. A `Law`'s body is its proof, numbered last as a body (section 3.1).
+- Section 4's tags: `Law` is 6 among the definitions; the proof statements are 71 to 78 in the order above.
+
+### 8.10 To try in the lab
+
+- A loop that changes several variables as a fold over a tuple of them.
+- `strata.proofs` keyed by code hash, stamp and prover version, with the rung recorded (#743 keys by the binary today).
+- Certificates: written with `--certify`, checked by `check-certificate`, on a release of the compiler.
+- Reproducible builds checked from a second machine.
+
+### 8.11 Laws
+
+Sketched. Those marked *checked* are proven on the compiler's code; the others are about running programs, proven against section 7's model.
+
+```strata
+// checked: a proven obligation's check is not in the compiled code
+law proven_removed(d: Definition, o: Obligation where verdict(it) is Proven)
+  holds !compiled_checks(d).contains(o.node)
+
+// a proven obligation holds on every run that reaches it
+law proven_holds(run: Run, o: Obligation where verdict(it) is Proven)
+  requires reaches(run, o.node)
+  holds condition_holds(run, o)
+
+// checked, by the kernel alone: rung 1 never proves what is false
+law static_sound(o: Obligation where static_answer(it) is Proven)
+  holds valid(o)
+
+// checked: every untrusted kernel function agrees with kernel_core
+law checker_agrees(env: Environment, name: Name, term_type, value: Term)
+  holds define(env, name, term_type, value).map(core) == kernel_core.define(core(env), name, term_type, value)
+
+// checked: a cached verdict is used only for the code it was found for
+law cache_exact(entry: CachedVerdict, d: Definition)
+  requires used_for(entry, d)
+  holds entry.code_hash == code_hash(d) && entry.stamp == stamp(d)
+
+// a renamed definition keeps every proof
+law rename_keeps_proofs(m: Module, id: Id, name: Name, o: Obligation)
+  holds verdict_in(rename(m, id, name), o) == verdict_in(m, o)
+
+// checked: a certificate's proofs replay on the code it names
+law certificate_replays(c: Certificate, source: Package)
+  requires executable_hash(build(source)) == c.executable
+  holds c.proofs.all(p -> replays(p, source))
+```
+
 
 ## 9. Concurrency
 

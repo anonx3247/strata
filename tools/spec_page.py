@@ -12,7 +12,7 @@ SECTIONS = [
     ("Names and modules", "draft"),
     ("Types", "draft"),
     ("Semantics", "draft"),
-    ("Verification", "waits on kernel round 2"),
+    ("Verification", "draft"),
     ("Concurrency", "draft"),
     ("Memory", "draft"),
     ("Foreign code", "draft"),
