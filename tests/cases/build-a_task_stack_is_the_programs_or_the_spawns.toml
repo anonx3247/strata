@@ -1,0 +1,59 @@
+# A task's stack: the program's (`task_stack` under `[run]`), else 8 MB, or
+# the one a spawn asks for (`spawn(stack: n) e`). A recursion about 40 MB
+# deep overflows a default task's stack, a panic its supervisor sees, and
+# fits in a task given 256 MiB, or in any task of a program whose
+# `task_stack` is 256 MiB.
+
+[[step]]
+write = "app/strata.toml"
+text = "name = \"app\"\n"
+
+[[step]]
+strata = ["--file", "app/", "edit", "main", "--as-given"]
+text = '''
+/// How deep the recursion went: a frame per level, kept by the branch on
+/// its result.
+fn depth(n: Int) -> Int {
+  if n == 0 {
+    0
+  } else {
+    k := depth(n - 1)
+    if k % 7 == 3 {
+      k + 2
+    } else {
+      k + 1
+    }
+  }
+}
+
+fn main() {
+  (deep, shallow) := scope {
+    big := spawn(stack: 256 * 1024 * 1024) depth(1000000)
+    small := supervised spawn depth(1000000)
+    (await big, await small)
+  }
+  print(f"own stack: {deep > 0}")
+  print(f"default stack overflowed: {shallow is Err}")
+}
+'''
+any_code = true
+
+[[step]]
+strata = ["build", "-o", "appbin"]
+dir = "app"
+
+[[step]]
+run = ["./app/appbin"]
+stdout = "own stack: true\ndefault stack overflowed: true\n"
+
+[[step]]
+write = "app/strata.toml"
+text = "name = \"app\"\n\n[run]\ntask_stack = \"256 MiB\"\n"
+
+[[step]]
+strata = ["build", "-o", "appbin"]
+dir = "app"
+
+[[step]]
+run = ["./app/appbin"]
+stdout = "own stack: true\ndefault stack overflowed: false\n"

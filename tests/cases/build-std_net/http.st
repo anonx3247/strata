@@ -34,7 +34,13 @@ fn shown(r: Result[Response, HttpError]) -> String {
 
 fn main(clock: SystemClock, net: Net) -> Result[(), NetError] {
   listener := net.listen("127.0.0.1", 0)!
-  port := listener.port()!
+  port := match listener.port() {
+    Ok(p) => p,
+    Err(e) => {
+      listener.close()
+      return Err(e)
+    },
+  }
   out := race {
     serve(listener, handle, clock) as e => [f"server stopped: {e}"],
     calls(net, port) as xs => xs,

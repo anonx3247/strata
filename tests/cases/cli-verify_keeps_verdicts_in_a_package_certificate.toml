@@ -1,0 +1,97 @@
+# a package's verdicts are kept in its certificate, `strata.proofs`: a
+# check whose key (its code, its callees' contracts, the settings, the
+# release and the prover's version) matches isn't run again, with no cache;
+# `--recheck` ignores it; `build` leaves out the checks it proves; each line
+# says what proved its checks: the static step (no query) or z3
+
+[[step]]
+write = "p/strata.toml"
+text = "name = \"p\"\nversion = \"0.1.0\"\n"
+
+[[step]]
+module = "main"
+into = "p"
+text = "type Small = Int where 0 <= it && it <= 10\nfn f(x: Small) -> Int\n  ensures it >= 0\n{\n  x * 2\n}\nfn g(x: Small) -> Int\n  ensures it >= 0\n{\n  f(x) + 1\n}\npub fn h(x: Small) -> Int\n  ensures it <= 10\n{\n  x\n}\nfn r(x: Int) -> Int\n  ensures true\n{\n  x\n}\nfn main() {\n  print(g(3))\n}\n"
+
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache1" }
+has = ["✓ f ", "✓ g ", "✓ h ", "✓ main ", "✓ r "]
+lacks = ["(cached)"]
+
+[[step]]
+run = ["cut", "-f", "1,4", "p/strata.proofs"]
+out = "f\tz3 1\ng\tz3 2\nh\tz3 1\nmain\tz3 1\nr\tstatic 1\n"
+
+# a fresh clone: no cache, the certificate proves all
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache2" }
+counts = { "(cached)" = 5 }
+
+# `f`'s body changes: only `f` is checked again; its callers, which see it
+# by its contract, keep their proofs (their cross-checks run again)
+[[step]]
+module = "main"
+into = "p"
+text = "fn f(x: Small) -> Int\n  ensures it >= 0\n{\n  x * 3\n}\n"
+
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache3" }
+has = ["✓ g                        proven (2 checks) (cached)"]
+lacks = ["✓ f                        proven (1 check) (cached)"]
+counts = { "(cached)" = 4 }
+
+# `f`'s contract changes: `f` and `g`, which uses it, are checked again;
+# `main` uses only `g`'s contract
+[[step]]
+module = "main"
+into = "p"
+text = "fn f(x: Small) -> Int\n  ensures it >= 0 && it <= 30\n{\n  x * 3\n}\n"
+
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache7" }
+has = ["✓ main                     proven (1 check) (cached)"]
+lacks = ["✓ g                        proven (2 checks) (cached)"]
+counts = { "(cached)" = 3 }
+
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache4" }
+counts = { "(cached)" = 5 }
+
+[[step]]
+strata = ["verify", "--recheck"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache4" }
+lacks = ["(cached)"]
+
+# a selection keeps the other checks' lines
+[[step]]
+strata = ["verify", "main.h"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache6" }
+counts = { "(cached)" = 1 }
+
+[[step]]
+run = ["cut", "-f", "1,4", "p/strata.proofs"]
+out = "f\tz3 1\ng\tz3 2\nh\tz3 1\nmain\tz3 1\nr\tstatic 1\n"
+
+# a build with no cache verifies nothing and leaves out what the certificate proves
+[[step]]
+strata = ["build", "-o", "out"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache5" }
+has = ["4 runtime checks left out (proven by `strata verify`), 0 kept"]
+lacks = ["verified"]
+
+[[step]]
+run = ["./p/out"]
+out = "10\n"

@@ -103,16 +103,17 @@ fn ticks() {
           tx.close()
           break
         },
-        tx.send(ticks) => {
+        tx.send(ticks) as sent => {
+          sent except break
           ticks += 1
           _ := rx.recv()
           if ticks == 1 {
             go_tx.send(1) except break
-            go_tx.close()
           }
         },
       }
     }
+    go_tx.close()
     ticks > 0
   }
   print(f"ticked {r}")

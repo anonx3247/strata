@@ -46,7 +46,7 @@ fn main(clock: VirtualClock) {
   print(got)
   (out, inp) := channel(1)
   r := select {
-    out.send("x" + "y") => "sent",
+    out.send("x" + "y") as sent => if sent is Ok { "sent" } else { "no receiver" },
     clock.after(seconds(2)) => "late",
   }
   out.close()
