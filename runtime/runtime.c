@@ -679,6 +679,12 @@ typedef struct Carrier {
   int32_t sleeping;            // waiting in kqueue with nothing to run
   int32_t slice;               // the ticker asked the running context to yield
   _Bool worker;                // a thread of the scheduler's own
+  _Bool own;                   // an `OwnThread` task's: runs that task only
+  int32_t busy;                // running a context, not waiting for one
+  CallStack *calls;            // its thread's call stack, for `--stalls`
+  int64_t stall_since;         // when the ticker's yield request still pending began (0: none)
+  int32_t stall_looks;         // looks since then with no switch
+  char stall_where[512];       // the call stack seen during the stall
   int64_t tasks;               // tasks living on it
   int64_t io_waits;            // contexts waiting for a descriptor
   uint64_t polls;              // switches since it last looked at its kqueue, mod 64
@@ -923,6 +929,8 @@ static Context *thread_root(void) {
   Carrier *k = calloc(1, sizeof *k);
   if (!k) abort();
   init_carrier(k);
+  k->busy = 1;
+  k->calls = &CALLS;
 #ifdef STRATA_CORE_RT
   k->heap = strata_heap_words();
 #endif
@@ -1086,6 +1094,7 @@ static void poll_carrier(Carrier *k, _Bool block) {
       tp = NULL;
     }
     __atomic_store_n(&k->sleeping, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&k->busy, 0, __ATOMIC_RELAXED);
   }
   pthread_mutex_unlock(&k->lock);
   struct kevent ev[64];
@@ -1113,6 +1122,7 @@ static void run_next(Carrier *k, Context *c) {
     Context *n = pop_ready(k);
     if (n) {
       n->state = CTX_RUNNING;
+      __atomic_store_n(&k->busy, !(k->worker && n == &k->root), __ATOMIC_RELAXED);
       if (n == c) return;
       __atomic_add_fetch(&k->switches, 1, __ATOMIC_RELAXED);
       load_state(n);
@@ -1198,6 +1208,7 @@ static _Noreturn void context_exit(void) {
   c->state = CTX_DEAD;
   if (k->dead) free_context(k->dead);
   k->dead = c;
+  if (k->own && __atomic_load_n(&k->tasks, __ATOMIC_RELAXED) == 0) unpark_held(&k->root);
   run_next(k, c);
   abort();
 }
@@ -1219,6 +1230,7 @@ static void catch_overflow(void);
 static void *carrier_main(void *arg) {
   Carrier *k = arg;
   cur_context = &k->root;
+  k->calls = &CALLS;
   catch_overflow();
 #ifdef STRATA_CORE_RT
   k->heap = strata_heap_words();
@@ -1227,48 +1239,237 @@ static void *carrier_main(void *arg) {
   for (;;) {
     k->root.state = CTX_PARKED;
     run_next(k, &k->root);
+    if (k->own && __atomic_load_n(&k->tasks, __ATOMIC_RELAXED) == 0) break;
   }
+  // an `OwnThread` carrier ends with its task; its record stays, out of the ticker's list
+  pthread_mutex_unlock(&k->lock);
+  pthread_mutex_lock(&carriers_lock);
+  for (Carrier **at = &all_carriers; *at; at = &(*at)->next_all)
+    if (*at == k) {
+      *at = k->next_all;
+      break;
+    }
+  pthread_mutex_unlock(&carriers_lock);
+  close(k->kq);
   return NULL;
 }
 
 static Carrier *workers[64];
 static int nworkers;
 static uint64_t next_carrier;
+static Carrier *first_carrier;  // carrier 0: the first thread's own that placed a task
 
-// The carrier a new task runs on: a task's tasks, and a test's, stay on its
-// carrier; the thread's own code spreads its tasks over the carriers, in turn.
-static Carrier *place_task(void) {
-  Context *c = CUR;
-  Carrier *k = c->carrier;
-  int n = carriers_wanted();
-  if (n <= 1 || c->t_self_task || c->t_contained || k->seeded || k->worker) return k;
-  int i = (int)(next_carrier++ % (uint64_t)n);
-  if (i == 0) return k;
+// Where the next task this thread starts runs (`spawn(on: p)`), as
+// core.task's `placement_code` gives it: `Carrier(i)` is `i`.
+enum { PLACE_ANYWHERE = -1, PLACE_HERE = -2, PLACE_OWN_THREAD = -3, PLACE_DEFAULT = -100 };
+static _Thread_local int64_t next_task_place = PLACE_DEFAULT;
+
+void strata_next_task_place(int64_t code) { next_task_place = code; }
+
+// The default placement: STRATA_PLACEMENT=spread is trial 8's rule (a
+// thread's own spawns spread over the carriers in turn, a task's stay on
+// its carrier); anything else is `Anywhere`.
+static _Bool spread_rule(void) {
+  static int v = -1;
+  if (v < 0) {
+    const char *e = getenv("STRATA_PLACEMENT");
+    v = e && !strcmp(e, "spread");
+  }
+  return v;
+}
+
+// `Anywhere`'s load of a carrier: by default its ready tasks plus the one
+// it runs; STRATA_ANYWHERE_BY=tasks counts every task living on it instead.
+static _Bool load_by_tasks(void) {
+  static int v = -1;
+  if (v < 0) {
+    const char *e = getenv("STRATA_ANYWHERE_BY");
+    v = e && !strcmp(e, "tasks");
+  }
+  return v;
+}
+
+static int64_t carrier_load(Carrier *k) {
+  if (load_by_tasks()) return __atomic_load_n(&k->tasks, __ATOMIC_RELAXED) + (k->worker ? 0 : 1);
+  return __atomic_load_n(&k->nready, __ATOMIC_RELAXED) + __atomic_load_n(&k->busy, __ATOMIC_RELAXED);
+}
+
+static void *carrier_main(void *arg);
+
+static Carrier *start_carrier(_Bool own) {
+  Carrier *w = calloc(1, sizeof *w);
+  if (!w) return NULL;
+  init_carrier(w);
+  w->worker = 1;
+  w->own = own;
+  pthread_attr_t a;
+  pthread_attr_init(&a);
+  pthread_attr_setstacksize(&a, (size_t)1 << 20);
+  pthread_t th;
+  int failed = pthread_create(&th, &a, carrier_main, w);
+  pthread_attr_destroy(&a);
+  if (failed) return NULL;
+  pthread_detach(th);
+  return w;
+}
+
+// Carrier `i` (0 < i < carriers_wanted()): started at its first use.
+static Carrier *worker_at(int i, Carrier *fallback) {
   pthread_mutex_lock(&carriers_lock);
   while (nworkers < i) {
-    Carrier *w = calloc(1, sizeof *w);
     pthread_mutex_unlock(&carriers_lock);
-    init_carrier(w);
-    w->worker = 1;
-    pthread_attr_t a;
-    pthread_attr_init(&a);
-    pthread_attr_setstacksize(&a, (size_t)1 << 20);
-    pthread_t th;
-    if (pthread_create(&th, &a, carrier_main, w) != 0) {
-      pthread_attr_destroy(&a);
-      return k;
-    }
-    pthread_attr_destroy(&a);
-    pthread_detach(th);
+    Carrier *w = start_carrier(0);
+    if (!w) return fallback;
     pthread_mutex_lock(&carriers_lock);
-    workers[nworkers++] = w;
+    workers[nworkers] = w;
+    __atomic_store_n(&nworkers, nworkers + 1, __ATOMIC_RELEASE);
   }
   Carrier *w = workers[i - 1];
   pthread_mutex_unlock(&carriers_lock);
   return w;
 }
 
+static Carrier *carrier_at(int i, Carrier *k) {
+  if (i == 0) return first_carrier ? first_carrier : k;
+  return worker_at(i, k);
+}
+
+// The carrier with the least load, the spawner's own on a tie; one not
+// started yet has none.
+static Carrier *least_loaded(Carrier *k, int n) {
+  Carrier *best = k->own ? NULL : k;
+  int64_t best_load = best ? carrier_load(k) : INT64_MAX;
+  int best_index = -1;
+  int started = __atomic_load_n(&nworkers, __ATOMIC_ACQUIRE);
+  for (int i = 0; i < n; i++) {
+    Carrier *c = i == 0 ? first_carrier : i <= started ? workers[i - 1] : NULL;
+    if (c == k && best) continue;
+    int64_t load = c ? carrier_load(c) : 0;
+    if (load < best_load) {
+      best_load = load;
+      best = c;
+      best_index = i;
+      if (load == 0) break;
+    }
+  }
+  if (!best) return carrier_at(best_index < 0 ? 0 : best_index, k);
+  return best;
+}
+
+// The carrier a new task runs on, by the placement asked for (section 9.9
+// of SPEC.md). In a test, every task runs on the test's one carrier.
+static Carrier *place_task(void) {
+  Context *c = CUR;
+  Carrier *k = c->carrier;
+  int64_t place = next_task_place;
+  next_task_place = PLACE_DEFAULT;
+  if (k->seeded) return k;
+  if (!k->worker && !first_carrier) {
+    pthread_mutex_lock(&carriers_lock);
+    if (!first_carrier) first_carrier = k;
+    pthread_mutex_unlock(&carriers_lock);
+  }
+  if (place == PLACE_OWN_THREAD) {
+    Carrier *w = start_carrier(1);
+    return w ? w : k;
+  }
+  int n = carriers_wanted();
+  if (place == PLACE_DEFAULT) {
+    if (!spread_rule()) place = PLACE_ANYWHERE;
+    else {
+      if (n <= 1 || ((c->t_self_task || c->t_contained || k->worker) && !k->own)) return k;
+      int i = (int)(next_carrier++ % (uint64_t)n);
+      return carrier_at(i, k);
+    }
+  }
+  if (place == PLACE_HERE) return k->own ? least_loaded(k, n) : k;
+  if (place >= 0) return carrier_at((int)(place % n), k);
+  if (n <= 1) return k->own ? carrier_at(0, k) : k;
+  return least_loaded(k, n);
+}
+
+// The number of carriers: 1 in a test.
+int64_t strata_carriers(void) {
+  Context *c = cur_context;
+  if (c && c->carrier->seeded) return 1;
+  return carriers_wanted();
+}
+
 // ---- time slices ----
+
+// `strata run --stalls` (STRATA_STALLS=1): each call that held its carrier
+// past a time slice, by where it was. A stall is the time from the
+// ticker's request to yield to the first switch after it, seen at each
+// look (10 ms apart).
+typedef struct Stall {
+  char where[512];
+  int64_t count, total_ns, most_ns;
+} Stall;
+
+static Stall *stalls;
+static int64_t nstalls, capstalls;
+static pthread_mutex_t stalls_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static _Bool stalls_on(void) {
+  static int v = -1;
+  if (v < 0) {
+    const char *e = getenv("STRATA_STALLS");
+    v = e && *e && strcmp(e, "0");
+  }
+  return v;
+}
+
+// What carrier `k` runs, innermost call first, read from its thread's call stack.
+static void stall_place(Carrier *k, char *out, size_t size) {
+  out[0] = 0;
+  CallStack *cs = k->calls;
+  if (!cs) return;
+  int64_t runs = __atomic_load_n(&cs->runs, __ATOMIC_RELAXED);
+  if (runs > FRAMES) runs = FRAMES;
+  size_t at = 0;
+  for (int64_t i = runs - 1, shown = 0; i >= 0 && shown < 6; i--, shown++) {
+    Str *name = cs->frames[i];
+    if (!name) break;
+    int len = name->len > 120 ? 120 : (int)name->len;
+    int w = snprintf(out + at, size - at, "%s%.*s", shown ? " <- " : "", len, name->bytes);
+    if (w < 0 || (size_t)w >= size - at) break;
+    at += (size_t)w;
+  }
+}
+
+static void stall_ended(Carrier *k, int64_t now) {
+  int64_t took = now - k->stall_since;
+  pthread_mutex_lock(&stalls_lock);
+  Stall *found = NULL;
+  for (int64_t i = 0; i < nstalls; i++)
+    if (!strcmp(stalls[i].where, k->stall_where)) found = &stalls[i];
+  if (!found) {
+    if (nstalls == capstalls) stalls = realloc(stalls, (size_t)(capstalls = capstalls ? capstalls * 2 : 16) * sizeof *stalls);
+    found = &stalls[nstalls++];
+    memset(found, 0, sizeof *found);
+    memcpy(found->where, k->stall_where, sizeof found->where);
+  }
+  found->count++;
+  found->total_ns += took;
+  if (took > found->most_ns) found->most_ns = took;
+  pthread_mutex_unlock(&stalls_lock);
+  k->stall_since = 0;
+  k->stall_looks = 0;
+}
+
+static int stall_order(const void *a, const void *b) {
+  int64_t x = ((const Stall *)a)->total_ns, y = ((const Stall *)b)->total_ns;
+  return x < y ? 1 : x > y ? -1 : 0;
+}
+
+static void report_stalls(void) {
+  pthread_mutex_lock(&stalls_lock);
+  qsort(stalls, (size_t)nstalls, sizeof *stalls, stall_order);
+  fprintf(stderr, "stalls: %lld place%s held a carrier past a time slice\n", (long long)nstalls, nstalls == 1 ? "" : "s");
+  for (int64_t i = 0; i < nstalls; i++)
+    fprintf(stderr, "  %6lld ms in all, %4lld time%s, longest %6lld ms: %s\n", (long long)(stalls[i].total_ns / 1000000), (long long)stalls[i].count, stalls[i].count == 1 ? " " : "s", (long long)(stalls[i].most_ns / 1000000), stalls[i].where[0] ? stalls[i].where : "(no Strata frame)");
+  pthread_mutex_unlock(&stalls_lock);
+}
 
 static void *ticker_main(void *arg) {
   (void)arg;
@@ -1280,6 +1481,14 @@ static void *ticker_main(void *arg) {
       uint64_t s = __atomic_load_n(&k->switches, __ATOMIC_RELAXED);
       _Bool others = __atomic_load_n(&k->nready, __ATOMIC_RELAXED) > 0 || __atomic_load_n(&k->io_waits, __ATOMIC_RELAXED) > 0 || __atomic_load_n(&k->ntimers, __ATOMIC_RELAXED) > 0;
       _Bool due = __atomic_load_n(&k->next_deadline, __ATOMIC_RELAXED) <= now;
+      if (stalls_on()) {
+        _Bool asked = __atomic_load_n(&k->slice, __ATOMIC_RELAXED);
+        if (k->stall_since && (!asked || s != k->seen)) stall_ended(k, now);
+        else if (asked && s == k->seen && !k->stall_since) {
+          if (++k->stall_looks == 1) stall_place(k, k->stall_where, sizeof k->stall_where);
+          k->stall_since = now - 10000000;
+        }
+      }
       if (((s == k->seen && others) || due) && !k->seeded && !__atomic_load_n(&k->sleeping, __ATOMIC_RELAXED) && !__atomic_load_n(&k->slice, __ATOMIC_RELAXED)) {
         __atomic_store_n(&k->slice, 1, __ATOMIC_RELAXED);
         __atomic_add_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
@@ -1296,6 +1505,7 @@ static void start_ticker(void) {
   if (__atomic_exchange_n(&started, 1, __ATOMIC_ACQ_REL)) return;
   const char *e = getenv("STRATA_TIME_SLICES");
   if (e && !strcmp(e, "0")) return;
+  if (stalls_on()) atexit(report_stalls);
   pthread_t th;
   if (pthread_create(&th, NULL, ticker_main, NULL) == 0) pthread_detach(th);
 }
@@ -1400,7 +1610,7 @@ static void *helper_main(void *arg) {
 // It isn't cancelled: the task waits for the call to return.
 void strata_blocking(void (*fn)(void *), void *arg) {
   Context *c = cur_context;
-  if (!c || (__atomic_load_n(&c->carrier->tasks, __ATOMIC_RELAXED) == 0 && !c->t_self_task)) {
+  if (!c || c->carrier->own || (__atomic_load_n(&c->carrier->tasks, __ATOMIC_RELAXED) == 0 && !c->t_self_task)) {
     fn(arg);
     return;
   }
