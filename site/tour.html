@@ -25,7 +25,7 @@
   <div class="inner">
     <h1 id="title">Strata</h1>
     <div class="tag"><span class="typed" id="tagline"></span></div>
-    <p class="lede fx" style="--d:1.6s">An experimental programming language where types carry contracts that are proven, code is stored as its syntax tree, and every edit is checked before it is stored.</p>
+    <p class="lede fx" style="--d:1.6s">An experimental language: contracts are proven, code is stored as its syntax tree, and every edit is checked before it is stored.</p>
     <div class="cue fx" style="--d:2.2s"><kbd>→</kbd> or <kbd>space</kbd> to begin</div>
   </div>
 </section>
@@ -53,17 +53,16 @@
 
 <!-- ═════════════════════════ types as contracts, proving over testing ═════════════════════════ -->
 <section class="slide feature" id="contracts" data-section="Types as contracts" data-nav="Types as contracts" data-steps="3"></section>
-<section class="slide feature" id="behaviour" data-section="Contracts on behaviour" data-nav="Contracts on behaviour" data-steps="5"></section>
+<section class="slide feature" id="behaviour" data-section="Contracts on behaviour" data-nav="Contracts on behaviour" data-steps="3"></section>
 <section class="slide feature" id="loops" data-section="Loops and termination" data-nav="Loops and termination" data-steps="4"></section>
 <section class="slide feature" id="shares" data-section="Proving over testing" data-nav="Tests miss things" data-steps="3"></section>
-<section class="slide feature" id="points" data-nav="One line, not four tests" data-steps="2"></section>
-<section class="slide feature" id="proofs" data-nav="Written proofs" data-steps="3"></section>
+<section class="slide feature" id="proofs" data-nav="Proofs"></section>
 
 <section class="slide" id="verdicts" data-nav="Verdicts" data-steps="2">
   <div class="split wide-right">
     <div class="col">
       <div class="kicker fx">Proving over testing</div>
-      <h2 class="fx small">Proven, fuzzed, or refuted, with the input that breaks it.</h2>
+      <h2 class="fx small">Proven, fuzzed or refuted.</h2>
       <p class="lede" id="verdicts-say"></p>
       <div class="pane fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">$ strata verify · examples/math.strata</span></div><div class="body wrap" id="math-verify"></div></div>
     </div>
@@ -71,24 +70,8 @@
   </div>
 </section>
 
-<section class="slide feature" id="mocks" data-nav="Mocks" data-steps="3"></section>
-<section class="slide feature" id="capabilities" data-section="Side effects" data-nav="Side effects" data-steps="4"></section>
-<section class="slide feature" id="foreign" data-nav="Other languages" data-steps="3"></section>
-
-<section class="slide" id="build" data-section="What a change reaches" data-nav="What a change reaches" data-steps="4">
-  <div class="split wide-right">
-    <div class="col">
-      <div class="kicker fx">What a change reaches</div>
-      <h2 class="fx small" id="build-h"></h2>
-      <div class="say" id="build-say"></div>
-      <div class="pane term fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="build-term-title"></span></div><div class="body wrap" id="build-term"></div></div>
-    </div>
-    <div class="col stage">
-      <div class="graph fx" id="build-graph"></div>
-      <div class="pane code-card" id="build-code"><div class="bar"><span class="title" id="build-code-title"></span></div><div class="body"></div></div>
-    </div>
-  </div>
-</section>
+<section class="slide feature" id="capabilities" data-section="Side effects" data-nav="Capabilities"></section>
+<section class="slide feature" id="foreign" data-nav="Foreign libraries" data-steps="2"></section>
 
 <!-- ═════════════════════════ the code is the AST ═════════════════════════ -->
 <section class="slide" id="ast" data-section="The code is the AST" data-nav="From text to a graph" data-steps="5">
@@ -107,7 +90,7 @@
   <div class="split wide-right">
     <div class="col">
       <div class="kicker fx">The code is the AST</div>
-      <h2 class="fx small">Strata stores the graph, not the text.</h2>
+      <h2 class="fx small">Strata stores the graph.</h2>
       <div class="say" id="tree-say"></div>
       <div class="pane code-pane fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">orders.strata · rendered as text</span></div><div class="body" id="tree-code"></div></div>
     </div>
@@ -115,7 +98,7 @@
   </div>
 </section>
 
-<section class="slide" id="diffs" data-nav="Structural changes" data-steps="4">
+<section class="slide" id="diffs" data-nav="Structural changes" data-steps="3">
   <div class="kicker fx">Structural changes</div>
   <h2 class="fx small" id="diff-h"></h2>
   <p class="lede" id="diff-say"></p>
@@ -149,7 +132,7 @@
 <section class="slide feature" id="history" data-nav="One definition's history" data-steps="2"></section>
 <section class="slide" id="merge" data-nav="Agents in parallel" data-steps="3">
   <div class="kicker fx">The code is the AST</div>
-  <h2 class="fx small">Several agents, at the same time.</h2>
+  <h2 class="fx small">Several agents at once.</h2>
   <p class="lede" id="merge-say"></p>
   <div class="lanes fx" id="lanes"></div>
   <div class="three">
@@ -159,7 +142,7 @@
   </div>
 </section>
 
-<section class="slide" id="views" data-nav="Only what it needs" data-steps="4">
+<section class="slide" id="views" data-nav="Only what it needs" data-steps="3">
   <div class="split wide-right">
     <div class="col">
       <div class="kicker fx">The code is the AST</div>
@@ -184,31 +167,30 @@
 </section>
 
 <!-- ═════════════════════════ the rest ═════════════════════════ -->
-<section class="slide feature" id="adt" data-section="More of the language" data-nav="Algebraic data types" data-steps="2"></section>
+<section class="slide feature" id="adt" data-section="More of the language" data-nav="Algebraic data types"></section>
 <section class="slide feature" id="traits" data-nav="Traits"></section>
-<section class="slide feature" id="values" data-nav="Values and mut" data-steps="2"></section>
-<section class="slide feature" id="sugar" data-nav="Everyday syntax"></section>
-<section class="slide feature" id="comptime" data-nav="Compile time" data-steps="3"></section>
-<section class="slide feature" id="tasks" data-nav="Concurrency" data-steps="3"></section>
-<section class="slide feature" id="resources" data-nav="Closing, and actors" data-steps="3"></section>
+<section class="slide feature" id="values" data-nav="Values and mut"></section>
+<section class="slide feature" id="comptime" data-nav="Compile time" data-steps="2"></section>
+<section class="slide feature" id="tasks" data-nav="Concurrency"></section>
+<section class="slide feature" id="memory" data-nav="Memory"></section>
 
 <section class="slide" id="engine" data-nav="Under the hood" data-steps="2">
   <div class="kicker fx">Under the hood</div>
-  <h2 class="fx small">Compiled everywhere, and written in Strata.</h2>
+  <h2 class="fx small">Compiled, and written in Strata.</h2>
   <div class="split">
     <div class="col">
       <div class="facts" id="facts"></div>
     </div>
     <div class="col">
       <div class="pane code-pane"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">std.regex, written in Strata</span></div><div class="body" id="std-code"></div></div>
-      <div class="pane term" style="margin-top:16px"><div class="bar"><span class="title">~/regex</span></div><div class="body wrap" id="std-term"></div></div>
+      <div class="pane term" style="margin-top:16px"><div class="bar"><span class="title">~/regex</span><span class="count illus" title="recorded from the same program in the current compiler's syntax">illustrative</span></div><div class="body wrap" id="std-term"></div></div>
     </div>
   </div>
 </section>
 
 <section class="slide" id="start" data-nav="Try it">
   <div class="kicker fx">Try it</div>
-  <h2 class="fx small">Strata is an experiment. You can try it.</h2>
+  <h2 class="fx small">Try it.</h2>
   <div class="pane cmds fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">terminal</span></div><div class="body" id="start-cmds"></div></div>
   <div class="links fx">
     <a href="/docs/learn-strata/"><b>Learn Strata in Y minutes →</b><span>The language on one page, as one valid file. Give it to an agent before it writes Strata.</span></a>
@@ -216,7 +198,7 @@
     <a href="/docs/tools/"><b>Tools →</b><span>The command line, packages and git.</span></a>
     <a href="https://github.com/anonx3247/strata"><b>GitHub →</b><span>The code, the docs and the examples.</span></a>
   </div>
-  <footer class="fx">Every output of <code>strata</code> on these slides was recorded from the real CLI by <code>site/build.mjs</code>.</footer>
+  <footer class="fx">Outputs marked <i>illustrative</i> are written by hand, for syntax the current compiler doesn't run yet. The others were recorded from <code>strata</code> by <code>site/build.mjs</code>.</footer>
 </section>
 
 </main>
