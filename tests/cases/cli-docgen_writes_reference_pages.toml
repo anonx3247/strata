@@ -189,7 +189,7 @@ strata = ["--file", "shop/", "docgen", "-o", "out"]
 has = ["removed out/gone.md: no module makes it", "wrote 2 pages to out"]
 
 [[step]]
-run = ["sh", "-c", "ls out"]
+run = ["sh", "-c", "ls out | LC_ALL=C sort"]
 stdout = "README.md\nnotes.md\norders.md\n"
 
 # man pages: `man -M man shop.orders`
