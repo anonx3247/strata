@@ -31,6 +31,16 @@ dir = "p"
 env = { STRATA_CACHE = "$TMP/cache2" }
 counts = { "(cached)" = 5 }
 
+# a clone in another folder: the keys hold no absolute path
+[[step]]
+run = ["cp", "-R", "p", "q"]
+
+[[step]]
+strata = ["verify"]
+dir = "q"
+env = { STRATA_CACHE = "$TMP/cache8" }
+counts = { "(cached)" = 5 }
+
 # `f`'s body changes: only `f` is checked again; its callers, which see it
 # by its contract, keep their proofs (their cross-checks run again)
 [[step]]
