@@ -1,0 +1,45 @@
+# A comprehension's closures run before its call returns, so its spawns
+# are in the `scope` around it, nested and filtered ones too. A written
+# `map` (a call, or a method on an iterator, which is lazy) gets a closure
+# that may run after the scope has ended: a `spawn` in it is outside the
+# scope.
+
+[[step]]
+save = "ok.strata"
+text = '''
+fn double(x: Int) -> Int = x * 2
+
+fn main() {
+  xs := [1, 2, 3]
+  total := scope {
+    tasks := [spawn double(x) for x in xs where x > 1]
+    pairs := [spawn double(x + y) for x in xs for y in [10, 20]]
+    sum([await t for t in tasks]) + sum([await t for t in pairs])
+  }
+  print(total)
+}
+'''
+
+[[step]]
+strata = ["--file", "ok.strata", "run"]
+stdout = "214\n"
+
+[[step]]
+save = "written.strata"
+text = '''
+fn double(x: Int) -> Int = x * 2
+
+fn main() {
+  xs := [1, 2, 3]
+  total := scope {
+    tasks := map(xs, x -> spawn double(x))
+    sum([await t for t in tasks])
+  }
+  print(total)
+}
+'''
+
+[[step]]
+strata = ["--file", "written.strata", "check"]
+fails = true
+has = ["error in main: `spawn` outside a `scope`"]

@@ -115,10 +115,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
-- [ ] **Capabilities and std.python's error type are still known by short name.** `capabilities.not_capability` takes a test parameter for `Console` or `RunMode` when `short(name)` is one, and `python_errors` takes a result `Result[T, E]` when `short(E)` is the language's error (`PythonError`): a program's own `Console`, `RunMode` or `PythonError` passes as std's.
-  Where: compiler.capabilities (not_capability, python_errors). Source: full-names-2 PR. Confidence: likely (read).
-- [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
-  Where: compiler.codegen (a `MethodCall` on a trait's name). Source: core-types-by-path PR. Confidence: sure (reproduced on main).
 - [ ] **`view` rewraps a long doc line, so its first round trip changes the definition.** A stored `///` line past the width is written as two; edited back it is stored as two (std.json, std.http, std.agent and 13 compiler modules were re-stored so in the core-types-by-path PR); the second round trip changes nothing.
   Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
@@ -136,19 +132,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: checker / codegen. Source: ledger C16 (#563, #565 partial). Confidence: likely.
 - [ ] **The lint rewrite renames `it` by substitution.** A refinement conjunct that holds a lambda with its own `it`, or that names a variable called like the parameter, would be captured or renamed wrongly when it is moved into a `requires`.
   Where: compiler.lint.fn_shapes (`renamed(c, "it", p.name)`). Source: review checker. Confidence: possible.
-- [ ] **`check` of a `--file` program doesn't type `s.graphemes()`.** std's impl is not in the tables there.
-  Where: checker (file mode). Source: ledger C17 (#453). Confidence: likely.
 - [ ] **A match the syntax check can't type is found only by `verify`.** `match p.op` errors surface only in `verify`.
   Where: checker. Source: ledger C21 (#416). Confidence: likely.
-- [ ] **`build --no-verify` prints no warnings.** Warnings are lost when verification is skipped.
-  Where: build. Source: ledger C24 (#459). Confidence: possible.
 
-- [ ] **A lambda given to `map`, `filter` or `fold` inside a `scope` may spawn.** The `scope` rule treats those calls' lambdas as run before the call returns (comprehensions are made of them), which holds for a list. On an iterator, `map` is lazy: `scope { it.map(x -> spawn f(x)) }` returned from the scope would start tasks later. A user function named `map` gets the same pass. The pass can't tell a comprehension from a written call: `desugar.core_refs_kept` gives a comprehension's `$core:map` back its own name, `map`, before `capabilities` runs, so keeping only `$core:` calls refuses every `[spawn f(x) for x in xs]` (tried in checker-holes-3). A fix needs the first argument's type (the typed pass), or the comprehension marked in the tree.
-  Where: compiler.capabilities.walk (the `Call` arm); desugar.core_refs_kept. Source: checker-holes-2; checker-holes-3. Confidence: sure.
-- [ ] **Methods of an inherent `impl` that are never called aren't reported.** `impl Shelf { fn never_called(self) -> Int { 3 } }` in a script gives no warning, while an unused function does (`` `takes` is never used``).
-  Where: unused (methods of inherent impls). Source: old IDEAS.md, "Unused definitions"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
-- [ ] **An integer literal in a `Set {}` or `Dict {}` literal given to a typed parameter stays an `Int`.** `takes(Set { 1 })` with `fn takes(s: Set[U8])`: "call to `takes`, argument 1: expected `Set[U8]`, found `Set[Int]`".
-  Where: check (expected types into collection literals). Source: old IDEAS.md, "Integers and floats"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **Narrowing by a proven `ensures`: a field read of a variable bound from an undecided call is an error, and a trait's default method isn't narrowed.** (A match on a method the checker doesn't type is the "Known:" entry above.)
   Where: check (narrowing of results). Source: old IDEAS.md, "Proven ensures narrow the result". Confidence: not rechecked.
 - [ ] **An operator call of two literals is an `Int` where a builtin wants an `I64`.** In the runtime's own check (`main.core_rt_text`), `raw_alloc(1024 * 24)` is refused; a plain function's argument is fine. core.rt writes `raw_alloc(24576)`.
@@ -193,34 +179,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   In codegen the scrutinee's type is `Outcome$own | _`: the member `Ok[Int]` lowers to `TAny`, and the pattern keeps the short name `Ok`, which `types.ctors` doesn't hold (it holds `core.types.Ok`), so `binds` binds nothing (seen with a debug build in the codegen-runtime-3 PR). Which reading of `Ok(Int)` holds is ISSUES.md 25.
   Where: compiler.codegen (patterns on a union member that is one of core's variants). Source: full-names-2 PR. Confidence: sure (reproduced).
 - [ ] **A method's type parameter known only from an untyped lambda argument is compiled as unknown, and the value it carries reads as 0.** std.actor's `Actor.ask[A](self, make: (Reply[A]) -> R) -> Option[A]` called as `counter.ask(reply -> Get(reply))` gives `Some(0)` where the server answered 3; `counter.ask((reply: Reply[Int]) -> Get(reply))` gives `Some(3)`. The checker infers `A = Int` either way. (Lab trial 11, case build-an_actor_serves_shared_state.)
-- [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
-  ```
-  trait Parse { fn parse(s: List[String]) -> Result[Self, String] }
-  type P = { name: String }
-  impl Parse for P {
-    fn parse(s: List[String]) -> Result[P, String] {
-      if s[0] == "bad" { Err("no") } else { Ok(P { name: s[0] + "!" }) }
-    }
-  }
-  trait Store {
-    fn rows(self) -> Result[List[List[String]], String]
-    fn all[R: Parse](self) -> Result[List[R], String] {
-      rows := self.rows()!
-      mut out := []
-      for r in rows { mut out.push(R.parse(r)!) }
-      Ok(out)
-    }
-  }
-  type S = { n: Int }
-  impl Store for S {
-    fn rows(self) -> Result[List[List[String]], String] { Ok([["a" + "b"], ["bad"]]) }
-  }
-  fn get(s: S) -> Result[List[P], String] { s.all() }
-  fn main() { print(get(S { n: 1 })) }
-  ```
-  `strata build` then `STRATA_MEMORY=check ./prog`: `15 allocated, 13 freed, 2 live`.
-  Cause (codegen-runtime-3 PR): `check.typed_one` writes the inferred types of `x := e` into `FnDef` and `ImplDef` bodies only, not into a trait's default methods, so codegen types `out` as `List[_]` until the first `push`, and the drop at the `!` before it is `drop:List[_]`. Annotating default methods there (as `mark_method_calls`' `in_trait` infers them, `Self` bounded by the trait) is the fix; left for the type checker's group, which changes `check.typed` in the same wave.
-  Where: check.typed_one; codegen (drops in default methods' instances). Source: orm-through-capability PR #737. Confidence: confirmed.
 
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. An integer literal's check is decided while compiling (`codegen.literal_satisfies`), so two `mut i: Natural = 0` lose theirs; any other value keeps it. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure. Not done in the codegen-runtime-2 PR: smt and codegen would have to number the occurrences of a text the same way (both see only the expression, no position), so it is one change across smt and codegen.
@@ -239,29 +197,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.kept_by, codegen.escapes, codegen.stack_let, unique.head_of, unique.builtin_head. Source: PR #654, PR #662, PR #669. Confidence: sure.
 - [ ] **`mut_method` trusts `exit` of every short-name candidate for an unresolved receiver.** That is sound while every `impl` method is registered, and only while built-ins and mocks keep a `mut self` held once.
   Where: unique.mut_method. Source: PR #647. Confidence: possible.
-- [ ] **A concrete value passed as a `mut` trait parameter that the callee assigns crashes.** `for_impls` compiles the callee for the argument's own type (`impl.N`), so `b = after` (a trait value, from `(k, after) := grown(b)`) is stored in a slot of the concrete type. Called from `mut c := Named { n: "a" }; looped(mut c, clock)`: signal 11 in `Named.grow`, or memory growing past 2 GB without the `race`; `mut c: Box = Named { … }` runs. Keeping the parameter a trait value in the callee instead makes every such call crash (signal 10), as the caller then passes the concrete slot. Whether a concrete variable may be passed as a `mut` trait parameter the callee may give another type's value is ISSUES.md 31. std.http's `answer` writes `mut c: Stream = conn` for this reason (`serve_connection` assigns `conn`).
-  ```
-  trait Box { fn name(self) -> String
-    fn grow(mut self) }
-  type Named = { n: String }
-  impl Box for Named { fn name(self) -> String { self.n }
-    fn grow(mut self) { self.n = self.n + "!" } }
-  fn grown(b: Box) -> (Int, Box) { mut c := b
-    mut c.grow()
-    (1, c) }
-  fn looped(mut b: Box) -> Int { mut n := 0
-    while n < 3 { (k, after) := grown(b)
-      b = after
-      n += k }
-    n }
-  fn main() { mut c := Named { n: "a" }
-    print(looped(mut c)) }
-  ```
-  Where: codegen.for_impls (instances for trait parameters). Source: codegen-runtime-3 PR (std.http's server hung). Confidence: confirmed.
+- [ ] **A concrete variable passed as a `mut` trait parameter that the callee assigns a trait value is refused while compiling.** `for_impls` compiles the callee for the argument's own type (`impl.N`), so `b = after` (a trait value, from `(k, after) := grown(b)`) can't be stored in the concrete slot: `run` and `build` say "not compiled yet: assigning a trait value to `b`, a `mut` trait parameter given a concrete variable (ISSUES.md 31)" (it crashed with signal 11 or grew past 2 GB before the checker-codegen-leftovers PR). Assigning a value of the instance's own type (`mut c := b; …; b = c`) runs, and so does a caller's variable of the trait's type (`mut c: Box = Named { … }`). Keeping the parameter a trait value in the callee instead makes every such call crash, as the caller passes the concrete slot. Whether such an argument is refused by the checker, or the caller's variable must be a trait value, is ISSUES.md 31; std.http's `answer` writes `mut c: Stream = conn` until then (`serve_connection` assigns `conn`). Case: `build-a_trait_value_assigned_to_a_concrete_mut_parameter`.
+  Where: codegen.for_impls (instances for trait parameters), codegen.stmt_node (the refusal). Source: codegen-runtime-3 PR (std.http's server hung); checker-codegen-leftovers PR. Confidence: confirmed.
 - [ ] **Proven checks stay in trait methods' compiled code.** Compiled names differ from verify's labels.
   Where: codegen (removing proven checks). Source: old IDEAS.md, "Proven checks leave the compiled code". Confidence: not rechecked.
-- [ ] **A nested comprehension whose inner source is an iterator needs a lazy `flat_map`.**
-  Where: desugar/codegen (comprehensions over iterators). Source: old IDEAS.md, "Iterators and FiniteIterator". Confidence: not rechecked.
+- [ ] **A nested comprehension whose inner source is an iterator is built as a list, not lazily.** `[x + b for x in xs for b in s.bytes()]` joins each inner iterator's list to the list made so far (`$acc + inner`); a lazy `flat_map` would keep it an iterator. (Before the checker-codegen-leftovers PR the inner iterator's bytes were read as a list's and the program grew past 5 GB; case `build-a_nested_comprehension_over_an_iterator`.)
+  Where: desugar/codegen (comprehensions over iterators). Source: old IDEAS.md, "Iterators and FiniteIterator"; checker-codegen-leftovers PR. Confidence: sure.
 - [ ] **In-place updates don't reach paths deeper than one field, sums with several variants, or a `mut` field.**
   Where: codegen (in-place field updates). Source: old IDEAS.md, "Error handling, strings and mutation". Confidence: not rechecked.
 - [ ] **A miscompile found with regions forced on is not fixed.** No reproduction was recorded with it.
@@ -275,7 +216,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **The empty list literal `[]` is allocated each time.**
   Where: codegen (list literals). Source: old IDEAS.md, "Memory: fixes by per-site counters". Confidence: not rechecked.
 - [ ] **An assertion's message shows a record update lowered.** `p == Point { y: 3, x: p.x }` for `Point { ..p, y: 3 }`: `desugar.records_lowered` runs before codegen prints the expression (case `codegen-programs-4` blessed).
-  Where: desugar.records_lowered, codegen (assertion messages). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: not rechecked.
+  Where: desugar.records_lowered, codegen (assertion messages). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: confirmed (`assertion failed: p == Point { y: 3, x: p.x }`, checker-codegen-leftovers PR).
 
 ## Runtime and core
 
