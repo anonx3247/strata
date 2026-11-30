@@ -1,6 +1,6 @@
 # std.sqlite and std.orm with what other programs may have written: a
 # connection enforces `REFERENCES` from `open` on, without
-# `Schema.create`; text holding a NUL or bytes that aren't UTF-8 is an
+# `db.create`; text holding a NUL or bytes that aren't UTF-8 is an
 # error, not a cut or broken `String`; a `Real` column (exact text) gets no
 # `CHECK` comparing it, since SQL would compare text (`'5' <= '1000'` is
 # false), and reading checks it instead.
@@ -18,7 +18,7 @@ stdout = '''
 Err(Constraint { message: "FOREIGN KEY constraint failed" })
 error NotRepresentable { message: "column 0 holds text with a NUL character (read it as text with SQL's `hex`)" }
 error NotRepresentable { message: "column 0 holds text that isn't UTF-8 (read it as text with SQL's `hex`)" }
-["é"]
+[Some(SqlValue("é"))]
 CREATE TABLE IF NOT EXISTS "item" ("id" INTEGER PRIMARY KEY NOT NULL, "price" TEXT NOT NULL, "name" TEXT NOT NULL CHECK ("name" <> ''))
 CREATE TABLE IF NOT EXISTS "deal" ("id" INTEGER PRIMARY KEY NOT NULL, "low" TEXT NOT NULL, "high" TEXT NOT NULL, CHECK ("id" >= 0))
 true

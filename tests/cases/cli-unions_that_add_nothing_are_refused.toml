@@ -17,7 +17,7 @@ type Figure = Square | Circle
 fn main() { }
 '''
 fails = true
-has = ["`type Figure = Square | Circle` adds nothing: it is `Shape`"]
+has = ["R1b: `Figure` and `Shape` are the same union (`Circle | Square`): make one `distinct`"]
 
 [[step]]
 strata = ["--file", "u2.strata", "edit"]
@@ -34,7 +34,7 @@ type Mood = Loud | Quiet
 fn main() { }
 '''
 fails = true
-has = ["`type Mood = Loud | Quiet` adds nothing: it is `Level`"]
+has = ["R1b: `Mood` and `Level` are the same union (`Loud | Quiet`): make one `distinct`"]
 
 [[step]]
 strata = ["--file", "u4.strata", "edit"]
@@ -84,6 +84,8 @@ has = ["`List[A]` can't be a member of `Two` next to another `List`"]
 [[step]]
 strata = ["--file", "u9.strata", "edit"]
 text = "type Many[T] = List[T] | Int\n\nfn main() { }\n"
+fails = true
+has = ["R1a: `Many` has no member of its own module, so it is another name for `List[T] | Int`"]
 
 [[step]]
 strata = ["--file", "u10.strata", "edit"]
@@ -94,7 +96,7 @@ type Ints = List[Int] | Int
 fn main() { }
 '''
 fails = true
-has = ["`type Ints = List[Int] | Int` adds nothing: it is `Many`"]
+has = ["R1a: `Ints` has no member of its own module"]
 
 [[step]]
 strata = ["--file", "u11.strata", "edit"]

@@ -1,5 +1,5 @@
 /// Where a sum is in its text.
-type Span = { from: Int, to: Int }
+pub type Span = { from: Int, to: Int }
 
 from std.io use Console
 
@@ -20,7 +20,7 @@ fn digits(s: String) -> Option[Int] {
 }
 
 /// A sum's two sides.
-type Sum = { left: Int, right: Int, at: Span }
+pub type Sum = { left: Int, right: Int, at: Span }
 
 fn sum(s: String) -> Option[Expr] {
   match split(s, "+") {
@@ -29,9 +29,10 @@ fn sum(s: String) -> Option[Expr] {
   }
 }
 
-type Expr = Sum | Lit
+pub type Expr = Sum | Lit
 
-type Lit = { value: Int }
+/// A number written out.
+pub type Lit = { value: Int }
 
 fn value_of(l: Lit) -> Int {
   l.value

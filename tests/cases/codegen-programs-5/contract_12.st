@@ -5,5 +5,5 @@ fn main() {
 }
 
 fn read(n: Int) -> Int {
-    parse_int(f"{n}") ?? 0
+    parse_int(f"{n}") or 0
 }

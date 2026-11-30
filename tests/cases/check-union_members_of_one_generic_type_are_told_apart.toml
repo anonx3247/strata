@@ -1,0 +1,47 @@
+# A union of two instances of one generic type: a type pattern covers only
+# its own member, in coverage and in narrowing.
+
+[[step]]
+save = "main.strata"
+text = '''
+fn both(x: Option[Int] | Option[Float]) -> Int {
+  match x {
+    Option[Int] => 1,
+    Option[Float] => 2,
+  }
+}
+
+fn narrowed(x: Option[Int] | Option[Float]) -> Int {
+  match x {
+    Option[Float] => 0,
+    Option[Int] => x or 5,
+  }
+}
+
+fn missing(x: Option[Int] | Option[Float]) -> Int {
+  match x {
+    Option[Int] => 1,
+  }
+}
+
+fn twice(x: Option[Int] | Option[Float]) -> Int {
+  match x {
+    Option[Int] => 1,
+    Option[Int] => 3,
+    Option[Float] => 2,
+  }
+}
+
+fn main() {
+  print(both(Some(1.5)) + narrowed(Some(3)) + missing(None) + twice(None))
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+fails = true
+has = [
+  "error in missing: non-exhaustive match on `Option[Float] | Option[Int]`",
+  "error in twice: unreachable match arm `Option[Int]`: the arms above already cover it",
+]
+lacks = ["error in both", "error in narrowed"]

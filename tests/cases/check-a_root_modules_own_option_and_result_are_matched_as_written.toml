@@ -1,0 +1,74 @@
+# A root module with its own `Option` and `Result`: a `match` written on its
+# own `Some`/`None` or `Ok`/`Err` in a handler's shape is its own `match`, not
+# core's `or` or `!` (before: "`or` handles an Option, found
+# `Option[Int]`"). Its binders get names, so `view` shows the `match` and the
+# round trip keeps it. `?` and `or` on core's `types.Option` still work there.
+
+[[step]]
+save = "main.strata"
+text = '''
+type Option[T] = Some(T) | None
+
+type Result[T, E] = Ok(T) | Err(E)
+
+fn first(xs: List[Int]) -> types.Option[Int] {
+  match xs {
+    [x, ..] => types.Some(x),
+    _ => types.None,
+  }
+}
+
+fn twice(xs: List[Int]) -> types.Option[Int] {
+  n := first(xs)?
+  types.Some(n * 2)
+}
+
+fn mine(o: Option[Int]) -> Int {
+  match o {
+    Some(n) => n,
+    None => 0,
+  }
+}
+
+fn parsed(s: String) -> Result[Int, String] {
+  if s == "" {
+    Err("empty")
+  } else {
+    Ok(byte_len(s))
+  }
+}
+
+fn doubled(s: String) -> Result[Int, String] {
+  n := match parsed(s) {
+    Ok(v) => v,
+    Err(e) => return Err(e),
+  }
+  Ok(n * 2)
+}
+
+fn main() {
+  print(twice([4]) or 0)
+  print(mine(Some(5)) + mine(None))
+  match doubled("abc") {
+    Ok(n) => print(n),
+    Err(e) => print(e),
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = "8\n5\n6\n"
+
+[[step]]
+strata = ["--file", "main.strata", "view", "main"]
+has = [
+  "Some(value) => value,",
+  "None => 0,",
+  "Ok(value) => value,",
+  "Err(error) => return error,",
+  "n := first(xs)?",
+]
+
+[[step]]
+run = ["sh", "-c", "$STRATA --file main.strata view main --proofs > a.st && $STRATA --file b.strata edit --proofs < a.st > /dev/null && $STRATA --file b.strata view main --proofs | diff - a.st"]

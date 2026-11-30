@@ -1,0 +1,41 @@
+# Operators of ATen, as PyTorch 2.15's native_functions.yaml writes them
+# (their dispatch and other keys left out). The generator binds those whose
+# arguments and result it knows, and says why it skips the others.
+# bindings: namespace at
+# bindings: include torch_prelude.h
+
+- func: add.Tensor(Tensor self, Tensor other, *, Scalar alpha=1) -> Tensor
+  device_check: NoCheck
+  structured_delegate: add.out
+  variants: function, method
+
+- func: matmul(Tensor self, Tensor other) -> Tensor
+  variants: function, method
+
+- func: relu(Tensor self) -> Tensor
+  device_check: NoCheck
+  variants: function, method
+
+- func: sum(Tensor self, *, ScalarType? dtype=None) -> Tensor
+  device_check: NoCheck
+  variants: function, method
+
+- func: sum.dim_IntList(Tensor self, int[1]? dim, bool keepdim=False, *, ScalarType? dtype=None) -> Tensor
+  structured_delegate: sum.IntList_out
+  device_check: NoCheck
+  variants: function, method
+
+- func: reshape(Tensor(a) self, SymInt[] shape) -> Tensor(a)
+  variants: function, method
+  device_check: NoCheck
+
+- func: linear(Tensor input, Tensor weight, Tensor? bias=None) -> Tensor
+  python_module: nn
+
+- func: full(SymInt[] size, Scalar fill_value, *, ScalarType? dtype=None, Layout? layout=None, Device? device=None, bool? pin_memory=None) -> Tensor
+
+- func: topk(Tensor self, SymInt k, int dim=-1, bool largest=True, bool sorted=True) -> (Tensor values, Tensor indices)
+  variants: method, function
+
+- func: add_.Tensor(Tensor(a!) self, Tensor other, *, Scalar alpha=1) -> Tensor(a!)
+  variants: method

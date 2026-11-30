@@ -20,18 +20,6 @@ memory = true
 golden = "tests/data/build/expected/channels-channels.out"
 
 [[step]]
-save = "ended.strata"
-from = "ended.st"
-
-[[step]]
-strata = ["build", "ended.strata", "-o", "prog"]
-
-[[step]]
-run = ["./prog", "one", "two words"]
-memory = true
-golden = "tests/data/build/expected/channels-ended.out"
-
-[[step]]
 save = "unclosed.strata"
 from = "unclosed.st"
 

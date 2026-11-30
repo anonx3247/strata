@@ -12,9 +12,9 @@ fn cookies(_: Request) -> Response {
 
 fn routes() -> Router {
   mut r := Router.new()
-  mut r.get("/files/:name", req -> ok_text(f"file {req.param("name") ?? "?"}"))
+  mut r.get("/files/:name", req -> ok_text(f"file {req.param("name") or "?"}"))
   mut r.get("/cookies", cookies)
-  mut r.get("/accept", req -> ok_text(f"{header_values(req.headers, "accept")} {header(req.headers, "accept") ?? ""}"))
+  mut r.get("/accept", req -> ok_text(f"{header_values(req.headers, "accept")} {header(req.headers, "accept") or ""}"))
   r
 }
 
@@ -60,7 +60,7 @@ fn rest(mut s: Stream) -> String {
 
 fn shown(r: Result[Response, HttpError]) -> String {
   match r {
-    Ok(resp) => f"{resp.status} {header(resp.headers, "content-length") ?? "-"} [{resp.body}]",
+    Ok(resp) => f"{resp.status} {header(resp.headers, "content-length") or "-"} [{resp.body}]",
     Err(e) => match e {
       BadUrl { url: _, message } => f"bad url: {message}",
       _ => f"error {e}",
@@ -90,9 +90,15 @@ fn calls(clock: SystemClock, net: Net, port: Int) -> List[String] {
 
 fn main(clock: SystemClock, net: Net) -> Result[(), NetError] {
   listener := net.listen("127.0.0.1", 0)!
-  port := listener.port()!
+  port := match listener.port() {
+    Ok(p) => p,
+    Err(e) => {
+      listener.close()
+      return Err(e)
+    },
+  }
   out := race {
-    serve(listener, handle) as e => [f"server stopped: {e}"],
+    serve(listener, handle, clock) as e => [f"server stopped: {e}"],
     calls(clock, net, port) as xs => xs,
   }
   for line in out {

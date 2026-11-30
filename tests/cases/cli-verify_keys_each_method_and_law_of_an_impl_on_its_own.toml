@@ -1,0 +1,116 @@
+# each method of an implementation, each default method of its trait and
+# each law is keyed on what it relies on alone: a method's body edited
+# checks again that method only; its contract edited, also the defaults and
+# laws that call it, which see it by its contract
+[[step]]
+save = "p.strata"
+text = '''
+trait Counter {
+  fn bump(self) -> Int
+    ensures it >= 0
+  fn reset(self) -> Int
+    ensures it == 0
+  fn twice(self) -> Int
+    ensures it >= 0
+  {
+    self.bump() + self.bump()
+  }
+  law bump_is_natural(c: Self) {
+    c.bump() >= 0
+  }
+}
+type Box = { n: Int }
+impl Counter for Box {
+  fn bump(self) -> Int
+    ensures it >= 0
+  {
+    if self.n < 0 { 0 } else { self.n }
+  }
+  fn reset(self) -> Int
+    ensures it == 0
+  {
+    0
+  }
+}
+fn use_bump(b: Box) -> Int
+  ensures it >= 0
+{
+  b.bump()
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
+lacks = ["(cached)"]
+
+# `reset`'s body: only `reset`; `use_bump` calls only `bump`
+[[step]]
+strata = ["--file", "p.strata", "edit"]
+text = '''
+impl Counter for Box {
+  fn bump(self) -> Int
+    ensures it >= 0
+  {
+    if self.n < 0 { 0 } else { self.n }
+  }
+  fn reset(self) -> Int
+    ensures it == 0
+  {
+    self.n - self.n
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
+counts = { "(cached)" = 4 }
+
+# `bump`'s body: `bump`; the default `twice` and the law, which see it by
+# its contract, keep their proofs, as `use_bump` does
+[[step]]
+strata = ["--file", "p.strata", "edit"]
+text = '''
+impl Counter for Box {
+  fn bump(self) -> Int
+    ensures it >= 0
+  {
+    if self.n > 0 { self.n } else { 0 }
+  }
+  fn reset(self) -> Int
+    ensures it == 0
+  {
+    self.n - self.n
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
+counts = { "(cached)" = 4 }
+
+# `bump`'s contract: `bump`, `twice`, the law and `use_bump`
+[[step]]
+strata = ["--file", "p.strata", "edit"]
+text = '''
+impl Counter for Box {
+  fn bump(self) -> Int
+    ensures it >= 0 && it >= self.n
+  {
+    if self.n > 0 { self.n } else { 0 }
+  }
+  fn reset(self) -> Int
+    ensures it == 0
+  {
+    self.n - self.n
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["✓ Box.reset                proven (2 checks) (cached)"]
+counts = { "(cached)" = 1 }

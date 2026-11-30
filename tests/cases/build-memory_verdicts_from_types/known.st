@@ -29,7 +29,7 @@ impl Bag {
 }
 
 fn pick(b: Bag, xs: List[String]) -> List[String] {
-  if get(b.parts, 0) ?? "" == "x" {
+  if get(b.parts, 0) or "" == "x" {
     xs
   } else {
     []

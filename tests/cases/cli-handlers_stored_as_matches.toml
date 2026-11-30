@@ -1,4 +1,4 @@
-# `x!`, `x?`, `except`, `or { }`, `!!` and `??` are stored as the `match`
+# `x!`, `x?`, `except`, `or { }`, `x except v` and `x or v` are stored as the `match`
 # each stands for (compiler/sugar), shown as written, and checked and run as
 # before; the round-trip law holds for the file (tools/roundtrip.sh).
 
@@ -32,18 +32,18 @@ fn written(r: Result[Int, String]) -> Result[Int, String] {
 }
 
 fn main() {
-  a := quarter(8) !! 0
+  a := quarter(8) except 0
   b := quarter(6) except e {
     print(e)
     -1
   }
-  c := first([3]) ?? 0
+  c := first([3]) or 0
   d := first([]) or {
     print("none")
     7
   }
-  e := get([1], 5) ?? get([2], 0) ?? 9
-  print(f"{a} {b} {c} {d} {e} {written(Ok(4)) !! 0} {(-1).abs()}")
+  e := get([1], 5) or { get([2], 0) or 9 }
+  print(f"{a} {b} {c} {d} {e} {written(Ok(4)) except 0} {(-1).abs()}")
 }
 '''
 
@@ -63,9 +63,9 @@ has = [
   "  h := half(n)!\n  Ok(half(h)!)",
   "  x := get(xs, 0)?",
   "  v := r!",
-  "  a := quarter(8) !! 0\n  b := quarter(6) except e {",
-  "  c := first([3]) ?? 0\n  d := first([]) or {",
-  "  e := get([1], 5) ?? get([2], 0) ?? 9",
+  "  a := quarter(8) except 0\n  b := quarter(6) except e {",
+  "  c := first([3]) or 0\n  d := first([]) or {",
+  "  e := get([1], 5) or { get([2], 0) or 9 }",
   "(-1).abs()",
 ]
 
@@ -86,7 +86,7 @@ has = ["1 files, 0 differ"]
 save = "bad.strata"
 text = '''
 fn f(o: Option[Int]) -> Int {
-  o ?? "s"
+  o or "s"
 }
 
 fn g(r: Result[Int, String]) -> Int {
@@ -122,7 +122,7 @@ stdout = '''
 error in f: `or` fallback: expected `Int`, found `String`
 error in g: `!` returns the error early, so the result type must be `Result[_, String]`, found `Int` (handle it here with `except`)
 error in h: `?` needs an Option, found `Int` (use `!` on a Result)
-error in k: `except` / `!!` handle a Result; an Option is handled with `or { … }` / `??`
-error in m: `or` / `??` handle an Option; a Result is handled with `except { … }` / `!!`
+error in k: `except` handles a Result; an Option is handled with `or`
+error in m: `or` handles an Option; a Result is handled with `except`
 error in t: `!` can't return from a task (a `spawn`, a `race` arm): handle the Result with `except` or `match`, or give it back as the task's result
 '''

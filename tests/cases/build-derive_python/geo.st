@@ -2,26 +2,26 @@ from std.ffi use Python
 from std.json use Json
 
 /// A point on the plane.
-type Point = { x: Float, y: Float }
+pub type Point = { x: Float, y: Float }
 
 derive Json for Point
 
 /// A shape.
-type Shape =
+pub type Shape =
   | Circle { center: Point, r: Float }
   | Square(Float)
   | Dot
 
 derive Json for Shape
 
-type Level = Quiet | Loud
+pub type Level = Quiet | Loud
 
 derive Json for Level
 
-type Count = Int where it > 0
+pub type Count = Int where it > 0
 
 /// Why a division failed.
-type DivError =
+pub type DivError =
   | ByZero
   | Overflow { message: String }
 
@@ -48,7 +48,7 @@ pub fn area(s: Shape) -> Float {
 
 /// `n` times `x`, or `x` once.
 pub fn repeat(x: String, n: Option[Count]) -> List[String] {
-  [x for _ in 0..(n ?? 1)]
+  [x for _ in 0..(n or 1)]
 }
 
 /// `a / b`.

@@ -30,7 +30,7 @@ fn pushes() -> List[Int] {
 
 fn main() {
   at := 3
-  print(first_of([5, 6]) ?? at)
+  print(first_of([5, 6]) or at)
   print(table())
   print(pushes())
   print(f"{at} {[1, 2, 3][at - 1]}")

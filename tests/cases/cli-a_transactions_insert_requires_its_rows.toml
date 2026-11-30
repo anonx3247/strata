@@ -1,0 +1,67 @@
+# Inside a transaction (`begin` to `commit`) no other connection writes, so
+# `insert` requires that the rows a record's keys name exist and its key is
+# new: verify refuses an insert naming a row nothing says exists, and proves
+# one naming none. Outside a transaction insert has no precondition, and
+# SQLite's refusal is an error value.
+
+[[step]]
+save = "main.strata"
+text = '''
+from std.sqlite use Sqlite, SqlError, Database
+from std.orm use Table, Key
+
+type Project = { id: Int = 0, name: String }
+
+derive Table for Project
+
+type Todo = { id: Int = 0, project: Key[Project], title: String }
+
+derive Table for Todo
+
+/// Refused: inside the transaction nothing says project 7 exists.
+fn missing(mut db: Database) -> Result[(), SqlError]
+  requires !db.in_transaction() {
+  mut db.begin()!
+  _ := (mut db.insert(Todo { project: Key { value: 7 }, title: "x" }))!
+  mut db.commit()
+}
+
+/// Proven: a project names no row, and the database gives its key.
+fn project(mut db: Database) -> Result[Key[Project], SqlError]
+  requires !db.in_transaction() {
+  mut db.begin()!
+  p := (mut db.insert(Project { name: "home" }))!
+  mut db.commit()!
+  Ok(p)
+}
+
+fn main(sqlite: Sqlite) -> Result[(), SqlError] {
+  mut db := sqlite.memory()!
+  mut db.create(Project.table())!
+  mut db.create(Todo.table())!
+  p := (mut db.insert(Project { name: "home" }))!
+  print((mut db.insert(Todo { project: Key { value: 7 }, title: "outside" })) is Err)
+  q := project(mut db)!
+  print(q.value)
+  Ok(())
+}
+'''
+
+[[step]]
+strata = ["run", "main.strata"]
+stdout = '''
+true
+KeyValue(2)
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "missing"]
+has = ["not proven: precondition of `Database::insert`: requires !self.Database::in_transaction()"]
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "project"]
+has = ["✓ project                  proven (3 checks)"]
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "main"]
+has = ["✓ main                     proven (3 checks)"]

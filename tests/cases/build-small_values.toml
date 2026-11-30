@@ -1,7 +1,7 @@
 # Small values (tuples, records, sums, `Option`, `Result` of at most 4
 # words) given back in registers (docs/internals.md, "Memory"): returned,
 # matched, taken apart, stored in lists, dicts, unions, trait values and
-# closures, given back as they were, through `?`, `??`, generics,
+# closures, given back as they were, through `?`, `or`, generics,
 # `mut` parameters and assignments; every object freed, built and run
 # alike
 

@@ -1,7 +1,7 @@
 fn hold_and_wait(rx: Receiver[String], depth: Int) -> String {
   xs := [f"level {depth}", "held"]
   if depth == 0 {
-    rx.recv() ?? "ended"
+    rx.recv() or "ended"
   } else {
     hold_and_wait(rx, depth - 1) + xs[0]
   }
@@ -40,7 +40,7 @@ fn main() {
         await h
       } as b => b,
       select {
-        rx.recv() as x => x ?? "none",
+        rx.recv() as x => x or "none",
       } as c => c,
       inner(rx) as d => d,
       [f"{i}", "won"] as e => e[1],

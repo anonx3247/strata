@@ -2,14 +2,14 @@
 # string in a refinement is the same string in its `CHECK`; `!` applies to
 # its operand only (`(NOT "a") = "b"`); `not()` holds where SQL makes the
 # condition NULL (an order with `None`); comparing or ordering a `Real`
-# column, kept as its exact text, is an error value; a `Float` key is an
-# error at the `derive`.
+# column, kept as its exact text, is an error value; a `Float` key and an
+# `Option` key (a key is never NULL) are errors at the `derive`.
 
 [[step]]
 save = "main.strata"
 text = '''
-from std.sqlite use Sqlite, SqlError
-from std.orm use Table, Compare, Rows
+from std.sqlite use Sqlite, SqlError, Database, create_sql
+from std.orm use Table, Compare
 
 type Word = { id: Int = 0, text: String where it == "é" || it == "ü" }
 
@@ -30,24 +30,24 @@ derive Table for Item
 
 fn main(sqlite: Sqlite) -> Result[(), SqlError] {
   mut db := sqlite.memory()!
-  Word.schema().create(mut db)!
-  Pair.schema().create(mut db)!
-  Box.schema().create(mut db)!
-  Item.schema().create(mut db)!
-  print(Word.schema().sql())
-  print((Word { text: "é" }).insert(mut db) is Ok)
-  print(Pair.schema().sql())
-  print((Pair { a: false, b: true }).insert(mut db) is Ok)
-  _ := (Box {}).insert(mut db)!
-  _ := (Box { size: Some(5) }).insert(mut db)!
-  _ := (Box { size: Some(1) }).insert(mut db)!
-  print(Box.filter(Box.size.lt(Some(3))).count(db))
-  print(Box.filter(Box.size.lt(Some(3)).not()).count(db))
-  _ := (Item { price: 5.0 }).insert(mut db)!
-  _ := (Item { price: 1000.0 }).insert(mut db)!
-  print(Item.filter(Item.price.lt(10.0)).all(db) is Err)
-  print(Item.query().order_by(Item.price).first(db))
-  print(Item.filter(Item.price.eq(5.0)).count(db))
+  mut db.create(Word.table())!
+  mut db.create(Pair.table())!
+  mut db.create(Box.table())!
+  mut db.create(Item.table())!
+  print(create_sql(Word.table().schema))
+  print((mut db.insert(Word { text: "é" })) is Ok)
+  print(create_sql(Pair.table().schema))
+  print((mut db.insert(Pair { a: false, b: true })) is Ok)
+  _ := (mut db.insert(Box {}))!
+  _ := (mut db.insert(Box { size: Some(5) }))!
+  _ := (mut db.insert(Box { size: Some(1) }))!
+  print(db.count(Box.filter(Box.size.lt(Some(3)))))
+  print(db.count(Box.filter(Box.size.lt(Some(3)).not())))
+  _ := (mut db.insert(Item { price: 5.0 }))!
+  _ := (mut db.insert(Item { price: 1000.0 }))!
+  print(db.select(Item.filter(Item.price.lt(10.0))) is Err)
+  print(db.first(Item.query().order_by(Item.price)))
+  print(db.count(Item.filter(Item.price.eq(5.0))))
   Ok(())
 }
 '''
@@ -80,3 +80,18 @@ derive Table for Reading { key at }
 strata = ["--file", "key.strata", "check"]
 fails = true
 has = ["`Reading.at` can't be a key: it is a `Float`"]
+
+[[step]]
+save = "option_key.strata"
+text = '''
+from std.orm use Table
+
+type Shelf = { room: String, slot: Option[Int], label: String }
+
+derive Table for Shelf { key (room, slot) }
+'''
+
+[[step]]
+strata = ["--file", "option_key.strata", "check"]
+fails = true
+has = ["`Shelf.slot` can't be a key: it is an `Option`, and a key is never NULL"]

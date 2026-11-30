@@ -1,0 +1,55 @@
+# A module may implement its own trait for core's types and for another
+# module's types, and use it in generic code: there is no orphan rule.
+# R1a: a `distinct` type declared in the module counts as its own member.
+
+[[step]]
+write = "strata.toml"
+text = 'name = "q"'
+
+[[step]]
+strata = ["--file", "./", "edit", "shapes"]
+text = '''
+pub type Circle = { r: Int }
+'''
+
+[[step]]
+strata = ["--file", "./", "edit", "main"]
+text = '''
+from shapes use Circle
+
+trait Describe {
+  fn describe(self) -> String
+}
+
+impl Describe for Int {
+  fn describe(self) -> String = f"the number {self}"
+}
+
+impl Describe for String {
+  fn describe(self) -> String = f"the text {self}"
+}
+
+impl Describe for Circle {
+  fn describe(self) -> String = f"a circle of radius {self.r}"
+}
+
+distinct type Meters = Int
+
+type Length = Meters | Int
+
+fn all_described[T: Describe](xs: List[T]) -> List[String] {
+  xs.map(x -> x.describe())
+}
+
+fn main() {
+  print(all_described([1, 2]))
+  print(all_described(["a"]))
+  print(all_described([Circle { r: 3 }]))
+  let l: Length = Meters(4)
+  print(l is Meters)
+}
+'''
+
+[[step]]
+strata = ["run", "./"]
+stdout = "[\"the number 1\", \"the number 2\"]\n[\"the text a\"]\n[\"a circle of radius 3\"]\ntrue\n"

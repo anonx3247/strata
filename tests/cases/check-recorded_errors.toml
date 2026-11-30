@@ -75,15 +75,15 @@ from = "capabilities.st"
 run = ["sh", "-c", "\"$STRATA\" --file capabilities.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
 error in cabs: `extern c` definitions are never `pub`: wrap them in this module's own functions or a capability, which can be
-error in chans: `tx` is never closed here, so its receivers would wait forever: call `tx.close()` when this task is done sending (each task holding it closes its own)
-error in chans: the task holds a copy of `tx` and never closes it: call `tx.close()` in it when it is done sending
+error in chans: `tx` is still open at the end of its block: close it (`tx.close()`), return it or give it to a task on every path
+error in chans: the value of `tx.send(1)` is not used: use it, or discard it with `_ := …`
+error in chans: the value of `ty.send(1)` is not used: use it, or discard it with `_ := …`
 error in empty: a `select` needs at least one arm
 error in lamp: `NightLamp` is a capability: only the runtime makes one, for `main` or a test that asks for it (`night_lamp: NightLamp`); call its functions on that value
 error in loose: `spawn` outside a `scope`: tasks are started in a `scope { … }`, which waits for them (a function that starts tasks opens its own)
 error in none: a `race` needs at least one arm
 error in racer: `return` can't leave a task (a `spawn`, a `race` arm): the expression is the task's result (move the code into a function to return early)
 error in sel: a `select` arm waits on `rx.recv()`, `tx.send(v)`, `await h` or `clock.after(d)`
-error in sel: a `send` arm gives nothing to name: drop its `as`
 error in tasks: `?` can't return from a task (a `spawn`, a `race` arm): handle the Option with `except` or `match`, or give it back as the task's result
 error in tasks: `return` can't leave a task (a `spawn`, a `race` arm): the expression is the task's result (move the code into a function to return early)
 error in tasks: `spawn` outside a `scope`: tasks are started in a `scope { … }`, which waits for them (a function that starts tasks opens its own)
@@ -99,7 +99,7 @@ from = "clashes.st"
 run = ["sh", "-c", "\"$STRATA\" --file clashes.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
 error in E: variant `Line` of `E` has the same name as the type `Line`: a variant is a type of its own, so its name must be unique in its module, whatever type it is in (rename one)
-error in Option: `Option` is already defined in the prelude (use it, or pick another name)
+error in List: `List` is a built-in type (pick another name)
 '''
 
 [[step]]
@@ -217,7 +217,6 @@ error in Name: `type Name = String` adds nothing: constrain it (`type Name = Str
 error in abs: `extern c fn abs`, parameter `x`: `Int` has no fixed size: use a sized integer (`I32`, `I64`, `U8`, ...)
 error in abs: `extern c fn abs`, result: `List[Int]` doesn't cross to C: use a sized integer, `Float`, `Bool`, `String`, `()`, an `extern c type` or an `Option` of one
 error in builtin: `mut xs`: `len` has no `mut` parameters
-error in fill: `extern c fn fill`, parameter `s`: a `String` can't be `mut` (an out-pointer): return it instead
 error in forge: unknown constructor `Handle`
 error in impl Line: `tick` changes its receiver (`mut self`): write `mut self.tick(…)` to show that `self` may change
 error in impl Line: `tick` changes its receiver (`mut self`): write `mut self.tick(…)` to show that `self` may change
@@ -257,7 +256,6 @@ error in f: argument of `Some`: expected `Int`, found `String`
 error in g: argument of `Err`: expected `String`, found `Int`
 error in h: `or` fallback: expected `Int`, found `String`
 error in k: argument of `Some`: expected `String`, found `Int`
-error in m: function body: expected `Option[Int]`, found `Int`
 '''
 
 [[step]]
@@ -331,8 +329,8 @@ from = "misuse.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file misuse.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in a: `except` / `!!` handle a Result, found `Int`
-error in b: `except` / `!!` handle a Result; an Option is handled with `or { … }` / `??`
+error in a: `except` handles a Result, found `Int`
+error in b: `except` handles a Result; an Option is handled with `or`
 error in c: `!` needs a Result, found `Int` (use `?` on an Option)
 error in d: `?` needs an Option, found `Result[Int, String]` (use `!` on a Result)
 error in e: `for` needs a List, Set, Dict or an `Iterator`, found `Int`
@@ -430,6 +428,8 @@ run = ["sh", "-c", "\"$STRATA\" --file results.strata check 2>&1 | grep -E \"^(e
 stdout = '''
   at(List[A], I64) -> A
   at(List[A], Int) -> A
+  at(Packed[A], I64) -> A
+  at(Packed[A], Int) -> A
 error in a: argument of `Ok`: expected `String`, found `Int`
 error in b: `except` fallback: expected `Int`, found `String`
 error in b: function body: expected `String`, found `Int`
@@ -528,7 +528,7 @@ from = "trait_values.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file trait_values.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in a: `or` / `??` handle an Option, found `Shape`
+error in a: `or` handles an Option, found `Shape`
 error in a: function body: expected `String`, found `Int`
 error in b: using it as a `Shape`: `Pt` does not implement `Shape`
 error in c: function body: expected `String`, found `Int`
@@ -609,6 +609,7 @@ from = "unions.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file unions.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
+error in Id: R1a: `Id` has no member of its own module, so it is another name for `Int | String`: make it `distinct type Id`, or declare a member in it
 error in a2: function body: expected `Float`, found `Bool | Int | String`
 error in a: function body: expected `String`, found `Int`
 error in b2: if branch: expected `Float`, found `Int`

@@ -194,7 +194,7 @@ fn first_letter(s: String) -> Option[String] {
 }
 
 fn main() {
-  print(first_letter("ëa") ?? "")
+  print(first_letter("ëa") or "")
 }
 
 test "first letter" {

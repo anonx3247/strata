@@ -6,307 +6,307 @@ save = "ifs.strata"
 text = '''
 fn f(args: List[String]) -> String {
   mut files := args
-  if get(files, 0) ?? "" == "--o1" {
+  if get(files, 0) or "" == "--o1" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o2" {
+  if get(files, 0) or "" == "--o2" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o3" {
+  if get(files, 0) or "" == "--o3" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o4" {
+  if get(files, 0) or "" == "--o4" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o5" {
+  if get(files, 0) or "" == "--o5" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o6" {
+  if get(files, 0) or "" == "--o6" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o7" {
+  if get(files, 0) or "" == "--o7" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o8" {
+  if get(files, 0) or "" == "--o8" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o9" {
+  if get(files, 0) or "" == "--o9" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o10" {
+  if get(files, 0) or "" == "--o10" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o11" {
+  if get(files, 0) or "" == "--o11" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o12" {
+  if get(files, 0) or "" == "--o12" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o13" {
+  if get(files, 0) or "" == "--o13" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o14" {
+  if get(files, 0) or "" == "--o14" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o15" {
+  if get(files, 0) or "" == "--o15" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o16" {
+  if get(files, 0) or "" == "--o16" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o17" {
+  if get(files, 0) or "" == "--o17" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o18" {
+  if get(files, 0) or "" == "--o18" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o19" {
+  if get(files, 0) or "" == "--o19" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o20" {
+  if get(files, 0) or "" == "--o20" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o21" {
+  if get(files, 0) or "" == "--o21" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o22" {
+  if get(files, 0) or "" == "--o22" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o23" {
+  if get(files, 0) or "" == "--o23" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o24" {
+  if get(files, 0) or "" == "--o24" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o25" {
+  if get(files, 0) or "" == "--o25" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o26" {
+  if get(files, 0) or "" == "--o26" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o27" {
+  if get(files, 0) or "" == "--o27" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o28" {
+  if get(files, 0) or "" == "--o28" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o29" {
+  if get(files, 0) or "" == "--o29" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o30" {
+  if get(files, 0) or "" == "--o30" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o31" {
+  if get(files, 0) or "" == "--o31" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o32" {
+  if get(files, 0) or "" == "--o32" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o33" {
+  if get(files, 0) or "" == "--o33" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o34" {
+  if get(files, 0) or "" == "--o34" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o35" {
+  if get(files, 0) or "" == "--o35" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o36" {
+  if get(files, 0) or "" == "--o36" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o37" {
+  if get(files, 0) or "" == "--o37" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o38" {
+  if get(files, 0) or "" == "--o38" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o39" {
+  if get(files, 0) or "" == "--o39" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o40" {
+  if get(files, 0) or "" == "--o40" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o41" {
+  if get(files, 0) or "" == "--o41" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o42" {
+  if get(files, 0) or "" == "--o42" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o43" {
+  if get(files, 0) or "" == "--o43" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o44" {
+  if get(files, 0) or "" == "--o44" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o45" {
+  if get(files, 0) or "" == "--o45" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o46" {
+  if get(files, 0) or "" == "--o46" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o47" {
+  if get(files, 0) or "" == "--o47" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o48" {
+  if get(files, 0) or "" == "--o48" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o49" {
+  if get(files, 0) or "" == "--o49" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o50" {
+  if get(files, 0) or "" == "--o50" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o51" {
+  if get(files, 0) or "" == "--o51" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o52" {
+  if get(files, 0) or "" == "--o52" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o53" {
+  if get(files, 0) or "" == "--o53" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o54" {
+  if get(files, 0) or "" == "--o54" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o55" {
+  if get(files, 0) or "" == "--o55" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o56" {
+  if get(files, 0) or "" == "--o56" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o57" {
+  if get(files, 0) or "" == "--o57" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o58" {
+  if get(files, 0) or "" == "--o58" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o59" {
+  if get(files, 0) or "" == "--o59" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o60" {
+  if get(files, 0) or "" == "--o60" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o61" {
+  if get(files, 0) or "" == "--o61" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o62" {
+  if get(files, 0) or "" == "--o62" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o63" {
+  if get(files, 0) or "" == "--o63" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o64" {
+  if get(files, 0) or "" == "--o64" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o65" {
+  if get(files, 0) or "" == "--o65" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o66" {
+  if get(files, 0) or "" == "--o66" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o67" {
+  if get(files, 0) or "" == "--o67" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o68" {
+  if get(files, 0) or "" == "--o68" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o69" {
+  if get(files, 0) or "" == "--o69" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o70" {
+  if get(files, 0) or "" == "--o70" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o71" {
+  if get(files, 0) or "" == "--o71" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o72" {
+  if get(files, 0) or "" == "--o72" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o73" {
+  if get(files, 0) or "" == "--o73" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o74" {
+  if get(files, 0) or "" == "--o74" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o75" {
+  if get(files, 0) or "" == "--o75" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o76" {
+  if get(files, 0) or "" == "--o76" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o77" {
+  if get(files, 0) or "" == "--o77" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o78" {
+  if get(files, 0) or "" == "--o78" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o79" {
+  if get(files, 0) or "" == "--o79" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o80" {
+  if get(files, 0) or "" == "--o80" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o81" {
+  if get(files, 0) or "" == "--o81" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o82" {
+  if get(files, 0) or "" == "--o82" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o83" {
+  if get(files, 0) or "" == "--o83" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o84" {
+  if get(files, 0) or "" == "--o84" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o85" {
+  if get(files, 0) or "" == "--o85" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o86" {
+  if get(files, 0) or "" == "--o86" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o87" {
+  if get(files, 0) or "" == "--o87" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o88" {
+  if get(files, 0) or "" == "--o88" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o89" {
+  if get(files, 0) or "" == "--o89" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o90" {
+  if get(files, 0) or "" == "--o90" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o91" {
+  if get(files, 0) or "" == "--o91" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o92" {
+  if get(files, 0) or "" == "--o92" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o93" {
+  if get(files, 0) or "" == "--o93" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o94" {
+  if get(files, 0) or "" == "--o94" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o95" {
+  if get(files, 0) or "" == "--o95" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o96" {
+  if get(files, 0) or "" == "--o96" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o97" {
+  if get(files, 0) or "" == "--o97" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o98" {
+  if get(files, 0) or "" == "--o98" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o99" {
+  if get(files, 0) or "" == "--o99" {
     files = drop(files, 2)
   }
-  if get(files, 0) ?? "" == "--o100" {
+  if get(files, 0) or "" == "--o100" {
     files = drop(files, 2)
   }
-  get(files, 0) ?? ""
+  get(files, 0) or ""
 }
 '''
 

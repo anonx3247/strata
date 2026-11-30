@@ -28,7 +28,7 @@ fn shadowed(n: Int) -> List[Int] {
   s := Set { map, filter }
   tail := xs[1..]
   mid := xs[1..3]
-  [total, xs[at], grid[1][0], ys.len(), ys[0], zs.len(), zs[3], d.get("a") ?? 0, s.len(), tail.len(), mid[0], fold + slice + dict + set]
+  [total, xs[at], grid[1][0], ys.len(), ys[0], zs.len(), zs[3], d.get("a") or 0, s.len(), tail.len(), mid[0], fold + slice + dict + set]
 }
 
 fn main() {

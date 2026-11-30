@@ -1,0 +1,34 @@
+# `view` shows markup only for calls of std.web's functions: a method
+# `element` of a value named `web` is shown as the call it is.
+
+[[step]]
+save = "w.strata"
+text = '''
+type Builder = { n: Int }
+
+impl Builder {
+  fn element(self, tag: String, attrs: List[Int], kids: List[Int]) -> Int {
+    self.n
+  }
+}
+
+fn page(web: Builder) -> Int {
+  web.element("p", [], [])
+}
+
+use std.web
+
+fn real() -> std.web.Html {
+  <p class="x">hi</p>
+}
+'''
+
+[[step]]
+strata = ["--file", "w.strata", "view", "main"]
+has = ['''
+fn page(web: Builder) -> Int {
+  web.element("p", [], [])
+}''', '''
+fn real() -> web.Html {
+  <p class="x">hi</p>
+}''']

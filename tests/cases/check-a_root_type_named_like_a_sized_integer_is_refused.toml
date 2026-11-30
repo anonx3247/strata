@@ -1,0 +1,25 @@
+# The built-in types (`Int` … `Tuple`, and the sized integers `I8` …
+# `U64`) can't be defined again in the root module: literals and
+# conversions make them and they are named alike everywhere. Before, a
+# root `type I8` was accepted and crashed where it met a sized integer.
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A reading.
+type I8 = { v: Int }
+
+fn wide(x: I8) -> Int {
+  x.v
+}
+
+fn main() {
+  y := to_i8(5)
+  print(f"{wide(I8 { v: 1 })} {y + y}")
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+fails = true
+has = ["`I8` is a built-in type (pick another name)"]

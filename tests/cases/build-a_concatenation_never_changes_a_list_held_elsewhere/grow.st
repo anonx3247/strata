@@ -5,7 +5,7 @@
 fn main() {
   mut d := Dict[Int, List[Int]] {}
   for i in 0..2000 {
-    mut d.insert(i % 10, (get(d, i % 10) ?? []) + [i])
+    mut d.insert(i % 10, (get(d, i % 10) or []) + [i])
   }
-  print(len(get(d, 0) ?? []))
+  print(len(get(d, 0) or []))
 }

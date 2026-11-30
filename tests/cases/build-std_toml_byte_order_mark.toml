@@ -1,0 +1,13 @@
+# std.toml skips a byte-order mark at the start of a document (editors on
+# Windows write one); an error after it counts columns without it.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+stdout = '''
+Ok([("name", Text("strata")), ("package", Table([("version", Integer(1))]))])
+Err("1:1: expected a key")
+'''

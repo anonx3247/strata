@@ -1,0 +1,53 @@
+# The solver sees a recursive function through two levels of calls; past
+# them its results are any numbers. A model that sets them is no
+# counterexample, so a lemma over it with no proof (`size_natural`, true by
+# induction) is open, "depends on what `size` gives past the calls
+# unfolded", not refuted. A false one (`size_zero`) is still refuted: its
+# contract, evaluated on the model, fails.
+
+[[step]]
+strata = ["--file", "main.strata", "edit", "--no-search"]
+text = '''
+pub type Tree =
+  | Leaf
+  | Node { left: Tree, value: Int, right: Tree }
+
+pub fn size(t: Tree) -> Int {
+  match t {
+    Leaf => 0,
+    Node { left, right, .. } => size(left) + 1 + size(right),
+  }
+}
+
+/// No proof: the solver can't do induction.
+lemma size_natural(t: Tree)
+  ensures size(t) >= 0
+
+/// By induction on the tree.
+lemma size_natural_proven(t: Tree)
+  ensures size(t) >= 0 {
+  match t {
+    Leaf => (),
+    Node { left, right, .. } => {
+      size_natural_proven(left)
+      size_natural_proven(right)
+    },
+  }
+}
+
+/// False: a node over two leaves has size 1.
+lemma size_zero(t: Tree)
+  ensures size(t) == 0
+'''
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "STRATA_CACHE=$TMP/cache $STRATA --file main.strata verify --no-race 2>&1"]
+any_code = true
+has = [
+  "○ size_natural             incomplete: a lemma is proven or not, never run: not proven: ensures size(t) >= 0",
+  "(depends on what `size` gives past the calls unfolded)",
+  "✓ size_natural_proven      proven (1 check)",
+  "✗ size_zero                Ensures violation (found by the solver)",
+  "the solver found a counterexample, and evaluating the contract confirmed it: t = Node {",
+]

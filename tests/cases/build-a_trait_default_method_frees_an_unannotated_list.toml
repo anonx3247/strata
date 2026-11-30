@@ -1,0 +1,58 @@
+# A trait's default method gets the checker's inferred types, as a
+# function does: `mut out := []` filled by `push` is a `List[R]`, so an
+# early return by `!` before the first `push` frees its elements.
+
+[[step]]
+save = "c.strata"
+text = '''
+trait Parse {
+  fn parse(s: List[String]) -> Result[Self, String]
+}
+
+type P = { name: String }
+
+impl Parse for P {
+  fn parse(s: List[String]) -> Result[P, String] {
+    if s[0] == "bad" {
+      Err("no")
+    } else {
+      Ok(P { name: s[0] + "!" })
+    }
+  }
+}
+
+trait Store {
+  fn rows(self) -> Result[List[List[String]], String]
+
+  fn all[R: Parse](self) -> Result[List[R], String] {
+    rows := self.rows()!
+    mut out := []
+    for r in rows {
+      mut out.push(R.parse(r)!)
+    }
+    Ok(out)
+  }
+}
+
+type S = { n: Int }
+
+impl Store for S {
+  fn rows(self) -> Result[List[List[String]], String] {
+    Ok([["a" + "b"], ["bad"]])
+  }
+}
+
+fn get(s: S) -> Result[List[P], String] { s.all() }
+
+fn main() {
+  print(get(S { n: 1 }))
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "build", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "Err(\"no\")\n"

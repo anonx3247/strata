@@ -11,7 +11,7 @@ mock MemDisk = { files: Dict[String, String] = Dict[String, String] {} }
 
 impl Files for MemDisk {
   fn read(self, path: String) -> Result[String, FsError] {
-    Ok(get(self.files, path) ?? "nothing")
+    Ok(get(self.files, path) or "nothing")
   }
 
   fn write(mut self, path: String, text: String) -> Result[(), FsError] {
@@ -21,7 +21,7 @@ impl Files for MemDisk {
 }
 
 fn save_then_load(mut fs: Files, text: String) -> Result[String, FsError] {
-  (mut fs.write("a.txt", text))!
+  mut fs.write("a.txt", text)!
   fs.read("a.txt")
 }
 
@@ -43,17 +43,17 @@ mock MemDisk = { files: Dict[String, String] = Dict[String, String] {} }
 
 impl Files for MemDisk {
   fn read(self, path: String) -> Result[String, FsError] {
-    Ok(get(self.files, path) ?? "nothing")
+    Ok(get(self.files, path) or "nothing")
   }
 
   fn write(mut self, path: String, text: String) -> Result[(), FsError] {
     mut self.files.insert(path, text)
-    Ok(())
+    ()
   }
 }
 
 fn save_then_load(mut fs: Files, text: String) -> Result[String, FsError] {
-  (mut fs.write("a.txt", text))!
+  mut fs.write("a.txt", text)!
   fs.read("a.txt")
 }
 
@@ -95,7 +95,7 @@ mock MemDisk = { files: Dict[String, String] = Dict[String, String] {} }
 
 impl Files for MemDisk {
   fn read(self, path: String) -> Result[String, FsError] {
-    Ok(get(self.files, path) ?? "nothing")
+    Ok(get(self.files, path) or "nothing")
   }
 
   fn write(mut self, path: String, text: String) -> Result[(), FsError] {
@@ -105,7 +105,7 @@ impl Files for MemDisk {
 }
 
 fn save_then_load(mut fs: Files, text: String) -> Result[String, FsError] {
-  (mut fs.write("a.txt", text))!
+  mut fs.write("a.txt", text)!
   fs.read("a.txt")
 }
 

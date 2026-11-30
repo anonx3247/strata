@@ -40,6 +40,28 @@
 #include <unistd.h>
 #endif  // STRATA_WASM
 
+#ifndef STRATA_WASM
+// How many of the runtime's locks this thread holds. A fault or crash while
+// it holds one is the runtime's own: containing it (a test's trap, a fuzz
+// case) would take a lock again and wait on itself, so it ends the process
+// (`crash_under_lock`).
+static _Thread_local int locks_held;
+
+static inline int counted_lock(pthread_mutex_t *m) {
+  int e = pthread_mutex_lock(m);
+  if (e == 0) locks_held++;
+  return e;
+}
+
+static inline int counted_unlock(pthread_mutex_t *m) {
+  locks_held--;
+  return pthread_mutex_unlock(m);
+}
+
+#define pthread_mutex_lock counted_lock
+#define pthread_mutex_unlock counted_unlock
+#endif
+
 // A string: its length in bytes, then its UTF-8 bytes (not NUL-terminated).
 // String literals are laid out the same way as constants in the IR.
 typedef struct {
@@ -776,17 +798,31 @@ __asm__(".text\n"
 #error "green tasks need an arm64 context switch"
 #endif
 
-// The stack a task gets: STRATA_TASK_STACK_KB, else 8 MB, reserved; only
-// the pages it touches take memory.
+// The program's `task_stack` (`[run]` in strata.toml), in bytes, when it
+// sets one: `strata build` adds a definition to the program, in place of
+// this one.
+__attribute__((weak)) int64_t strata_task_stack_default = 0;
+
+// The stack a task gets: STRATA_TASK_STACK_KB, else the program's
+// `task_stack`, else 8 MB, reserved; only the pages it touches take memory.
 static size_t task_stack_size(void) {
   static size_t size;
   if (!size) {
     const char *e = getenv("STRATA_TASK_STACK_KB");
-    size_t s = e && atol(e) > 0 ? (size_t)atol(e) * 1024 : (size_t)8 << 20;
+    int64_t program = strata_task_stack_default;
+    size_t s = e && atol(e) > 0 ? (size_t)atol(e) * 1024 : program > 0 ? (size_t)program : (size_t)8 << 20;
     size_t page = (size_t)getpagesize();
     size = (s + page - 1) / page * page;
   }
   return size;
+}
+
+// The stack the next task this thread starts asks for (`spawn(stack: n)`),
+// in bytes; 0 for the program's.
+static _Thread_local size_t next_task_stack;
+
+void strata_next_task_stack(int64_t bytes) {
+  next_task_stack = bytes > 0 ? (size_t)bytes : 0;
 }
 
 // Stacks of ended tasks, kept for the next ones: each thread's own.
@@ -798,8 +834,11 @@ static Context *new_context(Carrier *k, void (*entry)(void *), void *arg) {
   Context *c = calloc(1, sizeof *c);
   if (!c) strata_fault(6, str_c("out of memory"));
   size_t page = (size_t)getpagesize(), size = task_stack_size();
+  _Bool own_size = next_task_stack != 0;
+  if (own_size) size = (next_task_stack + page - 1) / page * page;
+  next_task_stack = 0;
   c->map_size = size + page;
-  c->map = nkept_stacks ? kept_stacks[--nkept_stacks] : NULL;
+  c->map = nkept_stacks && !own_size ? kept_stacks[--nkept_stacks] : NULL;
   if (!c->map) {
     c->map = mmap(NULL, c->map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (c->map == MAP_FAILED) strata_fault(6, str_c("out of memory (no stack for a task)"));
@@ -824,7 +863,7 @@ static void free_task(struct Task *t);
 
 // (on its carrier, holding the carrier's lock)
 static void free_context(Context *c) {
-  if (nkept_stacks < STACKS_KEPT) kept_stacks[nkept_stacks++] = c->map;
+  if (nkept_stacks < STACKS_KEPT && c->map_size == task_stack_size() + (size_t)getpagesize()) kept_stacks[nkept_stacks++] = c->map;
   else munmap(c->map, c->map_size);
   free(c->calls_frames);
   free(c->calls_counts);
@@ -1842,7 +1881,20 @@ static char *panic_stack(void);
 // file descriptor, the end of the process, a thread that only waits.
 char *strata_task_origin(void) { return task_origin; }
 
+static void print_stack(void);
+
+// A fault or crash in the runtime while this thread holds one of its locks:
+// said, with the stack, and the process ends.
+static void crash_under_lock(const char *what) {
+  if (locks_held <= 0) return;
+  fflush(stdout);
+  fprintf(stderr, "crash in strata's runtime (%s) while it holds %d of its locks:\n", what, locks_held);
+  print_stack();
+  abort();
+}
+
 void strata_contain_fault(int64_t kind, Str *msg) {
+  crash_under_lock("a fault");
   // (a test's tasks stop, rather than wait for what won't come; a
   // supervised task's panic is kept for its result)
   if (contained && contained->supervised) record_panic(contained, (int32_t)kind & 255, msg, (kind & 256) ? strdup("") : panic_stack());
@@ -1890,6 +1942,7 @@ static _Noreturn void fault_at(int32_t kind, Str *msg, char *task_stack) {
   }
   free(task_stack);
   if (RS->trap) {
+    crash_under_lock("a fault");
     // (a test's tasks stop, rather than wait for what won't come; a
     // supervised task's panic is kept for its result)
     if (contained && contained->supervised) record_panic(contained, kind & 255, msg, (kind & 256) ? strdup("") : panic_stack());
@@ -3044,7 +3097,8 @@ void strata_virtual_sleep(int64_t ns) {
 }
 
 // What a `select` arm waits on: kind 0 `recv` (`ok` says whether a value
-// came, into `slot`), 1 `send` (of `slot`), 2 `await` (a task), 3 a timer of
+// came, into `slot`), 1 `send` (of `slot`; `ok` is 0 when no receiver was
+// left, and the value was dropped), 2 `await` (a task), 3 a timer of
 // the system clock (`clock.after(d)`: `slot` is its deadline, monotonic
 // nanoseconds), 4 a timer of another clock (`slot` is 1 once that clock said
 // its deadline has passed: the compiled code asks the clock, `strata_select`
@@ -3133,9 +3187,18 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
   int64_t chosen = -1;
   // an unbuffered send offered to a receiver (`pending`, its ticket): it is
   // the arm once taken, and is taken back if another arm goes first
-  int64_t pending = -1, ticket = 0;
+  int64_t pending = -1, ticket = 0, unsent = -1;
+  for (int64_t i = 0; i < n; i++)
+    if (ops[i].kind == 1) ops[i].ok = 1;
   while (chosen < 0) {
     if (pending >= 0 && queued(chan_of(ops[pending].target), ticket) < 0) chosen = pending;
+    else if (pending >= 0 && chan_of(ops[pending].target)->receivers == 0) {
+      // offered, and no receiver is left to take it: taken back
+      withdraw(chan_of(ops[pending].target), queued(chan_of(ops[pending].target), ticket));
+      ops[pending].ok = 0;
+      unsent = chosen = pending;
+      pending = -1;
+    }
     for (int64_t k = 0; k < n && chosen < 0; k++) {
       int64_t i = (start + k) % n;
       SelectOp *op = &ops[i];
@@ -3152,8 +3215,15 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
         }
       } else if (op->kind == 1) {
         Channel *c = chan_of(op->target);
-        if (c->cap > 0 && c->len < c->cap) {
+        if (c->receivers == 0) {
+          // no receiver is left: the arm, with `Err(NoReceiver)`, and its
+          // value dropped once the locks are let go
+          op->ok = 0;
+          unsent = i;
+          chosen = i;
+        } else if (c->cap > 0 && c->len < c->cap) {
           push_item(c, op->slot);
+          op->ok = 1;
           chosen = i;
         } else if (c->cap == 0 && pending < 0 && c->waiting > c->len) {
           pending = i;
@@ -3221,6 +3291,7 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
   if (chosen >= 0 || chosen == -2) {
     unlock_all(locks, nlocks);
     if (locks != small_locks) free(locks);
+    if (chosen >= 0 && chosen == unsent && chan_of(ops[chosen].target)->drop) chan_of(ops[chosen].target)->drop(ops[chosen].slot);
     return chosen;
   }
 give_up:
@@ -4368,6 +4439,206 @@ static List *append(List *l, int64_t x) {
   return l;
 }
 
+// ---- packed arrays (core's `Packed[T]`) ----
+//
+// One counted block: the length, the offset of the elements from the
+// block's start, the block whose elements these are (`parent`), the bytes
+// of a file mapping (`mapped`), and the view lent for writing (`lent`). The
+// generated code reads the length and the elements directly, so codegen
+// depends on this layout.
+// - An array that owns its elements: `parent` NULL. Elements taking 64
+//   bytes or more start at an address aligned to 64 bytes.
+// - A view (`a[i..j]`): its elements are its parent's, which it holds once.
+//   A view of a view holds that view, so writing to either copies it first.
+// - A file mapping: `mapped` bytes mapped read-only at its elements,
+//   unmapped when the last holder lets go.
+// - `f(mut a[i..j])` lends a view of `a` to `f`: `a->lent` is that view,
+//   the one view written in place, until the call returns.
+
+typedef struct Packed {
+  int64_t len;
+  int64_t offset;
+  struct Packed *parent;
+  int64_t mapped;
+  struct Packed *lent;
+} Packed;
+
+static Packed *packed_new(int64_t n, int64_t width) {
+  if (n < 0) n = 0;
+  int64_t bytes = n * width;
+  int64_t slack = bytes >= 64 ? 63 : 0;
+  Packed *a = strata_alloc((int64_t)sizeof(Packed) + bytes + slack);
+  uintptr_t start = (uintptr_t)(a + 1);
+  if (slack) start = (start + 63) & ~(uintptr_t)63;
+  a->len = n;
+  a->offset = (int64_t)(start - (uintptr_t)a);
+  a->parent = NULL;
+  a->mapped = 0;
+  a->lent = NULL;
+  return a;
+}
+
+static char *packed_data(Packed *a) { return (char *)a + a->offset; }
+
+// Frees `a`, whose last holder let go of it: a view lets go of its parent, a
+// mapping is unmapped.
+void strata_packed_free(Packed *a) {
+  Packed *p = a->parent;
+  if (p) {
+    if (strata_release(p)) strata_packed_free(p);
+  } else if (a->mapped > 0) {
+#ifndef STRATA_WASM
+    munmap(packed_data(a), (size_t)a->mapped);
+#endif
+  }
+  strata_free(a);
+}
+
+static void packed_drop(Packed *a) {
+  if (strata_release(a)) strata_packed_free(a);
+}
+
+// Whether `a` may be written in place: held once, and its elements its own
+// (not a mapping's, not lent), or it is the view its parent lent.
+_Bool strata_packed_owned(Packed *a) {
+  if (!strata_unique(a)) return 0;
+  if (a->parent) return a->parent->lent == a;
+  return a->mapped == 0 && a->lent == NULL;
+}
+
+static Packed *packed_view_at(Packed *a, char *start, int64_t n) {
+  strata_dup(a);
+  Packed *v = strata_alloc((int64_t)sizeof(Packed));
+  v->len = n;
+  v->offset = (int64_t)((uintptr_t)start - (uintptr_t)v);
+  v->parent = a;
+  v->mapped = 0;
+  v->lent = NULL;
+  return v;
+}
+
+// `a[i..j]`: elements `i` to `j` (excluded) of `a`, not copied.
+void *strata_packed_view(Packed *a, int64_t i, int64_t j, int64_t width) {
+  return packed_view_at(a, packed_data(a) + i * width, j - i);
+}
+
+// `mut a[i..j]` given to a call: the view of `a` (held once, by `a` alone,
+// and not lent) written in place by the callee.
+void *strata_packed_lend(Packed *a, int64_t i, int64_t j, int64_t width) {
+  Packed *v = packed_view_at(a, packed_data(a) + i * width, j - i);
+  a->lent = v;
+  return v;
+}
+
+// After a call given `mut a[i..j]`: `left` is what the callee left in its
+// parameter. Unless it is the lent view (or the same elements), its
+// elements are copied into `a`'s, which must then be held by nothing else
+// (a copy of `a` first otherwise). The array that `a`'s variable holds after.
+void *strata_packed_lend_done(Packed *a, Packed *left, int64_t i, int64_t j, int64_t width) {
+  a->lent = NULL;
+  char *at = packed_data(a) + i * width;
+  if (packed_data(left) == at && left->len == j - i) {
+    packed_drop(left);
+    return a;
+  }
+  if (left->len != j - i)
+    strata_fault(4, str_c("a `mut` slice's parameter was given an array of another length"));
+  if (!strata_unique(a)) {
+    Packed *b = packed_new(a->len, width);
+    memcpy(packed_data(b), packed_data(a), (size_t)(a->len * width));
+    packed_drop(a);
+    a = b;
+    at = packed_data(a) + i * width;
+  }
+  memmove(at, packed_data(left), (size_t)(left->len * width));
+  packed_drop(left);
+  return a;
+}
+
+// The bytes `i` to `j` (excluded) of `bytes` as elements of `width` bytes,
+// not copied: NULL when they don't start at an address aligned to `width`
+// or don't divide into whole elements.
+void *strata_packed_view_as(Packed *bytes, int64_t i, int64_t j, int64_t width) {
+  char *start = packed_data(bytes) + i;
+  if ((uintptr_t)start % (uintptr_t)width != 0 || (j - i) % width != 0) return NULL;
+  return packed_view_at(bytes, start, (j - i) / width);
+}
+
+// The file open at `fd`, mapped read-only as bytes: NULL when it can't be.
+void *strata_packed_mapped(int32_t fd) {
+#ifdef STRATA_WASM
+  (void)fd;
+  return NULL;
+#else
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return NULL;
+  if (st.st_size == 0) return packed_new(0, 1);
+  void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (m == MAP_FAILED) return NULL;
+  Packed *a = strata_alloc((int64_t)sizeof(Packed));
+  a->len = (int64_t)st.st_size;
+  a->offset = (int64_t)((uintptr_t)m - (uintptr_t)a);
+  a->parent = NULL;
+  a->mapped = (int64_t)st.st_size;
+  a->lent = NULL;
+  return a;
+#endif
+}
+
+void *strata_packed_filled(int64_t n, int64_t width, int64_t bits) {
+  Packed *a = packed_new(n, width);
+  char *d = packed_data(a);
+  if (bits == 0) {
+    memset(d, 0, (size_t)(a->len * width));
+  } else {
+    for (int64_t i = 0; i < a->len; i++) memcpy(d + i * width, &bits, (size_t)width);
+  }
+  return a;
+}
+
+void *strata_packed_copy(Packed *a, int64_t width) {
+  Packed *b = packed_new(a->len, width);
+  memcpy(packed_data(b), packed_data(a), (size_t)(a->len * width));
+  return b;
+}
+
+void *strata_packed_of_list(List *xs, int64_t width) {
+  Packed *a = packed_new(xs->len, width);
+  char *d = packed_data(a);
+  int64_t *slots = xs->buf->data + xs->off;
+  if (width == 8) {
+    memcpy(d, slots, (size_t)(xs->len * 8));
+  } else {
+    for (int64_t i = 0; i < xs->len; i++) memcpy(d + i * width, &slots[i], (size_t)width);
+  }
+  return a;
+}
+
+// A counted handle (an `extern c type` that implements core's `Release`):
+// one counted word holding C's pointer.
+void *strata_handle_box(void *c) {
+  void **box = strata_alloc(8);
+  *box = c;
+  return box;
+}
+
+List *strata_packed_to_list(Packed *a, int64_t width, int64_t is_signed) {
+  List *l = strata_list_new(a->len);
+  char *d = packed_data(a);
+  int64_t *slots = l->buf->data;
+  for (int64_t i = 0; i < a->len; i++) {
+    int64_t x = 0;
+    if (width == 8) memcpy(&x, d + i * 8, 8);
+    else if (width == 4) x = is_signed ? (int64_t)*(int32_t *)(d + i * 4) : (int64_t)*(uint32_t *)(d + i * 4);
+    else if (width == 2) x = is_signed ? (int64_t)*(int16_t *)(d + i * 2) : (int64_t)*(uint16_t *)(d + i * 2);
+    else x = is_signed ? (int64_t)*(int8_t *)(d + i) : (int64_t)*(uint8_t *)(d + i);
+    slots[i] = x;
+  }
+  l->buf->used = a->len;
+  l->len = a->len;
+  return l;
+}
+
 // ---- dictionaries and sets ----
 //
 // A `Dict[K, V]` or a `Set[A]` is a hash table: a block { tag 0, entries,
@@ -5399,6 +5670,10 @@ static char **prog_argv;
 void strata_init(int32_t argc, char **argv);
 static void on_segv(int sig, siginfo_t *info, void *ctx) {
   char *at = info->si_addr;
+  if (locks_held > 0) {
+    signal(SIGABRT, SIG_DFL);
+    crash_under_lock(sig == SIGBUS ? "signal SIGBUS" : "signal SIGSEGV");
+  }
   if (stack_hi && at < stack_hi && at >= stack_lo - 65536) strata_fault(6, str_c("stack overflow (recursion too deep)"));
   // a crash in a fuzz case (`verify` running a function in the compiler's
   // own process): the case ends, not the compiler, which reads "crash" as
@@ -5448,6 +5723,13 @@ static void catch_overflow(void) {
     stack_hi = (char *)addr + size;
   }
 #endif
+}
+
+// Sets the generators' state to `seed`; returns the state it replaces.
+int64_t strata_swap_seed(int64_t seed) {
+  int64_t old = (int64_t)RS->rng;
+  RS->rng = (uint64_t)seed;
+  return old;
 }
 
 // The program's arguments, without its name; a closed pipe ends it quietly.
@@ -6135,19 +6417,19 @@ List *strata_host_run(Str *program, List *args, Str *dir, Str *input, List *env,
     *msg = str_c("a program, argument, folder or variable can't hold a NUL byte");
     return NULL;
   }
-  int64_t argc = args->len;
-  char **argv = calloc((size_t)argc + 2, sizeof(char *));
-  argv[0] = strndup(program->bytes, (size_t)program->len);
-  for (int64_t i = 0; i < argc; i++) {
-    Str *a = (Str *)(intptr_t)args->buf->data[args->off + i];
-    argv[i + 1] = strndup(a->bytes, (size_t)a->len);
-  }
   int out[2] = {-1, -1}, err[2] = {-1, -1}, in[2] = {-1, -1};
   _Bool feed = !inherit && input->len > 0;
   if (!inherit) {
     if (cloexec_pipe(out) != 0) { os_error(kind, msg); return NULL; }
     if (cloexec_pipe(err) != 0) { os_error(kind, msg); close(out[0]); close(out[1]); return NULL; }
     if (feed && cloexec_pipe(in) != 0) { os_error(kind, msg); close(out[0]); close(out[1]); close(err[0]); close(err[1]); return NULL; }
+  }
+  int64_t argc = args->len;
+  char **argv = calloc((size_t)argc + 2, sizeof(char *));
+  argv[0] = strndup(program->bytes, (size_t)program->len);
+  for (int64_t i = 0; i < argc; i++) {
+    Str *a = (Str *)(intptr_t)args->buf->data[args->off + i];
+    argv[i + 1] = strndup(a->bytes, (size_t)a->len);
   }
   // The child gets only the descriptors set up here (0, 1 and 2). Tasks run
   // programs at the same time, and a pipe of one task's run left open in

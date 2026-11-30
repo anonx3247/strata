@@ -37,14 +37,47 @@ The spread value is read once. If it isn't a variable or a field of one (`...mak
 
 ## Unions, variants and patterns
 
-**A union's type parameters must be wrapped.** They can appear inside a member the union declares (`type Option[T] = Some(T) | None`, `type OrError[T] = Value(T) | Problem`) or inside a type (`type Many[T] = List[T] | Problem`). A type parameter can't be a member by itself (`T | Problem`), and two members can't differ only in their type arguments (`List[A] | List[B]`), because their values couldn't be told apart. A union of two types is written `A | B` where it is used; there is no `Either[A, B]`. A generic union is therefore identified by its members: `List[Int] | Problem` is `Many[Int]`, renders as `Many[Int]`, and `impl[T] Show for Many[T]` applies to it.
+**A union's type parameters must be wrapped.** They can appear inside a member the union declares (`type Option[T] = Some(T) | None`, `type OrError[T] = Value(T) | Problem`) or inside a type (`type Many[T] = List[T] | Problem`). A type parameter can't be a member by itself (`T | Problem`), and two members can't differ only in their type arguments (`List[A] | List[B]`), because their values couldn't be told apart. A union of two types is written `A | B` where it is used; there is no `Either[A, B]`. A generic union is therefore identified by its members: `List[Int] | Problem` is `Many[Int]`, and `impl[T] Show for Many[T]` applies to it.
 
-**A named union names a set of values.** A member fits the union without wrapping. The same set written out (`x: Circle | Square | Dot`) is the same type, and `strata view` writes it as `x: Shape`. Named subsets are used too: with `type A = B | C`, `B | C | D` is written `A | D`.
+**A named union names a set of values.** A member fits the union without wrapping. The same set written out (`x: Circle | Square | Dot`) is the same type. `strata view` shows a union as it is written, never as another union's name.
 
 - A named union can have `impl`s, methods and `derive`s. A value typed by the union, or by its set, uses the union's own; a value of a member uses the member's.
-- Two modules may name the same set (`geo.Shape`, `ui.Figure`), but they can't both implement the same trait, or define a method with the same name, for it. A value of the set wouldn't know which one applies.
-- A union that adds nothing is rejected, like a bare alias. That covers a union that normalizes to a single type (`type U = Int | Positive`), and a second name for a set already named in the same module, in the root module or in the prelude (`type Answer = Some(Int) | None` is `Option[Int]`).
+- A union that adds nothing is rejected, like a bare alias. That covers a union that normalizes to a single type (`type U = Int | Positive`).
 - `distinct type Answer = Some(Int) | None` is a separate type, built as `Answer(Some(3))` and read with `.value`.
+
+**What a type definition must add (R1).** A definition that is not `distinct` must be a type of its own:
+
+- R1a. A union whose members, once flattened (a member that is itself a union counts as its members), all come from outside its module is another name for them, and an error. Its own members are the atoms, records and wrappers declared in the module, and generics applied to one of them (`List[Item]`, `Option[Order]`). `type MyType = Int | Bar` is allowed when `Bar` is declared in the module.
+- R1b. Two unions whose flattened members are the same set are an error. One that holds a subset of another's is allowed.
+- R1c. A definition whose whole body is another type (`type K = List[Item]`, `type M = Dict[String, Int]`, `type R = Result[T, E]`) hides what it is, and is an error.
+- R1d. A union doesn't list another module's atom by itself (`None | Bar` is an error, since `None` is core's). It may list that module's whole union or generic sum (`Int | Option[Int] | Bar`, `std.io.IoError | ParseFailed`).
+
+Each of these is allowed as `distinct type`, which makes a separate type.
+
+**Constructors the types decide.** The stored program holds every constructor. `strata view` leaves out the ones the rules below would put back, wherever they were written, and `edit` puts back every one the text leaves out before it stores a definition. Both decide from the type each place expects and the value's type there.
+
+- R2. At a place whose expected type is a generic sum, a value that isn't one of the sum's values is wrapped in the member whose single field is a type parameter, when exactly one such member accepts it. Otherwise the constructor is written. `f(3)` for an `Option[Int]` parameter is `f(Some(3))`. In `fn div(a: Int, b: Int) -> Result[Int, DivideByZero]`, the value `DivideByZero { a }` is `Err(DivideByZero { a })` and `a / b` is `Ok(a / b)`. A `Result[String, String]` needs `Ok` or `Err` written, because both accept a `String`.
+- R3. At a place whose expected type is a `distinct` type `D`, a value of one of `D`'s members, or of its underlying type, becomes a `D`. A value of another `distinct` type is never converted.
+- R2 and R3 apply at most once each at a place, R3 inside R2: `3` where an `Option[KeyValue]` is expected is `Some(KeyValue(3))`.
+
+The places are a call's or a constructor's arguments, a record's fields, a list's or a tuple's elements, a function's or a lambda's result and a `return`'s value, the value of a `let` or `mut` with a written type, an assignment to a variable or parameter declared with a type (`k = 1` after `mut k: Key = ...`), and an argument of a generic built-in whose type the arguments before it settle (`contains(keys, 3)` with `keys: List[Key]`). An `if`'s or a `match`'s branches, and a block's last value, are places when the whole is one. Contracts are not places. Constructors at places inside a value whose own are left out are left out too, wherever `edit` puts them all back. A binding without a written type (`x := Some(5)`) is not a place: leaving its constructor out would change `x`'s type. A `match` whose arms would read back as `!`, `?` or `except` without their constructors keeps them.
+
+```rust
+distinct type KeyValue = Int | String
+type DivideByZero = { a: Int }
+
+fn div(a: Int, b: Int) -> Result[Int, DivideByZero] {
+  if b == 0 {
+    DivideByZero { a }   // stored as Err(DivideByZero { a })
+  } else {
+    a / b                // stored as Ok(a / b)
+  }
+}
+
+let keys: List[KeyValue] = [3, "x"]   // stored as [KeyValue(3), KeyValue("x")]
+```
+
+**Unused variants (R4).** A variant of a private sum that is never used is a warning in `strata check` and in a build, and an error in `strata build --release`.
 
 `strata view` shows a type inline in the one union that lists it, unless the type has its own doc, `impl` or `derive`, in which case it is shown separately. `--members separate` shows every member separately. Both forms read back as the same program.
 
@@ -134,7 +167,7 @@ impl Db for MemDb {
 
 `verify` reads them as the solver's own operations: `excluding` is the dict's array with those keys masked, so a frame needs no quantifier over the entries; `key_set` is the array of the keys whose entry is present; `set(xs)` of a list holds exactly its elements, and `unique` says position to element is one to one.
 
-`verify` proves each implementation's methods against the trait's contracts, reading the model through the `model` definition. Code that takes the trait is proven through the model alone ([verification](verification.md#trait-models)). A contract that names a model is assumed by default: `verify` proves it, but it is not checked at run time, since that would compute the model on every call. `run --check-assumed` and `test --check-assumed` check it.
+`verify` proves each implementation's methods against the trait's contracts, reading the model through the `model` definition. Code that takes the trait is proven through the model alone ([verification](verification.md#trait-models)). A contract that names a model is checked like any other contract: left out of the compiled code where `verify` proves it, otherwise fuzzed and checked at run time, computing the model on each call. Written `assumed`, it is trusted and never checked.
 
 An `impl` must define every model of its trait and no others. A mock type's `impl` may omit them.
 
@@ -228,8 +261,11 @@ print((Vec2 { x: 1, y: 2 } + Vec2 { x: 3, y: 4 }).x)   // 4
 - Each `.strata` file in a folder (a binary module file) is a module named after its path: `shop/orders.strata` is `shop.orders`, and `main.strata` is the root module.
 - `view MODULE` prints one module as text, and `view --split DIR` writes the codebase as one `.st` file per module. A view that spans several modules (`view a,b`) labels each group with a `// ── module m` comment.
 - In the database, definitions are stored under qualified names, so `orders.Line` and `billing.Line` can coexist. `edit m` targets a module, and `view module:m` shows one.
+- **Visibility.** A definition marked `pub` can be used by other modules. Any other is private to its module and its submodules.
+  - A `pub` sum makes its members `pub`. The atoms, records and wrappers it declares can be built and matched wherever the sum is visible: `shapes.Circle { r: 2 }`, or `Circle` after `from shapes use Circle`.
+  - A `pub` definition may name only `pub` types. That holds for a `pub` function's signature, a `pub` trait's or capability's methods, the methods of an `impl` of a `pub` type, and a `pub` type's fields and members. `check` reports any other: "`Secret` is used by pub `open`; make `Secret` pub".
 - **core's names.** Every module sees core's names as if it began with a `use` of each core module's names (`from core.task use Task, Panic`, `from core.channel use Sender, Receiver, channel`, …): `Task[Int]`, `Sender[T]`, `channel(4)` need no prefix and no import. Only core is seen so: std's names are written by path or imported.
-- **Shadowing a core name.** A name a module defines, or imports explicitly, and that a core module also defines, means the module's own there. Its definitions in the root module count in every module, since every module sees them. For that name the module sees core only as `use core` would give it: core's definition is written with its module's last name, `task.Task[Int]`, `channel.Sender[T]`, and always so in that module (a bare `Task` there is the module's own, so writing it for a task's handle is a type error). The core names the module doesn't shadow stay bare. `view` writes them the same way, so what it prints reads back as the same code, and errors name a shadowed core type with its prefix in that module.
+- **Shadowing a core name.** A name a module defines, or imports explicitly, and that a core module also defines, means the module's own there. Its definitions in the root module count in every module, since every module sees them. For that name the module sees core only as `use core` would give it: core's definition is written by its path, `core.task.Task[Int]` or `task.Task[Int]`, `channel.Sender[T]`, and always so in that module (a bare `Task` there is the module's own, so writing it for a task's handle is a type error). The core names the module doesn't shadow stay bare. `view` writes them the same way, so what it prints reads back as the same code, and errors name a shadowed core type with its prefix in that module. Shadowing is allowed but warned: an `edit` that adds such a definition, and `check`, say "warning: in `Task`: `Task` shadows core's `core.task.Task`; core's is now written by its path".
   ```rust
   /// A unit of work in a queue: not a task's handle.
   type Task[T] = { item: T, tries: Natural }
@@ -245,7 +281,8 @@ print((Vec2 { x: 1, y: 2 } + Vec2 { x: 3, y: 4 }).x)   // 4
     }
   }
   ```
-- Task and channel handles are core's `core.task.Task[T]`, `core.channel.Sender[T]` and `core.channel.Receiver[T]`, whatever a module calls them: `spawn` gives a `core.task.Task`, `await` and `select` take one, and a program's own `Task[T]` is an ordinary type.
+- core.types' `Option`, `Result`, their variants and its refinements (`Natural`, `Positive`, `NonEmpty`, …) are shadowed the same way: a module with its own `Option` writes core's `types.Option[Int]`, while `Some(x)`, `x?` and `get(xs, i)` stay core's. The built-in types (`Int`, `Float`, `Bool`, `String`, `List`, `Dict`, `Set`, `Tuple`, `I8` … `U64`) can't be defined in the root module, since literals make them; another module's own `List` is its own, and core's is `types.List` there.
+- The compiler knows core's types and traits by their full paths, whatever a module calls them: the handles (`core.task.Task[T]`, `core.channel.Sender[T]`, `core.channel.Receiver[T]`), `core.task.Panic`, `core.real.Real`, the iterators (`core.iter.Iterator`, `FiniteIterator`, `ListIter`, the adapters), the operator traits (`core.ops.Add`, … `Eq`, `Ord`, `SizedInt`), `core.types.Debug` and `Display`, `core.types.Option` and `Result` with their variants (`core.types.Some`, …), the refinements (`core.types.Natural`, `NonEmpty`, …), `core.keys.KeyPath`, `core.values.Raw` and core.text's units. `spawn` gives a `core.task.Task`, a decimal literal is a `core.real.Real`, `a + b` calls `core.ops.Add`'s `add`, `get(xs, i)` gives a `core.types.Option`, and a program's own type or trait of one of these names is an ordinary one.
 - `examples/tasks/` has three modules (`model`, `memory`, `print`) that use each other only through their contracts.
 
 ## Mutation
@@ -345,7 +382,7 @@ The statements of a proof:
 
 ## Errors
 
-- Each operator works only on its own type. `except` and `!!` on an `Option`, or `or` and `??` on a `Result`, is an error. A `Result[Option[T], E]` therefore reads one way: `(load(k) !! None) ?? default` handles the error, then the missing value.
+- Each operator works only on its own type. `except` on an `Option`, or `or` on a `Result`, is an error. A `Result[Option[T], E]` therefore reads one way: `load(k) except None or default` handles the error, then the missing value.
 
 ## Tasks
 
@@ -359,7 +396,7 @@ A `scope` whose last line is a `spawn` (`scope { spawn work() }`) evaluates to `
 
 **Channels.**
 
-- Closing is explicit, once per task. Each task holding the sender (the one that created the channel and every `spawn` that uses it) calls `tx.close()` when it has finished sending, and the channel ends when all of them have. The checker requires the call where the channel is created and in each task that uses the sender. If a task still ends without closing, for example because the call was in a branch not taken, its copy is closed for it and that is a fault. A `spawn` can take a sender only as its own variable, not inside a tuple or record.
+- Closing is explicit, once per holder. A value whose type holds a `Resource` (a `Sender`, std.net's `Listener`, or a record, tuple, list or sum holding one) carries the duty to close it: on every path out of the block that made or received it, the block closes it (`tx.close()`, or a `Resource` record's own `close`), returns it, or moves it into a value it returns. `edit` refuses a path that does none, a `close` on one branch only, a `close` inside a loop of a value made before it, and any use after a `close`. A task's own blocks needn't close: its copies close when it ends. A parameter is borrowed: its caller holds the duty. A `Reply` carries none: its `send` is its close. A task copies each sender it captures, alone or in a record or tuple.
 - Any number of tasks can send to and receive from one channel. `Sender[T]` and `Receiver[T]` are the types of the two ends.
 
 **`race`.** A cancelled task stops at its next wait (a `recv`, `send`, `await`, `select`, `sleep`, or a console's `read_line`), however deep in the call stack, and unwinds as `return` would. What it holds is dropped, nothing after the wait runs, and the tasks it started stop too. Code that doesn't wait runs to its end, so a long computation isn't interrupted halfway. The `race` ends once every loser has stopped, then runs the winner's arm. Each left side follows `spawn`'s rules: no `return`, `!` or `?` out of it, and a sender it uses is its own copy, which it must close.
@@ -825,7 +862,7 @@ The standard library is the `std/` package. It is written in Strata and built in
 | [std.memory](std/memory.md) | Arenas, for programs that must be fast. |
 | [std.net](std/net.md) | TCP connections and listeners (`Net`), read and written through the `Stream` trait; TLS for clients. |
 | [std.process](std/process.md) | The running program's arguments, environment variables and exit code, and running other programs. |
-| [std.orm](std/orm.md) | Records stored as SQLite tables: `derive Table` (the schema, rows written and read back with checks) and typed queries over their fields. |
+| [std.orm](std/orm.md) | The mapping between records and SQLite tables: `derive Table` (the table, record to row and back, keys, typed conditions). It runs nothing: `Database` (std.sqlite) runs every operation. |
 | [std.regex](std/regex.md) | Regular expressions. |
 | [std.sqlite](std/sqlite.md) | SQLite databases through the system's libsqlite3: connections, prepared statements and transactions. |
 | [std.term](std/term.md) | Terminal text styles: bold, dim, colors. |
@@ -911,18 +948,25 @@ config := Config.read_toml("name = \"app\"\n[[servers]]\nhost = \"a.example\"\n"
 text := config.write_toml()!
 ```
 
-**Tables** (`std.orm`). A record that derives `Table` is stored as the rows of an SQLite table (`std.sqlite`), named after the type in snake case (`TodoItem` becomes `todo_item`).
+**Databases** (`std.sqlite`). Every database operation belongs to the `Database` capability, whose model `rows` is the set of each row's table and key (`(String, KeyValue)`). `impl Database for Connection` is the real SQLite connection; any other type can implement it (a test's database that holds no rows).
+
+- **Row operations** work on a `Schema` (`table`, `columns`, `key`, `condition`) with values in column order, without std.orm or SQL text: `create_table` and `update_row` (`rows` unchanged), `insert_row` (returns the key, which was no row's before, and adds it to `rows`), `delete_row` (`Ok(true)`: the key was a row and is no longer; `Ok(false)`: it wasn't), `load_row` (`Ok(Some)`: the key is a row), `select_rows`, `count_rows`, and `delete_rows` (after which `rows` is unknown, as after SQL text). Every failure is an `Err` and changes nothing. Only `Connection`'s row operations are `assumed` (they call SQLite); a program's contracts on `rows` are proven from these contracts (read the model as `db.rows()` in a caller).
+- **Record operations** are the trait's default methods, over std.orm's mapping, proven from the row operations: `db.create(Todo.table())`, `db.insert(t)` (the `Key[Todo]` the database gave), `db.update(t)`, `db.delete(k)`, `db.load(k)` (`Option[Todo]`), `db.select(q)`, `db.first(q)`, `db.count(q)` and `db.delete_where(q)`.
+- `execute`, `query` and `run` take SQL text, with values always passed as parameters; `begin`, `commit` and `rollback` run transactions.
+- **Values.** An `SqlValue` is what SQLite stores: `Int | Float | String | Bool`. A value that may be NULL is an `Option[SqlValue]`, `None` for NULL: a row's values (`Row.values`), parameters (`[Some("apple"), sql(note), None]`, where `sql(x)` is `x.to_sql()`: `Some` of its value, `None` for an `Option`'s `None`) and the values of `insert_row` and `update_row`. A key is never NULL: `delete_row` and `load_row` take its values as a `List[SqlValue]`, and the model holds it as a `KeyValue` (`Int | String`).
+- SQLite refuses a row naming a key of no row, a key in use and a row breaking a `CHECK` as `Err(Constraint)`; nothing requires them beforehand.
+
+**Tables** (`std.orm`). A record that derives `Table` maps to an SQLite table, named after the type in snake case (`TodoItem` becomes `todo_item`). std.orm runs nothing and builds no SQL: `Todo.table()` describes the table (a `TableOf[Todo]` holding a `std.sqlite.Schema`), `t.values()` gives a record's row, `Todo.from_row(r)` its record, `t.key()` its `Key[Todo]`, and typed conditions build queries.
 
 - **Columns.** Each field is a column. `Int` and `Bool` are `INTEGER`, `Float` is `REAL`, and `String` is `TEXT`. An `Option` is the same column without `NOT NULL`, with `None` as NULL. A `distinct` type is stored as its underlying type. A record, union, list or dict whose type derives `Json` is a JSONB column: written with `jsonb(?)`, read with `json(..)`, decoded and checked against its refinements (a row it refuses is `BadRow`). A record field whose type neither is a `Key[T]` nor derives `Json`, any other field type, and `Option[Option[T]]`, is an error at the `derive`.
-- **Keys.** The key is written in the derive's block: `derive Table for Item { key code }`, or `key (shelf, slot)` for a key of several columns (a table `PRIMARY KEY`). Without a `key`, the key is the field `id`; a table with neither is an error. The default `id` key, when it is an integer, is SQLite's row id: `insert` assigns one to each new row, ignoring the `id` given (`TodoId(0)` by default), and returns the record with the new id. Any other key is inserted as given.
-- **References.** A field of type `Key[T]` (`project: Key[Project]`, where `Project` derives `Table` with a key of one integer or text column) is a foreign key: its column is `T`'s key column with `REFERENCES "project" ("id")`, which `create` has SQLite enforce. `Option[Key[T]]` may be NULL. `p.key()` is a row's `Key`; `k.load(db)` reads the row it names, only when asked.
-- **Invariants.** Both keys are invariants that `verify` checks over the database's model (`Database.rows`, each row's table and key): `insert` requires each row its `Key` fields name to exist and its key to be new (unless SQLite gives it), `update` requires the first, and each says how the rows change. An insert naming a row that may not exist is reported by `verify` with a counterexample. At run time SQLite refuses it, and refuses to delete a row another names, both as `Constraint` errors.
+- **Keys.** The key is written in the derive's block: `derive Table for Item { key code }`, or `key (shelf, slot)` for a key of several columns (a table `PRIMARY KEY`; such a key can't yet be loaded or deleted through a `Key`). Without a `key`, the key is the field `id`; a table with neither is an error, and so is a key field that is an `Option` (a key is never NULL). The default `id` key, when it is an integer, is SQLite's row id: `db.insert` ignores the `id` given (`TodoId(0)` by default) and returns the key the database gave. Any other key is inserted as given.
+- **References.** A field of type `Key[T]` (`project: Key[Project]`, where `Project` derives `Table` with a key of one integer or text column) is a foreign key: its column is `T`'s key column with `REFERENCES "project" ("id")`, which SQLite enforces. `Option[Key[T]]` may be NULL. `db.load(k)` reads the row a key names, only when asked.
 - **Checks.** A refinement becomes a `CHECK` where SQL can express it: comparisons, `+`, `-`, `*`, `byte_len(it)`, numbers, strings, `true`, `false`, `!`, `&&` and `||`. For a refinement joined by `&&`, the parts SQL can express become checks (`it != "" && !contains(it, "/")` checks `<> ''`). A record's own refinement (`where it.start <= it.end`) becomes a table `CHECK`. A `Real` column holds exact text (`0.1`, `1/3`), which SQL would compare as text, so no `CHECK` compares it: reading checks it. A literal default becomes the column's `DEFAULT`.
 - **Reading back.** Every row read is checked against the record's refinements again. A row that SQL accepted but that breaks one is an error value, `BadRow { table, message }`, never a fault.
-- Every operation returns a `Result[_, SqlError]` and runs on a `Database`, so tests can pass an in-memory database or a `mock`.
 
 ```rust
-from std.orm use Table, Compare, Rows
+from std.sqlite use Database
+from std.orm use Table, Compare
 
 type Todo = {
   id: TodoId = TodoId(0),
@@ -932,24 +976,23 @@ type Todo = {
 }
 derive Table for Todo
 
-Todo.schema().create(mut db)!                                // CREATE TABLE IF NOT EXISTS
-t := (Todo { title: "write docs", priority: 2 }).insert(mut db)!
-_ := (Todo { ..t, done: true }).update(mut db)!             // by key: whether it was there
-found := Todo.get(db, t.id)!                                  // Option[Todo]
-open := Todo.filter(Todo.done.eq(false).and(Todo.priority.le(3)))
-  .order_by(Todo.priority)
-  .limit(10)
-  .all(db)!
+mut db.create(Todo.table())!                                  // CREATE TABLE IF NOT EXISTS
+k := (mut db.insert(Todo { title: "write docs", priority: 2 }))!
+found := db.load(k)!                                          // Option[Todo]
+_ := (mut db.delete(k))!                                      // whether it was there
+open := db.select(
+  Todo.filter(Todo.done.eq(false).and(Todo.priority.le(3)))
+    .order_by(Todo.priority)
+    .limit(10),
+)!
 ```
 
 **Queries** are values: a `Query[Todo]`, whose condition is a `Cond[Todo]`.
 
-- Start with `Todo.query()` (every row) or `Todo.filter(c)`, refine with `filter`, `order_by`, `order_by_desc` and `limit`, and run with `all`, `first`, `count` or `delete`.
+- Start with `Todo.query()` (every row) or `Todo.filter(c)`, refine with `filter`, `order_by`, `order_by_desc` and `limit`, and run with `db.select`, `db.first`, `db.count` or `db.delete_where`.
 - A condition compares a column, named by its key path, with a value of the field's type: `eq` and `ne` (SQL's `IS` and `IS NOT`, so `Todo.due.eq(None)` matches NULL), and `lt`, `le`, `gt` and `ge` (an ordering against `None` matches no row). Conditions combine with `and`, `either` (`or` is a keyword) and `not`.
 - The checker sees the types through, so a value of another type, a column of another table, or a field the record doesn't have is an error.
-- Values are always passed as parameters (`"done" IS ?`), never as SQL text.
-- A `distinct` key compared in a query needs `impl Sql for TodoId` (returning `self.value`).
-- `Todo.schema()` describes the table (its name, columns and `sql()`), `t.values()` gives a record's values, and `Todo.from_row(r)` turns a row back into a record.
+- A `distinct` key compared in a query needs `impl Sql for TodoId` (returning `self.value.to_sql()`).
 
 See `examples/todos_db.strata`. Not supported: joins (a project's to-dos as a query), referencing a key of several columns, migrations (a changed record against an existing table), transactions as a scope, `LIKE` and `IN`, blobs, and reading a record's fields by column name.
 

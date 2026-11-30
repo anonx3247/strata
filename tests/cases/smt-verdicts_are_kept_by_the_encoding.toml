@@ -13,7 +13,7 @@ type Message =
 
 /// Message `i` (an empty user message past the end: total, for contracts).
 fn msg(ms: List[Message], i: Int) -> Message {
-  get(ms, i) ?? User("")
+  get(ms, i) or User("")
 }
 
 /// The tool calls message `m` makes.

@@ -1,7 +1,7 @@
 from std.time use VirtualClock, seconds
 
 fn answer(rx: Receiver[Int]) -> Int {
-  rx.recv() ?? 0
+  rx.recv() or 0
 }
 
 fn main(clock: VirtualClock) {
@@ -31,7 +31,7 @@ fn main(clock: VirtualClock) {
   print(clock.now().value / 1000000000)
   // an `after` arm
   s := select {
-    rx.recv() as v => f"got {v ?? 0}",
+    rx.recv() as v => f"got {v or 0}",
     clock.after(seconds(10)) => "after 10 s",
   }
   print(s)

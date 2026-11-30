@@ -1,0 +1,6 @@
+warning: in `count`: `count` shadows core's `core.builtins.count`; core's is now written by its path
+error: --only: `bytes` is not one of lines, words, chars
+
+Run `wc --help` for the options.
+
+--- exit 2

@@ -9,7 +9,7 @@ text = '''
 /// The first element. The list is never empty here.
 fn first(xs: List[Int]) -> Int {
   // every caller passes a sorted list
-  xs[0] ?? 0
+  xs[0] or 0
 }
 
 /// A variable never assigned has no slot.

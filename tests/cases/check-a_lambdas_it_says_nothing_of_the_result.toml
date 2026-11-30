@@ -1,0 +1,24 @@
+# An `ensures` saying which variant the result is lets a `match` on a call
+# leave out the other arms. An `it` that a lambda binds is the lambda's, not
+# the result: such an `ensures` narrows nothing.
+
+[[step]]
+save = "t.strata"
+text = '''
+fn first(xs: List[Option[Int]]) -> Option[Int]
+  ensures xs.all(it -> it is Some) {
+  get(xs, 0) or None
+}
+
+fn main() {
+  n := match first([Some(1)]) {
+    Some(k) => k,
+  }
+  print(n)
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "check"]
+fails = true
+has = ["error in main: non-exhaustive match on `Option[Int]`: `None` is not covered"]

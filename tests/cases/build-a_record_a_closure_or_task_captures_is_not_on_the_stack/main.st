@@ -11,7 +11,7 @@ type Table = {
 
 fn has(t: Table, k: String, i: Int) -> Bool {
   match get(t.rows, k) {
-    Some(r) => get(r, i) ?? false,
+    Some(r) => get(r, i) or false,
     None => false,
   }
 }

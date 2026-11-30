@@ -16,14 +16,14 @@ fn main() {
     i += 1
   }
   (k5, k699) := ("k5", "k699")
-  print(f"{len(d)} {get(d, k5) ?? -9} {get(d, k699) ?? -9}")
+  print(f"{len(d)} {get(d, k5) or -9} {get(d, k699) or -9}")
   // a copy keeps its value
   old := d
   mut d.insert("new", -1)
   mut d.insert("k5", 5)
   new := "new"
   print(
-    f"{len(old)} {len(d)} {get(old, k5) ?? -9} {get(d, k5) ?? -9} {contains(old, new)}",
+    f"{len(old)} {len(d)} {get(old, k5) or -9} {get(d, k5) or -9} {contains(old, new)}",
   )
   // so does one in a list
   ds := [d]
@@ -58,7 +58,7 @@ fn main() {
   }
   t := s
   note(mut s, "z", 99)
-  a := get(s.names, "a") ?? Entry { name: "?", n: -9 }
+  a := get(s.names, "a") or Entry { name: "?", n: -9 }
   print(
     f"{s.count} {len(s.names)} {a.name} {a.n} {s.seen} {t.count} {len(t.names)}",
   )

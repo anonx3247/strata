@@ -4,7 +4,12 @@
 
 [[step]]
 strata = ["skill"]
-has = ["name: strata\n", "Never read or\nwrite them directly", "strata help", "`strata view Dict`", "read\n  it instead of benchmarking", "--no-verify"]
+has = ["name: strata\n", "Never read or\nwrite them directly", "strata help", "`view Dict`", "read it (`strata view insert`) instead of benchmarking", "--no-verify"]
+
+# its commands are `strata help`'s: each entry of the commands it shows, as help prints it
+[[step]]
+run = ["sh", "-c", "for c in view edit verify build; do \"$STRATA\" help $c | tail -n +3 > want; \"$STRATA\" skill > skill; grep -qF \"$(head -1 want)\" skill && grep -qF \"$(tail -1 want)\" skill && echo \"$c ok\"; done"]
+stdout = "view ok\nedit ok\nverify ok\nbuild ok\n"
 
 [[step]]
 run = ["mkdir", "-p", "$TMP/home/.claude"]

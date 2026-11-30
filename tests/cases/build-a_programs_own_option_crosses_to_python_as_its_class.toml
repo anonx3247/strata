@@ -1,0 +1,35 @@
+# `derive Python for f` with a root module's own record `Option`: the
+# parameter is that record's class, and only core's `types.Option[Int]` is
+# `int | None`. Before, std.ffi knew types by short name and wrote
+# `o: Any | None = None`.
+
+[[step]]
+save = "geo.strata"
+text = '''
+from std.ffi use Python
+from std.json use Json
+
+/// A choice of this program's own, named like core's.
+pub type Option = { label: String }
+
+derive Json for Option
+
+/// The label, then the number or 0.
+pub fn pick(o: Option, fallback: types.Option[Int]) -> String {
+  o.label + to_string(fallback or 0)
+}
+
+derive Python for pick
+
+fn main() {
+  print(pick(Option { label: "a" }, None))
+}
+'''
+
+[[step]]
+strata = ["build", "geo.strata", "--lib"]
+has = ["built libgeo.dylib and geo.py"]
+
+[[step]]
+run = ["cat", "geo.py"]
+has = ["class Option:", "def pick(o: Option, fallback: int | None = None) -> str:"]

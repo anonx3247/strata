@@ -85,7 +85,7 @@ A trait's `model` ([the reference](language-reference.md#traits)) is the abstrac
 
 A trait's `invariant` refines the model of every implementing type. A value of the trait's type carries it as a refinement: a function taking `db: Db` knows it, and the new value of a `mut` argument is assumed to satisfy it. Each implementation's methods assume it for `self` and other `Self` parameters. They must preserve it in a `mut self` method and establish it for a result of type `Self`. A trait's `ensures` is proven in each `mut self` method.
 
-Contracts that name a model are assumed contracts (`(assumed: not checked when the program runs)`), because computing the abstraction at run time is what the implementation exists to avoid. One that `verify` neither proves nor refutes makes its function assumed (`≈`).
+A contract that names a model is checked like any other. A proven one is left out of the compiled code. One that `verify` doesn't prove is fuzzed and stays a run-time check, which computes the model (the implementation's `model` definition) before and after each call: `std.sqlite`'s `rows` reads every table's keys. Prove it, or write it `assumed` to trust it instead.
 
 ## Laws of statements and shared traits
 
@@ -544,7 +544,7 @@ lemma sum_natural(t: Tree)
 
 The `match` splits the proof into cases, one for each branch. In the `Node` case, the two recursive calls give `sum(left) >= 0` and `sum(right) >= 0`, and the value's refinement gives the rest.
 
-`assert e by lemma(args)` and `assert e by { steps }` use a proof inside a function or a lemma. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be lemma calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), nested `assert … by`, `if` and `match` case splits, and `calc` chains. A loop that adds up the sums of trees needs the lemma: plain `verify` sees through `sum` only two levels deep.
+`assert e by lemma(args)` and `assert e by { steps }` use a proof inside a function or a lemma. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be lemma calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), nested `assert … by`, `if` and `match` case splits, and `calc` chains. A loop that adds up the sums of trees needs the lemma: plain `verify` sees through `sum` only two levels deep. Past those levels `sum`'s results are any numbers to the solver, so a model it finds there may be no counterexample: a lemma over `sum` with no proof is open ("depends on what `sum` gives past the calls unfolded"), not refuted.
 
 ```rust
 fn total(ts: List[Tree]) -> Int where it >= 0 {
@@ -609,7 +609,7 @@ fn zeroed(d: Dict[Int, Int], ks: List[Int]) -> Dict[Int, Int]
 }
 ```
 
-Proofs are part of the stored code, but `strata view` hides them by default (see [Tools](tools-reference.md#proofs-in-views)). `assert … by`, `calc` and lemmas compile to nothing. A step that fails to prove is reported like any check (`not proven: assert sum(t) >= 0 by …`). A lemma is proven or it isn't: it is never fuzzed. A counterexample the solver finds is the lemma's verdict, unless the counterexample depends on something the solver doesn't model; then the lemma stays open.
+Proofs are part of the stored code, but `strata view` hides them by default (see [Tools](tools-reference.md#proofs-in-views)). `assert … by`, `calc` and lemmas compile to nothing. A step that fails to prove is reported like any check (`not proven: assert sum(t) >= 0 by …`). A lemma is proven or it isn't: it is never fuzzed. A counterexample the solver finds is the lemma's verdict, unless the counterexample depends on something the solver doesn't model (a recursive function's calls past those unfolded among them). Then the lemma's contract is evaluated on it: the counterexample stands if the contract fails, and otherwise the lemma stays open.
 
 ## Bugs the solver finds
 
@@ -654,7 +654,7 @@ built t: 7 runtime checks left out (proven by `strata verify`), 0 kept
 
 Trait methods are covered too; their proofs are stored under `verify`'s names for them (`Money.combine`). A proven division calls the runtime's division without its zero check.
 
-The whole standard library is proven, and the test `std_is_proven` keeps it that way. Its precompiled library leaves out the checks `verify` proves inside its functions: when the library is built (once per std and compiler, at first use or by `tools/release.sh`), std is verified, with no fuzzing, and its proofs go to the library's codegen. Verdicts come from the verdict cache when std didn't change, so this takes seconds after the first time. Checks on arguments and `requires` stay at each function's entry, because each calling program proves them or doesn't. A function with entry checks is also compiled without them (`K#unchecked`), and a call whose checks the caller proved calls that copy, both from a program and inside std (`matmul`'s calls of `dot_run_f64`). `--all-checks` compiles std with the program and keeps every check; `STRATA_STD_CHECKS=1` builds the library with every check. Checks that run in C (a string index, `split`'s separator) always remain.
+The whole standard library is proven, and the test `std_is_proven` keeps it that way. Its precompiled library leaves out the checks `verify` proves inside its functions: when the library is built (once per std and codegen version, `codegen.output_version`, at first use or by `tools/release.sh`), std is verified, with no fuzzing, and its proofs go to the library's codegen. Verdicts come from the verdict cache when std didn't change, so this takes seconds after the first time. Checks on arguments and `requires` stay at each function's entry, because each calling program proves them or doesn't. A function with entry checks is also compiled without them (`K#unchecked`), and a call whose checks the caller proved calls that copy, both from a program and inside std (`matmul`'s calls of `dot_run_f64`). `--all-checks` compiles std with the program and keeps every check; `STRATA_STD_CHECKS=1` builds the library with every check. Checks that run in C (a string index, `split`'s separator) always remain.
 
 ### Assumed contracts: trusted, never checked
 

@@ -1,6 +1,8 @@
 # verify keys a verdict on the definitions a module file holds, not on the
 # hashes its header gives: a body changed under an unchanged header is
 # proven again
+# (its own cache: verify's keys hold no path since #775, so a verdict of an
+# earlier run of the same text would be read back)
 [[step]]
 save = "p.strata"
 text = '''
@@ -13,6 +15,7 @@ fn word() -> String
 
 [[step]]
 strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
 has = ["✓ word "]
 
 [[step]]
@@ -20,6 +23,7 @@ run = ["perl", "-pi", "-e", "s/qzzzz/zzzzz/", "p.strata"]
 
 [[step]]
 strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
 has = ["✗ word ", "it = \"zzzzz\""]
 lacks = ["(cached)"]
 code = 1

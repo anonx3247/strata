@@ -59,7 +59,7 @@ fn main() {
 
 [[step]]
 strata = ["--file", "r.strata", "view", "main"]
-has = ["fn f(x: Many[Int]) -> Int"]
+has = ["fn f(x: List[Int] | Problem) -> Int"]
 
 [[step]]
 strata = ["run", "r.strata"]

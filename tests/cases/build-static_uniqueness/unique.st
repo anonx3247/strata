@@ -90,7 +90,7 @@ fn histogram(xs: List[Int]) -> Dict[Int, Int] {
   mut d := Dict[Int, Int] {}
   mut d.insert(0, 0)
   for x in xs {
-    mut d.insert(x % 3, (get(d, x % 3) ?? 0) + 1)
+    mut d.insert(x % 3, (get(d, x % 3) or 0) + 1)
   }
   d
 }

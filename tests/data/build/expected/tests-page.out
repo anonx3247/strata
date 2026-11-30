@@ -9,5 +9,6 @@
 ✓ numbers, flags and lists in braces
 
 9 passed, 0 failed
+warning: in `sorted`: `sorted` shadows core's `core.builtins.sorted`; core's is now written by its path
 
 --- exit 0

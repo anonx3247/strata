@@ -1,14 +1,24 @@
-# A `send` after this task closed its copy of the sender fails, though a
-# task's copy is still open (the value was sent).
+# A `send` after this block closed its copy of the sender is refused at
+# edit, and so is a task's `close` of a copy its spawner closed before
+# starting it (it never got one). (The runtime still faults on both, for
+# code the check doesn't see.)
 [[step]]
 save = "main.strata"
 from = "main.st"
 
 [[step]]
-strata = ["build", "main.strata", "-o", "prog"]
+strata = ["--file", "main.strata", "check"]
+fails = true
+has = ["error in main: `tx` is used after its `close`"]
 
 [[step]]
-run = ["./prog"]
-code = 101
-has = ["fault (Runtime): `send` after this task closed its copy of the sender"]
-stdout = ""
+save = "ended.strata"
+from = "ended.st"
+
+[[step]]
+strata = ["--file", "ended.strata", "check"]
+fails = true
+has = [
+  "error in main: `tx` is used after its `close`",
+  "error in main: `tx` is closed twice on one path",
+]

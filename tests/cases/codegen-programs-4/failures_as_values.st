@@ -41,9 +41,9 @@ fn main() -> Result[(), String] {
             TooBig { max } => max,
         }
     })
-    print(get([1, 2], 5) ?? 99)
-    print(get([1, 2], 1) ?? 99)
-    print(parse_int("12") ?? 0)
+    print(get([1, 2], 5) or 99)
+    print(get([1, 2], 1) or 99)
+    print(parse_int("12") or 0)
     n := parse("8")!
     print(n)
     bad := parse("nope")!

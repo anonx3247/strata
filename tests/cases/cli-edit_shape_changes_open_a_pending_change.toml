@@ -12,7 +12,7 @@ strata = ["init"]
 strata = ["edit"]
 text = '''
 fn number(s: String) -> Int {
-  parse_int(s) ?? 0
+  parse_int(s) or 0
 }
 
 fn tokenize(s: String) -> List[Int] {
@@ -33,7 +33,7 @@ test "tokens" {
 strata = ["edit", "-m", "number takes a base"]
 text = '''
 fn number(s: String, base: Int) -> Int {
-  parse_int(s) ?? base
+  parse_int(s) or base
 }
 
 fn tokenize(s: String) -> List[Int] {
@@ -61,7 +61,7 @@ strata = ["abort"]
 strata = ["edit"]
 text = '''
 fn number(s: String, base: Int) -> Int {
-  parse_int(s) ?? base
+  parse_int(s) or base
 }
 
 fn tokenize(s: String) -> List[Int] {
@@ -108,7 +108,7 @@ strata = ["abort"]
 strata = ["edit"]
 text = '''
 fn number(s: String, base: Int) -> Int {
-  parse_int(s) ?? true
+  parse_int(s) or true
 }
 '''
 fails = true

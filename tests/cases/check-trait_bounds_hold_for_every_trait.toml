@@ -77,7 +77,7 @@ has = [
   "error in list_obligation: calling `price`: `List[Item]` does not implement `Price`",
   "error in blanket_missing: calling `tagged`: `Plain` does not implement `Label`",
   "error in derivable_missing: calling `saved`: `Plain` does not implement `std.json.Json`",
-  "error in unhandled_result: call to `std.json.stringify`, argument 1: expected `std.json.JsonValue`, found `Result[std.json.JsonValue, String]`: handle its error (`!`, `!!`, `match`)",
+  "error in unhandled_result: call to `std.json.stringify`, argument 1: expected `std.json.JsonValue`, found `Result[std.json.JsonValue, String]`: handle its error (`!`, `except`, `match`)",
   "error in derivable_in_a_list: calling `saved`: `List[Plain]` does not implement `std.json.Json`",
 ]
 lacks = [

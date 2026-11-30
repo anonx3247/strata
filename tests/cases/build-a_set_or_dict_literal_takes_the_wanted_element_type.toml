@@ -1,0 +1,34 @@
+# A `Set { … }` or `Dict { … }` literal where a set or dict of sized
+# integers is wanted holds them: its integer literals are of the wanted
+# type, as a list literal's are.
+
+[[step]]
+save = "c.strata"
+text = '''
+fn total(s: Set[U8]) -> U8 {
+  mut t: U8 = 0
+  for x in s {
+    t = t + x
+  }
+  t
+}
+
+fn first(d: Dict[String, U8]) -> U8 = (get(d, "a") or 0) + (get(d, "b") or 0)
+
+fn main() {
+  print(total(Set { 200, 100 }))
+  print(first(Dict { "a": 250, "b": 10 }))
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "run"]
+stdout = "44\n4\n"
+
+[[step]]
+strata = ["--file", "c.strata", "build", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "44\n4\n"
