@@ -27,6 +27,25 @@ fn dtype(e: safetensors.Elements) -> String {
   }
 }
 
+/// Every 1024th byte of each 32-bit tensor read, as Python's measurement
+/// touches each page: the count of those words that are odd.
+fn touched(ts: List[safetensors.Tensor]) -> Int {
+  mut odd := 0
+  for t in ts {
+    match t.elements {
+      safetensors.Float32s(p) => {
+        mut i := 0
+        while i < len(p) {
+          odd += p[i].to_int() % 2
+          i += 256
+        }
+      },
+      _ => (),
+    }
+  }
+  odd
+}
+
 fn summary(ts: List[safetensors.Tensor]) {
   for t in ts {
     print(f"{t.name} {dtype(t.elements)} {t.shape} {first(t.elements)}")
@@ -72,6 +91,28 @@ fn main(process: Process) -> Int {
         },
       }
     },
+    ["load-mapped", input] => {
+      ts := safetensors.load_mapped(input) except e {
+        print("error: " + e)
+        return 1
+      }
+      print(f"{len(ts)} tensors, {touched(ts)} odd words read")
+      0
+    },
+    ["roundtrip-mapped", input, output] => {
+      ts := safetensors.load_mapped(input) except e {
+        print("error: " + e)
+        return 1
+      }
+      summary(ts)
+      match safetensors.save(output, ts) {
+        Ok(_) => 0,
+        Err(e) => {
+          print("error: " + e)
+          1
+        },
+      }
+    },
     ["load", input] => {
       ts := safetensors.load(input) except e {
         print("error: " + e)
@@ -91,7 +132,7 @@ fn main(process: Process) -> Int {
       },
     },
     _ => {
-      print("roundtrip IN OUT | load IN | make OUT")
+      print("roundtrip IN OUT | roundtrip-mapped IN OUT | load IN | load-mapped IN | make OUT")
       2
     },
   }

@@ -1,19 +1,13 @@
-// safetensors: the format's files read into packed arrays and written from
-// them. A file is the header's length (8 bytes, little-endian), the header
-// (JSON: each tensor's dtype, shape and byte offsets), then the bytes.
+// safetensors: the format's files read into packed arrays, or mapped and
+// viewed without a copy, and written from them. A file is the header's
+// length (8 bytes, little-endian), the header (JSON: each tensor's dtype,
+// shape and byte offsets), then the bytes.
 
-use io.bytes_io
-use io.float_io
-use io.word_io
-use io.half_io
-use io.long_io
-use io.int_io
-use io.length_io
-use io.text_io
+use io.file_io
 
 from std.json use JsonValue, Null, Boolean, Integer, Number, Text, Array, Object, parse, stringify
 
-from std.utf8 use decode
+from std.utf8 use decode, encode
 
 /// A tensor's elements, packed as the file holds them, row-major. 32-bit
 /// and 16-bit floats are held as their bits: the lab has no `f32`, `f16`
@@ -39,38 +33,71 @@ fn offset_limit() -> Int {
   1000000000000000
 }
 
-/// The tensors of the file at `path`, in the header's order.
+/// The tensors of the file at `path`, in the header's order, each read
+/// into an array of its own.
 pub fn load(path: String) -> Result[List[Tensor], String] {
-  fd := text_io.open_to_read(path) or {
+  fd := file_io.open_to_read(path) or {
     return Err(f"can't open {path}")
   }
   result := tensors_in(fd)
-  _ := text_io.closed(fd)
+  _ := file_io.closed(fd)
   result
 }
 
+/// The tensors of the file at `path`, in the header's order, each a view of
+/// the file mapped: nothing copied, the pages read when first touched. The
+/// mapping lasts as long as one of them.
+pub fn load_mapped(path: String) -> Result[List[Tensor], String] {
+  fd := file_io.open_to_read(path) or {
+    return Err(f"can't open {path}")
+  }
+  mapped := map_file(fd)
+  _ := file_io.closed(fd)
+  file := mapped or {
+    return Err(f"can't map {path}")
+  }
+  if len(file) < 8 {
+    return Err("no header length")
+  }
+  length := view_as(file, 0, 8, 0.to_u64()) or {
+    return Err("no header length")
+  }
+  n := length[0].to_int()
+  if n > header_limit() || 8 + n > len(file) {
+    return Err(f"a header of {n} bytes")
+  }
+  entries := header_entries(file[8..8 + n])!
+  mut tensors := []
+  for (name, value) in entries {
+    if name != "__metadata__" {
+      (dtype, shape, begin, end) := tensor_description(name, value)!
+      at := 8 + n + begin
+      if at + end - begin > len(file) {
+        return Err(f"`{name}` ends past the file")
+      }
+      elements := viewed_elements(file, dtype, at, at + end - begin) or {
+        return Err(f"`{name}`: its bytes aren't whole aligned elements of {dtype}")
+      }
+      mut tensors.push(Tensor { name, shape, elements })
+    }
+  }
+  Ok(tensors)
+}
+
 fn tensors_in(fd: I32) -> Result[List[Tensor], String] {
-  let length_zero: U64 = 0
-  mut length := packed(1, length_zero)
-  if !length_io.read_at(fd, mut length, 0) {
+  mut length := packed(1, 0.to_u64())
+  if !file_io.read_at(fd, mut length, 0) {
     return Err("no header length")
   }
   n := length[0].to_int()
   if n > header_limit() {
     return Err(f"a header of {n} bytes")
   }
-  let byte_zero: U8 = 0
-  mut header := packed(n, byte_zero)
-  if !bytes_io.read_at(fd, mut header, 8) {
+  mut header := packed(n, 0.to_u8())
+  if !file_io.read_at(fd, mut header, 8) {
     return Err("the file ends in its header")
   }
-  text := decode(to_list(header).map(b -> b.to_int())) or {
-    return Err("the header isn't UTF-8")
-  }
-  entries := match parse(text)! {
-    Object(fields) => fields,
-    _ => return Err("the header isn't an object"),
-  }
+  entries := header_entries(header)!
   mut tensors := []
   for (name, value) in entries {
     if name != "__metadata__" {
@@ -78,6 +105,17 @@ fn tensors_in(fd: I32) -> Result[List[Tensor], String] {
     }
   }
   Ok(tensors)
+}
+
+/// The header's entries, by tensor name.
+fn header_entries(header: Packed[U8]) -> Result[List[(String, JsonValue)], String] {
+  text := decode(to_list(header).map(b -> b.to_int())) or {
+    return Err("the header isn't UTF-8")
+  }
+  match parse(text)! {
+    Object(fields) => Ok(fields),
+    _ => Err("the header isn't an object"),
+  }
 }
 
 fn field(fields: List[(String, JsonValue)], key: String) -> Option[JsonValue] {
@@ -113,9 +151,9 @@ fn product(xs: List[Int]) -> Int {
   p
 }
 
-/// The tensor `name` describes, read from the file at `start` (the header's
-/// end) plus its offset.
-fn tensor_in(fd: I32, start: Int, name: String, value: JsonValue) -> Result[Tensor, String] {
+/// The dtype, shape and byte offsets entry `name` describes, its offsets
+/// checked against its shape.
+fn tensor_description(name: String, value: JsonValue) -> Result[(String, List[Int], Int, Int), String] {
   fields := match value {
     Object(f) => f,
     _ => return Err(f"`{name}` isn't an object"),
@@ -132,9 +170,20 @@ fn tensor_in(fd: I32, start: Int, name: String, value: JsonValue) -> Result[Tens
     _ => return Err(f"`{name}` has no data offsets"),
   }
   count := product(shape)
-  at := start + begin
-  if count < 0 || begin < 0 || at >= offset_limit() || end - begin != count * width(dtype) {
+  if count < 0 || begin < 0 || begin >= offset_limit() || end - begin != count * width(dtype) {
     return Err(f"`{name}`: {end - begin} bytes for {count} elements of {dtype}")
+  }
+  Ok((dtype, shape, begin, end))
+}
+
+/// The tensor `name` describes, read from the file at `start` (the header's
+/// end) plus its offset.
+fn tensor_in(fd: I32, start: Int, name: String, value: JsonValue) -> Result[Tensor, String] {
+  (dtype, shape, begin, end) := tensor_description(name, value)!
+  count := (end - begin) / max(width(dtype), 1)
+  at := start + begin
+  if count < 0 || at < 0 || at >= offset_limit() {
+    return Err(f"`{name}`: its offsets")
   }
   elements := read_elements(fd, dtype, count, at) or {
     return Err(f"`{name}`: can't read {count} elements of {dtype}")
@@ -155,40 +204,40 @@ fn width(dtype: String) -> Int {
 
 fn read_elements(fd: I32, dtype: String, count: Int where it >= 0, at: Int where it >= 0 && it < 1000000000000000) -> Option[Elements] {
   match dtype {
-    "F64" => {
-      let zero: Float = 0.0
-      mut p := packed(count, zero)
-      if float_io.read_at(fd, mut p, at) { Some(Float64s(p)) } else { None }
-    },
-    "F32" => {
-      let zero: U32 = 0
-      mut p := packed(count, zero)
-      if word_io.read_at(fd, mut p, at) { Some(Float32s(p)) } else { None }
-    },
-    "F16" | "BF16" => {
-      let zero: U16 = 0
-      mut p := packed(count, zero)
-      if half_io.read_at(fd, mut p, at) {
-        if dtype == "F16" { Some(Float16s(p)) } else { Some(BFloat16s(p)) }
-      } else {
-        None
-      }
-    },
-    "I64" => {
-      let zero: I64 = 0
-      mut p := packed(count, zero)
-      if long_io.read_at(fd, mut p, at) { Some(Int64s(p)) } else { None }
-    },
-    "I32" => {
-      let zero: I32 = 0
-      mut p := packed(count, zero)
-      if int_io.read_at(fd, mut p, at) { Some(Int32s(p)) } else { None }
-    },
-    "U8" => {
-      let zero: U8 = 0
-      mut p := packed(count, zero)
-      if bytes_io.read_at(fd, mut p, at) { Some(UInt8s(p)) } else { None }
-    },
+    "F64" => Some(Float64s(read_array(fd, count, at, 0.0)?)),
+    "F32" => Some(Float32s(read_array(fd, count, at, 0.to_u32())?)),
+    "F16" => Some(Float16s(read_array(fd, count, at, 0.to_u16())?)),
+    "BF16" => Some(BFloat16s(read_array(fd, count, at, 0.to_u16())?)),
+    "I64" => Some(Int64s(read_array(fd, count, at, 0.to_i64())?)),
+    "I32" => Some(Int32s(read_array(fd, count, at, 0.to_i32())?)),
+    "U8" => Some(UInt8s(read_array(fd, count, at, 0.to_u8())?)),
+    _ => None,
+  }
+}
+
+/// `count` elements of the type of `zero`, read from the file at `at`.
+fn read_array[T: Machine](fd: I32, count: Int where it >= 0, at: Int where it >= 0 && it < 1000000000000000, zero: T) -> Option[Packed[T]] {
+  mut p := packed(count, zero)
+  if file_io.read_at(fd, mut p, at) {
+    Some(p)
+  } else {
+    None
+  }
+}
+
+/// The bytes `i` to `j` of `file` viewed as elements of `dtype`.
+fn viewed_elements(file: Packed[U8], dtype: String, i: Int, j: Int) -> Option[Elements] {
+  if i < 0 || i > j || j > len(file) {
+    return None
+  }
+  match dtype {
+    "F64" => Some(Float64s(view_as(file, i, j, 0.0)?)),
+    "F32" => Some(Float32s(view_as(file, i, j, 0.to_u32())?)),
+    "F16" => Some(Float16s(view_as(file, i, j, 0.to_u16())?)),
+    "BF16" => Some(BFloat16s(view_as(file, i, j, 0.to_u16())?)),
+    "I64" => Some(Int64s(view_as(file, i, j, 0.to_i64())?)),
+    "I32" => Some(Int32s(view_as(file, i, j, 0.to_i32())?)),
+    "U8" => Some(UInt8s(view_as(file, i, j, 0.to_u8())?)),
     _ => None,
   }
 }
@@ -229,25 +278,24 @@ fn header_of(tensors: List[Tensor]) -> String {
 
 /// Writes `tensors` to a file at `path`, replacing it.
 pub fn save(path: String, tensors: List[Tensor]) -> Result[(), String] {
-  header := header_of(tensors)
-  fd := text_io.open_to_write(path) or {
+  header := to_packed(encode(header_of(tensors)).map(b -> b.wrap_u8()))
+  fd := file_io.open_to_write(path) or {
     return Err(f"can't write {path}")
   }
-  let length_zero: U64 = 0
-  mut length := packed(1, length_zero)
-  length[0] = byte_len(header).to_u64()
-  mut written := length_io.write_all(fd, length) && text_io.write_text(fd, header)
+  mut length := packed(1, 0.to_u64())
+  length[0] = len(header).to_u64()
+  mut written := file_io.write_all(fd, length) && file_io.write_all(fd, header)
   for t in tensors {
     written = written && match t.elements {
-      Float64s(p) => float_io.write_all(fd, p),
-      Float32s(p) => word_io.write_all(fd, p),
-      Float16s(p) | BFloat16s(p) => half_io.write_all(fd, p),
-      Int64s(p) => long_io.write_all(fd, p),
-      Int32s(p) => int_io.write_all(fd, p),
-      UInt8s(p) => bytes_io.write_all(fd, p),
+      Float64s(p) => file_io.write_all(fd, p),
+      Float32s(p) => file_io.write_all(fd, p),
+      Float16s(p) | BFloat16s(p) => file_io.write_all(fd, p),
+      Int64s(p) => file_io.write_all(fd, p),
+      Int32s(p) => file_io.write_all(fd, p),
+      UInt8s(p) => file_io.write_all(fd, p),
     }
   }
-  closed := text_io.closed(fd)
+  closed := file_io.closed(fd)
   if written && closed {
     Ok(())
   } else {
