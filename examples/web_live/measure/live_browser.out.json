@@ -1,0 +1,121 @@
+{
+ "patches observed": 154,
+ "toggle button kept across pushes": true,
+ "changes": [
+  {
+   "ms": 54885,
+   "uptime": "The server has been up 55 s.",
+   "round": "Verification round 9: 0 verdicts so far.",
+   "verdicts": []
+  },
+  {
+   "ms": 55368,
+   "uptime": "The server has been up 56 s.",
+   "round": "Verification round 9: 0 verdicts so far.",
+   "verdicts": []
+  },
+  {
+   "ms": 55370,
+   "uptime": "The server has been up 56 s.",
+   "round": "Verification round 9: 1 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)"
+   ]
+  },
+  {
+   "ms": 55826,
+   "uptime": "The server has been up 56 s.",
+   "round": "Verification round 9: 2 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)"
+   ]
+  },
+  {
+   "ms": 56338,
+   "uptime": "The server has been up 56 s.",
+   "round": "Verification round 9: 3 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)",
+    "MemLedger.withdraw\u2713 MemLedger.withdraw       proven (10 checks) (cached)"
+   ]
+  },
+  {
+   "ms": 56370,
+   "uptime": "The server has been up 57 s.",
+   "round": "Verification round 9: 3 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)",
+    "MemLedger.withdraw\u2713 MemLedger.withdraw       proven (10 checks) (cached)"
+   ]
+  },
+  {
+   "ms": 56870,
+   "uptime": "The server has been up 57 s.",
+   "round": "Verification round 9: 4 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)",
+    "MemLedger.withdraw\u2713 MemLedger.withdraw       proven (10 checks) (cached)",
+    "MemLedger.deposit\u2713 MemLedger.deposit        proven (7 checks) (cached)"
+   ]
+  },
+  {
+   "ms": 57371,
+   "uptime": "The server has been up 58 s.",
+   "round": "Verification round 9: 4 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)",
+    "MemLedger.withdraw\u2713 MemLedger.withdraw       proven (10 checks) (cached)",
+    "MemLedger.deposit\u2713 MemLedger.deposit        proven (7 checks) (cached)"
+   ]
+  },
+  {
+   "ms": 58372,
+   "uptime": "The server has been up 59 s.",
+   "round": "Verification round 9: 4 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)",
+    "MemLedger.withdraw\u2713 MemLedger.withdraw       proven (10 checks) (cached)",
+    "MemLedger.deposit\u2713 MemLedger.deposit        proven (7 checks) (cached)"
+   ]
+  },
+  {
+   "ms": 59373,
+   "uptime": "The server has been up 60 s.",
+   "round": "Verification round 9: 4 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)",
+    "MemLedger.withdraw\u2713 MemLedger.withdraw       proven (10 checks) (cached)",
+    "MemLedger.deposit\u2713 MemLedger.deposit        proven (7 checks) (cached)"
+   ]
+  },
+  {
+   "ms": 60373,
+   "uptime": "The server has been up 61 s.",
+   "round": "Verification round 9: 4 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)",
+    "MemLedger.withdraw\u2713 MemLedger.withdraw       proven (10 checks) (cached)",
+    "MemLedger.deposit\u2713 MemLedger.deposit        proven (7 checks) (cached)"
+   ]
+  },
+  {
+   "ms": 61374,
+   "uptime": "The server has been up 62 s.",
+   "round": "Verification round 9: 4 verdicts so far.",
+   "verdicts": [
+    "sweep\u2713 sweep                    proven (10 checks) (cached)",
+    "balance_in\u2713 balance_in               proven (1 check) (cached)",
+    "MemLedger.withdraw\u2713 MemLedger.withdraw       proven (10 checks) (cached)",
+    "MemLedger.deposit\u2713 MemLedger.deposit        proven (7 checks) (cached)"
+   ]
+  }
+ ]
+}

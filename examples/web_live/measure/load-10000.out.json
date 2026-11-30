@@ -1,0 +1,61 @@
+{
+ "pages": 10000,
+ "opened": 4879,
+ "seconds to open": 120.4,
+ "server rss MB before": 3.2,
+ "server rss MB with pages open": 116.2,
+ "server rss MB after pushes": 117.8,
+ "pushes": [
+  {
+   "pages reached": 4877,
+   "first ms": 2.3,
+   "median ms": 44.9,
+   "all reached ms": 97.1
+  },
+  {
+   "pages reached": 4877,
+   "first ms": 0.3,
+   "median ms": 34.1,
+   "all reached ms": 94.4
+  },
+  {
+   "pages reached": 4878,
+   "first ms": 0.4,
+   "median ms": 33.8,
+   "all reached ms": 87.9
+  },
+  {
+   "pages reached": 4878,
+   "first ms": 0.4,
+   "median ms": 36.0,
+   "all reached ms": 105.2
+  }
+ ],
+ "errors": [],
+ "error count": 0,
+ "server files": {
+  "total": 4997,
+  "tcp": 4978,
+  "listen backlog full?": 1
+ },
+ "listen queue": [
+  "0/0/128        127.0.0.1.8745         "
+ ],
+ "failures": [
+  "9.0 s: TimeoutError(60, \"Connect call failed ('127.0.0.1', 8745)\")",
+  "9.1 s: TimeoutError(60, \"Connect call failed ('127.0.0.1', 8745)\")",
+  "9.1 s: TimeoutError(60, \"Connect call failed ('127.0.0.1', 8745)\")"
+ ],
+ "failure count": 1898,
+ "at first failure": [
+  {
+   "opened": 4803,
+   "tcp states on the port": {
+    "ESTABLISHED": 9806,
+    "LISTEN": 1,
+    "TIME_WAIT": 1
+   },
+   "server tcp files": 4904
+  }
+ ]
+}

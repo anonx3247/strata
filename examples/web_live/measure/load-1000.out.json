@@ -1,0 +1,30 @@
+{
+ "pages": 1000,
+ "opened": 1000,
+ "seconds to open": 0.5,
+ "server rss MB before": 3.2,
+ "server rss MB with pages open": 45.9,
+ "server rss MB after pushes": 48.5,
+ "pushes": [
+  {
+   "pages reached": 1000,
+   "first ms": 0.5,
+   "median ms": 6.9,
+   "all reached ms": 13.7
+  },
+  {
+   "pages reached": 1000,
+   "first ms": 0.3,
+   "median ms": 7.2,
+   "all reached ms": 13.9
+  },
+  {
+   "pages reached": 1000,
+   "first ms": 0.3,
+   "median ms": 7.6,
+   "all reached ms": 14.6
+  }
+ ],
+ "errors": [],
+ "streams closed": 0
+}
