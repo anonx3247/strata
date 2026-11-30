@@ -76,6 +76,26 @@ pub fn empty_library() -> Library {
   mut table.insert("Integer.add", IntegerAdd)
   mut table.insert("Integer.multiply", IntegerMultiply)
   mut table.insert("Integer.less_equal", LessEqual)
+  for axiom in [
+    AddAssociative,
+    AddCommutative,
+    AddZero,
+    MultiplyAssociative,
+    MultiplyCommutative,
+    MultiplyOne,
+    MultiplyZero,
+    Distributive,
+    AddNegation,
+    LessEqualReflexive,
+    LessEqualTransitive,
+    LessEqualAntisymmetric,
+    LessEqualTotal,
+    LessEqualAdd,
+    LessEqualMultiply,
+    LessEqualCancel,
+  ] {
+    mut table.insert(f"Integer.{axiom_name(axiom)}", Axiom(axiom))
+  }
   Library { environment: empty_environment(), table, constant_names: [], inductive_names: [], constructor_names: [] }
 }
 
@@ -334,3 +354,25 @@ pub fn failed(_library: Library, _step: String, _goal: Goal, _reason: String) ->
 pub fn refused_goal(_library: Library, _step: String, _goal: Goal, _error: KernelError) -> ProofError {
   failed(_library, _step, _goal, explain(_library, _error))
 }
+
+/// Every way the library grows is `kernel_core`'s: the environment it gives is the one `define` gives.
+law with_constant_agrees(library, larger: Library, name: String, statement, value: Term)
+  requires with_constant(library, name, statement, value) == Ok(larger)
+  holds define(library.environment, statement, value) == Ok((larger.environment, constant_count(library.environment)))
+
+/// A definition written with names is added as the terms its names resolve to.
+law with_definition_agrees(library, larger: Library, name: String, statement, value: Named, resolved_statement, resolved_value: Term)
+  requires with_definition(library, name, statement, value) == Ok(larger)
+    && resolve(library, [], statement) == Ok(resolved_statement)
+    && resolve(library, [], value) == Ok(resolved_value)
+  holds with_constant(library, name, resolved_statement, resolved_value) == Ok(larger)
+
+/// A declaration is added by `declare`.
+law with_declaration_agrees(library, larger: Library, name: String, statement: Named, resolved: Term)
+  requires with_declaration(library, name, statement) == Ok(larger) && resolve(library, [], statement) == Ok(resolved)
+  holds declare(library.environment, resolved) == Ok((larger.environment, constant_count(library.environment)))
+
+/// Naming never changes the environment: a library that fails to grow leaves no trace, and one that grows holds every earlier name.
+law names_are_kept(library, larger: Library, name: String, statement, value: Term, earlier: String)
+  requires with_constant(library, name, statement, value) == Ok(larger) && earlier != name
+  holds larger.table.get(earlier) == library.table.get(earlier)

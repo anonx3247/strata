@@ -1,7 +1,7 @@
 //! Rewriting a goal with equalities: full reduction, matching a law's left side inside a statement, and the proof term of each rewrite, built on the equality recursor. Untrusted: `kernel_core` checks the terms it builds.
 use kernel_core.{
   Term, Sort, Variable, Pi, Lambda, Apply, Constant, Equal, Reflexive, EqualRecursor, KernelError, OutOfFuel,
-  Environment, weak_head, infer, sort_of, spine, apply, lift, instantiate, equal, default_fuel,
+  Environment, weak_head, convertible, infer, sort_of, spine, apply, lift, instantiate, equal, default_fuel,
 }
 use names.{Library, ProofError, Goal, failed, refused_goal}
 
@@ -356,3 +356,12 @@ pub fn rewritten(_rewrites: List[Rewrite], _proof: Term, _symmetric: Term) -> Te
   }
   proof
 }
+
+/// A normal form is equal by definition to the term it came from.
+law normal_form_is_convertible(environment: Environment, term, normal: Term, fuel: Int)
+  requires normalize(environment, term, fuel) == Ok(normal)
+  holds convertible(environment, term, normal, default_fuel) == Ok(true)
+
+/// Putting the target back where it was taken out gives the term back.
+law abstracted_then_instantiated(term, target: Term)
+  holds instantiate(abstracted(term, target, 0), target, 0) == term

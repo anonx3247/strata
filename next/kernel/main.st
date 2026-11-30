@@ -6,10 +6,10 @@ use kernel_core.{
   LessEqualReflexive, LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd,
   LessEqualMultiply, LessEqualCancel, Environment, InductiveGroup, InductiveDeclaration, ConstructorDeclaration,
   empty_environment, constant_count, inductive_count, constant_statement, constant_value, infer, check, sort_of,
-  prove, define, declare, add_inductives, axiom_statement, lift, instantiate, default_fuel,
+  prove, define, declare, add_inductives, axiom_statement, lift, instantiate, default_fuel, statement_of, proof_of,
 }
 use names.{Named, Name, Number, Exactly, Library, ProofError, call, for_all, function_of, implies, equals, resolve, show}
-use library.{base_library}
+use integers.{full_library}
 use steps.{
   Step, Simplify, Fact, Unfold, Witness, Assume, Trust, Lemma, Calc, Decide, Match, Arm, CalcLink, IsEqual,
   IsLessEqual, Arithmetic, Nonlinear, Bits, Compute, Auto, proven,
@@ -263,6 +263,135 @@ fn step_laws(_library: Library, mut failures: Int) -> Library {
   library
 }
 
+fn plus(_left: Named, _right: Named) -> Named {
+  call("Integer.add", [_left, _right])
+}
+
+fn times(_left: Named, _right: Named) -> Named {
+  call("Integer.multiply", [_left, _right])
+}
+
+fn at_most(_left: Named, _right: Named) -> Named {
+  call("Integer.less_equal", [_left, _right])
+}
+
+/// Linear integer arithmetic: equalities by normal forms, inequalities from hypotheses, and false statements refused.
+fn integer_laws(_library: Library, mut failures: Int) -> Library {
+  integer: Named = Name("Integer")
+  a := Name("a")
+  b := Name("b")
+  c := Name("c")
+  three := [("a", integer), ("b", integer), ("c", integer)]
+  by_arithmetic := [Decide(Arithmetic)]
+  mut library := law_added(
+    _library,
+    "Integer.add_zero_by_arithmetic",
+    for_all([("a", integer)], equals(integer, plus(a, Number(0)), a)),
+    by_arithmetic,
+    mut failures,
+  )
+  library = law_added(
+    library,
+    "Integer.add_commutative_by_arithmetic",
+    for_all([("a", integer), ("b", integer)], equals(integer, plus(a, b), plus(b, a))),
+    by_arithmetic,
+    mut failures,
+  )
+  library = law_added(
+    library,
+    "Integer.rearranged",
+    for_all(
+      three,
+      equals(integer, plus(times(Number(2), plus(a, b)), c), plus(plus(c, times(b, Number(2))), plus(a, a))),
+    ),
+    by_arithmetic,
+    mut failures,
+  )
+  library = law_added(
+    library,
+    "Integer.cancelled",
+    for_all([("a", integer), ("b", integer)], equals(integer, plus(plus(a, b), times(Number(-1), b)), a)),
+    [Decide(Auto)],
+    mut failures,
+  )
+  library = law_added(
+    library,
+    "Integer.bounds_chain",
+    for_all(
+      three + [("first", at_most(a, b)), ("second", at_most(b, c))],
+      at_most(a, plus(c, Number(1))),
+    ),
+    by_arithmetic,
+    mut failures,
+  )
+  library = law_added(
+    library,
+    "Integer.doubled_bound",
+    for_all(
+      three + [("first", at_most(times(Number(2), a), b)), ("second", at_most(b, times(Number(2), c)))],
+      at_most(a, c),
+    ),
+    by_arithmetic,
+    mut failures,
+  )
+  library = law_added(
+    library,
+    "Integer.equality_as_bound",
+    for_all(
+      [("a", integer), ("b", integer), ("equal", equals(integer, a, b))],
+      at_most(plus(a, Number(1)), plus(b, Number(2))),
+    ),
+    by_arithmetic,
+    mut failures,
+  )
+  library = law_added(
+    library,
+    "Integer.squeezed",
+    for_all(
+      [("a", integer), ("b", integer), ("first", at_most(a, b)), ("second", at_most(b, a))],
+      equals(integer, plus(a, a), plus(b, b)),
+    ),
+    by_arithmetic,
+    mut failures,
+  )
+  library = law_added(
+    library,
+    "Integer.from_contradiction",
+    for_all([("a", integer), ("b", integer), ("absurd", at_most(plus(a, Number(1)), a))], at_most(b, Number(3))),
+    by_arithmetic,
+    mut failures,
+  )
+  law_refused(
+    library,
+    "false: a <= a - 1",
+    for_all([("a", integer)], at_most(a, plus(a, Number(-1)))),
+    by_arithmetic,
+    mut failures,
+  )
+  law_refused(
+    library,
+    "false: a + b == a",
+    for_all([("a", integer), ("b", integer)], equals(integer, plus(a, b), a)),
+    by_arithmetic,
+    mut failures,
+  )
+  law_refused(
+    library,
+    "false: a <= b gives b <= a",
+    for_all([("a", integer), ("b", integer), ("first", at_most(a, b))], at_most(b, a)),
+    by_arithmetic,
+    mut failures,
+  )
+  law_refused(
+    library,
+    "false: a <= b gives b <= a, by auto",
+    for_all([("a", integer), ("b", integer), ("first", at_most(a, b))], at_most(b, a)),
+    [Decide(Auto)],
+    mut failures,
+  )
+  library
+}
+
 fn n_of() -> Named {
   Name("n")
 }
@@ -443,18 +572,30 @@ fn kernel_laws(_library: Library, mut failures: Int) {
   }
   expected("inferred_type_checks, for each constant's value", typed, mut failures)
   expected("define_keeps_constants and define_adds_its_constant, for each constant", kept, mut failures)
+  restated := match proven(
+    _library,
+    "restated",
+    for_all([("a", natural())], equals(natural(), sum(Name("zero"), Name("a")), Name("a"))),
+    [Decide(Compute)],
+  ) {
+    Ok(result) => prove(_library.environment, statement_of(result.1), proof_of(result.1)) == Ok(result.1) && constant_statement(result.0.environment, constant_count(environment)) == Ok(statement_of(result.1)),
+    Err(_) => false,
+  }
+  expected("steps_agree_with_kernel and theorem_is_well_typed, on a law", restated, mut failures)
   sample := Pi { domain: Sort(0), body: Apply { function: Variable(3), argument: Variable(0) } }
   expected("instantiate_undoes_lift, on a sample", instantiate(lift(sample, 1, 0), Sort(2), 0) == sample, mut failures)
 }
 
-fn main() -> Int {
+/// How many goals went wrong, over the whole program.
+fn failures_of_all() -> Int {
   mut failures := 0
-  match base_library() {
+  match full_library() {
     Ok(base) => {
       print_line(f"base library: {constant_count(base.environment)} constants, {inductive_count(base.environment)} inductive types")
       naturals := natural_laws(base, mut failures)
       lists := list_laws(naturals, mut failures)
-      library := step_laws(lists, mut failures)
+      stepped := step_laws(lists, mut failures)
+      library := integer_laws(stepped, mut failures)
       false_statements(library, mut failures)
       kernel_refusals(library, mut failures)
       kernel_laws(library, mut failures)
@@ -464,6 +605,16 @@ fn main() -> Int {
       failures += 1
     },
   }
+  failures
+}
+
+fn main() -> Int {
+  failures := failures_of_all()
   print_line(f"{failures} failures")
   failures
+}
+
+/// Every goal is proven, every false statement refused, and every law holds on its examples.
+test kernel_goals {
+  assert failures_of_all() == 0
 }
