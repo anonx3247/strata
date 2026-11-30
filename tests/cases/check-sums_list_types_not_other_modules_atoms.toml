@@ -7,7 +7,7 @@ save = "a.strata"
 text = '''
 type Later = { at: Int }
 
-type Reply =
+type Response =
   | None
   | Later
 
@@ -19,19 +19,19 @@ fn main() {
 [[step]]
 strata = ["--file", "a.strata", "check"]
 fails = true
-has = ["`Reply` lists `None`, an atom of `core.types`: a union may hold another module's whole type, not one of its atoms"]
+has = ["`Response` lists `None`, an atom of `core.types`: a union may hold another module's whole type, not one of its atoms"]
 
 [[step]]
 save = "b.strata"
 text = '''
 type Waiting = { at: Int }
 
-type Reply =
+type Response =
   | Waiting
   | Gone
   | Maybe(Option[Int])
 
-fn gone() -> Reply {
+fn gone() -> Response {
   Gone
 }
 
