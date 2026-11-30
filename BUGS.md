@@ -175,34 +175,14 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.check.type_errors_with, instantiated, typed, lambdas_typed, holes_of, mark_field_reads, own_methods_resolved, spreads_resolved, field_typing. Source: review checker. Confidence: sure.
 - [ ] **Trait obligations are not tracked in packages.** `ast.TraitDef(t) => if d.module == "" { own_traits.insert }`, with the comment "In a package, names are qualified in ways the obligations don't follow." In a package, `own_trait_of` always gives `None`, so a trait method used as a function (`price(x)`, `xs.map(price)`) is `TAny`, and `true.price()` makes no obligation.
   Where: compiler.check.type_errors_with (`own_traits`), own_trait_of, trait_fn_of. Source: review checker. Confidence: sure.
-- [ ] **Float coverage ignores NaN.** The atoms are intervals from -inf to +inf and points between them. No atom stands for NaN (the file has no mention of NaN). `match x { x where x < 0.0 => …, x where x >= 0.0 => … }` is judged exhaustive, but NaN fails both comparisons and reaches `no match arm`.
-  Where: compiler.check.atoms (TFloat), sample, real_holds. Source: review checker. Confidence: likely.
-- [ ] **Known: a match on a value the checker doesn't type is covered by no one.** A method of a std type the checker doesn't see (`SortedDict.get`) or a built-in method it doesn't type (`xs.first()`) gives `TAny`, and `coverage_checked` skips `TAny`: `match xs.first() { Some(x) => x }` passes `check`, and `verify` skips the function ("not covered by compiler/smt yet: the method `first`").
-  Where: compiler.check.coverage_checked, infer_method. Source: review checker; ledger C20. Confidence: sure.
-- [ ] **Known: a generic `List` overload and a `String` overload let a call that fits neither pass.** IDEAS.md line ~2535: "`xs["a"]` on a `List[Int]` … fixed on branch `std-math`, #573, not on main". Assumed still present at v0.5.0.
-  Where: compiler.check.builtin_call / fitting_builtins. Source: review checker; ledger C2 (fixed only on unmerged #573). Confidence: sure.
-- [ ] **Known: core is never type-checked.** IDEAS.md line ~2558: "`strata --file core check` only decodes core's files; it never type-checks core's code". Not claimed fixed.
-  Where: main / check entry for `--file core`. Source: review checker; ledger C18. Confidence: sure.
 - [ ] **`noalloc` trusts every receiver it can't type.** `TList(_) | TAny | TVar(_) => ()` for loops, `TAny` for method receivers, and `_ => None` for arithmetic.
   Where: compiler.check.noalloc_typed, allocating_arith. Source: review checker. Confidence: sure.
 - [ ] **A `T: Json` bound on a generated call is not checked.** Calls of `std.python.argument[T: Json]` pass with types that are not `Json`. Rechecked in checker-holes-3: a written call's bound is checked, by full path too (`std.http.ok_json(Plain { n: 1 })`: "`Plain` does not implement `std.json.Json`"), and `capabilities.python_errors` refuses a parameter with no JSON form first, so the generated call is reached only through python_errors' short names: with the root module's own `trait Json` implemented by `Plain`, `extern python "m" fn f(p: Plain)` passes `check` and the generated `std.python.argument(p)` is not refused either. Adding the generated calls' names to `main.std_roots` (so std.python's private functions are loaded) did not change that; the cause in the typed pass is not found.
   Where: checker (the lowered `extern python` body's call, `check.infer_call` bounds); capabilities.python_errors. Source: ledger C4 (#495); checker-holes-3. Confidence: sure of the behaviour, not of the place.
 - [ ] **A type nothing fixes stays `_`, and `==`/hashing skip it.** A `_` part of a value is compared as `true`; there is no error for a value with a `_` part that is made.
   Where: checker / codegen. Source: ledger C16 (#563, #565 partial). Confidence: likely.
-- [ ] **Names of builtins break models and methods.** A trait model named `keys` is never read through the model; a user `fn insert` breaks `mut self.all.insert(..)` in an impl; `Set[KeyValue] {}` (a set of a union) doesn't type-check.
-  Where: checker. Source: ledger C19. Confidence: likely.
-- [ ] **A `comptime` parameter is `TAny`.** `fn_inferred` gives it `TAny` ("worked on while compiling: not modelled"), so a union asked for of it passes unchecked. Three comparisons in std: `std.orm.key_value` (twice) and `impl std.sqlite.Sql for Option[T]`, the last of the 18 that #628 let through as unknown. Typing it needs dependent parameters: `comptime t: Type` typed as its declared type, `x: t` as an opaque type named by `t`, `match comptime t { Int => … }` arms substituting the arm's type for `t` in the environment (`Option[y]` binding `y` as a type parameter), and a call instantiating `t` in the later parameters' types with the type its argument names (`key_value(y, v)`).
-  Where: compiler.check.fn_inferred (`p.compile_time`). Source: checker-narrowing. Confidence: sure.
-- [ ] **A coverage message names a list of functions `_`.** `match xs { Some(_) => 1, None => 0 }` on a `List[(Int) -> Int]` reports "non-exhaustive match on `_`: `[]` is not covered" (and both arms unreachable) besides the pattern errors.
-  Where: compiler.check.cover_of / check_coverage (the scrutinee's type text). Source: checker-silent. Confidence: sure.
 - [ ] **The "can't be passed as a value" rule only sees generic functions among `decls`.** `on_type` is built from `decls` only. A generic function in `lib` that calls `T.empty()` and is passed as a value is never reported. That includes a definition of the same package that the check cache (main.loaded_check) put in `lib` because it was already checked.
   Where: compiler.check.type_errors_with (`on_type`). Source: review checker. Confidence: sure.
-- [ ] **Known: a non-exhaustive error is reported against the wrong function on a rejected edit.** IDEAS.md "Known gaps" (line ~2532): "On a rejected edit, non-exhaustive-match errors are reported against the wrong functions (e.g. `lint.refined_by` …)". No PR claims a fix.
-  Where: compiler.exhaustive / main error labelling. Source: review checker; ledger C11. Confidence: sure.
-- [ ] **Known: what is left of a mixed union isn't narrowed after its variants are matched.** IDEAS.md "Known gaps" line ~2529 (std-net). Not claimed fixed.
-  Where: compiler.check.arm_members / arm_variants. Source: review checker; ledger C9. Confidence: sure.
-- [ ] **Known: `List[B[M]] =>` refused for a local generic record.** IDEAS.md line ~2530 (std-pages): "unknown constructor `M` in pattern". Not claimed fixed.
-  Where: compiler.check.cover_of / declarations.pattern_errors. Source: review checker; ledger C10. Confidence: sure.
 - [ ] **`unused.members` types field reads with the second, weaker inference.** `field_typing` builds `types_of(all)` and `methods_of(all)` with no core code traits (see the table finding), so more receivers are `TAny`. That counts as "read of every record" (`None => true`): conservative.
   Where: compiler.unused.members, check.field_typing / field_reads. Source: review checker. Confidence: sure.
 - [ ] **The lint rewrite renames `it` by substitution.** A refinement conjunct that holds a lambda with its own `it`, or that names a variable called like the parameter, would be captured or renamed wrongly when it is moved into a `requires`.
@@ -215,23 +195,15 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: checker. Source: ledger C21 (#416). Confidence: likely.
 - [ ] **`build --no-verify` prints no warnings.** Warnings are lost when verification is skipped.
   Where: build. Source: ledger C24 (#459). Confidence: possible.
-- [ ] **A union of type parameters given a union before they are fixed is refused.** `fn same[T, E](v: T | E, t: T, e: E)` called as `same(x, 0, "")` with `x: Int | String` is "a value of `Int` fits more than one member of `_ | _`": the arguments are checked in order, and when `v` is, `T` and `E` are still open. With `v` last it checks.
-  Where: check.members_fit / open_member (arguments unified in order in the call's inference). Source: generic-unions PR. Confidence: sure.
-- [ ] **A record's fields have no `pub` of their own.** Outside its module, a `pub` record shows every field and a private record none.
-  Where: check.closed_fields, check.Types.private. Source: PR #649. Confidence: sure.
 
 - [ ] **A lambda given to `map`, `filter` or `fold` inside a `scope` may spawn.** The `scope` rule treats those calls' lambdas as run before the call returns (comprehensions are made of them), which holds for a list. On an iterator, `map` is lazy: `scope { it.map(x -> spawn f(x)) }` returned from the scope would start tasks later. A user function named `map` gets the same pass. The pass can't tell a comprehension from a written call: `desugar.core_refs_kept` gives a comprehension's `$core:map` back its own name, `map`, before `capabilities` runs, so keeping only `$core:` calls refuses every `[spawn f(x) for x in xs]` (tried in checker-holes-3). A fix needs the first argument's type (the typed pass), or the comprehension marked in the tree.
   Where: compiler.capabilities.walk (the `Call` arm); desugar.core_refs_kept. Source: checker-holes-2; checker-holes-3. Confidence: sure.
-- [ ] **`useful` calls an arm reachable past depth 12.** `missing` now goes to depth 200 and reports a match nested deeper than that as too deep to decide; `useful` still answers "useful" past 12, so an unreachable arm that deep is not reported.
-  Where: compiler.check.useful. Source: checker-holes-2. Confidence: sure.
 - [ ] **Methods of an inherent `impl` that are never called aren't reported.** `impl Shelf { fn never_called(self) -> Int { 3 } }` in a script gives no warning, while an unused function does (`` `takes` is never used``).
   Where: unused (methods of inherent impls). Source: old IDEAS.md, "Unused definitions"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **An integer literal in a `Set {}` or `Dict {}` literal given to a typed parameter stays an `Int`.** `takes(Set { 1 })` with `fn takes(s: Set[U8])`: "call to `takes`, argument 1: expected `Set[U8]`, found `Set[Int]`".
   Where: check (expected types into collection literals). Source: old IDEAS.md, "Integers and floats"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **Narrowing by a proven `ensures`: a field read of a variable bound from an undecided call is an error, and a trait's default method isn't narrowed.** (A match on a method the checker doesn't type is the "Known:" entry above.)
   Where: check (narrowing of results). Source: old IDEAS.md, "Proven ensures narrow the result". Confidence: not rechecked.
-- [ ] **List length conditions in unions are only "empty" or "not empty".**
-  Where: check (variants as types). Source: old IDEAS.md, "Unions, variants as types". Confidence: not rechecked.
 - [ ] **An operator call of two literals is an `Int` where a builtin wants an `I64`.** In the runtime's own check (`main.core_rt_text`), `raw_alloc(1024 * 24)` is refused; a plain function's argument is fine. core.rt writes `raw_alloc(24576)`.
   Where: check (literal types in operator calls given to builtins). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: not rechecked.
 - [ ] **`select` and `race` bodies aren't checked, nor `close` on every path, and `Task` isn't in written types.** `compiler/check` doesn't look inside `select`/`race`.
