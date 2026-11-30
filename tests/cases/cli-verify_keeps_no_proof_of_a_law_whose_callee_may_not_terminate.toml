@@ -17,7 +17,9 @@ fn g(n: Int) -> Int
 
 law l(n: Int)
   requires n >= 0
-  ensures g(n) >= 0
+  ensures g(n) >= 0 {
+  auto(g(n))
+}
 '''
 
 [[step]]
@@ -40,7 +42,9 @@ fn g(n: Int) -> Int
 
 law l(n: Int)
   requires n >= 0
-  ensures g(n) >= 0
+  ensures g(n) >= 0 {
+  auto(g(n))
+}
 '''
 
 [[step]]

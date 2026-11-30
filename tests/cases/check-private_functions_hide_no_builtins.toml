@@ -34,7 +34,7 @@ fn main() {
 
 [[step]]
 strata = ["run"]
-out = "2\n99\n"
+stdout = "2\n99\n"
 
 [[step]]
 save = "main.strata"
@@ -50,7 +50,7 @@ fn main() {
 
 [[step]]
 strata = ["run"]
-out = "2\n99\n"
+stdout = "2\n99\n"
 
 # its own module still calls it
 [[step]]

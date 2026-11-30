@@ -1,0 +1,25 @@
+# A method of an inherent `impl` of a private type that nothing calls is
+# reported, as an unused function is; one called, through a value or the
+# type, or named with `_`, is not.
+
+[[step]]
+save = "c.strata"
+text = '''
+type Shelf = { n: Int }
+
+impl Shelf {
+  fn never_called(self) -> Int { 3 }
+  fn _kept(self) -> Int { 4 }
+  fn counted(self) -> Int { self.n }
+  fn empty() -> Shelf { Shelf { n: 0 } }
+}
+
+fn main() {
+  print(Shelf.empty().counted())
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "check"]
+has = ["warning: method `never_called` of `Shelf` is never used (remove it, or name it `_never_called`)"]
+lacks = ["`_kept`", "`counted`", "`empty`"]

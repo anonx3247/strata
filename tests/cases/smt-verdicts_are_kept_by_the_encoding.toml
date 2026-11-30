@@ -1,6 +1,6 @@
 # verify's verdicts are kept under the encoding chosen too: `reply`,
 # proven with `STRATA_QUANTIFIERS=forall`, is not then reported proven
-# (cached) by a run with the default encoding, which needs a lemma for it.
+# (cached) by a run with the default encoding, which needs a law for it.
 
 [[step]]
 save = "t.strata"

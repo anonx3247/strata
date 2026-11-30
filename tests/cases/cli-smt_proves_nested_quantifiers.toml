@@ -3,7 +3,7 @@
 # over earlier messages, an `any` over their calls). By default facts about
 # every element are stated per instance, and the instances these results
 # need (the input's fact at the result's witness, and the inner `any`'s
-# witness inside it) aren't made: they need a lemma, are fuzzed, and are
+# witness inside it) aren't made: they need a law, are fuzzed, and are
 # never proven. A result answering no call, or before its call, is refuted.
 # Under `STRATA_QUANTIFIERS=forall` the facts are `forall`s and z3 proves
 # a result found through a `requires`.
@@ -96,7 +96,7 @@ has = [
   "~ reply                    fuzzed",
   "~ reply_last               fuzzed",
   "~ prefix                   fuzzed",
-  "needs a lemma",
+  "needs a law",
   "✗ stray                    Refinement violation (found by the",
   "✗ early                    Refinement violation (found by the",
 ]

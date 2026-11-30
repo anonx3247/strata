@@ -1,0 +1,30 @@
+# A view without `--proofs` leaves laws out and says so on standard
+# error, so the text on standard output still reads back as the module.
+
+[[step]]
+save = "m.strata"
+text = '''
+law twice_is_even(n: Int)
+  ensures (2 * n) % 2 == 0 {
+}
+
+fn f(n: Int) -> Int {
+  2 * n
+}
+'''
+
+[[step]]
+strata = ["--file", "m.strata", "view"]
+has = ["fn     f", "note: 1 law left out (`twice_is_even`): `--proofs` shows them"]
+
+[[step]]
+strata = ["--file", "m.strata", "view", "main"]
+has = ["note: 1 law left out (`twice_is_even`)"]
+
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" --file m.strata view main 2> /dev/null"]
+out = "fn f(n: Int) -> Int {\n  2 * n\n}\n"
+
+[[step]]
+strata = ["--file", "m.strata", "view", "main", "--proofs"]
+lacks = ["note:"]

@@ -234,7 +234,7 @@ Moved from BUGS.md's "Type checker" section in wave 4 (checker-holes-3): entries
 
 ### 31. A concrete variable given as a `mut` trait parameter
 
-`f(mut c)` with `c: Named` and `fn f(mut b: Box)` is accepted, and codegen compiles `f` for `Named` so `c` stays a `Named`. But `f` may assign `b` a value of another type that implements `Box`, which `c` can't hold (BUGS.md, "A concrete value passed as a `mut` trait parameter that the callee assigns crashes"). Either the checker refuses such an argument when the callee assigns the parameter, or the caller's variable must be a trait value.
+`f(mut c)` with `c: Named` and `fn f(mut b: Box)` is accepted, and codegen compiles `f` for `Named` so `c` stays a `Named`. But `f` may assign `b` a value of another type that implements `Box`, which `c` can't hold (BUGS.md, "A concrete value passed as a `mut` trait parameter that the callee assigns crashes"). Either the checker refuses such an argument when the callee assigns the parameter, or the caller's variable must be a trait value. Until decided, codegen refuses the assignment of a trait value in such an instance ("not compiled yet"), where it crashed or grew past 2 GB; assigning a value of the instance's own type still runs.
 
 Direction: a language question, not decided. (Found by the codegen-runtime-3 PR.)
 

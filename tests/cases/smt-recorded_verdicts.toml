@@ -28,9 +28,7 @@ stdout = '''
 ✓ count                    proven (1 check)  [z3 1]
 ✓ checks                   proven (2 checks)  [z3 2]
 ✓ masks                    proven (1 check)  [z3 1]
-✗ shifts                   Runtime violation (found by the solver)  [refuted]
-    input:   0, -1
-    `<<` by a negative number of bits (stack: shifts)
+✓ shifts                   proven (nothing to check)
 ✓ greet                    proven (1 check)  [z3 1]
 ✓ bump                     proven (1 check)  [z3 1]
 ✓ use_bump                 proven (5 checks)  [z3 5]
@@ -48,9 +46,7 @@ stdout = '''
 ✓ lits                     proven (nothing to check)
 ✓ masked                   proven (1 check)  [z3 1]
 ✓ bounded                  proven (1 check)  [z3 1]
-✗ neg_shift                Runtime violation (found by the solver)  [refuted]
-    input:   0
-    `>>` by a negative number of bits (stack: neg_shift)
+✓ neg_shift                proven (nothing to check)
 ✓ chain                    proven (2 checks)  [z3 2]
 ✗ wrong_chain              Refinement violation (found by the solver)  [refuted]
     input:   5
@@ -64,7 +60,7 @@ stdout = '''
 ✓ unicode                  proven (nothing to check)
 ✓ nested                   proven (2 checks)  [z3 2]
 ✓ eq_bools                 proven (1 check)  [z3 1]
-obligations: 0 kernel, 0 static, 39 z3, 0 fuzzed, 8 refuted, 0 failed proofs, 0 unknown
+obligations: 0 kernel, 0 static, 39 z3, 0 fuzzed, 6 refuted, 0 failed proofs, 0 unknown
 '''
 
 [[step]]

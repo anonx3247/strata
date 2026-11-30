@@ -101,7 +101,7 @@ lemma old(x: Int)
   ensures x == x
 '''
 has = ["`lemma` is a proof step (`lemma h: p by …`); a proven statement at the top level is a `law`: `law old(…) ensures …`"]
-code = 2
+code = 1
 
 # a `lemma` step proves a fact from its steps and names it; the kernel
 # checks it with the rest of the law's proof
