@@ -1559,6 +1559,7 @@ Each type parameter of a type definition gets a variance, computed when the type
   - R3. At a place whose expected type is `distinct D`, a value of one of `D`'s members, or of its underlying type, becomes a `D`. Two `distinct` types never convert into each other.
   - R2 and R3 apply at most once each at a place, R3 inside R2: `3` where `Option[KeyValue]` is expected is `Some(KeyValue(3))`.
   - The places are results and returns, arguments (a generic built-in's when the arguments before it settle its type), fields, typed bindings and assignments to them, list and tuple elements and lambda bodies, and each branch of an `if` or a `match` (and a block's last value) at one of them. A binding without a declared type (`x := Set(5)`) is not a place: leaving its constructor out would change `x`'s type. A typed binding (`x: Change[s64] = 5`) is one.
+- **Constructors as functions.** A member with fields, written as a value with no arguments, is its constructor function: `Get` is `(Reply[s64]) -> Get`, `Some` is `[T](T) -> Option[T]` with `T` inferred, and a record member's fields are its parameters' names (`Circle` is `(r: f64) -> Circle`). It is stored as the member's `Global` with that function type. An atom is a value already. The member's type is a subtype of its sum (section 6.2), so `counter.ask(Get)` passes where a `(Reply[s64]) -> Request` is expected.
 - **Calls.** The callee is resolved first (section 6.6 for methods), then each argument is checked against its parameter's type. Arguments are named or unnamed as section 2 says. A function type's parameter names count for calls through it and for passing a named function where a function type is expected (its names must match, or a lambda wraps it), never for subtyping.
 
 ### 6.5 Narrowing and exhaustiveness
@@ -1858,6 +1859,7 @@ total := scope {
 - `await h` waits for the task and gives its value. `await` on a tuple or a list of handles waits for all of them and gives a tuple or list of their values, in the same order.
 - A handle can't leave its scope: it can't be returned from it, stored in a value made outside it, or captured by another task. A task never awaited still runs to its end before its scope ends, and its value is dropped.
 - A spawned expression is a body of its own. `return`, `!` and `?` in it end the task with that value; `break` and `continue` can't leave it.
+- A lambda whose body spawns into an enclosing scope can't leave that scope, as a handle can't: it can't be returned, stored outside it, or captured by a task.
 - A task captures the values it uses. Each crosses as section 9.6 says. A `mut` variable or `mut` parameter can't be captured by a task.
 
 ### 9.2 Panics and supervised tasks
@@ -1889,11 +1891,31 @@ scope {
 - `recv(self) -> Option[T]` waits for a value. It gives `None` once every copy of the sender is closed and nothing is left to take. `for v in rx` takes values until `None`.
 - `close(self)` closes this holder's copy of the sender. The channel ends for its receivers when every copy is closed.
   - **The duty to close follows the sender.** A value whose type holds a `Sender` (a sender alone, or inside a record, tuple, list or sum) carries the duty to close it. `Sender` is one `Resource` (section 11.1): the same duty holds for every type implementing `Resource`, such as a file or a database connection. A block that holds such a value, other than a task's, must on every path out of it do one of these: close it (`tx.close()`, or a method of the record that closes its senders), return it, which hands the duty to its caller, or give it to a task. `edit` refuses a path that does none of them.
+  - **Giving it to a task** ends the giver's duty when the `spawn`'s capture is the block's last use of it: the sender moves into the task. A capture inside a loop is not a last use, so in the example above each task gets a copy and the block still closes its own.
+  - **Parameters are borrowed.** A function given a value with a duty doesn't take the duty: its caller keeps it. A function that closes what it is given takes it by `move` (section 10.7, to try).
+  - **Early exits.** A path that leaves the block by `!` or `?` closes what the block holds with a duty, as a task's end does. On every other path the close stays written.
   - A task's copies close when the task ends, on any path: its end, `return`, a panic, or cancellation. Inside a task, `tx.close()` only closes a copy sooner.
   - Using a copy after its `close`, in the same task or block, is an error at edit.
   - So a program usually writes one `tx.close()`, in the block that made the channel or that holds the handle, as in the example above. A task writes one only to stop sending before it ends.
 - A copy of the receiver lasts until the task or block holding it ends. Receivers have no `close`.
-- `Reply[T]` is a channel for one answer: its `send` also closes it. A request that needs an answer carries a `Reply[T]` (section 12), so the task serving requests never closes reply senders by hand.
+- **A message can't hold a `Sender`.** A `send` of a value whose type holds one is refused at edit: a sender in a message would be a copy the runtime doesn't count, whose duty nobody could meet.
+- `Reply[T]` is the one exception: a sender for one answer, which carries no duty. The server's `send` is allowed once. The asker closes it once the answer is in. A request dropped unanswered leaves its asker waiting, which the deadlock report shows (section 9.7). A request that needs an answer carries a `Reply[T]` (section 12).
+- **Subscriptions** send a receiver back, never a sender. A task serving events (a chat room, std.web's live pages) makes a channel for each subscriber, keeps the sender, and answers with the receiver. Its senders are its duty, and close when it ends. A subscriber that stops reading drops its receiver, and the next `send` to it gives `Err(NoReceiver)`:
+
+```strata
+// the subscriber
+events := hub.ask(Subscribe)!
+for event in events { show(event) }
+
+// in the hub
+Subscribe(reply) => {
+  (tx, rx) := channel()
+  subscribers.push(tx)
+  reply.send(rx)
+}
+…
+subscribers = [s for s in subscribers where s.send(event) is Ok]
+```
 
 ### 9.4 `select`
 
@@ -1954,7 +1976,7 @@ scope {
 }
 ```
 
-`server.run()` loops over the requests and ends when every copy of the handle is closed, giving back the final state.
+`server.run()` loops over the requests and ends when every copy of the handle is closed, giving back the final state. `counter.ask(Get)` passes the constructor `Get` as a function, `(Reply[s64]) -> Request` (section 6.4).
 
 ### 9.7 Scheduling and deadlocks
 
@@ -1998,20 +2020,21 @@ type Placement =
   | OwnThread
 ```
 
-- `Anywhere`, the default: the carrier with the fewest ready tasks when the task starts, the spawner's own carrier on a tie.
-- `Here`: the spawner's carrier. Tasks that mostly talk to each other ask for it: a round trip between two tasks on one carrier costs about 0.2 µs, between two carriers about 4 µs.
-- `Carrier(i)`: carrier `i` modulo `carriers()`, the number of carriers. `map_parallel` cuts its list into `carriers()` parts and places part `i` on carrier `i`.
-- `OwnThread`: a new OS thread that runs only this task. Every call the task makes runs in place on that thread, `blocking` ones included (section 9.13). It is for a C library that both waits and keeps state per thread, such as an embedded interpreter: an actor serving it is spawned `on: OwnThread`. Such a task costs a thread.
+- `Anywhere`, the default: the carrier with the fewest tasks living on it (ready, running or parked) when the task starts, the spawner's own on a tie. A carrier not started yet has none.
+- `Here`: the spawner's carrier. Tasks that mostly talk to each other ask for it: a round trip between two tasks on one carrier costs about 0.2 µs, between two carriers 9 to 13 µs on macOS under load (about 4 µs on a quiet machine, up to 160 µs in a Linux VM). A task that answers one request and ends, such as std.http's handler, is spawned `Here`.
+- `Carrier(i)`: carrier `i` modulo `carriers()`, the number of carriers. `Carrier(0)` is the program's main thread. `map_parallel` cuts its list into `carriers()` parts and places part `i` on carrier `i`.
+- `OwnThread`: a new OS thread that runs only this task. Every call the task makes runs in place on that thread, `blocking` ones included (section 9.13). It is for a C library that both waits and keeps state per thread, such as an embedded interpreter: an actor serving it is spawned `on: OwnThread`. Such a task costs a thread. A `Here` spawn from an `OwnThread` task is placed as `Anywhere`.
+- The options combine (`spawn(on: Here, stack: mebibytes(1))`), and `supervised spawn(on: p) e` takes them too.
 - Once placed, a task never moves. Under `strata test`, every task runs on the test's one carrier, whatever its placement, so that the seed alone decides the order (section 9.7).
-- The default is to try in the lab against the trial's rule (a thread's own spawns spread, a task's spawns stay), on the compiler and on std.http's server.
+- Tried in the lab (#766): every rule spreads a thread's own spawns, which are all the compiler makes; they differ only for spawns made by a task, and only the server showed it. `Anywhere` as above was kept.
 
 ### 9.10 Stacks
 
 - A task's stack is reserved with `mmap` and a guard page below it. Pages are committed only when touched, so an idle task costs one page (16 KB on Apple silicon) and about 1 KB of records.
-- Its size is the program's (`task_stack` under `[run]` in `strata.toml`, 8 MB by default) or the spawn's (`spawn(stack: mebibytes(64))`). It costs address space, and memory only as deep as the task goes. It never grows or moves: frames can't be moved while C may hold pointers into them.
+- Its size is the program's (`task_stack` under `[run]` in `strata.toml`, in bytes or as `"8 MiB"`, 8 MiB by default; the environment variable `STRATA_TASK_STACK` overrides it) or the spawn's (`spawn(stack: mebibytes(64))`). It costs address space, and memory only as deep as the task goes. It never grows or moves: frames can't be moved while C may hold pointers into them.
 - A touch of the guard page is a stack overflow: the signal is taken on the carrier's own signal stack and becomes a panic of the task (section 9.2).
 - Up to 256 freed stacks are kept per carrier for reuse.
-- Switching tasks saves and restores the registers a call must keep: a short assembly routine per architecture (arm64 is built; x86-64 is to build). It doesn't use `ucontext`.
+- Switching tasks saves and restores the registers a call must keep: a short assembly routine per architecture. On x86-64 it also saves MXCSR and the x87 control word, which the System V ABI makes callee-saved. It doesn't use `ucontext`. Only stacks of the program's size are kept for reuse.
 
 ### 9.11 Waiting
 
@@ -2044,12 +2067,13 @@ Every wait in a program is a **park**, and every wake is an **unpark** of one ta
 - For a `blocking` call, the arguments are stored in a block in the caller's frame and the helper calls the function with them. A `String` or `CString` result is copied on the helper, because C may give a buffer its thread reuses.
 - A blocking call can't be cancelled midway: a cancelled task stops when the call returns.
 - In an `OwnThread` task, a `blocking` call runs in place, since nothing else waits on that thread.
-- **Stalls.** A call that waits without being marked `blocking` holds its carrier. `strata run --stalls` reports every call that held its carrier past a time slice, with its place and its time.
+- **Stalls.** A call that waits without being marked `blocking` holds its carrier. `strata run --stalls` reports every call that held its carrier past a time slice, with its place and its time. A stall is a time-slice request still pending one look of the ticker later, measured from the request in 10 ms steps. Its place is the carrier's call stack when the stall is first seen, with the task's spawn site. A call that waits while nothing else waits on its carrier isn't a stall. A built program reports stalls under `STRATA_STALLS=1`.
 
 ### 9.14 Platforms
 
-- macOS on arm64 is built: kqueue, the arm64 switch routine, helper threads.
-- Linux on arm64 and x86-64 is to build: an epoll poller and an x86-64 switch routine. Nothing in this section changes with the platform except these two parts.
+- macOS on arm64: kqueue, the arm64 switch routine, helper threads.
+- Linux on arm64 and x86-64: an epoll poller woken through an eventfd, and the x86-64 switch routine. Tried in the lab (#766), at the scheduler level only.
+- Nothing in this section changes with the platform except these two parts.
 
 ### 9.15 Nodes
 
@@ -2082,6 +2106,11 @@ law recv_none(run: Run, c: Channel, at: Time)
 // send gives an error exactly when no copy of the receiver is left
 law send_no_receiver(run: Run, c: Channel, at: Time)
   holds (send_at(run, c, at) is Err) == (receivers(run, c, at) == 0)
+
+// checked: no message holds a Sender, Reply excepted
+law no_sender_in_messages(d: Definition, send: NodeIndex)
+  requires is_send(d, send)
+  holds !holds_sender_type(sent_type(d, send)) || is_reply(sent_type(d, send))
 
 // the values one sender sends are received in the order it sent them
 law per_sender_order(run: Run, c: Channel, a: Message, b: Message)
@@ -2319,7 +2348,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 | Strata | C |
 |---|---|
 | `s8` … `s64`, `u8` … `u64` | `int8_t` … `uint64_t` |
-| `f32`, `f64` | `float`, `double` |
+| `f16`, `bf16`, `f32`, `f64` | `_Float16`, `__bf16`, `float`, `double` |
 | `Bool` | `bool` |
 | `()` (as a result) | `void` |
 | a handle type, `distinct type Statement = Ptr` | a pointer C made |
@@ -2328,16 +2357,19 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 | `CString` (a parameter) | `const char *`, NUL-terminated |
 | `CString` (a result) | `const char *`, copied at once |
 | `mut x: T` | a pointer to `T`, copied in and back out |
+| `Packed[T]` (a parameter) | a pointer to its first element; its length is another parameter, tied to it by a `requires` (`requires n == len(a)`) |
+| `Result[T, ForeignError]` (a result) | `T`, with C++'s exceptions caught by a wrapper the compiler generates and given as `Err` |
 
 - `Int` doesn't cross: its size isn't fixed. Lists, records and sums don't cross either, except in core's own runtime declarations, which pass values as compiled code holds them.
-- A `String` or `Bytes` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer.
-- A `CString` argument is the string copied with a NUL added. `CString` is core's `String where !it.contains("\0")`, so the call proves the string holds no NUL.
+- A `String` or `Bytes` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer. Its length has the C type the header gives it: a `size_t`, or an `int` (as `sqlite3_bind_text` takes), for which the call adds `requires byte_len(text) < 2 ** 31`.
+- A `CString` argument is the string copied with a NUL added. `CString` is core's `String where !it.contains("\0")`: the refinement holds at each call, proven by `verify` or else checked at run time. A wrapper that tests for a NUL and returns an error, as std's do, makes it provable.
 - A string result of a known length comes back through `mut` parameters for its pointer and length. The C side keeps its buffer, which Strata copies.
 - **Foreign memory as `Owned`** (to try, section 10.7): a C or GPU buffer or a mapped file may be an `Owned[T]`, freed at its owner's last use with no count.
-- **Handles and `Resource`.** A handle is opaque: Strata passes it back and never frees it. A handle that must be freed implements core's `Resource` trait, whose one method is `close(self)`. Section 9.3's duty to close then applies to it: a block holding one must close it, return it or give it to a task on every path, and `edit` checks this. `Sender` is a `Resource` too.
-- **Marks.** `blocking` sends the calls to a helper thread (section 9.13). `pure` promises the function has no effect outside its result: no I/O, no global state, the same result for the same arguments. A function calling only `pure` externs can be pure (section 6.9). Neither mark is checked: each is the C author's promise, as `noalloc` is.
-- **Contracts.** An extern's `requires` are proven at each call, as any function's. Its `ensures` are trusted, and are listed by `strata verify --assumed`. `verify` fuzzes the `ensures` of `pure` externs only, against random arguments meeting the `requires`. It never runs any other extern, since it can't know what the C writes or deletes. A non-`pure` extern's `ensures` are checked after each call instead.
+- **Handles and `Resource`.** A handle is opaque: Strata passes it back and never frees it. A handle type may have methods and operators of its own, given in its module. A handle that must be freed implements core's `Resource` trait (module `core.resource`, in the prelude), whose one method is `close(self)`: it takes the value, so nothing can use it after. std.net's streams close the same way. Section 9.3's duty to close then applies to it: a block holding one must close it, return it or give it to a task on every path, and `edit` checks this. `Sender` is a `Resource` too.
+- **Marks.** `blocking` sends the calls to a helper thread (section 9.13). `pure` promises the function has no effect outside its result: no I/O, no global state, the same result for the same arguments. A function calling only `pure` externs can be pure (section 6.9). Neither mark is checked: each is the C author's promise, as `noalloc` is. `pure` is a bit of the function's `flags` (16).
+- **Contracts.** An extern's `requires` are proven at each call, as any function's. Its `ensures` are trusted, and are listed by `strata verify --assumed`. `verify` fuzzes the `ensures` of `pure` externs only, each as a target of its own built with the package's `[native]` C, against random arguments meeting the `requires`. It never runs any other extern, since it can't know what the C writes or deletes. A non-`pure` extern's `ensures` are checked after each call instead.
 - The C side is compiled from the package's `[native]` sources or linked from its `link` libraries. Core's runtime is linked into every program.
+- A call through a wrapping Strata function costs nothing over the direct call: the wrapper is inlined (measured, #773).
 
 ### 11.2 Foreign libraries
 
@@ -2360,7 +2392,8 @@ fn spread(cap np: Numpy, xs: List[f64]) -> f64 {
 - `[foreign]` in `strata.toml` names foreign libraries as dependencies. `use` and `from … use` import one by its name, as any dependency (section 5.2).
 - **Bindings.** The compiler reads the library's own declarations and writes a **binding**: a package of Strata declarations, with the library's own docs (header comments, rustdoc, docstrings, TSDoc) as their `///` docs. It is cached, stamped by the library's version and the notes (below). Nothing in it is written by hand.
 - **A binding is read like any package.** `strata view sqlite -k fn` lists every function sqlite3 offers, with its signature and doc; `strata view sqlite -k type` its types; `strata view numpy.linalg` one module. What `view` shows is exactly what a program can call.
-- Names follow section 5.6 in the binding (`sqlite3_stmt` is the type `Sqlite3Stmt`), and each keeps its foreign name as the symbol.
+- Names follow section 5.6 in the binding (`sqlite3_stmt` is the type `Sqlite3Stmt`), and each keeps its foreign name as the symbol. A simple `#define` is a function of no arguments. A binding's doc is the first paragraph of the library's.
+- The capability is named after the library; when that name is one of the library's own types (the crate `regex` and its `Regex`), it is followed by `Library`: `RegexLibrary`.
 - **A foreign library is a capability.** Its binding defines a capability type named after it (`Numpy`), and its functions are that type's methods. `main` and tests ask for it like any capability, and a test can mock it. Its `pure` functions are plain functions of the binding and need no capability.
 - **How each language is read and called:**
 
@@ -2373,6 +2406,7 @@ fn spread(cap np: Numpy, xs: List[f64]) -> f64 {
 
   - A Python `int` crosses as `Int`: both are unbounded.
   - A call that raises an exception, or a result that isn't of its declared type, gives `Err` of the library's error type.
+  - Typed Python results need type hints or `.pyi` stubs: NumPy's functions carry no hints at run time, so without its stubs every result is a `PyObject`. An attribute that appears only after a call (`coef_` after `fit`) is read from the class's documented attributes.
 - `isolated = true` in a Python dependency's entry runs it in a worker process instead, with values as JSON: a crash in a Python extension then ends the worker, not the program.
 - **Notes.** A library's declarations don't say which calls block, which are pure, which function frees a handle, or what a function promises. The binding's defaults are the safe ones: not `pure` (never fuzzed), not `blocking` (in place, reported by `--stalls`), handles never freed. A package states what the library doesn't in its module `foreign.NAME` (`foreign/sqlite.strata`), in Strata:
 
@@ -2399,7 +2433,9 @@ law versions_agree()
   by assume
 ```
 
-  - An `extern` written there replaces the generated declaration of the same name. `edit` checks that it agrees with the library: the same C types, with `CString` only where the header has `char *`.
+  - An `extern` written there replaces the generated declaration of the same name. `edit` checks that it agrees with the library: the same number of parameters, and each, and the result, of the same C shape (a number of the same width, or a pointer: a `String`, a `CString` where the header has `char *`, a handle or an `Option` of one).
+  - For C, a note may also add an `extern` for a function the binding left out (one whose parameter doesn't cross, such as `sqlite3_prepare_v2`'s `const char **`), since `extern c` may be written anywhere.
+  - A function a note names as a handle's `close` leaves the capability: only the `Resource` calls it, so no handle is freed twice.
   - An `impl` there may implement a trait for the binding's types, as if written in the binding.
   - A `law` there states what the library promises, `by assume`. `verify --assumed` lists it. One about `pure` functions only is fuzzed like their `ensures`.
 - `extern rust`, `extern python` and `extern ts` declarations are the forms bindings to those languages are written and shown in. A program can't declare a new one: a function of those languages is reached only through its library's binding, and a notes module may only replace a declaration the binding has (to give a Python function the types its hints lack, for example). Only `extern c` may be written in any module, one function at a time.
@@ -2423,12 +2459,13 @@ fn fitted_slopes(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[Li
 - **A handle is a capability** (section 6.9). The library's capability, or another handle's method, gives one: `sk.linear_model.LinearRegression()`. It follows every rule of section 6.9: it is held only in parameters and locals, or in a structural record of capabilities, never in a named record's field or a list; it is passed with `cap`; a lambda can't capture it; a test can mock it. A function that touches a foreign object says so in its signature.
 - **Methods** come from the library's declarations (a class's stubs, a Rust `impl`, nothing for C) and are called as Strata methods.
   - A Python method can always raise, so it gives `Result[T, PythonError]`. A TypeScript method gives `Result[T, TsError]`.
-  - A Rust method gives what Rust gives. A Rust panic is caught at the boundary and gives `Err` of the binding's error type.
+  - A Rust method gives what Rust gives. A Rust panic is caught at the boundary: it gives `Err` of the binding's error type when the method returns a `Result`, and is a panic of the calling task otherwise.
+  - A Rust struct that only borrows (fields with lifetimes, such as `regex::Match`) is read as a record of its getters' values, copied, so no lifetime crosses into Strata (to try on a second crate).
 - **Fields and attributes.**
   - A Rust `pub` field, and a field of a C struct reached through a handle, are read with field syntax, `matcher.pattern`: reading one runs no code.
   - A Python attribute is read with a method call, `model.coef_()`, and gives a `Result`: reading it can run code (a `@property`) and raise. Setting one is `mut model.set_coef_(v)`.
 - **Operators and protocols** map onto core's traits:
-  - Python's `__add__` … `__pow__`, `__eq__`, `__lt__`, `__getitem__`, `__setitem__`, `__iter__`, `__len__` and `__str__` become `Add` … `Pow`, `Eq`, `Ord`, `Index`, iteration, `len` and `Display`. `a + b` adds two NumPy arrays.
+  - Python's `__add__` … `__pow__`, `__eq__`, `__lt__`, `__getitem__`, `__setitem__`, `__iter__`, `__len__` and `__str__` become `Add` … `Pow`, `Eq`, `Ord`, `Index`, iteration, `len` and `Display`. `a + b` adds two NumPy arrays. An operator gives its trait's type, never a `Result`, so an exception raised in one (two arrays of different shapes) is a panic, as integer overflow is; the named method (`a.add(b)`) gives a `Result` instead.
   - Rust's `std::ops` traits, `PartialEq`, `PartialOrd`, `Display` and `Iterator` map the same way.
 - **Lifetime.** A Python or Rust handle is counted like any Strata block (section 10.1). When the last reference goes, the binding releases the Python reference, or runs the Rust `Drop`. No `close` is written. A C handle is never freed by Strata: it is a `Resource` when a note names its `close` (section 11.1), since a header doesn't say who frees what.
 - **Across tasks.**
@@ -2441,10 +2478,12 @@ fn fitted_slopes(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[Li
 
 ### 11.3 To try in the lab
 
-- `pure` externs: fuzzed only when marked, and pure functions over them.
-- `CString`, and `String` as a (pointer, length) pair.
-- `Resource`, with `Sender` as one of them.
-- The importers: C headers through clang first, then Rust, Python and TypeScript. Each is measured on a real library: sqlite3, `regex`, NumPy, zod.
+Tried and kept (#758, #764, #765, #766, #773): `pure` externs fuzzed alone, `CString` and strings as (pointer, length), `Resource` with `Sender` as one, `Result[T, ForeignError]` with C++ through a wrapper, `Packed` arrays across C, the C and Rust importers on sqlite3 and `regex`, embedded Python on NumPy and scikit-learn, notes modules. Still to try:
+
+- The TypeScript importer, on zod.
+- Python results typed from `.pyi` stubs.
+- `Send` on a crate where it decides something, and borrowing structs read as records of their getters.
+- Tuples and lists of tensors across C, which TorchScript models need (#758 found the gap).
 - Notes modules: an extern replaced, an `impl` for a binding's type, a law `by assume`.
 - Foreign objects as capabilities: methods, Rust and C fields read with field syntax, Python attributes as methods, operators and protocols mapped onto core's traits, counted handles released on the last reference (Python's reference, Rust's `Drop`), Python calls as requests to the interpreter's actor, `Send` deciding which Rust handles cross tasks, `PyObject` and `TsObject` for untyped objects. Measured on NumPy arrays and a scikit-learn model, and on `regex::Regex`.
 
