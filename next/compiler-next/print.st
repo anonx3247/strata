@@ -1,5 +1,7 @@
 //! The printer: a stored module written back as text under a reader's settings (SPEC.md section 2.10).
 
+use tree
+
 use tree.{
   Module,
   Key,
@@ -76,6 +78,8 @@ use layout.{
 use print_scope.{
   Site,
   Settings,
+  closed_type,
+  with_returns,
   module_scope,
   definition_scope,
   with_results,
@@ -114,6 +118,7 @@ use print_expressions.{
   parameter_index,
   mode_mark,
   declares_members,
+  expecting,
 }
 
 /// Where a definition stands.
@@ -296,10 +301,18 @@ fn definition_form(
       ]
       match body {
         Some(written) => {
+          returns := closed_type(result)
           parts += [Words(" "), block_form(
-            _site,
+            with_returns(_site, returns),
             placed(written, body_start(_starts, _ordinal)),
-            anywhere(),
+            Place {
+              ...anywhere(),
+              argument: match result.form {
+                tree.FunctionType { .. } => true,
+                _ => false,
+              },
+              expected: returns,
+            },
             true,
           )]
         },

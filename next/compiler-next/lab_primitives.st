@@ -77,6 +77,11 @@ pub fn primitives() -> List[Primitive] {
     pure_primitive("get", "get($0, $1)"),
     pure_primitive("contains", "contains($0, $1)"),
     pure_primitive("insert", "mut $0.insert($1, $2)"),
+    pure_primitive("Set.insert", "mut $0.insert($1)"),
+    pure_primitive(
+      "text_of_bytes",
+      "(match utf8.decode($0) { Some(decoded) => Ok(decoded), None => Err(Core_text__InvalidUtf8 { at: 0 }) })",
+    ),
     pure_primitive("remove", "mut $0.remove($1)"),
     pure_primitive("keys", "keys($0)"),
     pure_primitive("values", "values($0)"),
@@ -208,6 +213,7 @@ pub fn prelude(_entry: String, _returns_code: Bool) -> String {
   join(
     [
       "from std.fs use Disk, Files",
+      "use std.utf8",
       "from std.process use Process, Environment, Launcher, Commands, ExitCode",
       "",
       "type Interim__World = { disk: Disk, process: Process, launcher: Launcher }",

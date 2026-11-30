@@ -1,6 +1,6 @@
 # Gaps the port found
 
-What `next check next/compiler-next` still refuses (43 problems, in `lex`, `walk`, `layout`, `infer`, `types`, `parse_expressions`, `sha256`, `lab_backend`), with a minimal example each. Each is elaborate's or core's to settle; `next/tools/port.py` works around none of them.
+What `next check next/compiler-next` still refuses (42 problems, in `lex`, `walk`, `layout`, `infer`, `types`, `parse_expressions`, `sha256`, `lab_backend`), with a minimal example each. Each is elaborate's or core's to settle; `next/tools/port.py` works around none of them.
 
 ## Elaborate
 
@@ -73,6 +73,7 @@ What `next check next/compiler-next` still refuses (43 problems, in `lex`, `walk
 - `xs[..n]` is `xs[0..n]` and `xs[a..]` is `xs[a..len(xs)]`: `List` has `Index` for `Range[Int]` only.
 - `byte_at` is wrapped in `Int(…)`; `chr(c)` is `String.from_code_point(c) or ""`; `to_string(x)` is `Display.text(x)`; `byte_slice` is `slice`; `Dict[K, V] {}` is `Dict {}`.
 - `AtComptime` keeps its name: `tree` already has the member `Comptime { value }`, and elaborate takes `Comptime` as that one.
+- Two binders that shadowed are renamed in the lab modules (`arms` in `sugar_readers.read_handled`, `read` in `print_expressions.nested_place_form`), and `parse_types.parse_member` is `parse_type_member`.
 - `files` and `main` are written by hand over `core.interim`; the test modules (`*_tests`, `print_round_trip`, `binary_corpus`, `binary_laws`, `samples`, `lab_backend_samples`) and the tests that take a capability are left out.
 
 ## The build, tried on a copy with each gap worked round by hand
