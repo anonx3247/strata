@@ -196,7 +196,7 @@ const texts = []; // [before, after] of each step, as text
   const dir = pkg('shop', [join(EX, 'orders.strata')]);
   const v = codebase(dir);
   const levels = {};
-  for (const l of [0, 1, 2]) levels[l] = run(dir, ['view', 'slice:Order', '--level', String(l)]).out;
+  for (const l of [0, 1, 2]) levels[l] = run(dir, ['view', 'slice:Line', '--level', String(l)]).out;
   const trace = run(dir, ['run', 'total', TRACE_ARG, '--trace']);
   const badInput = run(dir, ['run', 'total', '[]']);
 

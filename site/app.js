@@ -593,6 +593,7 @@ function drawTree(el, roots, fast) {
     const s = STEPS[k];
     $('#ast-h').textContent = s.h;
     $('#ast-say').innerHTML = '<p></p>'; say($('#ast-say p'), s.say, fast);
+    $('#ast-code').classList.toggle('wrap', k === 4);
     if (k === 4) { $('#ast-title').textContent = '$ strata run total … --trace'; $('#ast-code').innerHTML = ''; typeTerm($('#ast-code'), { cmd: D.orders.traceCmd, out: D.orders.trace }, alive, { fast }); }
     else { $('#ast-title').textContent = 'orders.strata'; $('#ast-code').innerHTML = hl(src); }
     if (k <= 1) {
@@ -630,14 +631,14 @@ function drawTree(el, roots, fast) {
   B.tree = async (k, { fast, alive }) => {
     const code = $('#tree-code');
     $('#tree-say').innerHTML = '<p></p>';
-    say($('#tree-say p'), 'Strata keeps each definition as its tree, with a hash, and the links between them. Text is printed from the trees when someone reads it.', fast);
-    if (fast) { graph.set(g0, { statuses: false, fast }); code.innerHTML = order.map(d => hl(d.text)).join('\n\n'); return; }
+    say($('#tree-say p'), 'Strata keeps each definition as its tree, with a hash, and the links between them. Each definition here takes its place next to what it uses. Text is printed from the trees when someone reads it.', fast);
+    if (fast) { graph.set(g0, { statuses: false, fast }); code.innerHTML = hl(order.at(-1).text); return; }
     graph.set([], { layout: g0 }); code.innerHTML = '';
     const shown = [];
     for (const d of order) {
       if (!alive()) return;
-      const el = document.createElement('div'); code.appendChild(el);
-      if (shown.length) el.style.marginTop = '1.6em';
+      // one definition at a time: the one taking its place in the graph
+      code.innerHTML = ''; const el = document.createElement('div'); code.appendChild(el);
       for (const l of d.text.split('\n')) {
         if (!alive()) return;
         el.insertAdjacentHTML('beforeend', `<span class="ln">${hl(l) || ' '}</span>`);
@@ -660,8 +661,8 @@ function drawTree(el, roots, fast) {
   const cases = [
     { tab: 0, parts: [ch(R, R.step), ch(renameV, lastStep(renameV))], h: 'A rename should read as a rename.',
       say: `<code>strata rename Task Job</code> renamed a type, and the ${R.updated} definitions that use it followed; <code>strata rename Shipped Sent</code> renamed a variant. As text, ${big + diffCount(renameV.linediff)} changed lines. As changes, two.` },
-    { tab: 1, parts: [{ ...ch(C, stepTitled(C, 'discount: members')), linediff: C.paramDiff }, { ...ch(fill, stepTitled(fill, 'coupons')), linediff: D.orders.couponsDiff }], h: 'New parameters, and the calls that follow.',
-      say: `<code>discount</code> takes a new <code>member</code> flag, and <code>total</code> takes a coupon and uses it. Each change is the new signature and the changed lines of the body; the callers that had to follow are listed by name.` },
+    { tab: 1, parts: [{ ...ch(C, stepTitled(C, 'discount: members')), linediff: C.paramDiff }, { ...ch(fill, stepTitled(fill, 'coupons')), linediff: D.orders.couponsDiff }], h: 'New parameters.',
+      say: `<code>discount</code> takes a new <code>member</code> flag, and <code>total</code> takes a coupon and uses it. Each change shows the new signature and the changed lines; the callers that followed are listed by name.` },
   ];
   $('#diff-tabs').innerHTML = ['Renames', 'New parameters'].map((t, i) => `<button data-i="${i}">${t}</button>`).join('');
   $('#diff-tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { const k = cases.findIndex(c => c.tab === +b.dataset.i) + 1; go(cur, k, k < sub ? -1 : 1); } });
@@ -773,16 +774,17 @@ function drawTree(el, roots, fast) {
   const g0 = D.session[0].graph, L = D.orders.levels, graph = new Graph($('#views-graph'));
   const all = g0.map(d => d.text).join('\n\n');
   const STEPS = [
-    { h: 'Code is large.', say: 'Even this small codebase has twenty definitions. An agent working on orders needs <code>Order</code>, what it uses, and what uses it.',
+    { h: 'Code is large.', say: 'Even this small codebase has twenty definitions. An agent working on order lines needs <code>Line</code>, what it uses, and what uses it.',
       title: 'orders.strata', text: all },
-    { h: 'So it asks for a slice.', say: '<code>strata view slice:Order</code> renders that part of the graph. Level 0 is a map: one line per definition, with what it uses and its status.', title: '$ strata view slice:Order --level 0', text: L[0], focus: 'Order' },
-    { h: 'At the detail it needs.', say: 'Level 1 shows interfaces: signatures and contracts, without bodies. That is usually all an agent needs to read. Level 2 is the source.', title: '$ strata view slice:Order --level 1', text: L[1], focus: 'Order' },
+    { h: 'So it asks for a slice.', say: '<code>strata view slice:Line</code> renders that part of the graph. Level 0 is a map: one line per definition, with what it uses and its status.', title: '$ strata view slice:Line --level 0', text: L[0], focus: 'Line' },
+    { h: 'At the detail it needs.', say: 'Level 1 shows interfaces: signatures and contracts, without bodies. That is usually all an agent needs to read. Level 2 is the source.', title: '$ strata view slice:Line --level 1', text: L[1], focus: 'Line' },
   ];
   B.views = (k, { fast, alive }) => {
     const s = STEPS[k];
     $('#views-h').textContent = s.h;
     $('#views-say').innerHTML = '<p></p>'; say($('#views-say p'), s.say, fast);
     $('#views-title').textContent = s.title;
+    $('#views-code').classList.toggle('cut', k === 0);
     $('#views-count').textContent = `${s.text.trimEnd().split('\n').length} lines`;
     graph.set(g0, { statuses: k > 0, focus: s.focus || null, fast });
     return typeCode($('#views-code'), s.text.trimEnd(), alive, { fast, ms: k ? 10 : 3 });
@@ -971,7 +973,7 @@ scope {
       clock.after(seconds(1)) => console.print("still waiting"),
     }
   }
-}`, hot: /scope \{|spawn|race \{|select \{|channel\(\)|\.close\(\)/,
+}`, hot: /^\s*(scope|spawn|select) \{|race \{/,
         say: '<code>spawn</code> starts a task, and a <code>scope</code> ends when all its tasks have. <code>race</code> keeps the first arm to finish and cancels the rest. <code>select</code> waits on several operations and does one. Any function may wait: there is no <code>async</code>.' },
     ],
   });
@@ -988,10 +990,10 @@ for request in requests {
   }
 }
 
-// Owned: one owner, no count, every move written
+// Owned (to try): one owner, no count, every move written
 buf: Owned[Bytes] = Owned(files.read_bytes(path)!)
 compress(mut buf)
-tx.send(move buf)`, hot: /arena|Owned|move/,
+tx.send(move buf)`, hot: /^\s*arena|= Owned\(|move buf/,
         say: 'Memory is reference counted. Values never change, so sharing one is safe and costs a count, and a value held once is updated in place. <code>arena</code> frees a unit of work at once. <code>Owned</code>, still to try, gives a value one owner and no count.' },
     ],
   });
