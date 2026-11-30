@@ -1,5 +1,5 @@
 //! Terms written with names, and the library that knows what each name is: the untrusted name table outside `kernel_core`. Every term made here is checked by the kernel when it is used.
-use kernel_core.{Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Constructor, Recursor, Equal, Reflexive, EqualRecursor, Integer, IntegerLiteral, IntegerAdd, IntegerMultiply, LessEqual, LiteralLessEqual, LiteralNotLessEqual, Axiom, IntegerAxiom, AddAssociative, AddCommutative, AddZero, MultiplyAssociative, MultiplyCommutative, MultiplyOne, MultiplyZero, Distributive, AddNegation, LessEqualReflexive, LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd, LessEqualMultiply, LessEqualCancel, KernelError, UnboundVariable, UnknownConstant, UnknownInductive, UnknownConstructor, NegativeLevel, NotASort, NotAFunction, Mismatch, FalseLiteralFact, NotStrictlyPositive, FieldTooLarge, NotAType, OutOfFuel, Environment, InductiveGroup, InductiveDeclaration, ConstructorDeclaration, empty_environment, define, declare, add_inductives, spine, constant_count, infer, instantiate, lambdas, default_fuel}
+use kernel_core.{Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Constructor, Recursor, Equal, Reflexive, EqualRecursor, Integer, IntegerLiteral, IntegerAdd, IntegerMultiply, LessEqual, LiteralLessEqual, LiteralNotLessEqual, Axiom, IntegerAxiom, AddAssociative, AddCommutative, AddZero, MultiplyAssociative, MultiplyCommutative, MultiplyOne, MultiplyZero, Distributive, AddNegation, LessEqualReflexive, LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd, LessEqualMultiply, LessEqualCancel, KernelError, UnboundVariable, UnknownConstant, UnknownInductive, UnknownConstructor, NegativeLevel, NotASort, NotAFunction, Mismatch, FalseLiteralFact, NotStrictlyPositive, FieldTooLarge, NotAType, OutOfFuel, Environment, InductiveGroup, InductiveDeclaration, ConstructorDeclaration, empty_environment, define, declare, add_inductives, spine, constant_count, infer, instantiate, lambdas, default_fuel, group_of, constructor_count}
 
 /// A term whose variables and constants are names.
 pub type NamedTerm =
@@ -139,7 +139,7 @@ pub fn resolve(_library: Library, _scope: List[String], _named: NamedTerm) -> Re
       mut remaining := infer(_library.environment, [], result, default_fuel) except error {
         return Err(refused(_library, "resolve", inductive, error))
       }
-      for given in parameters + [motive] {
+      for given in parameters {
         resolved := resolve(_library, _scope, given)!
         match remaining {
           Pi { body, .. } => {
@@ -151,37 +151,74 @@ pub fn resolve(_library: Library, _scope: List[String], _named: NamedTerm) -> Re
           },
         }
       }
-      for arm in arms {
+      group := group_of(_library.environment, id) except error {
+        return Err(refused(_library, "resolve", inductive, error))
+      }
+      truth := _library.table.get("True") or Sort(0)
+      trivially := _library.table.get("trivial") or Sort(0)
+      for member in 0..group.1 {
         match remaining {
-          Pi { domain, body } => {
-            mut binders: List[Term] = []
-            mut names := _scope
-            mut inner := domain
-            mut going := true
-            while going {
-              match inner {
-                Pi { domain: binder, body: rest } => {
-                  if binders.len() < arm.names.len() {
-                    mut names.push(arm.names[binders.len()])
-                  } else {
-                    mut names.push("_")
-                  }
-                  mut binders.push(binder)
-                  inner = rest
-                },
-                _ => {
-                  going = false
-                },
+          Pi { domain: motive_type, body } => {
+            given := if group.0 + member == id {
+              resolve(_library, _scope, motive)!
+            } else {
+              match motive_type {
+                Pi { domain: carrier, .. } => Lambda { domain: carrier, body: truth },
+                _ => truth,
               }
             }
-            resolved := resolve(_library, names, arm.body)!
-            built := lambdas(binders, resolved)
-            remaining = instantiate(body, built, 0)
-            result = Apply { function: result, argument: built }
+            remaining = instantiate(body, given, 0)
+            result = Apply { function: result, argument: given }
           },
           _ => {
-            return Err(ProofError { step: "resolve", goal: inductive, reason: "more arms than the type has constructors" })
+            return Err(ProofError { step: "resolve", goal: inductive, reason: "the recursor takes no motive here" })
           },
+        }
+      }
+      for member in 0..group.1 {
+        count := constructor_count(_library.environment, group.0 + member) except error {
+          return Err(refused(_library, "resolve", inductive, error))
+        }
+        own := group.0 + member == id
+        if own && count != arms.len() {
+          return Err(ProofError { step: "resolve", goal: inductive, reason: f"{count} constructors and {arms.len()} arms" })
+        }
+        for index in 0..count {
+          match remaining {
+            Pi { domain, body } => {
+              mut binders: List[Term] = []
+              mut names := _scope
+              mut inner := domain
+              mut going := true
+              while going {
+                match inner {
+                  Pi { domain: binder, body: rest } => {
+                    if own && binders.len() < arms[index].names.len() {
+                      mut names.push(arms[index].names[binders.len()])
+                    } else {
+                      mut names.push("_")
+                    }
+                    mut binders.push(binder)
+                    inner = rest
+                  },
+                  _ => {
+                    going = false
+                  },
+                }
+              }
+              resolved := if own {
+                resolve(_library, names, arms[index].body)!
+              } else {
+                trivially
+              }
+              built := lambdas(binders, resolved)
+              remaining = instantiate(body, built, 0)
+              result = Apply { function: result, argument: built }
+            },
+            _ => {
+              return Err(ProofError { step: "resolve", goal: inductive, reason: "the recursor takes no case here" })
+            },
+          }
         }
       }
       resolved_subject := resolve(_library, _scope, subject)!
@@ -430,3 +467,43 @@ law with_declaration_agrees(library, larger: Library, name: String, statement: N
 law names_are_kept(library, larger: Library, name: String, statement, value: Term, earlier: String)
   requires with_constant(library, name, statement, value) == Ok(larger) && earlier != name
   holds larger.table.get(earlier) == library.table.get(earlier)
+
+/// The library with inductive types added together, with no parameters, of `Sort(0)`: each a name and its constructors, whose fields may use any of the names. Checked by `add_inductives`.
+pub fn with_inductive_group(_library: Library, _members: List[(String, List[(String, List[(String, NamedTerm)])])]) -> Result[Library, ProofError] {
+  first := _library.inductive_names.len()
+  mut table := _library.table
+  mut inductive_names := _library.inductive_names
+  mut constructor_names := _library.constructor_names
+  for position in 0.._members.len() {
+    member := _members[position]
+    mut table.insert(member.0, Inductive(first + position))
+    mut table.insert(f"{member.0}.recursor", Recursor { inductive: first + position, level: 0 })
+    mut own: List[String] = []
+    for index in 0..member.1.len() {
+      mut table.insert(member.1[index].0, Constructor { inductive: first + position, index })
+      mut own.push(member.1[index].0)
+    }
+    mut inductive_names.push(member.0)
+    mut constructor_names.push(own)
+  }
+  named := Library { ..._library, table, inductive_names, constructor_names }
+  mut types: List[InductiveDeclaration] = []
+  for member in _members {
+    mut constructors: List[ConstructorDeclaration] = []
+    for constructor in member.1 {
+      mut field_scope: List[String] = []
+      mut fields: List[Term] = []
+      for field in constructor.1 {
+        resolved := resolve(named, field_scope, field.1)!
+        mut fields.push(resolved)
+        mut field_scope.push(field.0)
+      }
+      mut constructors.push(ConstructorDeclaration { fields })
+    }
+    mut types.push(InductiveDeclaration { constructors })
+  }
+  match add_inductives(_library.environment, InductiveGroup { parameters: [], level: 0, types }) {
+    Ok(added) => Ok(Library { ...named, environment: added.0 }),
+    Err(error) => Err(refused(named, "add the inductive types", _members.map(member -> member.0).first() or "", error)),
+  }
+}
