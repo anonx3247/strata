@@ -1,0 +1,32 @@
+# A nested comprehension whose inner source is an iterator joins the
+# inner one's elements to the list made so far (`$acc + inner`): the
+# iterator is read as the list it gives. Its bytes were once read as a
+# list's, and the program grew past 5 GB.
+
+[[step]]
+save = "c.strata"
+text = '''
+fn join(acc: List[Int]) -> List[Int] {
+  m := [b + 1 for b in "ab".bytes()]
+  acc + m
+}
+
+fn main() {
+  xs := [1, 2]
+  print([x * 1000 + b for x in xs for b in "ab".bytes()])
+  print([x + y for x in "ab".bytes() for y in "cd".bytes()])
+  print(join([7]))
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "run"]
+stdout = "[1097, 1098, 2097, 2098]\n[196, 197, 197, 198]\n[7, 98, 99]\n"
+
+[[step]]
+strata = ["--file", "c.strata", "build", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "[1097, 1098, 2097, 2098]\n[196, 197, 197, 198]\n[7, 98, 99]\n"

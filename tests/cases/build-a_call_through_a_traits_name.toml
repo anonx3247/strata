@@ -1,0 +1,41 @@
+# `Tr.m(x, …)` calls trait `Tr`'s method `m` with `x` as `self`: on a
+# value of a known type its `impl`'s, on a trait value through its table.
+
+[[step]]
+save = "c.strata"
+text = '''
+trait Adds {
+  fn add(self, o: Int) -> Int
+}
+
+type N = { v: Int }
+
+impl Adds for N {
+  fn add(self, o: Int) -> Int { self.v + o }
+}
+
+type M = { w: Int }
+
+impl Adds for M {
+  fn add(self, o: Int) -> Int { self.w * o }
+}
+
+fn through(a: Adds) -> Int = Adds.add(a, 10)
+
+fn main() {
+  print(Adds.add(N { v: 1 }, 2))
+  print(through(M { w: 3 }))
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "run"]
+stdout = "3\n30\n"
+
+[[step]]
+strata = ["--file", "c.strata", "build", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "3\n30\n"
