@@ -123,7 +123,7 @@ fn main(sqlite: Sqlite, mut disk: Disk) -> Result[(), SqlError] {
 }
 
 /// How many items a database holds.
-fn item_count(db: Database) -> Result[Int, SqlError] {
+fn count(db: Database) -> Result[Int, SqlError] {
   match db.query("SELECT count(*) FROM item", [])! {
     [r] => r.int(0),
     _ => Ok(0),
@@ -135,7 +135,7 @@ fn two_items(sqlite: Sqlite) -> Result[Int, SqlError] {
   mut db := sqlite.memory()!
   (mut db.run("CREATE TABLE item (name TEXT)"))!
   _ := (mut db.execute("INSERT INTO item VALUES (?), (?)", ["a", "b"]))!
-  n := item_count(db)!
+  n := count(db)!
   (mut db.close())!
   Ok(n)
 }
@@ -195,5 +195,5 @@ fn no_rows(_d: Unreachable) -> Set[(String, KeyValue)] {
 }
 
 test "a database that can't be reached" {
-  assert item_count(Unreachable {}) is Err
+  assert count(Unreachable {}) is Err
 }

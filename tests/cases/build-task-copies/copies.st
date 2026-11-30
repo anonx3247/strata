@@ -5,7 +5,7 @@
 
 type Bag = { __label: String, items: List[Int] }
 
-fn enlarge(b: Bag, n: Int) -> Bag {
+fn grow(b: Bag, n: Int) -> Bag {
   mut out := b
   for i in 0..n {
     mut out.items.push(i)
@@ -23,7 +23,7 @@ fn main() {
     mut xs.push(4)
     mut b.items.push(30)
     // the task changes its copy in place
-    grown := spawn enlarge(b, 3)
+    grown := spawn grow(b, 3)
     // a value held once moves: nothing to copy
     fresh := Bag { __label: "fresh", items: [7] }
     moved := spawn len(fresh.items)
