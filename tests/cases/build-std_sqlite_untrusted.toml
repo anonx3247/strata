@@ -18,7 +18,7 @@ stdout = '''
 Err(Constraint { message: "FOREIGN KEY constraint failed" })
 error NotRepresentable { message: "column 0 holds text with a NUL character (read it as text with SQL's `hex`)" }
 error NotRepresentable { message: "column 0 holds text that isn't UTF-8 (read it as text with SQL's `hex`)" }
-["é"]
+[Some("é")]
 CREATE TABLE IF NOT EXISTS "item" ("id" INTEGER PRIMARY KEY NOT NULL, "price" TEXT NOT NULL, "name" TEXT NOT NULL CHECK ("name" <> ''))
 CREATE TABLE IF NOT EXISTS "deal" ("id" INTEGER PRIMARY KEY NOT NULL, "low" TEXT NOT NULL, "high" TEXT NOT NULL, CHECK ("id" >= 0))
 true

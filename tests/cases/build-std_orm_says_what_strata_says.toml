@@ -2,8 +2,8 @@
 # string in a refinement is the same string in its `CHECK`; `!` applies to
 # its operand only (`(NOT "a") = "b"`); `not()` holds where SQL makes the
 # condition NULL (an order with `None`); comparing or ordering a `Real`
-# column, kept as its exact text, is an error value; a `Float` key is an
-# error at the `derive`.
+# column, kept as its exact text, is an error value; a `Float` key and an
+# `Option` key (a key is never NULL) are errors at the `derive`.
 
 [[step]]
 save = "main.strata"
@@ -80,3 +80,18 @@ derive Table for Reading { key at }
 strata = ["--file", "key.strata", "check"]
 fails = true
 has = ["`Reading.at` can't be a key: it is a `Float`"]
+
+[[step]]
+save = "option_key.strata"
+text = '''
+from std.orm use Table
+
+type Shelf = { room: String, slot: Option[Int], label: String }
+
+derive Table for Shelf { key (room, slot) }
+'''
+
+[[step]]
+strata = ["--file", "option_key.strata", "check"]
+fails = true
+has = ["`Shelf.slot` can't be a key: it is an `Option`, and a key is never NULL"]
