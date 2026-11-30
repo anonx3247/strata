@@ -273,6 +273,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **`strata edit` of a compiler module used over 3 GB while the package didn't check.** In lab trial 13, re-editing `compiler/main` partway through a port, while the package had type errors, passed the guard's 3000 MB cap and was killed. The remaining module edits ran under 4 GB. The cause isn't known; a guess, untested, is that `edit` re-checks the whole package and a broken package is expensive to check.
+  Where: compiler main (edit). Source: lab trial 13, PR #781. Confidence: seen once.
+
 - [ ] **Making std's library writes `std/strata.proofs` into the home.** `std_proofs` runs `verify --silent --proofs FILE` on the home's `std/`, and that run also writes the package's certificate there: a 470 KB untracked `std/strata.proofs` appears in a repository checkout after the library is made (seen in this branch's worktree and in strata-release-0.5.6's), and in an installed home that isn't the release's std (its sources changed) it would write into the install.
   Where: main.std_proofs, main.verify_program (certificate written with `--silent`). Source: main-green-7 PR. Confidence: confirmed (the file appears; whether `--silent` is meant to write it is not known).
 
