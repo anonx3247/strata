@@ -15,7 +15,7 @@ from std.io use Console
 type Tool = {
   /// The file or folder to work on.
   file: Option[String],
-  /// -v Say more.
+  /// Say more.
   verbose: Bool,
   command: Command,
 }
@@ -28,7 +28,7 @@ type Command =
   | Edit {
     /// [module] The module to change (default: the root).
     module: Option[String],
-    /// -m The log message.
+    /// The log message.
     message: Option[String],
     /// --rm A definition to remove.
     rm: List[String] = [],

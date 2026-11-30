@@ -4,7 +4,7 @@ Arguments:
   [names...]
 
 Options:
-  --count <Int>  How many.
-  -h, --help     Show this help.
+  -c, --count <Int>  How many.
+  -h, --help         Show this help.
 
 --- exit 0
