@@ -16,7 +16,7 @@ fn stranded(clock: SystemClock) -> Bool {
     }
     s := spawn {
       r := select {
-        a.send(1) => true,
+        a.send(1) as sent => sent is Ok,
         clock.after(ms(300)) => false,
       }
       b.send(7) except { () }
