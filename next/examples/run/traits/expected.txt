@@ -1,0 +1,4 @@
+15
+shape of area 12
+shape: a square of side 3
+shape of area 3

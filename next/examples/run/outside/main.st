@@ -1,4 +1,4 @@
-//! The interim outside world: error output, environment variables, files of bytes, folders, a program run in a folder, and `main`'s `Err` as the exit code 1.
+//! The interim outside world: error output, environment variables, files of bytes, folders, a program run in a folder, `main`'s `Err` as the exit code 1, and a law over a function that reaches outside, which the backend leaves out.
 
 fn checked(_done: Result[(), String], _what: String) -> Result[(), String] {
   match _done {
@@ -6,6 +6,13 @@ fn checked(_done: Result[(), String], _what: String) -> Result[(), String] {
     Err(problem) => Err(f"{_what}: {problem}"),
   }
 }
+
+fn is_there(_path: String) -> Bool {
+  file_exists(_path)
+}
+
+law there_or_not(path: String)
+  holds is_there(path) || !is_there(path)
 
 fn main() -> Result[(), String] {
   print_error_line("starting")
