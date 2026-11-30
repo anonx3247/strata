@@ -516,6 +516,9 @@ word strata_write_file(word path, word text) {
 
 word strata_argument_count(void) { return started_argc > 0 ? started_argc - 1 : 0; }
 word strata_argument(word index) { return text_of(started_argv[index + 1], strlen(started_argv[index + 1])); }
+// The number a test program is given as its first argument: the position of
+// the test to run, or -1.
+word strata_test_number(void) { return started_argc > 1 ? (word)atol(started_argv[1]) : -1; }
 
 word strata_is_folder(word path) {
   struct stat found;

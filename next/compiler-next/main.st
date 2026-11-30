@@ -26,7 +26,7 @@ use elaborate.{elaborate_package}
 
 use lab_backend.{emit, emit_tests}
 
-use backend.{build_llvm}
+use backend.{build_llvm, build_tests_llvm}
 
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
@@ -58,10 +58,13 @@ fn main() -> Int {
   if options.command == "check" {
     return 0
   }
+  if options.command == "test" && options.backend == "llvm" {
+    return run_tests_llvm(options, loaded)
+  }
   if options.command == "test" {
     return run_tests(options, loaded)
   }
-  if options.backend == "llvm" && options.command != "test" && options.command != "dump" && options.command != "emit" {
+  if options.backend == "llvm" && options.command != "dump" && options.command != "emit" {
     return build_through_llvm(options, loaded)
   }
   if options.command == "dump" {
@@ -109,6 +112,57 @@ fn main() -> Int {
       exit_code(Int(finished.0))
     },
     Err(problem) => failed([program_path(output) + ": " + problem]),
+  }
+}
+
+/// `next test FOLDER [FILTER]` through the LLVM backend: one program of the
+/// package's tests, run once for each test whose name holds FILTER; each
+/// test's name, the first line of its description, and `ok` or `failed`
+/// (with what the failed run printed). The exit code is 1 when a test failed.
+fn run_tests_llvm(_options: Options, _loaded: Loaded) -> Int {
+  match make_folder(_options.folder + "/.next") {
+    Ok(_) => (),
+    Err(problem) => return failed([problem]),
+  }
+  output := _options.output or { _options.folder + "/.next/tests" }
+  runtime := _options.runtime or { environment_variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
+  tests := build_tests_llvm(_loaded.packages, _options.filter, runtime, output) except messages {
+    return failed(messages)
+  }
+  mut passed := 0
+  mut failures := 0
+  mut position := 0
+  for case in tests {
+    title := match get(case.description, 0) {
+      Some(line) => case.name + ": " + line,
+      None => case.name,
+    }
+    match run_program(program_path(output), [Display.text(position)], "") {
+      Ok(finished) => if finished.0 == 0 {
+        passed += 1
+        print_line("ok      " + title)
+      } else {
+        failures += 1
+        print_line("failed  " + title)
+        for line in split(finished.1 + finished.2, "\n") {
+          if line != "" {
+            print_line("          " + line)
+          }
+        }
+      },
+      Err(problem) => {
+        failures += 1
+        print_line("failed  " + title)
+        print_line("          " + problem)
+      },
+    }
+    position += 1
+  }
+  print_line(Display.text(passed) + " passed, " + Display.text(failures) + " failed")
+  if failures > 0 {
+    1
+  } else {
+    0
   }
 }
 

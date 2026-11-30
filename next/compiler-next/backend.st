@@ -1,8 +1,8 @@
 //! The LLVM backend, end to end: stored packages lowered to the mid-level IR, checked, printed as LLVM IR, and linked with the C runtime.
 
 use program.{Package}
-use mir.{well_formed, first_misfit}
-use lower.{lower_program}
+use mir.{Program, well_formed, first_misfit}
+use lower.{lower_program, lower_tests, LoweredTest}
 use llvm_text.{llvm_text}
 use link.{link}
 
@@ -18,10 +18,33 @@ pub fn build_llvm(_packages: List[Package], _runtime_path: String, _output: Stri
       return Err(messages)
     },
   }
-  if !well_formed(lowered) {
-    return Err(["backend: the lowered program is not well formed: " + (first_misfit(lowered) or "its entry, or a name defined twice")])
+  write_and_link(lowered, _runtime_path, _output)
+}
+
+/// Builds the tests of the last package whose names hold `filter` as the executable `output`: run with a test's position, it runs that test. Gives the tests, in the order of their positions.
+pub fn build_tests_llvm(_packages: List[Package], _filter: String, _runtime_path: String, _output: String) -> Result[List[LoweredTest], List[String]] {
+  lowered := match lower_tests(_packages, _filter) {
+    Ok(found) => found,
+    Err(problems) => {
+      mut messages: List[String] = []
+      for problem in problems {
+        mut messages.push(join(problem.module.path, ".") + ": " + problem.message)
+      }
+      return Err(messages)
+    },
   }
-  match write_file(_output + ".ll", llvm_text(lowered)) {
+  match write_and_link(lowered.program, _runtime_path, _output) {
+    Ok(_) => Ok(lowered.tests),
+    Err(messages) => Err(messages),
+  }
+}
+
+/// A lowered program checked, written as `output.ll` and linked as `output`.
+fn write_and_link(_lowered: Program, _runtime_path: String, _output: String) -> Result[(), List[String]] {
+  if !well_formed(_lowered) {
+    return Err(["backend: the lowered program is not well formed: " + (first_misfit(_lowered) or "its entry, or a name defined twice")])
+  }
+  match write_file(_output + ".ll", llvm_text(_lowered)) {
     Ok(_) => {},
     Err(problem) => {
       return Err([problem])

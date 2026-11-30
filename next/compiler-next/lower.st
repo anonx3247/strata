@@ -9,7 +9,7 @@ use tree.{
   Static, Value, Bound, Dynamic, Small, Large, Mutable, SelfType, Impl, Trait,
   Bind, Assign, While, For, Assert, Evaluate,
   Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives, ListPattern,
-  Requires, Ensures,
+  Requires, Ensures, Test, NodeKey, Old,
 }
 use program.{Package, Problem}
 use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode}
@@ -44,6 +44,8 @@ type Frame = {
   it_slot: Int,
   result_slot: Int,
   exit_block: Int,
+  /// The slot of each `old e` of the function's `ensures`, by the first node of `e`: its value when the function was entered.
+  olds: Dict[Int, Int],
 }
 
 type InstanceKind =
@@ -118,7 +120,7 @@ fn new_frame(_name: String, _parameters: Int) -> Frame {
   mut builder := new_builder(_name, _parameters)
   result_slot := new_slot(mut builder)
   exit_block := new_block(mut builder)
-  Frame { builder, variables: Dict {}, loops: [], it_slot: -1, result_slot, exit_block }
+  Frame { builder, variables: Dict {}, loops: [], it_slot: -1, result_slot, exit_block, olds: Dict {} }
 }
 
 /// Ends a routine whose value is `value`: every `return` and this end meet at the exit block.
@@ -1197,6 +1199,16 @@ fn lower_form(mut _l: Lowering, mut _f: Frame, _expression: Expression) -> Int {
       }
     },
     Comptime { value } => lower_expression(mut _l, mut _f, value),
+    Old { value } => {
+      start := _l.next
+      match _f.olds.get(start) {
+        Some(slot) => {
+          skip(mut _l, ExpressionNode(value))
+          read_slot(mut _f, slot)
+        },
+        None => lower_expression(mut _l, mut _f, value),
+      }
+    },
     RecordType { .. } => skip_type(mut _l, mut _f, _expression),
     TupleType { .. } => skip_type(mut _l, mut _f, _expression),
     SumType { .. } => skip_type(mut _l, mut _f, _expression),
@@ -2364,6 +2376,28 @@ fn enter(mut _l: Lowering, _instance: Instance) {
   mut _l.lambdas = 0
 }
 
+/// An `old e` of an `ensures`: the first node of `e`, and `e`.
+type OldValue = { start: Int, value: Expression }
+
+/// The `old` expressions under a node whose first node is `start`.
+fn find_olds(_node: Node, _start: Int, mut _found: List[OldValue]) {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      Old { value } => {
+        mut _found.push(OldValue { start: _start, value })
+        return
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  mut next := _start
+  for child in children(_node) {
+    find_olds(child, next, mut _found)
+    next += size(child)
+  }
+}
+
 /// A function compiled for its instance's type arguments: its `requires` checked on entry, its `ensures` before it returns.
 fn lower_function_instance(mut _l: Lowering, _instance: Instance) {
   enter(mut _l, _instance)
@@ -2427,6 +2461,25 @@ fn lower_function_instance(mut _l: Lowering, _instance: Instance) {
           tested := lower_expression(mut _l, mut f, condition)
           name := name_of(_l.index, Key { module: _l.module, id: _l.definition })
           check(mut _l, mut f, tested, f"a `requires` of `{name}` is false")
+        }
+      },
+      _ => {},
+    }
+    position += 1
+  }
+  position = 0
+  for contract in interface.contracts {
+    match contract.form {
+      Ensures { condition } => {
+        if !contract._assumed {
+          mut found: List[OldValue] = []
+          find_olds(ExpressionNode(condition), layout.contracts.get(position) or 0, mut found)
+          for early in found {
+            mut _l.next = early.start
+            value := lower_expression(mut _l, mut f, early.value)
+            slot := kept(mut f, value)
+            mut f.olds.insert(early.start, slot)
+          }
         }
       },
       _ => {},
@@ -2705,6 +2758,27 @@ fn main_key(_index: Index, _packages: List[Package]) -> Key? {
   _index.named.get(name + ":main.main")
 }
 
+/// Lowers every instance asked for, and those they ask for in turn.
+fn lower_pending(mut _l: Lowering) {
+  mut position := 0
+  while position < _l.pending.len() {
+    match _l.pending.get(position) {
+      Some(instance) => match instance.kind {
+        FunctionInstance => lower_function_instance(mut _l, instance),
+        RefinementInstance => lower_refinement_instance(mut _l, instance),
+        HashInstance { subject } => lower_hash_instance(mut _l, instance, subject),
+        TextInstance { subject } => lower_text_instance(mut _l, instance, subject),
+        LessInstance { subject } => lower_less_instance(mut _l, instance, subject),
+        DynamicInstance { implemented, method } => lower_dynamic_instance(mut _l, instance, implemented, method),
+        ConstantInstance => lower_constant_instance(mut _l, instance),
+        EqualInstance { subject } => lower_equal_instance(mut _l, instance, subject),
+      },
+      None => {},
+    }
+    position += 1
+  }
+}
+
 /// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code.
 pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]] {
   index := build_index(_packages)
@@ -2750,23 +2824,7 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
     lambdas: 0,
   }
   entry := request_function(mut l, key, home, [])
-  mut position := 0
-  while position < l.pending.len() {
-    match l.pending.get(position) {
-      Some(instance) => match instance.kind {
-        FunctionInstance => lower_function_instance(mut l, instance),
-        RefinementInstance => lower_refinement_instance(mut l, instance),
-        HashInstance { subject } => lower_hash_instance(mut l, instance, subject),
-        TextInstance { subject } => lower_text_instance(mut l, instance, subject),
-        LessInstance { subject } => lower_less_instance(mut l, instance, subject),
-        DynamicInstance { implemented, method } => lower_dynamic_instance(mut l, instance, implemented, method),
-        ConstantInstance => lower_constant_instance(mut l, instance),
-        EqualInstance { subject } => lower_equal_instance(mut l, instance, subject),
-      },
-      None => {},
-    }
-    position += 1
-  }
+  lower_pending(mut l)
   lower_entry(mut l, entry, home)
   if l.problems.len() > 0 {
     return Err(l.problems)
@@ -2780,3 +2838,108 @@ law lowering_is_well_formed(_packages: List[Package])
     Ok(lowered) => well_formed(lowered),
     Err(_) => true,
   }
+
+/// A test of the program's own package: its name after its module's, and its description.
+pub type LoweredTest = { pub name: String, pub description: List[String] }
+
+/// A program of tests, and the tests in the order of their positions.
+pub type TestProgram = { pub program: Program, pub tests: List[LoweredTest] }
+
+/// The tests of the last package whose names hold `filter`, as a program: given a test's position as its first argument, it runs that test and exits with 0. A failed `assert` panics, so the run ends with another code.
+pub fn lower_tests(_packages: List[Package], _filter: String) -> Result[TestProgram, List[Problem]] {
+  index := build_index(_packages)
+  nowhere := ModulePath { package: "", path: [] }
+  mut own: List[Package] = []
+  for package in _packages {
+    own = [package]
+  }
+  mut homes: List[Home] = []
+  mut keys: List[Key] = []
+  mut tests: List[LoweredTest] = []
+  mut first: Module? = None
+  for package in own {
+    for item in package.modules {
+      if first is None {
+        first = Some(item.module)
+      }
+      for definition in item.module.definitions {
+        name := item.module.names.get(definition.id) or ""
+        match definition.form {
+          Test { parameters, .. } => {
+            if name.contains(_filter) {
+              if parameters.len() > 0 {
+                return Err([Problem { module: item.path, position: 0, message: f"backend: the test `{name}` takes a capability, and mocks are not built" }])
+              }
+              mut homes.push(Home { module: item.path, top: definition, method: 0 })
+              mut keys.push(Key { module: item.path, id: definition.id })
+              mut tests.push(LoweredTest {
+                name: join(item.path.path, ".") + "." + name,
+                description: item.module.docs.get(NodeKey { definition: definition.id, node: 0 }) or [],
+              })
+            }
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  source := match first {
+    Some(found) => found,
+    None => {
+      return Err([Problem { module: nowhere, position: 0, message: "backend: the package has no module" }])
+    },
+  }
+  mut l := Lowering {
+    index,
+    routines: [tag_routine()],
+    foreign: Dict {},
+    texts: [],
+    requested: Set {},
+    pending: [],
+    problems: [],
+    module: nowhere,
+    source,
+    definition: 1,
+    next: 0,
+    bindings: Dict {},
+    self_type: unknown_type(),
+    instance: "",
+    lambdas: 0,
+  }
+  mut routines: List[String] = []
+  mut place := 0
+  for home in homes {
+    match keys.get(place) {
+      Some(key) => mut routines.push(request_function(mut l, key, home, [])),
+      None => {},
+    }
+    place += 1
+  }
+  lower_pending(mut l)
+  mut l.instance = "strata$entry"
+  mut f := new_frame("strata$entry", 0)
+  given := foreign_call(mut l, mut f, "strata_test_number", [])
+  chosen := kept(mut f, given)
+  mut position := 0
+  for routine in routines {
+    current := read_slot(mut f, chosen)
+    wanted := constant(mut f.builder, position)
+    same := emit(mut f.builder, Bit, Compare { comparison: Equal, left: current, right: wanted })
+    here := new_block(mut f.builder)
+    other := new_block(mut f.builder)
+    end_block(mut f.builder, Branch { condition: same, then: here, otherwise: other }, here)
+    _ := word(mut f.builder, CallNamed { function: routine, arguments: [] })
+    end_block(mut f.builder, Jump { block: other }, other)
+    position += 1
+  }
+  zero := constant(mut f.builder, 0)
+  finish_frame(mut l, mut f, zero)
+  return_frame(mut l, mut f)
+  if l.problems.len() > 0 {
+    return Err(l.problems)
+  }
+  Ok(TestProgram {
+    program: Program { functions: l.routines, externs: l.foreign.values(), texts: l.texts, entry: "strata$entry" },
+    tests,
+  })
+}
