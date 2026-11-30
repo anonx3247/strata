@@ -1,0 +1,60 @@
+# smt: a call through a trait-typed parameter takes that trait's contract,
+# not that of another module's trait of the same short name (`a.Db` and
+# `b.Db` both declare `count`)
+[[step]]
+run = ["mkdir", "shop"]
+
+[[step]]
+strata = ["init"]
+dir = "shop"
+
+[[step]]
+save = "shop/a.strata"
+text = '''
+/// A store.
+pub trait Db {
+  /// The rows.
+  fn count(self) -> Int ensures it == 1
+}
+'''
+
+[[step]]
+save = "shop/b.strata"
+text = '''
+/// Another store.
+pub trait Db {
+  /// The rows.
+  fn count(self) -> Int ensures it == 2
+}
+'''
+
+[[step]]
+save = "shop/main.strata"
+text = '''
+use a
+use b
+
+pub fn one(d: a.Db) -> Int where it == 1 {
+  d.count()
+}
+
+pub fn two(d: b.Db) -> Int where it == 2 {
+  d.count()
+}
+
+pub fn wrong(d: b.Db) -> Int where it == 1 {
+  d.count()
+}
+'''
+
+[[step]]
+strata = ["verify", "--no-cache", "--no-race", "--obligations"]
+dir = "shop"
+out = '''
+fn one
+  proven result of `one`: Int where it == 1
+fn two
+  proven result of `two`: Int where it == 2
+fn wrong
+  unknown result of `wrong`: Int where it == 1
+'''
