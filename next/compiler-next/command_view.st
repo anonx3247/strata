@@ -1,0 +1,302 @@
+//! `view` (SPEC.md 14.2): code printed as section 2.10 says. A module at
+//! level 2 is the text `edit` reads back; level 1 is each definition's
+//! interface, level 0 a map of names and kinds.
+
+use core.interim.{print_line, print_error_line}
+
+use tree.{
+  Module,
+  Key,
+  Definition,
+  Function,
+  Extern,
+  TypeDefinition,
+  Trait,
+  Impl,
+  Test,
+  Conflict,
+  Constant,
+  Law,
+  LawProof,
+}
+
+use program.{Package, PackageModule}
+
+use print.{print_module, print_definition}
+
+use print_scope.{Settings}
+
+use renumber.{definition_place, placed_ids}
+
+use loading.{names_world}
+
+use command_edit.{json_text, dotted}
+
+/// What a selector names: a package, one module of it, or one definition
+/// of a module.
+type Selected = {
+  module: PackageModule,
+  definition: Option[Definition],
+}
+
+/// `next view FOLDER [SELECTOR]`: prints the package (the last of
+/// `program`), a module, or a definition, at a level, the kinds asked for
+/// alone. The exit code: 0, or 2 for a selector that names nothing.
+pub fn run_view(
+  _program: List[Package],
+  _selector: Option[String],
+  _level: Option[Int],
+  _kinds: List[String],
+  _settings: Settings,
+  _json: Bool,
+) -> Int {
+  mut own := Package { name: "", modules: [] }
+  for package in _program {
+    own = package
+  }
+  world := names_world(_program)
+  match _selector {
+    None => {
+      level := _level or 0
+      for member in own.modules {
+        if !_json && level == 0 {
+          print_line(dotted(member.path))
+        }
+        show_module(_program, member, level, _kinds, _settings, _json, true)
+      }
+      0
+    },
+    Some(selector) => {
+      for member in own.modules {
+        if dotted(member.path) == selector {
+          show_module(_program, member, _level or 2, _kinds, _settings, _json, false)
+          return 0
+        }
+      }
+      mut found: List[Selected] = []
+      for member in own.modules {
+        prefix := dotted(member.path) + "."
+        for definition in selected_in(member, world, selector, prefix) {
+          mut found.push(Selected { module: member, definition: Some(definition) })
+        }
+      }
+      if len(found) == 0 {
+        print_error_line(f"next view: `{selector}` names no module, definition, member or method of the package")
+        return 2
+      }
+      for selected in found {
+        match selected.definition {
+          Some(definition) => show_definition(
+            _program,
+            selected.module,
+            world,
+            definition,
+            _level or 2,
+            _settings,
+            _json,
+            false,
+          ),
+          None => (),
+        }
+      }
+      0
+    },
+  }
+}
+
+/// The definitions of a module a selector names: one by its name, alone or
+/// after the module's path, or the one that holds a member, a field or a
+/// method of that name (`Shape.Circle`, `Money.add`).
+fn selected_in(
+  _member: PackageModule,
+  _world: Dict[Key, String],
+  _selector: String,
+  _prefix: String,
+) -> List[Definition] {
+  wanted := if starts_with(_selector, _prefix) {
+    slice(_selector, byte_len(_prefix), byte_len(_selector))
+  } else {
+    _selector
+  }
+  mut found: List[Definition] = []
+  for definition in _member.module.definitions {
+    if definition_place(_member.path, _member.module, _world, definition) == wanted {
+      mut found.push(definition)
+    }
+  }
+  if len(found) > 0 {
+    return found
+  }
+  only := Module { ..._member.module, definitions: [] }
+  for definition in _member.module.definitions {
+    alone := Module { ...only, definitions: [definition] }
+    for placed in placed_ids(_member.path, alone, _world) {
+      if placed.place == wanted {
+        mut found.push(definition)
+      }
+    }
+  }
+  found
+}
+
+/// A definition's kind, as `--kind` names it.
+pub fn kind_of(_definition: Definition) -> String {
+  match _definition.form {
+    Function { .. } => "fn",
+    Extern { .. } => "extern",
+    TypeDefinition { .. } => "type",
+    Trait { .. } => "trait",
+    Impl { .. } => "impl",
+    Test { .. } => "test",
+    Conflict { .. } => "conflict",
+    Constant { .. } => "let",
+    Law { .. } => "law",
+  }
+}
+
+/// A definition with each body left out: a function's, a law's proof, the
+/// bodies of a trait's and an impl's methods.
+fn interface_of(_definition: Definition) -> Definition {
+  form := match _definition.form {
+    Function { type_parameters, parameters, result, contracts, .. } => Function {
+      type_parameters,
+      parameters,
+      result,
+      contracts,
+      body: None,
+    },
+    Law { type_parameters, parameters, _requires: required, _holds: held, .. } => Law {
+      type_parameters,
+      parameters,
+      _requires: required,
+      _holds: held,
+      proof: None,
+    },
+    Trait { type_parameters, supertraits, models, contracts, laws, methods } => Trait {
+      type_parameters,
+      supertraits,
+      models,
+      contracts,
+      laws: interfaces_of(laws),
+      methods: interfaces_of(methods),
+    },
+    Impl { type_parameters, _trait: implemented, target, models, laws, derived, methods } => {
+      mut stated: List[LawProof] = []
+      for proven in laws {
+        mut stated.push(LawProof { _law: proven._law, proof: None })
+      }
+      Impl {
+        type_parameters,
+        _trait: implemented,
+        target,
+        models,
+        laws: stated,
+        derived,
+        methods: interfaces_of(methods),
+      }
+    },
+    _ => _definition.form,
+  }
+  Definition { id: _definition.id, public: _definition.public, form }
+}
+
+fn interfaces_of(_definitions: List[Definition]) -> List[Definition] {
+  mut all: List[Definition] = []
+  for definition in _definitions {
+    mut all.push(interface_of(definition))
+  }
+  all
+}
+
+/// Prints a module: at level 2 with no kind asked for, its whole text;
+/// else each definition of the kinds asked for.
+fn show_module(
+  _program: List[Package],
+  _member: PackageModule,
+  _level: Int,
+  _kinds: List[String],
+  _settings: Settings,
+  _json: Bool,
+  _indented: Bool,
+) {
+  if _level >= 2 && len(_kinds) == 0 && !_json {
+    print_line(without_last_newline(print_module(_member, _program, _settings)))
+    return
+  }
+  world := names_world(_program)
+  mut first := true
+  for definition in _member.module.definitions {
+    if len(_kinds) == 0 || contains(_kinds, kind_of(definition)) {
+      if !first && _level >= 1 && !_json {
+        print_line("")
+      }
+      show_definition(_program, _member, world, definition, _level, _settings, _json, _indented)
+      first = false
+    }
+  }
+}
+
+/// Prints one definition at a level; as one JSON object with `--json`.
+fn show_definition(
+  _program: List[Package],
+  _member: PackageModule,
+  _world: Dict[Key, String],
+  _definition: Definition,
+  _level: Int,
+  _settings: Settings,
+  _json: Bool,
+  _indented: Bool,
+) {
+  name := definition_place(_member.path, _member.module, _world, _definition)
+  kind := kind_of(_definition)
+  text := if _level <= 0 {
+    ""
+  } else if _level == 1 {
+    match _definition.form {
+      Test { .. } => "test " + name,
+      _ => print_definition(_member, _program, _settings, interface_of(_definition)),
+    }
+  } else {
+    print_definition(_member, _program, _settings, _definition)
+  }
+  if _json {
+    mut fields := "{\"module\": "
+      + json_text(dotted(_member.path))
+      + ", \"name\": "
+      + json_text(name)
+      + ", \"kind\": "
+      + json_text(kind)
+      + ", \"public\": "
+      + if _definition.public {
+        "true"
+      } else {
+        "false"
+      }
+    if _level >= 1 {
+      fields += ", \"text\": " + json_text(without_last_newline(text))
+    }
+    print_line(fields + "}")
+  } else if _level <= 0 {
+    line := if kind == "impl" {
+      name
+    } else {
+      kind + " " + name
+    }
+    print_line(if _indented {
+      "  " + line
+    } else {
+      line
+    })
+  } else {
+    print_line(without_last_newline(text))
+  }
+}
+
+/// A text without the newline it ends with.
+fn without_last_newline(_text: String) -> String {
+  if ends_with(_text, "\n") {
+    slice(_text, 0, byte_len(_text) - 1)
+  } else {
+    _text
+  }
+}

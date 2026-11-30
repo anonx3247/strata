@@ -53,13 +53,10 @@ use walk.{
   ParameterNode,
   FieldNode,
   map_children,
+  children,
 }
 
-use nodes.{interface_children, bodies, declared_ids, own_keys}
-
-use sha256.{sha256_of}
-
-use bytes.{text_bytes}
+use nodes.{interface_children, bodies, declared_ids, own_keys, stored_type}
 
 /// An id and where its name stands: the names around it, outermost first,
 /// then its own, joined by `.` (`Shape.Circle.radius`, `area.shape`). An impl
@@ -79,21 +76,32 @@ pub type Kept = {
 /// The id a new name draws: it follows from the seed, the module and the
 /// place, is never 0 and is not among `taken`; it is taken then.
 pub fn drawn(_seed: String, _path: ModulePath, _place: String, mut _taken: Dict[Int, Bool]) -> Id {
-  mut attempt := 0
-  loop {
-    digest := sha256_of(
-      text_bytes(f"{_seed}:{_path.package}:{join(_path.path, ".")}:{_place}:{attempt}"),
-    )
-    candidate := (((get(digest, 0) or 0) % 128 * 256 + (get(digest, 1) or 0)) * 256
-      + (get(digest, 2) or 0)) * 256
-      + (get(digest, 3) or 0)
-    if candidate > 0 && candidate < 2147483648 && !_taken.contains(candidate) {
-      mut _taken.insert(candidate, true)
-      return candidate
-    }
+  text := f"{_seed}:{_path.package}:{join(_path.path, ".")}:{_place}"
+  mut candidate := mixed(text, 1)
+  mut attempt := 1
+  while candidate <= 0 || _taken.contains(candidate) {
     attempt += 1
+    candidate = mixed(text, attempt)
   }
-  1
+  mut _taken.insert(candidate, true)
+  if candidate > 0 && candidate < 2147483648 {
+    candidate
+  } else {
+    1
+  }
+}
+
+/// A number below 2^31 - 1 that follows from a text and an attempt: the
+/// text's bytes as the digits of a number in base 257, modulo that prime.
+fn mixed(_text: String, _attempt: Int) -> Int {
+  mut value := _attempt % 2147483647
+  mut index := 0
+  while index < byte_len(_text) {
+    value = (value * 257 + Int(byte_at(_text, index)) + 1) % 2147483647
+    index += 1
+  }
+  value = (value * 257 + _attempt) % 2147483647
+  value
 }
 
 /// Every id a module's nodes declare, each once, with its place. `world`
@@ -114,6 +122,20 @@ pub fn placed_ids(_path: ModulePath, _module: Module, _world: Dict[Key, String])
     }
   }
   found
+}
+
+/// The place of a top-level definition: its name, or an impl's trait and
+/// target.
+pub fn definition_place(
+  _path: ModulePath,
+  _module: Module,
+  _world: Dict[Key, String],
+  _definition: Definition,
+) -> String {
+  match _definition.form {
+    Impl { _trait: implemented, target, .. } => impl_place(_path, _module, _world, implemented, target),
+    _ => _module.names.get(_definition.id) or "",
+  }
 }
 
 /// The place a new id of this name would take: the name, or with `#n` when
@@ -287,9 +309,13 @@ pub fn kept_ids(
 /// path, the new id of each of its ids. An id no map names stays.
 pub fn renumbered(_path: ModulePath, _module: Module, _maps: Dict[ModulePath, Dict[Int, Int]]) -> Module {
   own := _maps.get(_path) or Dict {}
+  mut types: Dict[Expression, Expression] = Dict {}
+  for definition in _module.definitions {
+    gather_types(mut types, DefinitionNode(definition), _path, _maps)
+  }
   mut definitions: List[Definition] = []
   for definition in _module.definitions {
-    match rekeyed(DefinitionNode(definition), _path, _maps) {
+    match rekeyed(DefinitionNode(definition), _path, _maps, types) {
       DefinitionNode(changed) => mut definitions.push(changed),
       _ => mut definitions.push(definition),
     }
@@ -352,24 +378,45 @@ fn new_keys(_keys: List[Key], _maps: Dict[ModulePath, Dict[Int, Int]]) -> List[K
   changed
 }
 
-/// A type that is no node of a definition, with its ids and keys changed.
-fn rekeyed_type(
-  _stored: Option[Expression],
+/// Enters each type of the nodes at and below a node, changed, in
+/// `types`: a type is changed once, after the types its own nodes have.
+fn gather_types(
+  mut _types: Dict[Expression, Expression],
+  _node: Node,
   _path: ModulePath,
   _maps: Dict[ModulePath, Dict[Int, Int]],
-) -> Option[Expression] {
-  match _stored {
-    Some(found) => match rekeyed(ExpressionNode(found), _path, _maps) {
-      ExpressionNode(changed) => Some(changed),
-      _ => _stored,
+) {
+  for child in children(_node) {
+    gather_types(mut _types, child, _path, _maps)
+  }
+  match stored_type(_node) {
+    Some(found) => if !_types.contains(found) {
+      gather_types(mut _types, ExpressionNode(found), _path, _maps)
+      match rekeyed(ExpressionNode(found), _path, _maps, _types) {
+        ExpressionNode(changed) => mut _types.insert(found, changed),
+        _ => (),
+      }
     },
+    None => (),
+  }
+}
+
+/// A type that is no node of a definition, changed: as `types` holds it.
+fn rekeyed_type(_stored: Option[Expression], _types: Dict[Expression, Expression]) -> Option[Expression] {
+  match _stored {
+    Some(found) => Some(_types.get(found) or found),
     None => None,
   }
 }
 
 /// A node with the ids and keys at and below it changed, its types included.
-fn rekeyed(_node: Node, _path: ModulePath, _maps: Dict[ModulePath, Dict[Int, Int]]) -> Node {
-  below := map_children(_node, child -> rekeyed(child, _path, _maps))
+fn rekeyed(
+  _node: Node,
+  _path: ModulePath,
+  _maps: Dict[ModulePath, Dict[Int, Int]],
+  _types: Dict[Expression, Expression],
+) -> Node {
+  below := map_children(_node, child -> rekeyed(child, _path, _maps, _types))
   own := _maps.get(_path) or Dict {}
   match below {
     DefinitionNode(definition) => {
@@ -430,7 +477,7 @@ fn rekeyed(_node: Node, _path: ModulePath, _maps: Dict[ModulePath, Dict[Int, Int
         Atom { id } => Atom { id: new_id(id, own) },
         _ => expression.form,
       }
-      ExpressionNode(Expression { _type: rekeyed_type(expression._type, _path, _maps), form })
+      ExpressionNode(Expression { _type: rekeyed_type(expression._type, _types), form })
     },
     PatternNode(pattern) => {
       form := match pattern.form {
@@ -444,7 +491,7 @@ fn rekeyed(_node: Node, _path: ModulePath, _maps: Dict[ModulePath, Dict[Int, Int
         },
         _ => pattern.form,
       }
-      PatternNode(Pattern { _type: rekeyed_type(pattern._type, _path, _maps), form })
+      PatternNode(Pattern { _type: rekeyed_type(pattern._type, _types), form })
     },
     StatementNode(statement) => match statement {
       Unfold { functions } => StatementNode(Unfold { functions: new_keys(functions, _maps) }),

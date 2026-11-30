@@ -14,15 +14,19 @@ use core.interim.{
   is_folder,
 }
 
-use files.{SourcePackage, SourceModule, read_package}
+use files.{SourcePackage}
 
-use program.{WrittenPackage, WrittenPackageModule, Package, Problem}
+use program.{Package, Problem}
 
-use lex.{lex, line_column}
+use loading.{load_package}
 
-use parse.{parse_module}
+use command_edit.{run_edit, run_store}
 
-use elaborate.{elaborate_package}
+use command_view.{run_view}
+
+use command_check.{run_check}
+
+use print_scope.{Settings, default_settings}
 
 use lab_backend.{emit, emit_tests}
 
@@ -41,6 +45,14 @@ type Options = {
   /// The C runtime's source, for the LLVM backend.
   runtime: Option[String],
   filter: String,
+  /// What follows the folder: a module, a selector.
+  extras: List[String],
+  /// Each `--rm NAME`.
+  removals: List[String],
+  /// The flags that take no value, as written.
+  flags: List[String],
+  /// The value of each flag that takes one, by the flag.
+  values: Dict[String, String],
   rest: List[String],
 }
 
@@ -50,13 +62,37 @@ type Loaded = { sources: List[SourcePackage], packages: List[Package] }
 
 fn main() -> Int {
   options := parse_options(arguments()) except problem {
-    return failed(["next: " + problem, usage()])
+    return mistaken(["next: " + problem, usage()])
+  }
+  if options.command == "edit" || options.command == "store" || options.command == "check" {
+    dependencies := load_dependencies(options) except messages {
+      return failed(messages)
+    }
+    seed := options.values.get("--seed") or ""
+    json := contains(options.flags, "--json")
+    if options.command == "check" {
+      return run_check(options.folder, dependencies.packages, contains(options.flags, "--full"), json)
+    }
+    if options.command == "store" {
+      return run_store(options.folder, seed, dependencies.packages, json)
+    }
+    module := get(options.extras, 0) or {
+      return mistaken(["next edit: which module? `next edit FOLDER MODULE < text`"])
+    }
+    return run_edit(options.folder, module, options.removals, seed, dependencies.packages, json)
   }
   loaded := load(options) except messages {
     return failed(messages)
   }
-  if options.command == "check" {
-    return 0
+  if options.command == "view" {
+    return run_view(
+      loaded.packages,
+      get(options.extras, 0),
+      level_of(options),
+      kinds_of(options),
+      settings_of(options),
+      contains(options.flags, "--json"),
+    )
   }
   if options.command == "test" {
     return run_tests(options, loaded)
@@ -86,7 +122,7 @@ fn main() -> Int {
     }
   }
   if options.command != "build" && options.command != "run" {
-    return failed(["next: no command `" + options.command + "`", usage()])
+    return mistaken(["next: no command `" + options.command + "`", usage()])
   }
   output := options.output or {
     match make_folder(options.folder + "/.next") {
@@ -115,7 +151,7 @@ fn main() -> Int {
 /// `build` and `run` through the LLVM backend: the executable `output`, beside its LLVM IR `output.ll`.
 fn build_through_llvm(_options: Options, _loaded: Loaded) -> Int {
   if _options.command != "build" && _options.command != "run" {
-    return failed(["next: no command `" + _options.command + "` with the LLVM backend", usage()])
+    return mistaken(["next: no command `" + _options.command + "` with the LLVM backend", usage()])
   }
   output := _options.output or {
     match make_folder(_options.folder + "/.next") {
@@ -193,8 +229,10 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   mut std: Option[String] = None
   mut backend := "lab"
   mut runtime: Option[String] = None
-  mut filter := ""
-  mut filtered := false
+  mut extras: List[String] = []
+  mut removals: List[String] = []
+  mut flags: List[String] = []
+  mut values: Dict[String, String] = Dict {}
   mut rest: List[String] = []
   mut expecting := ""
   mut after_dashes := false
@@ -216,23 +254,33 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
     } else if expecting == "--runtime" {
       runtime = Some(argument)
       expecting = ""
+    } else if expecting == "--rm" {
+      mut removals.push(argument)
+      expecting = ""
+    } else if expecting != "" {
+      mut values.insert(expecting, argument)
+      expecting = ""
     } else if argument == "--" {
       after_dashes = true
     } else if argument == "-o"
       || argument == "--core"
       || argument == "--std"
       || argument == "--backend"
-      || argument == "--runtime" {
+      || argument == "--runtime"
+      || argument == "--rm"
+      || contains(valued_flags(), argument) {
       expecting = argument
+    } else if starts_with(argument, "-") {
+      if !contains(plain_flags(), argument) {
+        return Err("no flag `" + argument + "`")
+      }
+      mut flags.push(argument)
     } else if command == "" {
       command = argument
     } else if folder == "" {
       folder = argument
-    } else if command == "test" && !filtered {
-      filter = argument
-      filtered = true
     } else {
-      return Err("unexpected argument `" + argument + "`")
+      mut extras.push(argument)
     }
   }
   if expecting != "" {
@@ -241,7 +289,90 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   if command == "" || folder == "" {
     return Err("a command and a folder are needed")
   }
-  Ok(Options { command, folder, output, core, std, backend, runtime, filter, rest })
+  Ok(Options {
+    command,
+    folder,
+    output,
+    core,
+    std,
+    backend,
+    runtime,
+    filter: get(extras, 0) or "",
+    extras,
+    removals,
+    flags,
+    values,
+    rest,
+  })
+}
+
+/// The level `--level` or `-l` asks for.
+fn level_of(_options: Options) -> Option[Int] {
+  written := _options.values.get("--level") or (_options.values.get("-l") or "")
+  if written == "0" {
+    Some(0)
+  } else if written == "1" {
+    Some(1)
+  } else if written == "2" {
+    Some(2)
+  } else {
+    None
+  }
+}
+
+/// The kinds `--kind` or `-k` asks for, comma-separated.
+fn kinds_of(_options: Options) -> List[String] {
+  written := _options.values.get("--kind") or (_options.values.get("-k") or "")
+  if written == "" {
+    []
+  } else {
+    split(written, ",")
+  }
+}
+
+/// The reader's settings a command's flags give (SPEC.md 2.10).
+fn settings_of(_options: Options) -> Settings {
+  chosen := default_settings()
+  Settings {
+    short_option: contains(_options.flags, "--short-option"),
+    short_list: contains(_options.flags, "--short-list"),
+    short_result: contains(_options.flags, "--short-result"),
+    types: contains(_options.flags, "--types"),
+    raw_strings: contains(_options.flags, "--raw-strings"),
+    core: contains(_options.flags, "--as-core"),
+    conflict_blocks: chosen.conflict_blocks,
+    indentation: chosen.indentation,
+    width: chosen.width,
+  }
+}
+
+/// The flags that take a value.
+fn valued_flags() -> List[String] {
+  ["--seed", "--level", "-l", "--kind", "-k", "--width", "--indent"]
+}
+
+/// The flags that take none.
+fn plain_flags() -> List[String] {
+  [
+    "--json",
+    "--full",
+    "--types",
+    "--as-core",
+    "--proofs",
+    "--short-option",
+    "--short-list",
+    "--short-result",
+    "--raw-strings",
+  ]
+}
+
+/// Prints the messages on standard error; the exit code of a mistake in the
+/// command itself.
+fn mistaken(_messages: List[String]) -> Int {
+  for message in _messages {
+    print_error_line(message)
+  }
+  2
 }
 
 /// Prints the messages on standard error; the exit code of a failure.
@@ -276,37 +407,31 @@ fn usage() -> String {
   )
 }
 
-/// Reads and stores core, then std when its folder is there, then the
-/// program's package against them.
-fn load(_options: Options) -> Result[Loaded, List[String]] {
+/// Core, then std when its folder is there: each loaded from its folder.
+fn load_dependencies(_options: Options) -> Result[Loaded, List[String]] {
   core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core" }
-  core_source := read_package(core_folder, Some("core")) except problem {
-    return Err([problem])
-  }
-  core := stored_package(core_source, [])!
-  mut sources: List[SourcePackage] = [core_source]
-  mut packages: List[Package] = [core]
+  core := load_package(core_folder, Some("core"), [])!
+  mut sources: List[SourcePackage] = [core.source]
+  mut packages: List[Package] = [core.package]
   std_folder := _options.std or {
     environment_variable("NEXT_STD") or beside(core_folder, "std")
   }
   if is_folder(std_folder) {
-    std_source := read_package(std_folder, Some("std")) except problem {
-      return Err([problem])
-    }
-    std_package := stored_package(std_source, [core])!
-    mut sources.push(std_source)
-    mut packages.push(std_package)
+    std_package := load_package(std_folder, Some("std"), packages)!
+    mut sources.push(std_package.source)
+    mut packages.push(std_package.package)
   }
-  source := read_package(_options.folder, None) except problem {
-    return Err([problem])
-  }
-  match stored_package(source, packages) {
-    Ok(package) => Ok(Loaded {
-      sources: sources + [source],
-      packages: packages + [package],
-    }),
-    Err(messages) => Err(messages),
-  }
+  Ok(Loaded { sources, packages })
+}
+
+/// Core and std, then the program's package against them.
+fn load(_options: Options) -> Result[Loaded, List[String]] {
+  dependencies := load_dependencies(_options)!
+  program := load_package(_options.folder, None, dependencies.packages)!
+  Ok(Loaded {
+    sources: dependencies.sources + [program.source],
+    packages: dependencies.packages + [program.package],
+  })
 }
 
 /// The folder `name` beside the folder at `path`.
@@ -455,72 +580,6 @@ fn build_lab(_text: String, _output: String) -> Result[(), List[String]] {
     },
     Err(problem) => Err([strata + ": " + problem]),
   }
-}
-
-/// The stored package of a package's texts: lexed, parsed and elaborated
-/// against `dependencies`. Else every problem found, as messages.
-fn stored_package(
-  _source: SourcePackage,
-  _dependencies: List[Package],
-) -> Result[Package, List[String]] {
-  mut messages: List[String] = []
-  mut modules: List[WrittenPackageModule] = []
-  for module in _source.modules {
-    match lex(module.text) {
-      Ok(tokens) => match parse_module(tokens) {
-        Ok(written) => mut modules.push(
-          WrittenPackageModule {
-            path: module.path,
-            text: module.text,
-            module: written,
-          },
-        ),
-        Err(problem) => mut messages.push(
-          located(module, problem.position, problem.message),
-        ),
-      },
-      Err(problem) => mut messages.push(
-        located(module, problem.position, problem.message),
-      ),
-    }
-  }
-  if len(messages) > 0 {
-    return messages
-  }
-  match elaborate_package(
-    WrittenPackage { name: _source.name, modules },
-    _dependencies,
-  ) {
-    Ok(package) => Ok(package),
-    Err(problems) => {
-      for problem in problems {
-        mut messages.push(problem_text(_source, problem))
-      }
-      Err(messages)
-    },
-  }
-}
-
-/// `file:line:column: message` for a byte offset of a module's text.
-fn located(_module: SourceModule, _position: Int, _message: String) -> String {
-  place := line_column(_module.text, _position)
-  _module.file
-    + ":"
-    + Display.text(place.line)
-    + ":"
-    + Display.text(place.column)
-    + ": "
-    + _message
-}
-
-/// A problem as a message at its place in its module's file.
-fn problem_text(_source: SourcePackage, _problem: Problem) -> String {
-  for module in _source.modules {
-    if module.path == _problem.module {
-      return located(module, _problem.position, _problem.message)
-    }
-  }
-  join(_problem.module.path, ".") + ": " + _problem.message
 }
 
 /// The lines of a lab compiler's output that are not warnings.
