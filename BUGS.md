@@ -126,90 +126,44 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.capabilities (not_capability, python_errors). Source: full-names-2 PR. Confidence: likely (read).
 - [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
   Where: compiler.codegen (a `MethodCall` on a trait's name). Source: core-types-by-path PR. Confidence: sure (reproduced on main).
-- [ ] **Three compiler modules' `--proofs` views don't parse.** `view variance --proofs` writes a desugared index's local, `$index_0 := u.param; out[$index_0] = …`, and `edit` refuses `$` (`compiler.tree`, `locate`, `variance`; the same on main).
-  Where: compiler.text (printing a stored `$index_k` local), views. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **`view` rewraps a long doc line, so its first round trip changes the definition.** A stored `///` line past the width is written as two; edited back it is stored as two (std.json, std.http, std.agent and 13 compiler modules were re-stored so in the core-types-by-path PR); the second round trip changes nothing.
   Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
   Where: compiler.check.implemented_args. Source: full-names PR. Confidence: sure.
 
-- [ ] **Union arms are told apart by head only in coverage.** In `match x { Option[Int] => …, Option[Float] => … }` on an `Option[Int] | Option[Float]`, the second arm is "unreachable: the arms above already cover it".
-  Where: check.check_coverage (union members by head). Source: codegen-wrong-values PR. Confidence: likely.
 - [ ] **A concrete value isn't taken as a trait value in `+` and `==`.** With `xs: List[Out]`, `xs + [Tally { n: 7 }]` gives "`+` operands: expected `List[Out]`, found `List[Tally]`"; with `one: Shape`, `one == Square { side: 1.0 }` gives "`==` operands: expected `Shape`, found `Square`". A `let` with the trait type takes both. Codegen builds the original forms, but `one == Square { side: 1.0 }` gave `false` (the golden recorded it), where `one == same` with `let same: Shape = Square { side: 1.0 }` gives `true`. `codegen-constructs` (trait_places) and `codegen-programs-4` (methods_and_traits) go through a `let` until this is fixed.
   Where: compiler.check, binary operators' operand types (no wanted type from the other operand). Source: build-fails-on-errors PR. Confidence: sure.
-- [ ] **Integer patterns at or past 2^62 are called unreachable.** `check.int_max()` is `4611686018427387903` and `int_min()` its negation: the ranges `check_coverage` works with end there, so `match n { 4611686018427387904 => …, _ => … }` gives "unreachable match arm `4611686018427387904`: the arms above already cover it", though `Int` has no bound. `build-bigint` builds with `--ignore-check-errors` until this is fixed.
-  Where: compiler.check.int_max/int_min, ints_not, cover_of (`ast.IntPat(n) => CInts([(n, n)])`), check_coverage; codegen has its own pair. Source: build-fails-on-errors PR. Confidence: sure.
 - [ ] **In std.array, a decimal literal beside `max` or `min` called as a function is a `Real`.** `max(k, 1.0)` and `min(k, 1.0)` with `k: Float`, in a function of std.array, give the literal the type `Real`, so smt reads it as an unknown value ("a value of an unexpected shape"). The same function in std.time, or in a `--file` program with types that have methods `max` and `min`, types it as a `Float`; `k.max(1.0)` is a `Float` in std.array too. std.array's three array types have methods `max` and `min`, and `Array.scale` keeps `float(1)` for this reason.
   Where: not found; to look at: check.infer_call (the built-in branch), check.dec_unmarked (a literal with no recorded type becomes a `Real`). Source: nested-refinements PR. Confidence: sure of the behaviour, not of the place.
-- [ ] **The type tables are rebuilt by nine entry points, and they disagree.** `type_errors_with` builds `types_of(code + all)` and `with_code(Methods { ..methods_of(all), local, own_traits, noallocs }, methods_of(code))`.
-  Where: compiler.check.type_errors_with, instantiated, typed, lambdas_typed, holes_of, mark_field_reads, own_methods_resolved, spreads_resolved, field_typing. Source: review checker. Confidence: sure.
 - [ ] **Trait obligations are not tracked in packages.** `ast.TraitDef(t) => if d.module == "" { own_traits.insert }`, with the comment "In a package, names are qualified in ways the obligations don't follow." In a package, `own_trait_of` always gives `None`, so a trait method used as a function (`price(x)`, `xs.map(price)`) is `TAny`, and `true.price()` makes no obligation.
   Where: compiler.check.type_errors_with (`own_traits`), own_trait_of, trait_fn_of. Source: review checker. Confidence: sure.
-- [ ] **Generic impls whose parameter names differ from the type's are ignored.** `usable := get(types.named, q) ?? ["?"] == im.type_params && (len(im.type_params) == 0 || own_params)`. For `type Box[T]` with `impl[U] Box[U]`, or a specialised `impl Show for Box[Int]`, `usable` is false, so the methods never enter `of`, `self_methods` or `mut_self`.
-  Where: compiler.check.methods_of (`usable`). Source: review checker. Confidence: sure.
-- [ ] **Float coverage ignores NaN.** The atoms are intervals from -inf to +inf and points between them. No atom stands for NaN (the file has no mention of NaN). `match x { x where x < 0.0 => …, x where x >= 0.0 => … }` is judged exhaustive, but NaN fails both comparisons and reaches `no match arm`.
-  Where: compiler.check.atoms (TFloat), sample, real_holds. Source: review checker. Confidence: likely.
-- [ ] **Known: a match on a value the checker doesn't type is covered by no one.** A method of a std type the checker doesn't see (`SortedDict.get`) or a built-in method it doesn't type (`xs.first()`) gives `TAny`, and `coverage_checked` skips `TAny`: `match xs.first() { Some(x) => x }` passes `check`, and `verify` skips the function ("not covered by compiler/smt yet: the method `first`").
-  Where: compiler.check.coverage_checked, infer_method. Source: review checker; ledger C20. Confidence: sure.
-- [ ] **Known: a generic `List` overload and a `String` overload let a call that fits neither pass.** IDEAS.md line ~2535: "`xs["a"]` on a `List[Int]` … fixed on branch `std-math`, #573, not on main". Assumed still present at v0.5.0.
-  Where: compiler.check.builtin_call / fitting_builtins. Source: review checker; ledger C2 (fixed only on unmerged #573). Confidence: sure.
-- [ ] **Known: core is never type-checked.** IDEAS.md line ~2558: "`strata --file core check` only decodes core's files; it never type-checks core's code". Not claimed fixed.
-  Where: main / check entry for `--file core`. Source: review checker; ledger C18. Confidence: sure.
 - [ ] **`noalloc` trusts every receiver it can't type.** `TList(_) | TAny | TVar(_) => ()` for loops, `TAny` for method receivers, and `_ => None` for arithmetic.
   Where: compiler.check.noalloc_typed, allocating_arith. Source: review checker. Confidence: sure.
-- [ ] **A `T: Json` bound on a generated call is not checked.** Calls of `std.python.argument[T: Json]` pass with types that are not `Json`.
-  Where: checker (trait bounds). Source: ledger C4 (#495). Confidence: likely.
 - [ ] **A type nothing fixes stays `_`, and `==`/hashing skip it.** A `_` part of a value is compared as `true`; there is no error for a value with a `_` part that is made.
   Where: checker / codegen. Source: ledger C16 (#563, #565 partial). Confidence: likely.
-- [ ] **Names of builtins break models and methods.** A trait model named `keys` is never read through the model; a user `fn insert` breaks `mut self.all.insert(..)` in an impl; `Set[KeyValue] {}` (a set of a union) doesn't type-check.
-  Where: checker. Source: ledger C19. Confidence: likely.
-- [ ] **A `comptime` parameter is `TAny`.** `fn_inferred` gives it `TAny` ("worked on while compiling: not modelled"), so a union asked for of it passes unchecked. Three comparisons in std: `std.orm.key_value` (twice) and `impl std.sqlite.Sql for Option[T]`, the last of the 18 that #628 let through as unknown. Typing it needs dependent parameters: `comptime t: Type` typed as its declared type, `x: t` as an opaque type named by `t`, `match comptime t { Int => … }` arms substituting the arm's type for `t` in the environment (`Option[y]` binding `y` as a type parameter), and a call instantiating `t` in the later parameters' types with the type its argument names (`key_value(y, v)`).
-  Where: compiler.check.fn_inferred (`p.compile_time`). Source: checker-narrowing. Confidence: sure.
-- [ ] **A coverage message names a list of functions `_`.** `match xs { Some(_) => 1, None => 0 }` on a `List[(Int) -> Int]` reports "non-exhaustive match on `_`: `[]` is not covered" (and both arms unreachable) besides the pattern errors.
-  Where: compiler.check.cover_of / check_coverage (the scrutinee's type text). Source: checker-silent. Confidence: sure.
-- [ ] **The "can't be passed as a value" rule only sees generic functions among `decls`.** `on_type` is built from `decls` only. A generic function in `lib` that calls `T.empty()` and is passed as a value is never reported. That includes a definition of the same package that the check cache (main.loaded_check) put in `lib` because it was already checked.
-  Where: compiler.check.type_errors_with (`on_type`). Source: review checker. Confidence: sure.
-- [ ] **Known: a non-exhaustive error is reported against the wrong function on a rejected edit.** IDEAS.md "Known gaps" (line ~2532): "On a rejected edit, non-exhaustive-match errors are reported against the wrong functions (e.g. `lint.refined_by` …)". No PR claims a fix.
-  Where: compiler.exhaustive / main error labelling. Source: review checker; ledger C11. Confidence: sure.
-- [ ] **Known: what is left of a mixed union isn't narrowed after its variants are matched.** IDEAS.md "Known gaps" line ~2529 (std-net). Not claimed fixed.
-  Where: compiler.check.arm_members / arm_variants. Source: review checker; ledger C9. Confidence: sure.
-- [ ] **Known: `List[B[M]] =>` refused for a local generic record.** IDEAS.md line ~2530 (std-pages): "unknown constructor `M` in pattern". Not claimed fixed.
-  Where: compiler.check.cover_of / declarations.pattern_errors. Source: review checker; ledger C10. Confidence: sure.
-- [ ] **`unused.members` types field reads with the second, weaker inference.** `field_typing` builds `types_of(all)` and `methods_of(all)` with no core code traits (see the table finding), so more receivers are `TAny`. That counts as "read of every record" (`None => true`): conservative.
-  Where: compiler.unused.members, check.field_typing / field_reads. Source: review checker. Confidence: sure.
 - [ ] **The lint rewrite renames `it` by substitution.** A refinement conjunct that holds a lambda with its own `it`, or that names a variable called like the parameter, would be captured or renamed wrongly when it is moved into a `requires`.
   Where: compiler.lint.fn_shapes (`renamed(c, "it", p.name)`). Source: review checker. Confidence: possible.
-- [ ] **Some errors are missed once an import fails.** compiler/'s checker misses errors such as `unknown constructor in pattern` after a failed import.
-  Where: checker. Source: ledger C7. Confidence: likely.
 - [ ] **`check` of a `--file` program doesn't type `s.graphemes()`.** std's impl is not in the tables there.
   Where: checker (file mode). Source: ledger C17 (#453). Confidence: likely.
 - [ ] **A match the syntax check can't type is found only by `verify`.** `match p.op` errors surface only in `verify`.
   Where: checker. Source: ledger C21 (#416). Confidence: likely.
 - [ ] **`build --no-verify` prints no warnings.** Warnings are lost when verification is skipped.
   Where: build. Source: ledger C24 (#459). Confidence: possible.
-- [ ] **A union of type parameters given a union before they are fixed is refused.** `fn same[T, E](v: T | E, t: T, e: E)` called as `same(x, 0, "")` with `x: Int | String` is "a value of `Int` fits more than one member of `_ | _`": the arguments are checked in order, and when `v` is, `T` and `E` are still open. With `v` last it checks.
-  Where: check.members_fit / open_member (arguments unified in order in the call's inference). Source: generic-unions PR. Confidence: sure.
-- [ ] **`fits` compares nested types without fuel.** After its `TFn` arm, `fits` recurses with no fuel. `unify`'s fuel is reached only on speculative paths (overload search, joins), whose error is dropped.
-  Where: check.fits, check.unify. Source: PR #628. Confidence: likely.
-- [ ] **A record's fields have no `pub` of their own.** Outside its module, a `pub` record shows every field and a private record none.
-  Where: check.closed_fields, check.Types.private. Source: PR #649. Confidence: sure.
 
-- [ ] **A lambda given to `map`, `filter` or `fold` inside a `scope` may spawn.** The `scope` rule treats those calls' lambdas as run before the call returns (comprehensions are made of them), which holds for a list. On an iterator, `map` is lazy: `scope { it.map(x -> spawn f(x)) }` returned from the scope would start tasks later. A user function named `map` gets the same pass.
-  Where: compiler.capabilities.walk (the `Call` arm). Source: checker-holes-2. Confidence: sure.
-- [ ] **`useful` calls an arm reachable past depth 12.** `missing` now goes to depth 200 and reports a match nested deeper than that as too deep to decide; `useful` still answers "useful" past 12, so an unreachable arm that deep is not reported.
-  Where: compiler.check.useful. Source: checker-holes-2. Confidence: sure.
+- [ ] **A lambda given to `map`, `filter` or `fold` inside a `scope` may spawn.** The `scope` rule treats those calls' lambdas as run before the call returns (comprehensions are made of them), which holds for a list. On an iterator, `map` is lazy: `scope { it.map(x -> spawn f(x)) }` returned from the scope would start tasks later. A user function named `map` gets the same pass. The pass can't tell a comprehension from a written call: `desugar.core_refs_kept` gives a comprehension's `$core:map` back its own name, `map`, before `capabilities` runs, so keeping only `$core:` calls refuses every `[spawn f(x) for x in xs]` (tried in checker-holes-3). A fix needs the first argument's type (the typed pass), or the comprehension marked in the tree.
+  Where: compiler.capabilities.walk (the `Call` arm); desugar.core_refs_kept. Source: checker-holes-2; checker-holes-3. Confidence: sure.
 - [ ] **Methods of an inherent `impl` that are never called aren't reported.** `impl Shelf { fn never_called(self) -> Int { 3 } }` in a script gives no warning, while an unused function does (`` `takes` is never used``).
   Where: unused (methods of inherent impls). Source: old IDEAS.md, "Unused definitions"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **An integer literal in a `Set {}` or `Dict {}` literal given to a typed parameter stays an `Int`.** `takes(Set { 1 })` with `fn takes(s: Set[U8])`: "call to `takes`, argument 1: expected `Set[U8]`, found `Set[Int]`".
   Where: check (expected types into collection literals). Source: old IDEAS.md, "Integers and floats"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **Narrowing by a proven `ensures`: a field read of a variable bound from an undecided call is an error, and a trait's default method isn't narrowed.** (A match on a method the checker doesn't type is the "Known:" entry above.)
   Where: check (narrowing of results). Source: old IDEAS.md, "Proven ensures narrow the result". Confidence: not rechecked.
-- [ ] **List length conditions in unions are only "empty" or "not empty".**
-  Where: check (variants as types). Source: old IDEAS.md, "Unions, variants as types". Confidence: not rechecked.
 - [ ] **An operator call of two literals is an `Int` where a builtin wants an `I64`.** In the runtime's own check (`main.core_rt_text`), `raw_alloc(1024 * 24)` is refused; a plain function's argument is fine. core.rt writes `raw_alloc(24576)`.
   Where: check (literal types in operator calls given to builtins). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: not rechecked.
 - [ ] **`select` and `race` bodies aren't checked, nor `close` on every path, and `Task` isn't in written types.** `compiler/check` doesn't look inside `select`/`race`.
   Where: check (concurrency forms). Source: old IDEAS.md, "Concurrency". Confidence: not rechecked.
+- [ ] **In a package, a call of another module's `T: Json` function with a record of the caller's is "could not work out which type must implement".** Module `a`: `from std.json use Json` and `pub fn h[T: Json](x: T) -> Int`; module `main`: `type Plain = { n: Int }` and `a.h(Plain { n: 1 })` is "calling `a.h`: could not work out which type must implement `std.json.Json`; add a type annotation", where a script says "`Plain` does not implement `std.json.Json`". `a.h(1)` passes, and `a.ident(Plain { n: 1 })` binds `T` to `Plain`.
+  Where: check (bounds of another module's function, std.json read in part). Source: checker-holes-3. Confidence: sure (reproduced on main).
 
 ## Front end
 
@@ -279,6 +233,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 ## Code generation
 
 - [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 25) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
+  In codegen the scrutinee's type is `Outcome$own | _`: the member `Ok[Int]` lowers to `TAny`, and the pattern keeps the short name `Ok`, which `types.ctors` doesn't hold (it holds `core.types.Ok`), so `binds` binds nothing (seen with a debug build in the codegen-runtime-3 PR). Which reading of `Ok(Int)` holds is ISSUES.md 25.
   Where: compiler.codegen (patterns on a union member that is one of core's variants). Source: full-names-2 PR. Confidence: sure (reproduced).
 - [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
   ```
@@ -306,22 +261,19 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   fn main() { print(get(S { n: 1 })) }
   ```
   `strata build` then `STRATA_MEMORY=check ./prog`: `15 allocated, 13 freed, 2 live`.
-  Where: compiler.codegen (drops in default methods' instances) or the checker's type of `[]` there. Source: orm-through-capability PR #737. Confidence: confirmed.
+  Cause (codegen-runtime-3 PR): `check.typed_one` writes the inferred types of `x := e` into `FnDef` and `ImplDef` bodies only, not into a trait's default methods, so codegen types `out` as `List[_]` until the first `push`, and the drop at the `!` before it is `drop:List[_]`. Annotating default methods there (as `mark_method_calls`' `in_trait` infers them, `Self` bounded by the trait) is the fix; left for the type checker's group, which changes `check.typed` in the same wave.
+  Where: check.typed_one; codegen (drops in default methods' instances). Source: orm-through-capability PR #737. Confidence: confirmed.
 
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. An integer literal's check is decided while compiling (`codegen.literal_satisfies`), so two `mut i: Natural = 0` lose theirs; any other value keeps it. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure. Not done in the codegen-runtime-2 PR: smt and codegen would have to number the occurrences of a text the same way (both see only the expression, no position), so it is one change across smt and codegen.
 
-- [ ] **No type checks and no verifier on the fast IR path.** `value(r, t)` returns a local of whatever type it has, never compared with `t`, so `store i64 %p` with `%p` a `ptr` builds an invalid instruction. LLParser would reject it (known bug #6 shows codegen does make such IR).
-  Where: ir.c value (st:429), instruction, read_module; no `LLVMVerifyModule` anywhere in compiler/c. Source: review codegen. Confidence: sure.
 - [ ] **A list literal of tuples or records is built again on every evaluation.** `constant_list` makes a constant block only of `Int` literals, string constants and field-less constructors, so `comptime decode(…)` in std.unicode (`perl_word`, `perl_space`, `perl_digit`, the grapheme tables) allocates hundreds of tuples on each call. std.unicode's property tests use flat `Int` tables (`flat`, `contains_bound`) for this reason.
   Where: codegen.constant_list. Source: speed-2 PR. Confidence: sure.
 - [ ] **`matches` still parses and compiles its pattern on each call when the pattern isn't a literal or needs the Pike VM.** Only a literal pattern a DFA can match (`std.regex.matcher` gives `Deterministic`) is compiled while compiling; `\b`, line anchors and patterns past the DFA's limits go through `match_code` each time.
   Where: codegen.regex_matches, std.regex.match_code. Source: speed-2 PR. Confidence: sure.
-- [ ] **The temporary file name does not include the PID.** Two processes writing the same entry write the same temporary file. One can rename it into place while the other has truncated and is rewriting it, so a reader sees a torn entry.
-  Where: cache.write_entry (`tmp := path + ".tmp-" + sha256_hex(path + text)`), write_entry_bytes (`… + to_string(len(bytes))`). Source: review codegen. Confidence: likely.
 - [ ] **Cancellation checks match methods by name.** `Fixed.take` checks for cancellation because `Line.take` waits.
   Where: codegen (cancellation). Source: ledger G13 (#435). Confidence: likely.
-- [ ] **Remaining codegen gaps.** `[]` in a record literal, a list of a union of records inside a run-time `ensures`, the built-in `level_or_empty` on a Dict, the constructor `Cancel` in `strata_run_call`.
+- [ ] **Remaining codegen gaps.** A list of a union of records inside a run-time `ensures`, the built-in `level_or_empty` on a Dict, the constructor `Cancel` in `strata_run_call`. (`[]` in a record literal compiles and frees everything: `Bag { items: [], name: "a" }`, checked in the codegen-runtime-3 PR.)
   Where: codegen. Source: ledger G21 (#455 partial). Confidence: possible.
 - [ ] **Cold and warm builds of the same compiler differ by a few bytes.** `compile_part` reads parts with LLVM's IR parser, not c/ir.c's; one `eval` function's alignment differs.
   Where: codegen.compile_part. Source: ledger G26 (#434, #427). Confidence: likely.
@@ -329,8 +281,25 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.kept_by, codegen.escapes, codegen.stack_let, unique.head_of, unique.builtin_head. Source: PR #654, PR #662, PR #669. Confidence: sure.
 - [ ] **`mut_method` trusts `exit` of every short-name candidate for an unresolved receiver.** That is sound while every `impl` method is registered, and only while built-ins and mocks keep a `mut self` held once.
   Where: unique.mut_method. Source: PR #647. Confidence: possible.
-- [ ] **A tuple or set holding a union value crashes at the end of `main`.** `type K = Int | String`, then `let u: (String, K) = ("p", 7); print(u.0)` prints `p`, then `crash (signal 11) in: stack: main`. The same for `Set[K] { 7 }`, `let u: List[(String, K)] = [("p", 7)]`, and `with(t, ("p", 7))` on a `Set[(String, KeyValue)]` (std.sqlite's `KeyValue`), in `run` and in a built executable (exit 139). `let x: K = 7` alone runs.
-  Where: codegen (dropping a union value held in a tuple or a set). Source: old IDEAS.md, "Keys of tables" (the `with` crash in a cross-check); rechecked 2026-11-30 with v0.5.5 and a build of bb25ebe3. Confidence: confirmed.
+- [ ] **A concrete value passed as a `mut` trait parameter that the callee assigns crashes.** `for_impls` compiles the callee for the argument's own type (`impl.N`), so `b = after` (a trait value, from `(k, after) := grown(b)`) is stored in a slot of the concrete type. Called from `mut c := Named { n: "a" }; looped(mut c, clock)`: signal 11 in `Named.grow`, or memory growing past 2 GB without the `race`; `mut c: Box = Named { … }` runs. Keeping the parameter a trait value in the callee instead makes every such call crash (signal 10), as the caller then passes the concrete slot. Whether a concrete variable may be passed as a `mut` trait parameter the callee may give another type's value is ISSUES.md 31. std.http's `answer` writes `mut c: Stream = conn` for this reason (`serve_connection` assigns `conn`).
+  ```
+  trait Box { fn name(self) -> String
+    fn grow(mut self) }
+  type Named = { n: String }
+  impl Box for Named { fn name(self) -> String { self.n }
+    fn grow(mut self) { self.n = self.n + "!" } }
+  fn grown(b: Box) -> (Int, Box) { mut c := b
+    mut c.grow()
+    (1, c) }
+  fn looped(mut b: Box) -> Int { mut n := 0
+    while n < 3 { (k, after) := grown(b)
+      b = after
+      n += k }
+    n }
+  fn main() { mut c := Named { n: "a" }
+    print(looped(mut c)) }
+  ```
+  Where: codegen.for_impls (instances for trait parameters). Source: codegen-runtime-3 PR (std.http's server hung). Confidence: confirmed.
 - [ ] **Proven checks stay in trait methods' compiled code.** Compiled names differ from verify's labels.
   Where: codegen (removing proven checks). Source: old IDEAS.md, "Proven checks leave the compiled code". Confidence: not rechecked.
 - [ ] **A nested comprehension whose inner source is an iterator needs a lazy `flat_map`.**
@@ -352,25 +321,18 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Runtime and core
 
-- [ ] **`Taken` is a `FiniteIterator` over any iterator, but its `next` need not end.** The `take` doc says "Finite even when this iterator is not", and the `FiniteIterator` doc says "`verify` proves that a `for` loop over one ends".
-  Where: core.iter `impl[I: Iterator[T], T] FiniteIterator[T] for Taken[I, T]` (core.iter.st:124); `Filtered.next`'s `loop`. Source: review core-runtime. Confidence: likely.
 - [ ] **The JIT never frees modules.** `jit_fuzz_load` keeps up to 4096 (`static LLVMOrcLLJITRef fuzz_jits[4096]`), so a long-lived process grows with every `check`, then fails with "too many modules compiled".
   Where: compiler/c/jit.c. Source: ledger R2. Confidence: sure.
 - [ ] **Every program linked with std polls for cancellation after each runtime call that may panic.** Recorded in IDEAS.md lab-fleet bugs: "Every program linked with std counts as supervising, so it polls for cancellation after every runtime call that may panic".
   Where: runtime.c soft_fault / strata_cancel_any (and codegen's cancel points). Source: review core-runtime; ledger G12. Confidence: sure.
 - [ ] **A big integer literal is re-parsed on every evaluation.** `int_lit(s)` builds the number from its decimal digits each time it is called. IDEAS.md lab-fleet bugs: "An integer literal of 2^62 or more is re-parsed from its digits each time it is evaluated; `to_u64`'s precondition holds one, so every `n.to_u64()` allocates".
   Where: core.int.int_lit. Source: review core-runtime; ledger G11. Confidence: sure.
-- [ ] **`len` on `Taken` and `Filtered` runs a copy, with the side effects of a real run.** `for _ in self { n += 1 }` on a copy. For a `Receiver`, the copy shares the channel, so `rx.take(3).len()` consumes up to 3 messages. A `Mapped` or `Filtered` closure runs twice.
-  Where: core.iter Taken.len ("Counted by running a copy"), Filtered.len, FiniteIterator.get/at. Source: review core-runtime. Confidence: likely. Not fixed in the codegen-runtime-2 PR: it needs a decision. `len` of a `Taken` over an iterator that isn't finite can only be counted by running it, and making `Taken` finite only over a `FiniteIterator` (`len` = the smaller of `left` and the inner `len`) takes `to_list`, `fold` and `for`'s termination away from `gen.take(n)`. The `Taken` entry above (a `next` that need not end: `Filtered.next`'s `loop` over an iterator that isn't finite) is the same question.
 - [ ] **The prover takes `matches` and `sum` of Floats to always return.** They have no `requires`, but `matches` fails on an invalid pattern and `sum(xs: List[Float])` on a total that isn't finite (core.builtins' header says so). `verify` of `print(matches("abc", "a(b"))` proves every check, then the cross-check faults ("a bug in the prover").
   Where: core.builtins `matches`, `sum`; smt (how a builtin without `requires` is encoded). Source: review core-runtime; codegen-runtime-2 PR. Confidence: sure.
-- [ ] **`strata_host_run` leaks `argv` on early errors and is macOS-only.** `return NULL` after `cloexec_pipe` fails skips `free(argv[i])`. It uses `posix_spawn_file_actions_addinherit_np` and `addchdir_np` (Apple or very recent glibc), and `F_SETNOSIGPIPE` (macOS).
+- [ ] **`strata_host_run` is macOS-only.** It uses `posix_spawn_file_actions_addinherit_np` and `addchdir_np` (Apple or very recent glibc), and `F_SETNOSIGPIPE` (macOS). (Its leak of `argv` on early errors was fixed in the codegen-runtime-3 PR.)
   Where: runtime.c strata_host_run. Source: review core-runtime. Confidence: sure.
 - [ ] **Recursion depth depends on how a program runs.** A native binary's `main` runs on the default stack; the JIT uses a larger one.
   Where: runtime (stack). Source: ledger R6. Confidence: likely.
-- [ ] **A line of input, a variable, an argument and the current folder can't report text that isn't UTF-8.** They read such bytes as U+FFFD (`str_lossy`), since `read_line`, `var`, `args` and `current_dir` give no `Result`. `read_line` also gives `None` on a read error, as at the end of the input.
-  Where: runtime.c strata_host_read_line, strata_host_env_var, strata_host_args, strata_host_current_dir; std.io Console.read_line, std.process Environment. Source: PR runtime-concurrency-strings. Confidence: sure.
-
 - [ ] **The task runtime builds only on arm64 macOS.** Tasks are coroutines on carriers (#709): the context switch (`strata_context_swap`) is arm64 assembly, I/O waits use kqueue, and `strata_blocking_call` relies on arm64's argument registers (8 integer, 8 float, in their own order). Another architecture stops at `#error`, and a system without kqueue doesn't build. Linux needs an epoll carrier and x86-64 its own switch and argument registers (6 integer, 8 float).
   Where: runtime.c (strata_context_swap, the carrier's kqueue, park_fd, blocking_call_job). Source: green-tasks PRs #709, #714. Confidence: sure.
 - [ ] **A `blocking` `extern c` function takes at most 8 integer and 8 float arguments, and no struct by value.** Codegen copies the arguments into a 20-word block (`BlockingCall`), and refuses more with `not_yet`.
@@ -390,9 +352,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## std
 
-- [ ] **`KeyValue == SqlValue` is false at run time for equal strings.** `it == v` between a `KeyValue` and an `SqlValue` that both hold the same `String` was false (the cross-check refuted `key_value_of`'s contract with `"13sc4yy"`); matching both to `String` first compares them right. Likely codegen's `==` across two unions sharing a variant type.
-  Where: compiler.codegen (equality of different unions). Source: orm-through-capability PR #737. Confidence: likely (reproduction to cut down from `key_value_of`).
-
 - [ ] **The fuzzer overflows its stack on a recursive union parameter.** Fuzzing a function taking std.orm's `Cond[R]`/std.sqlite's `Filter` (`Both`, `Either`, `Negated` holding filters) crashed with a stack overflow; generation needs a depth bound. Proven functions avoid it (`Todo.filter`).
   Where: verify's value generator. Source: orm-through-capability PR #737. Confidence: likely.
 
@@ -402,25 +361,14 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A key of several columns can't be loaded or deleted through `Key[R]`.** `key_value_of` gives such a key as one `String` (`debug` of its values), and `Key.values` gives back one value, so `db.load(k)` of a `Key[Slot]` (`derive Table for Slot { key (shelf, slot) }`) is `Err(WrongParameters { given: 1, wanted: 2 })`. `build-std_orm` inserts its `Slot`s without loading them back. `KeyValue` needs a variant holding a list of values, or `Key[R]` the values themselves.
   Where: std.sqlite.key_value_of, std.orm.Key.values. Source: orm-through-capability PR #737. Confidence: confirmed.
 
-- [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
-  Where: std.http.serve, serve_connection, read_request. Source: review std. Confidence: sure.
 - [ ] **Bodies are UTF-8 text only, and have no streaming limit.** Recorded in IDEAS.md (std.http, "bodies are UTF-8 text. Not built: streaming bodies…, binary bodies"). So no images, uploads or gzip. `Body.rest()` reads with no `body_limit`.
   Where: std.http (Request.body, Response.body: String), Body.rest. Source: review std. Confidence: sure.
-- [ ] **No byte-order mark.** A leading U+FEFF is read as a key and fails ("expected a key"). Editors on Windows write one.
-  Where: std.toml.parse. Source: review std. Confidence: likely.
 - [ ] **`Real` in a declared union is a new atom.** `type V = String | Real` makes `Real` an atom member of `V` (`V$own`), not core's `Real`: `Real.from_int(1)` as a `V` is "the built-in `from_int` on (V$own, Int)", and `derive Json for V` fails with "`make()` builds an atom". A union written inline (`{ v: String | Real }`) holds core's `Real`.
   Where: compiler resolve/check of union declarations. Source: std-correctness. Confidence: sure.
 - [ ] **The prover gives up on `byte_slice` and `replace` of text that may not be ASCII.** `event_data(line)` (`byte_slice(line, 6, …)` after `starts_with(line, "data: ")`) can't be proven to satisfy `"data: " + it == line`, and `py_doc_line` can't keep `!contains(out, "\"\"")` through `out += "\\\""` (the solver gives up), so both carry weaker contracts than they meet.
   Where: compiler/smt string encoding (byte offsets, `str.contains` over concatenation). Source: std-correctness. Confidence: sure.
-- [ ] **A query on a `Real` column is refused only when it runs.** `Item.price.lt(v)` and `order_by(Item.price)` give `NotRepresentable` from `all`/`first`/`count`/`delete`, not an error at check time: `match comptime T` isn't compiled in a generic function, and a bound can't say "not `Real`". A trait for SQL-ordered types would need user `distinct` types to implement it.
-  Where: std.orm Compare for KeyPath, Query.order_by. Source: std-correctness. Confidence: sure.
-
-- [ ] **A private std function hides a compiler function of the same name, under the 0.5.1 seed.** With a private `is_digit` in std.json, building compiler/ with the 0.5.1 release fails: "error in diff.name_prefix: `is_digit` is private to module `std.json`", though diff has its own `is_digit`. std's helpers were renamed around it (`json_digit`, `json_number_end`, `loose_char`, `ordered_cond`).
-  Where: the seed's name lookup (lazy std, private names); check whether current compiler/ still does it. Source: std-correctness. Confidence: sure (seen with the seed).
 - [ ] **std.regex.samples has no law: the one tried is unprovable.** The invariant fails when the predicate's receiver is a sum-typed value (element facts dropped), and `matcher`/`run_matcher` aren't shown to terminate. Work in progress on branch `regex-samples-law` (714f5aa). On main, `samples` has no `ensures`.
   Where: std.regex.samples, smt (element facts of sum-typed receivers), termination. Source: old IDEAS.md, "std.regex.samples matches its pattern"; rechecked by reading std.regex. Confidence: sure.
-- [ ] **std.json's decoder crashes on an integer too large for a `Float`.** `verify` of examples/wasm reports `std.json.decode_as.for.Summary.10` refuted.
-  Where: std.json (decode of numbers). Source: old IDEAS.md, "Derives on functions". Confidence: not rechecked.
 - [ ] **Two tasks using copies of one connection aren't synchronized.**
   Where: std.net. Source: old IDEAS.md, "Networking". Confidence: not rechecked.
 - [ ] **A web page's handler number can be stale if the page changes before its turn.** std.web's session runtime was deleted with Rust (ISSUES.md 19), so this holds once it is back.

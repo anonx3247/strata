@@ -1,0 +1,55 @@
+# A generic `impl` whose parameters are named unlike its type's
+# (`impl[U] Box[U]` for `type Box[T]`), and an `impl` on one instance of a
+# generic type (`impl Doubled for Box[Int]`), give their methods' types.
+
+[[step]]
+save = "main.strata"
+text = '''
+type Box[T] = { item: T }
+
+impl[U] Box[U] {
+  fn get(self) -> U {
+    self.item
+  }
+
+  fn put(mut self, x: U) {
+    self.item = x
+  }
+}
+
+trait Doubled {
+  fn doubled(self) -> Int
+}
+
+impl Doubled for Box[Int] {
+  fn doubled(self) -> Int {
+    self.item * 2
+  }
+}
+
+fn wrong(b: Box[Int]) -> String {
+  mut c := b
+  mut c.put("s")
+  b.get() + b.doubled()
+}
+
+fn right(b: Box[Int]) -> Int {
+  mut c := b
+  mut c.put(4)
+  c.get() + b.doubled()
+}
+
+fn main() {
+  print(right(Box { item: 3 }))
+  print(wrong(Box { item: 3 }))
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+fails = true
+has = [
+  "error in wrong: call to `put`, argument 2: expected `Int`, found `String`",
+  "error in wrong: function body: expected `String`, found `Int`",
+]
+lacks = ["error in right"]
