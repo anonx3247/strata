@@ -241,18 +241,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: text.web_fn (compiler.text.st:504), text.expr_text → markup_view. Source: review front-end. Confidence: likely.
 - [ ] **Script `edit` accepts a `comptime` that `check` refuses.** `strata --file F edit` of a script stores a `comptime` that `check` then refuses.
   Where: edit. Source: ledger F8. Confidence: likely.
-- [ ] **Columns are in characters, except after a string, where they move by bytes; multi-line strings don't reset the column.** `lx.col += 2 + byte_len(s)`. The module doc says columns count characters. Inside a string `\n` bumps `lx.line` but never resets `lx.col`, and an escape counts as one character instead of two.
-  Where: lex.string (compiler.lex.st:530). Source: review front-end. Confidence: sure.
-- [ ] **The markup heuristic misreads keyword-led operands.** Only `return`, `in` and `assert` are excluded: `Ident(s) => !(s == "return" || s == "in" || s == "assert")`. So `else <p/>`, `await <x/>`, `spawn <p/>`, `=> … else <b>` all lex `<` as a comparison.
-  Where: lex.ends_operand (compiler.lex.st:737). Source: review front-end. Confidence: likely.
-- [ ] **Doc lines are trimmed, so indented doc examples lose their indentation.** Recorded in IDEAS.md:404 ("a `///` doc's indented example loses its indentation when `edit` reads it (doc lines are trimmed)").
-  Where: lex.lex: `DocTok(trim(byte_slice(t, 3, …)))`. Source: review front-end; ledger T3. Confidence: sure.
 - [ ] **Pattern parameters become `$pN` with `let`s at the top of the body, so `decreases` is refused.** `"a function with a parameter written as a pattern can't have a decreases clause yet"`. Recorded in IDEAS.md:1051. The `$p{len(out)}` rename is information passed by naming, and `text.fn_view` and `text.lambda_view` have to reverse it by matching `Let { value: Var(v) }` shapes.
   Where: parse.fn_rest (compiler.parse.st:3159), parse.params_bound. Source: review front-end. Confidence: sure.
-- [ ] **Huge format widths silently become 0, and the overflow check is dead.** `width := … parse_int(w) ?? 0`, then `if w != "" && width > 18446744073709551615`. When `parse_int` fails the width is already 0, so the error is never given. The same applies to precision.
-  Where: parse.parse_spec (compiler.parse.st:2130–2150). Source: review front-end. Confidence: likely.
-- [ ] **The capability and impl "needs a body" checks are dead.** Both call `fn_rest(mut p, false)`, which sets `has_body := !optional_body || …`, so `has_body` is always true. Their `if !has_body` messages never fire: a missing body fails earlier with "expected `{`".
-  Where: parse.capability_decl (3503), parse.impl_rest (3471). Source: review front-end. Confidence: sure.
 - [ ] **Type parameters are not locals in expressions.** `T.empty()` is `MethodCall { recv: Var("T") }`. `module_path` returns None, then `expr(Var("T"))` runs `name(r, "T")`, which consults `r.visible` but not `r.tparams` (only `ty()` checks tparams).
   Where: resolve.expr, the `Var(x)` case (compiler.resolve.st:735). Source: review front-end. Confidence: possible.
 - [ ] **Any global (non-local) name equal to a module path is read as that module.** `if contains(r.modules, path) { Some(path) }`. `r.modules` holds every module of the program and std, not only the imported ones. A root-level value or function sharing a module's name turns `x.f` into a call of `x.f`, which then fails with "module doesn't use". (No program reaching it was found: a global in an expression is a function or a capitalised type, neither written `x.f` with a module of its name.)
@@ -267,8 +257,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: binary.max_depth (10000), binary.deeper. Source: review front-end. Confidence: possible.
 - [ ] **`without_notes` keeps comments inside `assert … by` proofs, `calc` steps and derive clauses.** `AssertBy { cond, proof }` and `Calc(xs)` are not walked, so `Comment` statements inside a proof block stay. Editing a comment there, or on a derive clause, changes `code_hash`/`interface_hash`, which invalidates verify results and recompiles.
   Where: ast.bare_stmt (`_ => s`), ast.without_notes (`ImplDef(ImplDecl { ..i, … })` keeps `clauses` with their comments; `DeriveFnDef(x) => DeriveFnDef(x)`). Source: review front-end. Confidence: sure.
-- [ ] **`calc_steps` leaves the first step's `_` as a variable.** `(Binary { op, left: Var("_"), right }, Some(p))` only matches after a step. A first step `_ <= c`, or a step after a non-binary step, keeps `Var("_")`, which later reads as an unknown variable instead of an error.
-  Where: ast.calc_steps (compiler.ast.st:770-ish). Source: review front-end. Confidence: sure.
 - [ ] **`tests_it` ignores shadowing of `it`.** `IsExpr { value: Var("it"), .. } => true`, even inside a lambda whose parameter is named `it`. `check.narrowed_result` would then narrow on the wrong fact.
   Where: walk.tests_it. Source: review front-end. Confidence: possible.
 - [ ] **`let`/`for` patterns naming a removed variant still reject the edit.** Patterns outside `match` keep a removed variant and block the edit.
@@ -283,8 +271,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
 
 
-- [ ] **The refinement lint ignores shadowing.** For `ensures [1, 2].all(back -> back > 0)` with a named result `back`, it says the `ensures` "only constrains the result `back`" and suggests `back: List[Int] where [1, 2].all(back -> it > 0)`: the lambda's own `back` is taken for the result.
-  Where: lint (results named in `ensures`, `renamed`). Source: desugar-hygiene-2 PR. Confidence: sure.
 - [ ] **A type inlined into a union keeps its doc out.** `render`'s inlining of a member type leaves its `///` doc separate.
   Where: render (union members). Source: old IDEAS.md, "Doc comments on union members". Confidence: not rechecked.
 - [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported; `setting(..)` reads no strata.toml.**
