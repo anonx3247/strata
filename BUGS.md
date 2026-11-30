@@ -316,6 +316,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
+- [ ] **A method's type parameter known only from an untyped lambda argument is compiled as unknown, and the value it carries reads as 0.** std.actor's `Actor.ask[A](self, make: (Reply[A]) -> R) -> Option[A]` called as `counter.ask(reply -> Get(reply))` gives `Some(0)` where the server answered 3; `counter.ask((reply: Reply[Int]) -> Get(reply))` gives `Some(3)`. The checker infers `A = Int` either way. (Lab trial 11, case build-an_actor_serves_shared_state.)
 - [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
   ```
   trait Parse { fn parse(s: List[String]) -> Result[Self, String] }
