@@ -1,11 +1,7 @@
 //! Types as lowering reads them: a type with its parameters put in, a type's text in a function's name, the fields of a record's block, the tags a type's values hold, and the type arguments a call gives.
 
-use tree.{
-  Module, ModulePath, Key, Id, Definition, Expression, Parameter, Field,
-  TypeDefinition,
-  Local, Global, TypeApplication, TupleType, FunctionType, Refinement, RecordType, SumType, Named, Atom, Hole,
-}
-use lower_index.{Index, Entry, TypeEntry, MemberEntry, AtomEntry, key_text, module_text, entry_of, head_key}
+use tree.{Module, ModulePath, Key, Id, Expression, Parameter, Field, TypeDefinition, Local, Global, TypeApplication, TupleType, FunctionType, Refinement, RecordType, SumType, Named, Atom, Hole}
+use lower_index.{Index, TypeEntry, MemberEntry, AtomEntry, key_text, module_text, entry_of, head_key}
 use lower_layout.{type_definition_parameters}
 
 /// The type of what lowering could not find the type of.

@@ -1,6 +1,6 @@
 //! Building one function of the mid-level IR: one block open at a time, values and slots numbered as they are made.
 
-use mir.{Routine, BasicBlock, Instruction, Operation, Terminator, ValueType, Word, Bit, Nothing, Unreachable, WordConstant, Compare, NotEqual, BitWord}
+use mir.{Routine, BasicBlock, Instruction, Operation, Terminator, ValueType, Word, Bit, Nothing, Unreachable, WordConstant, Compare, NotEqual}
 
 /// A function being built. `instructions` are those of the open block, `current`.
 pub type Builder = {

@@ -1,9 +1,6 @@
 //! Where the parts of a definition sit among its nodes (SPEC.md sections 3.1 and 4.4): the indices lowering needs before it walks a body.
 
-use tree.{
-  Definition, Expression, Parameter, TypeParameter, Contract,
-  Function, Impl, TypeDefinition, Constant, Test, Law,
-}
+use tree.{Definition, Expression, Parameter, TypeParameter, Contract, Function, Impl, TypeDefinition, Constant}
 use walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ContractNode}
 
 /// A function among its definition's nodes: the node of each type parameter (an impl's first, then its own) and of each parameter, the first node of each parameter's default (-1 with none) and of each contract, and the first node of its body.
