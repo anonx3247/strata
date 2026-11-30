@@ -1,5 +1,5 @@
 #!/bin/sh
-# Writes std.web's `datastar_script` from std/web/datastar.js, after checking
+# Writes `datastar_script` (in examples/web_live's `web`, std.web once merged) from std/web/datastar.js, after checking
 # the file against std/web/datastar.js.sha256. Usage: tools/datastar-update.sh [STRATA]
 set -eu
 cd "$(dirname "$0")/.."
@@ -16,4 +16,4 @@ print("pub fn datastar_script() -> String {")
 print('  "' + escaped + '"')
 print("}")
 PY
-STRATA_HOME=$PWD "$strata" --file std edit web < target/datastar_script.st
+STRATA_HOME=$PWD "$strata" --file examples/web_live edit web < target/datastar_script.st

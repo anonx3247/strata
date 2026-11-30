@@ -39,8 +39,8 @@
   "item:false",
   "item:false"
  ],
- "latency ms (click to patched, 100 clicks): median": 1.1,
- "latency ms: p90": 1.5,
- "latency ms: min": 0.7,
+ "latency ms (click to patched, 100 clicks): median": 2.0,
+ "latency ms: p90": 2.5,
+ "latency ms: min": 1.2,
  "errors": []
 }

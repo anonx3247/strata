@@ -1,20 +1,18 @@
 {
  "messages": 2001,
- "median ms": 0.29,
- "p90 ms": 0.322,
- "min ms": 0.246,
+ "median ms": 0.303,
+ "p90 ms": 0.342,
+ "min ms": 0.245,
  "patch bytes": 5051
 }
-examples/web_live/measure/instructions.sh: line 10: 41660 Terminated: 15          /usr/bin/time -l "$1" todos "$2" > /dev/null 2> "$TMPDIR/instructions-$2.txt"
-          7388633399  instructions retired
-             2933120  peak memory footprint
+          7394317656  instructions retired
+             2965864  peak memory footprint
 {
  "messages": 1,
- "median ms": 0.334,
- "p90 ms": 0.334,
- "min ms": 0.334,
+ "median ms": 0.387,
+ "p90 ms": 0.387,
+ "min ms": 0.387,
  "patch bytes": 5051
 }
-examples/web_live/measure/instructions.sh: line 10: 41589 Terminated: 15          /usr/bin/time -l "$1" todos "$2" > /dev/null 2> "$TMPDIR/instructions-$2.txt"
-            28652957  instructions retired
-             2703720  peak memory footprint
+            54008280  instructions retired
+             2752896  peak memory footprint

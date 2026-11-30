@@ -3,28 +3,39 @@
  "opened": 1000,
  "seconds to open": 0.5,
  "server rss MB before": 3.2,
- "server rss MB with pages open": 45.9,
- "server rss MB after pushes": 48.5,
+ "server rss MB with pages open": 34.4,
+ "server rss MB after pushes": 37.5,
  "pushes": [
   {
    "pages reached": 1000,
    "first ms": 0.5,
-   "median ms": 6.9,
-   "all reached ms": 13.7
+   "median ms": 7.5,
+   "all reached ms": 19.8
   },
   {
    "pages reached": 1000,
    "first ms": 0.3,
-   "median ms": 7.2,
-   "all reached ms": 13.9
+   "median ms": 7.3,
+   "all reached ms": 20.5
   },
   {
    "pages reached": 1000,
    "first ms": 0.3,
-   "median ms": 7.6,
-   "all reached ms": 14.6
+   "median ms": 8.3,
+   "all reached ms": 23.5
   }
  ],
  "errors": [],
- "streams closed": 0
+ "error count": 0,
+ "server files": {
+  "total": 1120,
+  "tcp": 1101,
+  "listen backlog full?": 1
+ },
+ "listen queue": [
+  "0/0/128        127.0.0.1.8784         "
+ ],
+ "failures": [],
+ "failure count": 0,
+ "at first failure": []
 }
