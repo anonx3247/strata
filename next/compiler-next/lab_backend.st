@@ -183,6 +183,7 @@ type Printer = {
   erasing: Bool,
   alternative: Bool,
   aliases: Dict[String, String],
+  outer: List[String],
 }
 
 /// The whole program as the printer reads it: every key's entry, every module
@@ -209,6 +210,8 @@ type EntryKind =
   | MemberEntry { shape: Shape }
   | AtomEntry
   | ConstantEntry
+  | TraitEntry { home: Home, methods: List[String] }
+  | TraitMethodEntry { owner: String, name: String, parameters: List[ParameterEntry], has_default: Bool }
   | OtherEntry
 
 /// A parameter of a function as its callers need it.
@@ -477,7 +480,42 @@ fn add_definition(
         _ => (),
       }
     },
-    Trait { methods, .. } => {
+    Trait { methods, .. } => if !core {
+      lab := capitalized(_prefix) + "__" + name
+      mut keys: List[String] = []
+      for method in methods {
+        method_name := get(_source.names, method.id) or ""
+        method_key := key_text(Key { module: _path, id: method.id })
+        mut keys.push(method_key)
+        match method.form {
+          Function { parameters, body, .. } => mut _b.entries.insert(
+            method_key,
+            Entry {
+              lab: _prefix
+                + "__"
+                + method_name
+                + "_"
+                + Display.text(_definition.id),
+              native: false,
+              kind: TraitMethodEntry {
+                owner: lab,
+                name: method_name,
+                parameters: parameter_entries(parameters),
+                has_default: body is Some(_),
+              },
+            },
+          ),
+          _ => (),
+        }
+      }
+      mut _b.entries.insert(
+        key,
+        Entry { lab, native: false, kind: TraitEntry {
+          home: Home { module: _path, top: _definition, method: 0 },
+          methods: keys,
+        } },
+      )
+    } else {
       mut _b.entries.insert(
         key,
         Entry { lab: name, native: true, kind: OtherEntry },
@@ -770,6 +808,7 @@ fn new_printer(
     erasing: false,
     alternative: false,
     aliases: Dict {},
+    outer: [],
   }
 }
 
@@ -784,7 +823,7 @@ fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
       headers := print_headers(mut _p, _definition)
       finish_functions(mut _p, headers, [body])
     },
-    Impl { laws, methods, .. } => {
+    Impl { _trait: implemented, laws, methods, .. } => {
       headers := print_headers(mut _p, _definition)
       for proven in laws {
         match proven.proof {
@@ -799,7 +838,11 @@ fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
           _ => (),
         }
       }
-      finish_functions(mut _p, headers, bodies)
+      printed := finish_functions(mut _p, headers, bodies)
+      match implemented {
+        Some(named) => printed + trait_impl(mut _p, named, headers, methods),
+        None => printed,
+      }
     },
     TypeDefinition { is_distinct, type_parameters, value } => print_type_definition(
       mut _p,
@@ -871,6 +914,8 @@ fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
         + "\n}\n"]
     },
     Law { type_parameters, parameters, _requires: required, _holds: held, proof } => {
+      kept_problems := _p.problems
+      mut _p.problems = []
       generics := generics_text(print_type_parameters(mut _p, type_parameters))
       mut texts: List[String] = []
       for parameter in parameters {
@@ -888,6 +933,19 @@ fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
         Some(steps) => skip_expression(mut _p, steps),
         None => (),
       }
+      found := _p.problems
+      mut _p.problems = kept_problems
+      mut outside := false
+      for problem in found {
+        if contains(problem.message, "reaches the outside world") {
+          outside = true
+        } else {
+          mut _p.problems.push(problem)
+        }
+      }
+      if outside {
+        return []
+      }
       ["lemma "
         + _p.prefix
         + "__"
@@ -899,7 +957,64 @@ fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
         + clauses
         + "\n"]
     },
-    Trait { .. } => [],
+    Trait { laws, methods, .. } => {
+      if _p.module.package == "core" {
+        return []
+      }
+      headers := print_headers(mut _p, _definition)
+      for stated in laws {
+        match stated.form {
+          Law { proof, .. } => match proof {
+            Some(steps) => skip_expression(mut _p, steps),
+            None => (),
+          },
+          _ => (),
+        }
+      }
+      key_2 := Key { module: _p.module, id: _definition.id }
+      lab := lab_of(mut _p, key_2)
+      own := _p.self_type
+      mut signatures: List[String] = []
+      for (header, method) in zip(headers, methods) {
+        mut signatures.push(
+          "  "
+            + trait_signature(
+              header,
+              get(_p.source.names, method.id) or "",
+              own,
+            ),
+        )
+      }
+      mut out: List[String] = ["trait " + lab + " {\n" + join(signatures, "\n") + "\n}\n"]
+      for (header, method) in zip(headers, methods) {
+        match method.form {
+          Function { body, .. } => match body {
+            Some(expression) => {
+              mut _p.current = header.key
+              mut _p.world = needs_world(_p, header.key)
+              if _p.world && _p.context.final {
+                report(
+                  mut _p,
+                  "a trait's method that reaches the outside world is not mapped to lab code",
+                )
+              }
+              mut _p.leaves = false
+              text := print_inner(mut _p, expression)
+              mut out.push(
+                function_text(
+                  _p,
+                  header,
+                  leaving_declaration(_p) + text,
+                ),
+              )
+            },
+            None => (),
+          },
+          _ => (),
+        }
+      }
+      out
+    },
     Extern { .. } => {
       report(
         mut _p,
@@ -929,8 +1044,62 @@ fn print_headers(mut _p: Printer, _definition: Definition) -> List[Header] {
       result,
       contracts,
     )],
+    Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+      outer := print_type_parameters(mut _p, type_parameters)
+      if len(outer) > 1 {
+        report(
+          mut _p,
+          "a trait with type parameters is not mapped to lab code",
+        )
+      }
+      mut _p.self_type = parameter_name(get(outer, 0) or "Self_0")
+      for above in supertraits {
+        skip_expression(mut _p, above)
+      }
+      for model in models {
+        skip_expression(mut _p, model._type)
+      }
+      for contract in contracts {
+        kept := _p.problems
+        _ := print_contract(mut _p, contract)
+        mut _p.problems = kept
+      }
+      for stated in laws {
+        skip_law(mut _p, stated)
+      }
+      lab := match get(
+        _p.context.entries,
+        key_text(Key { module: _p.module, id: _definition.id }),
+      ) {
+        Some(entry) => entry.lab,
+        None => "",
+      }
+      mut headers: List[Header] = []
+      for method in methods {
+        match method.form {
+          Function { type_parameters: own, parameters, result, contracts: stated, .. } => {
+            outer_2 := [_p.self_type + ": " + lab]
+            mut headers.push(
+            print_header(
+              mut _p,
+              method.id,
+              outer_2,
+              own,
+              parameters,
+              result,
+              stated,
+            ),
+          )
+          },
+          _ => (),
+        }
+      }
+      _ := take_index(mut _p)
+      headers
+    },
     Impl { type_parameters, _trait: implemented, target, models, methods, .. } => {
       outer := print_type_parameters(mut _p, type_parameters)
+      mut _p.outer = outer
       match implemented {
         Some(expression) => skip_expression(mut _p, expression),
         None => (),
@@ -1017,7 +1186,12 @@ fn print_type_parameters(
   mut names: List[String] = []
   for type_parameter in _type_parameters {
     skip_expression(mut _p, type_parameter._type)
+    mut bounds: List[String] = []
     for bound in type_parameter.bounds {
+      text := bound_lab(_p, bound)
+      if text != "" {
+        mut bounds.push(text)
+      }
       skip_expression(mut _p, bound)
     }
     match type_parameter.default {
@@ -1027,7 +1201,11 @@ fn print_type_parameters(
     index := take_index(mut _p)
     name := capitalized(local_name(_p, index))
     mut _p.binders.insert(index, name)
-    mut names.push(name)
+    if len(bounds) > 0 {
+      mut names.push(name + ": " + join(bounds, " + "))
+    } else {
+      mut names.push(name)
+    }
   }
   names
 }
@@ -1651,6 +1829,7 @@ fn print_call(
               call_text(mut _p, text, entry, ordered)
             }
           },
+          TraitMethodEntry { owner, name, parameters, .. } => trait_call(owner, name, parameters, values),
           OtherEntry => unmapped(mut _p, "a call of a trait's own method"),
           _ => unmapped(
             mut _p,
@@ -1671,7 +1850,31 @@ fn print_call(
       }
       called + "(" + join(values, ", ") + ")"
     },
-    Bound { .. } => unmapped(mut _p, "a call of a bound's method"),
+    Bound { method, .. } => {
+      mut values: List[String] = []
+      for argument in _arguments {
+        mut values.push(print_expression(mut _p, argument.value))
+      }
+      text := key_text(method)
+      value_3 := Reference { caller: _p.current, callee: text }
+      mut _p.references.push(
+        value_3,
+      )
+      match get(_p.context.entries, text) {
+        Some(entry) => match entry.kind {
+          TraitMethodEntry { owner, name, parameters, .. } => trait_call(owner, name, parameters, values),
+          FunctionEntry { .. } => call_text(mut _p, text, entry, values),
+          _ => unmapped(
+            mut _p,
+            "a call of a method of a bound that is one of core's traits",
+          ),
+        },
+        None => unmapped(
+          mut _p,
+          "a call of " + text + ", which nothing defines,",
+        ),
+      }
+    },
     Dynamic { .. } => unmapped(mut _p, "a call through a trait value"),
   }
 }
@@ -1815,6 +2018,102 @@ fn reading_call(
   }
 }
 
+/// A call of a trait's method through the lab's trait: `Trait.method(…)`.
+fn trait_call(
+  _owner: String,
+  _name: String,
+  _parameters: List[ParameterEntry],
+  _values: List[String],
+) -> String {
+  mut arguments: List[String] = []
+  mut position := 0
+  for value in _values {
+    mutable := match get(_parameters, position) {
+      Some(parameter) => parameter.mode is Mutable,
+      None => false,
+    }
+    if mutable {
+      mut arguments.push("mut " + value)
+    } else {
+      mut arguments.push(value)
+    }
+    position += 1
+  }
+  _owner + "." + safe(_name) + "(" + join(arguments, ", ") + ")"
+}
+
+/// `name` as a lab field name: itself, or with a `_` after it when the lab
+/// keeps the word.
+fn safe(_name: String) -> String {
+  if contains(lab_keywords(), _name) {
+    _name + "_"
+  } else {
+    _name
+  }
+}
+
+fn lab_keywords() -> List[String] {
+  [
+    "type",
+    "model",
+    "trait",
+    "effect",
+    "from",
+    "use",
+    "let",
+    "shared",
+    "pure",
+    "mut",
+    "fn",
+    "if",
+    "else",
+    "match",
+    "while",
+    "for",
+    "in",
+    "return",
+    "break",
+    "continue",
+    "loop",
+    "impl",
+    "pub",
+    "test",
+    "lemma",
+    "law",
+    "assert",
+    "requires",
+    "ensures",
+    "where",
+    "is",
+    "as",
+    "or",
+    "except",
+    "old",
+    "it",
+    "true",
+    "false",
+    "self",
+    "Self",
+    "spawn",
+    "scope",
+    "await",
+    "select",
+    "race",
+    "mock",
+    "capability",
+    "distinct",
+    "comptime",
+    "extern",
+    "invariant",
+    "decreases",
+    "assumed",
+    "derive",
+    "dbg",
+    "move",
+    "world",
+  ]
+}
+
 /// A parameter as lab text, `name: T` with `mut` before a mutable one, and
 /// its default's text. The parameter's name is kept for its uses. The
 /// default's problems are left to the calls that use it.
@@ -1921,78 +2220,6 @@ fn field_name(_p: Printer, _key: Key) -> String {
     Some(name) => safe(name),
     None => "field_" + Display.text(_key.id),
   }
-}
-
-/// `name` as a lab field name: itself, or with a `_` after it when the lab
-/// keeps the word.
-fn safe(_name: String) -> String {
-  if contains(lab_keywords(), _name) {
-    _name + "_"
-  } else {
-    _name
-  }
-}
-
-fn lab_keywords() -> List[String] {
-  [
-    "type",
-    "model",
-    "trait",
-    "effect",
-    "from",
-    "use",
-    "let",
-    "shared",
-    "pure",
-    "mut",
-    "fn",
-    "if",
-    "else",
-    "match",
-    "while",
-    "for",
-    "in",
-    "return",
-    "break",
-    "continue",
-    "loop",
-    "impl",
-    "pub",
-    "test",
-    "lemma",
-    "law",
-    "assert",
-    "requires",
-    "ensures",
-    "where",
-    "is",
-    "as",
-    "or",
-    "except",
-    "old",
-    "it",
-    "true",
-    "false",
-    "self",
-    "Self",
-    "spawn",
-    "scope",
-    "await",
-    "select",
-    "race",
-    "mock",
-    "capability",
-    "distinct",
-    "comptime",
-    "extern",
-    "invariant",
-    "decreases",
-    "assumed",
-    "derive",
-    "dbg",
-    "move",
-    "world",
-  ]
 }
 
 fn print_block(
@@ -2992,6 +3219,32 @@ fn print_record_fields(
   "{ " + join(parts, ", ") + " }"
 }
 
+/// The lab trait a bound names: a trait of the program, or one of core's
+/// that the lab has under the same name. Empty for any other.
+fn bound_lab(_p: Printer, _bound: Expression) -> String {
+  head := match _bound.form {
+    TypeApplication { generic, .. } => generic,
+    _ => _bound,
+  }
+  match head.form {
+    Global { key } => match get(_p.context.entries, key_text(key)) {
+      Some(entry) => if entry.kind is (TraitEntry { .. }) {
+        entry.lab
+      } else if key.module.package == "core"
+        && contains(
+          ["Add", "Sub", "Mul", "Div", "Rem", "Neg", "Eq", "Ord"],
+          entry.lab,
+        ) {
+        entry.lab
+      } else {
+        ""
+      },
+      None => "",
+    },
+    _ => "",
+  }
+}
+
 fn print_contract(mut _p: Printer, _contract: Contract) -> String {
   prefix := if _contract._assumed {
     "assumed "
@@ -3012,6 +3265,27 @@ fn print_contract(mut _p: Printer, _contract: Contract) -> String {
   }
   _ := take_index(mut _p)
   text
+}
+
+/// Numbers the nodes of a law's interface, as a trait's law has them.
+fn skip_law(mut _p: Printer, _stated: Definition) {
+  match _stated.form {
+    Law { type_parameters, parameters, _requires: required, _holds: held, .. } => {
+      kept := _p.problems
+      _ := print_type_parameters(mut _p, type_parameters)
+      for parameter in parameters {
+        _ := print_parameter(mut _p, parameter)
+      }
+      match required {
+        Some(condition) => skip_expression(mut _p, condition),
+        None => (),
+      }
+      skip_expression(mut _p, held)
+      _ := take_index(mut _p)
+      mut _p.problems = kept
+    },
+    _ => (),
+  }
 }
 
 /// The lab functions of the bodies that follow their interfaces; a
@@ -3100,6 +3374,178 @@ fn leaving_declaration(_p: Printer) -> String {
   } else {
     ""
   }
+}
+
+/// The lab `impl` of a trait of the program for the impl being printed:
+/// each method calls the function its body was printed as, or the trait's
+/// default. Nothing for an impl of one of core's traits, whose methods are
+/// called as functions.
+fn trait_impl(
+  mut _p: Printer,
+  _named: Expression,
+  _headers: List[Header],
+  _methods: List[Definition],
+) -> List[String] {
+  head := match _named.form {
+    TypeApplication { generic, .. } => generic,
+    _ => _named,
+  }
+  match head.form {
+    Global { key } => match get(_p.context.entries, key_text(key)) {
+      Some(entry) => match entry.kind {
+        TraitEntry { home, methods: keys } => {
+          if _named.form is (TypeApplication { .. }) {
+            report(
+              mut _p,
+              "an impl of a trait with type arguments is not mapped to lab code",
+            )
+          }
+          mut q := new_printer(
+            _p.context,
+            get(_p.context.modules, module_text(home.module)) or {
+              _p.source
+            },
+            home.module,
+            home.top.id,
+          )
+          declared := print_headers(mut q, home.top)
+          mut lines: List[String] = []
+          mut position := 0
+          for method_key in keys {
+            match get(_p.context.entries, method_key) {
+              Some(method_entry) => match method_entry.kind {
+                TraitMethodEntry { name, has_default, .. } => {
+                  mut found: Option[Header] = None
+                  for (header, method) in zip(_headers, _methods) {
+                    if (get(_p.source.names, method.id) or "") == name {
+                      found = header
+                    }
+                  }
+                  match found {
+                    Some(header) => {
+                      if needs_world(_p, header.key) && _p.context.final {
+                        report(
+                          mut _p,
+                          "a trait's method that reaches the outside world is not mapped to lab code",
+                        )
+                      }
+                      mut lines.push(
+                        "  "
+                          + trait_signature(header, name, "Self")
+                          + " = "
+                          + header.lab
+                          + "("
+                          + passed_on(header.parameters)
+                          + ")",
+                      )
+                    },
+                    None => match get(declared, position) {
+                      Some(header) => if has_default {
+                        mut lines.push(
+                          "  "
+                            + trait_signature(
+                              header,
+                              name,
+                              q.self_type,
+                            )
+                            + " = "
+                            + method_entry.lab
+                            + "("
+                            + passed_on(header.parameters)
+                            + ")",
+                        )
+                      } else {
+                        report(
+                          mut _p,
+                          "an impl that leaves out a method with no default is not mapped to lab code",
+                        )
+                      },
+                      None => (),
+                    },
+                  }
+                },
+                _ => (),
+              },
+              None => (),
+            }
+            position += 1
+          }
+          ["impl"
+            + generics_text(_p.outer)
+            + " "
+            + entry.lab
+            + " for "
+            + _p.self_type
+            + " {\n"
+            + join(lines, "\n")
+            + "\n}\n"]
+        },
+        _ => [],
+      },
+      None => [],
+    },
+    _ => [],
+  }
+}
+
+/// A method's signature as a lab trait or impl states it: `self` first when
+/// the method has it, the trait's own type written `Self`.
+fn trait_signature(_header: Header, _name: String, _own: String) -> String {
+  mut parameters: List[String] = []
+  for parameter in _header.parameters {
+    if parameter_name(parameter) == "self" {
+      if starts_with(parameter, "mut ") {
+        mut parameters.push("mut self")
+      } else {
+        mut parameters.push("self")
+      }
+    } else {
+      mut parameters.push(with_word(parameter, _own, "Self"))
+    }
+  }
+  result := if _header.result == "" {
+    ""
+  } else {
+    " -> " + with_word(_header.result, _own, "Self")
+  }
+  "fn " + safe(_name) + "(" + join(parameters, ", ") + ")" + result
+}
+
+/// `text` with each whole word `word` replaced.
+fn with_word(_text: String, _word: String, _replacement: String) -> String {
+  count := byte_len(_word)
+  if count == 0 {
+    return _text
+  }
+  mut out := ""
+  mut start := 0
+  mut at := 0
+  while at + count <= byte_len(_text) {
+    if slice(_text, at, at + count) == _word
+      && (at == 0 || !is_word_byte(Int(byte_at(_text, at - 1))))
+      && (at + count == byte_len(_text)
+        || !is_word_byte(Int(byte_at(_text, at + count)))) {
+      out = out + slice(_text, start, at) + _replacement
+      at += count
+      start = at
+    } else {
+      at += 1
+    }
+  }
+  out + slice(_text, start, byte_len(_text))
+}
+
+/// The arguments that pass a method's parameters on, by their names.
+fn passed_on(_parameters: List[String]) -> String {
+  mut names: List[String] = []
+  for parameter in _parameters {
+    if starts_with(parameter, "mut ") {
+      mut names.push("mut " + parameter_name(parameter))
+    } else {
+      mut names.push(parameter_name(parameter))
+    }
+  }
+  join(names, ", ")
 }
 
 fn print_type_definition(

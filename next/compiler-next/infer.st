@@ -6477,13 +6477,13 @@ fn matching(
       Some(wanted) => coerce(mut _state, body, wanted, arm.body.position),
       None => {
         declared = match declared {
-          Some(earlier) => Some(branch_type(
+          Some(earlier) => branch_type(
             mut _state,
             arm.body.position,
             earlier,
             body._type,
-          )),
-          None => Some(body._type),
+          ),
+          None => body._type,
         }
         body.expression
       },
