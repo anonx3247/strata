@@ -1,0 +1,3 @@
+# Strata-next: the compiler of SPEC.md, built by the lab compiler until it builds itself.
+name = "next"
+auto_commit = false
