@@ -2,6 +2,5 @@
 3199 kept, 560 notes (p0-0), (35, 35, 310, 110), 7 teams, panicked, 420 of round 1
 3656 kept, 640 notes (p0-0), (40, 40, 310, 110), 8 teams, panicked, 480 of round 2
 9
-warning: in `round`: `round` shadows core's `core.builtins.round`; core's is now written by its path
 
 --- exit 0

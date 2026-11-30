@@ -28,4 +28,4 @@ golden = "tests/data/build/expected/shared-counts.out"
 
 [[step]]
 strata = ["run", "shared.strata"]
-golden = "tests/data/build/expected/shared-counts.out"
+golden = "tests/data/build/expected/shared-counts-run.out"

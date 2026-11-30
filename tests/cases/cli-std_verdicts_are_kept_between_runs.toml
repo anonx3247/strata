@@ -12,11 +12,19 @@ env = { "STRATA_CACHE" = "$TMP/cache" }
 capture = "first.txt"
 any_code = true
 
+# (the package's certificate, which `--no-cache` still reads, left out:
+# what is kept here is the cache's)
+[[step]]
+run = ["rm", "-f", "strata.proofs"]
+
 [[step]]
 strata = ["--file", ".", "verify", "--no-cache"]
 env = { "STRATA_CACHE" = "$TMP/cache" }
 any_code = true
 out_file = "first.txt"
+
+[[step]]
+run = ["rm", "-f", "strata.proofs"]
 
 # kept: a second run reads them all back, and says the same
 [[step]]

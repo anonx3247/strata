@@ -17,12 +17,32 @@ fn handle(req: Request) -> Response {
 fn calls(net: Net, port: Int) -> List[String] {
   base := f"http://127.0.0.1:{port}"
   [
-    shown(fetch(net, base + "/hello/ada%20l")),
-    shown(send(net, "POST", base + "/echo?x=1&y=a+b", [("content-type", "text/plain")], "é body")),
-    shown(fetch(net, base + "/list")),
-    shown(fetch(net, base + "/nope")),
-    shown(fetch(net, "ftp://x")),
+    shown(tried(() -> fetch(net, base + "/hello/ada%20l"))),
+    shown(tried(() -> send(net, "POST", base + "/echo?x=1&y=a+b", [("content-type", "text/plain")], "é body"))),
+    shown(tried(() -> fetch(net, base + "/list"))),
+    shown(tried(() -> fetch(net, base + "/nope"))),
+    shown(tried(() -> fetch(net, "ftp://x"))),
   ]
+}
+
+/// `call`, made again up to 4 times while connecting fails: on a loaded
+/// machine a connect to 127.0.0.1 has failed with "Operation timed out".
+fn tried(call: () -> Result[Response, HttpError]) -> Result[Response, HttpError] {
+  mut r := call()
+  mut left := 4
+  while left > 0 && connect_failed(r) {
+    r = call()
+    left -= 1
+  }
+  r
+}
+
+/// Whether `r` is a connect that failed.
+fn connect_failed(r: Result[Response, HttpError]) -> Bool {
+  match r {
+    Err(Failed { message }) => starts_with(message, "connect:"),
+    _ => false,
+  }
 }
 
 fn shown(r: Result[Response, HttpError]) -> String {

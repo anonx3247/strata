@@ -165,9 +165,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
+- [ ] **A program's own function named like one std calls takes std's calls in a `--target wasm32` build.** A package defining `pub fn at(xs: List[Int], i: Int) -> Int` with `derive TypeScript` fails to build for wasm32: std.json's `json_number_end` calls core's `at` (a string's character), and the IR calls `strata:at`, the program's, comparing its `i64` with a string constant (`clang for wasm64 failed: constant expression type mismatch`). The native build of the same names works (std precompiled).
+  Where: codegen's call lookup by short name when std is compiled with the program (wasm32). Source: main-cases-green-6 PR (writing build-wasm_ts's fault step). Confidence: sure (reproduced; renaming the function to `element` builds).
 - [ ] **Building, running and verifying deeply nested code takes much more memory than checking it.** A list nested 600 deep (`len([[[…1…]]])`): `check` 63 MB, `build --no-verify` 560 MB, `run` 580 MB, `verify` 720 MB (uncached); 1000 deep: `run` 2.2 GB, `verify` past 2.3 GB (killed). A 990-term sum: `build` 98 MB, `verify` 244 MB.
   Where: codegen (lowering of nested literals), the JIT, verify (where it goes not measured). Source: front-end-tools-leftovers PR (measured with /usr/bin/time). Confidence: sure (the numbers); unknown (the cause).
-
 - [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 25) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
   In codegen the scrutinee's type is `Outcome$own | _`: the member `Ok[Int]` lowers to `TAny`, and the pattern keeps the short name `Ok`, which `types.ctors` doesn't hold (it holds `core.types.Ok`), so `binds` binds nothing (seen with a debug build in the codegen-runtime-3 PR). Which reading of `Ok(Int)` holds is ISSUES.md 25.
   Where: compiler.codegen (patterns on a union member that is one of core's variants). Source: full-names-2 PR. Confidence: sure (reproduced).
@@ -213,6 +214,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Runtime and core
 
+- [ ] **A connect to 127.0.0.1 fails at once with "connect: Operation timed out" on a loaded machine.** build-std_net's HTTP program, run once right after its build at load ~10, gave `Failed { message: "connect: Operation timed out" }` for 3 of its 4 requests within seconds (a real connect timeout takes 75 s, `net.inet.tcp.keepinit`); 246 runs after it, up to 16 at once at load 16-18, all passed. A suspect, not tested: the Mac's Proton VPN transparent-proxy network extension, which sees every new process's flows. The case now makes a request again while its connect fails (up to 4 times), and cli-markup_pages waits up to 40 s for its server, with curl's retries.
+  Where: runtime.c `std_net_connect` (or the machine), tests/cases/build-std_net/http.st. Source: main-cases-green-6 PR (bugfix-wave-4 log: "build-std_net failed once with connect timeouts at load ~80"). Confidence: unsure (seen once; cause not found).
 - [ ] **The JIT never frees modules.** `jit_fuzz_load` keeps up to 4096 (`static LLVMOrcLLJITRef fuzz_jits[4096]`), so a long-lived process grows with every `check`, then fails with "too many modules compiled".
   Where: compiler/c/jit.c. Source: ledger R2. Confidence: sure.
 - [ ] **Every program linked with std polls for cancellation after each runtime call that may panic.** Recorded in IDEAS.md lab-fleet bugs: "Every program linked with std counts as supervising, so it polls for cancellation after every runtime call that may panic".
@@ -244,6 +247,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## std
 
+- [ ] **`std.web.Html` can be built around the name checks again.** #782's rule that a `pub` definition names only `pub` types made `Node` (`Element`, `Text`, `Raw`) `pub`, so another module writes `Html { node: Element { tag: "x y", attrs: [], children: [] } }` and renders a tag or attribute name nothing checked; `Node`'s doc still says it is private for this reason. cli-std_web_renders_and_proves_pages step 6 fails on it, and is left failing. A fix needs a way for a `pub` type to keep its contents private (hidden constructors or private fields): a language question.
+  Where: std.web (`Html`, `Node`), check.pub_signature_errors. Source: main-cases-green-6 PR (suite after the freeze). Confidence: sure (the case's program checks).
 - [ ] **The fuzzer overflows its stack on a recursive union parameter.** Fuzzing a function taking std.orm's `Cond[R]`/std.sqlite's `Filter` (`Both`, `Either`, `Negated` holding filters) crashed with a stack overflow; generation needs a depth bound. Proven functions avoid it (`Todo.filter`).
   Where: verify's value generator. Source: orm-through-capability PR #737. Confidence: likely.
 
@@ -270,6 +275,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **A module's comment before its first definition can be stored on another definition, and `edit` of its view moves it.** core/channel.strata held `// core.channel: channels between tasks.` on `Sender`, while `view` shows it first, above `Receiver`; reading the view back put it on `Receiver` (2 definitions changed, the view the same). core/builtins.strata's `i64` read back with one byte changed the same way. Both files are now stored as `edit` reads their views; what wrote them so (a merge or an upgrade) wasn't found.
+  Where: merge-file or upgrade (the comment's owner), cli-core_modules_round_trip_through_view_and_edit. Source: main-cases-green-6 PR. Confidence: likely (the effect seen; the writer not).
+- [ ] **cli-tasks_port_checks_tests_and_verifies writes examples/tasks/strata.proofs into the repository.** Its `verify --file $ROOT/examples/tasks` keeps the package's certificate there, an untracked file after every suite run.
+  Where: tests/cases/cli-tasks_port_checks_tests_and_verifies (verify of a package under `$ROOT`). Source: main-cases-green-6 PR. Confidence: sure.
 
 - [ ] **`strata move` refuses a function that uses `Array`'s impl.** Moving `schema_of` from std.orm to std.sqlite failed with "uses `std.array.impl std.array.Array`, which is private"; an `impl` isn't private and should move with no error. The code was copied by hand.
   Where: compiler (move's visibility check). Source: orm-through-capability PR #737. Confidence: confirmed once.
@@ -329,17 +338,5 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Test cases failing on main
 
-- [ ] **`cli-core_modules_round_trip_through_view_and_edit` fails on main: `channel` reads back with 2 definitions changed.** Same with main's build (e6918ace) as with this branch's.
-  Where: core/channel (after #771), view or edit of it. Source: front-end-tools-leftovers PR. Confidence: confirmed.
-
-- [ ] **`build-code_points_agree_on_text_that_isnt_utf8` and `build-string_functions_stay_inside_invalid_utf8` fail.** Step 5's program faults: "`not_utf8` returned text that isn't UTF-8 for a `String`" (an `extern c` function giving bytes that aren't UTF-8). Fails the same with the main build before front-end-3's changes.
-  Where: the check of a C function's `String` result, tests/cases/build-code_points_agree_on_text_that_isnt_utf8, build-string_functions_stay_inside_invalid_utf8. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
-
-- [ ] **`cli-mocks_for_tests` fails: a mock's method is reported as "may not terminate".** Step 4 (`verify` of `m.strata`) prints `may not terminate: it calls `write`, which may not terminate` for a function over the mock `MemDisk`, whose methods are assumed. Fails the same with the main build before front-end-3's changes.
-  Where: termination (calls of a mock's methods), tests/cases/cli-mocks_for_tests. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
-
-- [ ] **Nothing checks that a WebAssembly module starts again after a fault.** `build-wasm_ts` checked it with `clamp`'s broken `requires`, which is an `arguments` answer since #721 (`Self.try_call` checks the `requires`); examples/wasm has no other function that can fault, so the loader's restart after `strata_wasm_fault` is untested.
-  Where: tests/cases/build-wasm_ts, examples/wasm, the TypeScript loader (derive TypeScript). Source: main-cases-green-5 PR. Confidence: sure.
-
-- [ ] **`verify --termination` spends 70-90 s in `markdown.render`'s invariant search, which finds nothing.** The whole of compiler/ takes about 120 s, `main.*` and `tour.*` about the same, as they reach it. `markdown.render`'s `while i < n` has no bound shown, so `analyze_with` encodes the function again with the search (`Methods.search` 2, `--termination` only): its loops' Houdini questions come one after another, and about 35 of them run to the 20M-unit search limit and answer `unknown` (3-6 s each, string facts: `utf8_len`, `str.in_re` ASCII tests, `str.substr`). The verdict stays unknown. Nothing of `--termination` is cached between runs, so `main.*`, `markdown.*` and `tour.*` each search it again.
-  Where: termination.analyze_with (`verify: termination: searched`), smt.drop_falsifiable, smt.infer_invariants, main.termination_file (no cache). Source: verify-speed PR. Confidence: sure (`STRATA_SOLVER_LOG`).
+- [ ] **`verify --termination`'s invariant search runs questions to the 20M-unit search limit, and nothing of it is cached.** A `while` whose bound isn't shown with the code's own invariants is encoded again with the search (`Methods.search` 2, `--termination` only), and its Houdini questions over string facts (`utf8_len`, `str.in_re` ASCII tests, `str.substr`) ran to the limit, 3-6 s each, finding nothing: 70-90 s in `markdown.render` alone, whose loops are now shown without the search (the table and quote branches take their first line before their inner loop; `inline`'s code span starts after its first backquote; `link_at` ensures its end is past its start), so `markdown.*` takes 2 s and `tour.*` 19 s (from about 120). Any other such loop still pays the same, and `main.*`, `tour.*` and each other selection search it again.
+  Where: termination.analyze_with (`verify: termination: searched`), smt.drop_falsifiable, smt.infer_invariants, main.termination_file (no cache). Source: verify-speed PR; narrowed by main-cases-green-6 PR. Confidence: sure (`STRATA_SOLVER_LOG`, `--timings`).
