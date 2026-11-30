@@ -107,7 +107,7 @@ type Table = { name: String, cols: List[String] }
 
 type Db = { tables: Dict[String, Table] }
 
-fn size(db: Db, n: Int) -> Int ensures result > 0 {
+fn size(db: Db, n: Int) -> Int ensures it > 0 {
   n
 }
 '''
@@ -125,7 +125,7 @@ save = "crash.strata"
 text = '''
 extern c fn strlen(p: I64) -> I64
 
-fn bad(n: Int) -> Int ensures result >= 0 {
+fn bad(n: Int) -> Int ensures it >= 0 {
   strlen(to_i64(0)).to_int()
 }
 
