@@ -21,9 +21,9 @@ try {
   check("summary of none is an error", e instanceof StrataError && e.kind === "err" && e.value === "no scores");
 }
 
-check("a pass", JSON.stringify(grade(70, 50)) === '{"type":"Pass","margin":20}');
-check("a fail", JSON.stringify(grade(40, 50)) === '{"type":"Fail","short_by":10}');
-check("absent", JSON.stringify(grade(null, 50)) === '{"type":"Absent"}');
+check("a pass", JSON.stringify(grade(70, 50)) === '{"type":"pass","margin":20}');
+check("a fail", JSON.stringify(grade(40, 50)) === '{"type":"fail","short_by":10}');
+check("absent", JSON.stringify(grade(null, 50)) === '{"type":"absent"}');
 
 // a refinement on a parameter: an answer, not a fault
 try {

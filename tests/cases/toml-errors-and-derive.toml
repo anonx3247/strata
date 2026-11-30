@@ -109,7 +109,7 @@ stdout = '''
 Ok(Config { name: "app", level: Loud, owner: None, tags: ["a", "b"], servers: [Server { host: "a.example", port: 8080 }, Server { host: "b.example", port: 9000 }], shapes: [Circle { r: 1.0 }, Dot, Square { side: 3 }], limits: Dict { "cpu": 4 }, pair: (2, "b"), since: Some(Date { year: 2024, month: 2, day: 29 }), stamp: Some(DateTime { date: Some(Date { year: 1979, month: 5, day: 27 }), time: Some(Time { hour: 7, minute: 32, second: 0, nanosecond: 0 }), offset: Some(Utc) }) })
 Ok("name = \"app\"\nlevel = \"Loud\"\ntags = [\"a\", \"b\"]\npair = [2, \"b\"]\nsince = 2024-02-29\nstamp = 1979-05-27T07:32:00Z\n\n[[servers]]\nhost = \"a.example\"\nport = 8080\n\n[[servers]]\nhost = \"b.example\"\nport = 9000\n\n[[shapes]]\ntype = \"Circle\"\nr = 1.0\n\n[[shapes]]\ntype = \"Dot\"\n\n[[shapes]]\ntype = \"Square\"\nside = 3\n\n[limits]\ncpu = 4\n")
 true
-Ok(Object([("type", Text("Server")), ("host", Text("x")), ("port", Integer(1))]))
+Ok(Object([("type", Text("server")), ("host", Text("x")), ("port", Integer(1))]))
 Ok(Table([("host", Text("x")), ("port", Integer(1))]))
 Err("missing key \"name\"")
 Err("name: \"\" does not satisfy `String where it != \"\"`")

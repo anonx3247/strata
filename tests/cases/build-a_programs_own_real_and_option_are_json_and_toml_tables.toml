@@ -52,6 +52,6 @@ fn main() {
 [[step]]
 strata = ["--file", "main.strata", "run"]
 stdout = '''
-{"type":"Pair","counted":3,"read":{"type":"Real","value":4,"sure":true},"exact":0.5}
+{"type":"pair","counted":3,"read":{"type":"real","value":4,"sure":true},"exact":0.5}
 Ok("size = 3\n\n[dark]\ntype = \"Option\"\non = true\n")
 '''

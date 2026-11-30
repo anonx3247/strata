@@ -92,7 +92,7 @@ fn main() {
 strata = ["run", "builtins.strata"]
 stdout = '''
 [1,2,3]
-{"a":[{"type":"P","name":"x","tags":[]}]}
+{"a":[{"type":"p","name":"x","tags":[]}]}
 2.5
 Ok([1, 2])
 Err("[1]: expected an integer, got \"x\"")
@@ -252,7 +252,7 @@ fn main() {
 [[step]]
 strata = ["run", "generic_derive.strata"]
 stdout = '''
-{"type":"Box","p":{"type":"Pair","a":1,"b":2}}
+{"type":"box","p":{"type":"pair","a":1,"b":2}}
 Ok(Box { p: Pair { a: 3, b: 4 } })
 '''
 

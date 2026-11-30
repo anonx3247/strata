@@ -73,6 +73,6 @@ fn main() {
 [[step]]
 strata = ["run", "b.strata"]
 stdout = '''
-{"type":"P","name":"a","age":3}
+{"type":"p","name":"a","age":3}
 2
 '''

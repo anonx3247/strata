@@ -22,7 +22,7 @@ def summary(post):
     """A post (a dict with "title", "body", "tags") summed up as a Card."""
     words = post["body"].split()
     return {
-        "type": "Card",
+        "type": "card",
         "slug": slugify(post["title"]),
         "words": len(words),
         "teaser": " ".join(words[:5]),

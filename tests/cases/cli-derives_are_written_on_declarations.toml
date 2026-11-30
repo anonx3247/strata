@@ -42,7 +42,7 @@ fn main(mut console: Console) {
 
 [[step]]
 strata = ["run", "d.strata"]
-stdout = "{\"type\":\"Options\",\"count\":2,\"loud\":false,\"name\":\"world\"}\n{\"type\":\"Point\",\"x\":1,\"y\":2}\nHello, you!\n"
+stdout = "{\"type\":\"options\",\"count\":2,\"loud\":false,\"name\":\"world\"}\n{\"type\":\"point\",\"x\":1,\"y\":2}\nHello, you!\n"
 
 # stored as a derive definition per trait
 [[step]]

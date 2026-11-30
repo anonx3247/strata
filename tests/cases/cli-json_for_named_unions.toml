@@ -30,7 +30,7 @@ fn main() {
     },
     Err(e) => print(e),
   }
-  match parse("{\"shapes\": [\"Dot\", {\"type\": \"Nope\"}], \"ids\": []}") {
+  match parse("{\"shapes\": [\"dot\", {\"type\": \"nope\"}], \"ids\": []}") {
     Ok(j) => print(Doc.from_json(j)),
     Err(e) => print(e),
   }
@@ -40,7 +40,7 @@ fn main() {
 [[step]]
 strata = ["run", "j.strata"]
 stdout = '''
-{"type":"Doc","shapes":[{"type":"Circle","r":1.0},{"type":"Square","side":2.0},{"type":"Moved","value":3},{"type":"Dot"}],"ids":[1,"a"]}
+{"type":"doc","shapes":[{"type":"circle","r":1.0},{"type":"square","side":2.0},{"type":"moved","value":3},{"type":"dot"}],"ids":[1,"a"]}
 true
-Err("shapes[1]: `Nope` is not one of Circle, Square, Moved, Dot")
+Err("shapes[1]: `nope` is not one of circle, square, moved, dot")
 '''

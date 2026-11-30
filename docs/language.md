@@ -877,7 +877,7 @@ derive Json for
 type Signup = { email: String where contains(it, "@"), age: Int where it >= 13, nickname: Option[String] }
 
 signup := Signup.from_json(parse(body)!)!
-text := stringify(signup.to_json()!)  // {"type":"Signup","email":…,"age":…,"nickname":null}
+text := stringify(signup.to_json()!)  // {"type":"signup","email":…,"age":…,"nickname":null}
 ```
 
 **HTML pages.** Markup is written in Strata code, as in JSX, and an element is an `Html[M]` value (`std.web`):

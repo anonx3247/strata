@@ -732,7 +732,7 @@ clang -o use use.c -L. -lcalc -Wl,-rpath,@executable_path
 ```python
 import geo                        # geo.py and libgeo.dylib, side by side
 geo.middle(geo.Point(0.0, 0.0), geo.Point(2.0, 4.0))   # Point(x=1.0, y=2.0)
-geo.divide(1, 0)                  # raises StrataError("err", "ByZero", {"type": "ByZero"})
+geo.divide(1, 0)                  # raises StrataError("err", "ByZero", {"type": "by_zero"})
 ```
 
 Not supported: `derive Rust` (the same `NAME_json` export with another file), static libraries, `mut` parameters, and callbacks.
@@ -744,7 +744,7 @@ Not supported: `derive Rust` (the same `NAME_json` export with another file), st
 ```ts
 import { clamp, summary, StrataError } from "./stats.ts";   // stats.ts and stats.wasm, side by side
 clamp(15, 0, 10);        // 10
-summary([3, 9, 6]);      // { type: "Summary", count: 3, mean: 6, best: 9 }
+summary([3, 9, 6]);      // { type: "summary", count: 3, mean: 6, best: 9 }
 summary([]);             // throws StrataError: kind "err", value "no scores"
 clamp(1, 10, 0);         // throws StrataError: kind "fault" (`requires lo <= hi` broken)
 ```
@@ -843,8 +843,8 @@ The standard library is the `std/` package. It is written in Strata and built in
 - A record is an object. Writing adds `"type"`, the type's name; when reading, `"type"` is optional.
 - An omitted field takes its default.
 - An `Option` is the value, or `null`, or omitted.
-- A sum's variant is an object whose `"type"` names it (`{"type": "Circle", "r": 2}`). A single positional field is written as `"value"`.
-- A sum whose variants carry no data is a string (`"Quiet"`).
+- A sum's variant is an object whose `"type"` names it in snake_case (`{"type": "circle", "r": 2}`). A single positional field is written as `"value"`.
+- A sum whose variants carry no data is a string (`"quiet"`).
 - A tuple is an array, and a `distinct` type is its underlying value.
 - A union is its member's value. Reading takes the first member the JSON fits. Unions whose members' JSON forms overlap are rejected: `Int | Float`, two list types, `String` next to a choice, or two members with the same `"type"`.
 
@@ -863,7 +863,7 @@ derive Json for
 type Signup = { email: String where contains(it, "@"), age: Int where it >= 13, nickname: Option[String] }
 
 signup := Signup.from_json(parse(body)!)!
-text := stringify(signup.to_json()!)  // {"type":"Signup","email":…,"age":…,"nickname":null}
+text := stringify(signup.to_json()!)  // {"type":"signup","email":…,"age":…,"nickname":null}
 ```
 
 **TOML** (`std.toml`) has a parser written in Strata, which the tools also use to read `strata.toml`. It enforces every rule of TOML 1.1:

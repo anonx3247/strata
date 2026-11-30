@@ -1,5 +1,5 @@
 [1,2,3]
-{"a":[{"type":"P","name":"x","tags":[]}]}
+{"a":[{"type":"p","name":"x","tags":[]}]}
 2.5
 Ok([1, 2])
 Err("[1]: expected an integer, got \"x\"")

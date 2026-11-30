@@ -28,7 +28,7 @@ has = [
   "@dataclass\nclass Point:\n    \"\"\"A point on the plane.\"\"\"\n    x: float\n    y: float\n",
   "@dataclass\nclass Circle(Shape):\n    center: Point\n    r: float\n",
   "@dataclass\nclass Square(Shape):\n    value: float\n",
-  "Level: TypeAlias = Literal[\"Quiet\", \"Loud\"]",
+  "Level: TypeAlias = Literal[\"quiet\", \"loud\"]",
   "def divide(a: int, b: int) -> int:",
   "def hello() -> None:",
 ]
@@ -39,4 +39,4 @@ from = "use.py"
 
 [[step]]
 run = ["python3", "use.py"]
-stdout = "42\nPoint(x=1.0, y=2.0)\n12.0 9.0 0.0\n['ab', 'ab', 'ab'] ['c']\n3\nLoud\n[2, 3] The part of `xs` from `a` to `b`, \"inclusive\"\n{'return': 'None'} int | None\nerr | ByZero | {'type': 'ByZero'}\narguments | n: 0 does not satisfy `Count` (where it > 0) | None\narguments | a: expected an integer, got \"two\" | None\njson | at 6: 1152921504606846976 is beyond ±(2^53 - 1), the integers a JSON number holds exactly | None\narguments | _l: `Medium` is not one of Quiet, Loud | None\narguments | `part` requires `0 <= a && a <= b && b < len(xs)` | None\narguments | missing argument \"b\" | None\narguments | `add` has no parameter \"c\" | None\n{\"error\":{\"kind\":\"json\",\"message\":\"at 1: expected a key (a string)\"}}\n{\"error\":{\"kind\":\"arguments\",\"message\":\"expected an object of the arguments, got [1,2]\"}}\nNone\nhello from Strata\n"
+stdout = "42\nPoint(x=1.0, y=2.0)\n12.0 9.0 0.0\n['ab', 'ab', 'ab'] ['c']\n3\nloud\n[2, 3] The part of `xs` from `a` to `b`, \"inclusive\"\n{'return': 'None'} int | None\nerr | by_zero | {'type': 'by_zero'}\narguments | n: 0 does not satisfy `Count` (where it > 0) | None\narguments | a: expected an integer, got \"two\" | None\njson | at 6: 1152921504606846976 is beyond ±(2^53 - 1), the integers a JSON number holds exactly | None\narguments | _l: `medium` is not one of quiet, loud | None\narguments | `part` requires `0 <= a && a <= b && b < len(xs)` | None\narguments | missing argument \"b\" | None\narguments | `add` has no parameter \"c\" | None\n{\"error\":{\"kind\":\"json\",\"message\":\"at 1: expected a key (a string)\"}}\n{\"error\":{\"kind\":\"arguments\",\"message\":\"expected an object of the arguments, got [1,2]\"}}\nNone\nhello from Strata\n"

@@ -26,7 +26,7 @@ export function wordCounts(text: string): Record<string, number> {
 export function summary(post: Post) {
   const words = post.body.split(/\s+/).filter((w) => w !== "");
   return {
-    type: "Card",
+    type: "card",
     slug: slugify(post.title),
     words: words.length,
     teaser: words.slice(0, 5).join(" "),

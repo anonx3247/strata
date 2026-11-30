@@ -47,13 +47,13 @@ fn main() {
 [[step]]
 strata = ["--file", "j.strata", "run"]
 stdout = '''
-{"type":"P","x":0.1}
+{"type":"p","x":0.1}
 Err: x: 1/3 can't be a JSON number exactly: it has no terminating decimal (round it first)
 Err: x: 1.00000000000000001 can't be a JSON number exactly: a double holds about 17 digits at its size, and this has more (round it first)
-{"type":"P","x":1152921504606846976.0}
+{"type":"p","x":1152921504606846976.0}
 Err: x: 9007199254740992.5 can't be a JSON number exactly: a double holds about 17 digits at its size, and this has more (round it first)
 Err: x: 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0 can't be a JSON number exactly: it is past a double's range
-{"type":"P","x":2.5}
+{"type":"p","x":2.5}
 Ok(P { x: 0.30000000000000000001 })
 false
 Ok(Q { v: 0.5 })

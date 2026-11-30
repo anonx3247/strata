@@ -78,12 +78,12 @@ an `Option` field left out or `null` is `None`.
 - `Option[T]` is the value or `null`.
 - A union member that is a record, an atom or tuple-shaped is an object
 
-whose `"type"` names it, with its fields: `{"type": "Circle", "r": 2}`.
-One positional field is `"value"`: `{"type": "Pixels", "value": 3}`.
+whose `"type"` names it, with its fields: `{"type": "circle", "r": 2}`.
+One positional field is `"value"`: `{"type": "pixels", "value": 3}`.
 
-- An atom may also be the bare string `"Dot"`. A union whose members are
+- An atom may also be the bare string `"dot"`. A union whose members are
 
-all atoms is just the string: `"Quiet"`.
+all atoms is just the string: `"quiet"`.
 
 - Any other member is read as the first one the JSON fits.
 - `Int` is a number within ±(2^53 - 1) (`SafeInt`). A larger one is an

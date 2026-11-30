@@ -72,28 +72,28 @@ fn main() {
   home := "\"home\": {\"city\": \"L\", \"zip\": \"12345\"}"
   print(
     read(
-      f"{{\"email\": \"x@y\", \"age\": 15, {home}, \"shapes\": [\"Dot\", {{\"type\": \"Pixels\", \"value\": 2}}], \"level\": \"Quiet\", \"scores\": {{}}}}",
+      f"{{\"email\": \"x@y\", \"age\": 15, {home}, \"shapes\": [\"dot\", {{\"type\": \"pixels\", \"value\": 2}}], \"level\": \"quiet\", \"scores\": {{}}}}",
     ),
   )
   print(
     read(
-      f"{{\"email\": \"x@y\", \"age\": 12, {home}, \"shapes\": [], \"level\": \"Quiet\", \"scores\": {{}}}}",
+      f"{{\"email\": \"x@y\", \"age\": 12, {home}, \"shapes\": [], \"level\": \"quiet\", \"scores\": {{}}}}",
     ),
   )
   print(
     read(
-      "{\"email\": \"x@y\", \"age\": 15, \"home\": {\"city\": \"L\", \"zip\": \"1234\"}, \"shapes\": [], \"level\": \"Quiet\", \"scores\": {}}",
+      "{\"email\": \"x@y\", \"age\": 15, \"home\": {\"city\": \"L\", \"zip\": \"1234\"}, \"shapes\": [], \"level\": \"quiet\", \"scores\": {}}",
     ),
   )
   print(
     read(
-      f"{{\"email\": \"x@y\", \"age\": 15, {home}, \"shapes\": [{{\"type\": \"Circle\", \"r\": \"no\", \"label\": \"x\"}}], \"level\": \"Quiet\", \"scores\": {{}}}}",
+      f"{{\"email\": \"x@y\", \"age\": 15, {home}, \"shapes\": [{{\"type\": \"circle\", \"r\": \"no\", \"label\": \"x\"}}], \"level\": \"quiet\", \"scores\": {{}}}}",
     ),
   )
-  extra := f"{{\"email\": \"x@y\", \"age\": 15, {home}, \"shapes\": [], \"level\": \"Loud\", \"scores\": {{}}, \"extra\": 1}}"
+  extra := f"{{\"email\": \"x@y\", \"age\": 15, {home}, \"shapes\": [], \"level\": \"loud\", \"scores\": {{}}, \"extra\": 1}}"
   print(read(extra) is Ok)
   print(Signup.from_json_with(parse(extra) !! Null, Reject))
-  print(read(f"{{\"type\": \"Address\", \"email\": \"x@y\"}}"))
+  print(read(f"{{\"type\": \"address\", \"email\": \"x@y\"}}"))
   print(read("[1, 2"))
   print(stringify(parse(
     "[1, -2.5e3, \"a\u00e9\\n\ud83d\ude00\", true, null, {\"k\": []}]",
@@ -111,12 +111,12 @@ fn main() {
   print(event(stringify(e.to_json() !! Null)) == Ok(e))
   print(
     event(
-      "{\"user\": 7, \"at\": [1, \"am\"], \"payload\": \"hi\", \"kind\": {\"type\": \"Click\"}}",
+      "{\"user\": 7, \"at\": [1, \"am\"], \"payload\": \"hi\", \"kind\": {\"type\": \"click\"}}",
     ),
   )
   print(
     event(
-      "{\"user\": 7, \"at\": [1, \"am\"], \"payload\": 4, \"kind\": {\"type\": \"Key\", \"value\": \"k\"}}",
+      "{\"user\": 7, \"at\": [1, \"am\"], \"payload\": 4, \"kind\": {\"type\": \"key\", \"value\": \"k\"}}",
     ),
   )
   print(event(
