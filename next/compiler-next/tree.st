@@ -130,7 +130,7 @@ pub type ParameterMode =
   | Plain
   | Mutable
   | Capability
-  | Comptime
+  | AtComptime
 
 pub type FieldValue = { pub field: Key, pub value: Expression }
 

@@ -1,7 +1,5 @@
 //! `elaborate`: names and types, from the written tree to the stored tree (SPEC.md sections 5 and 6). A package's modules are opened in the order of their imports; then every interface is elaborated, twice (first for the types alone, so that an interface's contracts, defaults and refinements may use any definition of the package); then every body.
 
-use tree
-
 use types
 
 use tree.{

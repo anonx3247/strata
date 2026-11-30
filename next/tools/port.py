@@ -19,11 +19,15 @@ OUT = os.path.join(ROOT, "compiler-next")
 # The modules of Phase A, in dependency order.
 MODULES = [
     "tree", "token", "written", "program", "lex",
-    "parse_cursor", "sugar", "parse_types", "parse_patterns",
-    "parse_expressions", "parse_statements", "parse",
+    "parse_cursor", "sugar", "parse_expressions", "parse",
     "walk", "number", "world", "read", "builtin_keys", "types", "patterns",
     "state", "infer", "declare", "settle", "elaborate", "laws", "dump",
 ]
+
+# Lab modules that import each other in a cycle, which the new language
+# refuses (SPEC.md 5.7): each group is ported as one module, the first.
+MERGED = {"parse_expressions": ["parse_types", "parse_patterns", "parse_statements"]}
+MERGED_INTO = {part: whole for whole, parts in MERGED.items() for part in parts}
 
 # Lab modules left out: their tests read files through std.fs.Disk.
 LEFT_OUT = ["parse_tests", "elaborate_tests", "lab_backend_samples"]
@@ -37,7 +41,9 @@ FIELDS = {
     "decreasing": "_decreases", "assumed": "_assumed", "once": "_once",
     "proven": "_law", "used": "_law",
 }
-ATOMS = {"AtComptime": "Comptime"}
+# `AtComptime` stays: tree already has a member `Comptime` (the expression
+# `Comptime { value }`), and one module can't hold two members of a name.
+ATOMS = {}
 
 # Keywords of the new language (SPEC.md 1.3).
 NEW_KEYWORDS = set("""
@@ -422,7 +428,9 @@ def rename_names(tokens, parameters, kinds, signature, report, module):
             report.fields.setdefault(text, set()).add(module)
         elif in_field and text in NEW_KEYWORDS and (text not in LAB_SYNTAX or contextual):
             field = KEYWORD_NAMES.get(text, text + "_")
-        if text in parameters and not after_dot and not label:
+        qualifies = text in MODULES and after.text == "." and index + 2 < len(tokens) \
+            and is_upper(tokens[index + 2].text)
+        if text in parameters and not after_dot and not label and not qualifies:
             value = "_" + text
         if text in BUILTINS and after.text == "(" and not after_dot and text not in parameters:
             value = BUILTINS[text]
@@ -504,6 +512,9 @@ def port_import(item, report, module):
         at += 1
     path = "".join(path)
     names = [word for word in words[at + 1:] if word != ","]
+    path = MERGED_INTO.get(path, path)
+    if path == module:
+        return ""
     if path.startswith("std."):
         report.note(f"{module}: the import of {path} is left out")
         return ""
@@ -684,6 +695,9 @@ def settle_shapes(tokens, state, report):
             fields = tables.fields(tokens[index - 1].text, module, imports)
             items = top_items(tokens, index, close)
             labels = [tokens[start].text.split(":")[0] for start, end in items]
+            if items and tokens[items[0][0]].text == "...":
+                items = items[1:]
+                labels = labels[1:]
             if fields and len(items) > 1 and all(tokens[start].kind == "name" for start, end in items):
                 order = [field_name(field) for field in fields]
                 if all(label in order for label in labels):
@@ -962,8 +976,11 @@ def port_type(item, head, report, module, state):
     public = any(token.text == "pub" for token in item[:head])
     if public:
         for index, token in enumerate(tokens):
+            before = index - 1
+            while tokens[before].kind == "comment":
+                before -= 1
             if token.kind == "name" and kinds[index] == "record" \
-                    and tokens[index + 1].text == ":" and tokens[index - 1].text in ("{", ","):
+                    and tokens[index + 1].text == ":" and tokens[before].text in ("{", ","):
                 token.text = "pub " + token.text
     return render(tokens)
 
@@ -1005,7 +1022,8 @@ def port_module(module, text, report, tables):
     out = "".join(pieces)
     out = import_members(out, module, tokens, tables, state["imports"], report)
     for other in qualifiers(tokens, module):
-        out = add_import(out, f"use {other}")
+        if re.search(r"(?<![.\w])" + other + r"\.\w", out):
+            out = add_import(out, f"use {other}")
     used = sorted(name for name in INTERIM if re.search(r"\b" + name + r"\(", out))
     if used:
         out = add_import(out, f"use core.interim.{{{', '.join(used)}}}")
@@ -1026,6 +1044,7 @@ def qualifiers(tokens, module):
         if head < len(item) and item[head].text == "use":
             whole.add(item[head + 1].text)
             continue
+        item = flat(item)
         variables = {token.text for index, token in enumerate(item[:-1])
                      if token.kind == "name" and item[index + 1].text != "."
                      and item[index - 1].text != "."} if len(item) > 1 else set()
@@ -1033,9 +1052,25 @@ def qualifiers(tokens, module):
             if token.kind == "name" and token.text in MODULES and token.text != module \
                     and item[index + 1].text == "." and item[index + 2].kind == "name" \
                     and (index == 0 or item[index - 1].text != ".") \
-                    and token.text not in variables and token.text not in found:
+                    and (token.text not in variables or is_upper(item[index + 2].text)) \
+                    and token.text not in found:
                 found.append(token.text)
     return [other for other in found if other not in whole]
+
+
+def flat(tokens):
+    """The tokens with each format string's interpolations in its place."""
+    out = []
+    for token in tokens:
+        if token.kind == "format":
+            for part in token.parts:
+                if not isinstance(part, str):
+                    out.append(Token("mark", "(", ""))
+                    out.extend(flat(part))
+                    out.append(Token("mark", ")", ""))
+        else:
+            out.append(token)
+    return out
 
 
 def import_members(out, module, tokens, tables, imports, report):
@@ -1044,7 +1079,12 @@ def import_members(out, module, tokens, tables, imports, report):
             if token.kind == "name" and is_upper(token.text)
             and tokens[index - 1].text != "."}
     wanted = {}
-    for name in sorted(used):
+    imported = set()
+    for item in split_definitions(tokens):
+        head = head_of(item)
+        if head < len(item) and item[head].text == "from":
+            imported |= {token.text for token in item[head + 2:] if token.kind == "name"}
+    for name in sorted(used - imported):
         found = tables.members.get(name, {})
         if not found or module in found or "core" in found:
             continue
@@ -1203,6 +1243,55 @@ def fields_of(item, open_index):
     return names
 
 
+def merged_view(module):
+    """A module's lab text; for a merged group, the texts of its modules as
+    one: the first's, then the others' definitions, the imports together."""
+    if module not in MERGED:
+        return view(module)
+    group = [module] + MERGED[module]
+    docs, imports, bodies = [], {}, []
+    order = []
+    seen = {}
+    for part in group:
+        tokens = tokenize(view(part))
+        for item in split_definitions(tokens):
+            head = head_of(item)
+            if head >= len(item) or item[head].kind == "end":
+                continue
+            word = item[head].text
+            if item[head].kind == "comment" or word in ("from", "use"):
+                for token in item[:head]:
+                    if token.text.startswith("//!"):
+                        docs.append(token.text)
+            if word == "from":
+                words = [token.text for token in item[head:] if token.kind != "end"]
+                at = words.index("use")
+                path = "".join(words[1:at])
+                if path in group:
+                    continue
+                if path not in imports:
+                    imports[path] = []
+                    order.append(path)
+                imports[path] += [name for name in words[at + 1:] if name != "," and name not in imports[path]]
+            elif word == "use":
+                path = item[head + 1].text
+                if path not in group and ("use", path) not in order:
+                    order.append(("use", path))
+            elif item[head].kind != "comment":
+                name = item[head + 1].text
+                if name in seen and word in ("fn", "type"):
+                    raise SystemExit(f"port: {name} is in both {seen[name]} and {part}")
+                seen[name] = part
+                bodies.append(render(item).strip("\n"))
+    lines = docs + [""]
+    for path in order:
+        if isinstance(path, tuple):
+            lines += [f"use {path[1]}", ""]
+        else:
+            lines += [f"from {path} use {', '.join(imports[path])}", ""]
+    return "\n".join(lines) + "\n" + "\n\n".join(bodies) + "\n"
+
+
 def view(module):
     result = subprocess.run(
         ["strata", "view", module, "--proofs"], cwd=LAB,
@@ -1218,7 +1307,7 @@ def main():
     modules = [a for a in arguments if not a.startswith("--")] or MODULES
     os.makedirs(OUT, exist_ok=True)
     report = Report()
-    texts = {module: view(module) for module in MODULES}
+    texts = {module: merged_view(module) for module in MODULES}
     tables = Tables()
     for module in MODULES:
         tables.read(module, tokenize(texts[module]))

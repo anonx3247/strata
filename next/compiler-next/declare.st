@@ -34,7 +34,7 @@ use tree.{
   Plain,
   Mutable,
   Capability,
-  Comptime,
+  AtComptime,
   TypeParameter,
   Invariant,
   Field,
@@ -503,7 +503,7 @@ fn parameters(
         },
       },
     }
-    if parameter.mode == Comptime {
+    if parameter.mode == AtComptime {
       not_built(
         mut _state,
         parameter.position,

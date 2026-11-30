@@ -33,11 +33,11 @@ use parse_cursor.{
 
 use parse_expressions.{parse_expression_here, parse_head, parse_comparison}
 
-use parse_patterns.{literal_of, is_number}
+use parse_expressions.{literal_of, is_number}
 
-use parse_statements.{parse_block, parse_proof}
+use parse_expressions.{parse_block, parse_proof}
 
-use parse_types.{
+use parse_expressions.{
   parse_type,
   parse_named_type,
   parse_type_value,

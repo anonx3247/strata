@@ -20,7 +20,7 @@ use tree.{
   Plain,
   Mutable,
   Capability,
-  Comptime,
+  AtComptime,
 }
 
 use world.{
@@ -923,7 +923,7 @@ pub fn type_text(_world: World, _generics: List[String], _declared: Type) -> Str
           Plain => "",
           Mutable => "mut ",
           Capability => "cap ",
-          Comptime { .. } => "comptime ",
+          AtComptime => "comptime ",
         }
         mut parts.push(
           f"{mark}{parameter.name}: {type_text(_world, _generics, parameter._type)}",

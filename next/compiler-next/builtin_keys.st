@@ -48,9 +48,9 @@ pub type CoreKeys = {
   pub range_type: Key,
   pub integers: List[IntegerType],
   // `Int`: an integer of any size
-  int: Key,
+  pub int: Key,
   // `Real`: an exact rational
-  real: Key,
+  pub real: Key,
   pub floats: List[Key],
   pub range_inclusive_type: Key,
   pub debug_text: OperatorMethod,

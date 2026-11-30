@@ -59,7 +59,7 @@ use tree.{
   Plain,
   Mutable,
   Capability,
-  Comptime,
+  AtComptime,
   FieldValue,
   Statement,
   Bind,
@@ -84,7 +84,6 @@ use tree.{
   Arm,
   Field,
   Decimal,
-  Fact,
 }
 
 use written.{
@@ -1087,7 +1086,7 @@ pub fn type_node(mut _state: State, _written: WrittenExpression) -> Typed {
         }
         id := structural_id(name)
         remember_structural(mut _state, parameter.position, id, name)
-        if parameter.mode == Comptime {
+        if parameter.mode == AtComptime {
           not_built(
             mut _state,
             parameter.position,
@@ -2765,7 +2764,7 @@ fn check_mark(
       }
       None
     },
-    Comptime { .. } => {
+    AtComptime => {
       not_built(mut _state, _position, "a `comptime` parameter")
       None
     },

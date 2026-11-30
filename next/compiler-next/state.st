@@ -2,6 +2,8 @@
 
 use types
 
+use world
+
 use builtin_keys
 
 use tree
@@ -34,9 +36,9 @@ pub type State = {
   pub module_scope: ModuleScope,
   pub problems: List[Problem],
   // false while the interfaces are read a first time, for their types alone
-  expressions: Bool,
+  pub expressions: Bool,
   // true while a type is elaborated only for its meaning: no name or comment is recorded
-  scratch: Bool,
+  pub scratch: Bool,
   pub next_id: Int,
   pub names: Dict[Id, String],
   pub local_names: Dict[NodeKey, String],
@@ -61,7 +63,7 @@ pub type State = {
   pub deferred: List[DeferredOperator],
   pub exit_facts: List[Fact],
   // true while a `cap` parameter's type is read: a trait may be named there
-  capability_type: Bool,
+  pub capability_type: Bool,
   pub targets: List[Option[SettledTarget]],
   pub slots_checked: Int,
   pub member_owner: Dict[Id, Id],
