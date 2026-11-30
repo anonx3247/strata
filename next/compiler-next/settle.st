@@ -1,7 +1,6 @@
 //! Settles a definition once its types are found: every node's type goes from its slot into the tree as a stored expression, and each call left for later gets its target. Done through `walk.map_children`.
 
 use tree.{
-  Key,
   Expression,
   ExpressionForm,
   Atom,

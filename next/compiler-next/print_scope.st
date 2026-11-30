@@ -6,12 +6,9 @@ use tree.{
   Key,
   Id,
   NodeKey,
-  Import,
   WholeModule,
   Names,
-  ImportedName,
   Definition,
-  DefinitionForm,
   Function,
   Extern,
   TypeDefinition,
@@ -19,20 +16,17 @@ use tree.{
   Impl,
   Test,
   Conflict,
-  Constant,
   Law,
   Expression,
-  ExpressionForm,
   Parameter,
   ParameterMode,
-  Plain,
-  Mutable,
-  TypeParameter,
   Global,
   SumType,
   Named,
   Atom,
   TypeApplication,
+  Refinement,
+  TupleType,
 }
 
 use program.{Package, PackageModule}
@@ -43,10 +37,28 @@ use walk.{
   ExpressionNode,
   ParameterNode,
   TypeParameterNode,
-  ContractNode,
   children,
   size,
 }
+
+use world.{
+  World,
+  empty_world,
+  index_methods,
+  Type,
+  TypeNamed,
+  TypeRecord,
+  TypeTuple,
+  TypeSum,
+  TypeFunction,
+  TypeRefined,
+  TypeGeneric,
+  TypeVariable,
+}
+
+use read.{read_names, read_module}
+
+use builtin_keys.{CoreKeys, find_builtin_keys}
 
 /// Where a definition is printed.
 pub type Site = {
@@ -59,6 +71,11 @@ pub type Site = {
   pub parameters: Dict[Int, String],
   // the names of the results, while a contract of their function is printed
   pub results: List[String],
+  // what elaboration knows of the modules read, and core's keys in it
+  pub world: World,
+  pub core: CoreKeys,
+  // the type a `return` gives, inside a function whose result type is closed
+  pub returns: Option[Type],
 }
 
 /// How a reader wants code written (SPEC.md section 2.10).
@@ -124,6 +141,27 @@ pub fn module_scope(
   _program: List[Package],
   _settings: Settings,
 ) -> Site {
+  mut modules: List[PackageModule] = []
+  mut listed := false
+  for package in _program {
+    for candidate in package.modules {
+      mut modules.push(candidate)
+      if candidate.path == _module.path {
+        listed = true
+      }
+    }
+  }
+  if !listed {
+    mut modules.push(_module)
+  }
+  mut world := empty_world()
+  for candidate in modules {
+    read_names(mut world, candidate.path, candidate.module)
+  }
+  for candidate in modules {
+    _ := read_module(mut world, candidate.path, candidate.module)
+  }
+  index_methods(mut world)
   Site {
     module: _module,
     program: _program,
@@ -131,6 +169,9 @@ pub fn module_scope(
     definition: 1,
     parameters: Dict {},
     results: [],
+    world,
+    core: find_builtin_keys(world),
+    returns: None,
   }
 }
 
@@ -653,4 +694,96 @@ pub fn has_name(_site: Site, _key: Key) -> Bool {
     None => (),
   }
   get(_site.module.module.names, _key.id) != None
+}
+
+/// The type a stored type expression writes, when it names no type
+/// parameter: a name, a name with arguments, a tuple, a sum, a refinement
+/// of one.
+pub fn closed_type(_written: Expression) -> Option[Type] {
+  match _written.form {
+    Global { key } => TypeNamed { key, arguments: [] },
+    TypeApplication { generic, arguments } => match generic.form {
+      Global { key } => {
+        mut converted: List[Type] = []
+        for argument in arguments {
+          mut converted.push(closed_type(argument)?)
+        }
+        TypeNamed { key, arguments: converted }
+      },
+      _ => None,
+    },
+    TupleType { elements } => {
+      mut converted: List[Type] = []
+      for element in elements {
+        mut converted.push(closed_type(element)?)
+      }
+      TypeTuple { elements: converted }
+    },
+    SumType { members } => {
+      mut converted: List[Type] = []
+      for member in members {
+        mut converted.push(closed_type(member)?)
+      }
+      TypeSum { members: converted }
+    },
+    Refinement { base, .. } => {
+      inner := closed_type(base)?
+      TypeRefined { base: inner, source: _written }
+    },
+    _ => None,
+  }
+}
+
+/// Whether a type names no type parameter and no type still to find.
+pub fn is_closed(_declared: Type) -> Bool {
+  match _declared {
+    TypeNamed { arguments, .. } => {
+      for argument in arguments {
+        if !is_closed(argument) {
+          return false
+        }
+      }
+      true
+    },
+    TypeTuple { elements } => {
+      for element in elements {
+        if !is_closed(element) {
+          return false
+        }
+      }
+      true
+    },
+    TypeSum { members } => {
+      for member in members {
+        if !is_closed(member) {
+          return false
+        }
+      }
+      true
+    },
+    TypeRefined { base, .. } => is_closed(base),
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        if !is_closed(field._type) {
+          return false
+        }
+      }
+      true
+    },
+    TypeFunction { parameters, result } => {
+      for parameter in parameters {
+        if !is_closed(parameter._type) {
+          return false
+        }
+      }
+      is_closed(result)
+    },
+    TypeGeneric { .. } => false,
+    TypeVariable { .. } => false,
+  }
+}
+
+/// The site inside a function that returns `returns`.
+pub fn with_returns(_site: Site, _returns: Option[Type]) -> Site {
+  Site { ..._site, returns: _returns }
 }

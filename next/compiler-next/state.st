@@ -2,11 +2,11 @@
 
 use types
 
-use world
-
 use builtin_keys
 
 use tree
+
+use world
 
 use tree.{
   Key,
@@ -18,13 +18,12 @@ use tree.{
   Atom,
   Pattern,
   PatternForm,
-  Hole,
   Global,
 }
 
 use program.{Problem}
 
-use world.{World, Type, TypeNamed, Entry, EntryKind}
+use world.{World, Type, Entry}
 
 use builtin_keys.{CoreKeys}
 
@@ -69,6 +68,16 @@ pub type State = {
   pub member_owner: Dict[Id, Id],
   // the byte offsets of the matches found not to cover their subject
   pub uncovered: List[Int],
+  // the bounds a call's type arguments must meet, checked once they are found
+  pub obligations: List[Obligation],
+  // the binders of the capabilities used so far
+  pub used_capabilities: List[Int],
+  pub in_test: Bool,
+  // true in a contract or a law, where ghost state is read
+  pub in_contract: Bool,
+  // true where `self` is the value a trait's rule or an impl's ghost value is about: an `It` node
+  pub self_as_it: Bool,
+  pub used_fields: List[String],
 }
 
 /// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.
@@ -79,6 +88,8 @@ pub type ModuleScope = {
   pub aliases: Dict[String, ModuleAlias],
   pub prelude: Dict[String, Entry],
   pub _law: List[Int],
+  // the names brought in by imports that were used
+  pub used_names: List[String] = [],
 }
 
 /// A name an import brings in, and the import it came from.
@@ -89,7 +100,7 @@ pub type ImportedEntry = { pub entry: Entry, pub source: Int }
 pub type ModuleAlias = { pub module: ModulePath, pub source: Int }
 
 /// A type parameter in scope, at its index among the definition's.
-pub type GenericBinder = { pub name: String, pub binder: Int }
+pub type GenericBinder = { pub name: String, pub binder: Int, pub bounds: List[world.Bound] }
 
 /// A local variable in scope. `declared` is its type here, narrowed or not;
 /// `original` the type it was bound with. A `narrowing` entry repeats an
@@ -128,6 +139,14 @@ pub type Fact = { pub binder: Int, pub narrowed: Type }
 
 /// What an operator left for later turned out to call.
 pub type SettledTarget = { pub definition: Key, pub parameters: List[Key] }
+
+/// A type argument of a call and a bound of its type parameter.
+pub type Obligation = {
+  pub position: Int,
+  pub _type: Type,
+  pub bound: world.Bound,
+  pub callee: String,
+}
 
 /// A pattern node and its index.
 pub type MadePattern = { pub pattern: Pattern, pub index: Int }
@@ -168,6 +187,12 @@ pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> 
     slots_checked: 0,
     member_owner: Dict {},
     uncovered: [],
+    obligations: [],
+    used_capabilities: [],
+    in_test: false,
+    in_contract: false,
+    self_as_it: false,
+    used_fields: [],
   }
 }
 
@@ -194,6 +219,12 @@ pub fn begin_definition(mut _state: State, _id: Id) {
   mut _state.capability_type = false
   mut _state.targets = []
   mut _state.slots_checked = 0
+  mut _state.obligations = []
+  mut _state.used_capabilities = []
+  mut _state.in_test = false
+  mut _state.in_contract = false
+  mut _state.self_as_it = false
+  mut _state.used_fields = []
 }
 
 /// Reports something the language has and this compiler does not build yet.
@@ -567,6 +598,9 @@ pub fn find_global(mut _state: State, _name: String) -> Option[Entry] {
   match _state.module_scope.imported.get(_name) {
     Some(imported) => {
       mut _state.module_scope._law.push(imported.source)
+      if !contains(_state.module_scope.used_names, _name) {
+        mut _state.module_scope.used_names.push(_name)
+      }
       return imported.entry
     },
     None => (),

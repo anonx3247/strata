@@ -1,14 +1,14 @@
 //! The printer: a stored module written back as text under a reader's settings (SPEC.md section 2.10).
 
+use tree
+
 use tree.{
   Module,
-  Key,
   Id,
   Import,
   WholeModule,
   Names,
   Definition,
-  DefinitionForm,
   Function,
   Extern,
   TypeDefinition,
@@ -25,43 +25,25 @@ use tree.{
   TupleType,
   Refinement,
   Block,
-  Parameter,
-  ParameterMode,
-  Plain,
-  Mutable,
   TypeParameter,
   Contract,
-  ContractForm,
   Requires,
   Ensures,
   Decreases,
-  ForeignLanguage,
   C,
   Rust,
   Python,
   TypeScript,
-  ModelDeclaration,
-  ModelValue,
-  LawProof,
 }
 
 use program.{Package, PackageModule}
 
-use walk.{
-  Node,
-  DefinitionNode,
-  ExpressionNode,
-  ParameterNode,
-  TypeParameterNode,
-  ContractNode,
-  size,
-}
+use walk.{DefinitionNode, ParameterNode, TypeParameterNode, ContractNode, size}
 
 use layout.{
   Document,
   Words,
   Sequence,
-  Group,
   Nested,
   Forced,
   Blank,
@@ -76,12 +58,13 @@ use layout.{
 use print_scope.{
   Site,
   Settings,
+  closed_type,
+  with_returns,
   module_scope,
   definition_scope,
   with_results,
   name_of_id,
   name_of_key,
-  written_name,
   path_text,
   is_core_global,
   local_name,
@@ -94,7 +77,7 @@ use print_scope.{
   expression_size,
 }
 
-use sugar_readers.{Placed, placed, placed_in_order, is_unit}
+use sugar_readers.{Placed, placed, placed_in_order}
 
 use print_expressions.{
   Place,
@@ -296,10 +279,18 @@ fn definition_form(
       ]
       match body {
         Some(written) => {
+          returns := closed_type(result)
           parts += [Words(" "), block_form(
-            _site,
+            with_returns(_site, returns),
             placed(written, body_start(_starts, _ordinal)),
-            anywhere(),
+            Place {
+              ...anywhere(),
+              argument: match result.form {
+                tree.FunctionType { .. } => true,
+                _ => false,
+              },
+              expected: returns,
+            },
             true,
           )]
         },

@@ -1,16 +1,6 @@
 //! Writes a module as the bytes of its file (SPEC.md sections 4.2 to 4.5).
 
-use tree.{
-  Module,
-  ModulePath,
-  Import,
-  WholeModule,
-  Names,
-  Key,
-  Id,
-  Definition,
-  Expression,
-}
+use tree.{Module, ModulePath, WholeModule, Names, Key, Definition, Expression}
 
 use bytes.{
   Byte,
@@ -29,22 +19,18 @@ use nodes.{bodies}
 
 use node_writer.{
   Writer,
-  PoolConstant,
   TextConstant,
   NumberConstant,
   put,
   put_bool,
   put_text,
   put_key,
-  fail,
   write_type_entry,
   write_nodes,
   definition_tag,
 }
 
 use file_layout.{
-  Hash,
-  Check,
   StoredModule,
   EntryHashes,
   EncodeError,

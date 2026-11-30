@@ -54,7 +54,6 @@ use sugar.{
   refine_element,
   requires_home,
   ensures_home,
-  ContractHome,
   StaysContract,
   RefinesParameter,
   RefinesResult,
@@ -62,7 +61,7 @@ use sugar.{
   SaysNothing,
 }
 
-use token.{Token, ModuleDocToken, FormatStringToken, Punctuation}
+use token.{Token, ModuleDocToken, FormatStringToken}
 
 use tree.{ForeignLanguage, C, Rust, Python, TypeScript}
 
