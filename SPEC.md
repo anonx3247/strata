@@ -1341,6 +1341,8 @@ A name written in a definition's text refers to the one thing in scope at that p
 3. the **imports**: the names `from … use` brings in, and the module names `use` brings in;
 4. **core's names**: every module of the core package is imported in every module, as if by `use core.task`, `use core.channel`, …, and every `pub` name of these modules is in scope bare (`Task`, `Sender`, `Option`). std has no such import: its modules are always imported by `use`.
 
+A module's own definition may take one of core's names. In that module the bare name is the module's own, and core's is written by its path (`core.task.Task`, or `task.Task`). A root module's definition does so in every module. `edit` warns when it adds such a definition, and `check` warns for each: "`Task` shadows core's `core.task.Task`; core's is now written by its path".
+
 No two of the first three may have the same name at any point, and no rule picks between them:
 
 - Two definitions of a module have different names. A type, a function, a trait and a type declared in a sum all share this one set of names.
