@@ -1,0 +1,28 @@
+# smt: a member of a valid set or dict of refined keys is a valid key
+# (`Set[TaskId]`: `contains(s, x)` gives `x > 0`)
+[[step]]
+save = "s.strata"
+text = '''
+type TaskId = Int where it > 0
+
+fn member_is_valid(s: Set[TaskId], x: Int) -> TaskId
+  requires contains(s, x)
+{
+  x
+}
+
+fn key_is_valid(d: Dict[TaskId, String], x: Int) -> TaskId
+  requires contains(d, x)
+{
+  x
+}
+'''
+
+[[step]]
+strata = ["--file", "s.strata", "verify", "--no-cache", "--no-race", "--obligations"]
+out = '''
+fn member_is_valid
+  proven result of `member_is_valid`: TaskId
+fn key_is_valid
+  proven result of `key_is_valid`: TaskId
+'''

@@ -1,0 +1,28 @@
+# smt: `mut xs := []` filled by `push` gets the list type the checker
+# inferred (when made of builtin types only), so after the loop its
+# elements are known to be pairs of integers: `x.0 - x.1` is an integer
+# subtraction, with nothing to prove
+[[step]]
+save = "w.strata"
+text = '''
+fn widths(ps: List[Option[(Int, Int)]]) -> List[Int] {
+  mut clipped := []
+  for p in ps {
+    match p {
+      Some(y) => mut clipped.push(y),
+      None => (),
+    }
+  }
+  mut out := []
+  for x in clipped {
+    mut out.push(x.0 - x.1)
+  }
+  out
+}
+'''
+
+[[step]]
+strata = ["--file", "w.strata", "verify", "--no-cache", "--no-race", "--obligations"]
+out = '''
+fn widths
+'''

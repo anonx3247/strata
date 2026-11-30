@@ -1,0 +1,55 @@
+# termination: a type holding a function that takes that type
+# (`Knot`) lets a function value be given itself, so a call through one
+# may not end though the call graph has no cycle (`ties_it` never ends).
+# A call of a stored function value, or a binding of a refined type, may
+# fail, so neither function is seen through
+[[step]]
+save = "k.strata"
+text = '''
+type Knot = { f: (Knot, Int) -> Int }
+
+type Plain = { g: (Int) -> Int }
+
+fn through_field(k: Knot, n: Int) -> Int {
+  (k.f)(k, n)
+}
+
+fn through_variable(k: Knot, n: Int) -> Int {
+  f := k.f
+  f(k, n)
+}
+
+fn through_builtin(ks: List[Knot], h: (Knot) -> Int) -> List[Int] {
+  ks.map(h)
+}
+
+fn ties_it(n: Int) -> Int {
+  through_field(Knot { f: through_field }, n) + 1
+}
+
+fn plain_call(p: Plain, n: Int) -> Int {
+  (p.g)(n)
+}
+
+fn checked_binding(n: Int) -> Int {
+  let m: Natural = n
+  m + 1
+}
+'''
+
+[[step]]
+strata = ["--file", "k.strata", "verify", "--no-cache", "--termination"]
+out = '''
+fn through_field
+  unknown: it calls a function value that may be given itself (through `Knot`), and calls through a function value aren't followed
+fn through_variable
+  unknown: it calls a function value that may be given itself (through `Knot`), and calls through a function value aren't followed
+fn through_builtin
+  unknown: it calls a function value that may be given itself (through `Knot`), and calls through a function value aren't followed
+fn ties_it
+  unknown: it calls `through_field`, which may not terminate
+fn plain_call
+  proven: no recursion, and only `for` loops
+fn checked_binding
+  proven: no recursion, and only `for` loops
+'''
