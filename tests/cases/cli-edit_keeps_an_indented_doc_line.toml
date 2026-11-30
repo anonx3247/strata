@@ -1,0 +1,24 @@
+# A `///` line loses only the space after `///`: an indented example in a
+# doc keeps its indentation through `edit` and `view`, and isn't re-wrapped.
+
+[[step]]
+strata = ["--file", "d.strata", "edit"]
+text = '''
+/// Doubles a number:
+///     double(2) == 4
+///       // a nested line that is long enough to pass the width of a line, which would re-wrap it
+fn double(x: Int) -> Int {
+  x * 2
+}
+'''
+
+[[step]]
+strata = ["--file", "d.strata", "view", "main"]
+out = '''
+/// Doubles a number:
+///     double(2) == 4
+///       // a nested line that is long enough to pass the width of a line, which would re-wrap it
+fn double(x: Int) -> Int {
+  x * 2
+}
+'''
