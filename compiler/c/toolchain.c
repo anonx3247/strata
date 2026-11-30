@@ -893,7 +893,7 @@ int32_t toolchain_objects(const char *ir, const char *scratch, const char *cache
   LLVMGetVersion(&major, &minor, &patch);
   char what[160];
   // (`--profile` keeps frame pointers: other objects)
-  int what_n = snprintf(what, sizeof what, "strata object 2\n%s %s O%d LLVM %u.%u.%u%s\n", TRIPLE, CPU, (int)opt,
+  int what_n = snprintf(what, sizeof what, "strata object 2\n%s %s%s O%d LLVM %u.%u.%u%s\n", TRIPLE, CPU, features(), (int)opt,
                         major, minor, patch, toolchain_profiling() ? " profiling" : "");
   const char *dir = cache;
   int cached = dir[0] != 0;
