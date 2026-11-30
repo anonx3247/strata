@@ -512,7 +512,7 @@ fn plain_form(_site: Site, _part: Placed, _place: Place) -> Document {
         _ => Sequence([Words(name), listed("(", [operand(
           _site,
           content,
-          Place { ...inside(_place), argument: true, chained: false },
+          Place { ...inside(_place), chained: false, argument: true },
           18,
         )], ")")]),
       }
@@ -894,9 +894,9 @@ fn lambda_form(
     placed(_body, body_start),
     Place {
       ..._place,
+      in_type: false,
       chained: true,
       argument: false,
-      in_type: false,
     },
     18,
   )])
@@ -1447,7 +1447,7 @@ fn type_argument(_site: Site, _part: Placed, _place: Place) -> Document {
 
 /// The place of a type written inside `place`.
 fn of_type(_place: Place) -> Place {
-  Place { ..._place, chained: false, argument: false, in_type: true }
+  Place { ..._place, in_type: true, chained: false, argument: false }
 }
 
 /// `{ ...base, name: value }`; under a constructor, a variable of its
@@ -1491,7 +1491,7 @@ fn record_literal_form(
         Sequence([Words(name + ": "), operand(
           _site,
           placed(field.value, next),
-          Place { ...inside(_place), argument: true, chained: false },
+          Place { ...inside(_place), chained: false, argument: true },
           18,
         )]),
       )
@@ -1522,9 +1522,9 @@ fn postfix_base(_site: Site, _part: Placed, _place: Place) -> Document {
 fn of_operand(_place: Place) -> Place {
   Place {
     ..._place,
+    in_type: false,
     chained: false,
     argument: false,
-    in_type: false,
     untyped: false,
   }
 }
@@ -2153,7 +2153,7 @@ pub fn pattern_form(
     LiteralPattern { value } => operand(
       _site,
       placed(value, _start),
-      Place { ...anywhere(), chained: false, head: _head, untyped: true },
+      Place { ...anywhere(), head: _head, chained: false, untyped: true },
       4,
     ),
     NamedPattern { named, inner } => {
@@ -2660,7 +2660,7 @@ fn argument_form(
     Capability => "cap ",
     _ => "",
   }
-  value_place := Place { ...inside(_place), argument: true, chained: false }
+  value_place := Place { ...inside(_place), chained: false, argument: true }
   value := if starts_marked(_site, _argument.value) {
     parenthesized(expression(_site, _argument.value, inside(_place)))
   } else {

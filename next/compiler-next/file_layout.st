@@ -385,7 +385,7 @@ pub fn sorted_keys(_keys: List[Key]) -> List[Key]
   }
   middle := len(_keys) / 2
   left := sorted_keys(_keys[0..middle])
-  right := sorted_keys(_keys[middle..])
+  right := sorted_keys(_keys[middle..len(_keys)])
   mut merged: List[Key] = []
   mut from_left := 0
   mut from_right := 0
@@ -439,14 +439,14 @@ pub fn type_lists(_definitions: List[Definition]) -> TypeLists {
     mut locals.push(
       LocalTypes {
         interface,
-        bodies: collector.local[len(interface)..],
+        bodies: collector.local[len(interface)..len(collector.local)],
       },
     )
     index += 1
   }
   TypeLists {
     interfaces,
-    bodies: collector.shared[len(interfaces)..],
+    bodies: collector.shared[len(interfaces)..len(collector.shared)],
     locals,
     shared: collector.shared_index,
   }
@@ -559,7 +559,7 @@ fn with_name(_names: List[NodeName], _added: NodeName) -> List[NodeName] {
   while at > 0 && _names[at - 1].node > _added.node {
     at -= 1
   }
-  _names[0..at] + [_added] + _names[at..]
+  _names[0..at] + [_added] + _names[at..len(_names)]
 }
 
 /// A sorted list of lines with one more, at its place by node index.
@@ -568,5 +568,5 @@ fn with_lines(_all: List[NodeLines], _added: NodeLines) -> List[NodeLines] {
   while at > 0 && _all[at - 1].node > _added.node {
     at -= 1
   }
-  _all[0..at] + [_added] + _all[at..]
+  _all[0..at] + [_added] + _all[at..len(_all)]
 }

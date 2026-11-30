@@ -1117,13 +1117,13 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
   if is_unwrapping_arm(_site, first, "Some")
     && is_none_pattern(_site, second.arm.pattern) {
     return match second.arm.body.form {
-      Block { .. } => Handled {
+      Block { .. } => Some(Handled {
         subject,
         keyword: "or",
         binder: None,
         fallback: FallbackBlock(body),
         marked: is_marked(_site, subject),
-      },
+      }),
       _ => None,
     }
   }
@@ -1137,13 +1137,13 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
       }
       match inner.form {
         Wildcard => match second.arm.body.form {
-          Block { .. } => Handled {
+          Block { .. } => Some(Handled {
             subject,
             keyword: "except",
             binder: None,
             fallback: FallbackBlock(body),
             marked: is_marked(_site, subject),
-          },
+          }),
           _ => None,
         },
         Binding { mutable } => {
@@ -1153,28 +1153,30 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
           match local_name(_site, second.start) {
             Some(name) => match second.arm.body.form {
               Block { .. } => if starts_lowercase(name) {
-                Handled {
+                Some(Handled {
                   subject,
                   keyword: "except",
-                  binder: name,
+                  binder: Some(name),
                   fallback: FallbackBlock(body),
                   marked: is_marked(_site, subject),
-                }
+                })
               } else {
                 None
               },
               _ => None,
             },
             None => match second.arm.body.form {
-              Match { subject: inner_subject, name: inner_name, arms } => match inner_subject.form {
+              Match { subject: inner_subject, name: inner_name, arms: inner_arms } => match inner_subject.form {
                 Local { binder: used } => if used == second.start && inner_name == None {
-                  Handled {
+                  Some(Handled {
                     subject,
                     keyword: "except",
                     binder: None,
-                    fallback: FallbackArms(placed_arms(arms, body_start + 1)),
+                    fallback: FallbackArms(
+                      placed_arms(inner_arms, body_start + 1),
+                    ),
                     marked: is_marked(_site, subject),
-                  }
+                  })
                 } else {
                   None
                 },

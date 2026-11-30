@@ -33,7 +33,13 @@ MODULES = [
 MERGED = {"parse_expressions": ["parse_types", "parse_patterns", "parse_statements"]}
 MERGED_INTO = {part: whole for whole, parts in MERGED.items() for part in parts}
 
-# Lab modules left out: their tests read files through std.fs.Disk.
+# Modules of next/compiler-next written by hand, which the script never
+# writes: `files` and `main` reach the outside world through core.interim
+# where the lab's use std's capabilities.
+HAND_WRITTEN = ["files", "main"]
+
+# Lab modules left out: tests and their samples (they read files through
+# std.fs.Disk), and the two written by hand.
 LEFT_OUT = ["parse_tests", "elaborate_tests", "lab_backend_samples",
             "print_tests", "print_round_trip", "binary_corpus", "binary_laws",
             "samples", "files", "main"]
@@ -81,7 +87,8 @@ CONTEXTUAL = set("invariant decreases requires ensures lemma test distinct old w
 WRAPPED = {"byte_at": "Int"}
 
 # Lab builtins whose core function has another name.
-BUILTINS = {"print": "print_line", "chr": "String.from_code_point"}
+BUILTINS = {"print": "print_line", "chr": "String.from_code_point",
+            "to_string": "Display.text", "byte_slice": "slice"}
 
 INTERIM = {"print_line"}
 
@@ -364,6 +371,14 @@ def head_of(item):
     return len(item)
 
 
+def before_comments(tokens, index):
+    """The token before the one at index, comments passed over."""
+    index -= 1
+    while tokens[index].kind == "comment":
+        index -= 1
+    return tokens[index]
+
+
 def parameter_names(item, open_index):
     """The names of the parameters between `(` at open_index and its `)`."""
     close = matching(item, open_index)
@@ -376,7 +391,7 @@ def parameter_names(item, open_index):
         elif token.kind == "mark" and token.text in CLOSE:
             depth -= 1
         elif depth == 1 and token.kind == "name" and item[index + 1].text == ":" \
-                and item[index - 1].text in ("(", ",", "mut") and token.text != "self":
+                and before_comments(item, index).text in ("(", ",", "mut") and token.text != "self":
             names.append(token.text)
     return names, close
 
@@ -524,7 +539,7 @@ def port_import(item, report, module):
         return ""
     if path.startswith("std."):
         report.note(f"{module}: the import of {path} is left out")
-        return ""
+        return render(comments)
     names = [ATOMS.get(name, name) for name in names]
     return render(comments) + item[head].space + import_line(path, names)
 
@@ -757,6 +772,26 @@ def settle_shapes(tokens, state, report):
             if token.text == "[" and not token.space and index + 1 < len(tokens) \
                     and tokens[index + 1].text == "..":
                 out.append(Token("number", "0", ""))
+            if token.text == "]" and tokens[index - 1].text == ".." and tokens[index - 1].kind == "mark":
+                # `xs[a..]` is `xs[a..len(xs)]`
+                depth = 0
+                at = index
+                while True:
+                    if tokens[at].kind == "mark" and tokens[at].text in CLOSE:
+                        depth += 1
+                    elif tokens[at].kind == "mark" and tokens[at].text in OPEN:
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    at -= 1
+                start = at - 1
+                while start > 0 and tokens[start - 1].text == "." and tokens[start - 2].kind == "name":
+                    start -= 2
+                if tokens[start].kind != "name" or tokens[start - 1].text in (".", ")", "]"):
+                    report.note(f"{module}: an open slice of a value that is no place")
+                else:
+                    receiver = render(tokens[start:at]).strip()
+                    out[-1:-1] = [Token("name", f"len({receiver})", "")]
             continue
         before = tokens[index - 1].text if index else ""
         after = tokens[index + 1] if index + 1 < len(tokens) else Token("end", "", "")
@@ -1053,6 +1088,9 @@ def spread_updates(tokens, kinds):
 def port_test(item, head, report, module, state):
     title = item[head + 1]
     name = snake(title.text[1:-1])
+    tables = state["tables"]
+    if state["module"] in tables.functions.get(name, {}) or name in state["laws"]:
+        name = "test_" + name
     while name in state["tests"]:
         name += "_again"
     state["tests"].add(name)
@@ -1095,7 +1133,9 @@ def imported_modules(tokens):
 
 def port_module(module, text, report, tables):
     tokens = tokenize(text)
-    state = {"tests": set(), "tables": tables, "imports": imported_modules(tokens),
+    laws = {item[head_of(item) + 1].text for item in split_definitions(tokens)
+            if head_of(item) < len(item) and item[head_of(item)].text == "lemma"}
+    state = {"tests": set(), "laws": laws, "tables": tables, "imports": imported_modules(tokens),
              "module": module}
     pieces = []
     for item in split_definitions(tokens):
@@ -1224,7 +1264,10 @@ def add_import(text, line):
 
 
 # Per-module fix-ups, applied to the ported text: (old, new).
-FIXES = {}
+FIXES = {
+    # `max(0, n)`: a literal receiver has several `max` to choose from.
+    "lab_backend": [("max(0, byte_len(trait_name) - 1)", "max(byte_len(trait_name) - 1, 0)")],
+}
 
 
 class Tables:
@@ -1340,7 +1383,7 @@ def fields_of(item, open_index):
         elif token.kind == "mark" and token.text in CLOSE:
             depth -= 1
         elif depth == 1 and token.kind == "name" and item[index + 1].text == ":" \
-                and item[index - 1].text in ("{", ","):
+                and before_comments(item, index).text in ("{", ","):
             names.append(token.text)
     return names
 
@@ -1414,6 +1457,8 @@ def main():
     for module in MODULES:
         tables.read(module, tokenize(texts[module]))
     for module in modules:
+        if module in HAND_WRITTEN or module not in MODULES:
+            raise SystemExit(f"port: {module} is not a module the script writes")
         text = port_module(module, texts[module], report, tables)
         with open(os.path.join(OUT, module + ".st"), "w") as out:
             out.write(text)

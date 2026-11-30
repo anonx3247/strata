@@ -1213,7 +1213,7 @@ fn pop_nodes(
     return refused(_reader, "a node has more children than nodes were read")
   }
   first := len(_reader.stack) - _count
-  taken := _reader.stack[first..]
+  taken := _reader.stack[first..len(_reader.stack)]
   mut index := 0
   while index < _count {
     _ := mut _reader.stack.pop()

@@ -809,7 +809,7 @@ test a_value_that_is_no_byte_is_refused {
 }
 
 /// write_all appends
-test write_all_appends {
+test test_write_all_appends {
   assert with_all([1, 2], [3, 4, 5]) == [1, 2, 3, 4, 5]
   assert with_all([], []) == []
   assert with_all([9], []) == [9]

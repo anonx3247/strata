@@ -368,10 +368,10 @@ fn add_definition(
             keyed := if trait_name == "Conversion." {
               "Conversion." + head_name(_b.modules, result)
             } else {
-              byte_slice(
+              slice(
                   trait_name,
                   0,
-                  max(0, byte_len(trait_name) - 1),
+                  max(byte_len(trait_name) - 1, 0),
                 )
                 + "["
                 + argument_name
@@ -387,7 +387,7 @@ fn add_definition(
                 + "__"
                 + method_name
                 + "_"
-                + to_string(_definition.id),
+                + Display.text(_definition.id),
               [
                 keyed,
                 dotted + "." + exact,
@@ -486,7 +486,7 @@ fn add_definition(
 }
 
 fn key_text(_key: Key) -> String {
-  module_text(_key.module) + "#" + to_string(_key.id)
+  module_text(_key.module) + "#" + Display.text(_key.id)
 }
 
 fn add_function(
@@ -610,7 +610,7 @@ fn capitalized(_name: String) -> String {
   if byte_len(_name) > 0
     && Int(byte_at(_name, 0)) >= 97
     && Int(byte_at(_name, 0)) <= 122 {
-    (String.from_code_point(Int(byte_at(_name, 0)) - 32) or "") + byte_slice(_name, 1, byte_len(_name))
+    (String.from_code_point(Int(byte_at(_name, 0)) - 32) or "") + slice(_name, 1, byte_len(_name))
   } else {
     _name
   }
@@ -722,7 +722,7 @@ fn new_printer(
 fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
   key := key_text(Key { module: _p.module, id: _definition.id })
   name := get(_p.source.names, _definition.id) or {
-    "definition_" + to_string(_definition.id)
+    "definition_" + Display.text(_definition.id)
   }
   match _definition.form {
     Function { body, .. } => {
@@ -901,7 +901,7 @@ fn print_header(
     Some(entry) => entry.lab,
     None => _p.prefix
       + "__"
-      + get(_p.source.names, _id) or { "function_" + to_string(_id) },
+      + get(_p.source.names, _id) or { "function_" + Display.text(_id) },
   }
   names := _outer + print_type_parameters(mut _p, _type_parameters)
   mut texts: List[String] = []
@@ -1022,7 +1022,7 @@ fn print_form(mut _p: Printer, _expression: Expression) -> String {
     Tuple { elements } => "(" + join(print_all(mut _p, elements), ", ") + ")",
     ListLiteral { elements } => "[" + join(print_all(mut _p, elements), ", ") + "]",
     FieldAccess { record, field } => print_expression(mut _p, record) + "." + field_name(_p, field),
-    TupleElement { tuple, index } => print_expression(mut _p, tuple) + "." + to_string(index),
+    TupleElement { tuple, index } => print_expression(mut _p, tuple) + "." + Display.text(index),
     Block { statements, result } => "{\n" + print_block(mut _p, statements, result) + "\n}",
     If { condition, then, otherwise } => print_if(mut _p, condition, then, otherwise),
     Match { subject, name, arms } => print_match(mut _p, subject, name, arms),
@@ -1107,7 +1107,7 @@ fn print_form(mut _p: Printer, _expression: Expression) -> String {
         NodeKey { definition: _p.definition, node: _p.next },
       ) {
         Some(name) => "?" + name,
-        None => "?hole_" + to_string(_p.next),
+        None => "?hole_" + Display.text(_p.next),
       }
     },
     Scope { .. } => unmapped(mut _p, "`scope`"),
@@ -1137,7 +1137,7 @@ fn lab_type_is(_p: Printer, _typed: Option[Expression], _lab: String) -> Bool {
 
 fn number_text(_number: LiteralNumber) -> String {
   match _number {
-    Small(value) => to_string(value),
+    Small(value) => Display.text(value),
     Large(bytes) => large_text(bytes),
   }
 }
@@ -1160,7 +1160,7 @@ fn large_text(_bytes: List[Int]) -> String {
   }
   mut text := ""
   for digit in reversed(digits) {
-    text += to_string(digit)
+    text += Display.text(digit)
   }
   text
 }
@@ -1173,9 +1173,9 @@ fn decimal_text(_digits: String, _exponent: Int) -> String {
   places := 0 - _exponent
   count := byte_len(_digits)
   if count > places {
-    byte_slice(_digits, 0, count - places)
+    slice(_digits, 0, count - places)
       + "."
-      + byte_slice(_digits, count - places, count)
+      + slice(_digits, count - places, count)
   } else {
     "0." + repeat("0", places - count) + _digits
   }
@@ -1205,12 +1205,12 @@ fn quoted(_value: String) -> String {
       ""
     }
     if escape != "" {
-      out = out + byte_slice(_value, start, i) + escape
+      out = out + slice(_value, start, i) + escape
       start = i + 1
     }
     i += 1
   }
-  out + byte_slice(_value, start, count) + "\""
+  out + slice(_value, start, count) + "\""
 }
 
 fn binder_name(_p: Printer, _index: Int) -> String {
@@ -1223,8 +1223,8 @@ fn local_name(_p: Printer, _index: Int) -> String {
     _p.source.local_names,
     NodeKey { definition: _p.definition, node: _index },
   ) {
-    Some(name) => name + "_" + to_string(_index),
-    None => "local_" + to_string(_index),
+    Some(name) => name + "_" + Display.text(_index),
+    None => "local_" + Display.text(_index),
   }
 }
 
@@ -1311,7 +1311,7 @@ fn lambda_parameters(
   mut names: List[String] = []
   mut position := 0
   for parameter in _parameters {
-    name := "a" + to_string(position)
+    name := "a" + Display.text(position)
     position += 1
     mut names.push(name)
     mut declared.push(
@@ -1410,7 +1410,7 @@ fn expand(_template: String, _arguments: List[String]) -> String {
       && Int(byte_at(_template, i + 1)) >= 48
       && Int(byte_at(_template, i + 1)) <= 57 {
       out = out
-        + byte_slice(_template, start, i)
+        + slice(_template, start, i)
         + get(_arguments, Int(byte_at(_template, i + 1)) - 48) or "()"
       i += 2
       start = i
@@ -1418,7 +1418,7 @@ fn expand(_template: String, _arguments: List[String]) -> String {
       i += 1
     }
   }
-  out + byte_slice(_template, start, count)
+  out + slice(_template, start, count)
 }
 
 /// Reports a form the backend doesn't print, and gives lab code that stands
@@ -1606,7 +1606,7 @@ fn print_parameter(mut _p: Printer, _parameter: Parameter) -> ParameterText {
   }
   index := take_index(mut _p)
   name := match _parameter.id {
-    Some(id) => (get(_p.source.names, id) or "parameter") + "_" + to_string(index),
+    Some(id) => (get(_p.source.names, id) or "parameter") + "_" + Display.text(index),
     None => local_name(_p, index),
   }
   mut _p.binders.insert(index, name)
@@ -1644,7 +1644,7 @@ fn print_construct(mut _p: Printer, _named: Key, _value: Expression) -> String {
         text := print_expression(mut _p, _value)
         mut names: List[String] = []
         for position in 0..arity {
-          mut names.push("part_" + to_string(position))
+          mut names.push("part_" + Display.text(position))
         }
         "(match "
           + text
@@ -1694,7 +1694,7 @@ fn field_name(_p: Printer, _key: Key) -> String {
   }
   match get(_p.source.names, _key.id) {
     Some(name) => safe(name),
-    None => "field_" + to_string(_key.id),
+    None => "field_" + Display.text(_key.id),
   }
 }
 
@@ -2062,7 +2062,7 @@ fn print_pattern(mut _p: Printer, _pattern: Pattern, _top: Bool) -> String {
         }
         tested_text
       } else {
-        variable := "tested_" + to_string(index)
+        variable := "tested_" + Display.text(index)
         mut _p.pending.push(
           PendingNarrow {
             variable,
@@ -2336,7 +2336,7 @@ fn print_if_is(
   _otherwise: Expression,
 ) -> String {
   subject_text := print_expression(mut _p, _subject)
-  name := "matched_" + to_string(_p.next)
+  name := "matched_" + Display.text(_p.next)
   kept := _p.pending
   kept_matched := _p.matched
   mut _p.pending = []
@@ -2450,7 +2450,7 @@ fn print_match(
   subject_text := print_expression(mut _p, _subject)
   given := match _name {
     Some(pattern) => print_pattern(mut _p, pattern, false),
-    None => "matched_" + to_string(_p.next),
+    None => "matched_" + Display.text(_p.next),
   }
   kept := _p.matched
   mut _p.matched = given
@@ -2465,7 +2465,7 @@ fn print_match(
       + subject_text
       + " as "
       + given
-      + byte_slice(
+      + slice(
         text,
         byte_len("match " + subject_text),
         byte_len(text),
@@ -2545,7 +2545,7 @@ fn print_record_fields(
   for field in _fields {
     declared := print_expression(mut _p, field._type)
     mut text := safe(get(_p.source.names, field.id) or {
-        "field_" + to_string(field.id)
+        "field_" + Display.text(field.id)
       })
       + ": "
       + declared
