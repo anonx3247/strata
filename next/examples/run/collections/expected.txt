@@ -1,0 +1,8 @@
+0, 1, 4, 9, 16
+5 values, the last is 16
+1, 5, 17
+sum 10
+a 3, b 2, c 1, d 0
+9, 4
+3 is three
+TAB	HERE, QUOTE " AND \ DONE
