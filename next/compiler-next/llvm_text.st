@@ -83,9 +83,9 @@ fn arguments_text(_arguments: List[Int], _types: List[ValueType]) -> String {
   join(parts, ", ")
 }
 
-/// The LLVM lines of one instruction, which defines the value at `own`.
-fn instruction_lines(_program: Program, _own: Int, _instruction: Instruction, mut lines: List[String]) {
-  name := value_name(_own)
+/// The LLVM lines of one instruction.
+fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: List[String]) {
+  name := value_name(_instruction.defines)
   match _instruction.operation {
     Constant { value } => {
       mut lines.push(f"  {name} = add i64 0, {value}")
@@ -177,8 +177,7 @@ fn function_lines(_program: Program, _function: Function, mut lines: List[String
   for block in _function.blocks {
     mut lines.push(f"b{index}:")
     for instruction in block.instructions {
-      instruction_lines(_program, own, instruction, mut lines)
-      own += 1
+      instruction_lines(_program, instruction, mut lines)
     }
     mut lines.push(end_line(block.end, _function.result))
     index += 1

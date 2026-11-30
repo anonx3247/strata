@@ -6,7 +6,7 @@ pub type ValueType =
   | Bit
   | Nothing
 
-/// The index of a value in its function: the parameters first, then one for each instruction in the order of the blocks.
+/// The index of a value in its function: the parameters first, then the values its instructions define, each once.
 pub type ValueIndex = Int where it >= 0
 
 /// The index of a block in its function. Block 0 is where the function starts.
@@ -66,8 +66,8 @@ pub type Operation =
   /// One holder fewer. L0 emits none.
   | Drop { pub value: ValueIndex }
 
-/// An instruction: what it does and the type of the value it defines.
-pub type Instruction = { pub gives: ValueType, pub operation: Operation }
+/// An instruction: the value it defines, that value's type, and what it does.
+pub type Instruction = { pub defines: ValueIndex, pub gives: ValueType, pub operation: Operation }
 
 /// How a block ends.
 pub type Terminator =
@@ -84,6 +84,8 @@ pub type Function = {
   pub name: String,
   pub parameters: List[ValueType],
   pub result: ValueType,
+  /// How many values the function has: its parameters and what its instructions define.
+  pub values: Int,
   pub slots: Int,
   pub blocks: List[Block],
 }
@@ -117,35 +119,18 @@ pub fn signature_of(_program: Program, name: String) -> Signature? {
   None
 }
 
-/// The type of each value of a function, by its index.
-pub fn value_types(_function: Function) -> List[ValueType] {
-  mut types: List[ValueType] = []
-  for parameter in _function.parameters {
-    mut types.push(parameter)
+/// Whether the value at `index` is a parameter or defined in the current block before the instruction using it (`defined` holds those and their types), and has the type `wanted`.
+fn usable(_function: Function, defined: Dict[Int, ValueType], index: ValueIndex, wanted: ValueType) -> Bool {
+  if index < _function.parameters.len() {
+    return (_function.parameters.get(index) or Nothing) == wanted
   }
-  for block in _function.blocks {
-    for instruction in block.instructions {
-      mut types.push(instruction.gives)
-    }
-  }
-  types
-}
-
-/// Whether the value at `index` is a parameter or defined in the current block before `own`, and has the type `wanted`. `first` is the index of the block's first instruction's value.
-fn usable(types: List[ValueType], parameters: Int, first: Int, own: Int, index: ValueIndex, wanted: ValueType) -> Bool {
-  if index >= own {
-    return false
-  }
-  if index >= parameters && index < first {
-    return false
-  }
-  match types.get(index) {
+  match defined.get(index) {
     Some(found) => found == wanted,
     None => false,
   }
 }
 
-fn all_usable(types: List[ValueType], parameters: Int, first: Int, own: Int, indices: List[ValueIndex], wanted: List[ValueType]) -> Bool {
+fn all_usable(_function: Function, defined: Dict[Int, ValueType], indices: List[ValueIndex], wanted: List[ValueType]) -> Bool {
   if indices.len() != wanted.len() {
     return false
   }
@@ -153,7 +138,7 @@ fn all_usable(types: List[ValueType], parameters: Int, first: Int, own: Int, ind
   for index in indices {
     match wanted.get(position) {
       Some(expected) => {
-        if !usable(types, parameters, first, own, index, wanted: expected) {
+        if !usable(_function, defined, index, wanted: expected) {
           return false
         }
       },
@@ -175,59 +160,61 @@ fn words(_count: Int) -> List[ValueType] {
 }
 
 /// Whether an instruction's operands are defined before it, in its block or as parameters, with the types its operation takes, and whether it gives the type its operation gives.
-fn instruction_fits(_program: Program, _function: Function, types: List[ValueType], first: Int, own: Int, instruction: Instruction) -> Bool {
-  parameters := _function.parameters.len()
+fn instruction_fits(_program: Program, _function: Function, defined: Dict[Int, ValueType], instruction: Instruction) -> Bool {
   match instruction.operation {
     Constant { .. } => instruction.gives == Word,
     TextAddress { text } => instruction.gives == Word && 0 <= text && text < _program.texts.len(),
     FunctionAddress { function } => instruction.gives == Word && signature_of(_program, name: function) is Some,
-    Arithmetic { left, right, .. } => instruction.gives == Word && usable(types, parameters, first, own, index: left, wanted: Word) && usable(types, parameters, first, own, index: right, wanted: Word),
-    Compare { left, right, .. } => instruction.gives == Bit && usable(types, parameters, first, own, index: left, wanted: Word) && usable(types, parameters, first, own, index: right, wanted: Word),
-    BitWord { bit } => instruction.gives == Word && usable(types, parameters, first, own, index: bit, wanted: Bit),
-    Load { address, .. } => instruction.gives == Word && usable(types, parameters, first, own, index: address, wanted: Word),
-    Store { address, value, .. } => instruction.gives == Nothing && usable(types, parameters, first, own, index: address, wanted: Word) && usable(types, parameters, first, own, index: value, wanted: Word),
+    Arithmetic { left, right, .. } => instruction.gives == Word && usable(_function, defined, index: left, wanted: Word) && usable(_function, defined, index: right, wanted: Word),
+    Compare { left, right, .. } => instruction.gives == Bit && usable(_function, defined, index: left, wanted: Word) && usable(_function, defined, index: right, wanted: Word),
+    BitWord { bit } => instruction.gives == Word && usable(_function, defined, index: bit, wanted: Bit),
+    Load { address, .. } => instruction.gives == Word && usable(_function, defined, index: address, wanted: Word),
+    Store { address, value, .. } => instruction.gives == Nothing && usable(_function, defined, index: address, wanted: Word) && usable(_function, defined, index: value, wanted: Word),
     ReadSlot { slot } => instruction.gives == Word && slot < _function.slots,
-    WriteSlot { slot, value } => instruction.gives == Nothing && slot < _function.slots && usable(types, parameters, first, own, index: value, wanted: Word),
+    WriteSlot { slot, value } => instruction.gives == Nothing && slot < _function.slots && usable(_function, defined, index: value, wanted: Word),
     SlotAddress { slot } => instruction.gives == Word && slot < _function.slots,
     Call { function, arguments } => match signature_of(_program, name: function) {
-      Some(signature) => instruction.gives == signature.result && all_usable(types, parameters, first, own, indices: arguments, wanted: signature.parameters),
+      Some(signature) => instruction.gives == signature.result && all_usable(_function, defined, indices: arguments, wanted: signature.parameters),
       None => false,
     },
-    CallAddress { address, arguments } => instruction.gives == Word && usable(types, parameters, first, own, index: address, wanted: Word) && all_usable(types, parameters, first, own, indices: arguments, wanted: words(arguments.len())),
-    Dup { value } => instruction.gives == Nothing && usable(types, parameters, first, own, index: value, wanted: Word),
-    Drop { value } => instruction.gives == Nothing && usable(types, parameters, first, own, index: value, wanted: Word),
+    CallAddress { address, arguments } => instruction.gives == Word && usable(_function, defined, index: address, wanted: Word) && all_usable(_function, defined, indices: arguments, wanted: words(arguments.len())),
+    Dup { value } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word),
+    Drop { value } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word),
   }
 }
 
 /// Whether a block's end names blocks of the function and values of the block with the types it takes.
-fn end_fits(_function: Function, types: List[ValueType], first: Int, own: Int, end: Terminator) -> Bool {
-  parameters := _function.parameters.len()
+fn end_fits(_function: Function, defined: Dict[Int, ValueType], end: Terminator) -> Bool {
   blocks := _function.blocks.len()
   match end {
     Jump { block } => block < blocks,
-    Branch { condition, then, otherwise } => then < blocks && otherwise < blocks && usable(types, parameters, first, own, index: condition, wanted: Bit),
-    Return { value } => _function.result != Nothing && usable(types, parameters, first, own, index: value, wanted: _function.result),
+    Branch { condition, then, otherwise } => then < blocks && otherwise < blocks && usable(_function, defined, index: condition, wanted: Bit),
+    Return { value } => _function.result != Nothing && usable(_function, defined, index: value, wanted: _function.result),
     ReturnNothing => _function.result == Nothing,
     Unreachable => true,
   }
 }
 
-/// Whether every block of a function fits: each instruction and each end.
+/// Whether every block of a function fits: each instruction defines a value of its own after the parameters, uses values of its block defined before it, and each end fits.
 pub fn function_fits(_program: Program, _function: Function) -> Bool {
-  types := value_types(_function)
-  mut own := _function.parameters.len()
   if _function.blocks.len() == 0 {
     return false
   }
+  mut taken: Set[Int] = Set {}
   for block in _function.blocks {
-    first := own
+    mut defined: Dict[Int, ValueType] = Dict {}
     for instruction in block.instructions {
-      if !instruction_fits(_program, _function, types, first, own, instruction) {
+      if !instruction_fits(_program, _function, defined, instruction) {
         return false
       }
-      own += 1
+      own := instruction.defines
+      if own < _function.parameters.len() || own >= _function.values || taken.contains(own) {
+        return false
+      }
+      mut taken.insert(own)
+      mut defined.insert(own, instruction.gives)
     }
-    if !end_fits(_function, types, first, own, end: block.end) {
+    if !end_fits(_function, defined, end: block.end) {
       return false
     }
   }
