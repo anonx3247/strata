@@ -42,7 +42,7 @@ for folder in ${@:-*}; do
   if [ -f "$folder/arguments.txt" ]; then
     while IFS= read -r line; do arguments+=("$line"); done < "$folder/arguments.txt"
   fi
-  if ! "$next" dump "$folder" --core "$root/next/core-next" -o "$out/stored.txt" > "$out/build.log" 2>&1 \
+  if ! "$next" dump "$folder" --core "$root/next/core-next" --std "$root/next/std-next" -o "$out/stored.txt" > "$out/build.log" 2>&1 \
     || ! "$trial" "$out/stored.txt" "$out/program" "$root/next/runtime/runtime.c" >> "$out/build.log" 2>&1; then
     echo "FAIL $folder: it did not build"
     head -20 "$out/build.log"

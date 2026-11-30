@@ -6,7 +6,7 @@ use tree.{
   Integer, Text, Local, Global, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral,
   FieldAccess, TupleElement, Block, If, Match, Return, Break, Continue, And, Or, Implies, Iff, Not, Is, It, Comptime,
   RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole, Refinement, TypeApplication,
-  Static, Value, Bound, Small, Large, Mutable, SelfType, Impl, Trait,
+  Static, Value, Bound, Dynamic, Small, Large, Mutable, SelfType, Impl, Trait,
   Bind, Assign, While, For, Assert, Evaluate,
   Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives, ListPattern,
   Requires, Ensures,
@@ -59,6 +59,8 @@ type InstanceKind =
   | TextInstance { subject: Expression }
   /// `<` of the type `subject` as a function value's routine.
   | LessInstance { subject: Expression }
+  /// A trait's method called on a trait value: the impl of the value's own type, found by its tag.
+  | DynamicInstance { implemented: Key, method: String }
 
 /// A routine to make: a function for type arguments, a constant, or a generated function.
 type Instance = { name: String, home: Home, arguments: List[Expression], kind: InstanceKind }
@@ -461,6 +463,63 @@ fn lower_hash_instance(mut _l: Lowering, _instance: Instance, _subject: Expressi
   result := read_slot(mut f, total)
   finish_frame(mut _l, mut f, result)
   return_frame(mut _l, mut f)
+}
+
+/// A trait's method on a trait value: the value's tag says which type it is of, and that type's impl runs. A value that holds no tag (an integer, a text) can't be a trait value yet.
+fn lower_dynamic_instance(mut _l: Lowering, _instance: Instance, _implemented: Key, _method: String) {
+  enter(mut _l, _instance)
+  count := match interface_at(_instance.home) {
+    Some(interface) => interface.parameters.len()
+    None => 1,
+  }
+  mut f := new_frame(_instance.name, count)
+  mut arguments: List[Int] = []
+  for position in 0..count {
+    mut arguments.push(position)
+  }
+  for candidate in _l.index.impls.get(key_text(_implemented)) or [] {
+    subject := substituted(Dict {}, candidate.target)
+    for tag in tags_of(_l.index, subject) {
+      own := tag_of(mut f, 0)
+      wanted := constant(mut f.builder, tag)
+      bit := emit(mut f.builder, Bit, Compare { comparison: Equal, left: own, right: wanted })
+      here := new_block(mut f.builder)
+      other := new_block(mut f.builder)
+      end_block(mut f.builder, Branch { condition: bit, then: here, otherwise: other }, here)
+      result := call_method(mut _l, mut f, _implemented, _method, subject, arguments)
+      slot := f.result_slot
+      exit := f.exit_block
+      effect(mut f.builder, WriteSlot { slot, value: result })
+      end_block(mut f.builder, Jump { block: exit }, other)
+    }
+  }
+  panic(mut _l, mut f, "a trait value of a type with no impl of the trait")
+  zero := constant(mut f.builder, 0)
+  finish_frame(mut _l, mut f, zero)
+  return_frame(mut _l, mut f)
+}
+
+/// The value the runtime gives for a capability parameter of `main` or of a test: the one value of std's type that implements the trait.
+fn capability_value(mut _l: Lowering, mut _f: Frame, _type: Expression) -> Int {
+  match head_key(_type) {
+    Some(key) => {
+      for candidate in _l.index.impls.get(key_text(key)) or [] {
+        match head_key(candidate.target) {
+          Some(target) => {
+            if target.module.package == "std" {
+              for tag in tags_of(_l.index, candidate.target) {
+                return constant(mut _f.builder, tag)
+              }
+            }
+          },
+          None => {},
+        }
+      }
+    },
+    None => {},
+  }
+  report(mut _l, f"nothing gives the program a value of the capability {type_key(_type)}")
+  constant(mut _f.builder, 0)
 }
 
 /// `<` of a type as the routine of a function value: it takes the closure's block and the two values.
@@ -1011,15 +1070,22 @@ fn lower_form(mut _l: Lowering, mut _f: Frame, _expression: Expression) -> Int {
     ListLiteral { elements } => {
       element := type_arguments(concrete(_l, _expression._type))
       values := lower_operands(mut _l, mut _f, elements)
-      empty := core_routine(mut _l, "collections", "empty_list", element)
-      push := core_routine(mut _l, "collections", "List.push", element)
-      list := word(mut _f.builder, CallNamed { function: empty, arguments: [] })
-      slot := kept(mut _f, list)
-      for value in values {
-        address := word(mut _f.builder, SlotAddress { slot })
-        _ := word(mut _f.builder, CallNamed { function: push, arguments: [address, value] })
+      if values.len() == 0 {
+        empty := core_routine(mut _l, "collections", "empty_list", element)
+        word(mut _f.builder, CallNamed { function: empty, arguments: [] })
+      } else {
+        made := core_routine(mut _l, "collections", "list_of_block", element)
+        block := allocate(mut _l, mut _f, values.len() + 2)
+        count := constant(mut _f.builder, values.len())
+        effect(mut _f.builder, Store { address: block, offset: 0, value: count })
+        effect(mut _f.builder, Store { address: block, offset: 1, value: count })
+        mut offset := 2
+        for value in values {
+          effect(mut _f.builder, Store { address: block, offset, value })
+          offset += 1
+        }
+        word(mut _f.builder, CallNamed { function: made, arguments: [block, count] })
       }
-      read_slot(mut _f, slot)
     },
     FieldAccess { record, field } => {
       base := lower_expression(mut _l, mut _f, record)
@@ -1650,9 +1716,27 @@ fn lower_call(mut _l: Lowering, mut _f: Frame, _expression: Expression, _target:
         },
       }
     },
-    _ => {
-      report(mut _l, "a call through a trait value")
-      skip_type(mut _l, mut _f, _expression)
+    Dynamic { method } => match entry_of(_l.index, method) {
+      Some(entry) => match entry {
+        TraitMethodEntry { implemented, name, home, .. } => {
+          values := lower_arguments(mut _l, mut _f, _arguments)
+          routine := request(mut _l, Instance {
+            name: "strata$dynamic<" + key_text(method) + ">",
+            home,
+            arguments: [],
+            kind: DynamicInstance { implemented, method: name },
+          })
+          word(mut _f.builder, CallNamed { function: routine, arguments: values })
+        },
+        _ => {
+          report(mut _l, "a call through a trait value of a method that is not a trait's")
+          skip_type(mut _l, mut _f, _expression)
+        },
+      },
+      None => {
+        report(mut _l, "a call through a trait value of a method nothing defines")
+        skip_type(mut _l, mut _f, _expression)
+      },
     },
   }
 }
@@ -2568,7 +2652,16 @@ fn lower_equal_instance(mut _l: Lowering, _instance: Instance, _subject: Express
 fn lower_entry(mut _l: Lowering, _main: String, _home: Home) {
   mut _l.instance = "strata$entry"
   mut f := new_frame("strata$entry", 0)
-  given := word(mut f.builder, CallNamed { function: _main, arguments: [] })
+  mut capabilities: List[Int] = []
+  match interface_at(_home) {
+    Some(interface) => {
+      for parameter in interface.parameters {
+        mut capabilities.push(capability_value(mut _l, mut f, parameter._type))
+      }
+    },
+    None => {},
+  }
+  given := word(mut f.builder, CallNamed { function: _main, arguments: capabilities })
   result := match interface_at(_home) {
     Some(interface) => without_names(_l.index, interface.result),
     None => unknown_type(),
@@ -2666,6 +2759,7 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
         HashInstance { subject } => lower_hash_instance(mut l, instance, subject),
         TextInstance { subject } => lower_text_instance(mut l, instance, subject),
         LessInstance { subject } => lower_less_instance(mut l, instance, subject),
+        DynamicInstance { implemented, method } => lower_dynamic_instance(mut l, instance, implemented, method),
         ConstantInstance => lower_constant_instance(mut l, instance),
         EqualInstance { subject } => lower_equal_instance(mut l, instance, subject),
       },

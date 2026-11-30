@@ -54,6 +54,11 @@ pub fn empty_list[T]() -> List[T] {
   List { buffer: 0, length: 0 }
 }
 
+/// The list of the `count` items a block holds after its first two words, which give how many are written and its room: what the backend builds a list literal as.
+pub fn list_of_block[T](_block: s64, _count: s64) -> List[T] {
+  List { buffer: _block, length: _count }
+}
+
 /// The dict of these pairs; a later pair of a key replaces an earlier one.
 pub fn dict[K, V](_pairs: List[(K, V)]) -> Dict[K, V] {
   mut made: Dict[K, V] = DictOf { held_keys: empty_list(), held_values: empty_list(), table: 0 }
