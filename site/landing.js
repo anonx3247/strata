@@ -175,7 +175,7 @@ function strataOut(out) {
   const steps = [
     { tab: 'Read it', say: 'To find its way, an agent working in Rust reads the files. In Strata it asks for a view of the part it needs, at the level of detail it needs.',
       rust: [`${R.read.lines} lines`, pane('cat src/*.rs', hlRust(R.read.text), { cls: 'rust' })],
-      strata: ['9 lines', pane('~/shop', cmdLine('strata view slice:Order --level 0') + strataOut(D.orders.levels[0].trimEnd()), { cls: 'term' })],
+      strata: [`${D.orders.levels[0].trimEnd().split('\n').length} lines`, pane('~/shop', cmdLine('strata view slice:Order --level 0') + strataOut(D.orders.levels[0].trimEnd()), { cls: 'term' })],
       graph: g => g.set(S[0].graph, { layout: every, focus: 'Order' }) },
     { tab: 'Fill a gap', say: 'A Rust <code>todo!()</code> compiles and says nothing about what is missing. A Strata hole is a task: the type to produce, what is in scope, the contract to meet. The edit that fills it is checked before it is stored.',
       rust: [`${R.fill.lines} lines changed`, pane('~/shop', run(R.fill.find.cmd, R.fill.find.out), { cls: 'term rust' }) + pane('git diff', rustDiff(R.fill.diff), { cls: 'rust' })],

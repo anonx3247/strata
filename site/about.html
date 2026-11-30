@@ -19,7 +19,7 @@
   <nav>
     <a href="tour.html">Tour</a>
     <a href="/docs/">Docs</a>
-    <a href="/docs/learn-strata/">Learn</a>
+    <a href="spec.html">Spec</a>
     <a href="about.html" aria-current="page">About</a>
     <a class="gh" href="https://github.com/anonx3247/strata">GitHub →</a>
   </nav>
@@ -29,7 +29,7 @@
   <article class="prose">
     <div class="kicker">About</div>
     <h1>How I built the Strata prototype with Claude Code</h1>
-    <p class="date">26 November 2026</p>
+    <p class="date">26 November 2026, updated 30 November</p>
     <p>On 19 November 2026 I wrote the first prompt. Five and a half days later, on 24 November, I released v0.1: a self-hosting compiler written in Strata, built and installed with no Rust at all. The language was fully working at v0.1 and I was very happy with it. The two days after that were fast iterations on top of it, up to v0.3.4. Claude Code wrote the code. I did the design, set the direction and checked the behaviour, across about 80 sessions, often five to ten at once. I never looked at the code: I worked only in the chat.</p>
     <p>I went into this expecting a prototype: a way to find out what the language should be, and whether agents could build it. I didn't know yet how much of it I would keep. I've now decided to rebuild it from scratch, and this time to look at it in much more detail.</p>
     <div class="table"><table><tbody><tr><td>Pull requests</td><td>527 opened, 518 merged</td></tr><tr><td>Rust written, then deleted</td><td>about 67,000 lines</td></tr><tr><td>Strata today</td><td>about 119,000 lines of compiler, 30,000 of std and core</td></tr><tr><td>Releases</td><td>v0.1 (24 Nov) to v0.3.4 (26 Nov), installed with <code class="cmd">curl -fsSL https://strata-lang.dev/install.sh | sh</code></td></tr></tbody></table></div>
@@ -129,12 +129,24 @@ fn set_var(st: St, x: String, held: Bool) -&gt; St
     <p>I care about implementation details when I want to optimize something. The rest of the time I want to know each section well enough, especially its contracts, to navigate the codebase and find those details with the agents when I need them.</p>
     <p>There are two more reasons. I've learned a lot, and I'd rather build it right from the start than refactor huge sections of the prototype and bring in new bugs. And now I have the base language: the rebuild can be written with verification and proofs from day one, so it's safer and needs much less testing. Now that I have the language I wanted for this kind of project, I'm much better prepared to start.</p>
     <p>This repository becomes <code>strata-lab</code>, where ideas are tried and measured first. The new Strata is written in Strata, in small layers: a minimal compiler, then verification as early as possible, then self-hosting. I look at every layer as it's built, through Strata's own tools: the traits, the contracts, the relationships between them, the flows, and the code itself where I want the detail. The plan is a draft in <code>REBUILD.md</code>.</p>
-    
+
+    <h2>Update, 30 November: four days in the lab, and a spec</h2>
+    <p>I didn't start the rebuild straight away. For four days, from 26 to 30 November, the prototype was the lab: every decision I wanted for the new Strata was tried on it first, measured, and then kept, changed or dropped. What survived became a written spec.</p>
+    <h3>The lab trials</h3>
+    <p>There were 28 trials, each on its own branch with its own pull request, most of them run by agents in parallel. Each ended with a report: what was built, what it cost, what it broke. No trial was merged as it was. What I kept went into the lab in a pull request of its own, and the rest stayed as a record. Some of the results:</p>
+    <ul><li><strong>Green tasks.</strong> Tasks became coroutines on one carrier thread per core. 100,000 idle tasks fit at 17 KB each, a spawn costs 6.5 µs instead of 37.9 µs, and <code>std.http</code> handled 58,500 connections at about 47,000 requests a second, where it had stopped at about 4,000.</li><li><strong>Memory.</strong> Counting stays, with explicit arenas and frozen values instead of fine-grained regions. With an arena per request handler, <code>std.http</code>'s server used 86% less memory.</li><li><strong>Closing resources.</strong> A sender, or any other <code>Resource</code>, now has to be closed on every path, and the checker says where it isn't. It found real leaks.</li><li><strong>Proofs written by models.</strong> A small proof kernel checked proofs that Sonnet and Haiku wrote, in a Lean-like syntax and in Strata's own: both models proved all 41 goals in Strata's syntax, with no help from Z3.</li><li><strong>Syntax.</strong> <code>or</code> and <code>except</code> replaced <code>??</code> and <code>!!</code>. Making every keyword reserved meant renaming 1,629 uses that clashed with one.</li></ul>
+    <p>Some things didn't survive. The state graphs drawn from contracts took 211 s and 3.5 GB on the task queue, with most moves unknown, so they are off until there is a cheaper design. Fine-grained memory regions were dropped. Float types narrower than 64 bits and private fields were tried and stay trials for now.</p>
+    <h3>The spec</h3>
+    <p>The spec is <code>SPEC.md</code>: 14 sections and about 3,300 lines, from lexical structure and syntax to the stored tree, the binary format, types, semantics, verification, concurrency, memory, foreign code, the core and standard libraries, and the commands. I wrote it with an agent, one section at a time, and each section ends with the laws an implementation has to satisfy. The lab's results went in as they came. Then agents that had read nothing but the spec reviewed it, four times, and each review found gaps that I fixed.</p>
+    <p>It is on this site now: <a href="spec.html">the Strata spec</a>.</p>
+    <p>The lab kept shipping meanwhile: 208 pull requests merged in those four days, and releases 0.5.0 to 0.5.7, with green tasks, a proof certificate per package (<code>strata.proofs</code>), verification in parallel, live edits of a running program, Rust and TypeScript externs, a WebAssembly target and exact <code>Real</code> numbers.</p>
+    <h3>Next: building from the spec</h3>
+    <p>The spec gets its own test before I build on it. I'm going to give it to Fable in a <code>/goal</code> loop and see whether it can build the language from the spec in one go, with the lab's <code>strata</code> as its tool. How far it gets will show what the spec leaves out.</p>
   </article>
 
   <footer>
     <span>Strata is an experiment, built in the open.</span>
-    <span><a href="tour.html">Tour</a> · <a href="/docs/">Docs</a> · <a href="about.html">About</a> · <a href="https://github.com/anonx3247/strata">GitHub</a></span>
+    <span><a href="tour.html">Tour</a> · <a href="/docs/">Docs</a> · <a href="spec.html">Spec</a> · <a href="about.html">About</a> · <a href="https://github.com/anonx3247/strata">GitHub</a></span>
   </footer>
 </main>
 <script>window.STRATA = {};</script>

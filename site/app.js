@@ -470,7 +470,7 @@ feature('capabilities', {
     { h: 'Signatures and contracts.', say: 'How <code>total</code> is written doesn\'t matter to <code>refund</code>: only that it does what its signature and contract say. So the solver proves <code>refund</code> from those alone. That is why code has functions, types and abstractions at all, and here it holds more than ever: an agent changing <code>refund</code>, or a person reviewing it, can leave the bodies around it unread.',
       term: ['strata verify refund', { cmd: 'strata verify refund', out: proof }], card: ['what the proof relies on', [iface('total'), g0.find(d => d.name === 'Cents').text.split('\n').filter(l => !l.startsWith('///')).join('\n')].join('\n\n')],
       graph: fast => graph.set(fix.graph, { layout: every, focus: 'refund', fast }) },
-    { h: 'A change inside a body stays there.', say: 'Strata works out what each change reaches. The fix to <code>refund</code> changed its body, not its signature or contract, so it reaches nothing else: nothing that uses it has to be checked again, and the edit says so. A change to a contract would reach every user, and only them.',
+    { h: 'A change inside a body stays close.', say: 'Strata works out what each change reaches. The fix to <code>refund</code> changed its body, not its signature or contract. A proof may look inside a body like this one, so what uses it is checked again, and the edit names it: here, only its test. A change to a contract would reach every user, and only them.',
       term: ['~/shop', { cmd: fix.cmd, out: fix.out.split('\n\n$ strata verify')[0] }], graph: fast => graph.set(fix.graph, { layout: every, changed: new Set(['refund']), fast }) },
     { h: 'Unfinished code still checks.', say: 'A definition can be left as a hole, <code>?refund_policy</code> here, and everything around it still type-checks and verifies. <code>strata holes</code> says what is missing: the type to produce, what is in scope, and the contract to meet.',
       term: ['~/shop', { cmd: 'strata holes', out: D.orders.holes }], card: ['refund, for now', g0.find(d => d.name === 'refund').text], graph: fast => graph.set(g0, { layout: every, focus: 'refund', fast }) },
@@ -780,7 +780,7 @@ function drawTree(el, roots, fast) {
   const STEPS = [
     { h: 'Agents still write text.', say: 'An agent doesn\'t need to know about trees. It writes the definition it wants to change as text, in whatever layout, and sends it to <code>strata edit</code>. Only that definition, not the file around it.' },
     { h: 'The text is parsed into a tree.', say: 'Strata reads it the way a compiler does and keeps only the tree. The spacing it was typed with is gone.' },
-    { h: 'The tree replaces the old one, if it checks.', say: 'The new tree takes the place of <code>line_total</code> in the graph, and the code around it is checked with it before anything is stored. Its contract didn\'t change, so nothing else has to be checked again.' },
+    { h: 'The tree replaces the old one, if it checks.', say: 'The new tree takes the place of <code>line_total</code> in the graph, and the code around it is checked with it before anything is stored. Its contract didn\'t change, but proofs may look inside its body, so the edit names what uses it to check again.' },
     { h: 'And it is rendered back as text.', say: 'Whoever reads it next gets the canonical format, the same for every agent and every person. There is no formatter to run, and no style to argue about.' },
     { h: 'An edit that doesn\'t check never gets in.', say: 'This one multiplies a price by a name. It is refused, and the codebase stays as it was.' },
   ];
@@ -883,8 +883,10 @@ function drawTree(el, roots, fast) {
   const facts = [
     ['LLVM', 'One code generator. <code>run</code>, <code>test</code> and <code>verify</code> compile on the JIT, <code>strata build</code> makes executables.'],
     ['RC', 'Memory by reference counting: a value is freed when nothing holds it, and updated in place when only one thing does.'],
-    ['std', 'Written in Strata and precompiled. Its only Rust is the native I/O layer. The memory allocator is Strata too, and so is a second compiler, from lexer to code generator, kept at parity with the Rust one.'],
-    ['∞', 'No limits on loops or recursion: <code>Int</code> grows into a big integer, and running out of stack is a fault that says where.'],
+    ['std', 'Written in Strata and precompiled, like the compiler, which builds itself. The memory allocator is Strata too.'],
+    ['tasks', 'Green tasks on one carrier thread per core: an idle task takes 17 KB, and a spawn about 7 µs.'],
+    ['verify', 'Runs its solvers in parallel, and a run after a change costs what changed: nothing else is checked, compiled or proven again.'],
+    ['∞', 'No limits on loops or recursion: <code>Int</code> grows into a big integer, and running out of stack is a panic that says where.'],
   ];
   $('#facts').innerHTML = facts.map(([b, t], i) => `<div style="transition-delay:${i * 90}ms"><b>${b}</b><span>${t}</span></div>`).join('');
   B.engine = async (k, { fast, alive }) => {
