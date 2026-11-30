@@ -150,30 +150,23 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: desugar.inline_refinements (compiler.desugar.st:1431), desugar.unrefined_type. Source: review front-end. Confidence: likely.
 - [ ] **Pattern parameters become `$pN` with `let`s at the top of the body, so `decreases` is refused.** `"a function with a parameter written as a pattern can't have a decreases clause yet"`. Recorded in IDEAS.md:1051. The `$p{len(out)}` rename is information passed by naming, and `text.fn_view` and `text.lambda_view` have to reverse it by matching `Let { value: Var(v) }` shapes.
   Where: parse.fn_rest (compiler.parse.st:3159), parse.params_bound. Source: review front-end. Confidence: sure.
-- [ ] **A root-module type named like a module of the package is read as that module.** In a package with a module `Point` (`pub fn origin() -> Int`) and, in the root module, `type Point = { x: Int }` with `impl Point { fn origin() -> Point }`, `main`'s `Point.origin().x` checks, then `run` fails: "not compiled yet: the field `x` of a `Int`". The stored name `Point.origin` means both the type's method and the module's function, and codegen takes the module's. `resolve.module_path` also reads any module of the program, imported or not (`contains(r.modules, path)`); refusing a module that isn't imported there doesn't help, since the stored name is the same.
-  Where: resolve.module_path, the stored names of methods (`Type.method`) and module functions (`module.f`), codegen. Source: review front-end; reproduced by front-end-3. Confidence: sure.
-- [ ] **A `comptime` in a trait's default method is never folded.** Contracts, refinements, field defaults and impl methods are; a trait isn't (`derive.holds_comptime`), since its default methods are templates written out in each impl (`comptime Self.name` in std.cli, std.agent). Written out in an impl, `comptime bad()` in a default stays a `Comptime` node, which `check` accepts and codegen refuses ("in `Int.d`: not compiled yet: `comptime bad()`") for `trait T { fn d(self) -> Int { comptime bad() } }` with `impl T for Int {}`.
-  Where: derive.holds_comptime, where defaults are written out in impls. Source: review front-end; narrowed by front-end-3. Confidence: sure.
-- [ ] **Deep code faults with a stack overflow before the binary reader's 10000-level limit matters.** No limit stops deep code where it is written, so the passes' recursion runs out of stack first, as a fault (`fault (Limit): stack overflow (recursion too deep)`) rather than an error: a list nested 3000 deep in `parse.expr` (2000 parses), a 9000-term `x + 1 + 1 + …` (the parser's loop builds it) in `walk.rewrite_decl` under `views.proofs_kept`. A file nested 2000 deep decodes and checks (260 MB). The fix is a depth limit where code is parsed, an error, measured without recursion; the reader's `max_depth` then follows it.
-  Where: parse (no depth limit), walk, binary.max_depth (10000), binary.deeper. Source: review front-end; measured by front-end-3. Confidence: sure.
-- [ ] **`view` of deeply nested code takes gigabytes.** A list nested 150 deep prints in 46 MB, 200 deep in 670 MB, 300 deep in 2 GB, 600 deep past 3 GB (killed); `check` of 2000 deep takes 260 MB. The printer's cost grows much faster than the text once the nesting passes the line width.
-  Where: text.expr_text (the broken forms, `expr_memo`). Source: front-end-3 PR (`[[[…1…]]]` in `fn f`). Confidence: sure.
 - [ ] **A bare record pattern `{ x, y }` is not a pattern anywhere.** `for` and `:=` now refuse a pattern that may not match (`check.unmatched_by`); a record pattern without its type's name is still not read as a pattern.
   Where: parse (patterns). Source: front-end-roundtrip PR. Confidence: sure.
 - [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Step 1 is done: `binary.entry_with` reads a `from m use …` entry named `from m use` too (`binary.header_names`). Left, once a release has step 1: name `from m use …` that way in `decl_name` (and `codebase.edit_key`, `main.given_twice`), and re-encode the repository's files.
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **A parameter used only in another parameter's refinement is reported as never used.** `fn below(n: Int, xs: List[Int where it < n]) -> Int { len(xs) }` warns "`n` is never used", though the refinement reads it (and its run-time check works: "5 does not satisfy `$where_0` (where it < n)").
-  Where: the unused-variable warning (unused, or check's), which doesn't read parameters' types. Source: front-end-3 PR. Confidence: sure.
 - [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported.** (`setting(..)` reads strata.toml now, for the keys `deps.package_settings` lists: checked by front-end-3.)
   Where: derive, comptime. Source: old IDEAS.md, "Derived traits, comptime". Confidence: not rechecked.
 - [ ] **Desugared code names `take`, `len`, `to_list` and `real_of` plainly.** compiler/smt's loop rewriting (beside its `$for_xs{n}` names) and check's and codegen's internal `to_list`/`real_of` aren't hygienic, so a program's own function of that name may be taken.
-  Where: smt (loop rewriting), check, codegen. Source: old IDEAS.md, "Desugared code calls the built-ins". Confidence: not rechecked.
+  Where: smt (loop rewriting: `take(xs, i)` for a `for`'s visited prefix, smt.st's `Var("take")`), check, codegen. Source: old IDEAS.md, "Desugared code calls the built-ins". Confidence: possible: a program with its own `take`, `to_list` and `real_of` beside a `for` over a list and over a set runs and verifies as without them (front-end-tools-leftovers PR); a case where the loop's prefix matters to the proof wasn't found.
 - [ ] **A root-module local named like a rewritten function is rewritten too.**
-  Where: desugar (rewritten calls). Source: old IDEAS.md, "Networking". Confidence: not rechecked.
+  Where: desugar (rewritten calls). Source: old IDEAS.md, "Networking". Confidence: possible: locals named `print`, `len` and `to_string` in `main` run as written (front-end-tools-leftovers PR); which functions are "rewritten" isn't recorded.
 - [ ] **A spread into a method is shown written out when another method of that name takes other parameters anywhere in the program or std.** std.array's `add(self, other)` beside a program's `add(mut self, x, y)`: `cli-spread_a_record_into_a_call` expects `mut t.add(p.x, p.y)`. Operator traits' impls don't count.
   Where: sugar (spreads shown again). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: not rechecked.
 
 ## Code generation
+
+- [ ] **Building, running and verifying deeply nested code takes much more memory than checking it.** A list nested 600 deep (`len([[[…1…]]])`): `check` 63 MB, `build --no-verify` 560 MB, `run` 580 MB, `verify` 720 MB (uncached); 1000 deep: `run` 2.2 GB, `verify` past 2.3 GB (killed). A 990-term sum: `build` 98 MB, `verify` 244 MB.
+  Where: codegen (lowering of nested literals), the JIT, verify (where it goes not measured). Source: front-end-tools-leftovers PR (measured with /usr/bin/time). Confidence: sure (the numbers); unknown (the cause).
 
 - [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 25) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
   In codegen the scrutinee's type is `Outcome$own | _`: the member `Ok[Int]` lowers to `TAny`, and the pattern keeps the short name `Ok`, which `types.ctors` doesn't hold (it holds `core.types.Ok`), so `binds` binds nothing (seen with a debug build in the codegen-runtime-3 PR). Which reading of `Ok(Int)` holds is ISSUES.md 25.
@@ -285,14 +278,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.merged_checks. Source: review tools. Confidence: likely.
 - [ ] **Round-tripping `core/builtins` through a non-core file loses overloads.**
   Where: edit / view. Source: ledger T8. Confidence: likely.
-- [ ] **Exit codes are inconsistent.** An edit rejected by the checker exits 1 (`Err(_) => 1`), a parse error in the same command exits 2 (`fail_with`, a mistake in the command), and a failed log append exits 1. (`fail_with`'s doc said 1; it says 2 now.)
-  Where: main.edit_command, main.apply_edit. Source: review tools. Confidence: sure.
 - [ ] **`piped_input` with `--rm` ignores slow piped input.** `if console.interactive() || driver_stdin_idle().to_int() == 1 { return if removing { Ok("") } … }`. `driver_stdin_idle` is "silent for 100 ms". `slow_producer | strata edit --rm X` then applies only the removal and drops the piped definitions without an error.
   Where: main.piped_input. Source: review tools. Confidence: possible.
-- [ ] **`done --keep-holes` can produce duplicate hole names.** Holes are numbered from `len(p.holes) + 1` within a pending change and renamed `pending_k` → `todo_k` at `done`. A second pending change starts again at `pending_1`, so the next `done --keep-holes` makes a second `?todo_1` next to the first.
-  Where: pending.keep_holes, main.apply_edit (`first`). Source: review tools. Confidence: likely.
-- [ ] **`module_files` stops at depth 64 without a word.** `for _ in 0..64 { … }`. Deeper module files are left out of every package operation, including `upgrade` and `restore_files`, which deletes module files missing from `before`.
-  Where: deps.module_files. Source: review tools. Confidence: sure.
 - [ ] **`edit` can't delete a detached `//` section banner.**
   Where: edit. Source: ledger T4. Confidence: likely.
 - [ ] **`strata diff` and `tour --check` report untouched `noalloc` functions as changed.** About 35 functions in untouched core modules show "signature changed".
@@ -301,14 +288,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: edit (pending changes). Source: ledger T15. Confidence: likely.
 - [ ] **Calls in contracts are not marked before a rename.** `mark_method_calls` doesn't infer calls in `requires`, `ensures`, invariants and models, so a method rename there follows the "no other method of that name" rule. `merge.follow_rename` and `diff` call `rename_all` without marking calls at all. A missed call makes the post-rename check fail, so nothing is changed silently.
   Where: check.mark_method_calls, rename.rename_all, merge.follow_rename, diff. Source: PR #626. Confidence: sure.
-- [ ] **Replacing a definition with an import of the same name breaks its uses.** In a package where `main` calls its own `f`, `from util use f, g` piped to `strata edit --rm f` opens a pending change: `f()` in `main` becomes `?pending_1` ("unknown variable `f`"). The uses refer to the removed definition by id, and nothing points them at the imported one. (Also seen in `compiler/`: `from smt use …, shell_quoted` with `--rm shell_quoted` in main is refused the same way.)
-  Where: edit (references by id after `--rm`), resolve. Source: tools-5 PR. Confidence: confirmed.
 - [ ] **Inserting an `else if` shows edits to every later branch.** The tree nests the chain, so diff pairs branches by position. Lining chains up as lists would fix it.
   Where: tree.changes, diff. Source: PR #630. Confidence: sure.
 - [ ] **The claim lint is tested by examples only.** `compiler/claims` has `test` blocks and no contract. In a sample of 25 flags, 3 were false positives; rule lists and term definitions are the usual kind.
   Where: claims. Source: PR #622. Confidence: sure.
-- [ ] **VS Code's grammar knows no records.** A record's field names (`{ id: 1, total: 0 }`, `Point { x, .. }`) are coloured as plain names; its spreads (`..p`) are marked since tools-5.
-  Where: editors/vscode/syntaxes/strata.tmLanguage.json. Source: old IDEAS.md, "Structural records"; tools-5 PR. Confidence: sure.
 - [ ] **A whole-std `verify --require proven` takes more than 300 s: some std.array cross-checks run for minutes.** `verify 'std.array.*' --require proven --no-cache` prints 118 verdicts and is stopped at 300 s; the solver's share is 10 s. Alone, `std.array.ArrayI32.reshape`, `.row`, `.sum_axis` and `.dot` each go past 120 s, `.add`, `.sub` and `.mul` take about 30 s; `reshape` with `--cross-check 0` is proven in 6 s. A fuzz case's step budget (`cross_checked`: 200,000) counts loop passes and calls (runtime.c `strata_step`), not the work of a builtin: a sample of the stuck run sits in `strata_concat`'s `memmove`, so a few steps on large generated arrays (a stride-0 view's `count(shape)` can be far beyond its data; `gather` does `out.grow(n)`) take minutes.
   Where: main.cross_checked, main.fuzz_run, runtime.c `strata_step` (what a step counts), std.array.gather. Source: verify-speed PR. Confidence: sure (the time and where it goes); likely (which builtin).
 - [ ] **The invariants an edit's search writes are committed apart from the edit.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again. A refused second commit now fails the command (exit 1; `verify --find-invariants` exits 4).
@@ -337,8 +320,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: diff, main. Source: old IDEAS.md, "strata diff in seconds". Confidence: not rechecked.
 - [ ] **`strata resolve core/rt.strata` stores core calls qualified, so core.rt's build drops every function.**
   Where: main resolve, merge. Source: old IDEAS.md, "Diff and three-way merge on trees". Confidence: not rechecked.
-- [ ] **The level-0 map lists no lemma, and `view` of a module hides lemmas with no marker.** `strata --file m.strata view` of a file with a lemma and `fn f` lists `fn f` only; `view main` shows `f` alone. A marker in the module's text would be stored as the next definition's comment by `edit`.
-  Where: views (the map, hidden lemmas), main.view_command. Source: old IDEAS.md, "Written proofs"; rechecked 2026-11-30 (tools-5). Confidence: confirmed.
 - [ ] **`view --graph` passes 4.5 GB, and `check` of compiler keeps 112 MB read by `read_bytes`.**
   Where: views (graph), main check. Source: old IDEAS.md, "Known gaps" (speed and memory). Confidence: not rechecked.
 - [ ] **Tests compiled bare aren't run.**
@@ -347,6 +328,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main repl. Source: old IDEAS.md, "strata repl". Confidence: not rechecked.
 
 ## Test cases failing on main
+
+- [ ] **`cli-core_modules_round_trip_through_view_and_edit` fails on main: `channel` reads back with 2 definitions changed.** Same with main's build (e6918ace) as with this branch's.
+  Where: core/channel (after #771), view or edit of it. Source: front-end-tools-leftovers PR. Confidence: confirmed.
 
 - [ ] **`build-code_points_agree_on_text_that_isnt_utf8` and `build-string_functions_stay_inside_invalid_utf8` fail.** Step 5's program faults: "`not_utf8` returned text that isn't UTF-8 for a `String`" (an `extern c` function giving bytes that aren't UTF-8). Fails the same with the main build before front-end-3's changes.
   Where: the check of a C function's `String` result, tests/cases/build-code_points_agree_on_text_that_isnt_utf8, build-string_functions_stay_inside_invalid_utf8. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
