@@ -1,0 +1,49 @@
+# smt: SMT strings stop at U+2FFFF, so a character past U+1FFFF is one of
+# the SMT characters past it, whose code point (`ord`) is known only to be
+# past U+1FFFF: `ord(chr(200000)) <= 196607` is refuted, not proven
+[[step]]
+save = "a.strata"
+text = '''
+fn big() -> Int where it <= 196607 {
+  ord(chr(200000))
+}
+
+fn big_code(n: Int) -> Int
+  requires n > 131071 && n <= 1114111
+  ensures it <= 196607
+{
+  ord(chr(n))
+}
+
+fn past(n: Int) -> Int
+  requires n > 131071 && n <= 1114111
+  ensures it > 131071
+{
+  ord(chr(n))
+}
+
+fn small() -> Int where it == 97 {
+  ord(chr(97))
+}
+'''
+
+[[step]]
+strata = ["--file", "a.strata", "verify", "--no-cache", "--no-race", "--obligations"]
+out = '''
+fn big
+  proven `chr` of a code point that is a character
+  proven `ord` of a single character
+  refuted result of `big`: Int where it <= 196607
+fn big_code
+  proven `chr` of a code point that is a character
+  proven `ord` of a single character
+  refuted ensures it <= 196607
+fn past
+  proven `chr` of a code point that is a character
+  proven `ord` of a single character
+  proven ensures it > 131071
+fn small
+  proven `chr` of a code point that is a character
+  proven `ord` of a single character
+  proven result of `small`: Int where it == 97
+'''

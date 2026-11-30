@@ -1,0 +1,76 @@
+# `requires` and `ensures` are checked as `Bool` expressions in the
+# function's scope: a name the function doesn't have is unknown (`result`
+# is not the result: `it` is), and a trait method's contracts, and a
+# provided method's body, are typed with `Self` implementing the trait.
+
+[[step]]
+save = "main.strata"
+text = '''
+type Pt = { x: Int }
+
+fn no_params() -> Int
+  ensures n == "x"
+{
+  1
+}
+
+fn named_result(a: Int) -> Int
+  ensures result > a
+{
+  a + 1
+}
+
+fn fine(a: Int, b: Int) -> Int
+  requires a < b
+  ensures it == old(a) + b
+{
+  a + b
+}
+
+impl Pt {
+  fn moved(self, d: Int) -> Int
+    ensures it == self.x + offset
+  {
+    self.x + d
+  }
+}
+
+trait Sized {
+  fn size(self) -> Int
+    ensures it >= "q"
+
+  fn twice(self, k: Int) -> Int
+    requires k == "w"
+  {
+    self.size() * 2
+  }
+
+  fn broken(self) -> Int {
+    self.size() + "x"
+  }
+}
+
+impl Sized for Pt {
+  fn size(self) -> Int {
+    self.x
+  }
+}
+
+fn main() {
+  p := Pt { x: 1 }
+  print(no_params() + named_result(1) + fine(1, 2) + p.moved(2) + p.twice(3))
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+fails = true
+has = [
+  "error in no_params: unknown variable `n`",
+  "error in named_result: unknown variable `result`",
+  "error in impl Pt: unknown variable `offset`",
+  "error in trait Sized: `>=` operands: expected `Int`, found `String`",
+  "error in trait Sized: `==` operands: expected `Int`, found `String`",
+  "error in trait Sized: `+` operands: expected `Int`, found `String`",
+]
+lacks = ["error in fine"]

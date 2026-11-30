@@ -1,0 +1,25 @@
+# A root module's own record `Option` crossing to Python has no JSON form
+# (it derives no `Json`): before, std.python's rules knew types by short
+# name and took it for core's. Core's `types.Option[Int]` still crosses.
+
+[[step]]
+save = "main.strata"
+text = '''
+from std.python use PythonError
+
+type Option = { x: Int }
+
+extern python "mod" fn own(o: Option) -> Result[Int, PythonError]
+
+extern python "mod" fn cores(o: types.Option[Int]) -> Result[Int, PythonError]
+
+fn main() {
+  print(Option { x: 1 }.x)
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+fails = true
+has = ["error in own: `extern python fn own`, parameter `o`: `Option` has no JSON form, so it can't cross to Python"]
+lacks = ["error in cores"]

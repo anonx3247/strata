@@ -1,0 +1,59 @@
+# A generic function that calls a method on its type parameter (`T.zero()`)
+# can't be passed as a value, whichever module defines it, and when its
+# module is already checked (kept as checked, so known only as context).
+
+[[step]]
+write = "p/strata.toml"
+text = "name = \"p\"\n"
+
+[[step]]
+module = "zeros"
+into = "$TMP/p/"
+text = '''
+/// A type with a zero.
+pub trait Zero {
+  fn zero() -> Self
+}
+
+impl Zero for Int {
+  fn zero() -> Int {
+    0
+  }
+}
+
+/// The zero of `x`'s type.
+pub fn zero_of[T: Zero](_x: T) -> T {
+  T.zero()
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/p/"
+text = '''
+use zeros
+
+fn main() {
+  print(zeros.zero_of(3))
+}
+'''
+
+[[step]]
+strata = ["--file", "p", "check"]
+
+[[step]]
+module = "main"
+into = "$TMP/p/"
+text = '''
+use zeros
+
+fn main() {
+  f := zeros.zero_of
+  print(f(3))
+}
+'''
+
+[[step]]
+strata = ["--file", "p", "check"]
+fails = true
+has = ["error in main: `zero_of` needs to know its type arguments when it runs (it calls methods on the type), so it can't be passed as a value"]
