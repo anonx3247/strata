@@ -228,6 +228,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`mut_method` trusts `exit` of every short-name candidate for an unresolved receiver.** That is sound while every `impl` method is registered, and only while built-ins and mocks keep a `mut self` held once.
   Where: unique.mut_method. Source: PR #647. Confidence: possible.
 
+- **A match on a distinct value's `.value` gives invalid LLVM IR** (found 2026-11-30 on #780): `match v.value { Int => v.value, … }` where `v` is a `distinct` union. Binding the value to a local first works around it.
+- **A record update of another module's sum member doesn't compile** (found 2026-11-30 on #782, also on main): `{ ..c, r: c.r + 1 }` where `c` is a member record of a sum from another module checks, but codegen says "not compiled yet: the constructor ``".
+
 ## Runtime and core
 
 - [ ] **`Taken` is a `FiniteIterator` over any iterator, but its `next` need not end.** The `take` doc says "Finite even when this iterator is not", and the `FiniteIterator` doc says "`verify` proves that a `for` loop over one ends".
