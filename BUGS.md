@@ -253,7 +253,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
 - [ ] **A parameter used only in another parameter's refinement is reported as never used.** `fn below(n: Int, xs: List[Int where it < n]) -> Int { len(xs) }` warns "`n` is never used", though the refinement reads it (and its run-time check works: "5 does not satisfy `$where_0` (where it < n)").
   Where: the unused-variable warning (unused, or check's), which doesn't read parameters' types. Source: front-end-3 PR. Confidence: sure.
-- [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported; `setting(..)` reads no strata.toml.**
+- [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported.** (`setting(..)` reads strata.toml now, for the keys `deps.package_settings` lists: checked by front-end-3.)
   Where: derive, comptime. Source: old IDEAS.md, "Derived traits, comptime". Confidence: not rechecked.
 - [ ] **Desugared code names `take`, `len`, `to_list` and `real_of` plainly.** compiler/smt's loop rewriting (beside its `$for_xs{n}` names) and check's and codegen's internal `to_list`/`real_of` aren't hygienic, so a program's own function of that name may be taken.
   Where: smt (loop rewriting), check, codegen. Source: old IDEAS.md, "Desugared code calls the built-ins". Confidence: not rechecked.
