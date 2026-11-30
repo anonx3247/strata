@@ -289,7 +289,7 @@ The lexer reports the first of these, at its position:
 
 ### 1.13 Differences from the lab
 
-Each difference is a decision recorded in REBUILD.md.
+Each difference is a decision taken in writing this specification, tried in the lab where the last column says so.
 
 | the lab | the rebuild | tried in the lab |
 |---|---|---|
@@ -510,7 +510,7 @@ From tightest to loosest (17 levels):
 - **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, or `>` and `>=` only; `a < b > c`, and any chain with `==`, `!=` or `is`, is an error. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
 - `(e: T)` checks `e` against `T`. It is no node: it sets `e`'s type.
 - A call's `(` and an index's `[` must touch what comes before them (section 1.10), and so must a postfix `!` or `?`.
-- `x[a, b]` is one form whatever `x` is. `elaborate` makes it a `TypeApplication` when `x` names a type or a type function (`Matrix[3, 4]`), and a call of `Index` when `x` is a value (`m[3, 4]`). That is name resolution, not typing: what a name refers to is known before any type is.
+- `x[a, b]` is one form whatever `x` is. `elaborate` makes it a `TypeApplication` when `x` names a type or a type function (`Matrix[3, 4]`), and a call of `Index` when `x` is a value (`m[3, 4]`). That is name resolution, not typing: what a name refers to is known before any type is. The naming conventions (section 5.6) show it to a reader too: types are capitalised, and the lowercase machine types take no arguments.
 - `old e` and `comptime e` take a whole level-2 expression, handlers included: `old len(x)` is `old (len(x))`, and `comptime m.name or ""` is `comptime (m.name or "")`.
 
 **Operators are calls** of core's traits (section 12):
@@ -539,7 +539,7 @@ argument = [ identifier ":" ] [ "mut" | "cap" ] expression
 Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `grow(mut items)`, `report(cap console)`, `connect(host, port: 80, ...options)`, `mut queue.claim(2)`.
 
 - An argument for a parameter named `_x` is written without a name, in order. Every other argument is named: `name: value`. A named argument whose value is a variable of the parameter's name is written bare (punning): `send(to: admin, message)` passes `message` to `message`.
-- Unnamed arguments fill the `_` parameters first, in order; a bare variable is a pun only once every `_` parameter is filled. So for `fn f(_a, b: s64)`, `f(b)` passes `b` to `_a`, and the pun needs `f(x, b)`.
+- A bare variable named like one of the callee's named parameters is a pun for it, unless a `_` parameter without a default is still to be filled: then it fills that one. So for `fn f(_a: s64 = 0, b: s64)`, `f(b)` passes `b` to `b` and `_a` keeps its default; for `fn f(_a: s64, b: s64 = 0)`, `f(b)` passes `b` to `_a`. The rule reads only the callee's parameters, never types.
 - Arguments come in the order of the parameters. ⇒ `Call.arguments`, by parameter id, in parameter order.
 - A parameter with a default may be left out.
 - `mut x` and `cap x` mark an argument passed to a `mut` or `cap` parameter. The marks are required and checked (section 6.9), never stored.
@@ -612,6 +612,7 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 | `x or { b }` | `match x { Some(v) => v, None => b }` |
 | `x except d`, `x or d` | as `x except { d }`, `x or { d }`, for a tight `d` |
 
+- **Heads of `if`, `while`, `match` and `for`.** There, and after `is` in them, a `{` always starts the block: a record literal or a record pattern in a head is written in parentheses, `if s is (Circle { r }) { … }`, `match (Point { x, y }) { … }`. The rule is by position, never by case.
 - After `except` or `or`, a `{` starts the block or arm form, and a lowercase identifier followed by `{` starts the binding form: `x except e { … }`. An uppercase name before `{` is a value: `x except Header { module, entries: [] }`.
 - Anything else is a tight operand (section 2.5: a literal, a name, a call, a field or index access) or a bare jump (`break`, `continue`, `return` with no value): `setting("port") or 8080`, `tx.send(v) except return`, `next() or break`.
 - A fallback with an operator, and every jump with a value, goes in a block: `x except { return e + 1 }`. `x except return e` and `x or a + b` are errors.
@@ -632,22 +633,22 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 ### 2.11 Laws
 
 ```strata
-// printing then reading gives back the stored tree, under every setting
+// printing then reading gives back the stored tree, under every setting, its ids matched by name in the module (section 3.1)
 law stored_round_trip(t: Module where stored(it), view: Settings)
-  holds print(t, view) |> parse |> desugar |> elaborate == Ok(t)
+  holds print(t, view) |> parse |> desugar |> elaborate_into(t, _) == Ok(t)
 
 // text the printer wrote prints the same again
 law printing_is_stable(t: Module where stored(it), view: Settings)
-  holds print(t, view) |> parse |> desugar |> elaborate |> print(_!, view) == print(t, view)
+  holds print(t, view) |> parse |> desugar |> elaborate_into(t, _) |> print(_!, view) == print(t, view)
 
 // the printer chooses a sugar only where reading it back gives the same node
 law sugar_choice(n: Node, context: Context, view: Settings, text: String)
   requires chosen_sugar(n, context, view) == Some(text)
   holds text |> parse_node |> desugar |> elaborate_in(context) == Ok(n)
 
-// one tree for each text: two stored trees never print the same under one setting
+// one tree for each text: two stored trees with the same ids for the same names never print the same under one setting
 law print_injective(a: Module where stored(it), b: Module where stored(it), view: Settings)
-  requires print(a, view) == print(b, view)
+  requires print(a, view) == print(b, view) && same_names_same_ids(a, b)
   holds a == b
 
 // each sugar's builder and reader are inverse (one pair per form)
@@ -677,6 +678,12 @@ type Name = String where is_identifier(it)
 
 - These have an `Id`: definitions (methods included), named types and atoms declared inside a sum (section 3.4), fields, parameters of functions, methods and function types, a trait's models, and laws (section 8). `edit` gives each its id, so a call's target, a field access and a stamp's dependency can name any of them.
 - An id is unique among the ids of its module, and it stays the same through edits, renames and moves within the module. `edit` draws a new id at random, never 0, and draws again while it is taken.
+- **How text keeps its ids.** Text carries no ids, so `edit` matches names, each only within its own scope:
+  - a definition written in a module keeps the id of the module's definition of that name;
+  - a field keeps the id of its type's field of that name, a member its sum's, a parameter its function's, a method its trait's or impl's;
+  - a name is never matched outside its scope: a field `name` of one record is never matched to a field `name` of another, nor a parameter to a definition.
+  - A name with no match gets a new id. A name that disappears takes its id with it: `edit` reports each definition, field or member removed.
+  - A rename is never a text edit: `strata rename old new` changes one entry of `names` (section 3.2), and every id stays.
 - A `Key` names something in any module: the module and the id.
 - A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Contract` reachable from it, except through the `_type` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
 - The nodes are numbered from 0 in postorder: a node's children first, in the order of their fields in this section and of their lists, then the node. Bodies are numbered last, so the interface can be read alone (section 4):
@@ -1279,7 +1286,16 @@ law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
 - Neither enters any hash. Adding, changing or deleting either never changes a definition's hashes, and a module file is complete without them.
 - A certificate's file starts like a module file, with kind `1`. Section 8.8 gives what it holds. Measured with evidence shaped by #644's numbers, the proofs of a module are 26% of the compiler's module file, 37% of std's and 40% of core's (#792): one reason they are written only for a release.
 
-### 4.9 Reading safely
+### 4.9 Merging
+
+- git merges a module file through `strata merge-file` (set up by `strata setup-git`), definition by definition, matched by id.
+- A definition changed on one side only takes that side. One changed on both sides, differently, becomes a `Hole` holding both (section 3.4).
+- Two branches that drew the same id for different definitions: one side's is drawn again, and that side's references to it rewritten.
+- Two definitions given the same name on the two sides: both are kept, as `?conflict` holes naming each other, until one is renamed or removed.
+- A definition deleted on one side and changed on the other keeps the changed one, and the merge says so.
+- The constants, tables and header are rebuilt from the merged definitions, never merged as bytes.
+
+### 4.10 Reading safely
 
 A decoder never crashes on a file. It reports the first of these as an error:
 
@@ -1297,7 +1313,7 @@ A decoder never crashes on a file. It reports the first of these as an error:
 
 The decoder checks no hash: hashes are computed when a definition is stored, and trusted on read, which keeps reading fast. `strata check --full`, and every merge, recompute them and refuse a file whose hashes are wrong. Fuzzing the reader found every other kind of change refused or written back the same (#792).
 
-### 4.10 Laws
+### 4.11 Laws
 
 ```strata
 law decode_encode(m: Module where stored(it))
