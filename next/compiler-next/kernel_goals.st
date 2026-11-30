@@ -1,29 +1,20 @@
-//! The kernel's tests, as a program: the classic goals proven, false statements refused by every step, and the kernel's laws tried on examples. It prints one line per goal and returns how many went wrong.
-use kernel_core.{
-  Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Reflexive, Integer, IntegerLiteral,
-  LiteralLessEqual, LiteralNotLessEqual, Axiom, IntegerAxiom, AddAssociative, AddCommutative, AddZero,
-  MultiplyAssociative, MultiplyCommutative, MultiplyOne, MultiplyZero, Distributive, AddNegation,
-  LessEqualReflexive, LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd,
-  LessEqualMultiply, LessEqualCancel, Environment, InductiveGroup, InductiveDeclaration, ConstructorDeclaration,
-  empty_environment, constant_count, inductive_count, constant_statement, constant_value, infer, check, sort_of,
-  prove, define, declare, add_inductives, axiom_statement, lift, instantiate, default_fuel, statement_of, proof_of,
-}
-use names.{Named, Name, Number, Exactly, Library, ProofError, call, for_all, function_of, implies, equals, resolve, show}
-use integers.{full_library}
-use steps.{
-  Step, Simplify, Fact, Unfold, Witness, Assume, Trust, Lemma, Calc, Decide, Match, Arm, CalcLink, IsEqual,
-  IsLessEqual, Arithmetic, Nonlinear, Bits, Compute, Auto, proven,
-}
+//! The kernel's tests: the classic goals proven, false statements refused by every step, and the kernel's laws tried on examples. It prints one line per goal and returns how many went wrong.
+use core.interim.{print_line}
 
-fn natural() -> Named {
+use kernel_core.{Sort, Variable, Pi, Lambda, Apply, Inductive, Reflexive, Integer, IntegerLiteral, LiteralLessEqual, LiteralNotLessEqual, IntegerAxiom, AddAssociative, AddCommutative, AddZero, MultiplyAssociative, MultiplyCommutative, MultiplyOne, MultiplyZero, Distributive, AddNegation, LessEqualReflexive, LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd, LessEqualMultiply, LessEqualCancel, InductiveGroup, InductiveDeclaration, ConstructorDeclaration, empty_environment, constant_count, inductive_count, constant_statement, constant_value, infer, check, sort_of, prove, define, declare, add_inductives, axiom_statement, lift, instantiate, default_fuel, statement_of, proof_of, admit, basis_of, oracle_count, apply, LessEqual, IntegerMultiply, Constant}
+use kernel_names.{NamedTerm, Name, Number, Library, call, for_all, function_of, implies, equals, resolve}
+use kernel_integers.{full_library}
+use kernel_steps.{Step, Simplify, Fact, Unfold, Witness, Assume, Trust, Lemma, Calc, Decide, Match, ProofArm, CalcLink, IsEqual, Arithmetic, Nonlinear, Bits, Compute, Auto, proven}
+
+fn natural() -> NamedTerm {
   Name("Natural")
 }
 
-fn sum(_left: Named, _right: Named) -> Named {
+fn sum(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   call("Natural.add", [_left, _right])
 }
 
-fn next(_value: Named) -> Named {
+fn next(_value: NamedTerm) -> NamedTerm {
   call("successor", [_value])
 }
 
@@ -36,7 +27,7 @@ fn rewriting_by(_laws: List[String]) -> Step {
 }
 
 /// Proves the law and prints its line; the library is unchanged, and the failure printed, when the proof fails.
-fn law_added(_library: Library, _name: String, _statement: Named, _steps: List[Step], mut failures: Int) -> Library {
+fn law_added(_library: Library, _name: String, _statement: NamedTerm, _steps: List[Step], mut failures: Int) -> Library {
   match proven(_library, _name, _statement, _steps) {
     Ok(result) => {
       print_line(f"proven   {_name}")
@@ -51,7 +42,7 @@ fn law_added(_library: Library, _name: String, _statement: Named, _steps: List[S
 }
 
 /// Tries a proof that must fail, and prints its line.
-fn law_refused(_library: Library, _name: String, _statement: Named, _steps: List[Step], mut failures: Int) {
+fn law_refused(_library: Library, _name: String, _statement: NamedTerm, _steps: List[Step], mut failures: Int) {
   match proven(_library, _name, _statement, _steps) {
     Ok(_) => {
       print_line(f"FAILED   {_name}: a false statement was proven")
@@ -80,8 +71,8 @@ fn natural_laws(_library: Library, mut failures: Int) -> Library {
     Match {
       subject: "a",
       arms: [
-        Arm { names: [], proof: [Decide(Compute)] },
-        Arm { names: ["previous", "hypothesis"], proof: [rewriting()] },
+        ProofArm { names: [], proof: [Decide(Compute)] },
+        ProofArm { names: ["previous", "hypothesis"], proof: [rewriting()] },
       ],
     },
   ]
@@ -107,8 +98,8 @@ fn natural_laws(_library: Library, mut failures: Int) -> Library {
       Match {
         subject: "a",
         arms: [
-          Arm { names: [], proof: [rewriting_by(["Natural.add_zero"])] },
-          Arm { names: ["previous", "hypothesis"], proof: [rewriting_by(["Natural.add_successor"])] },
+          ProofArm { names: [], proof: [rewriting_by(["Natural.add_zero"])] },
+          ProofArm { names: ["previous", "hypothesis"], proof: [rewriting_by(["Natural.add_successor"])] },
         ],
       },
     ],
@@ -138,8 +129,8 @@ fn list_laws(_library: Library, mut failures: Int) -> Library {
     Match {
       subject: "xs",
       arms: [
-        Arm { names: [], proof: [Decide(Compute)] },
-        Arm { names: ["head", "tail", "hypothesis"], proof: [rewriting()] },
+        ProofArm { names: [], proof: [Decide(Compute)] },
+        ProofArm { names: ["head", "tail", "hypothesis"], proof: [rewriting()] },
       ],
     },
   ]
@@ -263,21 +254,21 @@ fn step_laws(_library: Library, mut failures: Int) -> Library {
   library
 }
 
-fn plus(_left: Named, _right: Named) -> Named {
+fn plus(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   call("Integer.add", [_left, _right])
 }
 
-fn times(_left: Named, _right: Named) -> Named {
+fn times(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   call("Integer.multiply", [_left, _right])
 }
 
-fn at_most(_left: Named, _right: Named) -> Named {
+fn at_most(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   call("Integer.less_equal", [_left, _right])
 }
 
 /// Linear integer arithmetic: equalities by normal forms, inequalities from hypotheses, and false statements refused.
 fn integer_laws(_library: Library, mut failures: Int) -> Library {
-  integer: Named = Name("Integer")
+  integer: NamedTerm = Name("Integer")
   a := Name("a")
   b := Name("b")
   c := Name("c")
@@ -392,7 +383,7 @@ fn integer_laws(_library: Library, mut failures: Int) -> Library {
   library
 }
 
-fn n_of() -> Named {
+fn n_of() -> NamedTerm {
   Name("n")
 }
 
@@ -431,8 +422,8 @@ fn false_statements(_library: Library, mut failures: Int) {
       Match {
         subject: "a",
         arms: [
-          Arm { names: [], proof: [Decide(Auto)] },
-          Arm { names: ["previous", "hypothesis"], proof: [rewriting()] },
+          ProofArm { names: [], proof: [Decide(Auto)] },
+          ProofArm { names: ["previous", "hypothesis"], proof: [rewriting()] },
         ],
       },
     ],
@@ -582,12 +573,29 @@ fn kernel_laws(_library: Library, mut failures: Int) {
     Err(_) => false,
   }
   expected("steps_agree_with_kernel and theorem_is_well_typed, on a law", restated, mut failures)
+  claimed := Pi { domain: Integer, body: apply(LessEqual, [IntegerLiteral(0), apply(IntegerMultiply, [Variable(0), Variable(0)])]) }
+  rests := match admit(environment, "z3 nonlinear", claimed) {
+    Ok(admitted) => match define(admitted.0, claimed, Constant(admitted.1)) {
+      Ok(defined) => match prove(defined.0, claimed, Constant(defined.1)) {
+        Ok(theorem) => basis_of(theorem) == ["z3 nonlinear"] && oracle_count(defined.0) == 1,
+        Err(_) => false,
+      },
+      Err(_) => false,
+    },
+    Err(_) => false,
+  }
+  expected("a theorem through an admitted constant names its oracle", rests, mut failures)
+  alone := match prove(environment, Integer, IntegerLiteral(1)) {
+    Ok(theorem) => basis_of(theorem) == [] && oracle_count(environment) == 0,
+    Err(_) => false,
+  }
+  expected("no_oracle_no_basis, on a theorem of the base library", alone, mut failures)
   sample := Pi { domain: Sort(0), body: Apply { function: Variable(3), argument: Variable(0) } }
   expected("instantiate_undoes_lift, on a sample", instantiate(lift(sample, 1, 0), Sort(2), 0) == sample, mut failures)
 }
 
 /// How many goals went wrong, over the whole program.
-fn failures_of_all() -> Int {
+pub fn failures_of_all() -> Int {
   mut failures := 0
   match full_library() {
     Ok(base) => {
@@ -605,12 +613,6 @@ fn failures_of_all() -> Int {
       failures += 1
     },
   }
-  failures
-}
-
-fn main() -> Int {
-  failures := failures_of_all()
-  print_line(f"{failures} failures")
   failures
 }
 

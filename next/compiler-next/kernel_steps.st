@@ -1,42 +1,39 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
-use kernel_core.{
-  Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Constructor, Recursor, Equal, Reflexive,
-  EqualRecursor, Integer, LessEqual, Axiom, LessEqualTransitive, KernelError, Environment, Theorem, weak_head,
-  infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, instantiate, equal, less_equal, prove,
-  constructor_count, constant_value, default_fuel, statement_of, proof_of,
-}
-use names.{Named, Name, ForAll, Library, ProofError, Goal, resolve, show, failed, refused_goal, with_constant}
-use rewrite.{Rewrite, simplified, rewritten, equality_sides}
+use kernel_core.{Term, Variable, Pi, Lambda, Apply, Constant, Inductive, Recursor, Reflexive, EqualRecursor, Integer, Axiom, LessEqualTransitive, Theorem, weak_head, infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, equal, less_equal, prove, constructor_count, constant_value, default_fuel, statement_of, proof_of}
+use kernel_names.{NamedTerm, ForAll, Library, ProofError, Goal, resolve, show, failed, refused_goal, with_constant}
+use kernel_rewrite.{simplified, rewritten, equality_sides}
 use linear_arithmetic.{linear}
 
 /// One line of a proof.
 pub type Step =
   /// Rewrites the goal with `laws`, the hypotheses and the definitions until nothing changes, or once.
-  | Simplify { pub laws: List[Named], pub once_only: Bool }
+  | Simplify { pub laws: List[NamedTerm], pub once_only: Bool }
   /// A law or hypothesis at its arguments: on a line, a hypothesis `name` for the lines after; as the last line, the goal's proof.
-  | Fact { pub name: String, pub proof: Named }
+  | Fact { pub name: String, pub proof: NamedTerm }
   /// Replaces the named functions by their bodies.
   | Unfold { pub functions: List[String] }
   /// The value for an `Exists`.
-  | Witness { pub value: Named }
+  | Witness { pub value: NamedTerm }
   /// Takes the goal's condition `condition` as the hypothesis `name`.
-  | Assume { pub name: String, pub condition: Named }
+  | Assume { pub name: String, pub condition: NamedTerm }
   /// Trusts the goal. No goal of the kernel's is closed this way.
   | Trust
   /// Proves `statement` and names it for the lines after.
-  | Lemma { pub name: String, pub statement: Named, pub proof: List[Step] }
+  | Lemma { pub name: String, pub statement: NamedTerm, pub proof: List[Step] }
   /// A chain of equalities and inequalities from `first`, each link with its proof.
-  | Calc { pub first: Named, pub links: List[CalcLink] }
+  | Calc { pub first: NamedTerm, pub links: List[CalcLink] }
   /// A decision procedure.
   | Decide(Procedure)
+  /// Splits on the `Bool` value `condition`: `name` is the hypothesis that it is `true` in the first proof and `false` in the second.
+  | Cases { pub condition: NamedTerm, pub name: String, pub holds_proof: List[Step], pub fails_proof: List[Step] }
   /// Takes the variable `subject` apart by its type's constructors, one arm per constructor. A recursive field brings its induction hypothesis.
-  | Match { pub subject: String, pub arms: List[Arm] }
+  | Match { pub subject: String, pub arms: List[ProofArm] }
 
 /// One arm of a `Match`: names for the constructor's fields, then for its induction hypotheses, and the arm's proof.
-pub type Arm = { pub names: List[String], pub proof: List[Step] }
+pub type ProofArm = { pub names: List[String], pub proof: List[Step] }
 
 /// One link of a `Calc`: the relation to the value before, the next value, and the link's proof (none: `Auto`).
-pub type CalcLink = { pub relation: Relation, pub value: Named, pub proof: List[Step] }
+pub type CalcLink = { pub relation: Relation, pub value: NamedTerm, pub proof: List[Step] }
 
 /// The relations a `Calc` chains.
 pub type Relation =
@@ -87,7 +84,7 @@ fn peeled(_term: Term, _limit: Int) -> (List[Term], Term) {
 }
 
 /// The names of the leading named binders of a statement: its variables and named hypotheses. A condition with no name (`_`) stays in the goal, for `Assume`.
-fn binder_names(_named: Named) -> List[String] {
+fn binder_names(_named: NamedTerm) -> List[String] {
   mut found: List[String] = []
   mut current := _named
   mut going := true
@@ -138,7 +135,7 @@ fn computed(_library: Library, _goal: Goal, _step: String) -> Result[Term, Proof
 }
 
 /// The term `named` stands for in `goal`'s scope, and its type.
-fn typed(_library: Library, _goal: Goal, _step: String, _named: Named) -> Result[(Term, Term), ProofError] {
+fn typed(_library: Library, _goal: Goal, _step: String, _named: NamedTerm) -> Result[(Term, Term), ProofError] {
   term := resolve(_library, _goal.names, _named)!
   match infer(_library.environment, _goal.context, term, default_fuel) {
     Ok(statement) => Ok((term, statement)),
@@ -292,6 +289,35 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
       },
     },
     Match { subject, arms } => split(_library, _goal, subject, arms),
+    Cases { condition, name, holds_proof, fails_proof } => {
+      resolved := typed(_library, _goal, "if", condition)!
+      bool := library_term(_library, "Bool", _goal)!
+      recursor := library_term(_library, "Bool.recursor", _goal)!
+      level := sort_of(environment, _goal.context, _goal.statement, default_fuel) except error {
+        return Err(refused_goal(_library, "if", _goal, error))
+      }
+      mut cases: List[Term] = []
+      for value in ["true", "false"] {
+        constructor := library_term(_library, value, _goal)!
+        hypothesis := equal(0, bool, resolved.0, constructor)
+        steps := if value == "true" {
+          holds_proof
+        } else {
+          fails_proof
+        }
+        inner := run(_library, extended(_goal, name, hypothesis), steps)!
+        mut cases.push(Lambda { domain: hypothesis, body: inner })
+      }
+      motive := Lambda {
+        domain: bool,
+        body: Pi { domain: equal(0, bool, lift(resolved.0, 1, 0), Variable(0)), body: lift(_goal.statement, 2, 0) },
+      }
+      leveled := match recursor {
+        Recursor { inductive, .. } => Recursor { inductive, level },
+        _ => recursor,
+      }
+      Ok(apply(leveled, [motive, cases[0], cases[1], resolved.0, apply(Reflexive(0), [bool, resolved.0])]))
+    },
   }
 }
 
@@ -329,7 +355,7 @@ fn padded(_names: List[String], _count: Int) -> List[String] {
 }
 
 /// The proof of `goal` by cases on the variable `subject`: the recursor of its type, at the motive that takes the variable and every hypothesis after it, with one case per arm.
-fn split(_library: Library, _goal: Goal, _subject: String, _arms: List[Arm]) -> Result[Term, ProofError] {
+fn split(_library: Library, _goal: Goal, _subject: String, _arms: List[ProofArm]) -> Result[Term, ProofError] {
   environment := _library.environment
   size := _goal.context.len()
   mut position := -1
@@ -405,7 +431,7 @@ fn split(_library: Library, _goal: Goal, _subject: String, _arms: List[Arm]) -> 
 }
 
 /// The proof and the statement of a chain: `first`, related to each link's value in turn.
-fn chained(_library: Library, _goal: Goal, _first: Named, _links: List[CalcLink]) -> Result[(Term, Term), ProofError] {
+fn chained(_library: Library, _goal: Goal, _first: NamedTerm, _links: List[CalcLink]) -> Result[(Term, Term), ProofError] {
   start := typed(_library, _goal, "calc", _first)!
   carrier := start.1
   symmetric := library_term(_library, "equal_symmetric", _goal)!
@@ -471,7 +497,7 @@ fn chained(_library: Library, _goal: Goal, _first: Named, _links: List[CalcLink]
 }
 
 /// The library with the law `name`: `statement`, proven by `steps` with its leading binders as the variables and hypotheses, checked by `kernel_core.prove`, and added as a constant by `define`. Gives the theorem too.
-pub fn proven(_library: Library, _name: String, _statement: Named, _steps: List[Step]) -> Result[(Library, Theorem), ProofError] {
+pub fn proven(_library: Library, _name: String, _statement: NamedTerm, _steps: List[Step]) -> Result[(Library, Theorem), ProofError] {
   statement := resolve(_library, [], _statement)!
   whole := Goal { context: [], names: [], statement }
   proof := introduced(_library, whole, binder_names(_statement), _steps)!
@@ -485,12 +511,77 @@ pub fn proven(_library: Library, _name: String, _statement: Named, _steps: List[
 }
 
 /// A law `proven` gives is one `kernel_core.prove` gives for the same statement: no step makes a theorem of its own.
-law steps_agree_with_kernel(library, larger: Library, name: String, statement: Named, steps: List[Step], theorem: Theorem, resolved: Term)
+law steps_agree_with_kernel(library, larger: Library, name: String, statement: NamedTerm, steps: List[Step], theorem: Theorem, resolved: Term)
   requires proven(library, name, statement, steps) == Ok((larger, theorem)) && resolve(library, [], statement) == Ok(resolved)
   holds statement_of(theorem) == resolved
     && prove(library.environment, resolved, proof_of(theorem)) == Ok(theorem)
 
 /// A proof term `run` gives is checked before it counts: where `proven` succeeds, the kernel accepts the term for the statement.
-law run_is_checked(library, larger: Library, name: String, statement: Named, steps: List[Step], theorem: Theorem)
+law run_is_checked(library, larger: Library, name: String, statement: NamedTerm, steps: List[Step], theorem: Theorem)
   requires proven(library, name, statement, steps) == Ok((larger, theorem))
   holds check(library.environment, [], proof_of(theorem), statement_of(theorem), default_fuel) is Ok
+
+/// The steps by name, for a module that also reads the stored tree's proof statements of the same names.
+pub fn step_simplify(_laws: List[NamedTerm], _once_only: Bool) -> Step {
+  Simplify { laws: _laws, once_only: _once_only }
+}
+
+pub fn step_fact(_name: String, _proof: NamedTerm) -> Step {
+  Fact { name: _name, proof: _proof }
+}
+
+pub fn step_unfold(_functions: List[String]) -> Step {
+  Unfold { functions: _functions }
+}
+
+pub fn step_witness(_value: NamedTerm) -> Step {
+  Witness { value: _value }
+}
+
+pub fn step_assume(_name: String, _condition: NamedTerm) -> Step {
+  Assume { name: _name, condition: _condition }
+}
+
+pub fn step_lemma(_name: String, _statement: NamedTerm, _proof: List[Step]) -> Step {
+  Lemma { name: _name, statement: _statement, proof: _proof }
+}
+
+pub fn step_calc(_first: NamedTerm, _links: List[CalcLink]) -> Step {
+  Calc { first: _first, links: _links }
+}
+
+/// A link of a chain: `==` when `is_equal`, else `<=`.
+pub fn calc_link(_is_equal: Bool, _value: NamedTerm, _proof: List[Step]) -> CalcLink {
+  if _is_equal {
+    CalcLink { relation: IsEqual, value: _value, proof: _proof }
+  } else {
+    CalcLink { relation: IsLessEqual, value: _value, proof: _proof }
+  }
+}
+
+/// The procedure numbered 0 to 4: arithmetic, nonlinear, bits, compute, auto.
+pub fn step_decide(_procedure: Int) -> Step {
+  if _procedure == 0 {
+    Decide(Arithmetic)
+  } else if _procedure == 1 {
+    Decide(Nonlinear)
+  } else if _procedure == 2 {
+    Decide(Bits)
+  } else if _procedure == 3 {
+    Decide(Compute)
+  } else {
+    Decide(Auto)
+  }
+}
+
+pub fn step_match(_subject: String, _arms: List[ProofArm]) -> Step {
+  Match { subject: _subject, arms: _arms }
+}
+
+pub fn step_arm(_names: List[String], _proof: List[Step]) -> ProofArm {
+  ProofArm { names: _names, proof: _proof }
+}
+
+pub fn step_cases(_condition: NamedTerm, _name: String, _holds_proof: List[Step], _fails_proof: List[Step]) -> Step {
+  Cases { condition: _condition, name: _name, holds_proof: _holds_proof, fails_proof: _fails_proof }
+}
