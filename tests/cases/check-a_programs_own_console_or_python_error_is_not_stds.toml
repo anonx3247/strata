@@ -1,0 +1,56 @@
+# A test asks for std's `Console` (or `RunMode`), and an `extern python`
+# function gives std.python's `PythonError`: a program's own type of the
+# same name is not std's.
+
+[[step]]
+save = "own.strata"
+text = '''
+type Console = { n: Int }
+
+test "own console" (c: Console) {
+  assert c.n == 0
+}
+
+fn main() {
+  print(Console { n: 1 }.n)
+}
+'''
+
+[[step]]
+strata = ["--file", "own.strata", "check"]
+fails = true
+has = ["error in test \"own console\": test parameter `c: Console`: a test asks only for capabilities"]
+
+[[step]]
+save = "std.strata"
+text = '''
+from std.io use Console
+
+test "std console" (c: Console) {
+  mut c.print("hi")
+}
+
+fn main() {
+  print(1)
+}
+'''
+
+[[step]]
+strata = ["--file", "std.strata", "check"]
+
+[[step]]
+save = "python.strata"
+text = '''
+type PythonError = { m: String }
+
+extern python "anything" fn f(x: Int) -> Result[Int, PythonError]
+
+fn main() {
+  print(PythonError { m: "a" }.m)
+}
+'''
+
+[[step]]
+strata = ["--file", "python.strata", "check"]
+fails = true
+has = ["error in f: `extern python fn f`: its result is `Result[T, PythonError]` (std.python)"]
