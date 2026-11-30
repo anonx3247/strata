@@ -57,18 +57,18 @@ def highlight_strata(code):
 
 
 def inline(text):
-    parts = re.split(r"(`+)(.+?)\1", text)
-    out = []
-    i = 0
-    while i < len(parts):
-        plain = html.escape(parts[i], quote=False)
-        plain = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", plain)
-        plain = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', plain)
-        out.append(plain)
-        if i + 2 < len(parts):
-            out.append("<code>" + html.escape(parts[i + 2], quote=False) + "</code>")
-        i += 3
-    return "".join(out)
+    codes = []
+
+    def keep(m):
+        codes.append("<code>" + html.escape(m.group(2), quote=False) + "</code>")
+        return f"\x00{len(codes) - 1}\x00"
+
+    plain = re.sub(r"(`+)(.+?)\1", keep, text)
+    plain = html.escape(plain, quote=False)
+    plain = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", plain)
+    plain = re.sub(r"(?<![\w*])\*(?!\s)([^*]+?)(?<!\s)\*(?![\w*])", r"<em>\1</em>", plain)
+    plain = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', plain)
+    return re.sub("\x00(\\d+)\x00", lambda m: codes[int(m.group(1))], plain)
 
 
 def table(rows):
@@ -93,6 +93,8 @@ def lists(lines):
         if m:
             tag = "ul" if m.group(2) == "- " else "ol"
             items.append([len(m.group(1)) // 2, tag, m.group(3)])
+        elif not items:
+            continue
         else:
             items[-1][2] += " " + line.strip()
     return render_items(items, 0)[0]
@@ -141,7 +143,7 @@ def body(md):
                 j += 1
             out.append(table(lines[i:j]))
             i = j
-        elif re.match(r"(- |\d+\. )", line):
+        elif re.match(r" *(- |\d+\. )", line):
             j = i
             while j < len(lines) and lines[j].strip() and (
                 re.match(r" *(- |\d+\. )", lines[j]) or lines[j].startswith("  ")
