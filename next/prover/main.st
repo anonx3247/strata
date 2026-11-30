@@ -1,5 +1,5 @@
 //! Runs the prover's parts on sample terms: hash-consed terms, the three kinds of verdict from z3, the proof cache with a core replayed, and rung 1 beside z3.
-//! `prover [--z3 PATH]`; the exit code is the number of checks that failed.
+//! `prover [--z3 PATH] [--rung static|z3|kernel]`: `--rung` is for the last part, `verify` over sample obligations. The exit code is the number of checks that failed.
 
 use terms.{
   Terms, TermId, TermError, NoSuchTerm, Operator, IntegerSort, BooleanSort, SequenceSort, DatatypeSort,
@@ -18,6 +18,10 @@ use facts.{Fact, Obligation, CalleeContract, TypeRefinement, OwnCode, PathNode, 
 use proof_cache.{ProofCache, empty_cache, prover_version, encode, decode, hex_text, bytes_of_hex, load, save}
 
 use ladder.{Settings, Outcome, FromCache, ByStaticPass, ByCore, ByFullQuery, decide, how_text, static_verdict}
+
+use obligations.{Stated, DivisorNotZero, IndexInRange, EnsuresAtReturn, Terminates, RequiresCanBeMet}
+
+use verify.{Options, read_options, verify_stated, counts_of, accepted, report}
 
 /// A stamp for a sample: 31 zeros and a digit.
 fn stamp(_digit: String) -> String {
@@ -427,8 +431,63 @@ fn one_rung_alone(mut _failed: Int, _settings: Settings) {
   }
 }
 
+/// The obligations of two sample definitions, as the walk over a stored definition will state them: `sample.half` ends, `sample.search` is not known to.
+fn stated_sample(mut _terms: Terms) -> Result[List[Stated], TermError] {
+  mut stated: List[Stated] = []
+  for which in [0, 5, 12] {
+    (_, obligation) := static_sample(mut _terms, which)!
+    kind := if which == 0 {
+      DivisorNotZero
+    } else if which == 5 {
+      IndexInRange
+    } else {
+      EnsuresAtReturn
+    }
+    mut stated.push(Stated { kind, obligation: Obligation { ...obligation, definition: "sample.half", node: 10 + which } })
+  }
+  x := whole(mut _terms, "x")!
+  positive := against(mut _terms, Greater, x, 0)!
+  smaller := against(mut _terms, Subtract, x, 1)!
+  below := apply(mut _terms, Less, [smaller, x])!
+  natural := against(mut _terms, GreaterEqual, smaller, 0)!
+  shrinks := apply(mut _terms, And, [below, natural])!
+  mut stated.push(Stated { kind: Terminates, obligation: Obligation { ...sample_obligation([own(positive, node: 1)], goal: shrinks, node: 30), definition: "sample.half" } })
+  (_, ensured) := static_sample(mut _terms, 12)!
+  mut stated.push(Stated { kind: EnsuresAtReturn, obligation: Obligation { ...ensured, definition: "sample.search", node: 7 } })
+  hard := solver_sample(mut _terms, 2)!
+  mut stated.push(Stated { kind: Terminates, obligation: Obligation { ...hard, definition: "sample.search", node: 8 } })
+  (_, contradicting) := static_sample(mut _terms, 11)!
+  mut stated.push(Stated { kind: RequiresCanBeMet, obligation: Obligation { ...contradicting, definition: "sample.search", node: 2 } })
+  Ok(stated)
+}
+
+/// `verify` over the sample obligations: a line each with its rung, the counts, and what `--require proven` accepts.
+fn verify_story(mut _failed: Int, _settings: Settings, _options: Options) {
+  print_line("verify: each obligation up the ladder, its verdict with its rung, the counts")
+  mut store := empty_terms()
+  mut cache := empty_cache(_settings.prover)
+  stated := stated_sample(mut store) except {
+    check(mut _failed, "the sample obligations are made", false)
+    return
+  }
+  lines := verify_stated(Settings { ..._settings, only: _options.rung }, mut store, mut cache, stated)
+  for line in report(lines) {
+    print_line("        " + line)
+  }
+  counts := counts_of(lines)
+  if _options.rung is None {
+    check(mut _failed, "an `ensures` is proven outright only where termination is", counts.proven == 4 && counts.proven_if_it_ends == 1 && counts.unknown == 1)
+    check(mut _failed, "a `requires` no value meets is found", counts.refuted == 1)
+  }
+  check(mut _failed, "`--require proven` accepts nothing but proven", !accepted(counts, Options { ..._options, require_proven: true }))
+}
+
 fn main() -> Int {
   mut failed := 0
+  options := read_options(arguments()) except problem {
+    print_line(problem)
+    return 1
+  }
   print_line("terms: hash-consed, printed once")
   check(mut failed, "equal terms get one id, one hash in any order, and are printed once", terms_are_shared())
   check(mut failed, "a term of the wrong sorts is refused", wrong_sorts_are_refused())
@@ -441,6 +500,7 @@ fn main() -> Int {
   cache_story(mut failed, settings)
   static_beside_solver(mut failed, settings)
   one_rung_alone(mut failed, settings)
+  verify_story(mut failed, settings, options)
   print_line(if failed == 0 { "all checks passed" } else { f"{failed} checks failed" })
   failed
 }
