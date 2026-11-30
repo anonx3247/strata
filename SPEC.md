@@ -11,7 +11,7 @@ The lexer turns a module's text into a list of tokens. The parser (section 2) re
 ### 1.1 Source text
 
 - A source text is a sequence of bytes that must be valid UTF-8. Invalid UTF-8 is an error at the first byte that is not part of a valid sequence.
-- A byte order mark (U+FEFF) at the very start is skipped. Anywhere else it is an error.
+- A byte order mark (U+FEFF) at the very start is skipped. Anywhere else it is an error, inside strings too: a string holding U+FEFF is written `"\u{FEFF}"`, and the printer writes it so.
 - Each CR LF pair is read as one LF. A CR not followed by LF is an error.
 - Outside string literals and comments, the only characters allowed are printable ASCII (U+0020 to U+007E), tab (U+0009) and LF (U+000A). Any other character there is an error.
 - Inside comments, any character but LF is allowed. Inside string literals, section 1.6 says which characters are allowed.
@@ -53,14 +53,14 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 |---|---|
 | definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `blocking` `pure` `model` |
 | bindings | `mut` `cap` `comptime` |
-| control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `debug` `except` `or` |
+| control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
 | tasks | `spawn` `scope` `await` `select` `race` `supervised` |
 | memory | `arena` `frozen` |
 | contracts | `requires` `ensures` `holds` `invariant` `decreases` `where` `assumed` `by` |
 | proof steps | `assume` `calc` `simplify` `once` `unfold` `witness` `arithmetic` `nonlinear` `bits` `compute` `auto` |
 
-The groups are only for reading; every keyword is reserved alike. Arenas, roots and frozen values are library functions (`std.memory`), not keywords; section 10 decides whether any of them becomes a block with a keyword.
+The groups are only for reading; every keyword is reserved alike, `arena` and `frozen` included (section 10 makes them blocks; std has no function of either name). `self`, `Self` and `it` are keywords read as expressions: they can't be names. `debug` is no keyword: it is the method of core's `Debug` trait, `x.debug()`, while the statement is `dbg e`.
 
 The proof steps follow the proposed proof syntax (IDEAS.md "Proofs for the kernel"). Section 8 fixes the final list, and any change to it is made here too.
 
@@ -133,6 +133,7 @@ Example: `f"{name} has {len(xs)} items"`, `f"\{literal braces\}"`.
 - The text parts follow the rules of plain strings, escapes included. A `{` or `}` in the text is written `\{` or `\}`. A raw `}` in the text is an error.
 - An interpolation holds the tokens of one expression, read by the rules of this section. Its end is the `}` that matches its `{`: the lexer counts `{` and `}` tokens, and braces inside string tokens don't count.
 - An interpolation can hold strings and f-strings. It can't hold an LF, a comment or an empty expression (`{}` is an error).
+- `{{` is an error: an interpolation can't start with a block. So text written for older rules, where `{{x}}` meant literal braces, never silently changes meaning. A block is written `{ {…} }` or `{({…})}`, and since an interpolation holds no LF, only a block on one line can be interpolated.
 - There are no format specs. A `:` in an interpolation is part of the expression: `f"{(n: u8)}"` is the expression `(n: u8)`.
 - The token's value is a list of parts, each a text or a list of tokens. Section 2 gives its stored form, the concatenation of each part's `Display` text.
 
@@ -173,7 +174,7 @@ punctuation = "<=>" | "==>" | "..." | "..=" | ".." | "|>" | "**" | "<<" | ">>"
 ```
 
 - The longest match wins: `a!=b` is `a`, `!=`, `b`, and `x..=y` is `x`, `..=`, `y`.
-- `..` and `..=` are ranges only: `a..b`, `a..=b`, and slices with an open end, `xs[..b]`.
+- `..=` is a range only. `..` is a range (`a..b`, a slice with an open end `xs[..b]`), the rest of an open record type (`{ x: f64, .. }`) and a rest pattern (`[x, ..rest]`, `P { a, .. }`). Which one is decided by where it stands, never by types.
 - `**` is the power operator: `a ** b` is `Pow.pow(a, b)`, and `x**2` is `x`, `**`, `2` (section 2 gives its precedence).
 - `|>` is the pipe: `a |> f` is the call `f(a)` (section 2).
 - `...` is the spread: it puts a record's fields where fields are expected, in a call (`f(a, ...p)`) or in a record literal (`T { ...r, f: v }`, a record update).
@@ -283,6 +284,7 @@ The lexer reports the first of these, at its position:
 | a string not closed on its line | `"abc` |
 | `}` alone in an f-string's text | `f"a}b"` |
 | an empty or unclosed interpolation | `f"{}"`, `f"{x"` |
+| `{{` in an f-string | `f"{{x}}"` |
 | `//!` after the first token | |
 
 ### 1.13 Differences from the lab
@@ -291,23 +293,24 @@ Each difference is a decision recorded in REBUILD.md.
 
 | the lab | the rebuild | tried in the lab |
 |---|---|---|
-| identifiers of Unicode letters and digits | ASCII only | to try: measure the names it breaks |
+| identifiers of Unicode letters and digits | ASCII only | #746: breaks nothing |
 | `I8` … `U64`, wrapping | `s1` … `s128`, `u1` … `u128`, names reserved | #655 (keep) |
 | unknown escapes kept as written; `\n \t \" \\` only | a fixed set with `\r \0 \{ \} \u{…}`; any other is an error; raw strings `r"…"` | to try |
-| `{{` and `}}` in f-strings | `\{` and `\}` | to try |
+| `{{` and `}}` in f-strings | `\{` and `\}`; `{{` an error | #746 |
 | format specs in f-strings | none | to try |
 | raw LF allowed in strings | an error; write `\n` | to try |
 | decimal digits only | `0x`, `0b`, exponents; leading zeros an error | to try |
-| module doc as a first `//` comment | `//!` | to try |
+| module doc as a first `//` comment | `//!`, the module's own `doc` (section 3.2) | #746 |
+| a `debug(x)` builtin | the statement `dbg e`; `debug` only `Debug`'s method | #754 (user's decision) |
 | markup `<p>…</p>`, three lexer modes | deferred: not in this spec until std.web needs it | not needed (deferred) |
-| `$` names in stored trees | no `$` at all | to try |
+| `$` names in stored trees | no `$` at all | to try: #746 found about 17,500 `$` nodes stored, mostly the binds of `!`, `?` and `except`, to become nameless binders (section 3.2) |
 | `;`, `++` punctuation | none | not needed (removal) |
-| `??` and `!!` value fallbacks | none: `x or d`, `x except d` | to try |
+| `??` and `!!` value fallbacks | none: `x or d`, `x except d` | #754, on main (#795) |
 | no `<=>` | `a <=> b`, if and only if, on `Bool` | to try |
-| no power operator | `a ** b` for `Pow.pow(a, b)` | to try |
-| no pipes | `a \|> f` for `f(a)` | to try: trial 5, #661 |
-| record updates written `T { ..r, f: v }` | `T { ...r, f: v }`, as spreads write `f(...p)` | to try |
-| some keywords contextual | every keyword reserved, proof steps included | to try: measure the names it breaks |
+| no power operator | `a ** b` for `Pow.pow(a, b)` | to try: parses (#746); core's `Pow` not built yet |
+| no pipes | `a \|> f` for `f(a)` | #661, #674, #754 |
+| record updates written `T { ..r, f: v }` | `T { ...r, f: v }`, as spreads write `f(...p)` | #746: 1,621 lines changed, most of them `..r` |
+| some keywords contextual | every keyword reserved, proof steps included | #746: 1,629 uses of 25 words renamed, on main |
 | newline continues only before an operator or `.` | also after an operator, `,` or `{`, and before a continuing keyword | to try |
 | CR, BOM: undefined | CR LF read as LF, BOM skipped at the start | to try |
 
@@ -433,7 +436,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - **Named results.** `-> (quotient: s64, remainder: s64)` ⇒ a `TupleType` result whose elements are named in `local_names`. Contracts read them by name; they are stored as `it.0`, `it.1`.
 - A function's body is always a block. A method in a trait may have none (each impl gives it).
 - Contracts each take a line of their own after the signature; the body's `{` ends the last of them.
-- **Contracts about one value are refinements.** `desugar` splits each `requires` and `ensures` at its top-level `&&`. A part that mentions exactly one parameter becomes that parameter's refinement: `requires divisor != 0` ⇒ `divisor: s64 where it != 0`. A part that mentions only the result (`it`, or one named result) becomes the result's refinement: `ensures it >= 0` ⇒ `-> s64 where it >= 0`. Only parts relating two or more of them stay contracts (`requires lo <= hi`, `ensures lo <= it <= hi`). The printer writes the refinement, so a `requires` is only ever seen relating parameters. `edit` stores the refinement and says so in a warning that shows the rewritten signature, so whoever wrote the `requires` (a person or an agent) sees what is stored.
+- **Contracts about one value are refinements.** `desugar` splits each `requires` and `ensures` at its top-level `&&`. A part that mentions exactly one parameter becomes that parameter's refinement: `requires divisor != 0` ⇒ `divisor: s64 where it != 0`. A part that mentions only the result (`it`, or one named result) becomes the result's refinement: `ensures it >= 0` ⇒ `-> s64 where it >= 0`. A part about `self` alone becomes `self: Self where …`. A `mut` parameter, `mut self` included, gets no refinement, nor does a parameter of a trait's method: a refinement holds for the variable's whole life, and a `mut` one changes, while a trait's method is a promise each impl keeps. Their parts stay contracts. Only parts relating two or more of them stay contracts otherwise (`requires lo <= hi`, `ensures lo <= it <= hi`). The printer writes the refinement, so a `requires` is only ever seen relating parameters. `edit` stores the refinement and says so in a warning that shows the rewritten signature, so whoever wrote the `requires` (a person or an agent) sees what is stored.
 - `impl Tr for T` with no methods to give is written with no block.
 - **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
 - `derive Tr for` before a definition derives `Tr` for it (section 6.7).
@@ -478,12 +481,12 @@ function_type = "(" [ param_group { "," param_group } ] ")" "->" type ;
 
 ### 2.5 Expressions and precedence
 
-From tightest to loosest (18 levels):
+From tightest to loosest (17 levels):
 
 | level | forms | associativity |
 |---|---|---|
 | 1 | literals, names, `(e)`, `(e: T)`, tuples, lists, records, blocks, `if`, `match`, lambdas, `spawn`, `scope`, `await`, `select`, `race`, `comptime e`, `old e`, `mock T`, holes | |
-| 2 | calls `f(…)`, `[…]`, `.f`, `.0`, `.m(…)`, postfix `!` and `?` | left |
+| 2 | calls `f(…)`, `[…]`, `.f`, `.0`, `.m(…)`, postfix `!` and `?`, `except` and `or` | left |
 | 3 | `**` | right |
 | 4 | prefix `-`, `!`, `mut` | |
 | 5 | `*` `/` `%` | left |
@@ -499,9 +502,11 @@ From tightest to loosest (18 levels):
 | 15 | `\|\|` | left |
 | 16 | `==>` | right |
 | 17 | `<=>` | none |
-| 18 | `except` `or` | left |
 
 - `-x ** 2` is `-(x ** 2)`, and `2 ** 3 ** 2` is `2 ** (3 ** 2)`.
+- **Handlers bind tight.** `except` and `or` sit with the postfix forms, read left to right. Without braces, their operand is one tight operand: a level 1 or 2 form with no handler of its own, or a negative number literal. So `x or d.f` is `x or (d.f)`, `-x or d` is `-(x or d)`, and a handler used as a receiver or a field's base is parenthesized: `(x or d).f`. The prefixes `comptime` and `mut` take the whole handler: `comptime m.name or ""` is `comptime (m.name or "")`, and `mut q.pop() except ()` marks the call inside the handler.
+- **Ranges** sit at level 11, tighter than comparisons and pipes. The lab has them looser than comparisons; which reads better is to measure in the lab, on the repository.
+- **Comparisons don't associate.** A comparison can't be the operand of another without parentheses: `a != 0 == b` is an error, written `(a != 0) == b`, and the printer writes the parentheses. Chained `<`/`<=` and `>`/`>=` are the one form that reads several (below).
 - **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, or `>` and `>=` only; `a < b > c`, and any chain with `==`, `!=` or `is`, is an error. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
 - `(e: T)` checks `e` against `T`. It is no node: it sets `e`'s type.
 - A call's `(` and an index's `[` must touch what comes before them (section 1.10).
@@ -538,7 +543,7 @@ Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `gro
 - A method that takes `mut self` is called with the mark before the receiver: `mut queue.claim(2)`. Inside another call it is parenthesized: `f((mut queue.pop()), x)`.
 - **Spawn options.** `spawn(stack: s, on: p) e` gives a task its stack size and its placement (sections 9.1 and 9.9), each optional, named as arguments are. After `spawn`, `(` always opens the options: a task that evaluates a parenthesized expression is written `spawn { … }`. ⇒ `Spawn.stack`, `Spawn.on`.
 - **Spreads.** `...r` fills every parameter not given otherwise from the field of `r` with its name. ⇒ the arguments written out, `f(a, r.b, r.c)`, with `r` bound first when it isn't a variable.
-- **Pipes.** `a |> f` is `f(a)`, and `a |> f(limit: 3)` is `f(a, limit: 3)`: the piped value fills `f`'s first `_` parameter. A step may instead say where the value goes with a `_` among its arguments: `sum(xs) |> sqrt |> max(5, _)` is `max(5, sqrt(sum(xs)))`. (Written `xs |> sum |> max(5, _)`, it is the same tree, with two calls, and is printed `max(5, sum(xs))`.) The `_` may also sit inside one argument's expression (`print(_!, view)`, `area(_.shape)`). A step holds at most one `_`, never inside a lambda, and a step with none into a function with no `_` parameter is an error. `_` in an expression anywhere else is an error. ⇒ the nested calls. The printer writes a pipe only for a chain of three or more calls, each feeding the next one's first `_` parameter: The chain starts with its first call written in full, arguments and all: `h(g(f(a, b)))` is printed `f(a, b) |> g |> h`, never `a |> f(b) |> g |> h` (which reads back the same and is valid to write). `g(f(a))` stays as it is. Where the value goes to a parameter other than the first `_` one, the step is printed with `_`. A chain that is an argument of another call is printed inside it.
+- **Pipes.** `a |> f` is `f(a)`, and `a |> f(limit: 3)` is `f(a, limit: 3)`: the piped value fills `f`'s first `_` parameter. A step may instead say where the value goes with a `_` among its arguments: `sum(xs) |> sqrt |> max(5, _)` is `max(5, sqrt(sum(xs)))`. (Written `xs |> sum |> max(5, _)`, it is the same tree, with two calls, and is printed `max(5, sum(xs))`.) The `_` may also sit inside one argument's expression (`print(_!, view)`, `area(_.shape)`). A step holds at most one `_`, never inside a lambda, and a step with none into a function with no `_` parameter is an error. `_` in an expression anywhere else is an error. ⇒ the nested calls. The printer writes a pipe only for a chain of three or more calls, each feeding the next one's first `_` parameter: The chain starts with its first call written in full, arguments and all: `h(g(f(a, b)))` is printed `f(a, b) |> g |> h`, never `a |> f(b) |> g |> h` (which reads back the same and is valid to write). `g(f(a))` stays as it is. Where the value goes to a parameter other than the first `_` one, the step is printed with `_`. A chain that is an argument of another call, an operand of an operator or a method's receiver is printed nested.
 
 ### 2.7 Values made of parts
 
@@ -568,7 +573,7 @@ statement = [ "mut" ] pattern [ ":" type ] ":=" expression
           | [ "comptime" ] "for" pattern "in" expression { loop_clause } block
           | "loop" block
           | "assert" expression
-          | "debug" expression
+          | "dbg" expression
           | expression ;
 loop_clause = "invariant" expression | "decreases" expression { "," expression } ;
 ```
@@ -581,11 +586,14 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 | `xs[i] = v` | `Evaluate { Index.set(mut xs, i, v) }` |
 | `loop { … }` | `While { condition: true, … }` |
 | `comptime for` | `For { unrolled: true, … }` |
-| `debug e` | `Debug { value: e }` |
+| `dbg e` | `Debug { value: e }` |
+| `grid[r][c] = v` | `Evaluate { Index.set(mut grid, r, Index.set(Index.at(grid, r), c, v)) }` |
+| `xs[i].f = v` | `Evaluate { Index.set(mut xs, i, RecordLiteral { base: Index.at(xs, i), f: v }) }` |
 
+- **Nested places** are assigned from the inside out: each outer place is set to its old value with the inner place changed, as the table shows. A field place of a record is a record update. The value is read once, at the innermost place's base.
 - A block's value is its last expression, or `()`.
 - `if c { a } else { b }` is an expression. Without `else`, its value is `()`.
-- **`debug e`** prints `e`'s text and value (`total = 42`) under `strata run --debug`, and is removed from every other build: `strata run` without the flag, `test`, `build`, `verify`. Its expression must be pure: no capability, no `mut`.
+- **`dbg e`** prints `e`'s text and value (`total = 42`) under `strata run --debug`, and is removed from every other build: `strata run` without the flag, `test`, `build`, `verify`. Its expression must be pure: no capability, no `mut`.
 
 ### 2.9 Handlers
 
@@ -597,9 +605,11 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 | `x except e { b }` | `match x { Ok(v) => v, Err(e) => b }` |
 | `x except { P => b, … }` | `match x { Ok(v) => v, Err(e) => match e { P => b, … } }`, with an arm returning `Err(r)` for each member of `e`'s type no pattern covers |
 | `x or { b }` | `match x { Some(v) => v, None => b }` |
-| `x except d`, `x or d` | as `x except { d }`, `x or { d }` |
+| `x except d`, `x or d` | as `x except { d }`, `x or { d }`, for a tight `d` |
 
-- After `except` or `or`, a `{` starts the block or arm form, and a lowercase identifier followed by `{` starts the binding form. Anything else is one expression, usually a value or a jump: `setting("port") or 8080`, `tx.send(v) except return`, `next() or break`.
+- After `except` or `or`, a `{` starts the block or arm form, and a lowercase identifier followed by `{` starts the binding form: `x except e { … }`. An uppercase name before `{` is a value: `x except Header { module, entries: [] }`.
+- Anything else is a tight operand (section 2.5: a literal, a name, a call, a field or index access) or a bare jump (`break`, `continue`, `return` with no value): `setting("port") or 8080`, `tx.send(v) except return`, `next() or break`.
+- A fallback with an operator, and every jump with a value, goes in a block: `x except { return e + 1 }`. `x except return e` and `x or a + b` are errors.
 - The binders the core forms introduce (`v`, `e` above) have no names in the tree (section 3.2).
 - `!` returns only errors that fit the function's error type (section 6.8).
 
@@ -612,7 +622,7 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
   - the indentation, 2 spaces by default.
 - The parser reads every notation under every setting.
 - The printer writes the shortest form inference gives back exactly: a type left out wherever inference rebuilds it, a constructor left out wherever section 6.4 puts it back, and each sugar for the core form it stands for.
-- Layout is canonical: the reader's indentation (2 spaces by default), lines broken at 80 columns, a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
+- Layout is canonical: the reader's indentation (2 spaces by default), lines broken at 80 columns as laid out at that indentation (line breaks are printing, never stored), a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
 
 ### 2.11 Laws
 
@@ -1734,7 +1744,7 @@ Every condition the program states or the language implies (section 8 lists them
 ### 7.7 Compile time and debugging
 
 - `comptime` code runs while compiling, with this section's meaning. It has no capability, so it can't reach the outside world, and it must end: a type function is proven to terminate (section 6.7), and other compile-time code that runs too long is an error where it is written.
-- `debug e` prints under `strata run --debug` and does nothing anywhere else (section 2.8).
+- `dbg e` prints under `strata run --debug` and does nothing anywhere else (section 2.8).
 
 ### 7.8 Laws
 
