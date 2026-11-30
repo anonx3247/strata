@@ -1,0 +1,50 @@
+# verify keys an extern function's verdict by its declaration: two packages
+# of the same name and layout, whose `m.inc` is a Python function in one
+# and a TypeScript function in the other, don't share it. A version that
+# gave an extern function no key reused the first one's verdict for the
+# second.
+
+[[step]]
+write = "a/strata.toml"
+text = 'name = "p"'
+
+[[step]]
+module = "m"
+into = "$TMP/a/"
+text = '''
+from std.python use PythonError
+
+/// One more than `x`, in Python.
+extern python "worker" fn inc(x: Int) -> Result[Int, PythonError]
+'''
+
+[[step]]
+write = "b/strata.toml"
+text = 'name = "p"'
+
+[[step]]
+module = "m"
+into = "$TMP/b/"
+text = '''
+from std.ts use TsError
+
+/// One more than `x`, in TypeScript.
+extern ts "worker" fn inc(x: Int) -> Result[Int, TsError]
+'''
+
+[[step]]
+strata = ["verify"]
+dir = "a"
+has = ["`inc` is a Python function (`extern python`)"]
+
+[[step]]
+strata = ["verify"]
+dir = "b"
+has = ["`inc` is a TypeScript function (`extern ts`)"]
+lacks = ["Python"]
+
+[[step]]
+strata = ["verify"]
+dir = "a"
+has = ["`inc` is a Python function (`extern python`)"]
+lacks = ["TypeScript"]
