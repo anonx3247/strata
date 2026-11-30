@@ -1,0 +1,6 @@
+name = "sqlite_binding"
+
+# sqlite3.h read by clang into a binding package (.strata/foreign/sqlite),
+# with what the header doesn't say in foreign/sqlite.strata
+[foreign]
+sqlite = { c = "sqlite3.h", link = "sqlite3" }
