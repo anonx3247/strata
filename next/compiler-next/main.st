@@ -65,21 +65,21 @@ fn main() -> Int {
     return mistaken(["next: " + problem, usage()])
   }
   if options.command == "edit" || options.command == "store" || options.command == "check" {
-    dependencies := load_dependencies(options) except messages {
+    around := load_around(options) except messages {
       return failed(messages)
     }
     seed := options.values.get("--seed") or ""
     json := contains(options.flags, "--json")
     if options.command == "check" {
-      return run_check(options.folder, dependencies.packages, contains(options.flags, "--full"), json)
+      return run_check(options.folder, around.name, around.packages, contains(options.flags, "--full"), json)
     }
     if options.command == "store" {
-      return run_store(options.folder, seed, dependencies.packages, json)
+      return run_store(options.folder, around.name, seed, around.packages, json)
     }
     module := get(options.extras, 0) or {
       return mistaken(["next edit: which module? `next edit FOLDER MODULE < text`"])
     }
-    return run_edit(options.folder, module, options.removals, seed, dependencies.packages, json)
+    return run_edit(options.folder, around.name, module, options.removals, seed, around.packages, json)
   }
   loaded := load(options) except messages {
     return failed(messages)
@@ -388,8 +388,16 @@ fn usage() -> String {
     [
       "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--std FOLDER] [--backend llvm] [-- ARGUMENTS]",
       "",
-      "  check FOLDER            read the package in FOLDER (every .st file is a module, strata.toml names it),",
-      "                          and print its problems as path:line:column: message",
+      "  check FOLDER [--full]   read the package in FOLDER (each module from NAME.strata, or NAME.st where there",
+      "                          is none) and print its problems as path:line:column: message; a stored module is",
+      "                          checked again only when a stamp of its definitions no longer holds, or with --full",
+      "  view FOLDER [SELECTOR]  print the package's map, a module (what `edit` reads back), or a definition;",
+      "                          -l 0|1|2 (names, interfaces, everything), -k fn,type,trait,impl,law,test,extern,let;",
+      "                          --types --as-core --short-option --short-list --short-result --raw-strings",
+      "  edit FOLDER MODULE      the text piped in replaces or adds the definitions it gives, ids kept by name;",
+      "                          --rm NAME removes a definition, --rm 'use a.b' an import; nothing is written",
+      "                          when the result doesn't check",
+      "  store FOLDER            store every module that is still text as its module file, as one edit",
       "  emit FOLDER -o OUT.st   write the program as lab source text",
       "  build FOLDER -o EXE     build an executable, through the lab's strata",
       "  run FOLDER -- ARGS      build, then run with ARGS",
@@ -397,6 +405,8 @@ fn usage() -> String {
       "                          and ok or failed; exit 1 when one failed",
       "  dump FOLDER -o OUT      write the stored packages as debug text",
       "",
+      "  --json                  check, view, edit, store: results as JSON, one object a line",
+      "  Exit codes: 0, 1 for problems found, 2 for a mistake in the command.",
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
       "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
       "  --backend llvm          build through the mid-level IR, LLVM and the C runtime (with the core next/core-next)",
@@ -424,8 +434,47 @@ fn load_dependencies(_options: Options) -> Result[Loaded, List[String]] {
   Ok(Loaded { sources, packages })
 }
 
+/// The packages a command's folder is read against, and the folder's own
+/// name when it is core's or std's (they have no strata.toml yet): nothing
+/// for core, core for std, both for any other.
+type Around = { name: Option[String], packages: List[Package] }
+
+fn load_around(_options: Options) -> Result[Around, List[String]] {
+  core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core" }
+  if same_folder(_options.folder, core_folder) {
+    return Ok(Around { name: Some("core"), packages: [] })
+  }
+  core := load_package(core_folder, Some("core"), [])!
+  std_folder := _options.std or {
+    environment_variable("NEXT_STD") or beside(core_folder, "std")
+  }
+  if same_folder(_options.folder, std_folder) {
+    return Ok(Around { name: Some("std"), packages: [core.package] })
+  }
+  dependencies := load_dependencies(_options)!
+  Ok(Around { name: None, packages: dependencies.packages })
+}
+
+/// Whether two paths name one folder, a `/` at the end apart.
+fn same_folder(_left: String, _right: String) -> Bool {
+  without_slash(_left) == without_slash(_right)
+}
+
+fn without_slash(_path: String) -> String {
+  if byte_len(_path) > 1 && ends_with(_path, "/") {
+    slice(_path, 0, byte_len(_path) - 1)
+  } else {
+    _path
+  }
+}
+
 /// Core and std, then the program's package against them.
 fn load(_options: Options) -> Result[Loaded, List[String]] {
+  around := load_around(_options)!
+  if around.name is Some(_) {
+    program := load_package(_options.folder, around.name, around.packages)!
+    return Ok(Loaded { sources: [program.source], packages: around.packages + [program.package] })
+  }
   dependencies := load_dependencies(_options)!
   program := load_package(_options.folder, None, dependencies.packages)!
   Ok(Loaded {

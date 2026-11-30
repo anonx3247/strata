@@ -170,6 +170,28 @@ pub fn elaborate_among(
   elaborate_package(_written, _dependencies + [Package { name: _written.name, modules: _stored }])
 }
 
+/// The names these packages' modules give: of each key, and of each id
+/// whatever its module (the id of a structural field or parameter follows
+/// from its name alone, so every module that names it gives it one name).
+pub type Named = { pub keys: Dict[Key, String], pub ids: Dict[Int, String] }
+
+/// The names of these packages' modules.
+pub fn named_in(_packages: List[Package]) -> Named {
+  mut keys: Dict[Key, String] = Dict {}
+  mut ids: Dict[Int, String] = Dict {}
+  for package in _packages {
+    for member in package.modules {
+      for (id, name) in items(member.module.names) {
+        mut keys.insert(Key { module: member.path, id }, name)
+        if !ids.contains(id) {
+          mut ids.insert(id, name)
+        }
+      }
+    }
+  }
+  Named { keys, ids }
+}
+
 /// The name of every key these packages' modules name.
 pub fn names_world(_packages: List[Package]) -> Dict[Key, String] {
   mut world: Dict[Key, String] = Dict {}
@@ -370,7 +392,7 @@ pub fn checks_of(mut _stamps: Stamps, _member: PackageModule) -> List[Check] {
 /// ids its nodes don't declare go to the keys that refer to them, and each
 /// key of another module takes the name its module gives it.
 pub fn stored_form(
-  _packages: List[Package],
+  _named: Named,
   _member: PackageModule,
   _checks: List[Check],
 ) -> Result[StoredModule, String] {
@@ -385,13 +407,12 @@ pub fn stored_form(
   used := references(_member.path, module, _checks, table.positions) except problem {
     return Err(join(_member.path.path, ".") + ": " + problem.message)
   }
-  world := names_world(_packages)
   mut names: List[ReferenceName] = []
   for key in used.keys {
     mut names.push(
       ReferenceName {
         key,
-        name: world.get(key) or (_member.module.names.get(key.id) or f"id_{key.id}"),
+        name: _named.keys.get(key) or (_member.module.names.get(key.id) or (_named.ids.get(key.id) or f"id_{key.id}")),
       },
     )
   }

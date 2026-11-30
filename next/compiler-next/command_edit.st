@@ -32,6 +32,7 @@ use loading.{
   stamps_over,
   checks_of,
   stored_form,
+  named_in,
 }
 
 /// A change to one module: the text given for it, and the definitions and
@@ -67,11 +68,12 @@ type Draft = {
 /// not check writes nothing.
 pub fn edit(
   _folder: String,
+  _name: Option[String],
   _changes: List[Change],
   _dependencies: List[Package],
   _seed: String,
 ) -> Result[Planned, List[String]] {
-  files := read_files(_folder, None) except problem {
+  files := read_files(_folder, _name) except problem {
     return Err([problem])
   }
   planned := plan(files, _changes, [], _dependencies, _seed)!
@@ -189,11 +191,12 @@ pub fn plan(
   }
   whole := _dependencies + [Package { name: _files.name, modules: all }]
   mut stamps := stamps_over(whole)
+  named := named_in(whole)
   mut stored: List[StoredModule] = []
   for member in settled.modules {
     if is_changed(_changes, member.path) || contains(again, member.path) {
       checks := checks_of(mut stamps, member)
-      form := stored_form(whole, member, checks) except problem {
+      form := stored_form(named, member, checks) except problem {
         return Err([problem])
       }
       mut stored.push(form)
@@ -535,13 +538,14 @@ fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bool) 
 /// read and the names given are removed.
 pub fn run_edit(
   _folder: String,
+  _name: Option[String],
   _module: String,
   _removals: List[String],
   _seed: String,
   _dependencies: List[Package],
   _json: Bool,
 ) -> Int {
-  files := read_files(_folder, None) except problem {
+  files := read_files(_folder, _name) except problem {
     print_error_line(problem)
     return 1
   }
@@ -558,13 +562,19 @@ pub fn run_edit(
     text,
     removals: _removals,
   }
-  report(_folder, edit(_folder, [change], _dependencies, _seed), _json)
+  report(_folder, edit(_folder, _name, [change], _dependencies, _seed), _json)
 }
 
 /// `next store FOLDER`: every module of the package that is still text is
 /// stored as its module file, through `edit`'s path, as one edit.
-pub fn run_store(_folder: String, _seed: String, _dependencies: List[Package], _json: Bool) -> Int {
-  files := read_files(_folder, None) except problem {
+pub fn run_store(
+  _folder: String,
+  _name: Option[String],
+  _seed: String,
+  _dependencies: List[Package],
+  _json: Bool,
+) -> Int {
+  files := read_files(_folder, _name) except problem {
     print_error_line(problem)
     return 1
   }
@@ -572,5 +582,5 @@ pub fn run_store(_folder: String, _seed: String, _dependencies: List[Package], _
   for source in files.texts {
     mut changes.push(Change { module: source.path, text: "", removals: [] })
   }
-  report(_folder, edit(_folder, changes, _dependencies, _seed), _json)
+  report(_folder, edit(_folder, _name, changes, _dependencies, _seed), _json)
 }

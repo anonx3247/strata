@@ -106,8 +106,14 @@ pub fn check_package(
 
 /// `next check FOLDER [--full]`: prints each problem at its place; the
 /// exit code is 1 when there is one.
-pub fn run_check(_folder: String, _dependencies: List[Package], _full: Bool, _json: Bool) -> Int {
-  files := read_files(_folder, None) except problem {
+pub fn run_check(
+  _folder: String,
+  _name: Option[String],
+  _dependencies: List[Package],
+  _full: Bool,
+  _json: Bool,
+) -> Int {
+  files := read_files(_folder, _name) except problem {
     say_problems([problem], _json)
     return 1
   }

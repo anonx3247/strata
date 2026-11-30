@@ -4056,7 +4056,7 @@ pub fn emit_tests(
         prefix := get(closed.prefixes, module_text(item.path)) or ""
         for definition in item.module.definitions {
           name := get(item.module.names, definition.id) or ""
-          if definition.form is (Test { .. }) && contains(name, _filter) {
+          if definition.form is (Test { .. }) && contains(join(item.path.path, ".") + "." + name, _filter) {
             key := key_text(Key { module: item.path, id: definition.id })
             lab := test_lab(prefix, definition.id)
             call := if contains(closed.world, key) {

@@ -493,8 +493,23 @@ word strata_read_file(word path) {
   char *name = c_string(path);
   FILE *file = fopen(name, "rb");
   if (!file) return note_error("cannot be read", name);
-  fseek(file, 0, SEEK_END);
-  long length = ftell(file);
+  long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+  if (length < 0) {
+    // not a file with a length (a pipe, /dev/stdin): read to its end
+    size_t size = 0, room = 65536;
+    char *held = malloc(room);
+    for (;;) {
+      size_t more = fread(held + size, 1, room - size, file);
+      size += more;
+      if (more == 0) break;
+      if (size == room) held = realloc(held, room *= 2);
+    }
+    fclose(file);
+    word piped = new_text((word)size);
+    memcpy(text_bytes(piped), held, size);
+    free(held);
+    return piped;
+  }
   fseek(file, 0, SEEK_SET);
   word text = new_text(length);
   size_t got = fread(text_bytes(text), 1, (size_t)length, file);
