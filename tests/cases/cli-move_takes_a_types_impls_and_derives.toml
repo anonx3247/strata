@@ -1,0 +1,57 @@
+# `move` of a type takes its impls and derives in its module with it, with the imports they
+# need
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+save = "shapes.strata"
+text = '''
+pub trait Area {
+  fn area(self) -> Int
+}
+'''
+
+[[step]]
+save = "orders.strata"
+text = '''
+from std.json use Json
+from shapes use Area
+
+pub type Point = { x: Int, y: Int }
+
+derive Json for Point
+
+impl Area for Point {
+  fn area(self) -> Int {
+    self.x * self.y
+  }
+}
+
+pub fn size(p: Point) -> Int {
+  p.area()
+}
+'''
+
+[[step]]
+save = "geometry.strata"
+text = '''
+pub fn unit() -> Int {
+  1
+}
+'''
+
+[[step]]
+strata = ["move", "orders.Point", "geometry"]
+has = ["moved orders.Point from orders to geometry"]
+
+[[step]]
+strata = ["view", "geometry"]
+has = ["derive Json for\npub type Point = { x: Int, y: Int }", "impl Area for Point {", "from shapes use Area", "from std.json use Json"]
+
+[[step]]
+strata = ["view", "orders"]
+lacks = ["impl Area", "derive Json"]
+
+[[step]]
+strata = ["check"]

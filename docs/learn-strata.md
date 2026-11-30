@@ -578,7 +578,7 @@ fn summed(xs: List[Int]) -> Int {
   scope {
     spawn {
       for x in xs {
-        tx.send(x)
+        tx.send(x) except break
       }
       tx.close()
     }

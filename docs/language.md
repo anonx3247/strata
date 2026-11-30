@@ -348,7 +348,7 @@ fn room_left(q: Bounded) -> Natural { q.capacity() - q.size() }   // proven by t
 ```
 
 - Contracts name a model as a field (`self.items`, `q.items`). Code never reads one: it calls the trait's methods.
-- A contract that names a model is proven by `verify` but not checked at run time, since that would compute the model on every call.
+- A contract that names a model is checked like any other: left out where `verify` proves it, else checked at run time, which computes the model on every call.
 - `examples/bank.strata` (a ledger with a law about transfers) and `examples/orders.strata` (a store of orders) are larger examples. The [reference](language-reference.md#traits) has the rules.
 
 **Capabilities are traits.** Strata has no separate effect system. A backend such as a database, queue, console or clock is a trait. Code that uses one takes an implementation as a parameter or stores it in a field: `fn ship(mut db: Db, ...)`, `type PrintWorker = { console: Console }`. A trait used as a type means "any implementation": `db: Db` is shorthand for `fn ship[D: Db](db: D, ...)`. Name the type parameter only when it must link several types, as in `combine_all[T: Combine](first: T, rest: List[T]) -> T`. A method that changes its receiver takes `mut self` (`fn save(mut self, o: Order)`). Tests pass a `mock Db`. Iterators and tasks are separate language features (see Iterators and Tasks).
@@ -465,7 +465,7 @@ use std.json as j                     // under another name: `j.parse(s)`
 pub fn invoice(o: Order) -> Cents { ... }
 ```
 
-- Every other module, std's included, must be imported with `use`. Only the prelude (`Option`, `Result`, `Int`, `print`, …) needs no import.
+- Every other module, std's included, must be imported with `use`. Only the prelude (`Option`, `Result`, `Int`, `print`, …) and core's names (`Task`, `Sender`, `channel`, …) need no import. A module's own definition of a core name shadows it there, and core's is then written by its module, `task.Task` (the language reference's "Modules").
   - `use m` binds the module to its last name: `use shop.orders` gives `orders.ship(x)`.
   - `use m as a` binds it to `a`.
   - `from m use x, y as z` imports names unqualified. A type comes with its constructors, and a trait with its methods.
@@ -570,12 +570,12 @@ These updates happen in place when nothing else holds the value:
 - `mut d.insert(k, v)` and `mut d.remove(k)` on a dict or set, where `d` is a variable or a field at any depth (`mut s.d.insert(k, v)`, `mut b.bids.words.remove(k)`): O(1) average.
 - `xs[i] = v` (`xs = set_at(xs, i, v)`) on a list: O(1).
 - `x.f = v` and `x.a.b = v`: a record or tuple field at any depth. The exception is a `distinct` record, or a record with its own refinement, where the check runs on the new record.
-- `mut xs.push(e)`, `mut xs.pop()`, `xs += ys`, `xs = xs + ys`, `xs = xs + [e]` on a list: O(1) average per element added, **even when `xs` is shared**. The list's buffer is extended past its end if no other list built from it has used those slots, and copied otherwise. A copy reserves room for as many elements again, so a list grown repeatedly is copied O(log n) times.
+- `mut xs.push(e)`, `mut xs.pop()`, `xs += ys`, `xs = xs + ys`, `xs = xs + [e]` on a list: O(1) average per element added, **even when `xs` is shared**. The list's buffer is extended past its end if no other list built from it has used those slots, and copied otherwise. A copy reserves room for as many elements again, so a list grown repeatedly is copied O(log n) times. Any `a + b` on lists does the same with `a`'s buffer, so `mut d.insert(k, (get(d, k) ?? []) + [x])` grows the dict's list at O(1) average: `a` and every other list sharing its buffer keep their elements.
 - `mut xs.grow(n)` makes room for `n` more elements past the end (`n >= 0`), so the next `n` pushes copy nothing. The list's value doesn't change (`ensures xs == old xs`: capacity is not part of it), so `verify` sees through it. Held once, the buffer grows in place, or moves once into a buffer of the new size. Shared, `xs` becomes a copy with the room, as any change would make it. Before a loop of `n` pushes it saves the O(log n) copies and the buffers they leave.
 - `s += t` and `s = s + t` on a string: in place when only `s` holds the string (and, for a field, only one owner holds each record on the path to it). Otherwise the string is copied, with room to grow.
 - Containers and records with refined element types (`Dict[Int, Word]`): an update checks only what it adds (`insert`'s key and value, `push`'s element), not every element.
 
-Every other expression builds a new value and leaves its operands unchanged. `ys := xs + [x]` copies `xs`, which keeps its own value, and so do `xs.sorted()` and `xs.reversed()`. To update in place, change the place itself: `mut xs.push(x)`, `mut xs.sort()`.
+Every other expression builds a new value and leaves its operands unchanged: `xs.sorted()` and `xs.reversed()` copy `xs`, which keeps its own value. To update in place, change the place itself: `mut xs.push(x)`, `mut xs.sort()`.
 
 A value is held by each of the following, and changing it through one of them copies it:
 
@@ -656,12 +656,12 @@ fn squares(jobs: List[Int]) -> Int {
   (out, results) := channel()
   scope {
     spawn {
-      for j in jobs { tx.send(j) }
+      for j in jobs { tx.send(j) except break }
       tx.close()
     }
     for _ in 0..4 {
       spawn {
-        for j in rx { out.send(j * j) }
+        for j in rx { out.send(j * j) except break }
         out.close()
       }
     }
@@ -674,8 +674,8 @@ fn squares(jobs: List[Int]) -> Int {
 }
 ```
 
-- `tx.send(v)` moves `v` into the channel, waiting while the buffer is full. `rx.recv()` returns `Some(v)`, or `None` once the channel has ended and is empty. `for v in rx` takes every value, then stops.
-- Closing is explicit, once per task. Each task holding the sender calls `tx.close()` when it has finished sending. The channel ends when all of them have closed it.
+- `tx.send(v)` moves `v` into the channel, waiting while the buffer is full. It gives `Result[(), NoReceiver]`: `Err(NoReceiver)`, with the value dropped, once no copy of the receiver is left. `tx.send(v) except break` stops a producer loop then (also `except continue`, `except return`). `rx.recv()` returns `Some(v)`, or `None` once the channel has ended and is empty. `for v in rx` takes every value, then stops.
+- Each holder closes its copy of the sender once (`tx.close()`); a task's copies close when it ends. The channel ends when every copy is closed.
 
 `select` waits on several operations and performs only the first one that becomes possible:
 

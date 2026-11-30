@@ -1,0 +1,55 @@
+# Each of core's modules a program sees reads back as itself: its own names
+# and other core modules' are written bare (nothing in core shadows them),
+# so `view` → `edit` changes no definition (a builtin's overloads each
+# compared with its own) and `view` again gives the same
+# text. Before, `view iter` wrote `iter.Mapped`, `iter.Iterator[T]`.
+
+[[step]]
+run = ["sh", "-c", "cp -R $ROOT/core c && chmod -R u+w c"]
+
+[[step]]
+run = ["sh", "-c", "for m in iter channel task text values keys real ops types builtins; do \"$STRATA\" --file c view $m --proofs > $m.st || exit 1; \"$STRATA\" --file c edit $m --proofs < $m.st 2>&1 | grep -v '^warning' | sed -e 's/, [0-9]* in all//' -e \"s/^/$m: /\"; \"$STRATA\" --file c view $m --proofs | cmp -s - $m.st && echo \"$m: same view\"; done"]
+out = """
+iter: c: 0 definitions changed
+iter: same view
+channel: c: 0 definitions changed
+channel: same view
+task: c: 0 definitions changed
+task: same view
+text: c: 0 definitions changed
+text: same view
+values: c: 0 definitions changed
+values: same view
+keys: c: 0 definitions changed
+keys: same view
+real: c: 0 definitions changed
+real: same view
+ops: c: 0 definitions changed
+ops: same view
+types: c: 0 definitions changed
+types: same view
+builtins: c: 0 definitions changed
+builtins: same view
+"""
+
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" --file c view iter | grep -c 'iter\\.'"]
+out = "0\n"
+code = 1
+
+# std's modules that match core's types by `Type.path` read back as
+# themselves too.
+[[step]]
+run = ["sh", "-c", "cp -R $ROOT/std s && chmod -R u+w s && for m in typing json toml orm agent; do \"$STRATA\" --file s view $m --proofs > s-$m.st || exit 1; \"$STRATA\" --file s edit $m --proofs < s-$m.st 2>&1 | grep -v '^warning' | sed -e \"s/^/$m: /\"; \"$STRATA\" --file s view $m --proofs | cmp -s - s-$m.st && echo \"$m: same view\"; done"]
+out = """
+typing: no changes
+typing: same view
+json: no changes
+json: same view
+toml: no changes
+toml: same view
+orm: no changes
+orm: same view
+agent: no changes
+agent: same view
+"""

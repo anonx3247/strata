@@ -1,0 +1,20 @@
+# The checks `verify` proved of a std generic (`SortedSet.insert`, the tree
+# functions it calls) are left out of the program that instantiates it, by
+# std's proofs, as a program's own proven checks are. One the program's
+# `verify` didn't prove (`twice`'s `ensures`, with a counterexample) stays.
+# A version that compiled std's generics with every check left none out
+# (`build` printed no count). A contract written over several lines
+# (`SortedSet.insert`'s `ensures … + if … { 1 } else { 0 }`) matches its
+# proof too: the proofs lists hold each check on one line.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+has = ["6 runtime checks left out (proven by `strata verify`), 1 kept"]
+
+[[step]]
+run = ["./prog"]
+stdout = "2 8\n"

@@ -80,5 +80,5 @@ has = [
 
 # the queries hold each helper once
 [[step]]
-run = ["sh", "-c", "mkdir d && STRATA_SOLVER_DUMP=$TMP/d $STRATA --file t.strata verify --no-race --no-cache --no-write > /dev/null; grep -c 'define-fun |def:size' d/*.smt2 | grep -v ':0$' | grep -v ':1$' | wc -l | tr -d ' '; cat d/*.smt2 | wc -c | awk '{ print ($1 < 30000) ? \"small\" : \"large \" $1 }'"]
+run = ["sh", "-c", "mkdir d && STRATA_SOLVER_DUMP=$TMP/d $STRATA --file t.strata verify --no-race --no-cache > /dev/null; grep -c 'define-fun |def:size' d/*.smt2 | grep -v ':0$' | grep -v ':1$' | wc -l | tr -d ' '; cat d/*.smt2 | wc -c | awk '{ print ($1 < 30000) ? \"small\" : \"large \" $1 }'"]
 has = ["0\nsmall"]

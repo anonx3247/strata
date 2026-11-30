@@ -134,7 +134,7 @@ impl Db for MemDb {
 
 `verify` reads them as the solver's own operations: `excluding` is the dict's array with those keys masked, so a frame needs no quantifier over the entries; `key_set` is the array of the keys whose entry is present; `set(xs)` of a list holds exactly its elements, and `unique` says position to element is one to one.
 
-`verify` proves each implementation's methods against the trait's contracts, reading the model through the `model` definition. Code that takes the trait is proven through the model alone ([verification](verification.md#trait-models)). A contract that names a model is assumed by default: `verify` proves it, but it is not checked at run time, since that would compute the model on every call. `run --check-assumed` and `test --check-assumed` check it.
+`verify` proves each implementation's methods against the trait's contracts, reading the model through the `model` definition. Code that takes the trait is proven through the model alone ([verification](verification.md#trait-models)). A contract that names a model is checked like any other contract: left out of the compiled code where `verify` proves it, otherwise fuzzed and checked at run time, computing the model on each call. Written `assumed`, it is trusted and never checked.
 
 An `impl` must define every model of its trait and no others. A mock type's `impl` may omit them.
 
@@ -228,6 +228,25 @@ print((Vec2 { x: 1, y: 2 } + Vec2 { x: 3, y: 4 }).x)   // 4
 - Each `.strata` file in a folder (a binary module file) is a module named after its path: `shop/orders.strata` is `shop.orders`, and `main.strata` is the root module.
 - `view MODULE` prints one module as text, and `view --split DIR` writes the codebase as one `.st` file per module. A view that spans several modules (`view a,b`) labels each group with a `// ── module m` comment.
 - In the database, definitions are stored under qualified names, so `orders.Line` and `billing.Line` can coexist. `edit m` targets a module, and `view module:m` shows one.
+- **core's names.** Every module sees core's names as if it began with a `use` of each core module's names (`from core.task use Task, Panic`, `from core.channel use Sender, Receiver, channel`, …): `Task[Int]`, `Sender[T]`, `channel(4)` need no prefix and no import. Only core is seen so: std's names are written by path or imported.
+- **Shadowing a core name.** A name a module defines, or imports explicitly, and that a core module also defines, means the module's own there. Its definitions in the root module count in every module, since every module sees them. For that name the module sees core only as `use core` would give it: core's definition is written with its module's last name, `task.Task[Int]`, `channel.Sender[T]`, and always so in that module (a bare `Task` there is the module's own, so writing it for a task's handle is a type error). The core names the module doesn't shadow stay bare. `view` writes them the same way, so what it prints reads back as the same code, and errors name a shadowed core type with its prefix in that module.
+  ```rust
+  /// A unit of work in a queue: not a task's handle.
+  type Task[T] = { item: T, tries: Natural }
+
+  fn wait(h: task.Task[Int]) -> Int {
+    await h
+  }
+
+  fn run(t: Task[Int]) -> Int {
+    scope {
+      h := spawn t.item + 1
+      wait(h)
+    }
+  }
+  ```
+- core.types' `Option`, `Result`, their variants and its refinements (`Natural`, `Positive`, `NonEmpty`, …) are shadowed the same way: a module with its own `Option` writes core's `types.Option[Int]`, while `Some(x)`, `x?` and `get(xs, i)` stay core's. The built-in types (`Int`, `Float`, `Bool`, `String`, `List`, `Dict`, `Set`, `Tuple`, `I8` … `U64`) can't be defined in the root module, since literals make them; another module's own `List` is its own, and core's is `types.List` there.
+- The compiler knows core's types and traits by their full paths, whatever a module calls them: the handles (`core.task.Task[T]`, `core.channel.Sender[T]`, `core.channel.Receiver[T]`), `core.task.Panic`, `core.real.Real`, the iterators (`core.iter.Iterator`, `FiniteIterator`, `ListIter`, the adapters), the operator traits (`core.ops.Add`, … `Eq`, `Ord`, `SizedInt`), `core.types.Debug` and `Display`, `core.types.Option` and `Result` with their variants (`core.types.Some`, …), the refinements (`core.types.Natural`, `NonEmpty`, …), `core.keys.KeyPath`, `core.values.Raw` and core.text's units. `spawn` gives a `core.task.Task`, a decimal literal is a `core.real.Real`, `a + b` calls `core.ops.Add`'s `add`, `get(xs, i)` gives a `core.types.Option`, and a program's own type or trait of one of these names is an ordinary one.
 - `examples/tasks/` has three modules (`model`, `memory`, `print`) that use each other only through their contracts.
 
 ## Mutation
@@ -297,7 +316,7 @@ The check covers the body and the contracts, including loop invariants, since co
 
 Reading is free: fields, elements, `match`, comparisons, `if`, `while`, `for`, `return`, string literals and constants. `xs[i]` faults when out of range, and a fault ends the program or the task, so it isn't counted. Faults and failed contract checks don't count either. Values the code generator places on the stack still count (a constructor that doesn't leave its block, an argument the callee doesn't keep), because where it does so depends on the whole program, and `noalloc` doesn't rely on it.
 
-An `extern c fn` can be marked `noalloc`. Like `terminates`, that is the C code's promise and isn't checked.
+An `extern c fn` can be marked `noalloc`. Like `terminates` and `blocking`, that is the C code's promise and isn't checked.
 
 **A whole module** can be declared `noalloc` in its package's `strata.toml`: `noalloc = ["fast", "mem"]` lists modules by their names in the package. A module includes the modules below it, `main` is the root module, and `*` means every module.
 
@@ -402,6 +421,7 @@ test "a receipt shows the time" {
 
 **Strings** are UTF-8. A string isn't counted or indexed directly; the unit is always named: `s.bytes()`, `s.code_points()` or `s.graphemes()`. These are iterators (`len(s.graphemes())`, `s.graphemes()[i]`; see Iterators), and `len(s)`, `s[i]` and `s[a..b]` produce errors that say so.
 
+- Escapes in a literal (and an f-string's text): `\n`, `\t`, `\r`, `\0`, `\"`, `\\`, `\x41` (two hex digits, up to `\x7F`) and `\u{e9}` (one to six hex digits, a Unicode scalar value). Any other backslash is kept as written, so a regex's `"\d+"` needs no doubling.
 - Positions in a string are byte offsets. `index_of(s, sub)` returns one, and `byte_slice(s, a, b)` cuts at byte offsets in constant time. The offsets are clamped to the string, and an offset inside a character moves back to the character's start. `byte_len(s)` is the length in bytes.
 - String functions don't fail. `split(s, "")` splits at every character (`["", "a", "b", ""]`), `replace(s, "", x)` puts `x` around every character, and `repeat(s, n)` with `n < 1` is `""`.
 - Other string functions: `chars`, `contains`, `starts_with`, `ends_with`, `split`, `join`, `lines`, `trim`, `replace`, `repeat`, `reverse`, `to_upper`, `to_lower`, `is_digit`, `is_alpha`, `is_space`, `ord`, `chr`, `parse_int`, and `matches` (regex).
@@ -552,6 +572,12 @@ Paths are relative to the package's folder, or absolute. `compiler/strata.toml`,
 - **The name is the C symbol**, so an extern function can't be renamed. Wrap it instead.
 - **Only its own module calls it.** Extern definitions are never `pub`, and other modules, submodules included, can't call them. The declaring module exposes its own functions to the rest of the program, or a capability for anything that touches the outside world, so signatures still show what code can touch.
 - **Contracts are assumed.** `verify` never proves foreign code. A foreign function's contract (`ensures it >= 0`) is assumed at each call, and the calling code is verified like any other; fuzzing runs the compiled code, C included. Since nothing proves the contract, compiled programs check it at each call.
+- **Calls that wait: `blocking`.** A C function that may wait (a read, a sleep, a lock, SQLite's `sqlite3_step`) is marked `blocking` after its contract, as `noalloc` and `terminates` are. A task's call to it runs on one of up to 8 helper threads while the task is parked, so the other tasks on its carrier go on. Such a call costs a hand-off to a helper and back, about 5 to 50 µs, and can't be cancelled: the task waits for it to return. An unmarked call runs on the carrier and holds it for as long as it takes. A marked function takes at most 8 integer or pointer arguments and 8 `Float`s, and a `String` it gives is copied on the helper thread. Only an `extern c` function can be `blocking`.
+
+  ```rust
+  extern c fn sqlite3_step(stmt: Sqlite3Stmt) -> I32
+    blocking
+  ```
 - **C calls work everywhere code runs:** in `strata build`, and in `strata run` and `strata test` through the JIT, which compiles the `[native]` sources into a library with clang and loads it. The C standard library (`strlen`, …) needs no `[native]` section.
 - **A native module's capability** is requested like any other. `main` and tests name it (`fn main(sqlite: Sqlite)`), its functions receive it as `self` (`sqlite.open(path)`), and the program is linked with the package's `[native]` libraries. std's native libraries are the system's: std.sqlite calls macOS's libsqlite3. `strata build` links it into the executables that use it, against a stub (`compiler/c/libsqlite3.tbd`) so no SDK is needed, and `strata run` and `strata test` load it for the JIT. std's precompiled library excludes the code that calls C, so programs that don't use it don't link it.
 
@@ -752,7 +778,7 @@ Markup is an expression, read by the parser into calls to `std.web` and shown by
 | `{e}` | `e`: a `String`, an `Int`, an `Html[M]` or a `List[Html[M]]` (`std.web.Child`) |
 
 - Markup starts at a `<` where an operand goes (at the start of a line, or after a token that can't end an operand, such as `(`, `,`, `:=`, `->` or `return`), followed at once by a letter or `>`. `a < b` and `a <b` compare.
-- A tag is lowercase letters, digits and dashes. An attribute's name is letters, digits, `-`, `_`, `:` and `.`; names starting with `on` other than the `on_` events are refused. Void elements (`area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, `link`, `meta`, `source`, `track`, `wbr`) are written `<br />`.
+- A tag is lowercase letters, digits and dashes, other than `script`. An attribute's name is letters, digits, `-`, `_`, `:` and `.`; names starting with `on` other than the `on_` events, and `srcdoc`, are refused. An attribute holding a URL (`href`, `src`, `action`, …) whose scheme isn't `http`, `https`, `mailto` or `tel` (`javascript:`, `data:`) is written `#` (`std.web.safe_url`); a relative URL is kept. Void elements (`area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, `link`, `meta`, `source`, `track`, `wbr`) are written `<br />`.
 - Text runs to the next `<` or `{`, and can't hold `}` (write `{"}"}`, `{"<"}`). It is read as in JSX: where a line breaks, the spaces next to the break are dropped, lines left blank are dropped, and the rest are joined by one space. Text on one line is kept as written, so `Hello, {name}!` keeps its spaces.
 - `view` writes an element on one line when it fits, else each child (or run of children that fits) on a line of its own and, when the start tag is too long, each attribute too. Text whose spaces a line break would drop is written in braces (`{" more"}`). Calls that markup can't write the same way (a non-literal tag, an attribute made by another function) are shown as calls.
 
@@ -800,7 +826,7 @@ The standard library is the `std/` package. It is written in Strata and built in
 | [std.memory](std/memory.md) | Arenas, for programs that must be fast. |
 | [std.net](std/net.md) | TCP connections and listeners (`Net`), read and written through the `Stream` trait; TLS for clients. |
 | [std.process](std/process.md) | The running program's arguments, environment variables and exit code, and running other programs. |
-| [std.orm](std/orm.md) | Records stored as SQLite tables: `derive Table` (the schema, rows written and read back with checks) and typed queries over their fields. |
+| [std.orm](std/orm.md) | The mapping between records and SQLite tables: `derive Table` (the table, record to row and back, keys, typed conditions). It runs nothing: `Database` (std.sqlite) runs every operation. |
 | [std.regex](std/regex.md) | Regular expressions. |
 | [std.sqlite](std/sqlite.md) | SQLite databases through the system's libsqlite3: connections, prepared statements and transactions. |
 | [std.term](std/term.md) | Terminal text styles: bold, dim, colors. |
@@ -886,18 +912,24 @@ config := Config.read_toml("name = \"app\"\n[[servers]]\nhost = \"a.example\"\n"
 text := config.write_toml()!
 ```
 
-**Tables** (`std.orm`). A record that derives `Table` is stored as the rows of an SQLite table (`std.sqlite`), named after the type in snake case (`TodoItem` becomes `todo_item`).
+**Databases** (`std.sqlite`). Every database operation belongs to the `Database` capability, whose model `rows` is the set of each row's table and key (`(String, KeyValue)`). `impl Database for Connection` is the real SQLite connection; any other type can implement it (a test's database that holds no rows).
+
+- **Row operations** work on a `Schema` (`table`, `columns`, `key`, `condition`) with values in column order, without std.orm or SQL text: `create_table` and `update_row` (`rows` unchanged), `insert_row` (returns the key, which was no row's before, and adds it to `rows`), `delete_row` (`Ok(true)`: the key was a row and is no longer; `Ok(false)`: it wasn't), `load_row` (`Ok(Some)`: the key is a row), `select_rows`, `count_rows`, and `delete_rows` (after which `rows` is unknown, as after SQL text). Every failure is an `Err` and changes nothing. Only `Connection`'s row operations are `assumed` (they call SQLite); a program's contracts on `rows` are proven from these contracts (read the model as `db.rows()` in a caller).
+- **Record operations** are the trait's default methods, over std.orm's mapping, proven from the row operations: `db.create(Todo.table())`, `db.insert(t)` (the `Key[Todo]` the database gave), `db.update(t)`, `db.delete(k)`, `db.load(k)` (`Option[Todo]`), `db.select(q)`, `db.first(q)`, `db.count(q)` and `db.delete_where(q)`.
+- `execute`, `query` and `run` take SQL text, with values always passed as parameters; `begin`, `commit` and `rollback` run transactions.
+- SQLite refuses a row naming a key of no row, a key in use and a row breaking a `CHECK` as `Err(Constraint)`; nothing requires them beforehand.
+
+**Tables** (`std.orm`). A record that derives `Table` maps to an SQLite table, named after the type in snake case (`TodoItem` becomes `todo_item`). std.orm runs nothing and builds no SQL: `Todo.table()` describes the table (a `TableOf[Todo]` holding a `std.sqlite.Schema`), `t.values()` gives a record's row, `Todo.from_row(r)` its record, `t.key()` its `Key[Todo]`, and typed conditions build queries.
 
 - **Columns.** Each field is a column. `Int` and `Bool` are `INTEGER`, `Float` is `REAL`, and `String` is `TEXT`. An `Option` is the same column without `NOT NULL`, with `None` as NULL. A `distinct` type is stored as its underlying type. A record, union, list or dict whose type derives `Json` is a JSONB column: written with `jsonb(?)`, read with `json(..)`, decoded and checked against its refinements (a row it refuses is `BadRow`). A record field whose type neither is a `Key[T]` nor derives `Json`, any other field type, and `Option[Option[T]]`, is an error at the `derive`.
-- **Keys.** The key is written in the derive's block: `derive Table for Item { key code }`, or `key (shelf, slot)` for a key of several columns (a table `PRIMARY KEY`). Without a `key`, the key is the field `id`; a table with neither is an error. The default `id` key, when it is an integer, is SQLite's row id: `insert` assigns one to each new row, ignoring the `id` given (`TodoId(0)` by default), and returns the record with the new id. Any other key is inserted as given.
-- **References.** A field of type `Key[T]` (`project: Key[Project]`, where `Project` derives `Table` with a key of one integer or text column) is a foreign key: its column is `T`'s key column with `REFERENCES "project" ("id")`, which `create` has SQLite enforce. `Option[Key[T]]` may be NULL. `p.key()` is a row's `Key`; `k.load(db)` reads the row it names, only when asked.
-- **Invariants.** Both keys are invariants that `verify` checks over the database's model (`Database.rows`, each row's table and key): `insert` requires each row its `Key` fields name to exist and its key to be new (unless SQLite gives it), `update` requires the first, and each says how the rows change. An insert naming a row that may not exist is reported by `verify` with a counterexample. At run time SQLite refuses it, and refuses to delete a row another names, both as `Constraint` errors.
-- **Checks.** A refinement becomes a `CHECK` where SQL can express it: comparisons, `+`, `-`, `*`, `byte_len(it)`, numbers, strings, `true`, `false`, `!`, `&&` and `||`. For a refinement joined by `&&`, the parts SQL can express become checks (`it != "" && !contains(it, "/")` checks `<> ''`). A record's own refinement (`where it.start <= it.end`) becomes a table `CHECK`. A literal default becomes the column's `DEFAULT`.
+- **Keys.** The key is written in the derive's block: `derive Table for Item { key code }`, or `key (shelf, slot)` for a key of several columns (a table `PRIMARY KEY`; such a key can't yet be loaded or deleted through a `Key`). Without a `key`, the key is the field `id`; a table with neither is an error. The default `id` key, when it is an integer, is SQLite's row id: `db.insert` ignores the `id` given (`TodoId(0)` by default) and returns the key the database gave. Any other key is inserted as given.
+- **References.** A field of type `Key[T]` (`project: Key[Project]`, where `Project` derives `Table` with a key of one integer or text column) is a foreign key: its column is `T`'s key column with `REFERENCES "project" ("id")`, which SQLite enforces. `Option[Key[T]]` may be NULL. `db.load(k)` reads the row a key names, only when asked.
+- **Checks.** A refinement becomes a `CHECK` where SQL can express it: comparisons, `+`, `-`, `*`, `byte_len(it)`, numbers, strings, `true`, `false`, `!`, `&&` and `||`. For a refinement joined by `&&`, the parts SQL can express become checks (`it != "" && !contains(it, "/")` checks `<> ''`). A record's own refinement (`where it.start <= it.end`) becomes a table `CHECK`. A `Real` column holds exact text (`0.1`, `1/3`), which SQL would compare as text, so no `CHECK` compares it: reading checks it. A literal default becomes the column's `DEFAULT`.
 - **Reading back.** Every row read is checked against the record's refinements again. A row that SQL accepted but that breaks one is an error value, `BadRow { table, message }`, never a fault.
-- Every operation returns a `Result[_, SqlError]` and runs on a `Database`, so tests can pass an in-memory database or a `mock`.
 
 ```rust
-from std.orm use Table, Compare, Rows
+from std.sqlite use Database
+from std.orm use Table, Compare
 
 type Todo = {
   id: TodoId = TodoId(0),
@@ -907,24 +939,23 @@ type Todo = {
 }
 derive Table for Todo
 
-Todo.schema().create(mut db)!                                // CREATE TABLE IF NOT EXISTS
-t := (Todo { title: "write docs", priority: 2 }).insert(mut db)!
-_ := (Todo { ..t, done: true }).update(mut db)!             // by key: whether it was there
-found := Todo.get(db, t.id)!                                  // Option[Todo]
-open := Todo.filter(Todo.done.eq(false).and(Todo.priority.le(3)))
-  .order_by(Todo.priority)
-  .limit(10)
-  .all(db)!
+mut db.create(Todo.table())!                                  // CREATE TABLE IF NOT EXISTS
+k := (mut db.insert(Todo { title: "write docs", priority: 2 }))!
+found := db.load(k)!                                          // Option[Todo]
+_ := (mut db.delete(k))!                                      // whether it was there
+open := db.select(
+  Todo.filter(Todo.done.eq(false).and(Todo.priority.le(3)))
+    .order_by(Todo.priority)
+    .limit(10),
+)!
 ```
 
 **Queries** are values: a `Query[Todo]`, whose condition is a `Cond[Todo]`.
 
-- Start with `Todo.query()` (every row) or `Todo.filter(c)`, refine with `filter`, `order_by`, `order_by_desc` and `limit`, and run with `all`, `first`, `count` or `delete`.
+- Start with `Todo.query()` (every row) or `Todo.filter(c)`, refine with `filter`, `order_by`, `order_by_desc` and `limit`, and run with `db.select`, `db.first`, `db.count` or `db.delete_where`.
 - A condition compares a column, named by its key path, with a value of the field's type: `eq` and `ne` (SQL's `IS` and `IS NOT`, so `Todo.due.eq(None)` matches NULL), and `lt`, `le`, `gt` and `ge` (an ordering against `None` matches no row). Conditions combine with `and`, `either` (`or` is a keyword) and `not`.
 - The checker sees the types through, so a value of another type, a column of another table, or a field the record doesn't have is an error.
-- Values are always passed as parameters (`"done" IS ?`), never as SQL text.
 - A `distinct` key compared in a query needs `impl Sql for TodoId` (returning `self.value`).
-- `Todo.schema()` describes the table (its name, columns and `sql()`), `t.values()` gives a record's values, and `Todo.from_row(r)` turns a row back into a record.
 
 See `examples/todos_db.strata`. Not supported: joins (a project's to-dos as a query), referencing a key of several columns, migrations (a changed record against an existing table), transactions as a scope, `LIKE` and `IN`, blobs, and reading a record's fields by column name.
 

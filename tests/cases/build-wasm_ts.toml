@@ -2,8 +2,8 @@
 # functions as stats.wasm, with stats.ts beside it (typed wrappers, a type
 # per record and union, the loader), called from TypeScript under node:
 # values both ways, an `Err` thrown as a StrataError with its value, a
-# refinement broken by an argument (an answer), a `requires` broken (a
-# fault, thrown; the next call works). The module imports nothing a host
+# refinement broken by an argument and a `requires` broken (answers, not
+# faults; the next call works). The module imports nothing a host
 # lacks. An unknown target and a package with nothing to export are
 # errors. Skipped without node, wasm-ld or wasm-opt.
 
@@ -40,8 +40,8 @@ ok   a pass
 ok   a fail
 ok   absent
 ok   a negative score is refused
-ok   clamp with lo > hi is a fault
-ok   calls work after a fault
+ok   clamp with lo > hi is refused
+ok   calls work after a refusal
 '''
 
 # (what the module imports: only the loader's host functions)

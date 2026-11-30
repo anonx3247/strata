@@ -1,0 +1,33 @@
+# core.real's functions are known by their paths (`core.real.real_add`),
+# not by their names starting with `real_`: a program's own `real_third`
+# is verified with `Real` as a number (its `/` and its result proven), and its own `real_split` has a
+# frame in the call stack a fault shows. Before, both were taken for
+# core.real's (a `Real` its record of parts, no frame).
+
+[[step]]
+save = "main.strata"
+text = '''
+/// A third of `x`, exactly.
+fn real_third(x: Real) -> Real {
+  x / 3
+}
+
+fn real_split(total: Int, parts: Int) -> Int {
+  total / parts
+}
+
+fn main() {
+  print(real_third(1.5))
+  print(real_split(6, 0))
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "real_third"]
+has = ["✓ real_third"]
+
+[[step]]
+strata = ["--file", "main.strata", "run"]
+fails = true
+stdout = "0.5\n"
+has = ["stack: main -> real_split"]

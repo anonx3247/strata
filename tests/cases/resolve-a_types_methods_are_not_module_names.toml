@@ -1,0 +1,46 @@
+# A type's own methods are reached through its values (`b.peek()`), not
+# as names of the module: `from m use peek` names nothing.
+
+[[step]]
+write = "p/strata.toml"
+text = 'name = "p"'
+
+[[step]]
+module = "m"
+into = "$TMP/p/"
+text = '''
+/// A box.
+pub type Boxed = { x: Int }
+
+impl Boxed {
+  fn peek(self) -> Int = self.x
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/p/"
+text = '''
+from m use Boxed
+
+fn main() {
+  print(Boxed { x: 4 }.peek())
+}
+'''
+
+[[step]]
+strata = ["run"]
+dir = "p"
+stdout = "4\n"
+
+[[step]]
+strata = ["--file", "p", "edit", "main"]
+text = '''
+from m use Boxed, peek
+
+fn main() {
+  print(peek(Boxed { x: 4 }))
+}
+'''
+fails = true
+has = ["module `m` has no `peek`"]

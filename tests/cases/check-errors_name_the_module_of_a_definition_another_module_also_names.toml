@@ -1,0 +1,53 @@
+# Two modules define `total`, `count` and a trait `Shape`: errors in module
+# `b`'s are labelled `b.total`, `b.count`, `b.Shape` by every pass (unknown
+# names, contracts, declarations), not `a.…`, the first module defining that
+# name.
+
+[[step]]
+write = "strata.toml"
+text = 'name = "labels"'
+
+[[step]]
+module = "a"
+into = "."
+text = '''
+pub fn total(xs: List[Int]) -> Int {
+  xs.fold(0, (a, b) -> a + b)
+}
+
+pub fn count(xs: List[Int]) -> Int {
+  len(xs)
+}
+
+pub trait Shape {
+  fn area(self) -> Int
+}
+'''
+
+[[step]]
+module = "b"
+into = "."
+text = '''
+pub trait Shape {
+  fn area(self, k: Int, k: Int) -> Int
+}
+
+pub fn count(xs: List[Int]) -> Int
+  ensures old(it) > 0 {
+  len(xs)
+}
+
+pub fn total(xs: List[Int]) -> Int {
+  undefined_thing(xs)
+}
+'''
+
+[[step]]
+strata = ["--file", ".", "check"]
+fails = true
+has = [
+  "error in b.total: unknown variable `undefined_thing`",
+  "error in b.count: `old it`",
+  "error in b.Shape: two parameters of `area` are named `k`",
+]
+lacks = ["error in a."]

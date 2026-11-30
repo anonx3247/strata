@@ -1,0 +1,25 @@
+# a negative literal as a receiver, `-0.0` among them, is written in
+# parentheses: `-0.0.abs()` would be `-(0.0.abs())`
+
+[[step]]
+save = "n.strata"
+text = '''
+fn main() {
+  print((-0.0).abs())
+  print((-5).abs())
+  print((-2.5).abs())
+}
+'''
+
+[[step]]
+strata = ["--file", "n.strata", "view", "main", "--proofs"]
+capture = "v1.st"
+has = ["print((-0.0).abs())", "print((-5).abs())", "print((-2.5).abs())"]
+
+[[step]]
+save = "m.strata"
+from_tmp = "v1.st"
+
+[[step]]
+strata = ["--file", "m.strata", "view", "main", "--proofs"]
+out_file = "v1.st"

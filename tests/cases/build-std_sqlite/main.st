@@ -1,4 +1,4 @@
-from std.sqlite use Sqlite, Database, Connection, SqlError, Null, sql
+from std.sqlite use Sqlite, Database, Connection, SqlError, Null, sql, Schema, SqlValue, KeyValue, Row, Selection, Filter
 
 from std.fs use Disk
 
@@ -61,7 +61,6 @@ fn errors(mut db: Database) {
   print(db.query("SELECT ?", [9223372036854775808]))
   print(db.query("SELECT ?", ["a" + chr(0) + "b"]))
   print(db.query("SELECT x'00ff'", []))
-  print(mut db.commit())
   print(mut db.run("CREATE TABLE item (x)"))
   match db.query("SELECT name, qty FROM item WHERE name = 'fig'", []) {
     Ok([r]) => print((r.text(1), r.int(1), r.int(2), r.float(0), r.bool(0))),
@@ -90,7 +89,11 @@ fn prepared(db: Connection) -> Result[(), SqlError] {
 
 /// A database in a file outlives its connection.
 fn in_a_file(sqlite: Sqlite, mut disk: Disk) -> Result[(), SqlError] {
-  _ := mut disk.remove("items.db")
+  // (no file yet is fine)
+  match mut disk.remove("items.db") {
+    Ok(_) => (),
+    Err(_) => (),
+  }
   mut db := sqlite.open("items.db")!
   (mut db.run("CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('kept')"))!
   print(db.autocommit())
@@ -99,7 +102,11 @@ fn in_a_file(sqlite: Sqlite, mut disk: Disk) -> Result[(), SqlError] {
   print(again.query("SELECT x FROM t", []))
   (mut again.close())!
   print(disk.exists("items.db"))
-  _ := mut disk.remove("items.db")
+  // (no file yet is fine)
+  match mut disk.remove("items.db") {
+    Ok(_) => (),
+    Err(_) => (),
+  }
   print(sqlite.open("no/such/folder/items.db"))
   Ok(())
 }
@@ -137,8 +144,56 @@ test "a test asks for SQLite" (sqlite: Sqlite) {
   assert two_items(sqlite) == Ok(2)
 }
 
-test "a mock database" {
-  db := mock Database
-  r := count(db)
-  assert r is Ok || r is Err
+/// A database that can't be reached: every operation is `Busy`, and it
+/// holds no rows.
+type Unreachable = { message: String = "unreachable" }
+
+impl Database for Unreachable {
+  model rows = no_rows(self)
+
+  fn create_table(mut self, schema: Schema) -> Result[(), SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn insert_row(mut self, schema: Schema, values: List[SqlValue]) -> Result[KeyValue, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn update_row(mut self, schema: Schema, values: List[SqlValue]) -> Result[Bool, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn delete_row(mut self, schema: Schema, key: List[SqlValue]) -> Result[Bool, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn load_row(self, schema: Schema, key: List[SqlValue]) -> Result[Option[Row], SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn select_rows(self, schema: Schema, selection: Selection) -> Result[List[Row], SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn count_rows(self, schema: Schema, filter: Option[Filter]) -> Result[Natural, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn delete_rows(mut self, schema: Schema, filter: Option[Filter]) -> Result[Natural, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn execute(mut self, sql: String, params: List[SqlValue]) -> Result[Int, SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn query(self, sql: String, params: List[SqlValue]) -> Result[List[Row], SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn run(mut self, sql: String) -> Result[(), SqlError] {
+    Err(Busy { message: self.message })
+  }
+  fn last_insert_id(self) -> Int {
+    0
+  }
+}
+
+/// The rows of a database that can't be reached: none.
+fn no_rows(_d: Unreachable) -> Set[(String, KeyValue)] {
+  Set[(String, KeyValue)] {}
+}
+
+test "a database that can't be reached" {
+  assert count(Unreachable {}) is Err
 }

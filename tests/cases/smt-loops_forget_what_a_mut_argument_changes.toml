@@ -1,0 +1,54 @@
+# A variable passed `mut` in a loop is changed by it, whichever trait
+# declares the method first: `three`'s counter is not kept at 0.
+
+[[step]]
+save = "t.strata"
+text = '''
+type Counter = { n: Int }
+
+/// Reads a counter.
+trait Reader {
+  fn take(self, c: Counter) -> Int
+}
+
+/// Bumps a counter.
+trait Bumper {
+  fn take(self, mut c: Counter)
+}
+
+type Look = { k: Int }
+
+impl Reader for Look {
+  fn take(self, c: Counter) -> Int {
+    c.n
+  }
+}
+
+type Bump = { k: Int }
+
+impl Bumper for Bump {
+  fn take(self, mut c: Counter) {
+    c.n = c.n + 1
+  }
+}
+
+/// Bumps three times (wrongly claimed to leave the counter as it was).
+fn three(b: Bump) -> Int ensures it == 0 {
+  mut c := Counter { n: 0 }
+  mut i := 0
+  while i < 3 {
+    b.take(mut c)
+    i += 1
+  }
+  c.n
+}
+
+fn main() {
+  print(three(Bump { k: 0 }))
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache", "--cross-check", "0", "--cases", "0", "three"]
+fails = true
+has = ["✗ three                    Ensures violation (found by the solver)"]

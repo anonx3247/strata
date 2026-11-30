@@ -1,0 +1,93 @@
+# Match coverage is checked when an arm has a condition the checker can't
+# decide (the condition is taken to match all it might: a value no arm can
+# match is still missing), past twelve columns, and by variant of the sum
+# it belongs to, not by short name.
+
+[[step]]
+save = "p.strata"
+text = '''
+fn even(n: Int) -> Bool = n % 2 == 0
+
+fn guarded(p: (Bool, Int)) -> Int {
+  match p {
+    (true, where even(it)) => 1,
+    (true, _) => 2,
+  }
+}
+
+fn deep(
+  t: (Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool),
+) -> Int {
+  match t {
+    (true, _, _, _, _, _, _, _, _, _, _, _, _, true) => 1,
+  }
+}
+
+fn fine(n: Int) -> String {
+  match n {
+    where even(it) => "even",
+    _ => "odd",
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "p.strata", "check"]
+fails = true
+has = [
+  "error in guarded: non-exhaustive match on `(Bool, Int)`: `(false, _)` is not covered",
+  "error in deep: non-exhaustive match on `(Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool, Bool)`: `(true, _, _, _, _, _, _, _, _, _, _, _, _, false)` is not covered",
+]
+lacks = [
+  "error in fine",
+]
+
+[[step]]
+write = "q/strata.toml"
+text = 'name = "q"'
+
+[[step]]
+module = "a"
+into = "$TMP/q/"
+text = '''
+pub type Box =
+  | Empty
+  | Full(Int)
+'''
+
+[[step]]
+module = "b"
+into = "$TMP/q/"
+text = '''
+pub type Bag =
+  | Empty
+  | Many(Int)
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/q/"
+text = '''
+use a
+use b
+
+type Either = a.Box | b.Bag
+
+pub fn size(e: Either) -> Int {
+  match e {
+    a.Empty => 0,
+    a.Full(n) => n,
+    b.Many(n) => n,
+  }
+}
+
+fn main() {}
+'''
+
+[[step]]
+strata = ["check"]
+dir = "q"
+fails = true
+has = [
+  "error in size: non-exhaustive match on `a.Box | b.Bag`: `b.Empty` is not covered",
+]

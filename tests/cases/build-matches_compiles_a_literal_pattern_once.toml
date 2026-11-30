@@ -1,0 +1,15 @@
+# `matches` with a literal pattern a DFA can match runs the DFA, built while
+# compiling: 600,000 calls take 0.6 s. A version that parsed and compiled
+# the pattern on every call, then ran the Pike VM, took 8 s, past the limit
+# of 3 s here. `\b` needs the Pike VM.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["perl", "-e", "alarm 3; exec @ARGV", "./prog"]
+stdout = "300000 300000\nfalse\ntrue\ntrue\n"

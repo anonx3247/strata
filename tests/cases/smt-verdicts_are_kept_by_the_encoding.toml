@@ -1,0 +1,60 @@
+# verify's verdicts are kept under the encoding chosen too: `reply`,
+# proven with `STRATA_QUANTIFIERS=forall`, is not then reported proven
+# (cached) by a run with the default encoding, which needs a lemma for it.
+
+[[step]]
+save = "t.strata"
+text = '''
+/// A message of a conversation with a model.
+type Message =
+  | User(String)
+  | Assistant { text: String, calls: List[String] }
+  | ToolResult { id: String, output: String }
+
+/// Message `i` (an empty user message past the end: total, for contracts).
+fn msg(ms: List[Message], i: Int) -> Message {
+  get(ms, i) ?? User("")
+}
+
+/// The tool calls message `m` makes.
+fn calls_of(m: Message) -> List[String] {
+  match m {
+    Assistant { calls, .. } => calls,
+    _ => [],
+  }
+}
+
+/// Whether message `i` is a tool result answering a call made before it.
+fn answers(ms: List[Message], i: Int) -> Bool {
+  match msg(ms, i) {
+    ToolResult { id, .. } => any(0..i, j -> any(calls_of(msg(ms, j)), c -> c == id)),
+    _ => true,
+  }
+}
+
+/// Every tool result answers some earlier call.
+type Conversation = List[Message] where all(0..len(it), i -> answers(it, i))
+
+/// The result of a call an earlier message made.
+fn reply(c: Conversation, k: Int, out: String) -> Conversation
+  requires 0 <= k && k < len(c) && len(calls_of(msg(c, k))) > 0 {
+  match c[k] {
+    Assistant { calls, .. } => c + [ToolResult { id: calls[0], output: out }],
+    _ => c,
+  }
+}
+
+fn main() {
+  print(len(reply([Assistant { text: "", calls: ["a"] }], 0, "x")))
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "reply"]
+env = { STRATA_QUANTIFIERS = "forall" }
+has = ["✓ reply                    proven (3 checks)"]
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "reply"]
+has = ["~ reply "]
+lacks = ["(cached)"]

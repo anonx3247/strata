@@ -1,0 +1,34 @@
+# a `select` or `race` arm keeps its comments, written above it as a match
+# arm's are
+
+[[step]]
+save = "s.strata"
+text = '''
+fn main() {
+  (tx, rx) := channel()
+  tx.send(1) except { () }
+  tx.close()
+  select {
+    // the value sent
+    rx.recv() as x => print(x), // printed
+  }
+  r := race {
+    // the first to finish
+    spawn 1 => 1,
+  }
+  print(r)
+}
+'''
+
+[[step]]
+strata = ["--file", "s.strata", "view", "main", "--proofs"]
+capture = "v1.st"
+has = ["    // the value sent\n    // printed\n    rx.recv() as x", "    // the first to finish\n    spawn 1 => 1"]
+
+[[step]]
+save = "t.strata"
+from_tmp = "v1.st"
+
+[[step]]
+strata = ["--file", "t.strata", "view", "main", "--proofs"]
+out_file = "v1.st"
