@@ -6,23 +6,18 @@ use tree.{
   Key,
   NodeKey,
   Definition,
-  DefinitionForm,
   Expression,
-  ExpressionForm,
   Target,
   Argument,
   Parameter,
   ParameterMode,
-  FieldValue,
   Statement,
   Pattern,
-  PatternForm,
   FieldPattern,
   Arm,
   Field,
   TypeParameter,
   Contract,
-  ContractForm,
   LiteralNumber,
   Alternatives,
   And,
@@ -115,17 +110,15 @@ use tree.{
   Witness,
 }
 
-use program.{Package, PackageModule, Problem}
+use program.{Package, Problem}
 
 use lab_primitives.{
   Primitive,
-  NativeName,
   primitives,
   native_names,
   is_integer_name,
   lab_prelude,
   start_lines,
-  Ending,
   EndsPlain,
   EndsWithCode,
   EndsWithResult,
@@ -412,7 +405,7 @@ fn add_definition(
               slice(
                   trait_name,
                   0,
-                  max(byte_len(trait_name) - 1, 0),
+                  max(0, byte_len(trait_name) - 1),
                 )
                 + "["
                 + argument_name

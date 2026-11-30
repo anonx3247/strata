@@ -13,7 +13,6 @@ use tree.{
   ModulePath,
   Id,
   Expression,
-  ExpressionForm,
   Integer,
   Text,
   Local,
@@ -72,7 +71,6 @@ use tree.{
   Debug,
   Evaluate,
   Pattern,
-  PatternForm,
   Wildcard,
   Binding,
   LiteralPattern,
@@ -152,7 +150,6 @@ use written.{
   MarkedMove,
   Operator,
   OperatorNegate,
-  OperatorEqual,
   CoreItem,
   CoreOk,
   CoreErr,
@@ -172,7 +169,6 @@ use written.{
   WrittenFieldGiven,
   WrittenFieldSpread,
   WrittenStatement,
-  WrittenStatementForm,
   WrittenBind,
   WrittenAssign,
   WrittenWhile,
@@ -189,7 +185,6 @@ use written.{
   WrittenCalc,
   WrittenDecide,
   WrittenPattern,
-  WrittenPatternForm,
   WrittenWildcard,
   WrittenBinding,
   WrittenLiteralPattern,
@@ -199,13 +194,11 @@ use written.{
   WrittenTuplePattern,
   WrittenTypeTest,
   WrittenAlternatives,
-  WrittenFieldPattern,
   WrittenArm,
   WrittenField,
 }
 
 use world.{
-  World,
   Type,
   TypeNamed,
   TypeRecord,
@@ -225,12 +218,8 @@ use world.{
   ConstantEntry,
   TestEntry,
   LawEntry,
-  TypeInfo,
-  PrimitiveShape,
-  RecordShape,
   TupleShape,
   SumShape,
-  RefinementShape,
   DistinctShape,
   FieldInfo,
   MemberInfo,
@@ -252,12 +241,10 @@ use world.{
   fields_of,
   structural_key,
   structural_id,
-  unrefined,
   no_key,
 }
 
 use builtin_keys.{
-  CoreKeys,
   OperatorMethod,
   IntegerType,
   integer_type,
@@ -275,10 +262,8 @@ use patterns.{
   ShapeFields,
   ShapeEither,
   ShapeField,
-  Constructor,
   MemberConstructor,
   TupleConstructor,
-  RecordConstructor,
   LiteralConstructor,
   ListConstructor,
   uncovered,
@@ -288,7 +273,6 @@ use patterns.{
 use state.{
   State,
   LocalBinding,
-  GenericBinder,
   Fact,
   PendingLiteral,
   DeferredOperator,
@@ -300,7 +284,6 @@ use state.{
   count_node,
   name_node,
   comment,
-  document,
   variable,
   find_local,
   bind_local,
@@ -608,6 +591,49 @@ fn impls_taking(
               }
               index += 1
             }
+            if !taken
+              && len(info.parameters) == len(_operands)
+              && len(_operands) > 1 {
+              solver = _state.solver
+              backwards := fresh_in(mut solver, info.generics)
+              mut operand_place := len(_operands) - 1
+              mut fitted := true
+              while operand_place >= 0 {
+                wanted := if operand_place == 0 && info.has_self {
+                  Some(substitute(implementation.target, backwards))
+                } else {
+                  match get(info.parameters, operand_place) {
+                    Some(parameter) => Some(substitute(parameter._type, backwards)),
+                    None => None,
+                  }
+                }
+                match wanted {
+                  Some(declared_wanted) => if fitted {
+                    fitted = types.fits(
+                      mut solver,
+                      _state.world,
+                      _state.core,
+                      get(_operands, operand_place) or _target,
+                      declared_wanted,
+                    )
+                  },
+                  None => {
+                    fitted = false
+                  },
+                }
+                operand_place -= 1
+              }
+              if fitted {
+                mut found.push(
+                  ImplChoice {
+                    definition: own_method,
+                    parameters: keys,
+                    result: substitute(info.result, backwards),
+                    solver,
+                  },
+                )
+              }
+            }
             if taken {
               mut found.push(
                 ImplChoice {
@@ -695,12 +721,51 @@ fn parameter_keys(_state: State, _method: Key) -> List[Key] {
   keys
 }
 
-pub fn unit() -> Type {
-  TypeTuple { elements: [] }
+/// Gives `Never` to each type still to be found inside a type: for a place
+/// nothing reads, as what a law's `!` would return.
+pub fn close_unknowns(mut _state: State, _declared: Type) {
+  match resolve(_state.solver, _declared) {
+    TypeNamed { arguments, .. } => {
+      for argument in arguments {
+        close_unknowns(mut _state, argument)
+      }
+    },
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        close_unknowns(mut _state, field._type)
+      }
+    },
+    TypeTuple { elements } => {
+      for element in elements {
+        close_unknowns(mut _state, element)
+      }
+    },
+    TypeSum { members } => {
+      for member in members {
+        close_unknowns(mut _state, member)
+      }
+    },
+    TypeFunction { parameters, result } => {
+      for parameter in parameters {
+        close_unknowns(mut _state, parameter._type)
+      }
+      close_unknowns(mut _state, result)
+    },
+    TypeRefined { base, .. } => close_unknowns(mut _state, base),
+    TypeGeneric { .. } => (),
+    TypeVariable { index } => {
+      right := never(_state)
+      _ := unify(mut _state, TypeVariable { index }, right)
+    },
+  }
 }
 
 fn never(_state: State) -> Type {
   named(_state.core.never)
+}
+
+pub fn unit() -> Type {
+  TypeTuple { elements: [] }
 }
 
 fn boolean(_state: State) -> Type {
@@ -3780,6 +3845,54 @@ fn method_call(
   if is_never(_state, _receiver._type) {
     return failed(mut _state, _position)
   }
+  if is_open_literal(_state, _receiver._type) {
+    mut taken: List[MethodChoice] = []
+    for choice in methods_of(mut _state, _receiver._type, _name, _only) {
+      mut trial := _state
+      mut trial.solver = choice.solver
+      _ := call_function(
+        mut trial,
+        _position,
+        choice.info,
+        choice.instantiation,
+        choice.target,
+        _receiver,
+        _call_mark,
+        _arguments,
+      )
+      if len(trial.problems) == len(_state.problems)
+        && choice.info.has_self {
+        mut taken.push(choice)
+      }
+    }
+    if len(taken) > 1 {
+      mut plain: List[MethodChoice] = []
+      for choice in taken {
+        if settled(choice.solver, _receiver._type) == named(_state.core.int)
+          || settled(choice.solver, _receiver._type) == named(_state.core.real) {
+          mut plain.push(choice)
+        }
+      }
+      if len(plain) == 1 {
+        taken = plain
+      }
+    }
+    if len(taken) == 1 {
+      for choice in taken {
+        mut _state.solver = choice.solver
+        return call_function(
+          mut _state,
+          _position,
+          choice.info,
+          choice.instantiation,
+          choice.target,
+          _receiver,
+          _call_mark,
+          _arguments,
+        )
+      }
+    }
+  }
   choices := methods_of(mut _state, _receiver._type, _name, _only)
   if len(choices) > 1 {
     mut homes: List[String] = []
@@ -4793,7 +4906,11 @@ fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
     },
     WrittenDebug { value } => Debug { value: infer(mut _state, value, None).expression },
     WrittenEvaluate { value } => {
-      typed := infer(mut _state, value, None)
+      typed := if value.form is (WrittenHole { .. }) {
+        infer(mut _state, value, unit())
+      } else {
+        infer(mut _state, value, None)
+      }
       require_unit(
         mut _state,
         value.position,
@@ -4809,7 +4926,11 @@ fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
       }
       Simplify { laws: stored_laws, _once: once_ }
     },
-    WrittenFact { _law: used } => tree.Fact { _law: infer(mut _state, used, None).expression },
+    WrittenFact { _law: used } => tree.Fact { _law: if used.form is (WrittenHole { .. }) {
+      infer(mut _state, used, unit()).expression
+    } else {
+      infer(mut _state, used, None).expression
+    } },
     WrittenUnfold { functions } => {
       mut keys: List[Key] = []
       for function in functions {
@@ -5784,7 +5905,26 @@ fn assignment(
       }
       subject := infer(mut _state, base, None)
       key := index_key(mut _state, _place.position, items)
-      given := infer(mut _state, _value, None)
+      mut trial := _state
+      read := operator_call(
+        mut trial,
+        _position,
+        _state.core.index_at,
+        [subject, key],
+      )
+      given := if len(trial.problems) == len(_state.problems) {
+        element := settled(trial.solver, read._type)
+        if has_variable(element) {
+          infer(mut _state, _value, None)
+        } else {
+          Typed {
+            expression: check(mut _state, _value, element),
+            _type: element,
+          }
+        }
+      } else {
+        infer(mut _state, _value, None)
+      }
       method := _state.core.index_set
       Evaluate { value: operator_call(
         mut _state,
@@ -6242,6 +6382,27 @@ fn matching(
   mut declared: Option[Type] = _expected
   mut conditions := false
   subject_type := settled(_state.solver, subject._type)
+  from_sugar := match get(_arms, 0) {
+    Some(first_arm) => match first_arm.pattern {
+      Some(first_pattern) => match first_pattern.form {
+        WrittenNamedPattern { arguments, .. } => match get(arguments, 0) {
+          Some(inner) => match inner.form {
+            WrittenBinding { name: first_name, .. } => first_name == "0value",
+            _ => false,
+          },
+          None => false,
+        },
+        _ => false,
+      },
+      None => false,
+    },
+    None => false,
+  }
+  matched_against := if from_sugar {
+    as_sum(_state.world, top(_state, subject._type))
+  } else {
+    subject._type
+  }
   mut remaining := subject._type
   for arm in _arms {
     arm_mark := len(_state.locals)
@@ -6249,7 +6410,7 @@ fn matching(
       Some(pattern_written) => {
         left := match pattern_written.form {
           WrittenBinding { .. } => remaining,
-          _ => subject._type,
+          _ => matched_against,
         }
         pattern_node(mut _state, pattern_written, left, false)
       },
@@ -6267,7 +6428,8 @@ fn matching(
         }
       },
     }
-    if !is_never(_state, subject._type)
+    if !from_sugar
+      && !is_never(_state, subject._type)
       && !reachable(
         _state.world,
         _state.core,
@@ -6315,13 +6477,13 @@ fn matching(
       Some(wanted) => coerce(mut _state, body, wanted, arm.body.position),
       None => {
         declared = match declared {
-          Some(earlier) => branch_type(
+          Some(earlier) => Some(branch_type(
             mut _state,
             arm.body.position,
             earlier,
             body._type,
-          ),
-          None => body._type,
+          )),
+          None => Some(body._type),
         }
         body.expression
       },

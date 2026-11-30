@@ -6,7 +6,6 @@ use tree.{
   Key,
   Id,
   Definition,
-  DefinitionForm,
   Function,
   Extern,
   TypeDefinition,
@@ -17,7 +16,6 @@ use tree.{
   Constant,
   Law,
   Expression,
-  ExpressionForm,
   Global,
   Local,
   SelfType,
@@ -32,7 +30,6 @@ use tree.{
   Hole,
   Parameter,
   Field,
-  TypeParameter,
 }
 
 use world.{
@@ -276,7 +273,10 @@ fn read_definition(
           }
           SumShape { members: read }
         },
-        Refinement { base: refined, .. } => RefinementShape { base: stored_type(base, refined)! },
+        Refinement { base: refined, .. } => match refined.form {
+          RecordType { fields, .. } => RecordShape { fields: stored_fields(base, fields)! },
+          _ => RefinementShape { base: stored_type(base, refined)! },
+        },
         _ => if is_distinct {
           DistinctShape { underlying: stored_type(base, value)! }
         } else {

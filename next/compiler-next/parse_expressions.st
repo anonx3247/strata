@@ -3,6 +3,8 @@
 //! Patterns: SPEC.md section 2.5.
 //! Statements, blocks and proofs: SPEC.md sections 2.8 and 8.4.
 
+use parse_cursor
+
 use parse_cursor.{
   Parser,
   start,
@@ -207,7 +209,6 @@ use token.{
   DocCommentToken,
   Punctuation,
   Newline,
-  End,
   FormatText,
   Interpolation,
 }
@@ -2373,6 +2374,17 @@ fn parse_statement_form(
     1
   } else {
     0
+  }
+  match parse_cursor.peek_at(_p, offset).kind {
+    Keyword(word) => if word != "self"
+      && (punctuation_ahead(_p, offset + 1, ":")
+        || punctuation_ahead(_p, offset + 1, ":=")) {
+      return ParseError {
+        position: parse_cursor.peek_at(_p, offset).position,
+        message: f"`{word}` is a keyword: a variable takes another name",
+      }
+    },
+    _ => (),
   }
   if identifier_ahead(_p, offset)
     && punctuation_ahead(_p, offset + 1, ":") {

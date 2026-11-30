@@ -5,17 +5,13 @@
 use tree.{
   Module,
   ModulePath,
-  Import,
   WholeModule,
   Names,
   Key,
-  Id,
   Definition,
-  DefinitionForm,
   Impl,
   Conflict,
   Expression,
-  NodeKey,
 }
 
 use bytes.{Byte}

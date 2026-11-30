@@ -253,6 +253,10 @@ pub fn expect_identifier(
       advance(mut _p)
       name
     },
+    Keyword(word) => ParseError {
+      position: here(_p),
+      message: f"expected {_what}, found the keyword `{word}`: a keyword is never a name, so this takes another one",
+    },
     _ => unexpected(_p, _what),
   }
 }

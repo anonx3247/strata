@@ -4,13 +4,11 @@ use tree
 
 use tree.{
   Module,
-  Key,
   Id,
   Import,
   WholeModule,
   Names,
   Definition,
-  DefinitionForm,
   Function,
   Extern,
   TypeDefinition,
@@ -27,43 +25,25 @@ use tree.{
   TupleType,
   Refinement,
   Block,
-  Parameter,
-  ParameterMode,
-  Plain,
-  Mutable,
   TypeParameter,
   Contract,
-  ContractForm,
   Requires,
   Ensures,
   Decreases,
-  ForeignLanguage,
   C,
   Rust,
   Python,
   TypeScript,
-  ModelDeclaration,
-  ModelValue,
-  LawProof,
 }
 
 use program.{Package, PackageModule}
 
-use walk.{
-  Node,
-  DefinitionNode,
-  ExpressionNode,
-  ParameterNode,
-  TypeParameterNode,
-  ContractNode,
-  size,
-}
+use walk.{DefinitionNode, ParameterNode, TypeParameterNode, ContractNode, size}
 
 use layout.{
   Document,
   Words,
   Sequence,
-  Group,
   Nested,
   Forced,
   Blank,
@@ -85,7 +65,6 @@ use print_scope.{
   with_results,
   name_of_id,
   name_of_key,
-  written_name,
   path_text,
   is_core_global,
   local_name,
@@ -98,7 +77,7 @@ use print_scope.{
   expression_size,
 }
 
-use sugar_readers.{Placed, placed, placed_in_order, is_unit}
+use sugar_readers.{Placed, placed, placed_in_order}
 
 use print_expressions.{
   Place,
@@ -118,7 +97,6 @@ use print_expressions.{
   parameter_index,
   mode_mark,
   declares_members,
-  expecting,
 }
 
 /// Where a definition stands.

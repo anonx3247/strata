@@ -14,7 +14,6 @@ use tree.{
   Names,
   ImportedName,
   Definition,
-  Expression,
   Global,
   Call,
   Static,
@@ -27,14 +26,12 @@ use tree.{
   RecordPattern,
   Impl,
   TypeDefinition,
-  Function,
   Trait,
 }
 
 use written.{
   WrittenModule,
   WrittenImport,
-  WrittenDefinition,
   WrittenDefinitionForm,
   WrittenFunction,
   WrittenExtern,
@@ -76,7 +73,6 @@ use world.{
   flattened_members,
   ImplInfo,
   substitute,
-  substitute_all,
   no_key,
   RecordShape,
   TupleShape,
@@ -103,7 +99,7 @@ use read.{read_names, read_module}
 
 use number.{nodes, node_count}
 
-use walk.{Node, ExpressionNode, PatternNode}
+use walk.{ExpressionNode, PatternNode}
 
 use state.{
   State,
@@ -657,6 +653,7 @@ fn open_module(
     aliases,
     prelude: Dict {},
     _law: [],
+    used_names: [],
   }
   mut state := new_state(
     empty_world(),
@@ -722,7 +719,13 @@ fn declare_module(
       mut aliases.insert(name, alias)
     }
   }
-  mut state.module_scope = ModuleScope { ...state.module_scope, aliases, prelude, _law: [] }
+  mut state.module_scope = ModuleScope {
+    ...state.module_scope,
+    aliases,
+    prelude,
+    _law: [],
+    used_names: [],
+  }
   mut state.expressions = _expressions
   mut state.next_id = _work.first_free_id
   mut state.names = _work.opened_names
@@ -887,6 +890,20 @@ fn finish_module(_work: Work, _seen: World, _core: CoreKeys) -> Work {
           f"the import of `{join(written.path, ".")}` is used nowhere",
         ),
       )
+    } else {
+      for item in written.names or [] {
+        given := item.alias or item.name
+        if state.module_scope.imported.contains(given)
+          && !contains(state.module_scope.used_names, given) {
+          mut state.problems.push(
+            problem(
+              _work.path,
+              item.position,
+              f"the import of `{given}` is used nowhere",
+            ),
+          )
+        }
+      }
     }
     place += 1
   }
