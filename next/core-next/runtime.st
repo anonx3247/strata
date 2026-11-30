@@ -7,6 +7,25 @@ pub fn word_of[T](_value: T) -> s64 { ?primitive }
 /// The value a word holds.
 pub fn value_of[T](_word: s64) -> T { ?primitive }
 
+/// A hash of a value, never negative: equal values have the same. The backend makes it from the value's type.
+pub fn hash_of[T](_value: T) -> s64 { ?primitive }
+
+extern c fn strata_hash_mix(_hash: s64, _word: s64) -> s64
+  ensures it >= 0
+
+/// A hash and one more word, mixed into a hash.
+pub fn runtime_hash_mix(_hash: s64, _word: s64) -> s64 {
+  strata_hash_mix(_hash, _word)
+}
+
+extern c fn strata_text_hash(_text: s64) -> s64
+  ensures it >= 0
+
+/// A hash of a text's bytes.
+pub fn runtime_text_hash(_text: s64) -> s64 {
+  strata_text_hash(_text)
+}
+
 extern c fn strata_allocate(_words: s64) -> s64
   requires _words >= 0
   ensures it != 0

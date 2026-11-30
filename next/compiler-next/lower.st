@@ -6,7 +6,7 @@ use tree.{
   TypeDefinition, Constant,
   Integer, Text, Local, Global, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral,
   FieldAccess, TupleElement, Block, If, Match, Return, Break, Continue, And, Or, Implies, Iff, Not, Is, It, Comptime,
-  RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole, Refinement,
+  RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole, Refinement, TypeApplication,
   Static, Value, Small, Mutable,
   Bind, Assign, While, For, Assert, Evaluate,
   Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives,
@@ -26,7 +26,7 @@ use lower_index.{
   build_index, module_text, key_text, tag_limit, head_key, core_key, entry_of, name_of,
 }
 use lower_layout.{FunctionLayout, Interface, PlacedType, interfaces, function_layouts, constant_value_start, impl_type_parameters, type_definition_parameters, type_value_start, field_types}
-use lower_numbers.{IntegerCall, RuntimeCall, SameWord, CheckedConversion, integer_primitive}
+use lower_numbers.{IntegerCall, RuntimeCall, SameWord, CheckedConversion, integer_primitive, integer_kind}
 use lower_types.{RecordField, unknown_type, substituted, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
 
 /// Where a variable's word is: in a slot of its own, or at the address a slot holds (a `mut` parameter).
@@ -54,6 +54,12 @@ type InstanceKind =
   | EqualInstance { subject: Expression }
   /// Whether a value is in a named refinement.
   | RefinementInstance
+  /// The structural hash of the type `subject`.
+  | HashInstance { subject: Expression }
+  /// The structural text of the type `subject`.
+  | TextInstance { subject: Expression }
+  /// `<` of the type `subject` as a function value's routine.
+  | LessInstance { subject: Expression }
 
 /// A routine to make: a function for type arguments, a constant, or a generated function.
 type Instance = { name: String, home: Home, arguments: List[Expression], kind: InstanceKind }
@@ -301,6 +307,269 @@ fn core_routine(mut _l: Lowering, _module: String, _name: String, _arguments: Li
   "strata$tag"
 }
 
+/// Asks for a routine the backend generates for a type; its name.
+fn request_generated(mut _l: Lowering, _stem: String, _subject: Expression, _kind: InstanceKind) -> String {
+  module := _l.module
+  request(mut _l, Instance {
+    name: _stem + "<" + type_key(_subject) + ">",
+    home: Home { module, top: Definition { id: 1, public: false, form: Constant { _type: _subject, value: _subject } }, method: 0 },
+    arguments: [],
+    kind: _kind,
+  })
+}
+
+/// Whether a type is the one core declares with a name: `is_core(l, type, "text", "String")`.
+fn is_core(_l: Lowering, _type: Expression, _module: String, _name: String) -> Bool {
+  same_key(head_key(_type), core_key(_l.index, _module, _name))
+}
+
+/// The hash of a value of a type, a word that is never negative.
+fn hash_value(mut _l: Lowering, mut _f: Frame, _type: Expression, _value: Int) -> Int {
+  if is_core(_l, _type, "text", "String") {
+    return foreign_call(mut _l, mut _f, "strata_text_hash", [_value])
+  }
+  integer := match head_key(_type) {
+    Some(key) => key.module.package == "core" && integer_kind(name_of(_l.index, key)) is Some,
+    None => false,
+  }
+  if integer {
+    seed := constant(mut _f.builder, 17)
+    return foreign_call(mut _l, mut _f, "strata_hash_mix", [seed, _value])
+  }
+  routine := request_generated(mut _l, "strata$hash", _type, HashInstance { subject: _type })
+  word(mut _f.builder, CallNamed { function: routine, arguments: [_value] })
+}
+
+/// Mixes the word at `offset` of the block the routine's parameter holds, a value of `type`, into the hash in `total`.
+fn hash_part(mut _l: Lowering, mut _f: Frame, _total: Int, _type: Expression, _offset: Int) {
+  held := word(mut _f.builder, Load { address: 0, offset: _offset })
+  part := hash_value(mut _l, mut _f, _type, held)
+  before := read_slot(mut _f, _total)
+  mixed := foreign_call(mut _l, mut _f, "strata_hash_mix", [before, part])
+  effect(mut _f.builder, WriteSlot { slot: _total, value: mixed })
+}
+
+fn hash_payload(mut _l: Lowering, mut _f: Frame, _total: Int, _payload: Expression) {
+  match _payload.form {
+    RecordType { fields, .. } => {
+      mut offset := 1
+      for field in fields {
+        hash_part(mut _l, mut _f, _total, field._type, offset)
+        offset += 1
+      }
+    },
+    TupleType { elements } => {
+      mut offset := 1
+      for element in elements {
+        hash_part(mut _l, mut _f, _total, element, offset)
+        offset += 1
+      }
+    },
+    _ => hash_part(mut _l, mut _f, _total, _payload, 1),
+  }
+}
+
+/// The structural hash of a type: its values' tag and parts mixed, so that equal values have one hash. A list's is its items'.
+fn lower_hash_instance(mut _l: Lowering, _instance: Instance, _subject: Expression) {
+  enter(mut _l, _instance)
+  mut f := new_frame(_instance.name, 1)
+  seed := constant(mut f.builder, 7)
+  total := kept(mut f, seed)
+  if is_core(_l, _subject, "collections", "List") {
+    element := type_arguments(_subject)
+    length := core_routine(mut _l, "collections", "List.len", element)
+    item := core_routine(mut _l, "collections", "List.item", element)
+    count := word(mut f.builder, CallNamed { function: length, arguments: [0] })
+    limit := kept(mut f, count)
+    zero := constant(mut f.builder, 0)
+    counter := kept(mut f, zero)
+    head := new_block(mut f.builder)
+    inside := new_block(mut f.builder)
+    after := new_block(mut f.builder)
+    end_block(mut f.builder, Jump { block: head }, head)
+    now := read_slot(mut f, counter)
+    bound := read_slot(mut f, limit)
+    more := emit(mut f.builder, Bit, Compare { comparison: LessSigned, left: now, right: bound })
+    end_block(mut f.builder, Branch { condition: more, then: inside, otherwise: after }, inside)
+    position := read_slot(mut f, counter)
+    held := word(mut f.builder, CallNamed { function: item, arguments: [0, position] })
+    part := hash_value(mut _l, mut f, element.get(0) or unknown_type(), held)
+    before := read_slot(mut f, total)
+    mixed := foreign_call(mut _l, mut f, "strata_hash_mix", [before, part])
+    effect(mut f.builder, WriteSlot { slot: total, value: mixed })
+    again := read_slot(mut f, counter)
+    one := constant(mut f.builder, 1)
+    next := word(mut f.builder, WordArithmetic { operator: WrappingAdd, left: again, right: one })
+    effect(mut f.builder, WriteSlot { slot: counter, value: next })
+    end_block(mut f.builder, Jump { block: head }, after)
+  } else {
+    match _subject.form {
+      TupleType { elements } => {
+        if elements.len() > 0 {
+          hash_payload(mut _l, mut f, total, _subject)
+        }
+      },
+      RecordType { .. } => {
+        mut offset := 1
+        for field in record_fields(_l.index, _l.source, _subject) or [] {
+          hash_part(mut _l, mut f, total, field.declared, offset)
+          offset += 1
+        }
+      },
+      _ => {
+        mut shapes: List[MemberShape] = []
+        member_shapes(_l, _subject, mut shapes)
+        if shapes.len() == 0 {
+          report(mut _l, f"a hash of the type {type_key(_subject)}, whose values the backend cannot hash")
+        }
+        own := tag_of(mut f, 0)
+        before := read_slot(mut f, total)
+        mixed := foreign_call(mut _l, mut f, "strata_hash_mix", [before, own])
+        effect(mut f.builder, WriteSlot { slot: total, value: mixed })
+        for shape in shapes {
+          match shape.payload {
+            Some(payload) => {
+              held := tag_of(mut f, 0)
+              wanted := constant(mut f.builder, shape.tag)
+              bit := emit(mut f.builder, Bit, Compare { comparison: Equal, left: held, right: wanted })
+              here := new_block(mut f.builder)
+              other := new_block(mut f.builder)
+              end_block(mut f.builder, Branch { condition: bit, then: here, otherwise: other }, here)
+              hash_payload(mut _l, mut f, total, payload)
+              end_block(mut f.builder, Jump { block: other }, other)
+            },
+            None => {},
+          }
+        }
+      },
+    }
+  }
+  result := read_slot(mut f, total)
+  finish_frame(mut _l, mut f, result)
+  return_frame(mut _l, mut f)
+}
+
+/// `<` of a type as the routine of a function value: it takes the closure's block and the two values.
+fn lower_less_instance(mut _l: Lowering, _instance: Instance, _subject: Expression) {
+  enter(mut _l, _instance)
+  mut f := new_frame(_instance.name, 3)
+  result := match core_key(_l.index, "ops", "Ord") {
+    Some(key) => call_method(mut _l, mut f, key, "lt", _subject, [1, 2]),
+    None => {
+      report(mut _l, "core declares no trait `ops.Ord`")
+      constant(mut f.builder, 0)
+    },
+  }
+  finish_frame(mut _l, mut f, result)
+  return_frame(mut _l, mut f)
+}
+
+/// Adds the text `piece` to the text in `total`.
+fn add_text(mut _l: Lowering, mut _f: Frame, _total: Int, _piece: Int) {
+  join := core_routine(mut _l, "text", "joined_pair", [])
+  before := read_slot(mut _f, _total)
+  whole := word(mut _f.builder, CallNamed { function: join, arguments: [before, _piece] })
+  effect(mut _f.builder, WriteSlot { slot: _total, value: whole })
+}
+
+fn add_literal(mut _l: Lowering, mut _f: Frame, _total: Int, _text: String) {
+  piece := text_address(mut _l, mut _f, _text)
+  add_text(mut _l, mut _f, _total, piece)
+}
+
+/// Adds the text of the word at `offset` of the routine's parameter, a value of `type`.
+fn add_part_text(mut _l: Lowering, mut _f: Frame, _total: Int, _type: Expression, _offset: Int) {
+  held := word(mut _f.builder, Load { address: 0, offset: _offset })
+  piece := match core_key(_l.index, "text", "Display") {
+    Some(key) => call_method(mut _l, mut _f, key, "text", _type, [held]),
+    None => held,
+  }
+  add_text(mut _l, mut _f, _total, piece)
+}
+
+/// Adds what a value holds after its tag: ` { name: value, … }` for a record, `(a, b)` for a tuple or a wrapper.
+fn add_payload_text(mut _l: Lowering, mut _f: Frame, _total: Int, _payload: Expression, _fields: List[RecordField]) {
+  match _payload.form {
+    RecordType { .. } => {
+      add_literal(mut _l, mut _f, _total, " { ")
+      mut offset := 1
+      for field in _fields {
+        if offset > 1 {
+          add_literal(mut _l, mut _f, _total, ", ")
+        }
+        add_literal(mut _l, mut _f, _total, field.name + ": ")
+        add_part_text(mut _l, mut _f, _total, field.declared, offset)
+        offset += 1
+      }
+      add_literal(mut _l, mut _f, _total, " }")
+    },
+    TupleType { elements } => {
+      add_literal(mut _l, mut _f, _total, "(")
+      mut offset := 1
+      for element in elements {
+        if offset > 1 {
+          add_literal(mut _l, mut _f, _total, ", ")
+        }
+        add_part_text(mut _l, mut _f, _total, element, offset)
+        offset += 1
+      }
+      add_literal(mut _l, mut _f, _total, ")")
+    },
+    _ => {
+      add_literal(mut _l, mut _f, _total, "(")
+      add_part_text(mut _l, mut _f, _total, _payload, 1)
+      add_literal(mut _l, mut _f, _total, ")")
+    },
+  }
+}
+
+/// The structural text of a type: a value as it is written, `Name { field: value }`, `Name(value)`, `Name`, `(a, b)`.
+fn lower_text_instance(mut _l: Lowering, _instance: Instance, _subject: Expression) {
+  enter(mut _l, _instance)
+  mut f := new_frame(_instance.name, 1)
+  empty := text_address(mut _l, mut f, "")
+  total := kept(mut f, empty)
+  match _subject.form {
+    TupleType { elements } => {
+      if elements.len() == 0 {
+        add_literal(mut _l, mut f, total, "()")
+      } else {
+        add_payload_text(mut _l, mut f, total, _subject, [])
+      }
+    },
+    RecordType { .. } => {
+      fields := record_fields(_l.index, _l.source, _subject) or []
+      add_payload_text(mut _l, mut f, total, _subject, fields)
+    },
+    _ => {
+      mut shapes: List[MemberShape] = []
+      member_shapes(_l, _subject, mut shapes)
+      if shapes.len() == 0 {
+        report(mut _l, f"the text of the type {type_key(_subject)}, whose values the backend cannot show")
+      }
+      after := new_block(mut f.builder)
+      for shape in shapes {
+        held := tag_of(mut f, 0)
+        wanted := constant(mut f.builder, shape.tag)
+        bit := emit(mut f.builder, Bit, Compare { comparison: Equal, left: held, right: wanted })
+        here := new_block(mut f.builder)
+        other := new_block(mut f.builder)
+        end_block(mut f.builder, Branch { condition: bit, then: here, otherwise: other }, here)
+        add_literal(mut _l, mut f, total, shape.name)
+        match shape.payload {
+          Some(payload) => add_payload_text(mut _l, mut f, total, payload, shape.fields),
+          None => {},
+        }
+        end_block(mut f.builder, Jump { block: after }, other)
+      }
+      end_block(mut f.builder, Jump { block: after }, after)
+    },
+  }
+  result := read_slot(mut f, total)
+  finish_frame(mut _l, mut f, result)
+  return_frame(mut _l, mut f)
+}
+
 /// What a call of a trait's method runs: a routine, or a primitive of core by its name.
 type MethodTarget =
   | RoutineTarget { name: String }
@@ -348,13 +617,10 @@ fn method_target(mut _l: Lowering, _implemented: Key, _name: String, _subject: E
     }
   }
   if _name == "eq" && !(_subject.form is Hole) {
-    module := _l.module
-    return RoutineTarget { name: request(mut _l, Instance {
-      name: "strata$equal<" + type_key(_subject) + ">",
-      home: Home { module, top: Definition { id: 1, public: false, form: Constant { _type: _subject, value: _subject } }, method: 0 },
-      arguments: [],
-      kind: EqualInstance { subject: _subject },
-    }) }
+    return RoutineTarget { name: request_generated(mut _l, "strata$equal", _subject, EqualInstance { subject: _subject }) }
+  }
+  if (_name == "text" || _name == "debug") && !(_subject.form is Hole) {
+    return RoutineTarget { name: request_generated(mut _l, "strata$text", _subject, TextInstance { subject: _subject }) }
   }
   trait_name := name_of(_l.index, _implemented)
   report(mut _l, f"no impl of `{trait_name}` gives `{_name}` for the type {type_key(_subject)}")
@@ -1184,8 +1450,26 @@ fn lower_call(mut _l: Lowering, mut _f: Frame, _expression: Expression, _target:
           foreign_call(mut _l, mut _f, symbol, values)
         },
         PrimitiveEntry { name } => {
+          mut subject := unknown_type()
+          match _arguments.get(0) {
+            Some(first) => {
+              subject = concrete(_l, first.value._type)
+            },
+            None => {},
+          }
           values := lower_arguments(mut _l, mut _f, _arguments)
-          lower_primitive(mut _l, mut _f, name, values)
+          if name == "hash_of" {
+            hash_value(mut _l, mut _f, subject, values.get(0) or 0)
+          } else if name == ".List.sorted" {
+            element := type_arguments(subject)
+            less := request_generated(mut _l, "strata$less", element.get(0) or unknown_type(), LessInstance { subject: element.get(0) or unknown_type() })
+            address := word(mut _f.builder, FunctionAddress { function: less })
+            closure := make_block(mut _l, mut _f, 0, [address])
+            sorted := core_routine(mut _l, "collections", "List.sorted_by", element)
+            word(mut _f.builder, CallNamed { function: sorted, arguments: [values.get(0) or 0, closure] })
+          } else {
+            lower_primitive(mut _l, mut _f, name, values)
+          }
         },
         TraitMethodEntry { implemented, name } => {
           mut subject := unknown_type()
@@ -1915,17 +2199,17 @@ fn compare_payload(mut _l: Lowering, mut _f: Frame, _payload: Expression) {
 }
 
 /// The members of a sum type, each as its tag and what its values hold after it (nothing for an atom).
-type MemberShape = { tag: Int, payload: Expression? }
+type MemberShape = { tag: Int, payload: Expression?, name: String, fields: List[RecordField] }
 
 fn member_shapes(_l: Lowering, _type: Expression, mut _found: List[MemberShape]) {
   match head_key(_type) {
     Some(key) => match entry_of(_l.index, key) {
       Some(entry) => match entry {
         AtomEntry { tag } => {
-          mut _found.push(MemberShape { tag, payload: None })
+          mut _found.push(MemberShape { tag, payload: None, name: name_of(_l.index, key), fields: [] })
         },
         MemberEntry { tag, .. } => {
-          mut _found.push(MemberShape { tag, payload: payload_type(_l.index, _type, key) })
+          mut _found.push(MemberShape { tag, payload: payload_type(_l.index, _type, key), name: name_of(_l.index, key), fields: record_fields(_l.index, _l.source, _type) or [] })
         },
         TypeEntry { module, definition, tag } => match definition.form {
           TypeDefinition { is_distinct, value, .. } => {
@@ -1939,7 +2223,8 @@ fn member_shapes(_l: Lowering, _type: Expression, mut _found: List[MemberShape])
                         match entry_of(_l.index, member_key) {
                           Some(found) => match found {
                             MemberEntry { tag: member_tag, .. } => {
-                              mut _found.push(MemberShape { tag: member_tag, payload: payload_type(_l.index, _type, member_key) })
+                              member_type := Expression { _type: None, form: TypeApplication { generic: Expression { _type: None, form: Global { key: member_key } }, arguments: type_arguments(_type) } }
+                              mut _found.push(MemberShape { tag: member_tag, payload: payload_type(_l.index, _type, member_key), name: name_of(_l.index, member_key), fields: record_fields(_l.index, _l.source, member_type) or [] })
                             },
                             _ => {},
                           },
@@ -1950,7 +2235,7 @@ fn member_shapes(_l: Lowering, _type: Expression, mut _found: List[MemberShape])
                         match entry_of(_l.index, Key { module, id }) {
                           Some(found) => match found {
                             AtomEntry { tag: member_tag } => {
-                              mut _found.push(MemberShape { tag: member_tag, payload: None })
+                              mut _found.push(MemberShape { tag: member_tag, payload: None, name: name_of(_l.index, Key { module, id }), fields: [] })
                             },
                             _ => {},
                           },
@@ -1965,7 +2250,7 @@ fn member_shapes(_l: Lowering, _type: Expression, mut _found: List[MemberShape])
               },
               _ => {},
             }
-            mut _found.push(MemberShape { tag, payload: payload_type(_l.index, _type, key) })
+            mut _found.push(MemberShape { tag, payload: payload_type(_l.index, _type, key), name: name_of(_l.index, key), fields: record_fields(_l.index, _l.source, _type) or [] })
           },
           _ => {},
         },
@@ -2090,6 +2375,9 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
       Some(instance) => match instance.kind {
         FunctionInstance => lower_function_instance(mut l, instance),
         RefinementInstance => lower_refinement_instance(mut l, instance),
+        HashInstance { subject } => lower_hash_instance(mut l, instance, subject),
+        TextInstance { subject } => lower_text_instance(mut l, instance, subject),
+        LessInstance { subject } => lower_less_instance(mut l, instance, subject),
         ConstantInstance => lower_constant_instance(mut l, instance),
         EqualInstance { subject } => lower_equal_instance(mut l, instance, subject),
       },

@@ -57,6 +57,11 @@ fn part(_text: String, _from: s64, _to: s64) -> String {
   value_of(copy)
 }
 
+/// Two texts, one after the other: what the backend builds a value's structural text with.
+pub fn joined_pair(_first: String, _second: String) -> String {
+  join([_first, _second], "")
+}
+
 /// Every part, one after the other.
 pub fn concat(_parts: List[String]) -> String {
   join(_parts, "")

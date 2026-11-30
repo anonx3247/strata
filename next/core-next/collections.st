@@ -1,8 +1,9 @@
 //! `List`, `Dict`, `Set`, the ranges, `dict` and `set` (SPEC.md 12.6), written over the runtime's raw memory.
 //! A list is a buffer and a length. The buffer's first word counts the items written to it and its second is its room; a push writes in place when the list ends where the buffer's items end, and copies otherwise, so a list another list was pushed from keeps its items.
-//! Interim: a `Dict` and a `Set` are lists searched from the start (hashing needs trait bounds, not built yet), and setting an item copies the list (in place needs counting, at L2).
+//! A dict and a set keep their keys in a list, in the order they were added, and find one through a table of the keys' places, by the key's hash. The table is shared by the copies of a dict as a list's buffer is: a slot is only ever filled, and a place past a copy's own keys, or whose key differs, is not that copy's.
+//! Interim: the hash is the backend's structural one (`hash_of`), until `Hash` bounds are built; setting an item or a value copies its list (in place needs counting, at L2).
 
-use runtime.{word_of, value_of, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words}
+use runtime.{word_of, value_of, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words, hash_of}
 
 /// A list of values of one type.
 pub type List[T] = { buffer: s64, length: s64 }
@@ -10,12 +11,12 @@ pub type List[T] = { buffer: s64, length: s64 }
 /// A dict from keys to values: the keys and the values, each at the same place in its list.
 pub type Dict[K, V] =
   | DictOf
-  with { held_keys: List[K], held_values: List[V] }
+  with { held_keys: List[K], held_values: List[V], table: s64 }
 
 /// A set of values, each once.
 pub type Set[T] =
   | SetOf
-  with { items: List[T] }
+  with { items: List[T], table: s64 }
 
 /// `start..end`: from `start` up to `end`, without it.
 pub type Range[T] = { pub start: T, pub end: T }
@@ -52,7 +53,7 @@ pub fn empty_list[T]() -> List[T] {
 
 /// The dict of these pairs; a later pair of a key replaces an earlier one.
 pub fn dict[K, V](_pairs: List[(K, V)]) -> Dict[K, V] {
-  mut made: Dict[K, V] = DictOf { held_keys: empty_list(), held_values: empty_list() }
+  mut made: Dict[K, V] = DictOf { held_keys: empty_list(), held_values: empty_list(), table: 0 }
   for pair in _pairs {
     mut made.insert(pair.0, pair.1)
   }
@@ -61,7 +62,7 @@ pub fn dict[K, V](_pairs: List[(K, V)]) -> Dict[K, V] {
 
 /// The set of these items.
 pub fn set[T](_items: List[T]) -> Set[T] {
-  mut made: Set[T] = SetOf { items: empty_list() }
+  mut made: Set[T] = SetOf { items: empty_list(), table: 0 }
   for item in _items {
     mut made.insert(item)
   }
@@ -77,6 +78,64 @@ fn copied[T](_list: List[T], _count: s64, _room: s64) -> List[T] {
   _ := runtime_store(buffer, 0, _count)
   _ := runtime_store(buffer, 1, _room)
   List { buffer: buffer, length: _count }
+}
+
+/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
+fn fill_slot(_table: s64, _hash: s64, _index: s64) {
+  room := runtime_load(_table, 0)
+  mut at := _hash % room
+  while runtime_load(_table, at + 2) != 0 {
+    at = (at + 1) % room
+  }
+  _ := runtime_store(_table, at + 2, _index + 1)
+  _ := runtime_store(_table, 1, runtime_load(_table, 1) + 1)
+}
+
+/// A new table of `room` slots holding the place of each of `keys`.
+fn table_of[T](_keys: List[T], _room: s64) -> s64 {
+  table := runtime_allocate(_room + 2)
+  _ := runtime_store(table, 0, _room)
+  mut at: s64 = 0
+  while at < _keys.length {
+    key: T = value_of(runtime_load(_keys.buffer, at + 2))
+    fill_slot(table, hash_of(key), at)
+    at += 1
+  }
+  table
+}
+
+/// The place of `key` among `keys` through their table, or -1.
+fn place_of[T](_keys: List[T], _table: s64, _key: T) -> s64 {
+  if _table == 0 {
+    return -1
+  }
+  room := runtime_load(_table, 0)
+  mut at := hash_of(_key) % room
+  mut held := runtime_load(_table, at + 2)
+  while held != 0 {
+    if held <= _keys.length {
+      other: T = value_of(runtime_load(_keys.buffer, held + 1))
+      if other == _key {
+        return held - 1
+      }
+    }
+    at = (at + 1) % room
+    held = runtime_load(_table, at + 2)
+  }
+  -1
+}
+
+/// A table with a free slot for one more key than `keys`: `table` when under half of it is filled, else a new one of twice the room.
+fn table_with_room[T](_keys: List[T], _table: s64) -> s64 {
+  if _table != 0 && (runtime_load(_table, 1) + 1) * 2 <= runtime_load(_table, 0) {
+    return _table
+  }
+  room: s64 = if _keys.length < 4 {
+    16
+  } else {
+    _keys.length * 4
+  }
+  table_of(_keys, room)
 }
 
 impl[T] List[T] {
@@ -440,14 +499,7 @@ impl[K, V] Dict[K, V] {
   }
   /// Where a key is among the keys, or -1.
   fn place(self, _key: K) -> Int {
-    mut at: Int = 0
-    for other in self.held_keys {
-      if other == _key {
-        return at
-      }
-      at += 1
-    }
-    -1
+    value_of(place_of(self.held_keys, self.table, _key))
   }
   pub fn get(self, _key: K) -> Option[V] {
     self.held_values.get(self.place(_key))
@@ -459,13 +511,15 @@ impl[K, V] Dict[K, V] {
   pub fn insert(mut self, _key: K, _value: V) {
     at := self.place(_key)
     if at >= 0 {
-      self = DictOf { held_keys: self.held_keys, held_values: self.held_values.with_item(at, _value) }
+      self = DictOf { held_keys: self.held_keys, held_values: self.held_values.with_item(at, _value), table: self.table }
     } else {
       mut keys := self.held_keys
       mut values := self.held_values
+      table := table_with_room(keys, self.table)
+      fill_slot(table, hash_of(_key), keys.length)
       mut keys.push(_key)
       mut values.push(_value)
-      self = DictOf { held_keys: keys, held_values: values }
+      self = DictOf { held_keys: keys, held_values: values, table: table }
     }
   }
   /// A copy with one entry set.
@@ -481,7 +535,7 @@ impl[K, V] Dict[K, V] {
       mut values := self.held_values
       mut keys.remove(at)
       mut values.remove(at)
-      self = DictOf { held_keys: keys, held_values: values }
+      self = DictOf { held_keys: keys, held_values: values, table: table_with_room(keys, 0) }
     }
   }
   pub fn keys(self) -> List[K] {
@@ -513,17 +567,19 @@ impl[T] Set[T] {
     self.items.len()
   }
   pub fn contains(self, _item: T) -> Bool {
-    self.items.contains(_item)
+    place_of(self.items, self.table, _item) >= 0
   }
   pub fn insert(mut self, _item: T) {
-    if !self.items.contains(_item) {
+    if place_of(self.items, self.table, _item) < 0 {
       mut items := self.items
+      table := table_with_room(items, self.table)
+      fill_slot(table, hash_of(_item), items.length)
       mut items.push(_item)
-      self = SetOf { items: items }
+      self = SetOf { items: items, table: table }
     }
   }
   pub fn remove(mut self, _item: T) {
-    self = SetOf { items: self.items.filter(other -> !(other == _item)) }
+    self = set(self.items.filter(other -> !(other == _item)))
   }
   /// The values of either set.
   pub fn union(self, _other: Set[T]) -> Set[T] {
@@ -535,11 +591,11 @@ impl[T] Set[T] {
   }
   /// The values of both sets.
   pub fn intersection(self, _other: Set[T]) -> Set[T] {
-    SetOf { items: self.items.filter(item -> _other.contains(item)) }
+    set(self.items.filter(item -> _other.contains(item)))
   }
   /// The values of this set that `_other` lacks.
   pub fn difference(self, _other: Set[T]) -> Set[T] {
-    SetOf { items: self.items.filter(item -> !_other.contains(item)) }
+    set(self.items.filter(item -> !_other.contains(item)))
   }
   pub fn to_list(self) -> List[T] {
     self.items

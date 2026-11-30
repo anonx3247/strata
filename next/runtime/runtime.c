@@ -322,3 +322,16 @@ word strata_fail(word code) {
   fail(code == 1 ? "an index outside the list" : code == 2 ? "a byte offset outside the text" : code == 3 ? "a slice outside the text" : code == 4 ? "a key the dict does not have" : "a check failed");
   return 0;
 }
+
+// Hashes, never negative.
+word strata_hash_mix(word hash, word value) {
+  uint64_t mixed = ((uint64_t)hash ^ (uint64_t)value) * 0x9E3779B97F4A7C15ull;
+  mixed ^= mixed >> 29;
+  return (word)(mixed & 0x7FFFFFFFFFFFFFFFull);
+}
+
+word strata_text_hash(word text) {
+  uint64_t hash = 1469598103934665603ull;
+  for (word at = 0; at < text_length(text); at++) hash = (hash ^ (unsigned char)text_bytes(text)[at]) * 1099511628211ull;
+  return (word)(hash & 0x7FFFFFFFFFFFFFFFull);
+}
