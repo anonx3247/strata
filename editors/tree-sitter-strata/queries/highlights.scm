@@ -124,6 +124,8 @@
   "requires"
   "ensures"
   "terminates"
+  "noalloc"
+  "blocking"
   "decreases"
   "old"
 ] @keyword.directive
@@ -182,6 +184,13 @@
 ] @operator
 
 ["(" ")" "[" "]" "{" "}"] @punctuation.bracket
+
+; a pattern's rest (`[x, ..rest]`, `Point { x, .. }`) and a record's base
+; (`{ ..p, x: 2 }`)
+(rest_pattern ".." @punctuation.special)
+(rest_pattern (identifier) @variable)
+(record_pattern ".." @punctuation.special)
+(base_record ".." @punctuation.special)
 
 ["," "." ":" ";"] @punctuation.delimiter
 

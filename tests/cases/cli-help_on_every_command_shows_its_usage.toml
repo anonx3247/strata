@@ -1,0 +1,28 @@
+# `strata COMMAND --help` (or `-h`) and `strata help COMMAND` print that command's entries of
+# `strata help` and do nothing else: `init --help` makes no package
+
+[[step]]
+strata = ["init", "--help"]
+has = ["USAGE: strata [--file F] init ...", "  init                         make the current folder a package"]
+
+[[step]]
+run = ["sh", "-c", "ls"]
+stdout = ""
+
+[[step]]
+strata = ["view", "-h"]
+has = ["  view MODULE ", "  view [SELECTOR] [--level 0-2]"]
+
+[[step]]
+strata = ["help", "verify"]
+has = ["USAGE: strata [--file F] verify ...", "  verify [SELECTOR]"]
+lacks = ["  build "]
+
+# a program's own `--help`, after `--`, is the program's
+[[step]]
+save = "p.strata"
+text = "fn main() {\n  print(\"ran\")\n}\n"
+
+[[step]]
+strata = ["--file", "p.strata", "run", "--", "--help"]
+has = ["ran"]

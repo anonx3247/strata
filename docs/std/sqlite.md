@@ -69,10 +69,14 @@ SQL's NULL, as a type of its own.
 capability Sqlite {
   /// The database in the file `path`, created if missing.
   fn open(path: String) -> Result[Connection, SqlError]
+    assumed ensures match it {
+      Ok(c) => !c.in_transaction(),
+      Err(_) => true,
+    }
   /// A new, empty database in memory, gone once closed.
   fn memory() -> Result[Connection, SqlError]
     assumed ensures match it {
-      Ok(c) => len(c.rows()) == 0,
+      Ok(c) => len(c.rows()) == 0 && !c.in_transaction(),
       Err(_) => true,
     }
   /// The SQLite library's version, such as `3.51.0`.
@@ -408,10 +412,15 @@ capability trait Database {
   /// Each row as its table and its key (`key_of`). SQL run by hand
   /// (`execute`, `run`) doesn't say how it changes, so after it is unknown.
   model rows: Set[(String, KeyValue)]
+  /// Whether a transaction is open (`begin`). Inside one no other
+  /// connection writes, so `rows` changes only by this program's
+  /// operations, and `insert` requires a record the database will take.
+  model in_transaction: Bool
 
   /// Makes the table `schema` describes, if it is missing. No row changes.
   fn create_table(mut self, schema: Schema) -> Result[(), SqlError]
     ensures self.rows == old self.rows
+      && self.in_transaction == old self.in_transaction
   /// Adds a row: `values` a column's each, in order (a column whose
   /// values the database gives, `generated`, is left out). Returns its
   /// key, which was no row's before. A row the database refuses (a key in
@@ -422,6 +431,7 @@ capability trait Database {
     schema: Schema,
     values: List[SqlValue],
   ) -> Result[KeyValue, SqlError]
+    ensures self.in_transaction == old self.in_transaction
     ensures match it {
       Ok(k) => !contains(old self.rows, (schema.table, k))
         && self.rows == with(old self.rows, (schema.table, k)),
@@ -435,6 +445,7 @@ capability trait Database {
     values: List[SqlValue],
   ) -> Result[Bool, SqlError]
     ensures self.rows == old self.rows
+      && self.in_transaction == old self.in_transaction
   /// Deletes the row whose key's columns hold `key`: whether there was
   /// one. A row another row references isn't deleted: `Constraint`.
   fn delete_row(
@@ -442,6 +453,7 @@ capability trait Database {
     schema: Schema,
     key: List[SqlValue],
   ) -> Result[Bool, SqlError]
+    ensures self.in_transaction == old self.in_transaction
     ensures match it {
       Ok(true) => contains(old self.rows, (schema.table, key_value_of(key)))
         && self.rows == without(old self.rows, (schema.table, key_value_of(key))),
@@ -497,20 +509,43 @@ capability trait Database {
   fn run(mut self, sql: String) -> Result[(), SqlError]
   /// The row id of the last row inserted.
   fn last_insert_id(self) -> Int
-  /// Starts a transaction.
+  /// Starts a transaction, taking the database's write lock (SQLite's
+  /// `BEGIN IMMEDIATE`): until `commit` or `rollback` no other connection
+  /// writes. `Busy` if another holds it.
   fn begin(mut self) -> Result[(), SqlError]
-  /// Keeps what the transaction changed.
+    requires !self.in_transaction
+    ensures self.rows == old self.rows
+    ensures match it {
+      Ok(_) => self.in_transaction,
+      Err(_) => !self.in_transaction,
+    }
+  /// Keeps what the transaction changed: the rows are the transaction's.
+  /// `Busy` keeps the transaction open.
   fn commit(mut self) -> Result[(), SqlError]
+    requires self.in_transaction
+    ensures self.rows == old self.rows
+    ensures match it {
+      Ok(_) => !self.in_transaction,
+      Err(_) => true,
+    }
   /// Undoes what the transaction changed.
   fn rollback(mut self) -> Result[(), SqlError]
+    requires self.in_transaction
+    ensures !self.in_transaction
   /// Makes the table of records `R` (`Todo.table()`), if it is missing.
   /// No row changes.
   fn create[R: Table](mut self, table: TableOf[R]) -> Result[(), SqlError]
     ensures self.rows == old self.rows
+      && self.in_transaction == old self.in_transaction
   /// Adds `record` as a row of its table. Returns its key: the one the
   /// database gives (the default key `id`), else the record's own. A row
-  /// the database refuses is `Constraint`, and nothing changes.
+  /// the database refuses is `Constraint`, and nothing changes. Inside a
+  /// transaction the rows its keys name must exist and its key be new.
   fn insert[R: Table](mut self, record: R) -> Result[Key[R], SqlError]
+    requires !self.in_transaction
+      || record.references_held(self.rows)
+        && record.key_is_new(self.rows)
+    ensures self.in_transaction == old self.in_transaction
     ensures match it {
       Ok(k) => !contains(old self.rows, (R.table().schema.table, k.value))
         && self.rows == with(old self.rows, (R.table().schema.table, k.value)),
@@ -519,9 +554,11 @@ capability trait Database {
   /// Writes `record` over the row with its key: whether there was one.
   fn update[R: Table](mut self, record: R) -> Result[Bool, SqlError]
     ensures self.rows == old self.rows
+      && self.in_transaction == old self.in_transaction
   /// Deletes the row with the key `key`: whether there was one. A row
   /// another row references isn't deleted: `Constraint`.
   fn delete[R: Table](mut self, key: Key[R]) -> Result[Bool, SqlError]
+    ensures self.in_transaction == old self.in_transaction
     ensures match it {
       Ok(true) => contains(old self.rows, (R.table().schema.table, key.value))
         && self.rows == without(old self.rows, (R.table().schema.table, key.value)),

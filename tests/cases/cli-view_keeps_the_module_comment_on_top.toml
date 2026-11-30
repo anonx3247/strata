@@ -1,0 +1,19 @@
+# a module's top comment, stored with its first definition, stays at the top of the view when
+# a definition added later is shown first (a caller above its callees)
+
+[[step]]
+strata = ["--file", "m.strata", "edit"]
+text = "// m: a small module.\n\nfn helper() -> Int = 3\n"
+
+[[step]]
+strata = ["--file", "m.strata", "edit"]
+text = "fn caller() -> Int = helper() + 1\n"
+
+[[step]]
+strata = ["--file", "m.strata", "view", "main"]
+stdout = "// m: a small module.\n\nfn caller() -> Int {\n  helper() + 1\n}\n\nfn helper() -> Int {\n  3\n}\n"
+
+# read back, the text views the same
+[[step]]
+run = ["sh", "-c", "\"$STRATA\" --file m.strata view main > a.st && \"$STRATA\" --file b.strata edit < a.st > /dev/null 2>&1 && \"$STRATA\" --file b.strata view main | diff - a.st && echo same"]
+stdout = "same\n"

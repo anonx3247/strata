@@ -1,19 +1,6 @@
 # std.collections
 
-Ordered dictionaries and sets (AVL trees), and a priority queue (a binary heap).
-Use `Dict` or `Set`, which are hash tables, when the order doesn't matter: they are faster.
-
 ## Types
-
-### Tree
-
-```rust
-type Tree[K, V] =
-  | Leaf
-  | Node { key: K, value: V, left: Tree[K, V], right: Tree[K, V], height: Int }
-```
-
-An AVL tree of entries by key. A node's two subtrees differ in height by at most one, so a path from the root has at most 1.44 log2(n) nodes.
 
 ### SortedDict
 
@@ -23,10 +10,30 @@ type SortedDict[K, V] = { root: Tree[K, V] = Leaf, size: Int = 0 }
 
 Ordered dictionary: an AVL tree keyed by `compare`.
 
-- get, insert, remove, first, last, floor, ceiling: O(log n). Iterates in key order.
+- get, insert, remove, first, last, floor, ceiling: O(log n). Iterates in
+
+key order.
+
 - `SortedDict {}` is empty. `sorted_dict(pairs)` builds one from pairs.
-- A change is in place when nothing else holds the dictionary. Otherwise it copies the O(log n) nodes on the path to the key.
-- Two dictionaries with the same entries can differ in shape. Compare their `items()`.
+- A change is in place when nothing else holds the dictionary. Otherwise
+
+it copies the O(log n) nodes on the path to the key.
+
+- `==` compares the entries in key order, whatever the trees' shapes.
+
+Inside a list or a dictionary, which compare part by part, it compares
+the shapes too.
+
+### Tree
+
+```rust
+type Tree[K, V] =
+  | Leaf
+  | Node { key: K, value: V, left: Tree[K, V], right: Tree[K, V], height: Int }
+```
+
+An AVL tree of entries by key. A node's two subtrees differ in height by
+at most one, so a path from the root has at most 1.44 log2(n) nodes.
 
 ### SortedSet
 
@@ -37,6 +44,8 @@ type SortedSet[T] = { root: Tree[T, ()] = Leaf, size: Int = 0 }
 Ordered set: an AVL tree keyed by `compare`.
 contains, insert, remove: O(log n). Iterates in order.
 `SortedSet {}` is empty. `sorted_set(xs)` builds one from a list.
+`==` compares the elements in order, whatever the trees' shapes (inside
+a list or a dictionary, the shapes too).
 
 ### Heap
 
@@ -47,7 +56,8 @@ type Heap[T] = { items: List[T] = [], order: Option[(T, T) -> Int] = None }
 Priority queue: a binary heap in a `List`, smallest first.
 push, pop: O(log n). peek: O(1).
 Ordered by `order` (-1, 0 or 1, as `compare` gives), else by `compare`.
-`Heap {}` is empty. `heap(xs)` builds one from a list. A change copies the list when something else holds it.
+`Heap {}` is empty. `heap(xs)` builds one from a list. A change copies the
+list when something else holds it.
 
 ## Methods
 
@@ -558,3 +568,8 @@ fn heap[T](xs: List[T]) -> Heap[T]
 
 A heap of the elements of `xs`, smallest first by their order.
 Cost: O(n).
+
+## Implementations
+
+- `impl[K, V] Eq for SortedDict[K, V]`: The same entries in key order.
+- `impl[T] Eq for SortedSet[T]`: The same elements in order.

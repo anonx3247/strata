@@ -1,5 +1,4 @@
-# cli.rs: channels_are_closed_and_selected: every sender made is closed where it is made, each task closes
-# its copy, a `spawn` captures a sender only on its own, and `select`'s arms
+# cli.rs: channels_are_closed_and_selected: every sender made is closed on every path out of the block holding it (a task's copies close at its end), a `spawn` captures a sender only on its own, and `select`'s arms
 # wait on `recv`, `send` or `await`
 
 [[step]]
@@ -43,6 +42,12 @@ fn named_send(tx: Sender[Int]) {
   }
 }
 
+fn unnamed_send(tx: Sender[Int]) {
+  select {
+    tx.send(1) => (),
+  }
+}
+
 fn race_return(x: Int) -> Int {
   race {
     { return 1 } as a => a,
@@ -79,5 +84,5 @@ fn fine(rx: Receiver[Int]) -> Int {
 [[step]]
 strata = ["--file", "c.strata", "check"]
 fails = true
-has = ["error in never_closed: `tx` is never closed here", "error in nested_sender: a task (a `spawn`, a `race` arm) can capture a sender only on its own", "error in arms: a `select` arm waits on `rx.recv()`, `tx.send(v)`, `await h` or `clock.after(d)`", "error in named_send: a `send` arm gives nothing to name", "error in race_return: `return` can't leave a task (a `spawn`, a `race` arm)"]
-lacks = ["error in fine", "error in task_never_closes", "error in race_sender"]
+has = ["error in never_closed: `tx` is still open", "error in nested_sender: a task (a `spawn`, a `race` arm) can capture a sender only on its own", "error in arms: a `select` arm waits on `rx.recv()`, `tx.send(v)`, `await h` or `clock.after(d)`", "error in unnamed_send: a `send` arm names its `Result[(), NoReceiver]`", "error in race_return: `return` can't leave a task (a `spawn`, a `race` arm)"]
+lacks = ["error in named_send", "error in fine", "error in task_never_closes", "error in race_sender"]

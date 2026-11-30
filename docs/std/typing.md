@@ -1,9 +1,15 @@
 # std.typing
 
-Types as values at compile time, for derivable traits.
-A `derivable(Record) trait` sees the type it is derived for as `Self`, and each `derived fn` is specialized for it.
-
 ## Types
+
+### Choice
+
+```rust
+type Choice = Type
+  where it.kind is Union && all(it.members, m -> m.kind is Atom)
+```
+
+A union whose members are all atoms: `type Level = Quiet | Loud`.
 
 ### Type
 
@@ -12,6 +18,11 @@ type Type = {
   /// What it is called: `Option`, `Port`, a member's name. A refined type has its base's name.
   /// `None` for `()`, a union written out, or a function type.
   name: Option[String],
+  /// Its full name, which tells core's and std's types from a program's own
+  /// of the same name: `core.types.Option`, `core.real.Real`, `Int`,
+  /// `shop.Item` (a module's), `Item` (the root module's). `""` where
+  /// `name` is `None`.
+  path: String = "",
   /// Its doc comment, line by line.
   doc: List[String],
   kind: Kind,
@@ -112,7 +123,8 @@ type Kind =
   | Param
 ```
 
-What a type's values are made of. A trait is `derivable` for a kind, a `Choice`, or a union of them (`Record | Union`).
+What a type's values are made of. A trait is `derivable` for a kind, a
+`Choice`, or a union of them (`Record | Union`).
 
 ### Field
 
@@ -120,23 +132,15 @@ What a type's values are made of. A trait is `derivable` for a kind, a `Choice`,
 type Field = {
   name: String,
   /// Its doc comment, line by line.
-  doc: List[String],
+  doc: List[String] = [],
   type: Type,
   /// Its default value as written: `Some("1")` for `times: Int = 1`.
-  default: Option[String],
+  default: Option[String] = None,
 }
 ```
 
-A field of a record, or a parameter of a function. A parameter's `default` is `None`.
-
-### Choice
-
-```rust
-type Choice = Type
-  where it.kind is Union && all(it.members, m -> m.kind is Atom)
-```
-
-A union whose members are all atoms: `type Level = Quiet | Loud`.
+A field of a record, or a parameter of a function. A parameter's `default`
+is `None`.
 
 ### Clause
 
@@ -165,7 +169,8 @@ Written in an arm of `match comptime` that only some types reach.
 fn setting(comptime key: String) -> Option[String]
 ```
 
-The package's `strata.toml` setting, known while compiling: `setting("json.unknown_keys")` is `[json]`'s `unknown_keys`.
+The package's `strata.toml` setting, known while compiling:
+`setting("json.unknown_keys")` is `[json]`'s `unknown_keys`.
 
 ### implements
 
@@ -176,3 +181,35 @@ fn implements(comptime t: Type, comptime trait_name: String) -> Bool
 Whether the type `t` has an `impl` (or a `derive`) of the trait named
 `trait_name` (`"Json"`, or qualified): known while compiling, so `if
 comptime implements(t, "Json") { .. }` keeps the branch that fits.
+
+### record
+
+```rust
+fn record(fields: List[Field]) -> Type where it.kind is Record
+  ensures it.fields == fields
+```
+
+The record type with these fields, made by a type function:
+`type Patch[T: Record] = Record { fields: … }` is stored as a call of it.
+
+### applied
+
+```rust
+fn applied(name: String, args: List[Type]) -> Type
+  ensures it.name == Some(name) && it.args == args
+```
+
+The type `name[args]` as a type function's body names it: `Change[f.type]`
+is stored as `applied("Change", [f.type])`. Only its name and arguments
+are filled: its kind is `Param`.
+
+### default_of
+
+```rust
+fn default_of[T](value: T) -> String
+```
+
+A field's default given as code in a type function's body: `Field {
+name: f.name, type: Change[f.type], default: Keep }` is stored as
+`default: Some(default_of(Keep))`. While compiling, the made type's
+default is `value` itself; run, it is `value`'s text.

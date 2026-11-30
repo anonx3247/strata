@@ -1,8 +1,5 @@
 # std.code
 
-A codebase as Strata's tools see it, for viewers and agents.
-The codebase is the current folder, a package with its log.
-
 ## Types
 
 ### Snapshot
@@ -44,11 +41,23 @@ type Definition = {
 
 One definition of a codebase.
 
-- `name` is qualified by its module (`core.run`). `label` is a test's description, else the name.
+- `name` is qualified by its module (`core.run`). `label` is a test's
+
+description, else the name.
+
 - `kind` is `fn`, `type`, `trait`, `impl`, `test` or `use`.
-- `interface` is the signature and contracts, or a whole type or trait. `source` is the whole definition. Neither holds the doc.
-- `deps` are the definitions it uses, `refs` those that use it, `impls` the `impl` blocks of a type or trait.
-- `verdict` is the last valid result of `strata verify` (`proven`, `fuzzed`, …).
+- `interface` is the signature and contracts, or a whole type or trait.
+
+`source` is the whole definition. Neither holds the doc.
+
+- `deps` are the definitions it uses, `refs` those that use it, `impls`
+
+the `impl` blocks of a type or trait.
+
+- `verdict` is the last valid result of `strata verify` (`proven`,
+
+`fuzzed`, …).
+
 - `last_change` is the index in `log` of the entry that last changed it.
 
 ### Entry
@@ -58,7 +67,8 @@ type Entry = { message: String, time: Option[Int], changes: List[Change] }
 ```
 
 One `strata edit` or other change in a package's log.
-`time` is in seconds since 1970. `what` of a change is `added`, `removed`, `interface` or `body`.
+`time` is in seconds since 1970. `what` of a change is `added`, `removed`,
+`interface` or `body`.
 
 ### Change
 

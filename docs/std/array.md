@@ -1,18 +1,6 @@
 # std.array
 
-N-dimensional arrays of floats and integers, stored flat with a shape and strides.
-
 ## Types
-
-### Length
-
-```rust
-type Length = I64
-  where it >= 0
-```
-
-A length, an index or a count of elements: a 64-bit integer that isn't
-negative.
 
 ### Array
 
@@ -51,6 +39,16 @@ isn't row-major is copied once first (`compact`, O(n)).
 - Changing an element (`mut a.set`) copies the data first when another
 
 array shares it.
+
+### Length
+
+```rust
+type Length = I64
+  where it >= 0
+```
+
+A length, an index or a count of elements: a 64-bit integer that isn't
+negative.
 
 ### ArrayI64
 
@@ -210,7 +208,7 @@ Cost: O(1).
 
 ```rust
 fn size(self) -> Length
-  ensures it == count(self.shape)
+  ensures it == count(...self)
 ```
 
 The number of elements.
@@ -220,7 +218,7 @@ Cost: O(number of axes).
 
 ```rust
 fn within(self, b: Float) -> Bool
-  assumed ensures it ==> all(self.to_list(), x -> abs(x) <= b)
+  ensures it == all(self.to_list(), x -> abs(x) <= b)
 ```
 
 Whether every element is at most `b` in magnitude. The float arithmetic's contracts use it, so that no result overflows.
@@ -230,7 +228,7 @@ Cost: O(n), plus the copy `to_list` makes of a view that isn't row-major.
 
 ```rust
 fn at_least(self, m: Float) -> Bool
-  assumed ensures it ==> all(self.to_list(), x -> abs(x) >= m)
+  ensures it == all(self.to_list(), x -> abs(x) >= m)
 ```
 
 Whether every element is at least `m` in magnitude: `div`'s divisor is at least the inverse of `factor_bound`.
@@ -286,7 +284,7 @@ Cost: O(number of axes) when nothing else holds the data, else O(n): a copy.
 
 ```rust
 fn reshape(self, shape: List[Length]) -> Array
-  requires count(shape) == count(self.shape)
+  requires count(shape) == count(...self)
   ensures it.shape == shape
 ```
 
@@ -412,7 +410,7 @@ Cost: O(n).
 
 ```rust
 fn scale(self, k: Float) -> Array
-  requires self.within(product_bound() / max(abs(k), 1.0))
+  requires self.within(product_bound() / std.array.max(abs(k), float(1)))
   ensures it.shape == self.shape
 ```
 
@@ -534,7 +532,7 @@ Cost: O(m·k·n) multiply-adds, one dot product of a row of `self` and a column 
 
 ```rust
 fn mean(self) -> Float
-  requires count(self.shape) > 0
+  requires count(...self) > 0
   requires self.size() < 1 << 40 && self.within(sum_bound())
 ```
 
@@ -688,7 +686,7 @@ Cost: O(number of axes) when nothing else holds the data, else O(n): a copy.
 
 ```rust
 fn reshape(self, shape: List[Length]) -> ArrayI64
-  requires count(shape) == count(self.shape)
+  requires count(shape) == count(...self)
   ensures it.shape == shape
 ```
 
@@ -1052,7 +1050,7 @@ Cost: O(number of axes) when nothing else holds the data, else O(n): a copy.
 
 ```rust
 fn reshape(self, shape: List[Length]) -> ArrayI32
-  requires count(shape) == count(self.shape)
+  requires count(shape) == count(...self)
   ensures it.shape == shape
 ```
 
@@ -1293,64 +1291,15 @@ Cost: O(n).
 
 ## Functions
 
-### count
+### ones
 
 ```rust
-fn count(shape: List[Length]) -> Length
+fn ones(shape: List[Length]) -> Array
+  ensures it.shape == shape
 ```
 
-The number of elements of an array of shape `shape`: the product of its
-lengths, 1 for no axes. A product past 2^62 gives 2^62, more than any list
-holds.
-Cost: O(number of axes).
-
-### row_major
-
-```rust
-fn row_major(shape: List[Length]) -> List[I64]
-  ensures len(it) == len(shape)
-```
-
-The strides of a row-major array of shape `shape`: the last axis is 1,
-each axis before it the product of the lengths after it.
-Cost: O(number of axes).
-
-### broadcast_shape
-
-```rust
-fn broadcast_shape(a: List[Length], b: List[Length]) -> Option[List[Length]]
-```
-
-The shape two arrays broadcast to, NumPy's rule: lengths are compared from
-the last axis, and a length of 1 stretches to the other's. `None` when two
-lengths differ and neither is 1.
-Cost: O(number of axes).
-
-### broadcasts
-
-```rust
-fn broadcasts(a: List[Length], b: List[Length]) -> Bool
-```
-
-Whether `a` and `b` broadcast together (`broadcast_shape` is not `None`).
-
-### without_axis
-
-```rust
-fn without_axis(shape: List[Length], axis: Length) -> List[Length]
-```
-
-`shape` without axis `axis`.
-Cost: O(number of axes).
-
-### in_bounds
-
-```rust
-fn in_bounds(shape: List[Length], idx: List[I64]) -> Bool
-```
-
-Whether `idx` names an element of an array of `shape`: one index per axis,
-each from 0 to below its length.
+An array of 64-bit floats of `shape` filled with 1.0.
+Cost: O(n).
 
 ### full
 
@@ -1360,26 +1309,6 @@ fn full(shape: List[Length], x: Float) -> Array
 ```
 
 An array of 64-bit floats of `shape` with every element `x`.
-Cost: O(n).
-
-### zeros
-
-```rust
-fn zeros(shape: List[Length]) -> Array
-  ensures it.shape == shape
-```
-
-An array of 64-bit floats of `shape` filled with 0.0.
-Cost: O(n).
-
-### ones
-
-```rust
-fn ones(shape: List[Length]) -> Array
-  ensures it.shape == shape
-```
-
-An array of 64-bit floats of `shape` filled with 1.0.
 Cost: O(n).
 
 ### arange
@@ -1410,6 +1339,56 @@ fn from_rows(rows: List[List[Float]]) -> Option[Array]
 Two axes, one row per list. `None` when the rows differ in length.
 Cost: O(n).
 
+### count
+
+```rust
+fn count(shape: List[Length]) -> Length
+```
+
+The number of elements of an array of shape `shape`: the product of its
+lengths, 1 for no axes. A product past 2^62 gives 2^62, more than any list
+holds.
+Cost: O(number of axes).
+
+### row_major
+
+```rust
+fn row_major(shape: List[Length]) -> List[I64]
+  ensures len(it) == len(shape)
+```
+
+The strides of a row-major array of shape `shape`: the last axis is 1,
+each axis before it the product of the lengths after it.
+Cost: O(number of axes).
+
+### in_bounds
+
+```rust
+fn in_bounds(shape: List[Length], idx: List[I64]) -> Bool
+```
+
+Whether `idx` names an element of an array of `shape`: one index per axis,
+each from 0 to below its length.
+
+### broadcast_shape
+
+```rust
+fn broadcast_shape(a: List[Length], b: List[Length]) -> Option[List[Length]]
+```
+
+The shape two arrays broadcast to, NumPy's rule: lengths are compared from
+the last axis, and a length of 1 stretches to the other's. `None` when two
+lengths differ and neither is 1.
+Cost: O(number of axes).
+
+### broadcasts
+
+```rust
+fn broadcasts(a: List[Length], b: List[Length]) -> Bool
+```
+
+Whether `a` and `b` broadcast together (`broadcast_shape` is not `None`).
+
 ### add_bound
 
 ```rust
@@ -1418,14 +1397,6 @@ fn add_bound() -> Float
 
 2^1022, about 4.5e307: the largest magnitude of the operands of `add`,
 `sub` and `shift`, so their sums stay finite.
-
-### product_bound
-
-```rust
-fn product_bound() -> Float
-```
-
-2^1023, about 9.0e307: the most `scale`'s products can reach.
 
 ### factor_bound
 
@@ -1436,6 +1407,14 @@ fn factor_bound() -> Float
 2^511, about 6.7e153: the largest magnitude of the operands of `mul`, and
 of `div`'s dividend; a divisor's are at least its inverse.
 
+### product_bound
+
+```rust
+fn product_bound() -> Float
+```
+
+2^1023, about 9.0e307: the most `scale`'s products can reach.
+
 ### sum_bound
 
 ```rust
@@ -1445,6 +1424,25 @@ fn sum_bound() -> Float
 2^960, about 9.7e288: the largest magnitude `sum`, `mean` and the
 reductions along an axis take, so that 2^40 elements add up to a finite
 number.
+
+### without_axis
+
+```rust
+fn without_axis(shape: List[Length], axis: Length) -> List[Length]
+```
+
+`shape` without axis `axis`.
+Cost: O(number of axes).
+
+### zeros
+
+```rust
+fn zeros(shape: List[Length]) -> Array
+  ensures it.shape == shape
+```
+
+An array of 64-bit floats of `shape` filled with 0.0.
+Cost: O(n).
 
 ### dot_bound
 

@@ -5,15 +5,6 @@ TCP connections and listeners, through the `Net` capability.
 
 ## Types
 
-### Port
-
-```rust
-type Port = Int
-  where 0 <= it && it <= 65535
-```
-
-A TCP port. 0 asks the system for a free one, when listening.
-
 ### NetError
 
 ```rust
@@ -57,6 +48,15 @@ capability Net {
 
 The system's network. Only the runtime makes one, for `main` and tests
 that ask for it.
+
+### Port
+
+```rust
+type Port = Int
+  where 0 <= it && it <= 65535
+```
+
+A TCP port. 0 asks the system for a free one, when listening.
 
 ### TcpStream
 
