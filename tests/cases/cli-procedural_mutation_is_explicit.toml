@@ -109,7 +109,7 @@ lacks = ["in receiver"]
 strata = ["--file", "r.strata", "edit"]
 text = "fn f(xs: List[Int]) {\n  mut first(xs).tick()\n}\n"
 fails = true
-has = ["only a variable or a field can be `mut`"]
+has = ["only a variable, a field or an element can be `mut`"]
 
 [[step]]
 strata = ["--file", "c.strata", "view", "main"]

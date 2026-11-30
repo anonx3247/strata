@@ -57,3 +57,29 @@ has = [
   "error in main: cannot assign to `xs`: it is not mutable",
 ]
 lacks = ["shared_take", "shared_put", "cannot assign to `d`"]
+
+[[step]]
+save = "jumps.strata"
+text = '''
+type Doc = { text: String }
+fn first(mut s: Shared[Doc], xs: List[Int]) -> Int {
+  for x in xs {
+    mut s.mutate(mut d -> {
+      if x > 2 {
+        return x
+      }
+      d.text = d.text + "a"
+    })
+  }
+  0
+}
+fn main() {
+  mut s := shared(Doc { text: "" })
+  print(first(mut s, [1, 2, 3]))
+}
+'''
+
+[[step]]
+strata = ["--file", "jumps.strata", "check"]
+fails = true
+has = ["error in first: a `mutate` body can't `return`, `break` or `continue` out of it"]
