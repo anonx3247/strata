@@ -75,7 +75,7 @@ pub fn line_column(_text: String, _position: Int) -> LineColumn {
     byte_len(_text)
   }
   while index < limit {
-    byte := byte_at(_text, index)
+    byte := Int(byte_at(_text, index))
     if byte == 10 {
       line += 1
       column = 1
@@ -124,7 +124,6 @@ pub law lex_render(_text: String)
     Ok(tokens) => forces_some_space(tokens) || renders_back(text_bytes(_text)),
     Err(_) => true,
   }
-  by ?proof_of_lex_render
 
 /// The tokens of `text`, ending with `End`, or the first error.
 pub fn lex(_text: String) -> Result[List[Token], LexError] {
@@ -134,7 +133,7 @@ pub fn lex(_text: String) -> Result[List[Token], LexError] {
 /// `lex` on a text given as its bytes, which need not be valid UTF-8.
 pub fn lex_bytes(_bytes: List[Int]) -> Result[List[Token], LexError] {
   scanned := scan_text(_bytes)!
-  keep_marked(scanned.tokens, layout_keeps(...scanned))
+  keep_marked(scanned.tokens, layout_keeps(scanned.tokens))
 }
 
 /// The tokens of a text before layout drops newlines, with each token's end.
@@ -265,7 +264,7 @@ fn scan(
       if _opening >= 0 {
         return failure(position, "a comment in an interpolation")
       }
-      if kind is ModuleDocToken && !module_doc_allowed {
+      if kind is ModuleDocToken(_) && !module_doc_allowed {
         return failure(position, "`//!` after the first token")
       }
     } else {
@@ -319,7 +318,7 @@ fn read_format_text(
     }
     if byte == 92 {
       escape := read_escape(_bytes, index)!
-      text += character_text(...escape)
+      text += character_text(escape.code)
       index += escape.size
       continue
     }
@@ -327,10 +326,10 @@ fn read_format_text(
     if character.code == 10 {
       return failure(_start, unclosed_string())
     }
-    if is_control(...character) {
+    if is_control(character.code) {
       return failure(index, "a control character in a string")
     }
-    text += character_text(...character)
+    text += character_text(character.code)
     index += character.size
   }
   failure(_start, unclosed_string())
@@ -392,7 +391,7 @@ fn is_scalar_value(_code: Int) -> Bool {
 /// The text of one code point; empty for what is no scalar value.
 fn character_text(_code: Int) -> String {
   if _code >= 0 && _code <= 1114111 && !(_code >= 55296 && _code <= 57343) {
-    chr(_code)
+    String.from_code_point(_code) or ""
   } else {
     ""
   }
@@ -517,7 +516,7 @@ fn read_token(
   if byte == 63 && is_word_start(next) {
     end := word_end(_bytes, _position + 1)
     name := ascii_text(_bytes, _position + 1, end)
-    if word_kind(name) is Identifier {
+    if word_kind(name) is Identifier(_) {
       return Read { kind: HoleToken(name), end }
     }
   }
@@ -546,7 +545,7 @@ fn read_string(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
     }
     if byte == 92 {
       escape := read_escape(_bytes, position)!
-      value += character_text(...escape)
+      value += character_text(escape.code)
       position += escape.size
       continue
     }
@@ -554,10 +553,10 @@ fn read_string(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
     if character.code == 10 {
       return failure(_start, unclosed_string())
     }
-    if is_control(...character) {
+    if is_control(character.code) {
       return failure(position, "a control character in a string")
     }
-    value += character_text(...character)
+    value += character_text(character.code)
     position += character.size
   }
   failure(_start, unclosed_string())
@@ -575,10 +574,10 @@ fn read_raw_string(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
     if character.code == 10 {
       return failure(_start, unclosed_string())
     }
-    if is_control(...character) {
+    if is_control(character.code) {
       return failure(position, "a control character in a string")
     }
-    value += character_text(...character)
+    value += character_text(character.code)
     position += character.size
   }
   failure(_start, unclosed_string())
@@ -614,7 +613,7 @@ fn is_decimal_digit(_byte: Int) -> Bool {
 
 /// The token a word is: the wildcard, a keyword or an identifier.
 fn word_kind(_text: String) -> TokenKind
-  ensures it is Identifier ==> it == Identifier(_text) && !is_keyword(_text) {
+  ensures it is Identifier(_) ==> it == Identifier(_text) && !is_keyword(_text) {
   if _text == "_" {
     WildcardToken
   } else if is_keyword(_text) {
@@ -809,7 +808,7 @@ fn read_number(
     return malformed
   }
   Read { kind: DecimalToken {
-    digits: number_of_bytes(natural_of_digits(values[..count], 10)),
+    digits: number_of_bytes(natural_of_digits(values[0..count], 10)),
     exponent,
   }, end: position }
 }
@@ -870,7 +869,7 @@ fn without_high_zeros(_natural: List[Int]) -> List[Int] {
   while count > 0 && _natural[count - 1] == 0 {
     count -= 1
   }
-  _natural[..count]
+  _natural[0..count]
 }
 
 /// The natural number that digits write in a base, most significant first,
@@ -927,9 +926,9 @@ fn read_comment(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
       break
     }
     if character.code == 32 || character.code == 9 {
-      blanks += character_text(...character)
+      blanks += character_text(character.code)
     } else {
-      text += blanks + character_text(...character)
+      text += blanks + character_text(character.code)
       blanks = ""
     }
     position += character.size
@@ -1073,7 +1072,7 @@ fn layout_keeps(_tokens: List[Token]) -> List[Bool]
         }
         if (text == ")" || text == "]" || text == "}")
           && len(brackets) > 0 {
-          brackets = brackets[..len(brackets) - 1]
+          brackets = brackets[0..len(brackets) - 1]
         }
         previous = index
         mut keeps.push(true)
@@ -1206,7 +1205,7 @@ fn text_bytes(_text: String) -> List[Int] {
   mut bytes: List[Int] = []
   mut index := 0
   while index < byte_len(_text) {
-    mut bytes.push(byte_at(_text, index))
+    mut bytes.push(Int(byte_at(_text, index)))
     index += 1
   }
   bytes
@@ -1266,15 +1265,15 @@ fn reads_as_fraction(_tokens: List[Token], _index: Int) -> Bool {
   if _index < 2 || _index >= len(_tokens) {
     return false
   }
-  if !(_tokens[_index].kind is IntegerToken)
-    && !(_tokens[_index].kind is DecimalToken) {
+  if !(_tokens[_index].kind is IntegerToken(_))
+    && !(_tokens[_index].kind is (DecimalToken { .. })) {
     return false
   }
   if _tokens[_index - 1].kind != Punctuation(".")
     || _tokens[_index - 1].space_before {
     return false
   }
-  if !(_tokens[_index - 2].kind is IntegerToken) {
+  if !(_tokens[_index - 2].kind is IntegerToken(_)) {
     return false
   }
   !(_index >= 3 && _tokens[_index - 3].kind == Punctuation("."))
@@ -1291,8 +1290,8 @@ fn would_join(
   if _previous_text == "" || _text == "" {
     return false
   }
-  last := byte_at(_previous_text, byte_len(_previous_text) - 1)
-  first := byte_at(_text, 0)
+  last := Int(byte_at(_previous_text, byte_len(_previous_text) - 1))
+  first := Int(byte_at(_text, 0))
   if is_word_byte(last) && is_word_byte(first) {
     return true
   }
@@ -1302,14 +1301,14 @@ fn would_join(
   if last == 47 && first == 47 {
     return true
   }
-  if _previous is Punctuation {
+  if _previous is Punctuation(_) {
     if last == 63
       && is_word_start(first)
-      && !(_kind is Keyword)
+      && !(_kind is Keyword(_))
       && !(_kind is WildcardToken) {
       return true
     }
-    if _kind is Punctuation
+    if _kind is Punctuation(_)
       && punctuation_at(text_bytes(_previous_text + _text), 0) != _previous_text {
       return true
     }
@@ -1572,7 +1571,7 @@ pub fn render_decimal(_digits: LiteralNumber, _exponent: Int) -> String {
     split -= 1
   }
   if best_split > 0 {
-    whole := digits_text(written[..best_split])
+    whole := digits_text(written[0..best_split])
     fraction := if best_split < count {
       "." + digits_text(written[best_split..count])
     } else {
@@ -1584,16 +1583,16 @@ pub fn render_decimal(_digits: LiteralNumber, _exponent: Int) -> String {
       + integer_text(scale + count - best_split)
   }
   if scale >= 0 {
-    return digits_text(written[..count]) + repeated("0", scale) + ".0"
+    return digits_text(written[0..count]) + repeated("0", scale) + ".0"
   }
   if 0 - scale < count {
-    return digits_text(written[..count + scale])
+    return digits_text(written[0..count + scale])
       + "."
       + digits_text(written[count + scale..count])
   }
   "0."
     + repeated("0", 0 - scale - count)
-    + digits_text(written[..count])
+    + digits_text(written[0..count])
 }
 
 /// A small integer in decimal, with `-` when negative.
@@ -1701,7 +1700,6 @@ pub law identifiers_are_not_keywords(_text: String)
 /// Section 1.11: a string's value survives rendering.
 pub law strings_round_trip(_value: String)
   holds string_value(render_string(_value)) == Some(_value)
-  by ?proof_of_strings_round_trip
 
 /// The value of a string literal's text; `None` when the text is no string
 /// literal.
@@ -1727,7 +1725,6 @@ pub fn string_value(_text: String) -> Option[String] {
 pub law numbers_round_trip(_number: LiteralNumber)
   requires is_canonical_number(_number)
   holds literal_value(render_number(_number)) == Some(_number)
-  by ?proof_of_numbers_round_trip
 
 /// A literal's value in the one form `lex` gives: `Small` below 2^64, else
 /// `Large` bytes with no zero byte at the most significant end.
@@ -1763,7 +1760,6 @@ pub fn literal_value(_text: String) -> Option[LiteralNumber] {
 /// Section 1.11: the layout rules only ever drop newlines.
 pub law layout_drops_only_newlines(_tokens: List[Token])
   holds without_newlines(layout(_tokens)) == without_newlines(_tokens)
-  by ?proof_of_layout_drops_only_newlines
 
 /// Tokens without their newlines.
 pub fn without_newlines(_tokens: List[Token]) -> List[Token] {
@@ -1849,7 +1845,7 @@ pub fn in_order(_bytes: List[Int]) -> Bool {
 fn layout_only_drops_newlines(_bytes: List[Int]) -> Bool {
   match scan_text(_bytes) {
     Err(_) => true,
-    Ok(scanned) => without_newlines(layout(...scanned)) == without_newlines(...scanned),
+    Ok(scanned) => without_newlines(layout(scanned.tokens)) == without_newlines(scanned.tokens),
   }
 }
 

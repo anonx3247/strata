@@ -20,7 +20,7 @@ use tree.{
   Plain,
   Mutable,
   Capability,
-  Comptime,
+  AtComptime,
 }
 
 use world.{
@@ -107,7 +107,7 @@ pub fn joined(
     _solver = trial
     return _right
   }
-  wide := widened(_world, head(_solver, _world, _left))
+  wide := as_sum(_world, head(_solver, _world, _left))
   trial = _solver
   if fits(mut trial, _world, _core, _left, wide)
     && fits(mut trial, _world, _core, _right, wide) {
@@ -183,7 +183,7 @@ pub fn fits(
     _ => (),
   }
   match wanted {
-    TypeVariable { index } => return bind(mut _solver, _core, index, widened(_world, given)),
+    TypeVariable { index } => return bind(mut _solver, _core, index, widened(_world, _core, given)),
     _ => (),
   }
   match flattened_members(_world, wanted) {
@@ -191,10 +191,11 @@ pub fn fits(
       match given {
         TypeNamed { key, arguments } => match wanted {
           TypeNamed { key: wanted_key, arguments: wanted_arguments } => if key == wanted_key {
-            return unify_all(
+            return fits_arguments(
               mut _solver,
               _world,
               _core,
+              key,
               arguments,
               wanted_arguments,
             )
@@ -309,11 +310,56 @@ pub fn occurs(_solver: Solver, _index: Int, _declared: Type) -> Bool {
   }
 }
 
-/// A member type as its sum, any other type as it is: what a variable is
-/// given when a value of the type meets it, so that later values of other
-/// members fit.
-pub fn widened(_world: World, _declared: Type) -> Type {
-  declaring_sum(_world, _declared) or _declared
+/// What a type variable is given when a value of a type meets it: a member of
+/// `Bool`, `Option` or `Result` as its sum, so that later values of the other
+/// members fit; any other type as it is.
+pub fn widened(_world: World, _core: CoreKeys, _declared: Type) -> Type {
+  match declaring_sum(_world, _declared) {
+    Some(TypeNamed { key, arguments }) => if key == _core.bool || key == _core.option || key == _core.result {
+      TypeNamed { key, arguments }
+    } else {
+      _declared
+    },
+    _ => _declared,
+  }
+}
+
+/// The type arguments of one generic type, compared by its variance (SPEC.md
+/// 6.3): core's `List`, `Dict`, `Set`, `Option` and `Result`, and the members
+/// of the last two, are covariant; every other type's arguments must be
+/// equal, since variance is not computed yet.
+fn fits_arguments(
+  mut _solver: Solver,
+  _world: World,
+  _core: CoreKeys,
+  _key: Key,
+  _given: List[Type],
+  _wanted: List[Type],
+) -> Bool {
+  covariant := _key == _core.list
+    || _key == _core.dict
+    || _key == _core.set
+    || _key == _core.option
+    || _key == _core.result
+    || _key == _core.some
+    || _key == _core.none
+    || _key == _core.ok
+    || _key == _core.err
+  if !covariant {
+    return unify_all(mut _solver, _world, _core, _given, _wanted)
+  }
+  if len(_given) != len(_wanted) {
+    return false
+  }
+  mut index := 0
+  for item in _given {
+    other := get(_wanted, index) or item
+    if !fits(mut _solver, _world, _core, item, other) {
+      return false
+    }
+    index += 1
+  }
+  true
 }
 
 fn unify_all(
@@ -445,7 +491,7 @@ pub fn unify(
 }
 
 fn is_sum(_world: World, _declared: Type) -> Bool {
-  flattened_members(_world, _declared) is Some
+  flattened_members(_world, _declared) is Some(_)
 }
 
 fn fits_a_member(
@@ -457,12 +503,13 @@ fn fits_a_member(
 ) -> Bool {
   for member in _members {
     mut trial := _solver
+    wanted := head(trial, _world, member)
     if fits_plain(
       mut trial,
       _world,
       _core,
       _given,
-      head(trial, _world, member),
+      wanted,
     ) {
       _solver = trial
       return true
@@ -479,17 +526,18 @@ fn fits_plain(
   _wanted: Type,
 ) -> Bool {
   match _wanted {
-    TypeVariable { index } => return bind(mut _solver, _core, index, widened(_world, _given)),
+    TypeVariable { index } => return bind(mut _solver, _core, index, widened(_world, _core, _given)),
     _ => (),
   }
   match _given {
     TypeVariable { index } => bind(mut _solver, _core, index, _wanted),
     TypeNamed { key, arguments } => match _wanted {
       TypeNamed { key: wanted_key, arguments: wanted_arguments } => key == wanted_key
-        && unify_all(
+        && fits_arguments(
           mut _solver,
           _world,
           _core,
+          key,
           arguments,
           wanted_arguments,
         ),
@@ -602,6 +650,11 @@ fn has_fields(
   }
 }
 
+/// A member type as the sum that declares it, any other type as it is.
+pub fn as_sum(_world: World, _declared: Type) -> Type {
+  declaring_sum(_world, _declared) or _declared
+}
+
 /// SPEC.md 6.12 `subtype_reflexive`.
 law fits_reflexive(
   _solver: Solver,
@@ -616,10 +669,10 @@ law fits_reflexive(
 pub fn has_variable(_declared: Type) -> Bool {
   match _declared {
     TypeNamed { arguments, .. } => any(arguments, argument -> has_variable(argument)),
-    TypeRecord { fields, .. } => any(fields, field -> has_variable(...field)),
+    TypeRecord { fields, .. } => any(fields, field -> has_variable(field._type)),
     TypeTuple { elements } => any(elements, element -> has_variable(element)),
     TypeSum { members } => any(members, member -> has_variable(member)),
-    TypeFunction { parameters, result } => any(parameters, parameter -> has_variable(...parameter))
+    TypeFunction { parameters, result } => any(parameters, parameter -> has_variable(parameter._type))
       || has_variable(result),
     TypeRefined { base, .. } => has_variable(base),
     TypeGeneric { .. } => false,
@@ -664,8 +717,8 @@ law unifier_unifies(
   _left: Type,
   _right: Type,
 )
-  requires unified(_solver, _world, _core, _left, _right) is Some
-    && !(flattened_members(_world, _left) is Some)
+  requires unified(_solver, _world, _core, _left, _right) is Some(_)
+    && !(flattened_members(_world, _left) is Some(_))
   holds settled_after(_solver, _world, _core, _left, _right, _left) == settled_after(_solver, _world, _core, _left, _right, _right)
 
 /// The solver after unifying two types, when they unify.
@@ -811,7 +864,7 @@ pub fn type_expression(
       for field in fields {
         mut stored.push(
           Field {
-            id: structural_id(...field),
+            id: structural_id(field.name),
             public: true,
             _type: type_expression(
               _core,
@@ -836,7 +889,7 @@ pub fn type_expression(
       for parameter in parameters {
         mut stored.push(
           Parameter {
-            id: structural_id(...parameter),
+            id: structural_id(parameter.name),
             _type: type_expression(
               _core,
               _binders,
@@ -922,7 +975,7 @@ pub fn type_text(_world: World, _generics: List[String], _declared: Type) -> Str
           Plain => "",
           Mutable => "mut ",
           Capability => "cap ",
-          Comptime => "comptime ",
+          AtComptime => "comptime ",
         }
         mut parts.push(
           f"{mark}{parameter.name}: {type_text(_world, _generics, parameter._type)}",

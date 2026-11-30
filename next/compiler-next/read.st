@@ -112,7 +112,7 @@ pub fn read_names(mut _world: World, _path: ModulePath, _module: Module) {
 /// The entry of each name a module defines: its definitions and the types and
 /// atoms its sums declare.
 pub fn entries_of(_path: ModulePath, _module: Module) -> Dict[String, Entry] {
-  mut entries := Dict[String, Entry] {}
+  mut entries: Dict[String, Entry] = Dict {}
   for definition in _module.definitions {
     key := Key { module: _path, id: definition.id }
     name := _module.names.get(definition.id) or ""
@@ -321,8 +321,23 @@ fn read_definition(
         }
       }
       mut start := generics
+      mut stated_laws: List[MethodName] = []
       for stated in laws {
-        start += type_parameter_count(stated)
+        own := type_parameter_count(stated)
+        match function_info(ReadContext {
+          ...context,
+          binders: slice(all_binders, 0, generics)
+            + slice(all_binders, start, start + own),
+        }, stated, FreeFunction)! {
+          Some(info) => {
+            mut _world.functions.insert(info.key, info)
+            mut stated_laws.push(
+              MethodName { name: info.name, key: info.key },
+            )
+          },
+          None => (),
+        }
+        start += own
       }
       read := read_methods(
         mut _world,
@@ -343,6 +358,7 @@ fn read_definition(
           defaults,
           supertraits: parents,
           methods: read,
+          laws: stated_laws,
         },
       )
     },
@@ -402,10 +418,16 @@ fn read_definition(
         _type: stored_type(base, declared)!,
       },
     ),
-    Extern { .. } => (),
+    Extern { .. } => match function_info(base, _definition, FreeFunction)! {
+      Some(info) => mut _world.functions.insert(key, info),
+      None => (),
+    },
+    Law { .. } => match function_info(base, _definition, FreeFunction)! {
+      Some(info) => mut _world.functions.insert(key, info),
+      None => (),
+    },
     Test { .. } => (),
     Conflict { .. } => (),
-    Law { .. } => (),
   }
   ()
 }
@@ -416,6 +438,18 @@ fn function_info(
   _home: FunctionHome,
 ) -> Result[Option[FunctionInfo], String] {
   match _definition.form {
+    Extern { parameters, result, .. } => Ok(Some(signature_info(
+      _context,
+      _definition,
+      parameters,
+      stored_type(_context, result)!,
+    )!)),
+    Law { parameters, .. } => Ok(Some(signature_info(
+      _context,
+      _definition,
+      parameters,
+      TypeTuple { elements: [] },
+    )!)),
     Function { parameters, result, body, .. } => {
       mut read: List[ParameterInfo] = []
       for parameter in parameters {
@@ -426,7 +460,7 @@ fn function_info(
             name: name_in(_context, id),
             _type: stored_type(_context, parameter._type)!,
             mode: parameter.mode,
-            has_default: parameter.default is Some,
+            has_default: parameter.default is Some(_),
           },
         )
       }
@@ -442,11 +476,44 @@ fn function_info(
         parameters: read,
         result: stored_type(_context, result)!,
         has_self,
-        has_body: body is Some,
+        has_body: body is Some(_),
         home: _home,
       })
     },
     _ => Ok(None),
+  }
+}
+
+/// What a call needs of a law or an extern: its parameters. A law gives `()`.
+fn signature_info(
+  _context: ReadContext,
+  _definition: Definition,
+  _parameters: List[Parameter],
+  _result: Type,
+) -> Result[FunctionInfo, String] {
+  mut read: List[ParameterInfo] = []
+  for parameter in _parameters {
+    id := parameter.id or 1
+    mut read.push(
+      ParameterInfo {
+        key: key_in(_context, id),
+        name: name_in(_context, id),
+        _type: stored_type(_context, parameter._type)!,
+        mode: parameter.mode,
+        has_default: parameter.default is Some(_),
+      },
+    )
+  }
+  FunctionInfo {
+    key: key_in(_context, _definition.id),
+    name: name_in(_context, _definition.id),
+    public: _definition.public,
+    generics: len(_context.binders),
+    parameters: read,
+    result: _result,
+    has_self: false,
+    has_body: true,
+    home: FreeFunction,
   }
 }
 
@@ -553,7 +620,7 @@ fn stored_fields(
         name: name_in(_context, field.id),
         public: field.public,
         _type: stored_type(_context, field._type)!,
-        has_default: field.default is Some,
+        has_default: field.default is Some(_),
       },
     )
   }

@@ -1,5 +1,7 @@
 //! The laws of SPEC.md section 3 as checks of a stored package: what `elaborate` gives is tested against them.
 
+use tree
+
 use tree.{
   Module,
   ModulePath,
@@ -15,6 +17,8 @@ use tree.{
   Expression,
   Pattern,
   Static,
+  Extern,
+  Law,
 }
 
 use program.{Package, PackageModule, WrittenPackage}
@@ -73,7 +77,7 @@ pub fn violations(_dependencies: List[Package], _stored: Package) -> List[String
   known := known_of(_dependencies + [_stored])
   mut problems: List[String] = []
   for module in _stored.modules {
-    for problem in id_problems(...module) {
+    for problem in id_problems(module.path, module.module) {
       mut problems.push(problem)
     }
     for definition in module.module.definitions {
@@ -92,8 +96,8 @@ pub fn violations(_dependencies: List[Package], _stored: Package) -> List[String
 
 fn known_of(_packages: List[Package]) -> Known {
   mut type_of_types := Key { module: ModulePath { package: "", path: [] }, id: 1 }
-  mut parameters := Dict[Key, List[Id]] {}
-  mut fields := Dict[Key, List[Id]] {}
+  mut parameters: Dict[Key, List[Id]] = Dict {}
+  mut fields: Dict[Key, List[Id]] = Dict {}
   for package in _packages {
     for module in package.modules {
       for definition in module.module.definitions {
@@ -106,16 +110,18 @@ fn known_of(_packages: List[Package]) -> Known {
         for node in nodes(definition) {
           match node {
             DefinitionNode(inner) => match inner.form {
-              Function { parameters: declared, .. } => {
-                mut ids: List[Id] = []
-                for parameter in declared {
-                  mut ids.push(parameter.id or 1)
-                }
-                mut parameters.insert(
-                  Key { module: module.path, id: inner.id },
-                  ids,
-                )
-              },
+              Function { parameters: declared, .. } => mut parameters.insert(
+                Key { module: module.path, id: inner.id },
+                parameter_ids(declared),
+              ),
+              Extern { parameters: declared, .. } => mut parameters.insert(
+                Key { module: module.path, id: inner.id },
+                parameter_ids(declared),
+              ),
+              Law { parameters: declared, .. } => mut parameters.insert(
+                Key { module: module.path, id: inner.id },
+                parameter_ids(declared),
+              ),
               TypeDefinition { value, .. } => match value.form {
                 tree.RecordType { fields: declared, .. } => mut fields.insert(key, field_ids(declared)),
                 _ => (),
@@ -139,6 +145,14 @@ fn known_of(_packages: List[Package]) -> Known {
     }
   }
   Known { type_of_types, parameters, fields }
+}
+
+fn parameter_ids(_declared: List[tree.Parameter]) -> List[Id] {
+  mut ids: List[Id] = []
+  for parameter in _declared {
+    mut ids.push(parameter.id or 1)
+  }
+  ids
 }
 
 fn field_ids(_declared: List[tree.Field]) -> List[Id] {
@@ -223,7 +237,7 @@ fn definition_problems(
   for node in ordered {
     match node {
       DefinitionNode(inner) => match inner.form {
-        Function { body, .. } => if inner.id == _definition.id && body is Some && index != own {
+        Function { body, .. } => if inner.id == _definition.id && body is Some(_) && index != own {
           mut problems.push(
             "bodies_last: a function's own node is not the last of its interface",
           )
@@ -380,6 +394,7 @@ fn definition_problems(
     if key.definition == _definition.id {
       named_node := get(ordered, key.node)
       valid := match named_node {
+        Some(StatementNode(_)) => true,
         Some(PatternNode(_)) => true,
         Some(ParameterNode(_)) => true,
         Some(TypeParameterNode(_)) => true,

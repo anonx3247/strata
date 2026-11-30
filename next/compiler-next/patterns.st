@@ -1,5 +1,7 @@
 //! Exhaustiveness (SPEC.md 6.5), in one place: whether the arms of a `match` cover every value of its subject's type, a value they miss, and whether an arm can be reached.
 
+use world
+
 use tree.{Key}
 
 use world.{
@@ -434,7 +436,7 @@ fn tuple_elements(_world: World, _subject: Type) -> Option[List[Type]] {
   match unrefined(_world, _subject) {
     TypeNamed { key, arguments } => match _world.types.get(key) {
       Some(info) => match info.shape {
-        _world.TupleShape { elements } => substitute_all(elements, arguments),
+        world.TupleShape { elements } => substitute_all(elements, arguments),
         _ => None,
       },
       None => None,
@@ -547,10 +549,10 @@ fn signature(
         )
         return constructors
       }
-      if tuple_elements(_world, plain) is Some {
+      if tuple_elements(_world, plain) is Some(_) {
         return Some([TupleConstructor])
       }
-      if fields_of(_world, plain) is Some {
+      if fields_of(_world, plain) is Some(_) {
         return Some([RecordConstructor])
       }
       None
@@ -578,5 +580,5 @@ pub fn reachable(
   for earlier in _before {
     mut rows.push([earlier])
   }
-  missed(_world, _core, rows, [_arm], [_subject]) is Some
+  missed(_world, _core, rows, [_arm], [_subject]) is Some(_)
 }

@@ -1,5 +1,7 @@
 //! A stored definition as lines, one for each node at its index: what tests of `elaborate` read.
 
+use tree
+
 use tree.{
   Module,
   ModulePath,
@@ -81,7 +83,7 @@ pub fn lines_of(
 
 /// The name of every key of some packages.
 pub fn names_of(_packages: List[Package]) -> Dict[Key, String] {
-  mut names := Dict[Key, String] {}
+  mut names: Dict[Key, String] = Dict {}
   for package in _packages {
     for module in package.modules {
       for id in keys(module.module.names) {
@@ -203,7 +205,7 @@ fn expression_text(_names: Dict[Key, String], _expression: Expression) -> String
       for field in fields {
         mut parts.push(key_text(_names, field.field))
       }
-      based := if base is Some {
+      based := if base is Some(_) {
         " with base"
       } else {
         ""
@@ -326,7 +328,7 @@ fn pattern_text(_names: Dict[Key, String], _pattern: Pattern) -> String {
     },
     tree.ListPattern { elements, .. } => f"ListPattern of {len(elements)}",
     tree.TuplePattern { elements } => f"TuplePattern of {len(elements)}",
-    tree.TypeTest { binding, .. } => if binding is Some {
+    tree.TypeTest { binding, .. } => if binding is Some(_) {
       "TypeTest binding"
     } else {
       "TypeTest"

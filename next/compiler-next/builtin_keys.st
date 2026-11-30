@@ -48,9 +48,9 @@ pub type CoreKeys = {
   pub range_type: Key,
   pub integers: List[IntegerType],
   // `Int`: an integer of any size
-  int: Key,
+  pub int: Key,
   // `Real`: an exact rational
-  real: Key,
+  pub real: Key,
   pub floats: List[Key],
   pub range_inclusive_type: Key,
   pub debug_text: OperatorMethod,
@@ -343,7 +343,7 @@ pub fn range_function(_core: CoreKeys, _operator: Operator) -> Option[Key] {
 /// Whether a key is one of core's number types: a machine integer, `Int`, a
 /// float or `Real`.
 pub fn is_number(_core: CoreKeys, _key: Key) -> Bool {
-  integer_type(_core, _key) is Some
+  integer_type(_core, _key) is Some(_)
     || _key == _core.int
     || _key == _core.real
     || contains(_core.floats, _key)

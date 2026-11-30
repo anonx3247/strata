@@ -19,14 +19,30 @@ OUT = os.path.join(ROOT, "compiler-next")
 # The modules of Phase A, in dependency order.
 MODULES = [
     "tree", "token", "written", "program", "lex",
-    "parse_cursor", "sugar", "parse_types", "parse_patterns",
-    "parse_expressions", "parse_statements", "parse",
+    "parse_cursor", "sugar", "parse_expressions", "parse",
     "walk", "number", "world", "read", "builtin_keys", "types", "patterns",
     "state", "infer", "declare", "settle", "elaborate", "laws", "dump",
+    "print_scope", "sugar_readers", "layout", "print_expressions", "print",
+    "bytes", "sha256", "nodes", "node_writer", "file_layout", "encode",
+    "decode", "hashes", "evidence",
+    "lab_primitives", "lab_backend",
 ]
 
-# Lab modules left out: their tests read files through std.fs.Disk.
-LEFT_OUT = ["parse_tests", "elaborate_tests", "lab_backend_samples"]
+# Lab modules that import each other in a cycle, which the new language
+# refuses (SPEC.md 5.7): each group is ported as one module, the first.
+MERGED = {"parse_expressions": ["parse_types", "parse_patterns", "parse_statements"]}
+MERGED_INTO = {part: whole for whole, parts in MERGED.items() for part in parts}
+
+# Modules of next/compiler-next written by hand, which the script never
+# writes: `files` and `main` reach the outside world through core.interim
+# where the lab's use std's capabilities.
+HAND_WRITTEN = ["files", "main"]
+
+# Lab modules left out: tests and their samples (they read files through
+# std.fs.Disk), and the two written by hand.
+LEFT_OUT = ["parse_tests", "elaborate_tests", "lab_backend_samples",
+            "print_tests", "print_round_trip", "binary_corpus", "binary_laws",
+            "samples", "files", "main"]
 
 # The tree's field names put back to the spec's (SPEC.md section 3). Only a
 # name in a field's place is renamed: after `.`, as a label, or as a pun.
@@ -37,7 +53,9 @@ FIELDS = {
     "decreasing": "_decreases", "assumed": "_assumed", "once": "_once",
     "proven": "_law", "used": "_law",
 }
-ATOMS = {"AtComptime": "Comptime"}
+# `AtComptime` stays: tree already has a member `Comptime` (the expression
+# `Comptime { value }`), and one module can't hold two members of a name.
+ATOMS = {}
 
 # Keywords of the new language (SPEC.md 1.3).
 NEW_KEYWORDS = set("""
@@ -64,8 +82,14 @@ KEYWORD_NAMES = {"bits": "width"}
 # Words of the lab's syntax that the lab also takes as names.
 CONTEXTUAL = set("invariant decreases requires ensures lemma test distinct old where".split())
 
+# Lab builtins whose core function gives another type: the conversion that
+# wraps each call.
+WRAPPED = {"byte_at": "Int"}
+
 # Lab builtins whose core function has another name.
-BUILTINS = {"print": "print_line"}
+BUILTINS = {"print": "print_line", "chr": "String.from_code_point",
+            "to_string": "Display.text", "byte_slice": "slice"}
+
 INTERIM = {"print_line"}
 
 PUNCTUATION = sorted("""
@@ -305,7 +329,7 @@ def matching(tokens, open_index):
                 depth -= 1
                 if depth == 0:
                     return index
-    raise SystemExit("port: an unclosed bracket")
+    raise RuntimeError("port: an unclosed bracket " + render(tokens[max(0,open_index-30):open_index+10]))
 
 
 def split_definitions(tokens):
@@ -347,6 +371,14 @@ def head_of(item):
     return len(item)
 
 
+def before_comments(tokens, index):
+    """The token before the one at index, comments passed over."""
+    index -= 1
+    while tokens[index].kind == "comment":
+        index -= 1
+    return tokens[index]
+
+
 def parameter_names(item, open_index):
     """The names of the parameters between `(` at open_index and its `)`."""
     close = matching(item, open_index)
@@ -359,7 +391,7 @@ def parameter_names(item, open_index):
         elif token.kind == "mark" and token.text in CLOSE:
             depth -= 1
         elif depth == 1 and token.kind == "name" and item[index + 1].text == ":" \
-                and item[index - 1].text in ("(", ",", "mut") and token.text != "self":
+                and before_comments(item, index).text in ("(", ",", "mut") and token.text != "self":
             names.append(token.text)
     return names, close
 
@@ -418,7 +450,9 @@ def rename_names(tokens, parameters, kinds, signature, report, module):
             report.fields.setdefault(text, set()).add(module)
         elif in_field and text in NEW_KEYWORDS and (text not in LAB_SYNTAX or contextual):
             field = KEYWORD_NAMES.get(text, text + "_")
-        if text in parameters and not after_dot and not label:
+        qualifies = text in MODULES and after.text == "." and index + 2 < len(tokens) \
+            and is_upper(tokens[index + 2].text)
+        if text in parameters and not after_dot and not label and not qualifies:
             value = "_" + text
         if text in BUILTINS and after.text == "(" and not after_dot and text not in parameters:
             value = BUILTINS[text]
@@ -500,9 +534,12 @@ def port_import(item, report, module):
         at += 1
     path = "".join(path)
     names = [word for word in words[at + 1:] if word != ","]
+    path = MERGED_INTO.get(path, path)
+    if path == module:
+        return ""
     if path.startswith("std."):
         report.note(f"{module}: the import of {path} is left out")
-        return ""
+        return render(comments)
     names = [ATOMS.get(name, name) for name in names]
     return render(comments) + item[head].space + import_line(path, names)
 
@@ -521,6 +558,8 @@ def port_law(item, head, report, module, state):
     kinds = contexts(item)
     tokens = rename_names(item, set(parameters), kinds, range(open_index, close), report, module)
     tokens[head] = Token("name", "law", tokens[head].space)
+    state["kinds"] = {id(token): kind for token, kind in zip(tokens, contexts(tokens))}
+    tokens = settle_shapes(tokens, state, report)
     requires, ensures, proof = [], [], None
     current = None
     depth = 0
@@ -528,18 +567,22 @@ def port_law(item, head, report, module, state):
         token = tokens[index]
         if token.kind == "end":
             break
-        if depth == 0 and token.kind == "name" and token.text in ("requires", "ensures"):
+        if depth == 0 and token.kind == "name" and token.text in ("requires", "ensures", "decreases") \
+                and "\n" in token.space:
             current = []
-            (requires if token.text == "requires" else ensures).append(current)
+            if token.text == "decreases":
+                report.note(f"{module}: the law `{tokens[head + 1].text}` loses its `decreases`")
+            else:
+                (requires if token.text == "requires" else ensures).append(current)
             continue
         if depth == 0 and token.text == "=" and tokens[index + 1].kind == "hole":
-            proof = tokens[index + 1].text
+            report.note(f"{module}: the law `{tokens[head + 1].text}` loses its proof hole {tokens[index + 1].text}")
             break
         if depth == 0 and token.text == "{" and "\n" not in token.space \
                 and tokens[index - 1].text != "match" and current is not None \
                 and not in_head(tokens, close + 1, index):
             end = matching(tokens, index)
-            proof = render(tokens[index:end + 1]).strip()
+            proof = render(with_else(tokens[index:end + 1])).strip()
             break
         if token.kind == "mark" and token.text in OPEN:
             depth += 1
@@ -555,6 +598,27 @@ def port_law(item, head, report, module, state):
     if proof:
         text += "\n  by " + proof
     return text
+
+
+def with_else(tokens):
+    """A proof's `if` takes an `else` (SPEC.md 8.4): an empty one is added."""
+    index = 0
+    while index < len(tokens):
+        if tokens[index].kind == "name" and tokens[index].text == "if":
+            depth = 0
+            at = index + 1
+            while not (tokens[at].text == "{" and depth == 0):
+                if tokens[at].kind == "mark" and tokens[at].text in OPEN:
+                    depth += 1
+                elif tokens[at].kind == "mark" and tokens[at].text in CLOSE:
+                    depth -= 1
+                at += 1
+            close = matching(tokens, at)
+            if close + 1 >= len(tokens) or tokens[close + 1].text != "else":
+                tokens[close + 1:close + 1] = [Token("name", "else", " "), Token("mark", "{", " "),
+                                               Token("mark", "}", "")]
+        index += 1
+    return tokens
 
 
 def in_head(tokens, start, index):
@@ -602,7 +666,415 @@ def port_function(item, head, report, module, state):
     kinds = contexts(tokens, body_open)
     tokens = spread_updates(tokens, kinds)
     tokens = mark_places(tokens, contexts(tokens, body_open))
+    state["kinds"] = {id(token): kind for token, kind in zip(tokens, contexts(tokens, body_open))}
+    tokens = settle_shapes(tokens, state, report)
+    tokens = typed_collections(tokens)
+    tokens = group_handlers(tokens)
+    tokens = hoist_overlaps(tokens, body_open, state, report)
     return render(tokens)
+
+
+def field_name(field):
+    if field in FIELDS:
+        return FIELDS[field]
+    if field in NEW_KEYWORDS and field not in LAB_SYNTAX:
+        return KEYWORD_NAMES.get(field, field + "_")
+    return field
+
+
+def top_items(tokens, open_index, close):
+    """The ranges of the comma-separated items between two brackets."""
+    items = []
+    start = open_index + 1
+    depth = 0
+    for index in range(open_index + 1, close):
+        token = tokens[index]
+        if token.kind == "mark" and token.text in OPEN:
+            depth += 1
+        elif token.kind == "mark" and token.text in CLOSE:
+            depth -= 1
+        elif depth == 0 and token.text == ",":
+            items.append((start, index))
+            start = index + 1
+    if start < close:
+        items.append((start, close))
+    return items
+
+
+def settle_shapes(tokens, state, report):
+    """What needs the declarations: a member named bare in a pattern gets its
+    payload (`Some` to `Some(_)`), a call's spread is written out, a record
+    literal's fields go in the declared order, `xs[..n]` is `xs[0..n]`, and
+    a wrapped builtin is wrapped."""
+    tables, module, imports = state["tables"], state["module"], state["imports"]
+    for token in tokens:
+        if token.kind == "format":
+            token.parts = [part if isinstance(part, str) else settle_shapes(part, state, report)
+                           for part in token.parts]
+    # spreads and field order, innermost first
+    index = len(tokens) - 1
+    while index >= 0:
+        token = tokens[index]
+        if token.text == "(" and not token.space and index and tokens[index - 1].kind == "name":
+            close = matching(tokens, index)
+            items = top_items(tokens, index, close)
+            name = tokens[index - 1].text
+            method = index > 1 and tokens[index - 2].text == "."
+            if name in ("String.from_code_point",):
+                tokens.insert(close + 1, Token("name", "or", " "))
+                tokens.insert(close + 2, Token("string", '""', " "))
+            if name in WRAPPED and not method:
+                tokens.insert(close + 1, Token("mark", ")", ""))
+                space = tokens[index - 1].space
+                tokens[index - 1].space = ""
+                tokens[index - 1:index - 1] = [Token("name", WRAPPED[name], space), Token("mark", "(", "")]
+                index -= 1
+                continue
+            if items and tokens[items[-1][0]].text == "...":
+                start, end = items[-1]
+                parameters = None if method else tables.parameters(name, module, imports)
+                value = render(tokens[start + 1:end]).strip()
+                if parameters is None or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.]*", value):
+                    report.note(f"{module}: the spread in a call of `{name}` is not written out")
+                else:
+                    rest = parameters[len(items) - 1:]
+                    text = ", ".join(f"{value}.{field_name(field)}" for field in rest)
+                    tokens[start:end] = [Token("name", text, tokens[start].space)]
+        elif token.text == "{" and index and tokens[index - 1].kind == "name" \
+                and is_upper(tokens[index - 1].text) and state["kinds"].get(id(tokens[index + 1]), "record") == "record":
+            close = matching(tokens, index)
+            fields = tables.fields(tokens[index - 1].text, module, imports)
+            items = top_items(tokens, index, close)
+            labels = [tokens[start].text.split(":")[0] for start, end in items]
+            if items and tokens[items[0][0]].text == "...":
+                items = items[1:]
+                labels = labels[1:]
+            if fields and len(items) > 1 and all(tokens[start].kind == "name" for start, end in items):
+                order = [field_name(field) for field in fields]
+                if all(label in order for label in labels):
+                    wanted = sorted(range(len(items)), key=lambda k: order.index(labels[k]))
+                    if wanted != list(range(len(items))):
+                        texts = [tokens[start:end] for start, end in items]
+                        spaces = [tokens[start].space for start, end in items]
+                        new = []
+                        for place, k in enumerate(wanted):
+                            piece = texts[k]
+                            piece[0].space = spaces[place]
+                            new.extend(piece)
+                            if place + 1 < len(wanted):
+                                new.append(Token("mark", ",", ""))
+                        tokens[items[0][0]:items[-1][1]] = new
+        index -= 1
+    out = []
+    for index, token in enumerate(tokens):
+        out.append(token)
+        if token.kind != "name" or not is_upper(token.text):
+            if token.text == "[" and not token.space and index + 1 < len(tokens) \
+                    and tokens[index + 1].text == "..":
+                out.append(Token("number", "0", ""))
+            if token.text == "]" and tokens[index - 1].text == ".." and tokens[index - 1].kind == "mark":
+                # `xs[a..]` is `xs[a..len(xs)]`
+                depth = 0
+                at = index
+                while True:
+                    if tokens[at].kind == "mark" and tokens[at].text in CLOSE:
+                        depth += 1
+                    elif tokens[at].kind == "mark" and tokens[at].text in OPEN:
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    at -= 1
+                start = at - 1
+                while start > 0 and tokens[start - 1].text == "." and tokens[start - 2].kind == "name":
+                    start -= 2
+                if tokens[start].kind != "name" or tokens[start - 1].text in (".", ")", "]"):
+                    report.note(f"{module}: an open slice of a value that is no place")
+                else:
+                    receiver = render(tokens[start:at]).strip()
+                    out[-1:-1] = [Token("name", f"len({receiver})", "")]
+            continue
+        before = tokens[index - 1].text if index else ""
+        after = tokens[index + 1] if index + 1 < len(tokens) else Token("end", "", "")
+        if before == "." or after.text in ("(", "{", "[", ".") and not (after.text == "{" and after.space and before == "is"):
+            if not (after.text == "{" and before == "is"):
+                continue
+        pattern = before == "is" or after.text in ("=>", "|") and before in ("{", ",", "|", "(") \
+            or before == "|" and after.text in ("=>", "|")
+        if not pattern:
+            continue
+        shape = tables.shape(token.text, module, imports)
+        if isinstance(shape, int):
+            token.text += "(" + ", ".join(["_"] * shape) + ")"
+        elif isinstance(shape, list):
+            token.text += " { .. }"
+            if before == "is":
+                token.text = "(" + token.text + ")"
+    return out
+
+
+OPERATORS = set("+ - * / % == != < > <= >= && || |> .. ..= ** << >> & ^ | ==> <=>".split())
+
+
+def group_handlers(tokens):
+    """`x or d + y` is refused in the new language (SPEC.md 2.9): the lab reads
+    it as `(x or d) + y`, which is what is written."""
+    for token in tokens:
+        if token.kind == "format":
+            token.parts = [part if isinstance(part, str) else group_handlers(part)
+                           for part in token.parts]
+    index = len(tokens) - 1
+    while index > 0:
+        token = tokens[index]
+        if token.kind == "name" and token.text in ("or", "except") and index + 1 < len(tokens) \
+                and tokens[index + 1].text != "{" and tokens[index - 1].text != ".":
+            end = index + 1
+            if tokens[end].text == "-":
+                end += 1
+            if tokens[end].kind == "mark" and tokens[end].text in OPEN:
+                end = matching(tokens, end)
+            elif tokens[end].kind == "name" and tokens[end].text in ("return", "break", "continue"):
+                index -= 1
+                continue
+            end += 1
+            while end < len(tokens):
+                if tokens[end].text in ("(", "[") and not tokens[end].space:
+                    end = matching(tokens, end) + 1
+                elif tokens[end].text == "." and end + 1 < len(tokens):
+                    end += 2
+                else:
+                    break
+            if end < len(tokens) and tokens[end].kind == "mark" and tokens[end].text in OPERATORS:
+                start = index - 1
+                while start > 0:
+                    text = tokens[start].text
+                    if tokens[start].kind == "mark" and text in (")", "]"):
+                        depth = 0
+                        while True:
+                            if tokens[start].kind == "mark" and tokens[start].text in CLOSE:
+                                depth += 1
+                            elif tokens[start].kind == "mark" and tokens[start].text in OPEN:
+                                depth -= 1
+                                if depth == 0:
+                                    break
+                            start -= 1
+                        if tokens[start].space or tokens[start - 1].kind != "name" \
+                                and tokens[start - 1].text not in (")", "]"):
+                            break
+                        start -= 1
+                    elif tokens[start].kind == "mark" and text in ("!", "?") and not tokens[start].space:
+                        start -= 1
+                    elif tokens[start - 1].text == "." :
+                        start -= 2
+                    else:
+                        break
+                space = tokens[start].space
+                tokens[start].space = ""
+                tokens.insert(end, Token("mark", ")", ""))
+                tokens.insert(start, Token("mark", "(", space))
+        index -= 1
+    return tokens
+
+
+def typed_collections(tokens):
+    """The lab's `Dict[K, V] {}` as `Dict {}`: `x := Dict[K, V] {}` becomes
+    `x: Dict[K, V] = Dict {}`, and elsewhere the place gives the type."""
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token.kind == "name" and token.text in ("Dict", "Set") \
+                and tokens[index + 1].text == "[" and tokens[index - 1].text != "->":
+            close = matching(tokens, index + 1)
+            if tokens[close + 1].text == "{":
+                arguments = tokens[index + 1:close + 1]
+                del tokens[index + 1:close + 1]
+                if tokens[index - 1].text == ":=" and tokens[index - 2].kind == "name":
+                    tokens[index - 1] = Token("mark", "=", " ")
+                    tokens[index - 1:index - 1] = [Token("mark", ":", ""), Token("name", token.text, " ")] + arguments
+        index += 1
+    return tokens
+
+
+def name_roots(tokens):
+    return {token.text for index, token in enumerate(tokens)
+            if token.kind == "name" and (index == 0 or tokens[index - 1].text != ".")}
+
+
+def format_roots(tokens):
+    roots = name_roots(tokens)
+    for token in tokens:
+        if token.kind == "format":
+            for part in token.parts:
+                if not isinstance(part, str):
+                    roots |= format_roots(part)
+    return roots
+
+
+CONTINUES = {"else", "or", "except", "requires", "ensures", "invariant", "decreases", "where"}
+
+
+def hoist_overlaps(tokens, body_open, state, report):
+    """A `mut` argument can't overlap another argument of its call (SPEC.md
+    6.11): the other argument is bound first, in a local named for the
+    parameter it fills."""
+    tables, module = state["tables"], state["module"]
+    rounds = 0
+    skipped = set()
+    while True:
+        rounds += 1
+        if rounds > 400:
+            raise SystemExit(f"port: {module}: hoisting does not end")
+        found = find_overlap(tokens, skipped)
+        if found is None:
+            return tokens
+        call_start, open_index, start, end, callee, place = found
+        kinds = contexts(tokens, body_open)
+        # the innermost block around the call
+        depth = 0
+        block = None
+        for index in range(call_start - 1, -1, -1):
+            token = tokens[index]
+            if token.kind == "mark" and token.text in CLOSE:
+                depth += 1
+            elif token.kind == "mark" and token.text in OPEN:
+                if depth == 0 and token.text == "{" and (index == body_open or kinds[index + 1] == "block"):
+                    block = index
+                    break
+                if depth > 0:
+                    depth -= 1
+        if block is None:
+            report.note(f"{module}: an overlapping argument of `{callee}` is outside any block")
+            skipped.add(id(tokens[open_index]))
+            continue
+        statement = block + 1
+        arm = False
+        depth = 0
+        for index in range(block + 1, call_start + 1):
+            token = tokens[index]
+            if depth == 0:
+                if token.text == "=>":
+                    statement, arm = index + 1, True
+                elif token.text == "," :
+                    statement, arm = index + 1, False
+                elif "\n" in token.space and not (
+                        token.kind == "mark" and token.text not in ("(", "[", "{", "!", "-")
+                        or token.kind == "name" and token.text in CONTINUES):
+                    statement, arm = index, False
+            if token.kind == "mark" and token.text in OPEN:
+                depth += 1
+            elif token.kind == "mark" and token.text in CLOSE:
+                depth -= 1
+        if tokens[statement].text in ("while",):
+            report.note(f"{module}: an overlapping argument of `{callee}` in a loop's head stays")
+            skipped.add(id(tokens[open_index]))
+            continue
+        parameters = tables.parameters(callee, module, state['imports']) if callee else None
+        base = "value"
+        if parameters and place < len(parameters):
+            base = parameters[place]
+        if base in NEW_KEYWORDS or base in FIELDS:
+            base = base + "_value"
+        used = format_roots(tokens) | {token.text for token in tokens if token.kind == "name"}
+        name = base
+        count = 1
+        while name in used or "_" + name in used:
+            count += 1
+            name = f"{base}_{count}"
+        argument = tokens[start:end]
+        first_space = argument[0].space
+        argument[0].space = " "
+        indent = ""
+        for index in range(statement, -1, -1):
+            if "\n" in tokens[index].space:
+                indent = tokens[index].space.split("\n")[-1]
+                break
+        tokens[start:end] = [Token("name", name, first_space)]
+        if arm:
+            # wrap the arm's value in a block
+            depth = 0
+            stop = statement
+            for index in range(statement, len(tokens)):
+                token = tokens[index]
+                if token.kind == "mark" and token.text in OPEN:
+                    depth += 1
+                elif token.kind == "mark" and token.text in CLOSE:
+                    if depth == 0:
+                        stop = index
+                        break
+                    depth -= 1
+                elif depth == 0 and token.text == ",":
+                    stop = index
+                    break
+            tokens[stop:stop] = [Token("mark", "}", "\n" + indent)]
+            body_space = tokens[statement].space
+            tokens[statement].space = "\n" + indent + "  "
+            tokens[statement:statement] = [Token("mark", "{", body_space),
+                                           Token("name", name, "\n" + indent + "  "),
+                                           Token("mark", ":=", " ")] + argument
+        else:
+            lead = tokens[statement].space
+            if "\n" not in lead:
+                # the block's first statement, on the line of its `{`
+                tokens[statement].space = "\n" + indent + "  "
+                tokens[statement:statement] = [Token("name", name, "\n" + indent + "  "),
+                                               Token("mark", ":=", " ")] + argument
+            else:
+                tokens[statement].space = "\n" + indent
+                tokens[statement:statement] = [Token("name", name, lead), Token("mark", ":=", " ")] + argument
+        if body_open is not None and statement <= body_open:
+            raise SystemExit(f"port: {module}: hoisting before a body")
+
+
+def find_overlap(tokens, skipped):
+    """The first call with a `mut` argument that another argument overlaps:
+    where the call starts, its `(`, the other argument's range, the callee's
+    name and the argument's place among the parameters."""
+    closes = {}
+    stack = []
+    for index, token in enumerate(tokens):
+        if token.kind == "mark" and token.text in OPEN:
+            stack.append(index)
+        elif token.kind == "mark" and token.text in CLOSE:
+            closes[stack.pop()] = index
+    for index, token in enumerate(tokens):
+        if token.kind != "mark" or token.text != "(" or token.space or index == 0 \
+                or id(token) in skipped:
+            continue
+        callee = tokens[index - 1]
+        if callee.kind != "name":
+            continue
+        close = closes[index]
+        if not any(tokens[k].text == "mut" for k in range(max(0, index - 6), close)):
+            continue
+        items = top_items(tokens, index, close)
+        muts = []
+        call_start = index - 1
+        method = index > 1 and tokens[index - 2].text == "."
+        receiver = False
+        if method:
+            # the receiver's chain: names and dots back to a `mut`
+            at = index - 2
+            while at > 0 and tokens[at].text == "." and tokens[at - 1].kind == "name":
+                at -= 2
+            if tokens[at].text == "mut" and tokens[at].kind == "name":
+                muts.append(tokens[at + 1].text)
+                call_start = at
+                receiver = True
+            else:
+                call_start = at + 1
+        for start, end in items:
+            if tokens[start].text == "mut" and tokens[start].kind == "name" and start + 1 < end:
+                muts.append(tokens[start + 1].text)
+        if not muts:
+            continue
+        for place, (start, end) in enumerate(items):
+            if tokens[start].text == "mut" and tokens[start].kind == "name":
+                continue
+            if end - start == 1 and tokens[start].kind in ("number", "string"):
+                continue
+            if format_roots(tokens[start:end]) & set(muts):
+                name = None if method else callee.text
+                return call_start, index, start, end, name, place + (1 if receiver else 0)
+    return None
 
 
 def spread_updates(tokens, kinds):
@@ -616,6 +1088,9 @@ def spread_updates(tokens, kinds):
 def port_test(item, head, report, module, state):
     title = item[head + 1]
     name = snake(title.text[1:-1])
+    tables = state["tables"]
+    if state["module"] in tables.functions.get(name, {}) or name in state["laws"]:
+        name = "test_" + name
     while name in state["tests"]:
         name += "_again"
     state["tests"].add(name)
@@ -638,8 +1113,11 @@ def port_type(item, head, report, module, state):
     public = any(token.text == "pub" for token in item[:head])
     if public:
         for index, token in enumerate(tokens):
+            before = index - 1
+            while tokens[before].kind == "comment":
+                before -= 1
             if token.kind == "name" and kinds[index] == "record" \
-                    and tokens[index + 1].text == ":" and tokens[index - 1].text in ("{", ","):
+                    and tokens[index + 1].text == ":" and tokens[before].text in ("{", ","):
                 token.text = "pub " + token.text
     return render(tokens)
 
@@ -655,7 +1133,9 @@ def imported_modules(tokens):
 
 def port_module(module, text, report, tables):
     tokens = tokenize(text)
-    state = {"tests": set(), "tables": tables, "imports": imported_modules(tokens),
+    laws = {item[head_of(item) + 1].text for item in split_definitions(tokens)
+            if head_of(item) < len(item) and item[head_of(item)].text == "lemma"}
+    state = {"tests": set(), "laws": laws, "tables": tables, "imports": imported_modules(tokens),
              "module": module}
     pieces = []
     for item in split_definitions(tokens):
@@ -680,6 +1160,9 @@ def port_module(module, text, report, tables):
             raise SystemExit(f"port: {module}: a definition starting with `{word}` is not understood")
     out = "".join(pieces)
     out = import_members(out, module, tokens, tables, state["imports"], report)
+    for other in qualifiers(tokens, module):
+        if re.search(r"(?<![.\w])" + other + r"\.\w", out):
+            out = add_import(out, f"use {other}")
     used = sorted(name for name in INTERIM if re.search(r"\b" + name + r"\(", out))
     if used:
         out = add_import(out, f"use core.interim.{{{', '.join(used)}}}")
@@ -690,13 +1173,57 @@ def port_module(module, text, report, tables):
     return out.rstrip("\n") + "\n"
 
 
+def qualifiers(tokens, module):
+    """The modules the text names as `module.name` without importing them
+    whole: the lab reaches them through any import."""
+    whole = set()
+    found = []
+    for item in split_definitions(tokens):
+        head = head_of(item)
+        if head < len(item) and item[head].text == "use":
+            whole.add(item[head + 1].text)
+            continue
+        item = flat(item)
+        variables = {token.text for index, token in enumerate(item[:-1])
+                     if token.kind == "name" and item[index + 1].text != "."
+                     and item[index - 1].text != "."} if len(item) > 1 else set()
+        for index, token in enumerate(item[:-2]):
+            if token.kind == "name" and token.text in MODULES and token.text != module \
+                    and item[index + 1].text == "." and item[index + 2].kind == "name" \
+                    and (index == 0 or item[index - 1].text != ".") \
+                    and (token.text not in variables or is_upper(item[index + 2].text)) \
+                    and token.text not in found:
+                found.append(token.text)
+    return [other for other in found if other not in whole]
+
+
+def flat(tokens):
+    """The tokens with each format string's interpolations in its place."""
+    out = []
+    for token in tokens:
+        if token.kind == "format":
+            for part in token.parts:
+                if not isinstance(part, str):
+                    out.append(Token("mark", "(", ""))
+                    out.extend(flat(part))
+                    out.append(Token("mark", ")", ""))
+        else:
+            out.append(token)
+    return out
+
+
 def import_members(out, module, tokens, tables, imports, report):
     """Adds to the imports the sum members of other modules the module names."""
     used = {token.text for index, token in enumerate(tokens)
             if token.kind == "name" and is_upper(token.text)
             and tokens[index - 1].text != "."}
     wanted = {}
-    for name in sorted(used):
+    imported = set()
+    for item in split_definitions(tokens):
+        head = head_of(item)
+        if head < len(item) and item[head].text == "from":
+            imported |= {token.text for token in item[head + 2:] if token.kind == "name"}
+    for name in sorted(used - imported):
         found = tables.members.get(name, {})
         if not found or module in found or "core" in found:
             continue
@@ -737,7 +1264,10 @@ def add_import(text, line):
 
 
 # Per-module fix-ups, applied to the ported text: (old, new).
-FIXES = {}
+FIXES = {
+    # `max(0, n)`: a literal receiver has several `max` to choose from.
+    "lab_backend": [("max(0, byte_len(trait_name) - 1)", "max(byte_len(trait_name) - 1, 0)")],
+}
 
 
 class Tables:
@@ -828,13 +1358,16 @@ class Tables:
                 return found[other]
         return None
 
-    def parameters(self, name, module):
+    def parameters(self, name, module, imports=()):
         found = self.functions.get(name)
         if not found:
             return None
         if module in found:
             return found[module]
-        if len(found) == 1:
+        for other in imports:
+            if other in found:
+                return found[other]
+        if len({tuple(names) for names in found.values()}) == 1:
             return next(iter(found.values()))
         return None
 
@@ -850,9 +1383,58 @@ def fields_of(item, open_index):
         elif token.kind == "mark" and token.text in CLOSE:
             depth -= 1
         elif depth == 1 and token.kind == "name" and item[index + 1].text == ":" \
-                and item[index - 1].text in ("{", ","):
+                and before_comments(item, index).text in ("{", ","):
             names.append(token.text)
     return names
+
+
+def merged_view(module):
+    """A module's lab text; for a merged group, the texts of its modules as
+    one: the first's, then the others' definitions, the imports together."""
+    if module not in MERGED:
+        return view(module)
+    group = [module] + MERGED[module]
+    docs, imports, bodies = [], {}, []
+    order = []
+    seen = {}
+    for part in group:
+        tokens = tokenize(view(part))
+        for item in split_definitions(tokens):
+            head = head_of(item)
+            if head >= len(item) or item[head].kind == "end":
+                continue
+            word = item[head].text
+            if item[head].kind == "comment" or word in ("from", "use"):
+                for token in item[:head]:
+                    if token.text.startswith("//!"):
+                        docs.append(token.text)
+            if word == "from":
+                words = [token.text for token in item[head:] if token.kind != "end"]
+                at = words.index("use")
+                path = "".join(words[1:at])
+                if path in group:
+                    continue
+                if path not in imports:
+                    imports[path] = []
+                    order.append(path)
+                imports[path] += [name for name in words[at + 1:] if name != "," and name not in imports[path]]
+            elif word == "use":
+                path = item[head + 1].text
+                if path not in group and ("use", path) not in order:
+                    order.append(("use", path))
+            elif item[head].kind != "comment":
+                name = item[head + 1].text
+                if name in seen and word in ("fn", "type"):
+                    raise SystemExit(f"port: {name} is in both {seen[name]} and {part}")
+                seen[name] = part
+                bodies.append(render(item).strip("\n"))
+    lines = docs + [""]
+    for path in order:
+        if isinstance(path, tuple):
+            lines += [f"use {path[1]}", ""]
+        else:
+            lines += [f"from {path} use {', '.join(imports[path])}", ""]
+    return "\n".join(lines) + "\n" + "\n\n".join(bodies) + "\n"
 
 
 def view(module):
@@ -870,11 +1452,13 @@ def main():
     modules = [a for a in arguments if not a.startswith("--")] or MODULES
     os.makedirs(OUT, exist_ok=True)
     report = Report()
-    texts = {module: view(module) for module in MODULES}
+    texts = {module: merged_view(module) for module in MODULES}
     tables = Tables()
     for module in MODULES:
         tables.read(module, tokenize(texts[module]))
     for module in modules:
+        if module in HAND_WRITTEN or module not in MODULES:
+            raise SystemExit(f"port: {module} is not a module the script writes")
         text = port_module(module, texts[module], report, tables)
         with open(os.path.join(OUT, module + ".st"), "w") as out:
             out.write(text)

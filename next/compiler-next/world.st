@@ -129,6 +129,7 @@ pub type TraitInfo = {
   pub defaults: List[Option[Type]],
   pub supertraits: List[Key],
   pub methods: List[MethodName],
+  pub laws: List[MethodName],
 }
 
 pub type MethodName = { pub name: String, pub key: Key }
@@ -155,24 +156,24 @@ pub type TraitMethodName = { pub _trait: Key, pub method: Key }
 pub fn empty_world() -> World {
   World {
     modules: [],
-    module_names: Dict[ModulePath, Dict[String, Entry]] {},
-    types: Dict[Key, TypeInfo] {},
-    members: Dict[Key, MemberInfo] {},
-    functions: Dict[Key, FunctionInfo] {},
-    traits: Dict[Key, TraitInfo] {},
-    constants: Dict[Key, ConstantInfo] {},
+    module_names: Dict {},
+    types: Dict {},
+    members: Dict {},
+    functions: Dict {},
+    traits: Dict {},
+    constants: Dict {},
     impls: [],
-    names: Dict[Key, String] {},
-    own_methods: Dict[String, List[OwnMethod]] {},
-    trait_methods: Dict[String, List[TraitMethodName]] {},
-    impls_of: Dict[Key, List[Int]] {},
+    names: Dict {},
+    own_methods: Dict {},
+    trait_methods: Dict {},
+    impls_of: Dict {},
   }
 }
 
 /// Rebuilds the tables that find methods and impls by name and by trait.
 pub fn index_methods(mut _world: World) {
-  mut own := Dict[String, List[OwnMethod]] {}
-  mut of_trait := Dict[Key, List[Int]] {}
+  mut own: Dict[String, List[OwnMethod]] = Dict {}
+  mut of_trait: Dict[Key, List[Int]] = Dict {}
   mut position := 0
   for implementation in _world.impls {
     match implementation._trait {
@@ -196,7 +197,7 @@ pub fn index_methods(mut _world: World) {
     }
     position += 1
   }
-  mut by_name := Dict[String, List[TraitMethodName]] {}
+  mut by_name: Dict[String, List[TraitMethodName]] = Dict {}
   for implemented in values(_world.traits) {
     for method in implemented.methods {
       mut known := by_name.get(method.name) or []
@@ -383,7 +384,7 @@ pub fn fields_of(_world: World, _declared: Type) -> Option[List[FieldInfo]] {
       for field in fields {
         mut infos.push(
           FieldInfo {
-            key: structural_key(...field),
+            key: structural_key(field.name),
             name: field.name,
             public: true,
             _type: field._type,
@@ -429,7 +430,7 @@ pub fn structural_id(_name: String) -> Id {
   mut hash := 2166136261
   mut index := 0
   while index < byte_len(_name) {
-    hash = bit_xor_small(hash, byte_at(_name, index))
+    hash = bit_xor_small(hash, Int(byte_at(_name, index)))
     hash = hash * 16777619 % 4294967296
     index += 1
   }

@@ -1,5 +1,7 @@
 //! `elaborate`: names and types, from the written tree to the stored tree (SPEC.md sections 5 and 6). A package's modules are opened in the order of their imports; then every interface is elaborated, twice (first for the types alone, so that an interface's contracts, defaults and refinements may use any definition of the package); then every body.
 
+use tree
+
 use types
 
 use tree.{
@@ -168,12 +170,12 @@ pub fn elaborate_package(
     }
   }
   index_methods(mut base)
-  if _written.name != "core" && !is_snake_case(..._written) {
+  if _written.name != "core" && !is_snake_case(_written.name) {
     mut problems.push(
       Problem {
         module: ModulePath { package: _written.name, path: [] },
         position: 0,
-        message: f"a package is named in snake_case: `{to_snake_case(..._written)}`",
+        message: f"a package is named in snake_case: `{to_snake_case(_written.name)}`",
       },
     )
   }
@@ -184,7 +186,7 @@ pub fn elaborate_package(
         problem(
           module.path,
           0,
-          f"two modules are `{module_text(...module)}`",
+          f"two modules are `{module_text(module.path)}`",
         ),
       )
     } else {
@@ -372,7 +374,7 @@ fn import_module(
   match module_for(_known, _package, _written.path) {
     Some(found) => Some(found),
     None => {
-      if _written.names is Some || len(_written.path) < 2 {
+      if _written.names is Some(_) || len(_written.path) < 2 {
         return None
       }
       module_for(
@@ -430,8 +432,8 @@ fn open_module(
       )
     }
   }
-  mut own := Dict[String, Entry] {}
-  mut names := Dict[Id, String] {}
+  mut own: Dict[String, Entry] = Dict {}
+  mut names: Dict[Id, String] = Dict {}
   mut next_id := 1
   mut definition_ids: List[Id] = []
   for definition in _source.module.definitions {
@@ -442,7 +444,7 @@ fn open_module(
     }
     next_id += 1
     mut definition_ids.push(id)
-    match entry_kind(...definition) {
+    match entry_kind(definition.form) {
       Some(kind) => if own.contains(definition.name) {
         mut problems.push(
           problem(
@@ -465,8 +467,8 @@ fn open_module(
       None => (),
     }
   }
-  mut imported := Dict[String, ImportedEntry] {}
-  mut aliases := Dict[String, ModuleAlias] {}
+  mut imported: Dict[String, ImportedEntry] = Dict {}
+  mut aliases: Dict[String, ModuleAlias] = Dict {}
   mut imports: List[Import] = []
   mut place := 0
   for written in _source.module.imports {
@@ -490,7 +492,7 @@ fn open_module(
             ),
           )
         }
-        whole_path := module_for(_known, _package, written.path) is Some
+        whole_path := module_for(_known, _package, written.path) is Some(_)
         mut wanted: List[(String, Option[String], Int)] = []
         match written.names {
           Some(listed) => {
@@ -527,7 +529,7 @@ fn open_module(
           mut stored: List[ImportedName] = []
           for (name, alias, position) in wanted {
             match ((_world.module_names.get(module) or {
-              Dict[String, Entry] {}
+              Dict {}
             }).get(
               name,
             )) {
@@ -582,7 +584,7 @@ fn open_module(
     }
     place += 1
   }
-  mut member_owner := Dict[Id, Id] {}
+  mut member_owner: Dict[Id, Id] = Dict {}
   mut ordinal := 0
   for definition in _source.module.definitions {
     match definition.form {
@@ -591,7 +593,7 @@ fn open_module(
           for member in members {
             match member.form {
               WrittenDeclared { name, payload, .. } => if own.contains(name) || imported.contains(name) {
-                if payload is Some {
+                if payload is Some(_) {
                   mut problems.push(
                     problem(
                       path,
@@ -653,7 +655,7 @@ fn open_module(
     own,
     imported,
     aliases,
-    prelude: Dict[String, Entry] {},
+    prelude: Dict {},
     _law: [],
   }
   mut state := new_state(
@@ -677,9 +679,9 @@ fn open_module(
       imports,
       definitions: [],
       names,
-      local_names: Dict[tree.NodeKey, String] {},
-      docs: Dict[tree.NodeKey, List[String]] {},
-      comments: Dict[tree.NodeKey, List[String]] {},
+      local_names: Dict {},
+      docs: Dict {},
+      comments: Dict {},
     },
   }
 }
@@ -720,13 +722,13 @@ fn declare_module(
       mut aliases.insert(name, alias)
     }
   }
-  mut state.module_scope = ModuleScope { ...state.module_scope, prelude, aliases, _law: [] }
+  mut state.module_scope = ModuleScope { ...state.module_scope, aliases, prelude, _law: [] }
   mut state.expressions = _expressions
   mut state.next_id = _work.first_free_id
   mut state.names = _work.opened_names
-  mut state.local_names = Dict[tree.NodeKey, String] {}
-  mut state.docs = Dict[tree.NodeKey, List[String]] {}
-  mut state.comments = Dict[tree.NodeKey, List[String]] {}
+  mut state.local_names = Dict {}
+  mut state.docs = Dict {}
+  mut state.comments = Dict {}
   mut state.problems = []
   mut declared: List[Option[Declared]] = []
   mut definitions: List[Definition] = []
@@ -764,14 +766,14 @@ fn prelude_of(
   _world: World,
   _path: ModulePath,
 ) -> (Dict[String, Entry], Dict[String, ModuleAlias]) {
-  mut names := Dict[String, Entry] {}
-  mut aliases := Dict[String, ModuleAlias] {}
+  mut names: Dict[String, Entry] = Dict {}
+  mut aliases: Dict[String, ModuleAlias] = Dict {}
   for module in _world.modules {
     if module.package == "core"
       && module != _path
       && module.path != ["runtime"] {
       for (name, entry) in items(_world.module_names.get(module) or {
-        Dict[String, Entry] {}
+        Dict {}
       }) {
         if entry.public {
           mut names.insert(name, entry)
@@ -860,12 +862,13 @@ fn finish_module(_work: Work, _seen: World, _core: CoreKeys) -> Work {
       Some(definition) => {
         if node_count(definition) != state.next_node
           && len(state.problems) == 0 {
-          mut state.problems.push(
-            problem(
+          value := problem(
               _work.path,
               written.position,
               f"internal: `{written.name}` was given {state.next_node} node indices and has {node_count(definition)} nodes",
-            ),
+            )
+          mut state.problems.push(
+            value,
           )
         }
         mut definitions.push(definition)
@@ -906,10 +909,10 @@ fn package_problems(
   _works: List[Work],
 ) -> List[Problem] {
   mut problems: List[Problem] = []
-  mut references := Dict[ModulePath, List[ModulePath]] {}
+  mut references: Dict[ModulePath, List[ModulePath]] = Dict {}
   for work in _works {
     mut within: List[ModulePath] = []
-    for module in referenced_modules(...work) {
+    for module in referenced_modules(work.module) {
       if module.package == work.path.package && module != work.path {
         mut within.push(module)
       }
@@ -922,7 +925,7 @@ fn package_problems(
         problem(
           work.path,
           0,
-          f"module `{module_text(...work)}` is on a cycle of modules: it refers to a module that refers back to it",
+          f"module `{module_text(work.path)}` is on a cycle of modules: it refers to a module that refers back to it",
         ),
       )
     }
@@ -932,7 +935,7 @@ fn package_problems(
     mut second := 0
     for right in _world.impls {
       if second > first
-        && left._trait is Some
+        && left._trait is Some(_)
         && left._trait == right._trait
         && works_hold(_works, right.module) {
         mut solver := types.empty_solver()
@@ -990,10 +993,10 @@ fn package_problems(
   }
   for work in _works {
     for name in keys(_world.module_names.get(work.path) or {
-      Dict[String, Entry] {}
+      Dict {}
     }) {
       entry := (_world.module_names.get(work.path) or {
-        Dict[String, Entry] {}
+        Dict {}
       }).get(
         name,
       ) or Entry { key: no_key(), public: false, kind: TestEntry }
@@ -1274,7 +1277,7 @@ fn private_types(
     if key.module == _path {
       name := _world.names.get(key) or "?"
       match ((_world.module_names.get(_path) or {
-        Dict[String, Entry] {}
+        Dict {}
       }).get(
         name,
       )) {
@@ -1324,4 +1327,103 @@ fn named_in(_declared: Type, mut _found: List[Key]) {
     TypeGeneric { .. } => (),
     TypeVariable { .. } => (),
   }
+}
+
+/// R4 (SPEC.md 6.1): the types and atoms a private sum declares that nothing
+/// in the package uses. A warning for `check` and a build, an error for a
+/// release build: the caller decides which.
+pub fn unused_members(_written: WrittenPackage, _stored: Package) -> List[Problem] {
+  mut used: List[Key] = []
+  for module in _stored.modules {
+    for definition in module.module.definitions {
+      for node in nodes(definition) {
+        match node {
+          ExpressionNode(expression) => match expression.form {
+            Global { key } => if !contains(used, key) {
+              mut used.push(key)
+            },
+            Construct { named, .. } => if !contains(used, named) {
+              mut used.push(named)
+            },
+            _ => (),
+          },
+          PatternNode(pattern) => match pattern.form {
+            NamedPattern { named, .. } => if !contains(used, named) {
+              mut used.push(named)
+            },
+            _ => (),
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  mut problems: List[Problem] = []
+  for source in _written.modules {
+    for module in _stored.modules {
+      if module.path == source.path {
+        for definition in source.module.definitions {
+          match definition.form {
+            WrittenTypeDefinition { value, .. } => match value.form {
+              WrittenSumType { members, .. } => {
+                for member in members {
+                  match member.form {
+                    WrittenDeclared { name, .. } => {
+                      for id in keys(module.module.names) {
+                        if module.module.names.get(id) == Some(name)
+                          && !definition.public
+                          && is_member(module.module, id)
+                          && !contains(
+                            used,
+                            Key { module: module.path, id },
+                          ) {
+                          mut problems.push(
+                            problem(
+                              module.path,
+                              member.position,
+                              f"`{name}` is a member of `{definition.name}` that nothing uses",
+                            ),
+                          )
+                        }
+                      }
+                    },
+                    _ => (),
+                  }
+                }
+              },
+              _ => (),
+            },
+            _ => (),
+          }
+        }
+      }
+    }
+  }
+  problems
+}
+
+/// Whether an id is a type's or an atom's declared in a sum of the module.
+fn is_member(_module: Module, _id: Id) -> Bool {
+  for definition in _module.definitions {
+    match definition.form {
+      TypeDefinition { value, .. } => match value.form {
+        tree.SumType { members } => {
+          for member in members {
+            match member.form {
+              tree.Named { id: member_id, .. } => if member_id == _id {
+                return true
+              },
+              tree.Atom { id: member_id } => if member_id == _id {
+                return true
+              },
+              _ => (),
+            }
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  false
 }

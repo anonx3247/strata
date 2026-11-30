@@ -340,7 +340,7 @@ pub fn unit_type(_position: Int) -> WrittenExpression
 
 /// `Dict { k: v, … }`: `dict([(k, v), …])`.
 pub fn dict_literal(_position: Int, _entries: List[Entry]) -> WrittenExpression
-  ensures it.form is WrittenApply {
+  ensures it.form is (WrittenApply { .. }) {
   apply(_position, core(_position, CoreDict), [expression(
     _position,
     WrittenList {
@@ -355,7 +355,7 @@ pub fn apply(
   _function: WrittenExpression,
   _values: List[WrittenExpression],
 ) -> WrittenExpression
-  ensures it.form is WrittenApply {
+  ensures it.form is (WrittenApply { .. }) {
   expression(_position, WrittenApply {
     function: _function,
     arguments: _values.map(value -> bare_argument(value)),
@@ -392,7 +392,7 @@ pub fn dict_comprehension(
   _clauses: List[ForClause],
   _condition: Option[WrittenExpression],
 ) -> WrittenExpression
-  ensures it.form is WrittenApply {
+  ensures it.form is (WrittenApply { .. }) {
   apply(_position, core(_position, CoreDict), [list_comprehension(
     _position,
     entry_tuple(_entry),
@@ -463,7 +463,7 @@ pub fn method_apply(
   _method: String,
   _values: List[WrittenExpression],
 ) -> WrittenExpression
-  ensures it.form is WrittenApply {
+  ensures it.form is (WrittenApply { .. }) {
   apply(
     _position,
     expression(_position, WrittenMember { base: _base, name: _method }),
@@ -477,7 +477,7 @@ pub fn lambda_over(
   _taken: WrittenPattern,
   _body: WrittenExpression,
 ) -> WrittenExpression
-  ensures it.form is WrittenLambda {
+  ensures it.form is (WrittenLambda { .. }) {
   position := _taken.position
   match _taken.form {
     WrittenBinding { name: text, mutable: false } => expression(position, WrittenLambda {
@@ -524,7 +524,7 @@ pub fn set_literal(
   _position: Int,
   _elements: List[WrittenExpression],
 ) -> WrittenExpression
-  ensures it.form is WrittenApply {
+  ensures it.form is (WrittenApply { .. }) {
   apply(
     _position,
     core(_position, CoreSet),
@@ -534,7 +534,7 @@ pub fn set_literal(
 
 /// `f"{a} b"`: `concat([Display.text(a), " b"])`.
 pub fn format_text(_position: Int, _pieces: List[FormatPiece]) -> WrittenExpression
-  ensures it.form is WrittenApply {
+  ensures it.form is (WrittenApply { .. }) {
   apply(
     _position,
     core(_position, CoreConcat),
@@ -565,7 +565,7 @@ pub fn pipe_into(
   _step: WrittenExpression,
   _parenthesized: Bool,
 ) -> WrittenExpression
-  ensures it.form is WrittenApply {
+  ensures it.form is (WrittenApply { .. }) {
   match _step.form {
     WrittenApply { function, arguments } => if _parenthesized {
       apply(_step.position, _step, [_value])
@@ -592,8 +592,7 @@ pub fn grouped_parameters(
   ensures len(it) == len(_names) {
   mut parameters: List[WrittenParameter] = []
   for grouped in _names {
-    mut parameters.push(
-      WrittenParameter {
+    value := WrittenParameter {
         position: grouped.position,
         name: grouped.name,
         doc: if len(parameters) == 0 {
@@ -609,7 +608,9 @@ pub fn grouped_parameters(
         _type: _declared,
         mode: _mode,
         default: _default,
-      },
+      }
+    mut parameters.push(
+      value,
     )
   }
   parameters
@@ -705,7 +706,7 @@ pub fn refined(
   _base: WrittenExpression,
   _predicate: WrittenExpression,
 ) -> WrittenExpression
-  ensures it.form is WrittenRefinement {
+  ensures it.form is (WrittenRefinement { .. }) {
   match _base.form {
     WrittenRefinement { base: inner, predicate: earlier } => expression(
       _base.position,
@@ -831,7 +832,7 @@ fn caught_name(_caught: WrittenArm) -> Option[String] {
 /// `compound_assignment` builds.
 pub fn read_compound_assignment(_written: WrittenStatementForm) -> Option[Compound]
   ensures match it {
-    Some(parts) => compound_assignment(...parts) == _written,
+    Some(parts) => compound_assignment(parts.marked, parts.place, parts.applied, parts.value) == _written,
     None => true,
   } {
   match _written {
