@@ -1,4 +1,4 @@
-# smt: under STRATA_TERMS=1 a sum shared by two queries is defined with
+# smt: a sum shared by two queries is defined with
 # the sort of its terms (`Real`, `Int`), never `Int` for a sum of reals
 [[step]]
 save = "f.strata"
@@ -26,7 +26,6 @@ fn float_total(a: Small, b: Small, c: Small, d: Small) -> Float
 
 [[step]]
 strata = ["--file", "f.strata", "verify", "--no-cache", "--no-race"]
-env = { "STRATA_TERMS" = "1" }
 has = ["✓ total ", "✓ count ", "✓ float_total "]
 lacks = ["mixes sorts"]
 

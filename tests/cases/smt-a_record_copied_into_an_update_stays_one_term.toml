@@ -46,5 +46,4 @@ has = ["✓ lock "]
 
 [[step]]
 strata = ["--file", "f.strata", "verify", "--no-cache", "--no-race"]
-env = { "STRATA_TERMS" = "1" }
 has = ["✓ lock "]

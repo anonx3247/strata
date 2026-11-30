@@ -49,7 +49,6 @@ lacks = ["rejected", "✓ wrong "]
 
 [[step]]
 strata = ["--file", "f.strata", "verify", "--no-cache", "--no-race"]
-env = { "STRATA_TERMS" = "1" }
 fails = true
 has = ["✓ holds ", "✓ same ", "✓ size_kept ", "✓ count ", "✗ wrong "]
 lacks = ["rejected", "✓ wrong "]

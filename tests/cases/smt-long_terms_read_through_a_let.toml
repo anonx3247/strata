@@ -1,8 +1,8 @@
 # smt: a refined value looked up in a dict has its validity defined once,
 # its long term read through one `let` name (`let_term`), and calls seen
 # through at equal arguments compared by names (`share_deep`): proven.
-# The text builder's `let` is `|t!|`; the term builder's (STRATA_TERMS=1),
-# which names a subterm met twice in a term, `|l!N|`
+# The batch, built on the term trees, names a subterm met twice in a term
+# `|l!N|`
 
 [[step]]
 save = "lookup.strata"
