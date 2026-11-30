@@ -1,5 +1,5 @@
-// The presentation. Everything it shows comes from site/data/*.js, recorded by
-// site/build.mjs from the real CLI. It is a deck of slides: ← → (or space) step through each slide, then on to the next.
+// The presentation. Outputs come from site/data/*.js, recorded by site/build.mjs,
+// except those marked illustrative (`illus`): code in the spec's syntax the lab can't run yet. It is a deck of slides: ← → (or space) step through each slide, then on to the next.
 // Highlighting, terminal colouring and structural changes live in common.js.
 'use strict';
 const D = window.STRATA;
@@ -143,7 +143,7 @@ $('#title').innerHTML = [...'Strata'].map((c, i) => `<span class="l" style="anim
   B.hero = async () => {
     if (typed) return; typed = true;
     const el = $('#tagline');
-    const parts = [['A language for working with agents. ', ''], ['Code that says what it means, checked and proven as it is written.', 'dim']];
+    const parts = [['A language for working with agents.', '']];
     await sleep(800);
     for (const [t, cls] of parts) {
       const span = document.createElement('span'); if (cls) span.className = cls; el.appendChild(span);
@@ -153,17 +153,9 @@ $('#title').innerHTML = [...'Strata'].map((c, i) => `<span class="l" style="anim
   };
 }
 
-// ───────────────────────── explanations, arriving sentence by sentence ─────────────────────────
-/** Put `html` in `el` a sentence at a time, each after the time it takes to read the one before. */
-function say(el, html, fast = false) {
-  const parts = html.split(/(?<=[.;!?])\s+(?=[A-Z<"`(])/);
-  let t = 0;
-  el.innerHTML = parts.map(p => {
-    const d = fast ? 0 : t;
-    t += Math.min(2400, 450 + p.replace(/<[^>]+>/g, '').length * 26);
-    return `<span class="sent" style="--t:${d}ms">${p}</span>`;
-  }).join(' ');
-}
+// ───────────────────────── explanations ─────────────────────────
+/** Put `html` in `el`, all at once, with the title. */
+function say(el, html) { el.innerHTML = html; }
 const sayBlock = (el, title, html, fast, who = '') => {
   el.innerHTML = `${who}<h3>${title}</h3><p></p>`;
   say($('p', el), html, fast);
@@ -193,7 +185,7 @@ const V = D.verify, F = D.features;
     return alive();
   };
   const STEPS = [
-    { h: 'What does an agent do with a coding task? First, it finds its way around.', say: 'It builds a map of the codebase in its head: where each declaration lives, which files it is in, what uses it. It gets there by reading files and searching them, again and again.',
+    { h: 'First, an agent finds its way around.', say: 'It reads and searches files, again and again, to learn where each declaration is and what uses it.',
       async run(a, fast) {
         const steps = [
           ['grep -rn "class Order" .', ['orders/models.py:12: class Order(BaseModel):', 'api/schemas.py:40: class OrderOut(BaseModel):'], [[0, 3], [6, 8]]],
@@ -207,7 +199,7 @@ const V = D.verify, F = D.features;
           if (!await line(cmd, outs, a, fast)) return;
         }
       } },
-    { h: 'Then it edits lines of text, in several files.', say: 'It changes lines in four files at once, and deals with syntax and formatting on the way. The checks run when it thinks of running them.',
+    { h: 'Then it edits lines of text.', say: 'It changes lines in four files, and fixes syntax on the way. The checks run when it thinks of running them.',
       async run(a, fast) {
         const edits = [[2, [3, 4, 5], 'billing/discount.py  +4 −1'], [1, [11, 12], 'orders/service.py  +2 −2'], [5, [4], 'api/routes.py  +1 −1'], [6, [8, 9], 'api/schemas.py  +3 −0']];
         for (const [f, ls, msg] of edits) { moveTo(f); ls.forEach(l => mark(f, l, 'edit')); if (!await line(null, [`edited ${msg}`], a, fast, 380)) return; }
@@ -215,7 +207,7 @@ const V = D.verify, F = D.features;
         moveTo(1); mark(1, 13, 'bad'); if (!fast) await sleep(300);
         mark(1, 13, 'edit'); await line(null, ['edited orders/service.py  +1 −1'], a, fast);
       } },
-    { h: 'Then it finds out what broke.', say: 'The change to one function broke code in files the agent never opened. It runs the checks, reads the errors, searches for the callers again, and fixes them one by one. It can\'t finish one thing before moving to the next.',
+    { h: 'Then it finds out what broke.', say: 'The change broke code in files it never opened. It reads the errors, searches for the callers, and fixes them one by one.',
       async run(a, fast) {
         if (!await line('mypy . && pytest -q', [], a, fast, 300)) return;
         const errs = [[5, 4], [6, 9], [3, 6], [9, 13], [10, 2], [10, 7], [11, 3], [7, 5], [0, 10], [8, 2], [3, 12], [11, 9]];
@@ -226,7 +218,7 @@ const V = D.verify, F = D.features;
         for (const [f, l] of errs.slice(0, 6)) { moveTo(f); if (!fast) await sleep(320); if (!a()) return; mark(f, l, 'edit'); }
         await line('grep -rn "discount(" .', ['11 matches in 8 files'], a, fast);
       } },
-    { h: 'And it writes tests. Many of them.', say: 'To be sure nothing broke, it writes tests: hundreds, many of them obvious, all kept apart from the code they check. An assumption nobody wrote a test for isn\'t checked at all, and the next change can break it without anyone noticing.',
+    { h: 'And it writes tests.', say: 'Hundreds of them, kept apart from the code they check. An assumption no test covers isn\'t checked at all.',
       async run(a, fast) {
         $('#today-count').textContent = '';
         const names = ['test_discount_zero', 'test_discount_one_euro', 'test_discount_rounding', 'test_discount_negative', 'test_member_discount', 'test_refund_fee', 'test_refund_cancelled', 'test_refund_shipped', 'test_order_total_empty', 'test_order_total_two_lines'];
@@ -240,7 +232,7 @@ const V = D.verify, F = D.features;
         $('#today-count').textContent = '214 tests';
         mark(3, 9, 'bad'); await line(null, ['', '# refund() assumes total >= fee: no test says so'], a, fast);
       } },
-    { h: 'And then someone has to review it.', say: 'The contracts the code relies on are spread over files, comments and tests. The diff a person is asked to review runs to thousands of lines across dozens of files, and it rarely gets read closely.',
+    { h: 'Then someone has to review it.', say: 'The diff runs to thousands of lines across dozens of files, and it rarely gets read closely.',
       async run(a, fast) {
         $('#today-count').textContent = '';
         agent.classList.add('away');
@@ -275,11 +267,11 @@ const V = D.verify, F = D.features;
   const pick = (re, extra = 0) => { const i = verify.findIndex(l => re.test(l)); return verify.slice(i, i + 1 + extra); };
   const sig = V.contracts.discount.split('\n').filter(l => !l.startsWith('///')).join('\n').replace(/\s*\{[\s\S]*$/, '');
   const ideas = [
-    { t: 'Types as contracts', say: 'Types carry constraints, and functions have preconditions and postconditions. Both are part of the signature, and both are checked wherever the code is used.',
+    { t: 'Types as contracts', say: 'Types have constraints, and functions have preconditions and postconditions, checked wherever the code is used.',
       code: hl(V.contracts.types.split('\n').slice(0, 2).join('\n') + '\n\n' + sig) },
-    { t: 'Proving over testing', say: 'An SMT solver proves each contract for every input, or finds an input that breaks it, and a fuzzer covers what it can\'t prove. Most tests become a line in a signature.',
+    { t: 'Proving over testing', say: 'A solver proves each contract for every input, or finds an input that breaks it. A fuzzer checks what it can\'t prove.',
       code: term([...pick(/^✓ factorial/), ...pick(/^~ isqrt/), ...pick(/^✗ next_digit/, 2)].join('\n')) },
-    { t: 'The code is the AST', say: 'Code is stored as its syntax tree instead of text files. Text is rendered when someone wants to read it, and edits are parsed back into the tree, so changes, views and checks work on definitions instead of lines.',
+    { t: 'The code is the AST', say: 'Code is stored as its syntax tree. Changes, views and checks work on definitions.',
       code: hl(D.orders.levels[0].trimEnd().split('\n').slice(0, 7).join('\n')) },
   ];
   $('#ideas-cards').innerHTML = ideas.map((x, i) => `<div class="idea"><div class="n">0${i + 1}</div><h3>${x.t}</h3><p></p><pre>${x.code}</pre></div>`).join('');
@@ -302,7 +294,7 @@ const V = D.verify, F = D.features;
 }
 
 // ───────────────────────── slides with the explanation beside the code ─────────────────────────
-/** The explanation on the side, arriving as it is read; the code and what the tools said beside it. */
+/** The explanation on the side; the code and what the tools said beside it. */
 function feature(id, { kicker, title, steps }) {
   const el = $('#' + id);
   el.innerHTML = `<div class="split"><div class="col side-text"><div class="kicker fx">${kicker}</div><h2 class="fx small"></h2><div class="say"></div></div>
@@ -322,7 +314,7 @@ function feature(id, { kicker, title, steps }) {
     await typed;
     for (const o of s.outs || []) {
       if (!alive()) return;
-      outs.insertAdjacentHTML('beforeend', `<div class="pane term ${o.code ? 'bad' : ''}"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">${esc(s.where || '~')}</span>${o.code ? `<span class="count bad">exit ${o.code}</span>` : ''}</div><div class="body wrap"></div></div>`);
+      outs.insertAdjacentHTML('beforeend', `<div class="pane term ${o.code ? 'bad' : ''}"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">${esc(s.where || '~')}</span>${o.illus ? '<span class="count illus" title="written by hand: the current compiler does not run this syntax yet">illustrative</span>' : ''}${o.code ? `<span class="count bad">exit ${o.code}</span>` : ''}</div><div class="body wrap"></div></div>`);
       const body = $$('.outs .body', el).at(-1);
       if (fast) { typeTerm(body, o, alive, { fast: true }); continue; }
       await sleep(200);
@@ -332,71 +324,127 @@ function feature(id, { kicker, title, steps }) {
   };
 }
 
+/** Hand-written output, for code in the spec's syntax that the current compiler doesn't run yet. */
+const illus = (cmd, out, code = 0) => ({ cmd, out, code, illus: true });
+
 feature('contracts', {
   kicker: 'Types as contracts', title: 'Constraints on types.',
   steps: [
     { file: 'contracts', code: V.contracts.types, hot: /where/,
-      say: 'Contract programming starts with the types. A type can carry a constraint: <code>Cents</code> is an <code>Int</code> that is never negative, and a <code>Percent</code> stays between 0 and 100. The condition is checked wherever a value of that type is made.' },
+      say: 'A type can have a constraint. <code>Cents</code> is never negative, and a <code>Percent</code> stays between 0 and 100. It is checked wherever a value of the type is made.' },
     { title: 'Preconditions and postconditions.', file: 'contracts', code: V.contracts.discount, hot: /requires|ensures/,
-      say: 'A function has a contract too. <code>requires</code> is its precondition: what every caller must guarantee, here a price of at least 1.00. <code>ensures</code> is its postcondition: what holds for its result, called <code>it</code>, here that the discounted price is never more than the original.' },
-    { title: 'Then the solver checks both sides.', file: 'contracts', code: V.contracts.callers, hot: /discount\(/, where: '~/contracts', outs: [V.contracts.verify],
-      say: '<code>strata verify</code> passes the contracts to an SMT solver. It proves that <code>discount</code> meets its postcondition for every price and percentage, and checks every call against the precondition. <code>checkout</code> only calls it from 1.00 up, so it is proven. <code>sale</code> calls it with any price, and the solver gives the price that breaks it: 0.' },
+      say: '<code>requires</code> is what every caller must guarantee. <code>ensures</code> is what holds for the result, <code>it</code>.' },
+    { title: 'The solver checks both sides.', file: 'contracts', code: V.contracts.callers, hot: /discount\(/, where: '~/contracts', outs: [V.contracts.verify],
+      say: '<code>strata verify</code> proves that <code>discount</code> keeps its promise for every input, and checks every call against its precondition. <code>sale</code> can pass 0, and the solver says so.' },
   ],
 });
+
+const LEDGER = `/// Accounts holding money, in memory or in a database.
+trait Ledger {
+  fn balance(self, _id: AccountId) -> Cents
+
+  fn deposit(mut self, _id: AccountId, amount: Cents)
+    ensures self.balance(_id) == old self.balance(_id) + amount
+
+  /// Takes money out, if there is enough.
+  fn withdraw(mut self, _id: AccountId, amount: Cents) -> Result[(), Overdrawn]
+    ensures if amount <= old self.balance(_id) {
+      it is Ok && self.balance(_id) == old self.balance(_id) - amount
+    } else {
+      it is Err && self.balance(_id) == old self.balance(_id)
+    }
+}`;
 feature('behaviour', {
-  kicker: 'Contracts on behaviour', title: 'A trait says what it means.',
+  kicker: 'Contracts on behaviour', title: 'A trait says what its methods do.',
   steps: [
-    { file: 'examples/bank.strata', code: V.behaviour.model, hot: /^\s*(model|ensures len)/,
-      say: 'Contracts don\'t stop at numbers. <code>Ledger</code> is the trait for anywhere accounts are kept, in memory or in a database. Its <code>model</code> says what any implementation is: each account\'s balance. The <code>ensures</code> under it holds after every method: accounts are never removed. Each method says what it does to the model, with <code>old</code> for its value before the call. <code>withdraw</code> takes the amount off if there is enough, and changes nothing otherwise.' },
-    { title: 'Laws say how operations combine.', file: 'examples/bank.strata', code: V.behaviour.laws, hot: /^\s*law /,
-      say: 'A law is a property of several calls together, stated once on the trait. A transfer neither makes nor loses money, and a transfer that fails leaves nothing half done. Every implementation of <code>Ledger</code> has to satisfy both.' },
-    { title: 'Code over any backend, proven from the model.', file: 'examples/bank.strata', code: V.behaviour.sweep, hot: /mut l: Ledger|^\s*ensures/, where: '~/bank', outs: [V.behaviour.bank_verify],
-      say: '<code>sweep</code> takes any <code>Ledger</code>, and its contract talks only about balances. The solver proves it from <code>Ledger</code>\'s contracts alone, without knowing which backend it will be given. It also proves the in-memory backend against the trait, and both laws for it.' },
-    { title: 'A backend that breaks the trait is caught.', file: 'examples/orders.strata', code: V.behaviour.db + '\n\n' + V.behaviour.lossy, hot: /save|model orders/, where: '~/orders', outs: [V.behaviour.lossy_verify],
-      say: 'The order system works the same way: <code>Db</code>\'s model is the orders it holds, and <code>save</code> adds one and keeps the rest. This <code>MemDb</code> keeps only the last order saved. It type-checks, and a test that saves a single order would pass. <code>verify</code> runs it on random stores against the contract and refutes it. (The counterexample, a store of random orders, is left out here.)' },
-    { title: 'A real queue.', file: 'examples/tasks · model', code: V.behaviour.queue, hot: /^\s*(law |ensures self.policy|ensures tasks_kept|ensures it\.map)/, where: '~/tasks', outs: [V.behaviour.queue_verify],
-      say: 'The task queue in <code>examples/tasks</code> is meant for many workers at once, over SQLite, SQS or Redis. The trait keeps the policy fixed and never loses a task; <code>claim</code> never hands out the same task twice (<code>unique</code>), and <code>excluding</code> says every other entry stays as it was. The laws are what workers rely on. <code>verify</code> proves two of them for the in-memory queue; where it can\'t yet, the fuzzer checks the law on 200 runs and says so.' },
+    { file: 'bank', code: LEDGER, hot: /^\s*ensures|old /,
+      say: '<code>Ledger</code> is any place accounts are kept. Each method says what it does, with <code>old</code> for a value before the call. Every implementation must keep these contracts.' },
+    { title: 'Laws say how operations combine.', file: 'bank', where: '~/bank',
+      code: `/// Depositing then withdrawing the same amount gives the balance back.
+law deposit_then_withdraw(ledger: Ledger, id: AccountId, amount: Cents)
+  holds {
+    mut after := ledger
+    mut after.deposit(id, amount)
+    _ := mut after.withdraw(id, amount)
+    after.balance(id) == ledger.balance(id)
+  }`, hot: /^law|holds/,
+      outs: [illus('strata verify deposit_then_withdraw', '✓ deposit_then_withdraw    proven (from Ledger\'s contracts)')],
+      say: 'A law is a statement about several calls. This one is proven from <code>Ledger</code>\'s contracts alone, so it holds for every backend.' },
+    { title: 'A backend that breaks the contract is caught.', file: 'bank', where: '~/bank',
+      code: `type Memory = { accounts: Dict[AccountId, Cents] }
+
+impl Ledger for Memory {
+  fn balance(self, _id: AccountId) -> Cents {
+    self.accounts.get(_id) or 0
+  }
+
+  fn deposit(mut self, _id: AccountId, amount: Cents) {
+    mut self.accounts[_id] = amount
+  }
+  …
+}`, hot: /mut self.accounts\[_id\] = amount/,
+      outs: [illus('strata verify Memory', `✗ Memory.deposit           ensures violated (found by the solver)
+    input:   self.accounts = {"a": 100}, _id = "a", amount = 50
+    ensures self.balance(_id) == old self.balance(_id) + amount
+    balance after: 50, expected 150`, 1)],
+      say: 'This <code>deposit</code> replaces the balance instead of adding to it. It type-checks. <code>verify</code> finds an input that breaks the contract.' },
   ],
 });
 feature('loops', {
-  kicker: 'Loops and termination', title: 'Functions, and whether they end.',
+  kicker: 'Loops and termination', title: 'Recursion, and whether it ends.',
   steps: [
     { file: 'examples/math.strata', code: V.loops.ackermann.code, hot: /ackermann\(/, where: '~/math', outs: [V.loops.ackermann.verify],
-      say: '<code>verify</code> also checks that functions finish. For a recursive function it looks for a measure that goes down on every call and is never negative. For Ackermann\'s function, that is the pair <code>(m, n)</code>, compared in order.' },
-    { title: 'Loops, and the invariants they keep.', file: 'examples/math.strata', code: V.loops.isqrt.code, hot: /^\s*(while|invariant|ensures)/, where: '~/math', outs: [V.loops.isqrt.verify],
-      say: 'A <code>while</code> loop ends when a bound goes down on every pass, and here it does. The postcondition needs a fact that holds on every pass, <code>r * r &lt;= n</code>: a loop invariant. When the function was written, <code>strata edit</code> searched for one, found it, and wrote it into the code (views hide it unless asked, with <code>--proofs</code>). Simpler facts, such as <code>r</code> never going down, <code>verify</code> derives from the code on every run.' },
-    { title: 'And one the search can\'t find is written by hand.', file: 'examples/math.strata', code: V.loops.triangle.code, hot: /^\s*(invariant|ensures)/, where: '~/math', outs: [V.loops.triangle.verify],
-      say: 'A sum\'s closed form is out of the search\'s reach. An <code>invariant</code> clause states it, between the loop\'s header and its body. It is proven on entry and after every pass, then used with the derived facts to prove the contract.' },
-    { title: 'Most of what a loop keeps is a type.', file: 'examples/math.strata', code: V.loops.collatz.code, hot: /mut|while/, where: '~/math', outs: [V.loops.collatz.verify],
-      say: 'A variable\'s type is checked at every assignment and holds on every pass, so <code>x</code> stays positive through the loop without an invariant. Whether the Collatz sequence always reaches 1 is an open problem: the verifier proves every assignment, and reports that the loop may not end, with the bounds it tried.' },
+      say: '<code>verify</code> also checks that functions end. For Ackermann\'s function, the pair <code>(m, n)</code> goes down on every call.' },
+    { title: 'Loop invariants are found.', file: 'piped into strata edit', code: V.loops.found.input, hot: /^\s*while/, where: '~/math', outs: [V.loops.found.edit],
+      say: 'The postcondition of <code>isqrt</code> needs a fact that holds on every pass of the loop. <code>strata edit</code> searches for one, finds <code>r * r &lt;= n</code>, and writes it into the code.' },
+    { title: 'Then the loop is proven.', file: 'examples/math.strata', code: V.loops.isqrt.code, hot: /^\s*(invariant|ensures)/, where: '~/math', outs: [V.loops.isqrt.verify],
+      say: 'With the invariant, the contract is proven, and so is the end of the loop: its bound goes down on every pass.' },
+    { title: 'An invariant can be written by hand.', file: 'examples/math.strata', code: V.loops.triangle.code, hot: /^\s*(invariant|ensures)/, where: '~/math', outs: [V.loops.triangle.verify],
+      say: 'The search doesn\'t find a sum\'s closed form. An <code>invariant</code> clause states it, and <code>verify</code> proves it.' },
   ],
 });
 feature('shares', {
-  kicker: 'Proving over testing', title: 'Tests check the cases you thought of.',
+  kicker: 'Proving over testing', title: 'Three tests that pass.',
   steps: [
-    { file: 'shares', code: V.shares.code + '\n\n' + V.shares.tests, hot: /^test/, where: '~/shares', outs: [V.shares.test],
-      say: 'A function that splits a bill between people, with three careful tests: an even split, one person, and a check that the shares add up. All three pass.' },
-    { title: 'One line says what the tests meant.', file: 'shares', code: V.shares.contract, hot: /ensures/, where: '~/shares', outs: [V.shares.verify],
-      say: 'The tests were all trying to say one thing: the shares add up to the total. Written as a contract, it covers every bill. <code>verify</code> finds one the tests never tried: 58 cents between 13 people, where 6 cents disappear. The tests only used totals that divide evenly.' },
-    { title: 'Fuzzing: many tests at once.', file: 'shares', code: V.shares.fixed, hot: /extra/, where: '~/shares', outs: [V.shares.verify_fixed],
-      say: 'Fixed: the remainder goes to the first shares. The solver can\'t prove a sum over a list yet, and says so. Where it can\'t, the fuzzer runs the function on 200 random inputs against the contract, different ones every run.' },
-  ],
-});
-feature('points', {
-  kicker: 'Proving over testing', title: 'Four tests, or one line.',
-  steps: [
-    { file: 'points', code: V.points.tests, hot: /^test/, where: '~/points', outs: [V.points.test],
-      say: 'To pin down a range with tests, you test each edge: under a euro, one point per euro, the cap, never negative. Each test checks one value.' },
-    { file: 'points', code: V.points.one, hot: /ensures/, where: '~/points', outs: [V.points.verify],
-      say: 'One <code>ensures</code> says the same for every order, and the solver proves it. The four tests can go.' },
+    { file: 'shares', code: V.shares.code + '\n\n' + V.shares.tests, hot: /^test/, where: '~/shares', outs: [{ ...V.shares.test, illus: true }],
+      say: 'A function that splits a bill, and three tests. All three pass.' },
+    { title: 'The tests as one contract.', file: 'shares', code: V.shares.contract, hot: /ensures/, where: '~/shares', outs: [V.shares.verify],
+      say: 'The tests meant: the shares add up to the total. As a contract, it covers every bill, and <code>verify</code> finds one where 6 cents disappear.' },
+    { title: 'Fuzzing where the solver can\'t prove.', file: 'shares', code: V.shares.fixed, hot: /extra/, where: '~/shares', outs: [V.shares.verify_fixed],
+      say: 'Fixed. The solver can\'t prove a sum over a list yet, and says so. The fuzzer then checks the contract on 200 random inputs.' },
   ],
 });
 
 feature('proofs', {
-  kicker: 'Proving over testing', title: 'Proofs, written where the solver needs help.',
+  kicker: 'Proving over testing', title: 'Complex proofs are written out; simple ones are found.',
   steps: [
-    { file: 'trees', code: V.behaviour.proofs, hot: /^lemma|sum_natural|assert .* by/, where: '~/trees', outs: [V.behaviour.proofs_verify],
-      say: 'Some facts need induction, which the solver doesn\'t do by itself: a tree\'s sum is never negative because each subtree\'s isn\'t. A <code>lemma</code> states it and proves it by recursion on the tree, and <code>assert … by</code> uses it inside a loop. <code>total</code> is proven; <code>total_plain</code>, the same loop without the proof, is not. A lemma is never compiled, and views hide proofs unless asked for.' },
+    { file: 'trees', where: '~/trees',
+      code: `type Tree =
+  | Leaf
+  | Node { left: Tree, value: s64, right: Tree }
+
+/// Mirroring twice gives the tree back.
+law mirror_twice(t: Tree)
+  holds mirror(mirror(t)) == t
+  by {
+    match t {
+      Leaf => simplify,
+      Node { left, right, .. } => {
+        mirror_twice(left)
+        mirror_twice(right)
+        simplify
+      },
+    }
+  }
+
+/// Only a leaf mirrors to a leaf.
+law mirror_is_leaf(t: Tree)
+  requires mirror(t) == Leaf
+  holds t == Leaf
+  by auto`, hot: /^law|by \{|by auto|mirror_twice\((left|right)\)/,
+      outs: [illus('strata verify mirror_twice mirror_is_leaf', `✓ mirror_twice             proven (written proof)
+✓ mirror_is_leaf           proven (auto)`)],
+      say: 'The first law needs induction, which the solver doesn\'t do. Its proof is written out: split the tree with <code>match</code>, and use the law on both subtrees. The second needs no induction, and <code>by auto</code> finds its proof.' },
   ],
 });
 
@@ -410,12 +458,12 @@ feature('proofs', {
   B.verdicts = async (k, { fast, alive }) => {
     const el = $('#math-verify');
     if (k === 1) {
-      say($('#verdicts-say'), 'No test was written for <code>next_digit</code> or <code>average</code>. Their types and contracts were enough to find the input that breaks each.', fast);
+      say($('#verdicts-say'), 'No test was written for <code>next_digit</code> or <code>average</code>. Their contracts were enough to find the input that breaks each.', fast);
       graph.set(G, { cex, fast });
       el.innerHTML = term(D.math.verify);
       return;
     }
-    say($('#verdicts-say'), 'Each verdict says how sure it is: <span class="o-ok">✓ proven</span> for every input, <span class="o-warn">~ fuzzed</span> where the solver couldn\'t prove it, <span class="o-bad">✗ refuted</span> with the input that breaks it. Termination too: nobody knows whether Collatz ends.', fast);
+    say($('#verdicts-say'), '<span class="o-ok">✓ proven</span> for every input, <span class="o-warn">~ fuzzed</span> where the solver couldn\'t prove it, <span class="o-bad">✗ refuted</span> with the input that breaks it.', fast);
     if (fast) { graph.set(G, { fast }); el.innerHTML = term(D.math.verify); return; }
     const seen = new Set();
     graph.set(G.map(d => ({ ...d, verdict: null })), { fast: true });
@@ -434,61 +482,32 @@ feature('proofs', {
   };
 }
 
-feature('mocks', {
-  kicker: 'Proving over testing', title: 'Some tests still need mocks.',
-  steps: [
-    { file: 'mocks', code: F.mocks.src, hot: /^mock|^impl Files for MemDisk/, where: '~/mocks', outs: [F.mocks.test_out],
-      say: 'Code that reads files or talks to a database still needs tests, and those need mocks. In Strata a mock is declared like a type, with the keyword <code>mock</code>, and implemented like any other type. It can leave methods out: <code>Files</code> has seven, and this one writes two.' },
-    { file: 'mocks', code: F.mocks.src, hot: /^mock|^impl Files for MemDisk/, where: '~/mocks', outs: [F.mocks.verify_out],
-      say: 'The methods it leaves out are generated, and answer within each method\'s types and contract. <code>verify</code> doesn\'t try to prove a mock: the tests that use it are what check it.' },
-    { file: 'mocks', code: F.mocks.src, where: '~/mocks', outs: [F.mocks.refused],
-      say: 'A mock can\'t end up in a real run: using one outside a test is refused, and the codebase stays as it was.' },
-  ],
-});
 feature('capabilities', {
   kicker: 'Side effects', title: 'Capabilities.',
   steps: [
-    { title: 'Side effects stay at the edges.', file: 'examples/wc', code: F.capabilities.main + '\n\n' + F.capabilities.wc, hot: /^fn main/,
-      say: 'Side effects reach the outside world: the terminal, the disk, the network, C code. Nothing there can be proven, so their boundaries have to be clear and kept apart from the rest. Then the rest can be proven, and it is plain where verification stops.' },
-    { title: 'Capabilities.', file: 'examples/wc', code: F.capabilities.main + '\n\n' + F.capabilities.wc, hot: /Console|Disk|Files/,
-      say: 'Code reaches the outside world, the terminal, the disk or the network, only through capabilities. Only the runtime creates one, and only for <code>main</code>, which passes them on as traits like <code>Console</code> and <code>Files</code>. So the signatures show which code can have side effects.' },
-    { title: 'The verifier knows where it stops.', file: 'examples/wc', code: F.capabilities.main + '\n\n' + F.capabilities.wc, hot: /^fn main|^fn wc/, where: '~/wc', outs: [F.capabilities.verify_out],
-      say: 'The verifier can\'t reason about a disk, so it assumes the code that holds one, <code>main</code> here, and proves the rest: <code>wc</code> is checked against what <code>Console</code> and <code>Files</code> promise.' },
-    { title: 'C code, the same way.', file: 'examples/fuzzy · module text', code: F.native.externs, hot: /^extern c/, where: '~/fuzzy', outs: [F.native.fuzzy_verify],
-      say: '<code>extern c</code> declares a C function with a signature and contracts, checked at run time in both directions. The verifier assumes it, and only the module that declares it may call it, so the assumption stays in one place.' },
+    { file: 'wc', code: `use std.io.{Console, IoError}
+use std.fs.Files
+use std.process.Process
+
+fn main(cap console: Console, cap files: Files, cap process: Process) -> Result[(), IoError] {
+  for path in process.arguments() {
+    text := files.read(path)!
+    report(cap console, path, lines: count_lines(text))
+  }
+}
+
+/// Can print, and nothing else.
+fn report(cap console: Console, path: String, lines: Natural) {
+  console.print(f"{path}: {lines} lines")
+}
+
+/// No capability: it can't reach the outside world.
+fn count_lines(_text: String) -> Natural {
+  _text.lines().len()
+}`, hot: /\bcap\b/,
+      say: 'The terminal, files and the network are reached only through capabilities. The runtime gives them to <code>main</code>, which passes them on, marked <code>cap</code> in signatures and calls. A function with none is pure, and a test can give it mocks.' },
   ],
 });
-
-// ───────────────────────── what a change reaches ─────────────────────────
-{
-  const ss = D.session, g0 = ss[0].graph, graph = new Graph($('#build-graph'));
-  const every = [...new Map(ss.flatMap(s => s.graph).map(d => [d.name, d])).values()];
-  const fill = S('It fills the hole'), fix = S('It fixes it, and proves it');
-  const iface = n => { const t = g0.find(d => d.name === n).text.split('\n').filter(l => !l.startsWith('///')); const i = t.findIndex(l => /\{\s*$/.test(l)); return t.slice(0, i + 1).join('\n').replace(/\s*\{\s*$/, ''); };
-  const proof = fix.out.split('$ strata verify refund\n')[1];
-  const STEPS = [
-    { h: 'Signatures and contracts.', say: 'How <code>total</code> is written doesn\'t matter to <code>refund</code>: only that it does what its signature and contract say. So the solver proves <code>refund</code> from those alone. That is why code has functions, types and abstractions at all, and here it holds more than ever: an agent changing <code>refund</code>, or a person reviewing it, can leave the bodies around it unread.',
-      term: ['strata verify refund', { cmd: 'strata verify refund', out: proof }], card: ['what the proof relies on', [iface('total'), g0.find(d => d.name === 'Cents').text.split('\n').filter(l => !l.startsWith('///')).join('\n')].join('\n\n')],
-      graph: fast => graph.set(fix.graph, { layout: every, focus: 'refund', fast }) },
-    { h: 'A change inside a body stays there.', say: 'Strata works out what each change reaches. The fix to <code>refund</code> changed its body, not its signature or contract, so it reaches nothing else: nothing that uses it has to be checked again, and the edit says so. A change to a contract would reach every user, and only them.',
-      term: ['~/shop', { cmd: fix.cmd, out: fix.out.split('\n\n$ strata verify')[0] }], graph: fast => graph.set(fix.graph, { layout: every, changed: new Set(['refund']), fast }) },
-    { h: 'Unfinished code still checks.', say: 'A definition can be left as a hole, <code>?refund_policy</code> here, and everything around it still type-checks and verifies. <code>strata holes</code> says what is missing: the type to produce, what is in scope, and the contract to meet.',
-      term: ['~/shop', { cmd: 'strata holes', out: D.orders.holes }], card: ['refund, for now', g0.find(d => d.name === 'refund').text], graph: fast => graph.set(g0, { layout: every, focus: 'refund', fast }) },
-    { h: 'Fill one hole, and move on.', say: 'The agent fills that one hole. The edit is checked against everything it touches, and stored. Code gets built a piece at a time, and it checks at every step.',
-      term: ['~/shop', { ...fill, input: null }], card: ['piped into strata edit', fill.input], graph: fast => graph.set(fill.graph, { layout: every, changed: new Set(['refund', 'test "refund keeps the handling fee"']), focus: 'refund', fast }) },
-  ];
-  B.build = async (k, { fast, alive }) => {
-    const s = STEPS[k];
-    $('#build-h').textContent = s.h;
-    $('#build-say').innerHTML = '<p></p>'; say($('#build-say p'), s.say, fast);
-    s.graph(fast);
-    const card = $('#build-code');
-    card.classList.toggle('on', !!s.card);
-    if (s.card) { $('#build-code-title').textContent = s.card[0]; typeCode($('.body', card), s.card[1], alive, { fast, ms: 24 }); }
-    $('#build-term-title').textContent = s.term[0];
-    await typeTerm($('#build-term'), s.term[1], alive, { fast });
-  };
-}
 
 // ───────────────────────── text → tokens → tree → graph ─────────────────────────
 /** Strata's tokens, for the animations (comments and spaces are kept as such, to be dropped). */
@@ -564,16 +583,18 @@ function drawTree(el, roots, fast) {
   const stage = $('#astage'), graph = new Graph($('#ast-graph'), { legend: false });
   const show = layer => stage.dataset.show = layer;
   const STEPS = [
-    { h: 'Code is written as text.', say: 'Here is a small part of an order system, as anyone would write it: a type for one line of an order, and two functions over it.' },
-    { h: 'A compiler first reads it as tokens.', say: 'Names, keywords and symbols, one after the other. The spaces, the line breaks and the layout are dropped: they were only there for whoever reads the text.' },
-    { h: 'Then it builds a tree.', say: 'Each definition becomes a syntax tree. <code>line_total</code> is a function with a parameter, a result type, a contract, and a body that multiplies two fields. The tree is what the code means; the text was one way of writing it down.' },
-    { h: 'The trees link up into a graph.', say: 'Names point to other definitions: <code>line_total</code> uses <code>Line</code> and <code>Cents</code>, and <code>total</code> uses <code>line_total</code>. Across a codebase, these links form a graph of types and functions.' },
-    { h: 'Running the program walks that graph.', say: 'A call follows the edges. <code>total</code> calls <code>line_total</code> once per line, which reads the line\'s fields, and the results come back up.' },
+    { h: 'Code is written as text.', say: 'A small part of an order system: a type for a line of an order, and two functions over it.' },
+    { h: 'A compiler reads it as tokens.', say: 'Names, keywords and symbols. Spaces and layout are dropped.' },
+    { h: 'Then it builds a tree.', say: '<code>line_total</code> becomes a function with a parameter, a result type, a contract, and a body.' },
+    { h: 'The trees link up into a graph.', say: 'Names refer to other definitions: <code>line_total</code> uses <code>Line</code> and <code>Cents</code>, and <code>total</code> uses <code>line_total</code>.' },
+    { h: 'Running the program walks the graph.', say: '<code>total</code> calls <code>line_total</code> once per line, and the results come back up.' },
   ];
   B.ast = async (k, { fast, alive }) => {
     const s = STEPS[k];
     $('#ast-h').textContent = s.h;
     $('#ast-say').innerHTML = '<p></p>'; say($('#ast-say p'), s.say, fast);
+    $('#ast-code').classList.toggle('wrap', k === 4);
+    $('#ast-illus').hidden = k !== 4;
     if (k === 4) { $('#ast-title').textContent = '$ strata run total … --trace'; $('#ast-code').innerHTML = ''; typeTerm($('#ast-code'), { cmd: D.orders.traceCmd, out: D.orders.trace }, alive, { fast }); }
     else { $('#ast-title').textContent = 'orders.strata'; $('#ast-code').innerHTML = hl(src); }
     if (k <= 1) {
@@ -611,14 +632,15 @@ function drawTree(el, roots, fast) {
   B.tree = async (k, { fast, alive }) => {
     const code = $('#tree-code');
     $('#tree-say').innerHTML = '<p></p>';
-    say($('#tree-say p'), 'Strata keeps each definition as its tree, with a content hash, together with the links between them. This is the order system: as each definition is written, it takes its place in the graph next to what it uses. Text is produced from the trees when someone wants to read it.', fast);
-    if (fast) { graph.set(g0, { statuses: false, fast }); code.innerHTML = order.map(d => hl(d.text)).join('\n\n'); return; }
+    say($('#tree-say p'), 'Strata keeps each definition as its tree, with a hash, and the links between them. Each definition here takes its place next to what it uses. Text is printed from the trees when someone reads it. Click a definition to see its code.', fast);
+    ready = false;
+    if (fast) { graph.set(g0, { statuses: false, fast }); code.innerHTML = hl(order.at(-1).text); ready = true; return; }
     graph.set([], { layout: g0 }); code.innerHTML = '';
     const shown = [];
     for (const d of order) {
       if (!alive()) return;
-      const el = document.createElement('div'); code.appendChild(el);
-      if (shown.length) el.style.marginTop = '1.6em';
+      // one definition at a time: the one taking its place in the graph
+      code.innerHTML = ''; const el = document.createElement('div'); code.appendChild(el);
       for (const l of d.text.split('\n')) {
         if (!alive()) return;
         el.insertAdjacentHTML('beforeend', `<span class="ln">${hl(l) || ' '}</span>`);
@@ -628,25 +650,34 @@ function drawTree(el, roots, fast) {
       graph.set(shown, { layout: g0, statuses: false, changed: new Set([d.name]) });
       await sleep(60);
     }
+    ready = true;
   };
+  // once every definition is placed, a click on one shows its code
+  let ready = false;
+  $('#tree-graph').addEventListener('click', e => {
+    const el = e.target.closest('.gnode');
+    if (!ready || !el) return;
+    const name = [...graph.nodes].find(([, x]) => x === el)?.[0], d = g0.find(x => x.name === name);
+    if (!d) return;
+    $('#tree-code').innerHTML = hl(d.text);
+    graph.set(g0, { layout: g0, statuses: false, focus: name, fast: true });
+  });
 }
 
 // ───────────────────────── structural changes ─────────────────────────
 {
   const R = D.rename, renameV = S('A rename is one change'), fill = S('It fills them, and closes the change'), fix = S('It fixes it, and proves it');
   const C = D.contract;
-  const big = diffCount(R.diff), bigLines = R.diff.split('\n').length;
+  const big = diffCount(R.diff);
   // each step: the line diffs and the structural changes it shows, side by side
   const ch = (snap, step) => ({ linediff: snap === R ? R.diff : snap.linediff, change: snap.changes[step], title: snap.changes.all.steps.find(s => s.id === step).title });
   const cases = [
-    { tab: 0, parts: [ch(R, R.step), ch(renameV, lastStep(renameV))], h: 'A rename should read as a rename.',
-      say: `Two renames. <code>strata rename Task Job</code> renamed a type, and the ${R.updated} definitions that use it were updated; <code>strata rename Shipped Sent</code> renamed a variant, and every pattern and test that uses it. As text, that is ${big + diffCount(renameV.linediff)} changed lines. As changes, it is two lines.` },
-    { tab: 1, parts: [{ ...ch(C, stepTitled(C, 'discount: members')), linediff: C.paramDiff }], h: 'A new parameter, and the calls that follow it.',
-      say: `<code>discount</code> takes a new <code>member</code> flag, not used yet. The change is the new parameter, and its two call sites are listed as following it.` },
-    { tab: 1, parts: [{ ...ch(fill, stepTitled(fill, 'coupons')), linediff: D.orders.couponsDiff }], h: 'And when the body changes too.',
-      say: `<code>total</code> takes a coupon and uses it. The new signature and the lines of the body that changed are shown in place; the callers that had to follow are listed by name.` },
+    { tab: 0, parts: [ch(R, R.step), ch(renameV, lastStep(renameV))], h: 'Renames.',
+      say: `<code>strata rename Task Job</code> renamed a type, and the ${R.updated} definitions that use it followed; <code>strata rename Shipped Sent</code> renamed a variant. As text, ${big + diffCount(renameV.linediff)} changed lines. As changes, two.` },
+    { tab: 1, parts: [{ ...ch(C, stepTitled(C, 'discount: members')), linediff: C.paramDiff }, { ...ch(fill, stepTitled(fill, 'coupons')), linediff: D.orders.couponsDiff }], h: 'New parameters.',
+      say: `<code>discount</code> takes a new <code>member</code> flag, and <code>total</code> takes a coupon and uses it. Each change shows the new signature and the changed lines; the callers that followed are listed by name.` },
   ];
-  $('#diff-tabs').innerHTML = ['Renames', 'A new parameter'].map((t, i) => `<button data-i="${i}">${t}</button>`).join('');
+  $('#diff-tabs').innerHTML = ['Renames', 'New parameters'].map((t, i) => `<button data-i="${i}">${t}</button>`).join('');
   $('#diff-tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { const k = cases.findIndex(c => c.tab === +b.dataset.i) + 1; go(cur, k, k < sub ? -1 : 1); } });
   const count = async (el, n, unit, alive, ms = 260) => { for (let i = 0; i <= n; i++) { if (!alive()) return; el.textContent = `${i} ${unit}${i === 1 ? '' : 's'}`; await sleep(Math.max(12, ms / n)); } };
   const flip = el => { el.classList.remove('flip'); void el.offsetWidth; el.classList.add('flip'); };
@@ -655,7 +686,7 @@ function drawTree(el, roots, fast) {
     $('#diffs').classList.toggle('big', k === 0);
     if (k === 0) {
       $('#diff-h').textContent = 'Here is a diff. What happened?'; flip($('#diff-h'));
-      say($('#diff-say'), `A change to <code>examples/tasks</code>, as <code>git diff</code> shows it: ${bigLines} lines of diff over ${["no", "one", "two", "three", "four", "five"][R.modules] ?? R.modules} modules, ${big} of them changed. To review it, you have to read all of them.`, fast);
+      say($('#diff-say'), `A change to <code>examples/tasks</code>, as <code>git diff</code> shows it: ${big} changed lines over ${["no", "one", "two", "three", "four", "five"][R.modules] ?? R.modules} modules.`, fast);
       const body = $('#big-body');
       body.scrollTop = 0;
       count($('#big-count'), big, 'line', alive, 1600).then(() => alive() && ($('#big-count').textContent = `${big} lines changed`));
@@ -700,9 +731,9 @@ function drawTree(el, roots, fast) {
     <g class="commit anim" data-k="2"><circle cx="980" cy="50" r="12" stroke="#5fd07a" style="fill:#5fd07a33"/><text x="935" y="28" style="fill:#5fd07a">✓ merged, checked</text></g>
   </svg>`;
   const SAY = [
-    'Every change is checked before it is stored, so no agent can leave the codebase broken for the others. Several agents can work at the same time, each on its own branch and its own task. Here, agent A renames <code>line_total</code> on <code>main</code>.',
-    'Meanwhile agent B rewrites the body of <code>line_total</code> on its branch. As text, the two changes touch the same lines, which would be a merge conflict.',
-    'Strata merges definitions, not lines. It applies A\'s rename to B\'s code and checks the result before committing it. Agents working on different definitions never conflict, even in the same file; here they didn\'t even conflict on the same function.',
+    'Every change is checked before it is stored, so no agent leaves the codebase broken for the others. Agent A renames <code>line_total</code> on <code>main</code>.',
+    'Agent B rewrites the body of <code>line_total</code> on its branch. As text, the two changes touch the same lines: a merge conflict.',
+    'Strata merges definition by definition. It applies A\'s rename to B\'s code, and checks the result before committing it.',
   ];
   B.merge = async (k, { fast, alive }) => {
     say($('#merge-say'), SAY[k], fast);
@@ -729,7 +760,7 @@ function drawTree(el, roots, fast) {
     stamp.className = 'stamp';
     if (k === 0) {
       sayBlock($('#travel-say'), 'What happens when contracts change?',
-        '<code>discount</code> is about to require a price of at least 1.00. Every caller that passes less now breaks, wherever it is. In a codebase of text files, finding them means searching and hoping. In Strata, the edit follows the edges of the graph.', fast, '<div class="who you"><i></i>the problem</div>');
+        '<code>discount</code> is about to require a price of at least 1.00. Every caller that passes less breaks. In text files, finding them means searching. In Strata, the edit follows the graph.', fast, '<div class="who you"><i></i>the problem</div>');
       graph.set(C.steps[0].graph, { layout: every, focus: 'discount', fast });
       card.classList.remove('on');
       $('#travel-term-title').textContent = 'git diff';
@@ -756,17 +787,17 @@ function drawTree(el, roots, fast) {
   const g0 = D.session[0].graph, L = D.orders.levels, graph = new Graph($('#views-graph'));
   const all = g0.map(d => d.text).join('\n\n');
   const STEPS = [
-    { h: 'Code is large.', say: 'Even this small codebase has twenty definitions; a real one has thousands, across hundreds of files. An agent working on orders doesn\'t need all of it. It needs <code>Order</code>, what it uses, and what uses it, and to change things around it.',
+    { h: 'Code is large.', say: 'Even this small codebase has twenty definitions. An agent working on order lines needs <code>Line</code>, what it uses, and what uses it.',
       title: 'orders.strata', text: all },
-    { h: 'So it asks for a slice.', say: '<code>strata view slice:Order</code> renders exactly that part of the graph, from the trees. The first level is a map: one line per definition, with what it uses and its status.', title: '$ strata view slice:Order --level 0', text: L[0], focus: 'Order' },
-    { h: 'At the detail it needs.', say: 'The second level shows interfaces: enough to use code without reading how it works. With contracts, that is usually all an agent needs to read.', title: '$ strata view slice:Order --level 1', text: L[1], focus: 'Order' },
-    { h: 'At the detail it needs.', say: 'The third level is the source. All three are rendered from the same trees, in one canonical format, so no file layout or formatting gets in the way.', title: '$ strata view slice:Order --level 2', text: L[2], focus: 'Order' },
+    { h: 'So it asks for a slice.', say: '<code>strata view slice:Line</code> renders that part of the graph. Level 0 is a map: one line per definition, with what it uses and its status.', title: '$ strata view slice:Line --level 0', text: L[0], focus: 'Line' },
+    { h: 'At the detail it needs.', say: 'Level 1 shows interfaces: signatures and contracts, without bodies. That is usually all an agent needs to read. Level 2 is the source.', title: '$ strata view slice:Line --level 1', text: L[1], focus: 'Line' },
   ];
   B.views = (k, { fast, alive }) => {
     const s = STEPS[k];
     $('#views-h').textContent = s.h;
     $('#views-say').innerHTML = '<p></p>'; say($('#views-say p'), s.say, fast);
     $('#views-title').textContent = s.title;
+    $('#views-code').classList.toggle('cut', k === 0);
     $('#views-count').textContent = `${s.text.trimEnd().split('\n').length} lines`;
     graph.set(g0, { statuses: k > 0, focus: s.focus || null, fast });
     return typeCode($('#views-code'), s.text.trimEnd(), alive, { fast, ms: k ? 10 : 3 });
@@ -778,11 +809,11 @@ function drawTree(el, roots, fast) {
   const E = V.edit, g0 = D.session[0].graph, graph = new Graph($('#edit-graph'));
   const stage = $('#estage'), show = layer => stage.dataset.show = layer;
   const STEPS = [
-    { h: 'Agents still write text.', say: 'An agent doesn\'t need to know about trees. It writes the definition it wants to change as text, in whatever layout, and sends it to <code>strata edit</code>. Only that definition, not the file around it.' },
-    { h: 'The text is parsed into a tree.', say: 'Strata reads it the way a compiler does and keeps only the tree. The spacing it was typed with is gone.' },
-    { h: 'The tree replaces the old one, if it checks.', say: 'The new tree takes the place of <code>line_total</code> in the graph, and the code around it is checked with it before anything is stored. Its contract didn\'t change, so nothing else has to be checked again.' },
-    { h: 'And it is rendered back as text.', say: 'Whoever reads it next gets the canonical format, the same for every agent and every person. There is no formatter to run, and no style to argue about.' },
-    { h: 'An edit that doesn\'t check never gets in.', say: 'This one multiplies a price by a name. It is refused, and the codebase stays as it was.' },
+    { h: 'Agents still write text.', say: 'An agent writes the definition it changes as text, in any layout, and sends only that definition to <code>strata edit</code>.' },
+    { h: 'The text is parsed into a tree.', say: 'Only the tree is kept. The spacing is gone.' },
+    { h: 'The tree replaces the old one, if it checks.', say: 'The code around <code>line_total</code> is checked with it before anything is stored.' },
+    { h: 'It is printed back as text.', say: 'In one format, the same for every reader. There is no formatter to run.' },
+    { h: 'An edit that doesn\'t check is refused.', say: 'This one multiplies a price by a name. The codebase stays as it was.' },
   ];
   B.edit = async (k, { fast, alive }) => {
     const s = STEPS[k], T = $('#edit-term');
@@ -821,77 +852,192 @@ function drawTree(el, roots, fast) {
 
 // ───────────────────────── more of the language ─────────────────────────
 {
-  const L = V.lang, K = 'More of the language';
+  const K = 'More of the language';
   feature('adt', {
     kicker: K, title: 'Algebraic data types.',
     steps: [
-      { file: 'shapes', code: L.adt.src, hot: /^type|\| |where it/, where: '~/shapes', outs: [L.adt.run],
-        say: 'Types are built from records and variants: a <code>Shape</code> is a circle, a rectangle or a point, each with its own fields. The same building blocks give <code>Option</code> and <code>Result</code>, so a missing value or an error is part of the type. With constraints on top, types can be as precise as the domain needs. <code>match</code> takes values apart, and an arm can test a condition with <code>where</code>.' },
-      { title: 'Every case is covered.', file: 'shapes', code: L.adt.src, hot: /match s|Point =>/, where: '~/shapes', outs: [L.adt.refused],
-        say: 'A <code>match</code> has to cover every case. Leave <code>Point</code> out, and the edit is refused before anything is stored.' },
+      { file: 'shapes', code: `type Shape =
+  | Circle { radius: f64 }
+  | Rect { w: f64, h: f64 }
+  | Point
+
+fn area(_s: Shape) -> f64 {
+  match _s {
+    Circle { radius } => 3.14159 * radius * radius,
+    Rect { w, h } => w * h,
+    Point => 0.0,
+  }
+}`, hot: /^type|^\s*\| |match/,
+        say: 'A type is a record or a choice of variants. <code>match</code> takes a value apart, and must cover every variant.' },
     ],
   });
   feature('traits', {
     kicker: K, title: 'Traits.',
     steps: [
-      { file: 'priced', code: L.traits.src, hot: /^trait|^impl|Priced\)/, where: '~/priced', outs: [L.traits.run],
-        say: 'Traits are inspired by Rust\'s. A type implements a trait, and a trait can give its methods default bodies. They are how Strata does polymorphism, by composition instead of inheritance: <code>receipt</code> takes anything <code>Priced</code>, and one list can hold different types that share a trait.' },
+      { file: 'priced', code: `/// Anything with a price.
+trait Priced {
+  fn price(self) -> Cents
+  /// A default method: every impl gets it.
+  fn label(self) -> String {
+    f"{self.price()} cents"
+  }
+}
+
+impl Priced for Tea {
+  fn price(self) -> Cents {
+    self.grams * 5
+  }
+}
+
+impl Priced for Cup {
+  fn price(self) -> Cents {
+    1200
+  }
+}`, hot: /^trait|^impl/,
+        say: 'A trait lists methods, and may give some a default body. A type implements it with an <code>impl</code>. Traits are how code works over several types.' },
     ],
   });
   feature('values', {
     kicker: K, title: 'Values, and visible mutation.',
     steps: [
-      { file: 'cart', code: L.values.src, hot: /mut/, where: '~/cart', outs: [L.values.run],
-        say: 'Values are never shared: changing <code>b</code> leaves <code>a</code> as it was. Memory is managed by reference counting, so this is cheap, and a value is only copied when it is changed while something else still holds it. Everything is immutable unless it is declared <code>mut</code>, and a function that changes its argument says <code>mut</code> in its signature and at every call.' },
-      { title: 'No state changes unseen.', file: 'cart', code: L.values.src, hot: /add\(mut b/, where: '~/cart', outs: [L.values.refused],
-        say: 'Leave <code>mut</code> out at the call, and the edit is refused. Reading any line of code, you can see what it may change.' },
-    ],
-  });
-  feature('sugar', {
-    kicker: K, title: 'The everyday syntax.',
-    steps: [
-      { file: 'lines', code: V.sugar.src, hot: /for l in|f"|->/, where: '~/lines', outs: [V.sugar.run],
-        say: 'List and dictionary comprehensions with filters, string interpolation with format specs, lambdas, and method syntax on any function. The everyday syntax stays close to Rust and Python.' },
+      { file: 'cart', where: '~/cart', code: `type Cart = { items: List[String] }
+
+fn main(cap console: Console) {
+  original := Cart { items: ["tea"] }
+  mut cart := original
+  add(mut cart, item: "cup")
+  console.print(f"{original.items}")
+  console.print(f"{cart.items}")
+}
+
+/// Changes the caller's cart.
+fn add(mut cart: Cart, item: String) {
+  mut cart.items.push(item)
+}`, hot: /\bmut\b/, outs: [illus('strata run', '["tea"]\n["tea", "cup"]')],
+        say: 'Values are never shared: changing <code>cart</code> doesn\'t change <code>original</code>. A variable that changes is <code>mut</code>, and so is every call that may change it.' },
     ],
   });
   feature('comptime', {
     kicker: K, title: 'Code that runs while compiling.',
     steps: [
-      { file: 'tables', code: L.comptime.src, hot: /comptime/, where: '~/tables', outs: [L.comptime.run],
-        say: '<code>comptime e</code> is evaluated by the compiler, and the program keeps only the value: here the primes below 60, and a table of squares. The evaluation is deterministic, and its results are cached between builds.' },
-      { title: 'Derived code is built on it.', file: 'examples/hello', code: F.derive.options, hot: /^derive/, where: '~/hello', outs: [F.derive.help, F.derive.bad],
-        say: '<code>derive CommandLine for Options</code> is Strata code that runs while compiling. It reads the type\'s fields, doc comments, defaults and constraints, and generates an ordinary <code>impl</code>: a parser, with its help text, that refuses values outside the constraints.' },
-      { title: 'The same for JSON.', file: 'signup', code: F.derive.json, hot: /^derive|where/, where: '~/signup', outs: [F.derive.json_run],
-        say: '<code>derive Json</code> generates the encoder and the decoder: a signup is written to JSON and read back. Reading checks every constraint, and an error names the field and the condition it broke.' },
+      { file: 'primes', where: '~/primes', code: `/// The primes below 60, found while compiling.
+let small_primes: List[s64] = comptime [n for n in 2..60 where (2..n).all(d -> n % d != 0)]
+
+fn main(cap console: Console) {
+  console.print(f"{small_primes}")
+}`, hot: /comptime/, outs: [illus('strata run', '[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59]')],
+        say: '<code>comptime e</code> is evaluated by the compiler, and the program keeps only the value.' },
+      { title: 'Derived code.', file: 'examples/hello', code: F.derive.options, hot: /^derive/, where: '~/hello', outs: [F.derive.help, F.derive.bad],
+        say: '<code>derive CommandLine</code> is Strata code that runs while compiling. It reads the type\'s fields, docs, defaults and constraints, and writes a command-line parser.' },
+    ],
+  });
+  const FOREIGN = `[foreign]
+numpy = { python = "numpy" }
+regex = { rust = "regex@1" }
+
+use numpy.Numpy
+use regex.RegexLibrary
+
+fn spread(cap np: Numpy, xs: List[f64]) -> Result[f64, PythonError] {
+  np.std(xs)
+}
+
+fn is_sku(cap re: RegexLibrary, text: String) -> Result[Bool, regex.Error] {
+  pattern := re.Regex.new("^[A-Z]{3}-[0-9]{4}$")!
+  pattern.is_match(text)
+}`;
+  feature('foreign', {
+    kicker: 'Side effects', title: 'Foreign libraries.',
+    steps: [
+      { file: 'strata.toml · stats.strata', code: FOREIGN, hot: /^\[foreign\]|= \{|^use|cap (np|re)/,
+        say: 'A library from C, Rust, Python or TypeScript is a dependency. Strata reads its declarations and writes typed bindings, with the library\'s docs. Each library is a capability, so a signature shows what can call it.' },
     ],
   });
   feature('tasks', {
-    kicker: K, title: 'Concurrency, without coloring.',
+    kicker: K, title: 'Structured concurrency.',
     steps: [
-      { file: 'primes', code: L.tasks.spawn.src, hot: /scope \{|spawn |await /, where: '~/primes', outs: [L.tasks.spawn.run],
-        say: 'There is one kind of function, and any of them may wait, so there is no <code>async</code> marking callers. <code>spawn</code> starts a task and <code>await</code> takes its result, for one task, a tuple or a list. A task belongs to its <code>scope</code>, which ends only once every task started in it has. Tasks share nothing that can change, so to <code>verify</code>, <code>await (spawn f(), spawn g())</code> is just <code>(f(), g())</code>.' },
-      { title: 'Channels, and waiting on several things.', file: 'progress', code: L.tasks.channels.src, hot: /channel\(|\.send|\.close|select \{|\) as |work as/, where: '~/progress', outs: [L.tasks.channels.run],
-        say: 'Tasks pass values through channels. A channel has a fixed size, here none, so a sender waits for a receiver, and each task holding a sender closes it, which the checker requires. <code>select</code> waits on several operations and does exactly one: here a progress report, or the end of the count. An arm that loses does nothing, so a report it would have taken stays in the channel.' },
-      { title: 'Timeouts, and tasks allowed to fail.', file: 'readings', code: L.tasks.race.src, hot: /race \{|supervised spawn|Err\(p\)|clock: VirtualClock/, where: '~/readings', outs: [L.tasks.race.run],
-        say: '<code>race</code> runs each arm as a task, keeps the first to finish and cancels the others at their next wait: a reading, or a timeout. A <code>VirtualClock</code> moves time forward when every task is waiting, so the 30 seconds pass at once and exactly. A task started with <code>supervised spawn</code> may panic without ending the program: awaiting it gives a <code>Result</code>, handled like any other.' },
+      { file: 'crawl', code: `(tx, rx) := channel()
+scope {
+  for url in urls {
+    spawn {
+      page := race {
+        net.fetch(url) as page => page.ok(),
+        clock.after(seconds(5)) => None,
+      }
+      tx.send(page) except return
+    }
+  }
+  tx.close()
+  loop {
+    select {
+      rx.recv() as got => {
+        page := got or break
+        console.print(f"{page}")
+      },
+      clock.after(seconds(1)) => console.print("still waiting"),
+    }
+  }
+}`, hot: /^\s*(scope|spawn|select) \{|race \{/,
+        say: '<code>spawn</code> starts a task, and a <code>scope</code> ends when all its tasks have. <code>race</code> keeps the first arm to finish and cancels the rest. <code>select</code> waits on several operations and does one. Any function may wait: there is no <code>async</code>.' },
+    ],
+  });
+  feature('memory', {
+    kicker: K, title: 'Memory.',
+    steps: [
+      { file: 'memory', code: `// counted: b shares a's memory
+b := a
+
+// an arena: what the body makes is freed at once
+for request in requests {
+  arena {
+    respond(request)
+  }
+}
+
+// Owned (to try): one owner, no count, every move written
+buf: Owned[Bytes] = Owned(files.read_bytes(path)!)
+compress(mut buf)
+tx.send(move buf)`, hot: /^\s*arena|= Owned\(|move buf/,
+        say: 'Memory is reference counted. Values never change, so sharing one is safe and costs a count, and a value held once is updated in place. <code>arena</code> frees a unit of work at once. <code>Owned</code>, still to try, gives a value one owner and no count.' },
     ],
   });
 }
 
+// ───────────────────────── one definition's history ─────────────────────────
+feature('history', {
+  kicker: 'The code is the AST', title: 'One definition\'s history.',
+  steps: [
+    { file: 'shop', code: D.orders.history.now, hot: /^fn refund/, where: '~/shop', outs: [{ ...D.orders.history.short, illus: true }],
+      say: 'Every change is a git commit. <code>strata history refund</code> lists the commits that changed <code>refund</code>, and skips the others.' },
+    { title: 'What each commit changed in it.', file: 'shop', code: D.orders.history.now, hot: /Sent/, where: '~/shop', outs: [{ ...D.orders.history.last, illus: true }],
+      say: 'Each commit comes with its structural diff: here, a renamed variant. <code>strata revert refund COMMIT</code> puts back that one definition.' },
+  ],
+});
+
 // ───────────────────────── under the hood ─────────────────────────
 {
+  // the recorded program in the spec's syntax (the output is the lab's, for its own syntax)
+  const STD_SRC = `use std.regex.{parse, show}
+
+fn main(cap console: Console) {
+  match parse("(?i)ab|ac") {
+    Ok(re) => console.print(show(re)),
+    Err(e) => console.print(f"error: {e}"),
+  }
+}`;
   const facts = [
     ['LLVM', 'One code generator. <code>run</code>, <code>test</code> and <code>verify</code> compile on the JIT, <code>strata build</code> makes executables.'],
-    ['RC', 'Memory by reference counting: a value is freed when nothing holds it, and updated in place when only one thing does.'],
-    ['std', 'Written in Strata and precompiled. Its only Rust is the native I/O layer. The memory allocator is Strata too, and so is a second compiler, from lexer to code generator, kept at parity with the Rust one.'],
-    ['∞', 'No limits on loops or recursion: <code>Int</code> grows into a big integer, and running out of stack is a fault that says where.'],
+    ['std', 'Written in Strata, like the compiler, which builds itself.'],
+    ['tasks', 'Green tasks on one carrier thread per core: an idle task takes 17 KB, and a spawn about 7 µs.'],
+    ['verify', 'Solvers run in parallel. After a change, only what it reaches is checked, compiled and proven again.'],
+    ['∞', 'No limits on loops or recursion: <code>Int</code> grows into a big integer, and running out of stack is a panic that says where.'],
   ];
   $('#facts').innerHTML = facts.map(([b, t], i) => `<div style="transition-delay:${i * 90}ms"><b>${b}</b><span>${t}</span></div>`).join('');
   B.engine = async (k, { fast, alive }) => {
     $$('#facts div').forEach(d => d.classList.add('in'));
-    await typeCode($('#std-code'), F.std.src, alive, { fast: fast || k === 1, ms: 30 });
+    await typeCode($('#std-code'), STD_SRC, alive, { fast: fast || k === 1, ms: 30 });
     if (k === 0) { $('#std-term').innerHTML = '<span class="o-dim">→ run it</span>'; return; }
-    await typeTerm($('#std-term'), F.std.run_out, alive, { fast });
+    await typeTerm($('#std-term'), { ...F.std.run_out, cmd: 'strata run' }, alive, { fast });
     if (alive()) $('#std-term').insertAdjacentHTML('beforeend', '<span class="term-line o-dim">\n// the same tree as Rust\'s regex-syntax: the curated\n// patterns are recorded in tests/data/regex-curated.out</span>');
   };
 }
@@ -908,5 +1054,6 @@ $('#start-cmds').innerHTML = [
 {
   const [id, k] = location.hash.slice(1).split('/');
   const i = slides.findIndex(s => s.id === id);
-  go(i < 0 ? 0 : i, k ? +k - 1 : 0, 1);
+  // (`?still`: each slide at once, as when stepping back: for screenshots)
+  go(i < 0 ? 0 : i, k ? +k - 1 : 0, /still/.test(location.search) ? -1 : 1);
 }
