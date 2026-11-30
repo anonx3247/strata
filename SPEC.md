@@ -53,7 +53,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 
 | group | keywords |
 |---|---|
-| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `blocking` `pure` `model` |
+| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `with` `blocking` `pure` `ghost` |
 | bindings | `let` `mut` `cap` `comptime` `move` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
@@ -307,7 +307,7 @@ The parser reads the tokens of section 1 into a tree of section 3. This section 
 ```ebnf
 module      = { module_doc } { import } { definition } ;
 import      = "use" module_path [ "as" identifier ]
-            | "from" module_path "use" imported { "," imported } ;
+            | "use" module_path "." "{" imported { "," imported } [ "," ] "}" ;
 imported    = identifier [ "as" identifier ] ;
 module_path = identifier { "." identifier } ;
 ```
@@ -333,10 +333,10 @@ contract    = [ "assumed" ] ( "requires" expression | "ensures" expression )
 type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value ;
 trait       = "trait" identifier [ type_params ] [ ":" bound { "+" bound } ]
               "{" { trait_item } "}" ;
-trait_item  = method | { doc_comment } "model" identifier ":" type
+trait_item  = method | { doc_comment } "ghost" identifier ":" type
             | "ensures" expression | { doc_comment } law ;
 impl        = "impl" [ type_params ] [ type "for" ] type [ "{" { impl_item } "}" ] ;
-impl_item   = method | "model" identifier "=" expression
+impl_item   = method | "ghost" identifier "=" expression
             | "law" identifier "by" proof ;
 law         = "law" identifier [ type_params ] "(" [ params ] ")"
               [ "requires" expression ] "holds" ( expression | block ) [ "by" proof ] ;
@@ -418,7 +418,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - **Constants.** `let name: T = value` at the top level, `pub let` for a public one, is a constant: never `mut`, its type always written. Its value is a literal, or `comptime e` for any other expression, evaluated while compiling (section 7.7): `let pi: f64 = 3.141592653589793`, `pub let table: List[u32] = comptime crc_table()`. A constant is used like any value, anywhere.
 - **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
 - `derive Tr for` before a definition derives `Tr` for it: the trait's module provides `comptime fn derive(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. Core derives `Ord`; std derives `Json`, `Toml` and `CommandLine`; any trait may provide one. The impl stores the derive it came from (`Impl.derived`), and the printer writes the `derive Tr for` line back above the type instead of the impl.
-- **Models.** A trait may declare `model name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `model name = e`. Contracts and laws may read a model; code may not. A mock runs its trait's models (section 6.10).
+- **Ghost state.** A trait may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. A mock runs its trait's ghost state (section 6.10). `ghost` is the one keyword for it: `model` is an ordinary name.
 - **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`.
 - **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a trait, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A trait-level invariant is a law over `Self`.
 - **Proofs.** `by` takes a single step (`by arithmetic`, `by auto`, `by simplify by append_assoc`, `by other_law(a, b)`) or a block holding a whole proof (`by { match xs { … } }`). Section 8.4 gives the steps, and section 8.9 the nodes.
@@ -821,7 +821,7 @@ distinct type Doc = List[String]
 distinct type Comment = List[String]
 ```
 
-Example: `use std.time as t` is `WholeModule { module: std.time, alias: Some("t") }`. `from std.time use Clock` is `Names { module: std.time, names: [ImportedName { key: <Clock's key>, alias: None }] }`.
+Example: `use std.time as t` is `WholeModule { module: std.time, alias: Some("t") }`. `use std.time.Clock` is `Names { module: std.time, names: [ImportedName { key: <Clock's key>, alias: None }] }`.
 
 - `names` gives the name of every id in the module, except an `Impl`'s, which has none.
 - `local_names` gives the name of every node that binds a variable without an id (`Binding`, `TypeParameter`, the elements of named results) and of every `Hole`. A binder that a sugar's core form introduces (section 2.9) has no name: the text never shows it, and `view --core` gives it a fresh one. `--core` text is for reading: the round-trip laws of section 2.11 hold under every setting but `--core`. A hand-written `match` whose binders have names is printed as a `match`, never as the handler whose binders have none.
@@ -903,7 +903,7 @@ Examples:
 - Named results (`-> (low: s64, high: s64)`) are a `TupleType` result whose elements are named in `local_names`. Contracts refer to the result as `it` (section 3.6) and to its parts as `it.0`, `it.1`; the printer writes them by their names.
 - An `Impl` has no name. Section 5 states how a reader finds it, by its trait and target. An `Impl` with no `_trait` gives its target type methods of its own (section 6.6).
 - A method is a `Definition.Function`, so it has an id of its own. A trait's methods, and those of an impl of a trait, are as visible as the trait. A method of an own `impl T` has its own `public`, so a type's module can keep helper methods private.
-- A trait's `model name: T` is a `ModelDeclaration`, with an id. An impl's `model name = e` is a `ModelValue`: a field of the impl, not a node; its `value` is.
+- A trait's `ghost name: T` is a `ModelDeclaration`, with an id. An impl's `ghost name = e` is a `ModelValue`: a field of the impl, not a node; its `value` is.
 - A trait's first type parameter is always its `Self`, never written; a use of the trait (`Mul[s64, Money]`) gives the ones after it. In a default method, a call of another method of the trait is `Bound { type_parameter: <that Self>, … }`, and `SelfType` is that parameter's type.
 - Laws are definitions too, with proofs as their bodies. Section 8.9 gives their nodes.
 
@@ -1484,18 +1484,18 @@ http = { git = "https://example.org/http.git", tag = "v1.2.0" }
 
 ```text
 import       = "use" module_path [ "as" identifier ]
-             | "from" module_path "use" imported { "," imported } ;
+             | "use" module_path "." "{" imported { "," imported } [ "," ] "}" ;
 imported     = identifier [ "as" identifier ] ;
 module_path  = identifier { "." identifier } ;
 ```
 
-Examples: `use orders`, `use std.time as t`, `from money use Money, Currency as Cur`.
+Examples: `use orders`, `use std.time as t`, `use money.{Money, Currency as Cur}`, `use std.time.Clock`.
 
 - A `module_path` whose first part is the name of a module or folder of the package names a module of the package (`use orders`, `use billing.invoice`). One whose first part is a dependency's name, `core` or `std` names a module of that package (`use money.rates`, `use std.time`).
 - A package may also name its own modules through its own name: inside std, `use std.json` is `use json`. The printer writes the short form.
 - A dependency named like a top-level module or folder of the package is refused when `strata.toml` is read, naming both, so no `use` is ever ambiguous.
 - `use m` puts the name of its last part (`time` for `use std.time`), or its alias, in scope as a module name. `m.x` then refers to the `pub` definition `x` of `m`.
-- `from m use x` puts `x`, or its alias, in scope as the definition `x` of `m`, which must be `pub`.
+- `use m.{x, y as z}` puts `x` and `z` in scope as the definitions `x` and `y` of `m`, which must be `pub`. `use m.x`, whose last part names a definition rather than a module, is the same as `use m.{x}`.
 - An import used nowhere is an error at edit, naming the import.
 
 ### 5.3 What a name refers to
@@ -1504,7 +1504,7 @@ A name written in a definition's text refers to the one thing in scope at that p
 
 1. the **locals** whose binder is in scope there (section 5.4);
 2. the module's own **definitions**, including the types and atoms declared in its sums;
-3. the **imports**: the names `from … use` brings in, and the module names `use` brings in;
+3. the **imports**: the names `use m.{…}` brings in, and the module names `use` brings in;
 4. **core's names**: every module of core but `core.runtime` (section 12.1) is imported in every module, as if by `use core.task`, `use core.channel`, …, and every `pub` name of these modules is in scope bare (`Task`, `Sender`, `Option`). `core.runtime` is never bare, and only core and std may import it (section 12.12). std has no such import: its modules are always imported by `use`.
 
 A module's own definition may take one of core's names. In that module the bare name is the module's own, and core's is written by its path (`core.task.Task`, or `task.Task`). `edit` warns when it adds such a definition, and `check` warns for each: "`Task` shadows core's `core.task.Task`; core's is now written by its path".
@@ -1774,7 +1774,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f.
 ### 6.10 Mocks
 
 - `mock T`, in a test, makes a value implementing the trait `T` whose methods do nothing: each returns `()`, `None`, the `Err` of its error type's do-nothing member (the one the type names, else the first whose fields all have zeros), or the zero of its result type (numbers 0, `false`, `""`, empty collections, records of their defaults and zeros). A method whose result has no zero (a sum outside `Err`, a trait, a type parameter, a function, a refinement the zero doesn't meet) is an error naming it.
-- `mock T with Model` simulates `T`'s models: it holds each model's value, starts from its zero, and each method gives the result and the next model values its `ensures` determine; a method whose `ensures` don't determine them is an error naming it. `mock T with Random` gives, for each call, a generated result meeting the method's `ensures`. `Model`, `Random` and `DoesNothing` are `MockBehaviour`'s atoms, not keywords.
+- `mock T with Model` simulates `T`'s ghost state: it holds each ghost value, starts from its zero, and each method gives the result and the next ghost values its `ensures` determine; a method whose `ensures` don't determine them is an error naming it. `mock T with Random` gives, for each call, a generated result meeting the method's `ensures`. `Model`, `Random` and `DoesNothing` are `MockBehaviour`'s atoms, not keywords.
 - A test's capability parameters get a do-nothing mock of their type, unless the type is a concrete capability the runtime gives tests (`VirtualClock`, a temporary folder).
 - Each do-nothing method's contracts and the trait's laws are proven at the mock (section 8). One that fails is an error naming the method and the clause.
 
@@ -2776,14 +2776,14 @@ zod = { ts = "zod" }
 ```
 
 ```strata
-from numpy use Numpy
+use numpy.Numpy
 
 fn spread(cap np: Numpy, xs: List[f64]) -> Result[f64, PythonError] {
   np.std(xs)
 }
 ```
 
-- `[foreign]` in `strata.toml` names foreign libraries as dependencies. `use` and `from … use` import one by its name, as any dependency (section 5.2).
+- `[foreign]` in `strata.toml` names foreign libraries as dependencies. `use` imports one by its name, as any dependency (section 5.2).
 - **Bindings.** The compiler reads the library's own declarations and writes a **binding**: a package of Strata declarations, with the library's own docs (header comments, rustdoc, docstrings, TSDoc) as their `///` docs. It is cached, stamped by the library's version and the notes (below). Nothing in it is written by hand.
 - **A binding is read like any package.** `strata view sqlite -k fn` lists every function sqlite3 offers, with its signature and doc; `strata view sqlite -k type` its types; `strata view numpy.linalg` one module. What `view` shows is exactly what a program can call.
 - Names follow section 5.6 in the binding (`sqlite3_stmt` is the type `Sqlite3Stmt`), and each keeps its foreign name as the symbol. A foreign name that is a Strata keyword takes a leading `_`, as fields do (`np._where`, `_type`); the symbol called is unchanged. A simple `#define` is a function of no arguments. A binding's doc is the first paragraph of the library's.
