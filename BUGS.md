@@ -563,6 +563,11 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **`rename` accepts a keyword as the new name.** `strata rename FnDecl.lemma law` renamed the field and committed it, though `law` is a keyword: every definition that reads `f.law` then views as text that doesn't parse.
+  Where: main rename (the new name isn't checked against parse.is_keyword). Source: law-keyword PR. Confidence: sure.
+- [ ] **`view --proofs` prints a lambda with a tuple parameter as its `$item` desugaring.** `locate.replaced` views as `map(enumerate(ps), $item -> { (i, x) := $item … })`, which doesn't parse, so editing that definition from its view fails until the text is fixed by hand.
+  Where: text (lambda printing of a destructured parameter, `text.lambda_view`). Source: law-keyword PR. Confidence: sure.
+
 - [ ] **A new module with many loops spends 10-20 s of its edit on termination's loop-bound searches.** `verify_inputs` now builds verify's inputs from what the selection reaches (`reached_decls`), so an edit of one function with a loop in compiler/ spends about 1 s there, not 3-8 s. For new code nothing is cached, and `analyze_with` searches a bound for each loop the changed functions reach: a copy of lab-kernel's `kernel_tactics` (84 definitions, 22 loop bounds, 36 measures) spends 12-21 s in `verify: termination`, out of 34-45 s. Analysing only what the targets call, not the targets themselves, didn't help there: the loop functions call each other.
   Where: main.verify_program (`analyze_with`), termination's loop bounds. Source: verify-inputs PR. Confidence: sure (`STRATA_TIMINGS=1`: `verify: termination: loop bounds`).
 - [ ] **(data loss) `abort` ignores write errors, deletes the backup, and says everything is restored.** `restore_files` uses `mut disk.remove(…) !! ()` and `mut disk.write_bytes(path, bytes) !! ()`. Then `abort_command` runs `mut disk.remove(pending.file_of(root)) !! ()` and prints "every file is as it was before it".
@@ -697,6 +702,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: docs/std. Source: PR #623. Confidence: possible.
 
 ## Test cases failing on main
+
+- [ ] **`cli-assert_by_proves_from_its_steps_alone` fails: `zeroed` isn't proven.** Its three checks over `done == set(ks[..i])` are reported "needs a law: a fact about every element of a list is used where no position is named" and fuzzed. On this stack's base (2ba0cc3b) too, so it comes from the quantifier-instances change, not from `law`/`calc`.
+  Where: smt `list_set`/`all_of` instances; tests/cases. Source: law-keyword PR (#732 stack). Confidence: sure.
 
 - [ ] **`verify --termination` of a whole compiler/ goes past 300 s.** Per module (`verify 'M.*' --termination`) `main`, `markdown` and `tour` go past 300 s each, on 8a5c58aa too.
   Where: termination (per-run analysis of the whole package). Source: termination-modelling PR. Confidence: sure.
