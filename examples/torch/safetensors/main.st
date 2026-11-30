@@ -99,6 +99,14 @@ fn main(process: Process) -> Int {
       print(f"{len(ts)} tensors, {touched(ts)} odd words read")
       0
     },
+    ["map", input] => {
+      ts := safetensors.load_mapped(input) except e {
+        print("error: " + e)
+        return 1
+      }
+      print(f"{len(ts)} tensors")
+      0
+    },
     ["roundtrip-mapped", input, output] => {
       ts := safetensors.load_mapped(input) except e {
         print("error: " + e)
@@ -132,7 +140,7 @@ fn main(process: Process) -> Int {
       },
     },
     _ => {
-      print("roundtrip IN OUT | roundtrip-mapped IN OUT | load IN | load-mapped IN | make OUT")
+      print("roundtrip IN OUT | roundtrip-mapped IN OUT | load IN | load-mapped IN | map IN | make OUT")
       2
     },
   }
