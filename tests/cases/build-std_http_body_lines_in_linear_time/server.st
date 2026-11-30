@@ -1,3 +1,4 @@
+from std.time use SystemClock
 from std.net use Net, NetError
 from std.fs use Disk, Files
 from std.http use Request, Response, ok_text, serve
@@ -16,7 +17,7 @@ fn handle(_req: Request) -> Response {
   ok_text(lines(131072) + "é\r\n\nlast")
 }
 
-fn main(net: Net, disk: Disk) -> Result[(), NetError] {
+fn main(clock: SystemClock, net: Net, disk: Disk) -> Result[(), NetError] {
   listener := net.listen("127.0.0.1", 0)!
   port := listener.port()!
   mut d := disk
@@ -26,7 +27,7 @@ fn main(net: Net, disk: Disk) -> Result[(), NetError] {
   match mut d.rename("port.tmp", "port") {
     _ => (),
   }
-  print(f"server stopped: {serve(listener, handle)}")
+  print(f"server stopped: {serve(listener, handle, clock)}")
   listener.close()
   Ok(())
 }
