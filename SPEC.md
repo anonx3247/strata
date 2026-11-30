@@ -6,6 +6,38 @@ This document specifies the Strata language as the rebuild implements it. Each s
 
 Notation. Code examples follow section 2's syntax, and functions they call with unnamed arguments (the helpers laws use, such as `lex(s)` or `in_scope(d, b, u)`) are taken to declare `_` parameters. Grammars are EBNF: `=` defines, `|` separates choices, `[ x ]` is optional, `{ x }` repeats zero or more times, `"x"` is literal text, `'a'..'z'` is a range of characters, and `-` removes a set (`any - "\""`). A rule is followed by an example. Helpers an example calls but doesn't define (`fetch`, `save`, `show`, `respond`) are taken to be declared elsewhere with whatever capabilities they need; the example leaves those out to keep to its point.
 
+## 0. Overview
+
+Strata is a language for programs that are proven correct where they can be and checked where they can't, written by people and coding agents together.
+
+- **Code is a tree, not text.** Each module is stored as a typed tree with stable ids. Text is a view, printed under each reader's settings, and `strata edit` is the one way code changes. A rename changes one name; hashes, proofs and compiled code are untouched.
+- **Contracts are proven.** Refinements, `requires`, `ensures` and laws are obligations, proven by a ladder (a static pass, then Z3, then a small kernel for written proofs). What is proven runs with no check; what isn't is checked when it runs.
+- **Effects are capabilities.** Files, the network, the console and the clock are values a function is given. A function given none is pure, and tests give mocks.
+- **Values never change.** Memory is counted, never by two threads; tasks are structured and run on one thread each; channels have a duty to close.
+- **Libraries from elsewhere** (C, Rust, Python, TypeScript) are read into typed bindings.
+
+It is not a scripting language with optional types, and it has no garbage collector, no exceptions, no `null` and no global state.
+
+```strata
+use std.io.{Console, IoError}
+use std.fs.Files
+use std.process.Process
+
+/// Counts the lines of each file named on the command line.
+fn main(cap console: Console, cap files: Files, cap process: Process) -> Result[(), IoError] {
+  for path in process.arguments() {
+    text := files.read(path)!
+    console.print(f"{path}: {text.lines().len()} lines")
+  }
+}
+
+fn mean(_xs: NonEmpty[f64]) -> f64 {
+  _xs.fold(0.0, (sum, x) -> sum + x) / f64(_xs.len())
+}
+```
+
+`main` takes the capabilities it uses; `!` passes a read error on, and `main`'s `Err` ends the program with exit code 1. `mean` is pure, and its `NonEmpty` refinement is what makes the division safe: a caller must prove its list isn't empty.
+
 ## 1. Lexical structure
 
 The lexer turns a module's text into a list of tokens. The parser (section 2) reads the tokens. Tokens are never stored: the stored form of a module is its tree (section 3), and text exists only to be read and edited.
@@ -1517,7 +1549,7 @@ A module's own definition may take one of core's names. In that module the bare 
 No two of the first three may have the same name at any point, and no rule picks between them:
 
 - Two definitions of a module have different names. A type, a function, a trait and a type declared in a sum all share this one set of names.
-- **No shadowing.** A binder may not take a name already in scope: not a local's, a definition's or an import's. `x := x.trimmed()` is an error. A binder may take one of core's bare names (`count`, `text`): core gives way, as below, and in that binder's scope core's is written with its module (`iter.count`), and a local named like one of core's modules (`text`) hides the module too, which is then written `core.text`. Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
+- **No shadowing.** A binder may not take a name already in scope as a local, a parameter or an import. It may take the name of one of its module's own definitions, as it may take one of core's: within the binder's scope that definition is then written with its module's path (`shop.total`), and `edit` warns. So adding a definition to a module never breaks a local elsewhere in it. `x := x.trimmed()` is an error. A binder may take one of core's bare names (`count`, `text`): core gives way, as below, and in that binder's scope core's is written with its module (`iter.count`), and a local named like one of core's modules (`text`) hides the module too, which is then written `core.text`. Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
 - An import may not bring in a name the module defines or another import brings in.
 - **Core gives way.** A module may define or import a name that core also has, and a local may take one. There the bare name means the module's own or the local, and core's is written with its core module: `task.Task`, `channel.Sender`. A sum's member named like one of core's (`Some`) is the module's own in every pass. Core's names are keys like any other (section 3), so the two never mix.
 
