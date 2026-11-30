@@ -1,0 +1,11 @@
+# safetensors in Strata: read and written into packed arrays, through libc's
+# open, pread, write and close (one module per element type: an extern's
+# name is its C symbol, and a packed array crosses as its element type's
+# pointer).
+name = "safetensors"
+
+# The SDK's libSystem: the one strata links by default (compiler/c/libSystem.tbd)
+# lists only the symbols std uses, not pread or creat.
+[native]
+lib_dirs = ["/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib"]
+libs = ["System"]

@@ -1,0 +1,34 @@
+# `extern c fn f(..) -> Result[T, ForeignError]`: C returns a status (0 for
+# success) and writes the value and its message through two pointers. A C++
+# library's C entries catch every exception (throwing.cpp); each comes back
+# as an `Err`, its message copied. Handles C gives are released by their
+# last holder, errors or not.
+[[step]]
+write = "strata.toml"
+text = "name = \"errors\"\n\n[native]\nlib_dirs = [\"lib\"]\nlibs = [\"labthrow\"]\n"
+
+[[step]]
+write = "throwing.cpp"
+from = "throwing.cpp"
+
+[[step]]
+run = ["mkdir", "-p", "lib"]
+
+[[step]]
+run = ["clang++", "-std=c++17", "-O2", "-dynamiclib", "-o", "lib/liblabthrow.dylib", "throwing.cpp", "-install_name", "@rpath/liblabthrow.dylib"]
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "ok 1.5\nerror 1: root of a negative number: -1.000000\nok 1234\nerror 2: not a whole number: 12x\nerror 3: stoll: out of range\nerror 1: a vector of negative length\nok 6.5\nerror 3: vector\nerror 1: an exception that isn't a std::exception\n1000\n0\n"
+
+[[step]]
+strata = ["run", "."]
+stdout = "ok 1.5\nerror 1: root of a negative number: -1.000000\nok 1234\nerror 2: not a whole number: 12x\nerror 3: stoll: out of range\nerror 1: a vector of negative length\nok 6.5\nerror 3: vector\nerror 1: an exception that isn't a std::exception\n1000\n0\n"

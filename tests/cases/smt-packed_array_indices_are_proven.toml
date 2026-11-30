@@ -1,0 +1,50 @@
+# `verify` sees a `Packed[T]` as the list of its elements: an index below
+# `len` is proven, one at `len` is a counterexample. Only machine numbers
+# cross to C in one, and C never gives one back.
+[[step]]
+save = "main.strata"
+text = '''
+fn total(a: Packed[I64]) -> I64 {
+  mut s: I64 = 0
+  mut i := 0
+  while i < len(a) {
+    s = s + a[i]
+    i += 1
+  }
+  s
+}
+
+fn past_end(a: Packed[Float]) -> Float {
+  a[len(a)]
+}
+
+fn third(n: Int where it > 2) -> Packed[I32] {
+  mut a := packed(n, 0.to_i32())
+  a[2] = 7
+  a
+}
+
+fn main() {
+  print(total(to_packed([1, 2].map(x -> x.to_i64()))))
+  print(past_end(to_packed([1.0])))
+  print(third(3))
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "verify"]
+any_code = true
+has = ["✓ total ", "✗ past_end ", "out of range (length ", "✓ third "]
+
+[[step]]
+save = "bad.strata"
+text = '''
+extern c fn takes(xs: Packed[String])
+
+extern c fn gives() -> Packed[Float]
+'''
+
+[[step]]
+strata = ["--file", "bad.strata", "check"]
+fails = true
+has = ["`extern c fn takes`, parameter `xs`: a `Packed` crosses to C only of a sized integer, `Float` or `Bool`", "`extern c fn gives`, result: a `Packed` isn't a result: pass a `mut` one for C to fill"]
