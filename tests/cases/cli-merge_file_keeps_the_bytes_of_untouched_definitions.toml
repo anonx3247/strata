@@ -1,0 +1,22 @@
+# The merge driver keeps the bytes of each definition it leaves as ours has it. `app.strata` is
+# a file an older strata wrote, whose definitions the current one encodes otherwise (std's
+# names by id): a merge of two branches that each add a function leaves the others' entries
+# (and bytes) as they were.
+
+[[step]]
+run = ["sh", "-c", "cp \"$ROOT/tests/cases/cli-merge_file_keeps_the_bytes_of_untouched_definitions/app.strata\" . && git init -q -b main && git config user.name t && git config user.email t@example.com && echo '*.strata binary merge=strata' > .gitattributes && git config merge.strata.driver \"'$STRATA' merge-file %O %A %B %P\" && git add . && git commit -qm base && git checkout -qb side"]
+
+[[step]]
+strata = ["--file", "app.strata", "edit"]
+text = "fn side_b() -> Int = 2\n"
+
+[[step]]
+run = ["sh", "-c", "git commit -qam side && git checkout -q main"]
+
+[[step]]
+strata = ["--file", "app.strata", "edit"]
+text = "fn side_a() -> Int = 1\n"
+
+[[step]]
+run = ["sh", "-c", "git commit -qam main && \"$STRATA\" header app.strata | grep -v '^module' > before.txt && git merge -q --no-edit side && \"$STRATA\" header app.strata | grep -v '^module' | awk '/side_b/ { skip = 2 } skip > 0 { skip -= 1; next } { print }' | diff before.txt - && echo kept"]
+has = ["kept"]

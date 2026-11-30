@@ -242,6 +242,9 @@ module.exports = grammar({
     contract: ($) =>
       choice(
         'terminates',
+        'noalloc',
+        // an `extern c fn` run on a helper thread while its task waits
+        'blocking',
         seq(optional('assumed'), 'requires', $._expression),
         seq(optional('assumed'), 'ensures', $._expression),
         seq('decreases', $._expression),

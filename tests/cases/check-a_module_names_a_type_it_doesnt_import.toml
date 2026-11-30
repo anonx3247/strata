@@ -1,0 +1,67 @@
+# A module naming another module's type, record constructor or trait by its
+# short name without importing it is an error of `check` and `edit`, not a
+# program `run` can't compile. Patterns name a sum's variants as the sum's,
+# without an import.
+
+[[step]]
+write = "p/strata.toml"
+text = "name = \"p\"\n"
+
+[[step]]
+module = "m"
+into = "$TMP/p/"
+text = '''
+pub type Widget = { w: Int }
+
+pub type Shape = | Dot | Line(Int)
+
+pub trait Sized {
+  fn size(self) -> Int
+}
+'''
+
+[[step]]
+module = "n"
+into = "$TMP/p/"
+text = '''
+from m use Shape
+
+pub fn width(x: Widget) -> Int {
+  x.w
+}
+
+pub fn made() -> Int {
+  Widget { w: 3 }.w
+}
+
+pub fn measured[T: Sized](x: T) -> Int {
+  x.size()
+}
+
+pub fn length(s: Shape) -> Int {
+  match s {
+    Dot => 0,
+    Line(k) => k,
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "p", "check"]
+fails = true
+has = [
+  "error in n.width: unknown type `Widget`: it is `m.Widget`, which this module doesn't import (`from m use Widget`)",
+  "error in n.made: unknown constructor `Widget`: it is `m.Widget`, which this module doesn't import (`from m use Widget`)",
+  "error in n.measured: unknown trait `Sized`: it is `m.Sized`, which this module doesn't import (`from m use Sized`)",
+]
+lacks = ["n.length"]
+
+[[step]]
+strata = ["--file", "p", "edit", "n"]
+text = '''
+pub fn again(x: Widget) -> Int {
+  x.w
+}
+'''
+fails = true
+has = ["unknown type `Widget`: it is `m.Widget`"]

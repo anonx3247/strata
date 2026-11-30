@@ -218,10 +218,12 @@ derivable(Record) trait Table {
   /// Its key (of several columns: their values written out, as
   /// `key_value_of` writes them).
   derived fn key(self) -> Key[Self]
-    ensures it.value == it.value
   /// Whether each row its `Key[T]` fields name is in `rows` (a
   /// database's model).
   derived fn references_held(self, rows: Set[(String, KeyValue)]) -> Bool
+  /// Whether its key is no row's in `rows` (a database's model). A key
+  /// the database gives (the default key `id`) always is.
+  derived fn key_is_new(self, rows: Set[(String, KeyValue)]) -> Bool
   /// The record a row holds, columns in field order, every refinement checked. A row breaking one is `BadRow`.
   derived fn from_row(r: Row) -> Result[Self, SqlError]
   /// The record with the key SQLite gave it (the default key `id`, an

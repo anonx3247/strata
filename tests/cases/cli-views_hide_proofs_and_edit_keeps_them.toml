@@ -2,9 +2,9 @@
 # `decreases`, `assert … by`, `calc`, and lemmas) is stored with the code
 # but hidden by `strata view` and the editor, a quiet `// ⋯` marking each
 # place; `--proofs` shows it. `strata edit` of text without it puts the
-# hidden parts back where they were: a loop's clauses on the loop of the
-# same head, a proof after the statement it followed. A part whose place is
-# gone is dropped, and the edit says so. `edit --proofs` takes the text as
+# hidden parts back on the node they belong to, found by its tree: a
+# loop's clauses on the loop, a proof after the statement it followed. A
+# part whose node is gone is removed, and the edit says exactly what went. `edit --proofs` takes the text as
 # whole. `strata diff` tells proof changes from code changes.
 
 [[step]]
@@ -81,6 +81,7 @@ fn sum_to(n: Int) -> Int
   s
 }
 '''
+has = ["warning: removed from `sum_to`: the loop invariant `i <= n`\n"]
 
 [[step]]
 strata = ["diff", "--step", "3"]
@@ -104,7 +105,7 @@ fn sum_to(n: Int) -> Int
   s
 }
 '''
-has = ["warning: in `sum_to`: dropped 1 clause of `while i < n` (hidden in the view)"]
+has = ["warning: removed from `sum_to`: the loop invariant `s >= 0` (hidden in the view"]
 
 [[step]]
 strata = ["view", "sum_to", "--level", "2", "--proofs"]

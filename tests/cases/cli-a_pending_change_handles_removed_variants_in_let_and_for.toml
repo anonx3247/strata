@@ -1,0 +1,41 @@
+# A `let` or `for` whose pattern names a removed variant doesn't block the
+# change: its value becomes a hole, bound to the pattern's variables.
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+save = "main.strata"
+text = '''
+type Box =
+  | Wrap(Int)
+
+fn unwrap(b: Box) -> Int {
+  Wrap(x) := b
+  x
+}
+
+fn total(bs: List[Box]) -> Int {
+  mut t := 0
+  for Wrap(x) in bs {
+    t += x
+  }
+  t
+}
+'''
+
+[[step]]
+strata = ["edit", "-m", "repack"]
+text = '''
+type Box =
+  | Packed(Int)
+'''
+has = [
+  "was: Wrap(x) := b",
+  "was: for Wrap(x) in bs",
+  "in unwrap: `Wrap(x)` names `Wrap` (removed): its value is a hole",
+]
+
+[[step]]
+strata = ["view", "main"]
+has = ["  x := ?pending_", "  for x in ?pending_"]

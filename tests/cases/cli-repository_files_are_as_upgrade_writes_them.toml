@@ -1,0 +1,15 @@
+# std's, core's and the compiler's module files, and the examples, are as `strata upgrade` writes
+# them: a file an older strata wrote, or a header whose dependency lists went stale (a merge of
+# branches made before a dependency was renamed), would be rewritten by the next edit that
+# touches it. When this fails, run `strata upgrade` and commit what it rewrites.
+
+[[step]]
+run = ["sh", "-c", "mkdir r && cp -R \"$ROOT/std\" \"$ROOT/core\" \"$ROOT/compiler\" \"$ROOT/examples\" r/ && cd r && git init -q && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm files"]
+
+[[step]]
+strata = ["upgrade"]
+dir = "r"
+
+[[step]]
+run = ["sh", "-c", "cd r && git status --short"]
+stdout = ""

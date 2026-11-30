@@ -4405,6 +4405,10 @@
     "named": false
   },
   {
+    "type": "blocking",
+    "named": false
+  },
+  {
     "type": "break_statement",
     "named": true
   },
@@ -4580,6 +4584,10 @@
   },
   {
     "type": "mut",
+    "named": false
+  },
+  {
+    "type": "noalloc",
     "named": false
   },
   {

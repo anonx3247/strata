@@ -1,0 +1,57 @@
+# a type without a body (an atom) is stored by id, as every other type:
+# its uses in another module are references, so a rename follows them
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+save = "a.strata"
+text = '''
+/// Nothing at all.
+pub type Nothing
+pub type Box = { items: List[Int] }
+'''
+
+[[step]]
+save = "b.strata"
+text = '''
+from a use Nothing, Box
+fn give() -> Nothing { Nothing }
+fn empty(n: Nothing) -> Box { Box { items: [] } }
+fn same(n: a.Nothing) -> Bool { n is Nothing }
+'''
+
+[[step]]
+strata = ["header", "b.strata"]
+has = ["a.Nothing", "a.Box"]
+
+[[step]]
+strata = ["header", "b.strata", "--text"]
+has = ["-> a.Nothing", "a.Nothing {"]
+
+# view and edit round-trip: the text of a new package edited from the views
+# views the same, and editing the views into the package leaves its bytes
+[[step]]
+run = ["sh", "-c", "set -e; $STRATA view a --proofs > a.st; $STRATA view b --proofs > b.st; cp a.strata a.was; cp b.strata b.was; $STRATA edit a --proofs < a.st; $STRATA edit b --proofs < b.st; cmp a.strata a.was; cmp b.strata b.was; mkdir c; cd c; $STRATA init > /dev/null; $STRATA edit a --proofs < ../a.st > /dev/null; $STRATA edit b --proofs < ../b.st > /dev/null; $STRATA view a --proofs | diff - ../a.st; $STRATA view b --proofs | diff - ../b.st; echo same"]
+has = ["same"]
+
+[[step]]
+strata = ["upgrade"]
+env = { "GIT_AUTHOR_NAME" = "t", "GIT_AUTHOR_EMAIL" = "t@example.com", "GIT_COMMITTER_NAME" = "t", "GIT_COMMITTER_EMAIL" = "t@example.com" }
+has = ["every file is already in the current form"]
+
+[[step]]
+strata = ["rename", "a.Nothing", "Empty"]
+has = ["renamed a.Nothing → a.Empty"]
+
+[[step]]
+strata = ["view", "b"]
+has = ["from a use Empty, Box", "fn give() -> Empty {", "Empty\n", "fn empty(n: Empty) -> Box", "fn same(n: Empty) -> Bool", "n is Empty"]
+lacks = ["Nothing"]
+
+[[step]]
+strata = ["view", "a"]
+has = ["/// Nothing at all.\npub type Empty\n"]
+
+[[step]]
+strata = ["check"]

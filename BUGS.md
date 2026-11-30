@@ -76,8 +76,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: smt (type arguments of a generic call). Source: old IDEAS.md (1799da47), "Open questions" and "A script the solver rejects". Confidence: not rechecked.
 - [ ] **A loop doesn't carry facts about a dict's values or a list's set.** `frequencies`' loop doesn't carry "every count is Positive" (a dict's values through a loop) nor `set(ws)` facts.
   Where: smt (loop invariants over dicts and sets). Source: old IDEAS.md, "Open questions". Confidence: not rechecked.
-- [ ] **verify can't fuzz-compile the functions derive CommandLine makes.** `strata verify` in examples/wc: `- std.cli.value.for.Options.21 skipped: it can't be compiled yet: error: can't compile the fuzzing of \`std.cli.placeholder.for.Options.8\`: no such function; …`, 18 such errors, one per derived function it calls. The same message as "verify fuzzes an `impl`'s model and can't compile it" above. (The old line, an open `?unreachable` hole in `std.cli.value.for.Options`, is gone: `strata check` in examples/wc reports 0 open holes.)
-  Where: compiler verify (fuzz-compile of derived functions). Source: old IDEAS.md, "Open questions"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **`excluding` with `List` keys of a generic key type, and `unique(xs + [x])`, aren't modelled.**
   Where: smt (written proofs' helpers). Source: old IDEAS.md, "Written proofs". Confidence: not rechecked.
 - [ ] **Termination's and the invariant search's rejected queries count as not proven, with no message.** A script the solver rejects there is reported as not proven, and the solver's error isn't shown.
@@ -169,59 +167,23 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **Refinements written as type arguments are hoisted to root-level aliases keyed by their printed text.** `text := type_text(a); if !contains(all, text) { … made.push((base, pred)) }`.
   Where: desugar.inline_refinements (compiler.desugar.st:1431), desugar.unrefined_type. Source: review front-end. Confidence: likely.
-- [ ] **Markup is recognised by call shape, so user code is shown as markup.** `MethodCall { recv: Var("web"), name, args } => Some((name, args))`, and likewise `Call { callee: Var("web.…") }`. Any value named `web` with methods `element`/`children`/`attr` (a local, a parameter, a record) prints as `<…>`, which reparses as `std.web.element(…)`.
-  Where: text.web_fn (compiler.text.st:504), text.expr_text → markup_view. Source: review front-end. Confidence: likely.
-- [ ] **Script `edit` accepts a `comptime` that `check` refuses.** `strata --file F edit` of a script stores a `comptime` that `check` then refuses.
-  Where: edit. Source: ledger F8. Confidence: likely.
-- [ ] **Columns are in characters, except after a string, where they move by bytes; multi-line strings don't reset the column.** `lx.col += 2 + byte_len(s)`. The module doc says columns count characters. Inside a string `\n` bumps `lx.line` but never resets `lx.col`, and an escape counts as one character instead of two.
-  Where: lex.string (compiler.lex.st:530). Source: review front-end. Confidence: sure.
-- [ ] **The markup heuristic misreads keyword-led operands.** Only `return`, `in` and `assert` are excluded: `Ident(s) => !(s == "return" || s == "in" || s == "assert")`. So `else <p/>`, `await <x/>`, `spawn <p/>`, `=> … else <b>` all lex `<` as a comparison.
-  Where: lex.ends_operand (compiler.lex.st:737). Source: review front-end. Confidence: likely.
-- [ ] **Doc lines are trimmed, so indented doc examples lose their indentation.** Recorded in IDEAS.md:404 ("a `///` doc's indented example loses its indentation when `edit` reads it (doc lines are trimmed)").
-  Where: lex.lex: `DocTok(trim(byte_slice(t, 3, …)))`. Source: review front-end; ledger T3. Confidence: sure.
 - [ ] **Pattern parameters become `$pN` with `let`s at the top of the body, so `decreases` is refused.** `"a function with a parameter written as a pattern can't have a decreases clause yet"`. Recorded in IDEAS.md:1051. The `$p{len(out)}` rename is information passed by naming, and `text.fn_view` and `text.lambda_view` have to reverse it by matching `Let { value: Var(v) }` shapes.
   Where: parse.fn_rest (compiler.parse.st:3159), parse.params_bound. Source: review front-end. Confidence: sure.
-- [ ] **Huge format widths silently become 0, and the overflow check is dead.** `width := … parse_int(w) ?? 0`, then `if w != "" && width > 18446744073709551615`. When `parse_int` fails the width is already 0, so the error is never given. The same applies to precision.
-  Where: parse.parse_spec (compiler.parse.st:2130–2150). Source: review front-end. Confidence: likely.
-- [ ] **The capability and impl "needs a body" checks are dead.** Both call `fn_rest(mut p, false)`, which sets `has_body := !optional_body || …`, so `has_body` is always true. Their `if !has_body` messages never fire: a missing body fails earlier with "expected `{`".
-  Where: parse.capability_decl (3503), parse.impl_rest (3471). Source: review front-end. Confidence: sure.
-- [ ] **Type parameters are not locals in expressions.** `T.empty()` is `MethodCall { recv: Var("T") }`. `module_path` returns None, then `expr(Var("T"))` runs `name(r, "T")`, which consults `r.visible` but not `r.tparams` (only `ty()` checks tparams).
-  Where: resolve.expr, the `Var(x)` case (compiler.resolve.st:735). Source: review front-end. Confidence: possible.
-- [ ] **Any global (non-local) name equal to a module path is read as that module.** `if contains(r.modules, path) { Some(path) }`. `r.modules` holds every module of the program and std, not only the imported ones. A root-level value or function sharing a module's name turns `x.f` into a call of `x.f`, which then fails with "module doesn't use". (No program reaching it was found: a global in an expression is a function or a capitalised type, neither written `x.f` with a module of its name.)
-  Where: resolve.module_path (compiler.resolve.st:1366). Source: review front-end. Confidence: possible.
-- [ ] **Use before import is accepted by `edit`.** In a package, a module naming a type of another module without importing it (`fn width(x: Widget)` with `Widget` in `m`, no `from m use Widget`) is accepted by `edit` and `check`; `run` then fails with "not compiled yet: the type `Widget`". `declarations.names_of` registers each type's, constructor's and trait's short name for the whole program (`names_in(d.module, t.name)`), so a short name defined in any module is known in all; it needs the short names per module (what the module defines and imports).
-  Where: declarations.names_of, declarations.type_errors_in (`get(sc.types, name)`). Source: review front-end; review checker; ledger C6; reproduced 2026-11-28. Confidence: sure.
-- [ ] **Mock types may be generated twice across incremental desugars.** `used` is collected from `decls` (the new batch) only. `mock_of` makes `$mock_T` and its impl every time a batch uses `mock T`. Nothing checks `context` for an existing `$mock_T`, unlike `anon_types`, which checks `have`.
-  Where: desugar.with_models (compiler.desugar.st:107–149). Source: review front-end. Confidence: possible.
-- [ ] **`comptime` outside functions, tests and impl methods is never folded.** Only `FnDef`, `TestDef` and non-derived `ImplDef` method bodies are checked. A `comptime e` in a field default, a type refinement, a trait's default method or a contract stays a `Comptime` node, which `eval` and the other passes treat as plain evaluation.
-  Where: derive.holds_comptime (compiler.derive.st:2933). Source: review front-end. Confidence: possible.
-- [ ] **`entry_strings` swallows errors.** `match strings(mut r) { _ => () }`. A corrupt table gives a partial list with no error.
-  Where: binary.entry_strings (compiler.binary.st:2862–2868). Source: review front-end. Confidence: sure.
-- [ ] **The 10000-level depth limit may still overflow the native stack.** Decoding recurses `expr → exprs → expr`, several frames per level. Whether 10000 levels fit on the stack isn't established; it is a guard, not a proof.
-  Where: binary.max_depth (10000), binary.deeper. Source: review front-end. Confidence: possible.
-- [ ] **`without_notes` keeps comments inside `assert … by` proofs, `calc` steps and derive clauses.** `AssertBy { cond, proof }` and `Calc(xs)` are not walked, so `Comment` statements inside a proof block stay. Editing a comment there, or on a derive clause, changes `code_hash`/`interface_hash`, which invalidates verify results and recompiles.
-  Where: ast.bare_stmt (`_ => s`), ast.without_notes (`ImplDef(ImplDecl { ..i, … })` keeps `clauses` with their comments; `DeriveFnDef(x) => DeriveFnDef(x)`). Source: review front-end. Confidence: sure.
-- [ ] **`calc_steps` leaves the first step's `_` as a variable.** `(Binary { op, left: Var("_"), right }, Some(p))` only matches after a step. A first step `_ <= c`, or a step after a non-binary step, keeps `Var("_")`, which later reads as an unknown variable instead of an error.
-  Where: ast.calc_steps (compiler.ast.st:770-ish). Source: review front-end. Confidence: sure.
-- [ ] **`tests_it` ignores shadowing of `it`.** `IsExpr { value: Var("it"), .. } => true`, even inside a lambda whose parameter is named `it`. `check.narrowed_result` would then narrow on the wrong fact.
-  Where: walk.tests_it. Source: review front-end. Confidence: possible.
-- [ ] **`let`/`for` patterns naming a removed variant still reject the edit.** Patterns outside `match` keep a removed variant and block the edit.
-  Where: edit. Source: ledger F7. Confidence: likely.
-- [ ] **The tree-sitter grammar doesn't know `decreases`.** Editors mis-highlight or mis-parse a `decreases` clause.
-  Where: tree-sitter grammar. Source: ledger F10 (#461). Confidence: possible.
-- [ ] **A private std name imported while std is read as headers is "unknown variable".** With std read as precompiled headers (`edit` without `--as-given`), `from std.json use hex_digit` gives "unknown variable `hex_digit`": the header lacks the name, and `use_errors_from` drops "module `std.…` has no …". `strata check` names it as private.
-  Where: resolve.use_errors_from, std headers. Source: PR #651. Confidence: sure.
+- [ ] **A root-module type named like a module of the package is read as that module.** In a package with a module `Point` (`pub fn origin() -> Int`) and, in the root module, `type Point = { x: Int }` with `impl Point { fn origin() -> Point }`, `main`'s `Point.origin().x` checks, then `run` fails: "not compiled yet: the field `x` of a `Int`". The stored name `Point.origin` means both the type's method and the module's function, and codegen takes the module's. `resolve.module_path` also reads any module of the program, imported or not (`contains(r.modules, path)`); refusing a module that isn't imported there doesn't help, since the stored name is the same.
+  Where: resolve.module_path, the stored names of methods (`Type.method`) and module functions (`module.f`), codegen. Source: review front-end; reproduced by front-end-3. Confidence: sure.
+- [ ] **A `comptime` in a trait's default method is never folded.** Contracts, refinements, field defaults and impl methods are; a trait isn't (`derive.holds_comptime`), since its default methods are templates written out in each impl (`comptime Self.name` in std.cli, std.agent). Written out in an impl, `comptime bad()` in a default stays a `Comptime` node, which `check` accepts and codegen refuses ("in `Int.d`: not compiled yet: `comptime bad()`") for `trait T { fn d(self) -> Int { comptime bad() } }` with `impl T for Int {}`.
+  Where: derive.holds_comptime, where defaults are written out in impls. Source: review front-end; narrowed by front-end-3. Confidence: sure.
+- [ ] **Deep code faults with a stack overflow before the binary reader's 10000-level limit matters.** No limit stops deep code where it is written, so the passes' recursion runs out of stack first, as a fault (`fault (Limit): stack overflow (recursion too deep)`) rather than an error: a list nested 3000 deep in `parse.expr` (2000 parses), a 9000-term `x + 1 + 1 + …` (the parser's loop builds it) in `walk.rewrite_decl` under `views.proofs_kept`. A file nested 2000 deep decodes and checks (260 MB). The fix is a depth limit where code is parsed, an error, measured without recursion; the reader's `max_depth` then follows it.
+  Where: parse (no depth limit), walk, binary.max_depth (10000), binary.deeper. Source: review front-end; measured by front-end-3. Confidence: sure.
+- [ ] **`view` of deeply nested code takes gigabytes.** A list nested 150 deep prints in 46 MB, 200 deep in 670 MB, 300 deep in 2 GB, 600 deep past 3 GB (killed); `check` of 2000 deep takes 260 MB. The printer's cost grows much faster than the text once the nesting passes the line width.
+  Where: text.expr_text (the broken forms, `expr_memo`). Source: front-end-3 PR (`[[[…1…]]]` in `fn f`). Confidence: sure.
 - [ ] **A bare record pattern `{ x, y }` is not a pattern anywhere.** `for` and `:=` now refuse a pattern that may not match (`check.unmatched_by`); a record pattern without its type's name is still not read as a pattern.
   Where: parse (patterns). Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Naming `from m use …` apart changes every stored file's header names, which the 0.5.1 seed then reads as corrupt ("doesn't match its header entry"), so it waits for a release that reads both.
+- [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Step 1 is done: `binary.entry_with` reads a `from m use …` entry named `from m use` too (`binary.header_names`). Left, once a release has step 1: name `from m use …` that way in `decl_name` (and `codebase.edit_key`, `main.given_twice`), and re-encode the repository's files.
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
-
-
-- [ ] **The refinement lint ignores shadowing.** For `ensures [1, 2].all(back -> back > 0)` with a named result `back`, it says the `ensures` "only constrains the result `back`" and suggests `back: List[Int] where [1, 2].all(back -> it > 0)`: the lambda's own `back` is taken for the result.
-  Where: lint (results named in `ensures`, `renamed`). Source: desugar-hygiene-2 PR. Confidence: sure.
-- [ ] **A type inlined into a union keeps its doc out.** `render`'s inlining of a member type leaves its `///` doc separate.
-  Where: render (union members). Source: old IDEAS.md, "Doc comments on union members". Confidence: not rechecked.
-- [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported; `setting(..)` reads no strata.toml.**
+- [ ] **A parameter used only in another parameter's refinement is reported as never used.** `fn below(n: Int, xs: List[Int where it < n]) -> Int { len(xs) }` warns "`n` is never used", though the refinement reads it (and its run-time check works: "5 does not satisfy `$where_0` (where it < n)").
+  Where: the unused-variable warning (unused, or check's), which doesn't read parameters' types. Source: front-end-3 PR. Confidence: sure.
+- [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported.** (`setting(..)` reads strata.toml now, for the keys `deps.package_settings` lists: checked by front-end-3.)
   Where: derive, comptime. Source: old IDEAS.md, "Derived traits, comptime". Confidence: not rechecked.
 - [ ] **Desugared code names `take`, `len`, `to_list` and `real_of` plainly.** compiler/smt's loop rewriting (beside its `$for_xs{n}` names) and check's and codegen's internal `to_list`/`real_of` aren't hygienic, so a program's own function of that name may be taken.
   Where: smt (loop rewriting), check, codegen. Source: old IDEAS.md, "Desugared code calls the built-ins". Confidence: not rechecked.
@@ -382,92 +344,52 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`strata move` refuses a function that uses `Array`'s impl.** Moving `schema_of` from std.orm to std.sqlite failed with "uses `std.array.impl std.array.Array`, which is private"; an `impl` isn't private and should move with no error. The code was copied by hand.
   Where: compiler (move's visibility check). Source: orm-through-capability PR #737. Confidence: confirmed once.
 
-- [ ] **Editors don't know `blocking`.** The tree-sitter grammar and the Helix and VS Code highlighting don't know the `blocking` clause of an `extern c` function (#714); VS Code's grammar lists `noalloc` but not `blocking`.
-  Where: editors/tree-sitter-strata, editors/helix, editors/vscode. Source: green-tasks PR #714. Confidence: sure.
-- [ ] **`strata update` is a test-internal command: it takes a DIR, not names, and always exits 0.** `low_level` makes `update` always the internal step (`… | "update" | … => true`). `update_deps` reads `dir := get(args, 0) ?? "."` and `names := drop(args, 1)`. Errors only `print("error: " + e)`, and `code` stays 0.
-  Where: main.command_line (`"update" => update_deps(…)`), main.low_level, main.update_deps. Source: review tools. Confidence: sure.
-- [ ] **Renames may miss the names inside a `CondPat`.** `patterns_renamed` renames the patterns of `match` arms, `:=` bindings, `for` loops and for-patterns. A `CondPat`'s expression is renamed only if the expression pass reaches it; not checked.
-  Where: refactor.patterns_renamed. Source: review tools; tools-4 PR. Confidence: possible.
 - [ ] **`sync` checks every package in the repository, core included, with a reduced check.** It runs `discover` and then, for every package and script under the git top, `check_errors_of(program, std_imports(…), core, values)`. That includes `compiler/`, `core/` (checked like any package, though core "checks only as the runtime's compilation does"), `std/` and every example.
   Where: main.merged_checks. Source: review tools. Confidence: likely.
-- [ ] **Selectors split on `,`, so impls with a comma in their name can't be named.** `impl Json for Dict[String, V]` can't be selected in `view` or `verify` (`views.select` splits on `,`).
-  Where: views.select (compiler.views.st:46, 641); main.st:22846. Source: ledger T2 (#448). Confidence: sure.
 - [ ] **Round-tripping `core/builtins` through a non-core file loses overloads.**
   Where: edit / view. Source: ledger T8. Confidence: likely.
-- [ ] **`strata init` in `.` names the package `.`.** `name := match last_slash(dir) { … None => dir }`. Called with `process.current_dir()` this is fine, but a relative `dir` without a slash (`"."`, `"foo"`) gives `name = "."` or the bare argument.
-  Where: codebase.init. Source: review tools. Confidence: possible.
-- [ ] **Exit codes are inconsistent, and `fail_with`'s doc says 1 but it returns 2.** `/// … Returns exit code 1.` but the body ends in `2`. An edit rejected by the checker exits 1 (`Err(_) => 1`), a parse error in the same command exits 2 (`fail_with`), and a failed log append exits 1.
-  Where: main.fail_with, main.edit_command, main.apply_edit. Source: review tools. Confidence: sure.
+- [ ] **Exit codes are inconsistent.** An edit rejected by the checker exits 1 (`Err(_) => 1`), a parse error in the same command exits 2 (`fail_with`, a mistake in the command), and a failed log append exits 1. (`fail_with`'s doc said 1; it says 2 now.)
+  Where: main.edit_command, main.apply_edit. Source: review tools. Confidence: sure.
 - [ ] **`piped_input` with `--rm` ignores slow piped input.** `if console.interactive() || driver_stdin_idle().to_int() == 1 { return if removing { Ok("") } … }`. `driver_stdin_idle` is "silent for 100 ms". `slow_producer | strata edit --rm X` then applies only the removal and drops the piped definitions without an error.
   Where: main.piped_input. Source: review tools. Confidence: possible.
-- [ ] **`auto_commit = false` is found by substring, not by reading the TOML.** `index_of(manifest, "auto_commit = false") is Some`. `auto_commit=false` or extra spacing doesn't match. A comment containing the text does match, which turns commits off.
-  Where: main.git_commit. Source: review tools. Confidence: sure.
-- [ ] **`rename` accepts builtin names as the new name.** Keywords are refused (`parse.is_keyword`). `strata rename f len` is left to the checker: whether it catches the clash depends on resolve.
-  Where: refactor.rename_one, refactor.is_name. Source: review tools. Confidence: possible.
 - [ ] **`done --keep-holes` can produce duplicate hole names.** Holes are numbered from `len(p.holes) + 1` within a pending change and renamed `pending_k` → `todo_k` at `done`. A second pending change starts again at `pending_1`, so the next `done --keep-holes` makes a second `?todo_1` next to the first.
   Where: pending.keep_holes, main.apply_edit (`first`). Source: review tools. Confidence: likely.
-- [ ] **merge-file's scratch folder is named by string lengths.** `tmp := (TMPDIR ?? "/tmp") + "/strata-merge-" + f"{byte_len(path)}-{byte_len(o)}"`. Two merges with paths of the same length (any two concurrent repositories or worktrees) share the folder, and `line_merge` writes `ours`/`base`/`theirs` there and then runs `remove_all(tmp)`.
-  Where: main.merge_file_command (`tmp`), merge.line_merge. Source: review tools. Confidence: sure.
-- [ ] **A rename or move `sync` can't follow is dropped without its error.** `merge.follow_rename` returns `None` when `rename_all` fails (`except { return None }`), and `follow_move` when `move_def` does (`Err(_) => None`), so `follow_renames` skips it as "nothing to follow"; the merge's check then fails on the old name, without the reason. (The similarity guess this entry named is gone: definitions are matched by id.)
-  Where: merge.follow_rename, merge.follow_move, main.follow_renames. Source: review tools; tools-4 PR. Confidence: sure.
-- [ ] **`setup-git` quotes the executable with single quotes.** `driver := f"'{exe}' merge-file %O %A %B %P"`. A path containing `'` breaks the driver. `setup-git` exits 0 when not in a git repository (`Err(_) => "."`), and it only prints a hint about `.gitattributes`.
-  Where: main.setup_git_command, main.sync_command. Source: review tools. Confidence: sure.
 - [ ] **`module_files` stops at depth 64 without a word.** `for _ in 0..64 { … }`. Deeper module files are left out of every package operation, including `upgrade` and `restore_files`, which deletes module files missing from `before`.
   Where: deps.module_files. Source: review tools. Confidence: sure.
-- [ ] **The skill text is hard-coded strings that can drift from the CLI's usage.** `skill_text` holds its own copy of the commands and options, which can drift from `driver.usage_text`.
-  Where: skill.skill_text. Source: review tools. Confidence: sure.
 - [ ] **`edit` can't delete a detached `//` section banner.**
   Where: edit. Source: ledger T4. Confidence: likely.
-- [ ] **`from m use f, g` with `--rm 'use m'` is refused.** `edit` reports "both given and removed".
-  Where: edit. Source: ledger T5. Confidence: likely.
 - [ ] **`strata diff` and `tour --check` report untouched `noalloc` functions as changed.** About 35 functions in untouched core modules show "signature changed".
   Where: diff. Source: ledger T9. Confidence: likely.
-- [ ] **The merge driver re-encodes a definition with different bytes.** `smt.infer_invariants` came out with the same code and different bytes.
-  Where: merge-file. Source: ledger T11. Confidence: likely.
 - [ ] **An edit turns a compatibly broken use in an erroring definition into a hole.**
   Where: edit (pending changes). Source: ledger T15. Confidence: likely.
-- [ ] **A run killed by SIGKILL leaves its `smt/PID` folder.**
-  Where: verify scratch. Source: ledger T23. Confidence: likely.
 - [ ] **Calls in contracts are not marked before a rename.** `mark_method_calls` doesn't infer calls in `requires`, `ensures`, invariants and models, so a method rename there follows the "no other method of that name" rule. `merge.follow_rename` and `diff` call `rename_all` without marking calls at all. A missed call makes the post-rename check fail, so nothing is changed silently.
   Where: check.mark_method_calls, rename.rename_all, merge.follow_rename, diff. Source: PR #626. Confidence: sure.
-- [ ] **A new definition that calls existing ones is shown above them, with the module's top comment.** The stored order is kept (the new one goes last); `view`'s reading order puts a caller above its callees, and the module's top comment, stored as the first definition's comments, moves with that definition. `strata new` does the same.
-  Where: views.order, views.reading_order. Source: PR #641; tools-4 PR. Confidence: sure.
+- [ ] **Replacing a definition with an import of the same name breaks its uses.** In a package where `main` calls its own `f`, `from util use f, g` piped to `strata edit --rm f` opens a pending change: `f()` in `main` becomes `?pending_1` ("unknown variable `f`"). The uses refer to the removed definition by id, and nothing points them at the imported one. (Also seen in `compiler/`: `from smt use …, shell_quoted` with `--rm shell_quoted` in main is refused the same way.)
+  Where: edit (references by id after `--rm`), resolve. Source: tools-5 PR. Confidence: confirmed.
 - [ ] **Inserting an `else if` shows edits to every later branch.** The tree nests the chain, so diff pairs branches by position. Lining chains up as lists would fix it.
   Where: tree.changes, diff. Source: PR #630. Confidence: sure.
 - [ ] **The claim lint is tested by examples only.** `compiler/claims` has `test` blocks and no contract. In a sample of 25 flags, 3 were false positives; rule lists and term definitions are the usual kind.
   Where: claims. Source: PR #622. Confidence: sure.
+- [ ] **VS Code's grammar knows no records.** A record's field names (`{ id: 1, total: 0 }`, `Point { x, .. }`) are coloured as plain names; its spreads (`..p`) are marked since tools-5.
+  Where: editors/vscode/syntaxes/strata.tmLanguage.json. Source: old IDEAS.md, "Structural records"; tools-5 PR. Confidence: sure.
 - [ ] **A whole-std `verify --require proven` takes more than 300 s: some std.array cross-checks run for minutes.** `verify 'std.array.*' --require proven --no-cache` prints 118 verdicts and is stopped at 300 s; the solver's share is 10 s. Alone, `std.array.ArrayI32.reshape`, `.row`, `.sum_axis` and `.dot` each go past 120 s, `.add`, `.sub` and `.mul` take about 30 s; `reshape` with `--cross-check 0` is proven in 6 s. A fuzz case's step budget (`cross_checked`: 200,000) counts loop passes and calls (runtime.c `strata_step`), not the work of a builtin: a sample of the stuck run sits in `strata_concat`'s `memmove`, so a few steps on large generated arrays (a stride-0 view's `count(shape)` can be far beyond its data; `gather` does `out.grow(n)`) take minutes.
   Where: main.cross_checked, main.fuzz_run, runtime.c `strata_step` (what a step counts), std.array.gather. Source: verify-speed PR. Confidence: sure (the time and where it goes); likely (which builtin).
-- [ ] **`docs/std` is behind std.** Regenerating it rewrites 25 pages.
-  Where: docs/std. Source: PR #623. Confidence: possible.
 - [ ] **The invariants an edit's search writes are committed apart from the edit.** `write_found` writes them (with their log entry, in one step) after the edit is logged and committed, then commits again. A refused second commit now fails the command (exit 1; `verify --find-invariants` exits 4).
   Where: main.write_found, main.search_invariants, main.apply_edit. Source: tools-dataloss-3 PR; tools-4 PR. Confidence: sure.
 
-- [ ] **`strata init --help` makes a package.** It writes `strata.toml` and `strata.log` in the current folder instead of showing help.
-  Where: main.init_command (`--help` not read). Source: tools-4 PR. Confidence: sure.
 - [ ] **`--file core edit builtins` with one new builtin reports 37 definitions changed.** `cd core && strata edit builtins` with the same text was not compared; the other 36 may be re-encoded with no change of code.
   Where: main.edit_file (core's folder). Source: tools-4 PR. Confidence: possible.
 
-- [ ] **A crash in the runtime while it holds `chan_lock` hangs a trapped run.** Under a trap (a test, a fuzz or replay run), a signal in runtime code that holds `chan_lock` (as `strata_task_drop` did for a record named `Task`) goes to `strata_contain_fault`, whose `record_panic` locks `chan_lock` again: the thread waits on itself, and `verify` sits idle (0% CPU) with no verdict. Seen as the hang of `smt-a_type_named_task_is_the_programs_own` (`sample`: `strata_task_drop` → `_sigtramp` → `fault_raise` → `strata_contain_fault` → `record_panic` → `__psynch_mutexwait`). The cause of that crash is fixed; any other crash under `chan_lock` still hangs instead of giving a fault.
-  Where: runtime/runtime.c strata_contain_fault, record_panic; the fuzz run has no time limit of its own. Source: main-cases-green-4 PR. Confidence: sure (sampled).
-- [ ] **Stale header dependency lists change a module's bytes at the next edit.** `std/json.strata`'s entry for `default_keys` listed the `uses` of a build before `impl Eq for SortedDict`/`SortedSet` (#702; json was last written by #703, branched before it), so an edit giving the definition back as it was rewrote the entry and the file differed (`cli-std_edit_keeps_stds_names_and_stays_out_of_git`). That entry is stored again here; other entries of std's and compiler's files may be stale the same way, and nothing reports it (`strata upgrade` rewrites them all).
-  Where: binary header `uses` of definitions untouched by an edit; no check of freshness. Source: main-cases-green-4 PR. Confidence: sure for json, unknown for the rest.
-- [ ] **`verify` ignores a second selector without a word.** `strata --file compiler verify 'markdown.inline' 'main.doc_command'` verifies `markdown.inline` only and exits 0; the usage is `verify [SELECTOR]`.
-  Where: main (verify's arguments). Source: found while reconciling the old IDEAS.md lines, 2026-11-30, v0.5.5. Confidence: confirmed.
 - [ ] **`refs` doesn't find a program's uses of a builtin.** With `print(xs.reversed())` in `main`, `strata --file h.strata refs reversed` says "`reversed` names nothing here (try `strata find reversed`)".
   Where: main refs. Source: old IDEAS.md, "Builtins viewable"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **`--json` is missing on `view`, `render`, `interface`, `status`, `done`, `test` and `run`.** `view regex --json`: "unknown option `--json`"; `test --json` prints text.
   Where: main (those commands). Source: old IDEAS.md, "Known gaps"; rechecked 2026-11-30 with v0.5.5 for `view` and `test`. Confidence: confirmed for those two.
 - [ ] **The header hashes the stored bytes, while the log and verdicts hash the written form.** A module shown alone can't tell apart names from two `*` imports.
   Where: binary (header hashes), store, views. Source: old IDEAS.md, "Storage: the tree, in binary". Confidence: not rechecked.
-- [ ] **`strata --file std edit` stores std modules under local names.** `strata --file std edit std.regex` auto-commits and rewrites all std files with the module name lost.
-  Where: main edit (`--file` of a package folder). Source: old IDEAS.md, "Speed". Confidence: not rechecked.
 - [ ] **The open-holes count after an edit covers only the changed definitions.**
   Where: main edit. Source: old IDEAS.md, "Speed". Confidence: not rechecked.
 - [ ] **`desugar(lib)` runs twice per check.**
   Where: main (check). Source: old IDEAS.md, "Speed". Confidence: not rechecked.
-- [ ] **Generated docs keep pages of modules that are gone.**
-  Where: docgen. Source: old IDEAS.md, "Generated docs" (std.regex has its module doc now). Confidence: not rechecked.
 - [ ] **PR tours: a fold inside an open left-out change toggles only when first on screen; a diff fold holds one level; doc diffs show as one line.**
   Where: tour. Source: old IDEAS.md, "PR tours". Confidence: not rechecked.
 - [ ] **Docs in the terminal: a colored span wrapped keeps its color on the indentation; code in a heading isn't colored; core modules list no builtins.** (Trimmed `///` lines are the Front end entry.)
@@ -478,12 +400,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: diff, main. Source: old IDEAS.md, "strata diff in seconds". Confidence: not rechecked.
 - [ ] **`strata resolve core/rt.strata` stores core calls qualified, so core.rt's build drops every function.**
   Where: main resolve, merge. Source: old IDEAS.md, "Diff and three-way merge on trees". Confidence: not rechecked.
-- [ ] **The level-0 map says `fn` for a lemma, and `view` of a module hides lemmas with no marker.**
-  Where: views (the map, hidden lemmas). Source: old IDEAS.md, "Written proofs". Confidence: not rechecked.
-- [ ] **Editors: no highlight capture for a record pattern's rest, and VS Code's grammar knows no records or spreads.** highlights.scm names no `rest_pattern` (locals.scm does); strata.tmLanguage.json has no spread.
-  Where: editors/tree-sitter-strata/queries/highlights.scm, editors/vscode/syntaxes/strata.tmLanguage.json. Source: old IDEAS.md, "Structural records"; rechecked by grep. Confidence: likely.
-- [ ] **A refused rename follow leaves references to the old name for `sync`'s check.**
-  Where: sync, refactor. Source: old IDEAS.md, "Git, diffs and review". Confidence: not rechecked.
+- [ ] **The level-0 map lists no lemma, and `view` of a module hides lemmas with no marker.** `strata --file m.strata view` of a file with a lemma and `fn f` lists `fn f` only; `view main` shows `f` alone. A marker in the module's text would be stored as the next definition's comment by `edit`.
+  Where: views (the map, hidden lemmas), main.view_command. Source: old IDEAS.md, "Written proofs"; rechecked 2026-11-30 (tools-5). Confidence: confirmed.
 - [ ] **`view --graph` passes 4.5 GB, and `check` of compiler keeps 112 MB read by `read_bytes`.**
   Where: views (graph), main check. Source: old IDEAS.md, "Known gaps" (speed and memory). Confidence: not rechecked.
 - [ ] **Tests compiled bare aren't run.**
@@ -492,6 +410,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main repl. Source: old IDEAS.md, "strata repl". Confidence: not rechecked.
 
 ## Test cases failing on main
+
+- [ ] **`build-code_points_agree_on_text_that_isnt_utf8` and `build-string_functions_stay_inside_invalid_utf8` fail.** Step 5's program faults: "`not_utf8` returned text that isn't UTF-8 for a `String`" (an `extern c` function giving bytes that aren't UTF-8). Fails the same with the main build before front-end-3's changes.
+  Where: the check of a C function's `String` result, tests/cases/build-code_points_agree_on_text_that_isnt_utf8, build-string_functions_stay_inside_invalid_utf8. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
+
+- [ ] **`cli-mocks_for_tests` fails: a mock's method is reported as "may not terminate".** Step 4 (`verify` of `m.strata`) prints `may not terminate: it calls `write`, which may not terminate` for a function over the mock `MemDisk`, whose methods are assumed. Fails the same with the main build before front-end-3's changes.
+  Where: termination (calls of a mock's methods), tests/cases/cli-mocks_for_tests. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
 
 - [ ] **Nothing checks that a WebAssembly module starts again after a fault.** `build-wasm_ts` checked it with `clamp`'s broken `requires`, which is an `arguments` answer since #721 (`Self.try_call` checks the `requires`); examples/wasm has no other function that can fault, so the loader's restart after `strata_wasm_fault` is untested.
   Where: tests/cases/build-wasm_ts, examples/wasm, the TypeScript loader (derive TypeScript). Source: main-cases-green-5 PR. Confidence: sure.
