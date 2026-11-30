@@ -89,5 +89,5 @@ strata = ["check"]
 dir = "q"
 fails = true
 has = [
-  "error in size: non-exhaustive match on `a.Box | b.Bag`: `Empty` is not covered",
+  "error in size: non-exhaustive match on `a.Box | b.Bag`: `b.Empty` is not covered",
 ]

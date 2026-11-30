@@ -89,8 +89,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **Capabilities and std.python's error type are still known by short name.** `capabilities.not_capability` takes a test parameter for `Console` or `RunMode` when `short(name)` is one, and `python_errors` takes a result `Result[T, E]` when `short(E)` is the language's error (`PythonError`): a program's own `Console`, `RunMode` or `PythonError` passes as std's.
   Where: compiler.capabilities (not_capability, python_errors). Source: full-names-2 PR. Confidence: likely (read).
-- [ ] **A desugared `impl`'s name spells core's trait by its full path.** `desugar.decl_name` of `impl Add for Int` is `impl core.ops.Add for Int` once `builtins.core_named` has run (stored, it is `impl Add for Int` unless the root module has its own `Add`). `store.graph` names definitions by their stored form now; any other pass that keys stored data by the name of a desugared `impl` would miss it.
-  Where: compiler.desugar.decl_name and its callers on desugared definitions. Source: core-types-by-path PR. Confidence: possible.
 - [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
   Where: compiler.codegen (a `MethodCall` on a trait's name). Source: core-types-by-path PR. Confidence: sure (reproduced on main).
 - [ ] **Three compiler modules' `--proofs` views don't parse.** `view variance --proofs` writes a desugared index's local, `$index_0 := u.param; out[$index_0] = …`, and `edit` refuses `$` (`compiler.tree`, `locate`, `variance`; the same on main).
@@ -99,8 +97,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
   Where: compiler.check.implemented_args. Source: full-names PR. Confidence: sure.
-- [ ] **Patterns and union members are matched by short name.** `binding`, `cover_of`, `member_for` and `covers` compare `last_part` of constructor and member names, so a variant or member named like another module's can be taken for it.
-  Where: compiler.check.binding, cover_of, member_for, covers. Source: full-names PR. Confidence: possible.
 
 - [ ] **Union arms are told apart by head only in coverage.** In `match x { Option[Int] => …, Option[Float] => … }` on an `Option[Int] | Option[Float]`, the second arm is "unreachable: the arms above already cover it".
   Where: check.check_coverage (union members by head). Source: codegen-wrong-values PR. Confidence: likely.

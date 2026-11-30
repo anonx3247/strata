@@ -44,7 +44,7 @@ text = "pub type Op = | Add | Sub | Modulo\n"
 [[step]]
 strata = ["check"]
 fails = true
-has = ["error in name: non-exhaustive match on `ops.Op`: `Modulo` is not covered"]
+has = ["error in name: non-exhaustive match on `ops.Op`: `ops.Modulo` is not covered"]
 
 [[step]]
 strata = ["edit"]
@@ -79,4 +79,4 @@ fn name(p: P) -> String {
 [[step]]
 strata = ["--file", "m.strata", "check"]
 fails = true
-has = ["error in m.name: non-exhaustive match on `m.Op`: `Modulo` is not covered"]
+has = ["error in m.name: non-exhaustive match on `m.Op`: `m.Modulo` is not covered"]
