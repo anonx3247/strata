@@ -5575,6 +5575,10 @@ void strata_init(int32_t argc, char **argv) {
   allocated = freed = 0;
   nmade = 0;
 #endif
+  // STRATA_SLOW_COUNTS=on: every count through the runtime, as while an
+  // `arena { … }` block is open somewhere, for measuring that cost alone
+  const char *sl = getenv("STRATA_SLOW_COUNTS");
+  if (sl && !strcmp(sl, "on")) __atomic_store_n(&slow_blocks, 1, __ATOMIC_SEQ_CST);
   const char *ar = getenv("STRATA_ARENAS");
   arenas_off = ar && !strcmp(ar, "off");
 #ifdef STRATA_CORE_RT
