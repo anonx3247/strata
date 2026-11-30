@@ -1,0 +1,16 @@
+strata mode=add N=0 396499519
+python mode=add N=0 428765015
+strata mode=add N=100000 1614012583
+python mode=add N=100000 1074718178
+strata mode=mean N=0 398405955
+python mode=mean N=0 430346442
+strata mode=mean N=100000 4503518759
+python mode=mean N=100000 2917170515
+regex mode= N=0 23430104
+regex mode= N=1000000 321553372
+regex mode=match N=0 23471269
+regex mode=match N=1000000 1037764434
+bench_direct N=0 17567732
+bench_direct N=10000000 1438019888
+bench_binding N=0 17590929
+bench_binding N=10000000 2597967099
