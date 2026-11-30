@@ -1,6 +1,6 @@
 //! Traits, impls, own methods and operators on a program's types.
 
-pub type Money = { pub cents: s64 }
+pub type Money = { pub cents: Int }
 
 trait Priced {
   fn price(self) -> Money
@@ -15,8 +15,8 @@ impl Add for Money {
   }
 }
 
-impl Mul[s64, Money] for Money {
-  fn mul(self, other: s64) -> Money {
+impl Mul[Int, Money] for Money {
+  fn mul(self, other: Int) -> Money {
     Money { cents: self.cents * other }
   }
 }
@@ -28,7 +28,7 @@ impl Money {
   pub fn is_zero(self) -> Bool {
     self.cents == 0
   }
-  fn raise(mut self, amount: s64) {
+  fn raise(mut self, amount: Int) {
     mut self.cents = self.cents + amount
   }
 }
@@ -58,7 +58,7 @@ fn largest[T](items: List[T], fallback: T) -> T {
   items.get(0) or fallback
 }
 
-fn pick() -> s64 {
+fn pick() -> Int {
   largest(items: [1, 2, 3], fallback: 0)
 }
 

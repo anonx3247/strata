@@ -1,5 +1,11 @@
-//! The machine integers, their arithmetic and the conversions between them (SPEC.md 12.4).
-//! Interim: each operation is a `?primitive`, which the backend gives.
+//! The numbers: `Int`, `Real`, the machine integers and the floats, their arithmetic, the conversions between them, and the refinements of `Int` (SPEC.md 12.2, 12.4).
+//! Interim: each operation is a `?primitive`, which the backend gives. Until `Int` has any size, a backend holds it in 64 bits and panics past them.
+
+/// The integers, of any size.
+pub type Int = ?primitive
+
+/// The exact rationals.
+pub type Real = ?primitive
 
 /// The integers from -2^7 to 2^7 - 1.
 pub type s8 = ?primitive
@@ -25,13 +31,271 @@ pub type s64 = ?primitive
 /// The integers from 0 to 2^64 - 1.
 pub type u64 = ?primitive
 
+/// The finite 32-bit floats.
+pub type f32 = ?primitive
+
+/// The finite 64-bit floats.
+pub type f64 = ?primitive
+
+/// 0, 1, 2, …
+pub type Natural = Int where it >= 0
+
+/// 1, 2, 3, …
+pub type Positive = Int where it > 0
+
+/// -1, -2, …
+pub type Negative = Int where it < 0
+
+/// Every integer but 0.
+pub type NonZero = Int where it != 0
+
 /// What a conversion gives for a value its target type doesn't hold.
 pub type ConversionError =
   | OutOfRange
 
-/// `s64(x)`, `u8(x)`: the conversion to `Self` from `Source`. `Output` is `Self` when every `Source` fits, and `Result[Self, OutOfRange]` otherwise.
+/// `s64(x)`, `Int(x)`, `f64(x)`: the conversion to `Self` from `Source`. `Output` is `Self` when every `Source` fits, and `Result[Self, OutOfRange]` otherwise.
 pub trait Conversion[Source, Output] {
   fn convert(_value: Source) -> Output
+}
+
+impl Add for Int {
+  fn add(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Sub for Int {
+  fn sub(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Mul for Int {
+  fn mul(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Div for Int {
+  fn div(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Rem for Int {
+  fn rem(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Pow for Int {
+  fn pow(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Neg for Int {
+  fn neg(self) -> Int {
+    ?primitive
+  }
+}
+
+impl Ord for Int {
+  fn lt(self, other: Int) -> Bool {
+    ?primitive
+  }
+  fn le(self, other: Int) -> Bool {
+    ?primitive
+  }
+  fn gt(self, other: Int) -> Bool {
+    ?primitive
+  }
+  fn ge(self, other: Int) -> Bool {
+    ?primitive
+  }
+}
+
+impl Int {
+  /// The smaller of two.
+  pub fn min(self, _other: Int) -> Int {
+    ?primitive
+  }
+  /// The larger of two.
+  pub fn max(self, _other: Int) -> Int {
+    ?primitive
+  }
+  /// The distance from 0.
+  pub fn abs(self) -> Natural {
+    ?primitive
+  }
+}
+
+impl Add for Real {
+  fn add(self, other: Real) -> Real {
+    ?primitive
+  }
+}
+
+impl Sub for Real {
+  fn sub(self, other: Real) -> Real {
+    ?primitive
+  }
+}
+
+impl Mul for Real {
+  fn mul(self, other: Real) -> Real {
+    ?primitive
+  }
+}
+
+impl Div for Real {
+  fn div(self, other: Real) -> Real {
+    ?primitive
+  }
+}
+
+impl Neg for Real {
+  fn neg(self) -> Real {
+    ?primitive
+  }
+}
+
+impl Ord for Real {
+  fn lt(self, other: Real) -> Bool {
+    ?primitive
+  }
+  fn le(self, other: Real) -> Bool {
+    ?primitive
+  }
+  fn gt(self, other: Real) -> Bool {
+    ?primitive
+  }
+  fn ge(self, other: Real) -> Bool {
+    ?primitive
+  }
+}
+
+impl Real {
+  /// The smaller of two.
+  pub fn min(self, _other: Real) -> Real {
+    ?primitive
+  }
+  /// The larger of two.
+  pub fn max(self, _other: Real) -> Real {
+    ?primitive
+  }
+}
+
+impl Add for f32 {
+  fn add(self, other: f32) -> f32 {
+    ?primitive
+  }
+}
+
+impl Sub for f32 {
+  fn sub(self, other: f32) -> f32 {
+    ?primitive
+  }
+}
+
+impl Mul for f32 {
+  fn mul(self, other: f32) -> f32 {
+    ?primitive
+  }
+}
+
+impl Div for f32 {
+  fn div(self, other: f32) -> f32 {
+    ?primitive
+  }
+}
+
+impl Neg for f32 {
+  fn neg(self) -> f32 {
+    ?primitive
+  }
+}
+
+impl Ord for f32 {
+  fn lt(self, other: f32) -> Bool {
+    ?primitive
+  }
+  fn le(self, other: f32) -> Bool {
+    ?primitive
+  }
+  fn gt(self, other: f32) -> Bool {
+    ?primitive
+  }
+  fn ge(self, other: f32) -> Bool {
+    ?primitive
+  }
+}
+
+impl f32 {
+  /// The smaller of two.
+  pub fn min(self, _other: f32) -> f32 {
+    ?primitive
+  }
+  /// The larger of two.
+  pub fn max(self, _other: f32) -> f32 {
+    ?primitive
+  }
+}
+
+impl Add for f64 {
+  fn add(self, other: f64) -> f64 {
+    ?primitive
+  }
+}
+
+impl Sub for f64 {
+  fn sub(self, other: f64) -> f64 {
+    ?primitive
+  }
+}
+
+impl Mul for f64 {
+  fn mul(self, other: f64) -> f64 {
+    ?primitive
+  }
+}
+
+impl Div for f64 {
+  fn div(self, other: f64) -> f64 {
+    ?primitive
+  }
+}
+
+impl Neg for f64 {
+  fn neg(self) -> f64 {
+    ?primitive
+  }
+}
+
+impl Ord for f64 {
+  fn lt(self, other: f64) -> Bool {
+    ?primitive
+  }
+  fn le(self, other: f64) -> Bool {
+    ?primitive
+  }
+  fn gt(self, other: f64) -> Bool {
+    ?primitive
+  }
+  fn ge(self, other: f64) -> Bool {
+    ?primitive
+  }
+}
+
+impl f64 {
+  /// The smaller of two.
+  pub fn min(self, _other: f64) -> f64 {
+    ?primitive
+  }
+  /// The larger of two.
+  pub fn max(self, _other: f64) -> f64 {
+    ?primitive
+  }
 }
 
 impl Add for s8 {
@@ -932,6 +1196,30 @@ impl Conversion[u64, Result[s8, OutOfRange]] for s8 {
   }
 }
 
+impl Conversion[Int, Result[s8, OutOfRange]] for s8 {
+  fn convert(_value: Int) -> Result[s8, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[s8, Int] for Int {
+  fn convert(_value: s8) -> Int {
+    ?primitive
+  }
+}
+
+impl Conversion[s8, f64] for f64 {
+  fn convert(_value: s8) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[s8, Real] for Real {
+  fn convert(_value: s8) -> Real {
+    ?primitive
+  }
+}
+
 impl Conversion[s8, Result[u8, OutOfRange]] for u8 {
   fn convert(_value: s8) -> Result[u8, OutOfRange] {
     ?primitive
@@ -970,6 +1258,30 @@ impl Conversion[s64, Result[u8, OutOfRange]] for u8 {
 
 impl Conversion[u64, Result[u8, OutOfRange]] for u8 {
   fn convert(_value: u64) -> Result[u8, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[Int, Result[u8, OutOfRange]] for u8 {
+  fn convert(_value: Int) -> Result[u8, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[u8, Int] for Int {
+  fn convert(_value: u8) -> Int {
+    ?primitive
+  }
+}
+
+impl Conversion[u8, f64] for f64 {
+  fn convert(_value: u8) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[u8, Real] for Real {
+  fn convert(_value: u8) -> Real {
     ?primitive
   }
 }
@@ -1016,6 +1328,30 @@ impl Conversion[u64, Result[s16, OutOfRange]] for s16 {
   }
 }
 
+impl Conversion[Int, Result[s16, OutOfRange]] for s16 {
+  fn convert(_value: Int) -> Result[s16, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[s16, Int] for Int {
+  fn convert(_value: s16) -> Int {
+    ?primitive
+  }
+}
+
+impl Conversion[s16, f64] for f64 {
+  fn convert(_value: s16) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[s16, Real] for Real {
+  fn convert(_value: s16) -> Real {
+    ?primitive
+  }
+}
+
 impl Conversion[s8, Result[u16, OutOfRange]] for u16 {
   fn convert(_value: s8) -> Result[u16, OutOfRange] {
     ?primitive
@@ -1054,6 +1390,30 @@ impl Conversion[s64, Result[u16, OutOfRange]] for u16 {
 
 impl Conversion[u64, Result[u16, OutOfRange]] for u16 {
   fn convert(_value: u64) -> Result[u16, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[Int, Result[u16, OutOfRange]] for u16 {
+  fn convert(_value: Int) -> Result[u16, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[u16, Int] for Int {
+  fn convert(_value: u16) -> Int {
+    ?primitive
+  }
+}
+
+impl Conversion[u16, f64] for f64 {
+  fn convert(_value: u16) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[u16, Real] for Real {
+  fn convert(_value: u16) -> Real {
     ?primitive
   }
 }
@@ -1100,6 +1460,30 @@ impl Conversion[u64, Result[s32, OutOfRange]] for s32 {
   }
 }
 
+impl Conversion[Int, Result[s32, OutOfRange]] for s32 {
+  fn convert(_value: Int) -> Result[s32, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[s32, Int] for Int {
+  fn convert(_value: s32) -> Int {
+    ?primitive
+  }
+}
+
+impl Conversion[s32, f64] for f64 {
+  fn convert(_value: s32) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[s32, Real] for Real {
+  fn convert(_value: s32) -> Real {
+    ?primitive
+  }
+}
+
 impl Conversion[s8, Result[u32, OutOfRange]] for u32 {
   fn convert(_value: s8) -> Result[u32, OutOfRange] {
     ?primitive
@@ -1138,6 +1522,30 @@ impl Conversion[s64, Result[u32, OutOfRange]] for u32 {
 
 impl Conversion[u64, Result[u32, OutOfRange]] for u32 {
   fn convert(_value: u64) -> Result[u32, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[Int, Result[u32, OutOfRange]] for u32 {
+  fn convert(_value: Int) -> Result[u32, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[u32, Int] for Int {
+  fn convert(_value: u32) -> Int {
+    ?primitive
+  }
+}
+
+impl Conversion[u32, f64] for f64 {
+  fn convert(_value: u32) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[u32, Real] for Real {
+  fn convert(_value: u32) -> Real {
     ?primitive
   }
 }
@@ -1184,6 +1592,30 @@ impl Conversion[u64, Result[s64, OutOfRange]] for s64 {
   }
 }
 
+impl Conversion[Int, Result[s64, OutOfRange]] for s64 {
+  fn convert(_value: Int) -> Result[s64, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[s64, Int] for Int {
+  fn convert(_value: s64) -> Int {
+    ?primitive
+  }
+}
+
+impl Conversion[s64, f64] for f64 {
+  fn convert(_value: s64) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[s64, Real] for Real {
+  fn convert(_value: s64) -> Real {
+    ?primitive
+  }
+}
+
 impl Conversion[s8, Result[u64, OutOfRange]] for u64 {
   fn convert(_value: s8) -> Result[u64, OutOfRange] {
     ?primitive
@@ -1222,6 +1654,90 @@ impl Conversion[u32, u64] for u64 {
 
 impl Conversion[s64, Result[u64, OutOfRange]] for u64 {
   fn convert(_value: s64) -> Result[u64, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[Int, Result[u64, OutOfRange]] for u64 {
+  fn convert(_value: Int) -> Result[u64, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[u64, Int] for Int {
+  fn convert(_value: u64) -> Int {
+    ?primitive
+  }
+}
+
+impl Conversion[u64, f64] for f64 {
+  fn convert(_value: u64) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[u64, Real] for Real {
+  fn convert(_value: u64) -> Real {
+    ?primitive
+  }
+}
+
+impl Conversion[Int, f64] for f64 {
+  fn convert(_value: Int) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[Int, Real] for Real {
+  fn convert(_value: Int) -> Real {
+    ?primitive
+  }
+}
+
+impl Conversion[Real, Result[Int, OutOfRange]] for Int {
+  fn convert(_value: Real) -> Result[Int, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[f64, Result[Int, OutOfRange]] for Int {
+  fn convert(_value: f64) -> Result[Int, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[f32, f64] for f64 {
+  fn convert(_value: f32) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[f64, Result[f32, OutOfRange]] for f32 {
+  fn convert(_value: f64) -> Result[f32, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Conversion[f64, Real] for Real {
+  fn convert(_value: f64) -> Real {
+    ?primitive
+  }
+}
+
+impl Conversion[f32, Real] for Real {
+  fn convert(_value: f32) -> Real {
+    ?primitive
+  }
+}
+
+impl Conversion[Real, f64] for f64 {
+  fn convert(_value: Real) -> f64 {
+    ?primitive
+  }
+}
+
+impl Conversion[Real, Result[f32, OutOfRange]] for f32 {
+  fn convert(_value: Real) -> Result[f32, OutOfRange] {
     ?primitive
   }
 }

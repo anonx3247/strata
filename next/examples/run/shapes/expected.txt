@@ -1,0 +1,7 @@
+circle: 12
+rectangle: 12
+dot: 0
+size 4, total 16
+21
+7, 2
+first is a circle
