@@ -6,3 +6,5 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
   - `tree`: the stored tree of SPEC.md section 3.
   - `token`: the lexer's tokens (section 1).
   - `written`: the tree as written, which `parse` gives and `elaborate` turns into the stored tree.
+  - `lex`: the lexer of section 1 (`lex`, `render`, `line_column`), its laws and their tests.
+- `examples/`: sample texts in the new language (`.st`), from SPEC.md's own examples; `lex`'s tests read them.
