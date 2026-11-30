@@ -3014,3 +3014,126 @@ std is the package above core that programs import by `use std.…`. It is writt
 - `Random` and `SeededRandom` (std has no random source: session ids are the clock and a counter today).
 - Streaming HTTP responses: a response's body is `Bytes | Stream(Receiver[Bytes])`.
 - std's `lemmas` moves to core, next to the functions (section 12.6).
+
+## 14. Commands
+
+The `strata` command reads, changes, checks, proves, builds and runs code. This section says what each command does, and how it looks to a person at a terminal and to a program or an agent reading its output.
+
+### 14.1 At a terminal, and elsewhere
+
+Every command behaves in one of two ways, decided when it starts:
+
+- **At a terminal**: standard output is a terminal (and, for pickers and the editor, standard input too). Output is coloured and highlighted, long output goes through the pager, and a command missing its target opens a picker.
+- **Elsewhere**: a pipe, a redirect, an agent's shell. Output is plain text, never paged, and a missing target is an error saying what to give. Everything a command does at a terminal it also does elsewhere, with the same result: only the presentation differs.
+- `--json` on every command writes its result as JSON instead, for editors and agents.
+
+**Colour and highlighting.**
+- Code is syntax-highlighted wherever it is shown: `view`, `find`, `doc`, a counterexample's input, a hole's goal and context, a failed assertion, a diff. Capabilities, and the traits they implement, have a colour of their own.
+- Verdicts are coloured: proven green, refuted and failed red, fuzzed or unknown orange, a counterexample's input amber. Hashes are dim, holes yellow, removals in a diff red and additions green.
+- Colour is on at a terminal when `NO_COLOR` is unset and `TERM` isn't `dumb`. `FORCE_COLOR` turns it on anywhere.
+
+**The pager.**
+- Output meant for reading (`view`, `find`, `refs`, `doc`, `history`, `diff`, `holes`, the help) goes through the pager when it is taller than the terminal: taller than the terminal's whole height, not the space left below the prompt. Shorter output is printed as it is.
+- The pager is `$STRATA_PAGER`, else `$PAGER`, else `less -FRX`, which keeps colours. `--no-pager`, or `STRATA_PAGER=cat`, turns it off.
+- `check`, `verify`, `test`, `build` and `run` stream their results as they come and never page. `edit` never pages.
+
+**Pickers.**
+- `view`, `edit`, `find`, `doc`, `history` and `tour`, given no target at a terminal, open a fuzzy picker over what they could act on. Typing narrows the list; Enter runs the command on the choice; Escape gives up (exit 130).
+- The picker is `fzf` with a preview pane when it is on the `PATH`, else a numbered list narrowed by typing. `STRATA_PICKER=off` turns pickers off, `=list` forces the list.
+- Each line holds what is matched: a name, its kind, its signature with its contracts, and its doc's first line, so typing any of them finds it.
+- The preview is the command's own output for that line, made by `strata pick-preview`, so any front end (fzf, an editor, the viewer) shows the same thing. Keys switch the preview where a command has several (below).
+- The pager starts after the pick, never before.
+
+**Exit codes.** 0 when there is nothing to report; 1 for findings (an error, a refuted or unproven obligation under `--require proven`, a failing test, a certificate that doesn't replay); 2 for a mistake in the command itself; 130 when a picker or the editor is given up.
+
+**Reader settings** live in `~/.config/strata/settings.toml`, never in a package: the notations of section 2.4, the indentation and the line width, `types` and `core` (section 2.10), colours, the pager. A command's flags override them for that command.
+
+### 14.2 Reading code
+
+**`view [SELECTOR]`** prints code as section 2.10 says.
+- The selector is a package (nothing), a module (`shop`), a definition (`shop.total`), a member or method (`Shape.Circle`, `Money.add`), or a binding (`sqlite`, section 11.2).
+- `-l`, `--level`: 0 a map of names and kinds, 1 interfaces (signatures, contracts, docs, laws' statements), 2 everything (the default for one definition). `-k`, `--kind`: `fn`, `type`, `trait`, `impl`, `law`, `test`, `extern`, comma-separated (`view shop -k law -l 1` lists a module's laws).
+- `--types`, `--core`, `--proofs` (loop clauses, `assert … by` and proofs, hidden otherwise), and each notation, as one-off settings.
+- With no selector at a terminal, the picker lists every definition. Its preview is the definition, then what it calls and what calls it; `ctrl-r` shows its uses, each inside the definition that makes it; `ctrl-t` the tests and laws that name it; `ctrl-v` the definition again. Enter prints the choice, through the pager.
+
+**`find [TEXT]`** finds names: definitions, members, fields and methods, in the package and its dependencies, bindings included. Each result is one line: name, kind, signature, doc's first line, and its place. With no text at a terminal it opens the picker over every name; the preview is the place shown as code with six lines around it.
+
+**`refs NAME`** lists every use of what `NAME` refers to, each shown inside the definition that makes it. `--used-by` lists the definitions instead.
+
+**`doc [SELECTOR]`** shows docs as a reader of the API wants them: a module's doc and its `pub` definitions' signatures and docs, then one definition's with its laws and examples. With no selector at a terminal, the picker lists every documented name; the preview is its doc.
+
+**`history [NAME]`** lists a definition's changes from git, newest first: an uncommitted change first, then each commit that changed it, with its hash, date, author, subject and structural diff. A commit that only re-encoded the file is skipped. `-n N` shows the last N; `--no-patch` one line per change, saying what changed in words (`body changed`, `doc changed`, `added`). With no name at a terminal, a picker over the definitions, then a second over that definition's changes, whose preview is the change's diff.
+
+**`diff [FROM] [TO]`** shows structural changes, definition by definition: what was added, removed, renamed, and each body's change as code. Renames are shown as renames, since ids say what they are.
+
+**`tour [FILE]`** walks through a change (the branch's, by default) page by page, in reading order, each page a definition's change with its context and verdicts. With no file at a terminal, a picker over the pages.
+
+### 14.3 Changing code
+
+**`edit [SELECTOR]`** is the one way code is written.
+- **Text piped in** (`strata edit shop < defs.st`): the definitions given replace those of the same names in the module, or are added, names matched in their own scopes (section 3.1). An import line given replaces that import.
+- **At a terminal, with nothing piped in**: the selected definitions open in `$VISUAL`, else `$EDITOR`, as text printed under the reader's settings. What is saved is the edit.
+  - With no selector, a picker lists the package, each module and each definition (preview: its text); Enter opens the editor on the choice.
+  - If the saved text doesn't check, the editor opens again on that text with the errors at the top as comments, each with its line. Saving the text unchanged, or quitting the editor without saving, gives up: nothing is written (exit 130).
+- Elsewhere with nothing piped in, `edit` is an error saying to pipe the definitions in, or to pass `--editor`.
+- **Writing.** `edit` parses, desugars and elaborates the whole change in memory, checks it with the module and everything that depends on it, and writes only if it checks, each file at once (a new file renamed over the old). Every command that changes code goes through this path.
+- **What it says.** Each warning shows the text as stored where `edit` stored something other than what was written: a `requires` made a refinement (section 2.3), a constructor left out, a reordered field refused with the order to write. Each definition, field or member removed is listed.
+- `--rm NAME` removes a definition; `edit` never removes one otherwise.
+
+**`rename OLD NEW`** changes one entry of a module's `names` (section 3.2). No code changes, and no other definition's hash. `rename` refuses a name taken in the scope, and a name that breaks section 5.6's conventions.
+
+**`move NAME MODULE`** gives a definition a new key in another module and rewrites every reference to it in the package.
+
+**`fix`** writes what the tools can find: loop invariants (section 8.3), contracts made refinements, unused capabilities removed (`--dead`), each shown as a diff and written through `edit`'s path.
+
+**`new NAME`** makes a package: its `strata.toml` and a `main` module.
+
+**`revert NAME [COMMIT]`** puts one definition back as it was before a commit changed it, through `edit`'s path, and shows the diff.
+
+### 14.4 Checking and proving
+
+**`check`** checks the package, or a selector: names, types, mutability, capabilities, the duty to close. It reports each error with its place, the code around it highlighted, and what to write instead where there is one.
+
+**`verify [SELECTOR]`** proves obligations (section 8) and streams one line per obligation as it is decided: its place, the condition, the verdict in its colour with the rung that gave it, and for a refuted one its counterexample as code. A law's line shows its `///` doc. It ends with the count per verdict.
+- `--rung static|z3|kernel`, `--require proven`, `--assumed` (lists every trusted contract), `--no-cache`, `--jobs N`.
+
+**`test [NAME]`** runs tests, each with its capabilities mocked (section 6.10) and its tasks on a seeded scheduler. It streams one line per test with its `///` doc. A failure shows the assertion, the values in it, the trace, and the seed; `--seed N` replays a failing order.
+
+**`holes`** lists the holes left in the package, each with its goal, the types in scope, and its place.
+
+### 14.5 Building and running
+
+**`build`** compiles the program to an executable. It verifies what changed first and leaves proven checks out (section 8). `--release` optimizes; `--certify` writes the certificate beside it (section 8.8).
+
+**`run [NAME] [ARGUMENTS]`** builds what is needed and runs `main`, or a function given its arguments as code, checked against its parameters' types. `--trace` shows each call and result. `--debug` turns `dbg` on (section 2.8). `--copies`, `--stalls` and `--memory` report copies made between tasks (section 9.6), calls that held a carrier (section 9.13), and memory per place.
+
+**`main`** is `fn main(…)`, taking the capabilities it needs (section 13.1) as `cap` parameters, and returning `()` or `Result[(), E]` with `E` an `Error`. The program exits with 0 when `main` returns, 1 when it returns an `Err` (its message and trace on standard error), and 2 on a panic or a deadlock (the report on standard error).
+
+### 14.6 Packages and git
+
+- **`setup-git`** makes git merge module files through **`merge-file`** (section 4.9) and show their diffs as `diff` does.
+- **`update`** moves git dependencies to their newest allowed commits and writes `strata.lock`; nothing else changes it (section 5.1).
+- **`check-certificate FILE`** rebuilds the program from its source, compares the executable's hash, and replays each proof (section 8.8), reporting each that doesn't.
+
+### 14.7 Laws
+
+Sketched, proven on the command's code.
+
+```strata
+// a command gives the same result at a terminal and elsewhere: only colour, paging and pickers differ
+law presentation_only(command: Command, input: Input)
+  holds strip_presentation(run_at_terminal(command, input)) == run_elsewhere(command, input)
+
+// edit writes only code that checks, and writes all of a change or none of it
+law edit_all_or_nothing(before: Package, text: String)
+  holds edit(before, text) is Err ==> files_after(before, text) == files(before)
+
+// a rename changes one name and no hash but the renamed definition's text hash
+law rename_one_entry(p: Package, old, new: Name, d: Definition)
+  holds code_hash(rename(p, old, new), d) == code_hash(p, d)
+
+// a picker, given up, changes nothing
+law picker_given_up(command: Command, p: Package)
+  requires picker_cancelled(command)
+  holds files_after_command(command, p) == files(p)
+```
