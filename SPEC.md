@@ -2,6 +2,8 @@
 
 This document specifies the Strata language as the rebuild implements it. Each section states the rules exactly; nothing is left to convention. Where a rule is a law, it is written as a law.
 
+**What binds.** Every rule binds a first implementation, except what is marked: *to try in the lab* is a proposal, not required until a trial keeps it; *built late* is required, after the rest. Numbers and PR references ("#752") record where a rule was measured; no rule depends on them.
+
 Notation. Code examples follow section 2's syntax, and functions they call with unnamed arguments (the helpers laws use, such as `lex(s)` or `in_scope(d, b, u)`) are taken to declare `_` parameters. Grammars are EBNF: `=` defines, `|` separates choices, `[ x ]` is optional, `{ x }` repeats zero or more times, `"x"` is literal text, `'a'..'z'` is a range of characters, and `-` removes a set (`any - "\""`). A rule is followed by an example.
 
 ## 1. Lexical structure
@@ -64,7 +66,7 @@ The groups are only for reading; every keyword is reserved alike, `arena` and `f
 
 The proof steps are section 8.4's.
 
-The names of built-in types (`Int`, `Natural`, `Real`, `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these.
+The names of built-in types and core's collections (`Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`, `Option`, `Result`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these. So `Set { a, b }` and `Dict { k: v }` are always the collections' literals, never a record of a type of that name.
 
 ### 1.4 Holes
 
@@ -160,7 +162,7 @@ fn total(orders: List[Order]) -> s64 {
 - Every comment runs to the end of its line. There are no block comments.
 - A comment's text is what follows `//!`, `///` or `//`, with one leading space removed if there is one, and trailing spaces and tabs removed. `////` starts a plain comment.
 - `//!` lines are the module's doc. They may come only before the module's first token that isn't a comment. A `//!` anywhere else is an error.
-- `///` lines are the doc of the definition, field, variant or method that follows them. Section 2 says where one may stand. A `///` anywhere else is an error.
+- `///` lines are the doc of the definition, field, member or method that follows them. Section 2 says where one may stand. A `///` anywhere else is an error.
 - All three are tokens, kept in order in the lexer's list. The parser keeps plain comments aside, at their place, and section 3 says where each is stored in the tree. A comment also counts as space for `space_before`.
 
 ### 1.9 Punctuation
@@ -190,7 +192,7 @@ A newline ends a statement unless the lexer drops it. It drops a newline when an
 2. The token before the newline is `{`, `,`, or a continuing operator.
 3. The token after the newline is `}`, `)`, `]`, `.`, a continuing operator other than `-`, or a continuing keyword.
 
-The continuing operators are `<=>` `==>` `..` `..=` `|>` `**` `<<` `>>` `:=` `->` `=>` `==` `!=` `<=` `>=` `&&` `||` `+=` `-=` `*=` `/=` `%=` `:` `=` `<` `>` `+` `-` `*` `/` `%` `|` `&` `^`.
+The continuing operators are `<=>` `==>` `|>` `**` `<<` `>>` `:=` `->` `=>` `==` `!=` `<=` `>=` `&&` `||` `+=` `-=` `*=` `/=` `%=` `:` `=` `<` `>` `+` `-` `*` `/` `%` `|` `&` `^`. `..` and `..=` don't continue a line, since a range may end open (`xs[2..]`).
 
 The continuing keywords are `else` `or` `except` `with` `where` `requires` `ensures` `holds` `decreases` `invariant` `by` `as`. A line ending in `derive Tr for` also continues: the definition it derives for follows on the next line.
 
@@ -231,7 +233,7 @@ law lex_render(ts: Tokens where lexable(it)) holds lex(render(ts)) == Ok(ts)
 - `render` writes each token in one canonical form:
   - an integer in decimal, without `_`;
   - a decimal literal as the shortest text the `decimal` rule accepts for its value, with a lowercase `e` and no `+`; on a tie, the text without an exponent;
-  - a string with `\"`, `\\` and control characters escaped (`\n`, `\t`, `\r`, `\0`, else `\u{…}` in lowercase hex), and every other character as itself;
+  - a string with `\"`, `\\`, control characters and U+FEFF escaped (`\n`, `\t`, `\r`, `\0`, else `\u{…}` in lowercase hex), and every other character as itself;
   - a raw string as it was written;
   - a comment as `//`, `///` or `//!`, then a space and its text when the text isn't empty;
   - a newline as one LF.
@@ -291,7 +293,7 @@ The lexer reports the first of these, at its position:
 
 Each difference is a decision taken in writing this specification, tried in the lab where the last column says so.
 
-| the lab | the rebuild | tried in the lab |
+| the lab | the rebuild (binding) | lab status |
 |---|---|---|
 | identifiers of Unicode letters and digits | ASCII only | #746: breaks nothing |
 | `I8` … `U64`, wrapping | `s1` … `s128`, `u1` … `u128`, names reserved | #655 (keep) |
@@ -325,7 +327,7 @@ The parser reads the tokens of section 1 into a tree of section 3. This section 
 1. Parsing only ever turns sugar into core. A hand-written `match` is stored as a `match`, even when it has a handler's shape.
 2. Choosing sugar is the printer's: it writes a sugar, or leaves out a type or a constructor, only where reading the text back gives the same tree.
 3. A type or a constructor left out is inference, not sugar.
-4. No sugar depends on types. Where a form could mean two things, the grammar decides by its tokens alone.
+4. No parse depends on types. Where a form could mean two things, the grammar decides by its tokens alone. What names and types settle is `elaborate`'s, after parsing, and the parsed tree keeps the form as written until then: the constructors left out (section 6.4), a call's target, a bare argument's pun (section 2.6), a spread `...r` (which fields `r` gives), `x[a, b]` as a type application or an index, and which conversion a call names (section 12.4).
 
 ### 2.2 Modules
 
@@ -351,7 +353,7 @@ type_param  = identifier [ ":" bound { "+" bound } ] [ "=" type ] ;
 params      = param_group { "," param_group } [ "," ] ;
 param_group = { doc_comment } [ "mut" | "cap" | "comptime" ] identifier { "," identifier }
               ":" type [ "=" expression ] ;
-result      = type | "(" identifier ":" type { "," identifier ":" type } ")" ;
+result      = type | "(" identifier ":" type "," identifier ":" type { "," identifier ":" type } ")" ;
 contract    = [ "assumed" ] ( "requires" expression | "ensures" expression )
             | "decreases" expression { "," expression } ;
 type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value ;
@@ -364,7 +366,7 @@ impl_item   = method | "model" identifier "=" expression
             | "law" identifier "by" proof ;
 law         = "law" identifier [ type_params ] "(" [ params ] ")"
               [ "requires" expression ] "holds" ( expression | block ) [ "by" proof ] ;
-proof       = step | block ;
+proof       = step | proof_block ;   (section 8.4)
 method      = { doc_comment } ( function | "fn" identifier [ type_params ] "(" [ params ] ")"
               [ "->" result ] { contract } ) ;
 test        = "test" identifier [ "(" [ params ] ")" ] block ;
@@ -431,15 +433,16 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 
 - **Grouped parameters.** `x, lo, hi: s64` is three parameters of type `s64`. ⇒ each `Parameter` with its type.
 - A parameter whose name starts with `_` is passed without its name (section 2.6). Every such parameter comes before the others.
+- A parameter is always a name, never a pattern: a tuple is taken whole and taken apart in the body (`(p1, q1) := a`), so every parameter has a name to be passed and documented by.
 - A parameter with `= e` has a default. ⇒ `Parameter.default`.
 - A function with no `->` returns `()`.
 - **Named results** need two or more elements, so `-> (a: s64) -> s64` is a function type. `-> (quotient: s64, remainder: s64)` ⇒ a `TupleType` result whose elements are named in `local_names`. Contracts read them by name; they are stored as `it.0`, `it.1`.
 - A function's body is always a block. A method in a trait may have none (each impl gives it).
 - Contracts each take a line of their own after the signature; the body's `{` ends the last of them.
-- **Contracts about one value are refinements.** `desugar` splits each `requires` and `ensures` at its top-level `&&`. A part that mentions exactly one parameter becomes that parameter's refinement: `requires divisor != 0` ⇒ `divisor: s64 where it != 0`. A part that mentions only the result (`it`, or one named result) becomes the result's refinement: `ensures it >= 0` ⇒ `-> s64 where it >= 0`. A part about `self` alone becomes `self: Self where …`. A `mut` parameter, `mut self` included, gets no refinement, nor does a parameter of a trait's method: a refinement holds for the variable's whole life, and a `mut` one changes, while a trait's method is a promise each impl keeps. Their parts stay contracts. Only parts relating two or more of them stay contracts otherwise (`requires lo <= hi`, `ensures lo <= it <= hi`). The printer writes the refinement, so a `requires` is only ever seen relating parameters. `edit` stores the refinement and says so in a warning that shows the rewritten signature, so whoever wrote the `requires` (a person or an agent) sees what is stored.
+- **Contracts about one value are refinements.** `desugar` splits each `requires` and `ensures` at its top-level `&&`. A part, of either, that mentions exactly one term (one parameter, or only the result: `it`, or one named result) becomes that term's refinement: `requires divisor != 0` ⇒ `divisor: s64 where it != 0`, `ensures it >= 0` ⇒ `-> s64 where it >= 0`. A part about `self` alone becomes `self: Self where …`. A part that relates two or more terms stays a contract: `fn sqrt(_x: Real) -> Real ensures it ** 2 == _x` relates the result and `_x`; `requires lo <= hi` relates two parameters. A `mut` parameter, `mut self` included, gets no refinement, nor does a parameter of a trait's method: a refinement holds for the variable's whole life, and a `mut` one changes, while a trait's method is a promise each impl keeps; their parts stay contracts. A part that mentions no term is refused as saying nothing about the call. The printer writes the refinement, and `edit` says so in a warning that shows the rewritten signature, so whoever wrote the contract (a person or an agent) sees what is stored.
 - `impl Tr for T` with no methods to give is written with no block.
 - **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
-- `derive Tr for` before a definition derives `Tr` for it (section 6.7).
+- `derive Tr for` before a definition derives `Tr` for it: the trait's module provides `comptime fn derive(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. Core derives `Ord`; std derives `Json`, `Toml` and `CommandLine`; any trait may provide one.
 - **Models.** A trait may declare `model name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `model name = e`. Contracts and laws may read a model; code may not. A mock runs its trait's models (section 6.10).
 - **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`.
 - **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a trait, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A trait-level invariant is a law over `Self`.
@@ -454,16 +457,22 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 A type is an expression (section 6). In the places that hold a type (after `:` in a parameter, field, binding or annotation, after `->`, inside the brackets of a type application, and to the right of `type X =`), these forms read as types:
 
 ```ebnf
-type        = sum_type ;
-sum_type    = [ "|" ] error_type { "|" error_type } ;
-error_type  = list_type [ "!" sum_type ] ;
+type        = error_type ;
+error_type  = sum_type [ "!" sum_type ] ;
+sum_type    = [ "|" ] list_type { "|" list_type } ;
 list_type   = { "[" "]" } option_type ;
 option_type = type_atom { "?" } ;
 type_atom   = named_type | "(" [ type { "," type } ] ")" | record_type
             | function_type | type_atom "where" expression ;
 named_type  = identifier [ "." identifier ] [ "[" type_argument { "," type_argument } "]" ] ;
+type_argument = type | expression ;
 record_type = "{" [ field { "," field } ] [ "," ".." ] "}" ;
-function_type = "(" [ param_group { "," param_group } ] ")" "->" type ;
+field       = { doc_comment } [ "pub" ] identifier ":" type [ "=" expression ] ;
+function_type = "(" [ function_param { "," function_param } ] ")" "->" type ;
+function_param = [ "mut" | "cap" ] [ identifier ":" ] type ;
+bound       = named_type ;
+type_value  = type | member { member } | expression ;
+member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 ```
 
 | written | core |
@@ -475,6 +484,8 @@ function_type = "(" [ param_group { "," param_group } ] ")" "->" type ;
 | `T where p` | `Refinement { base: T, predicate: p }` |
 | `{ x: f64, .. }` | `RecordType { open: true, … }` |
 
+- A function type's parameters may be unnamed, `(Reply[s64]) -> Get`: each is then a `_` parameter, passed positionally (section 2.6).
+- A `type_value` that isn't a type is a type function's body (section 6.7), an expression giving a `Type`. A `type_argument` that isn't a type is a value argument (`Matrix[3, 4]`).
 - Postfix `?` binds tightest, then prefix `[]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
 - A `?` must touch the type before it, with no space or newline.
 - Elsewhere, `|`, `!` and `?` are the value operators of section 2.5.
@@ -489,7 +500,7 @@ iff          = implies [ "<=>" implies ] ;
 implies      = disjunction [ "==>" implies ] ;
 disjunction  = conjunction { "||" conjunction } ;
 conjunction  = comparison { "&&" comparison } ;
-comparison   = piped [ ( "==" | "!=" ) piped
+comparison   = piped [ "==" piped { "==" piped } | "!=" piped
                      | less piped { less piped } | greater piped { greater piped }
                      | "is" pattern ] ;
 less         = "<" | "<=" ;
@@ -502,7 +513,7 @@ bit_and      = shift { "&" shift } ;
 shift        = additive { ( "<<" | ">>" ) additive } ;
 additive     = multiplicative { ( "+" | "-" ) multiplicative } ;
 multiplicative = prefix { ( "*" | "/" | "%" ) prefix } ;
-prefix       = ( "-" | "!" | "mut" ) prefix | power ;
+prefix       = ( "-" | "!" | "mut" | "move" ) prefix | power ;
 power        = postfix [ "**" prefix ] ;
 postfix      = primary { "(" [ argument { "," argument } [ "," ] ] ")"
                        | "[" expression { "," expression } "]"
@@ -513,17 +524,17 @@ handler      = block | "{" { pattern "=>" expression "," } "}" | identifier bloc
              | tight | "break" | "continue" | "return" ;
 tight        = primary { "(" [ argument { "," argument } ] ")" | "[" expression "]"
                        | "." identifier | "." digits } | "-" number ;
-primary      = literal | identifier | "self" | "Self" | "it" | "?" identifier
+primary      = literal | identifier | "self" | "Self" | "it" | hole
              | "(" expression ")" | "(" expression ":" type ")" | tuple
              | list | comprehension | record | collection
              | block | if | match | lambda
-             | "return" [ expression ] | "break" [ expression ] | "continue"
+             | "return" [ expression ] | "break" { "break" } | "continue"
              | "comptime" postfix | "old" postfix | "await" postfix
              | spawn | "scope" block | select | race
              | "arena" block | "frozen" expression "as" identifier block
              | "mock" type [ "with" ( "model" | "random" ) ] ;
 literal      = number | string | raw_string | f_string | "true" | "false" ;
-tuple        = "(" ")" | "(" expression "," [ expression { "," expression } [ "," ] ] ")" ;
+tuple        = "(" ")" | "(" expression "," expression { "," expression } [ "," ] ")" ;
 list         = "[" [ expression { "," expression } [ "," ] ] "]" ;
 comprehension = "[" expression for_clause { for_clause } [ "where" expression ] "]" ;
 for_clause   = "for" pattern "in" expression ;
@@ -560,6 +571,8 @@ place        = identifier { "." identifier | "[" expression { "," expression } "
 - A `where` arm is a pattern, not a guard: it narrows like one (section 6.5). `match e as name { … }` names the matched value, which `where` conditions and bodies read.
 - A handler's `identifier block` is the binding form only for a lowercase identifier; an uppercase one is a `tight` value followed by a block (section 2.9).
 - `return`, `break` and `continue` with a value are `primary` here, but as a handler's operand only the bare jumps are allowed.
+- A `tight` operand's `primary` is never a lambda: `x or a -> b` is an error, written `x or (a -> b)`.
+- A pattern in parentheses with no comma is grouped, never a one-element tuple: `(Circle { r })` is the record pattern.
 
 From tightest to loosest (17 levels):
 
@@ -587,7 +600,7 @@ From tightest to loosest (17 levels):
 - **Handlers bind tight.** `except` and `or` sit with the postfix forms, read left to right. Without braces, their operand is one tight operand: a level 1 or 2 form with no handler of its own, or a negative number literal. So `x or d.f` is `x or (d.f)`, `-x or d` is `-(x or d)`, and a handler used as a receiver or a field's base is parenthesized: `(x or d).f`. The prefixes `comptime` and `mut` take the whole handler: `comptime m.name or ""` is `comptime (m.name or "")`, and `mut q.pop() except ()` marks the call inside the handler.
 - **Ranges** sit at level 11, tighter than comparisons and pipes. The lab has them looser than comparisons; which reads better is to measure in the lab, on the repository.
 - **Comparisons don't associate.** A comparison can't be the operand of another without parentheses: `a != 0 == b` is an error, written `(a != 0) == b`, and the printer writes the parentheses. Chained `<`/`<=` and `>`/`>=` are the one form that reads several (below).
-- **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, or `>` and `>=` only; `a < b > c`, and any chain with `==`, `!=` or `is`, is an error. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
+- **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, `>` and `>=` only, or `==` only: `gcd(p1, q1) == gcd(p2, q2) == 1` means each pair is equal. `a < b > c`, `a == b < c`, and any chain with `!=` or `is`, are errors. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
 - `(e: T)` checks `e` against `T`. It is no node: it sets `e`'s type.
 - A call's `(` and an index's `[` must touch what comes before them (section 1.10), and so must a postfix `!` or `?`.
 - `x[a, b]` is one form whatever `x` is. `elaborate` makes it a `TypeApplication` when `x` names a type or a type function (`Matrix[3, 4]`), and a call of `Index` when `x` is a value. Several indices are one tuple key: `m[3, 4]` is `Index.at(m, (3, 4))`, and `grid[r, 1..]` passes a tuple of an integer and a range, as NumPy's arrays take them. That is name resolution, not typing: what a name refers to is known before any type is. The naming conventions (section 5.6) show it to a reader too: types are capitalised, and the lowercase machine types take no arguments.
@@ -612,19 +625,19 @@ Each call is stored with the trait method as `written_as` (section 3.4), so the 
 
 ```ebnf
 call     = expression "(" [ argument { "," argument } [ "," ] ] ")" ;
-argument = [ identifier ":" ] [ "mut" | "cap" ] expression
+argument = [ identifier ":" ] [ "mut" | "cap" | "move" ] expression
          | "..." expression ;
 ```
 
 Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `grow(mut items)`, `report(cap console)`, `connect(host, port: 80, ...options)`, `mut queue.claim(2)`.
 
 - An argument for a parameter named `_x` is written without a name, in order. Every other argument is named: `name: value`. A named argument whose value is a variable of the parameter's name is written bare (punning): `send(to: admin, message)` passes `message` to `message`.
-- A bare variable named like one of the callee's named parameters is a pun for it, unless a `_` parameter without a default is still to be filled: then it fills that one. So for `fn f(_a: s64 = 0, b: s64)`, `f(b)` passes `b` to `b` and `_a` keeps its default; for `fn f(_a: s64, b: s64 = 0)`, `f(b)` passes `b` to `_a`. The rule reads only the callee's parameters, never types. Where a bare variable fills a `_` parameter while a named parameter of its name keeps its default, the printer writes that parameter too, so the call can't be misread: `f(b, b: 0)`.
+- A bare variable named like one of the callee's named parameters is a pun for it, unless a `_` parameter without a default is still to be filled: then it fills that one. So for `fn f(_a: s64 = 0, b: s64)`, `f(b)` passes `b` to `b` and `_a` keeps its default; for `fn f(_a: s64, b: s64 = 0)`, `f(b)` passes `b` to `_a`. The rule reads only the callee's parameters, never types. Where a bare variable fills a `_` parameter while a named parameter of its name keeps its default, the printer writes that parameter too, so the call can't be misread: `f(b, b: 0)`. `elaborate` applies it once the callee is known: a method's callee, by its receiver's type. The parsed tree keeps the bare argument until then.
 - Arguments come in the order of the parameters. ⇒ `Call.arguments`, by parameter id, in parameter order.
 - A parameter with a default may be left out.
 - `mut x` and `cap x` mark an argument passed to a `mut` or `cap` parameter. The marks are required and checked (section 6.9), never stored.
 - A method that takes `mut self` is called with the mark before the receiver: `mut queue.claim(2)`. Inside another call it is parenthesized: `f((mut queue.pop()), x)`.
-- **Spawn options.** `spawn(stack: s, on: p) e` gives a task its stack size and its placement (sections 9.1 and 9.9), each optional, named as arguments are. After `spawn`, `(` always opens the options: a task that evaluates a parenthesized expression is written `spawn { … }`. ⇒ `Spawn.stack`, `Spawn.on`.
+- **Spawn options.** `spawn(stack: s, on: p) e` gives a task its stack size and its placement (sections 9.1 and 9.9), each optional, named as arguments are. After `spawn`, `(` always opens the options, whatever space comes before it: a task that evaluates a parenthesized expression is written `spawn { … }`. ⇒ `Spawn.stack`, `Spawn.on`.
 - **Spreads.** `...r` fills every parameter not given otherwise from the field of `r` with its name. ⇒ the arguments written out, `f(a, r.b, r.c)`, with `r` bound first when it isn't a variable.
 - **Pipes.** `a |> f` is `f(a)`, and `a |> f(limit: 3)` is `f(a, limit: 3)`: the piped value fills `f`'s first `_` parameter. A step may instead say where the value goes with a `_` among its arguments: `sum(xs) |> sqrt |> max(5, _)` is `max(5, sqrt(sum(xs)))`. (Written `xs |> sum |> max(5, _)`, it is the same tree, with two calls, and is printed `max(5, sum(xs))`.) The `_` may also sit inside one argument's expression (`print(_!, view)`, `area(_.shape)`). A step holds at most one `_`, never inside a lambda, and a step with none into a function with no `_` parameter is an error. `_` in an expression anywhere else is an error. ⇒ the nested calls. The printer writes a pipe only for a chain of three or more calls, each feeding the next one's first `_` parameter: The chain starts with its first call written in full, arguments and all: `h(g(f(a, b)))` is printed `f(a, b) |> g |> h`, never `a |> f(b) |> g |> h` (which reads back the same and is valid to write). `g(f(a))` stays as it is. Where the value goes to a parameter other than the first `_` one, the step is printed with `_`. A chain that is an argument of another call, an operand of an operator or a method's receiver is printed nested.
 
@@ -632,7 +645,7 @@ Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `gro
 
 | written | core |
 |---|---|
-| `(a, b)`, `()` | `Tuple` |
+| `(a, b)`, `()` | `Tuple`: none, or two elements or more. `(x)` is `x`, and there is no one-element tuple; a single value is wrapped by a named type (`Replace(x)`), which shows it. |
 | `[a, b]` | `ListLiteral` |
 | `Point { x: 1.0, y }` | `Construct { named: Point, value: RecordLiteral { … } }`; `y` is punned |
 | `Point { ...p, y: 3.0 }` | `RecordLiteral { base: p, … }` under `Construct` |
@@ -650,14 +663,14 @@ Examples: `send(to: admin, message)`, `max(x, y)`, `grow(items: mut list)`, `gro
 ### 2.8 Statements and blocks
 
 ```ebnf
-block     = "{" { statement newline } [ expression ] "}" ;
-statement = [ "mut" ] pattern [ ":" type ] ":=" expression
+block     = "{" [ statement { newline statement } ] "}" ;
+statement = [ "mut" ] pattern ":=" expression
           | [ "mut" ] identifier ":" type "=" expression
-          | place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression
+          | [ "mut" ] place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expression
           | "while" expression { loop_clause } block
           | [ "comptime" ] "for" pattern "in" expression { loop_clause } block
           | "loop" block
-          | "assert" expression
+          | "assert" expression [ "by" proof ]
           | "dbg" expression
           | expression ;
 loop_clause = "invariant" expression | "decreases" expression { "," expression } ;
@@ -668,15 +681,16 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 | `x := e`, `(a, b) := e` | `Bind` |
 | `mut total: s64 = 0` | `Bind` of a mutable `Binding` of type `s64` |
 | `x += e` | `Assign { place: x, value: Add.add(x, e) }` |
-| `xs[i] = v` | `Evaluate { Index.set(mut xs, i, v) }` |
+| `mut xs[i] = v` | `Evaluate { Index.set(mut xs, i, v) }` |
 | `loop { … }` | `While { condition: true, … }` |
 | `comptime for` | `For { unrolled: true, … }` |
 | `dbg e` | `Debug { value: e }` |
-| `grid[r][c] = v` | `Evaluate { Index.set(mut grid, r, Index.set(Index.at(grid, r), c, v)) }` |
-| `xs[i].f = v` | `Evaluate { Index.set(mut xs, i, RecordLiteral { base: Index.at(xs, i), f: v }) }` |
+| `mut grid[r][c] = v` | a block of three: `row := Index.at(grid, r)`, `Index.set(mut row, c, v)`, `Index.set(mut grid, r, row)`, with `row` a nameless binder |
+| `mut xs[i].f = v` | `Index.set(mut xs, i, RecordLiteral { base: Index.at(xs, i), f: v })` |
 
+- **Changing part of a value is marked.** An assignment to an element or a field (a place with `[ ]` or `.`) is written with `mut`, as a call that changes a value in place is: `mut xs[i] = 3`, `mut p.x += 1`, `mut grid[r][c] = v`. Assigning a whole `mut` variable is not: `x = 3`. `edit` refuses a missing or a wrong mark.
 - **Nested places** are assigned from the inside out: each outer place is set to its old value with the inner place changed, as the table shows. A field place of a record is a record update. The value is read once, at the innermost place's base.
-- A block's value is its last expression, or `()`.
+- A block's value is its last statement when that is an expression, else `()`. No newline is needed before `}` (section 1.10).
 - `if c { a } else { b }` is an expression. Without `else`, its value is `()`.
 - **`dbg e`** prints `e`'s text and value (`total = 42`) under `strata run --debug`, and is removed from every other build: `strata run` without the flag, `test`, `build`, `verify`. Its expression must be pure: no capability, no `mut`.
 
@@ -688,11 +702,11 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 | `x?` | `match x { Some(v) => v, None => return None }` |
 | `x except { b }` | `match x { Ok(v) => v, Err(_) => b }` |
 | `x except e { b }` | `match x { Ok(v) => v, Err(e) => b }` |
-| `x except { P => b, … }` | `match x { Ok(v) => v, Err(e) => match e { P => b, … } }`, with an arm returning `Err(r)` for each member of `e`'s type no pattern covers |
+| `x except { P => b, … }` | `match x { Ok(v) => v, Err(e) => match e { P => b, … } }` when the arms cover every member of the error; otherwise a `Result` of the members left: `match x { Ok(v) => Ok(v), Err(e) => match e { P => Ok(b), …, r => Err(r) } }`, which `!` after it passes on |
 | `x or { b }` | `match x { Some(v) => v, None => b }` |
 | `x except d`, `x or d` | as `x except { d }`, `x or { d }`, for a tight `d` |
 
-- **Heads of `if`, `while`, `match` and `for`.** There, and after `is` in them, a `{` always starts the block: a record literal or a record pattern in a head is written in parentheses, `if s is (Circle { r }) { … }`, `match (Point { x, y }) { … }`. The rule is by position, never by case.
+- **Heads before a block.** In the head of `if`, `while`, `match` and `for`, and in a function's signature after its parameters (its result type, refinements and contracts), and in a loop's clauses, a `{` always starts the block: a record literal or a record pattern in a head is written in parentheses, `if s is (Circle { r }) { … }`, `match (Point { x, y }) { … }`, `ensures it == (Point { x, y }) {`. The rule is by position. (The handler's binding form, section 2.9, is the one place case decides, through the enforced naming conventions.)
 - After `except` or `or`, a `{` starts the block or arm form, and a lowercase identifier followed by `{` starts the binding form: `x except e { … }`. An uppercase name before `{` is a value: `x except Header { module, entries: [] }`.
 - Anything else is a tight operand (section 2.5: a literal, a name, a call, a field or index access) or a bare jump (`break`, `continue`, `return` with no value): `setting("port") or 8080`, `tx.send(v) except return`, `next() or break`.
 - A fallback with an operator, and every jump with a value, goes in a block: `x except { return e + 1 }`. `x except return e` and `x or a + b` are errors.
@@ -708,17 +722,17 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
   - the indentation, 2 spaces by default.
 - The parser reads every notation under every setting.
 - The printer writes the shortest form inference gives back exactly: a type left out wherever inference rebuilds it, a constructor left out wherever section 6.4 puts it back, and each sugar for the core form it stands for.
-- Layout is canonical: the reader's indentation (2 spaces by default), lines broken at 80 columns as laid out at that indentation (line breaks are printing, never stored), a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
+- Layout is canonical: the reader's indentation (2 spaces by default), lines broken at the reader's width (80 columns by default) as laid out at that indentation (line breaks are printing, never stored), a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
 
 ### 2.11 Laws
 
 ```strata
-// printing then reading gives back the stored tree, under every setting, its ids matched by name in the module (section 3.1)
-law stored_round_trip(t: Module where stored(it), view: Settings)
+// printing then reading gives back the stored tree, under every setting but `--core`, its ids matched by name in the module (section 3.1)
+law stored_round_trip(t: Module where stored(it), view: Settings where !it.core)
   holds print(t, view) |> parse |> desugar |> elaborate_into(t, _) == Ok(t)
 
 // text the printer wrote prints the same again
-law printing_is_stable(t: Module where stored(it), view: Settings)
+law printing_is_stable(t: Module where stored(it), view: Settings where !it.core)
   holds print(t, view) |> parse |> desugar |> elaborate_into(t, _) |> print(_!, view) == print(t, view)
 
 // the printer chooses a sugar only where reading it back gives the same node
@@ -727,7 +741,7 @@ law sugar_choice(n: Node, context: Context, view: Settings, text: String)
   holds text |> parse_node |> desugar |> elaborate_in(context) == Ok(n)
 
 // one tree for each text: two stored trees with the same ids for the same names never print the same under one setting
-law print_injective(a: Module where stored(it), b: Module where stored(it), view: Settings)
+law print_injective(a: Module where stored(it), b: Module where stored(it), view: Settings where !it.core)
   requires print(a, view) == print(b, view) && same_names_same_ids(a, b)
   holds a == b
 
@@ -761,6 +775,7 @@ type Name = String where is_identifier(it)
 - **How text keeps its ids.** Text carries no ids, so `edit` matches names, each only within its own scope:
   - a definition written in a module keeps the id of the module's definition of that name;
   - a field keeps the id of its type's field of that name, a member its sum's, a parameter its function's, a method its trait's or impl's;
+  - an impl, which has no name, keeps the id of the module's impl of the same trait for the same target type (section 6.6 allows one); its methods are matched by name within it, its law proofs by the law they prove;
   - a name is never matched outside its scope: a field `name` of one record is never matched to a field `name` of another, nor a parameter to a definition.
   - A name with no match gets a new id. A name that disappears takes its id with it: `edit` reports each definition, field or member removed.
   - A rename is never a text edit: `strata rename old new` changes one entry of `names` (section 3.2), and every id stays.
@@ -770,7 +785,7 @@ type Name = String where is_identifier(it)
   1. first the definition with each body left out, in postorder, which ends with the definition itself;
   2. then each body, in postorder, in the order of the functions that have them.
 - A `NodeKey` names a node in its module: its definition's id and its index. Passes keep their results in tables keyed by it.
-- A local variable, a type parameter, a lambda's parameter and a pattern's binding have no id (a lambda's `Parameter.id` is 0). A use refers to its binder by node index: `Local { binder }`.
+- A local variable, a type parameter, a lambda's parameter and a pattern's binding have no id (a lambda's `Parameter.id` is `None`). A use refers to its binder by node index: `Local { binder }`.
 - **Children.** Each node's children are its node-valued fields, in the order this section lists them, each list's items in order. `children(n)` gives them, and `map_children(n, f)` gives `n` with `f` applied to each. Postorder numbering follows the same order. Every pass reads and changes trees through these two, and has its own recursion only where it gives each form a meaning of its own (lowering, inference, printing, encoding) or decides an order and joins (a flow analysis); for the forms it doesn't treat, it calls them.
 
 ```strata
@@ -828,8 +843,8 @@ distinct type Comment = List[String]
 Example: `use std.time as t` is `WholeModule { module: std.time, alias: Some("t") }`. `from std.time use Clock` is `Names { module: std.time, names: [ImportedName { key: <Clock's key>, alias: None }] }`.
 
 - `names` gives the name of every id in the module, except an `Impl`'s, which has none.
-- `local_names` gives the name of every node that binds a variable without an id (`Binding`, `TypeParameter`, the elements of named results) and of every `Hole`. A binder that a sugar's core form introduces (section 2.9) has no name: the text never shows it, and `view --core` gives it a fresh one.
-- `docs` holds the `///` lines of definitions and fields. `comments` holds the `//` lines of definitions, statements, arms, fields and parameters. A comment written above a node and one at the end of its line are both stored for that node. The printer chooses where to write it by the kind of node: above definitions and statements, at the end of the line for parameters and fields.
+- `local_names` gives the name of every node that binds a variable without an id (`Binding`, `TypeParameter`, the elements of named results) and of every `Hole`. A binder that a sugar's core form introduces (section 2.9) has no name: the text never shows it, and `view --core` gives it a fresh one. `--core` text is for reading: the round-trip laws of section 2.11 hold under every setting but `--core`. A hand-written `match` whose binders have names is printed as a `match`, never as the handler whose binders have none.
+- `docs` holds the `///` lines of definitions and fields. `comments` holds the `//` lines of definitions, statements, arms, fields and parameters. A comment written above a node and one at the end of its line are both stored for that node. The printer chooses where to write it by the kind of node: above definitions and statements, at the end of the line for parameters and fields. A comment anywhere else (between arguments, inside a multi-line expression, before a closing `}`) is moved by `edit` to the nearest statement, arm, field or parameter that holds it, written above it, and `edit` says so: no comment is ever dropped.
 - `doc` is the module's `//!` lines. The file gives the module's path, so a module doesn't store it.
 - A rename changes one entry of `names` or `local_names`, and no node.
 
@@ -882,6 +897,8 @@ type Definition =
       methods: List[Definition.Function],
     }
   | Test { parameters: List[Parameter], body: Expression }
+  // a merge conflict that no smaller node can hold (section 4.9)
+  | Conflict { ours: Definition, theirs: Definition }
 with {
   id: Id,
   public: Bool,
@@ -935,7 +952,7 @@ type Expression =
   | If { condition: Expression, then: Expression, otherwise: Expression }
   | Match { subject: Expression, arms: List[Arm] }
   | Return { value: Expression }
-  | Break
+  | Break { loops: u32 where it >= 1 }
   | Continue
   // logic that skips its right side
   | And { left: Expression, right: Expression }
@@ -953,6 +970,8 @@ type Expression =
   // memory (section 10)
   | Arena { body: Expression }
   | Frozen { value: Expression, body: Expression }
+  // the value a refinement, an ensures or a where-arm is about
+  | It
   // tests
   | Mock { _trait: Expression, behaviour: MockBehaviour }
   // contracts and compile time
@@ -991,9 +1010,9 @@ type RaceArm = { _supervised: Bool, task: Expression, binding: Option[Pattern], 
 ```
 
 Literals:
-- A `LiteralNumber` is a natural number. `Small` holds it when it is below 2^64, so most literals take one word and no allocation. `Large` holds a larger one as its bytes, least significant first, with no trailing zero byte. The compiler is written with the features of L0 to L2, which have no `Natural` (rule 2).
-- `Integer` holds the literal's value, with no sign. `-1` is the call `Neg.neg(1)`.
-- `Decimal` is the exact value `digits × 10^exponent`, with no trailing zero in `digits` (`1.50` is `{ digits: 15, exponent: -1 }`). No float is ever stored (rule 14).
+- A `LiteralNumber` is a natural number. `Small` holds it when it is below 2^64, so most literals take one word and no allocation. `Large` holds a larger one as its bytes, least significant first, with no trailing zero byte.
+- `Integer` holds the literal's value, with no sign. `-1` is the call `Neg.neg(1)`. Checking that a literal fits its type (section 6.4) reads `-` and the literal together: `-128` fits `s8`, though `128` alone doesn't.
+- `Decimal` is the exact value `digits × 10^exponent`, with no trailing zero in `digits` (`1.50` is `{ digits: 15, exponent: -1 }`); zero is `{ digits: 0, exponent: 0 }`. No float is ever stored: a decimal is exact.
 - `Text` holds valid UTF-8. An f-string is stored as calls (section 2).
 
 Names:
@@ -1013,17 +1032,17 @@ Calls:
 Values made of parts:
 - `Construct` makes a value of a named type from its contents: `Circle { r: 1.0 }` is `Construct { named: <Circle>, value: RecordLiteral { … } }`, and `Some(x)` is `Construct { named: <Some>, value: Tuple { elements: [x] } }`.
 - An atom is its type's one value, so a use of it is a `Global`: `None`, `true` and `false` are `Global { key: <None> }`, `Global { key: <True> }` and `Global { key: <False> }`.
-- `RecordLiteral` holds the fields given, in the order the type declares them. Each field left out takes its value from `base` when there is one (`T { ...r, f: v }`), and otherwise its default. So a field added to a type later fills every stored literal with no rewrite. With no `Construct` around it, a `RecordLiteral` is a structural record (`{ x: 1, y: 2 }`).
+- `RecordLiteral` holds the fields given, in the order the type declares them. Each field left out takes its value from `base` when there is one (`T { ...r, f: v }`), and otherwise its default. So a field added to a type later fills every stored literal with no rewrite. With no `Construct` around it, a `RecordLiteral` is a structural record (`{ x: 1, y: 2 }`). In a structural record type, and in a function type, a field or parameter is identified by its name: its id is drawn from the name itself (the first 4 bytes of its name's SHA-256, never 0), the same in every module, so `{ x: f64 }` written in two modules is one type, and a field access or a named argument matches by that id. Two names of one record whose ids would be equal are refused.
 - `FieldAccess` names the field by key: the field of the record's type, or of the bound that declares it when the record's type is a type parameter.
 - Indexing has no node: `xs[i]` is a call of core's `Index` trait (section 12), `Static { …, written_as: Some(<Index's method>) }`, and the printer writes `xs[i]` from `written_as`. `xs[i] = v` and slices `xs[a..b]` are calls of the same trait. Any type gets `[ ]` by implementing `Index`.
 
 Control and logic:
-- `Return`, `Break` and `Continue` are expressions whose type is core's `Never`.
+- `Return`, `Break` and `Continue` are expressions whose type is core's `Never`. `break` leaves the innermost loop; `break break` leaves two, and each further `break` one more (`Break.loops`). A `break` can't leave more loops than enclose it, nor a task's body.
 - `And`, `Or`, `Implies` and `Not` are nodes, not trait calls. `And`, `Or` and `Implies` evaluate their right side only when the left doesn't decide the result (`i < len(xs) && xs[i] > 0` never reads `xs[i]` out of range), and the prover uses the left side as a fact while proving the right.
 
 Types:
 - There are no variants. A sum is a sum of types: `SumType { members }`. Each member is a type declared elsewhere (`Global`), or a `Named` type or an `Atom` declared in the sum.
-- `Named { id, _type }` is a type with a name of its own, over a record (`Circle { r: f64 }`) or a tuple of one or more elements (`Set(T)`).
+- `Named { id, _type }` is a type with a name of its own, over a record (`Circle { r: f64 }`) or a tuple of one or more elements (`Replace(T)`).
 - `Atom { id }` is a type with a name and exactly one value, written by its name: `None`, `True`, `False`.
 - `Never`, the type with no value, is core's empty sum.
 - An open `RecordType` (`{ x: s64, .. }`) stands for any record with at least these fields (section 6.2).
@@ -1031,7 +1050,7 @@ Types:
 - A sum with shared fields (`| A { x: s64 } | B with { id: Id }`) is stored with each shared field in every member's record, under one id, and **first**, in the same order in every member: a read of a shared field finds it at one position whatever the member. Every member must then be a `Named` record. The printer writes `with` when every member starts with the same fields under the same ids.
 - On a sum value, `T { ...d, f: v }` with `f` shared updates that field and keeps the member; `M { ...d, own: v }` makes member `M` from any member, copying the shared fields; `f(...d)` spreads the shared fields. Shared fields may have defaults.
 - `TypeApplication` is a generic type with its arguments: `List[Int]`, `Result[Config, NotFound]`, `Patch[User]`, `Matrix[3, 4]`. It isn't a `Call`, because a call's arguments are by parameter id and a type parameter has none.
-- `Refinement` binds `it` in its predicate. A `Local` for that `it` refers to the `Refinement` node. In a type stored in a `_type` field, which has no node indices of its own in the definition (section 3.1), the index counts that type's own nodes in postorder, as section 4 writes them: a refinement's `it` is then found inside its type alone.
+- `it` is its own node, `It`, never a `Local`: inside a `Refinement`'s predicate, the value refined (the nearest enclosing one); in an `ensures`, outside any refinement, the function's result; in a match arm's `where` with no pattern, the matched value. So a `Local` always refers to a node of its definition, in a stored type too (`Array[u8, size]`), and a stored type needs no indices of its own.
 
 The `_type` field:
 - Every expression's `_type` is `Some(t)`, where `t` is an expression whose own type is `Type`.
@@ -1039,7 +1058,7 @@ The `_type` field:
 - Nothing records whether a type was written. The printer leaves out every type that inference would give back exactly, and `view --types` writes them all, as `(e: T)` (section 2).
 
 Unfinished code:
-- A `Hole` is code still to write. `?body` is a `Hole` with no choices, named `body` in `local_names`.
+- A `Hole` is code still to write. `?body` is a `Hole` with no choices, named `body` in `local_names`. Its type is the type its place expects. A definition holding a hole checks, and `strata holes` lists it with its goal; `build`, `run` and `test` refuse a program that reaches one.
 - A merge conflict inside a definition is a `Hole` whose choices are both sides' code, ours first, then the base's when it differs from both (`?conflict_1`). Filling the hole picks a choice or writes new code.
 
 ```strata
@@ -1107,7 +1126,7 @@ Examples:
 
 ```strata
 type Parameter = {
-  id: Id,
+  id: Option[Id],
   _type: Expression,
   mode: ParameterMode,
   default: Option[Expression],
@@ -1138,10 +1157,10 @@ with {
 ```
 
 - A parameter named `_x` is passed without its name (section 2). Its name keeps the `_`.
-- A function type's parameters are `Parameter`s with ids, because names are part of a function type. A lambda's parameters are `Parameter`s too, but bind like locals (section 3.1): their `id` is 0, never drawn, and their names are in `local_names`. A lambda passed where a function type is expected takes that type's names.
+- A function type's parameters are `Parameter`s with ids, because names are part of a function type. A lambda's parameters are `Parameter`s too, but bind like locals (section 3.1): their `id` is `None`, and their names are in `local_names`. A lambda passed where a function type is expected takes that type's names.
 - A `TypeParameter`'s `_type` is `Type` for a type parameter, or an integer, `Bool` or atom type for a value parameter (`type Matrix[R: s64, C: s64]`).
 - `variance` is computed by elaborate (section 6) and is part of the type's interface.
-- In an `ensures`, `it` is a `Local` whose binder is the `Function`. In a `requires` of a function with one parameter, `it` is that parameter.
+- `it` is an `It` node (section 3.4).
 
 ### 3.7 Parsed trees and stored trees
 
@@ -1267,7 +1286,7 @@ Entry      = definition:uint  public:bool  variant:uint
   - `definition` is the index in `declared` of the definition's id, `public` its `public`, and `variant` its tag in the `Definition` sum (section 4.6).
   - `dependencies` lists the keys whose interfaces the definition's check relied on (section 6), as id-table indices, sorted by key (module path, then id) so the order doesn't depend on the file's tables. A key may name a part of a definition, a member, a field or a method, when the check relied on that part only.
   - The two hashes and the stamp are in section 4.7.
-  - `interface_size`, `body_size` and `text_size` are the sizes in bytes of the definition's interface, of its bodies, and of its texts in the constants section. A definition's interface starts where the interfaces section starts plus the `interface_size`s of the entries before it, and likewise for the other two.
+  - `interface_size`, `body_size` and `text_size` are the sizes in bytes of the definition's interface, of its bodies, and of its texts in the constants section. A definition's interface starts after the interfaces section's shared type list (section 4.4), plus the `interface_size`s of the entries before it; its bodies likewise in the bodies section, and its texts where the constants' `texts` list starts.
 
 ### 4.4 Interfaces and bodies
 
@@ -1306,7 +1325,7 @@ Node = tag:uint  flags:uint  fields
   - a `Target`: its member's position from 0, then that member's fields by these same rules.
 - A decoder keeps a stack of nodes. Reading a node, it takes its children off the stack, the last child first, and refuses a child of the wrong type. A count of children is checked against the stack, not the bytes left. After a definition's interface, the stack holds the definition alone. After each body, it holds that body's root alone.
 
-**Types.** Each distinct type stored in a `_type` field is written once per module, as a `TypeEntry`: the type's nodes, in postorder. The interfaces section starts with the types every interface uses, and the bodies section with the further types the bodies use, with indices continuing. A type enters the list the first time a node being written needs it, after the types its own nodes need. A type's nodes are not nodes of any definition (section 3.1), and write no `_type` of their own: a type expression's type follows from its form. A type holding a `Local` (`Array[u8, size]`) refers to a node of one definition, so it is written in that definition's part instead, as before. Measured on the compiler, one list per module instead of one per definition saves 7% of the file (#792).
+**Types.** Each distinct type stored in a `_type` field is written once per module, as a `TypeEntry`: the type's nodes, in postorder. The interfaces section starts with the types every interface uses, and the bodies section with the further types the bodies use, with indices continuing. A type enters the list the first time a node being written needs it, after the types its own nodes need. A type's nodes are not nodes of any definition (section 3.1). A node that is itself a type writes no `_type`: its type is `Type`, or follows from its form. A node that isn't a type (a literal or a call in a refinement's predicate, a value argument as in `Matrix[3, 4]`) writes its `_type` as any node does. A type holding a `Local` (`Array[u8, size]`) refers to a node of one definition, so it is written in that definition's part instead, as before. Measured on the compiler, one list per module instead of one per definition saves 7% of the file (#792).
 
 ### 4.5 Constants
 
@@ -1320,22 +1339,22 @@ NodeLines = node:uint  lines:list(uint)
 ```
 
 - The **pool** holds every string of the file (names, local names, docs, comments, `Text` literals) as a `text`, and every `Large` number as its `bytes`, least significant first. Each distinct constant is there once.
-- The pool is in order of first use, reading the file from its start: the header, the interfaces, the bodies, then the texts. So the constants only the texts use (local names, docs, comments) come last; `texts_start` is the offset of the first of them. On the compiler they are 64% of the pool, which a reader of interfaces never reads. Elsewhere a constant is a `uint`, its index in the pool.
+- The pool is in order of first use, reading the file from its start: the header, the interfaces, the bodies, then the texts. So the constants only the texts use (local names, docs, comments) come last; `texts_start` is the byte offset of the first of them in the file. The pool starts with a table of each constant's offset, 4 bytes each, so a constant is found by its index without reading the ones before it. On the compiler they are 64% of the pool, which a reader of interfaces never reads. Elsewhere a constant is a `uint`, its index in the pool.
 - `texts` has one `DefinitionTexts` per definition, in the order of the entries: its entries of `local_names`, `docs` and `comments` (section 3.2), each sorted by node index.
 
 ### 4.6 Tags
 
 | tags | nodes |
 |---|---|
-| 0–5 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test` |
+| 0–6 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test`, `Conflict` |
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
 | 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
-| 57–60 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen` |
+| 57–61 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It` |
 | 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–87 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives` |
 | 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
 
-Within a row, tags are numbered from the first in the order listed: `Integer` is 16, `Hole` 51. Section 8.9 adds `Law` (6) and the proof statements (71 to 78).
+Within a row, tags are numbered from the first in the order listed: `Integer` is 16, `Hole` 51. `Conflict` is 6; section 8.9 adds `Law` (7) and the proof statements (71 to 78).
 
 ### 4.7 Hashes and stamps
 
@@ -1352,7 +1371,7 @@ The hashes are taken over a definition's **hashed form**: its interface and bodi
 - No hash holds a name of another definition. So a rename changes the `text_hash` of the renamed definition only. Every cache keyed by `interface_hash` or `code_hash` (checks, proofs, compiled code) stays valid. Compiled code names its symbols by key.
 - `stamp` is the hash of the definition's `dependencies`' hashes, written one after another, in their order, as they were when the definition was last checked. A dependency on a whole definition contributes its `interface_hash`. One on a part (a member, a field, a method) contributes the hash of that part's hashed form alone, computed from the interface when stamps are recomputed. So a change to one field re-checks only the definitions that used that field: after a pull, the trial re-checked 0 to 497 of about 6,000 definitions (#785).
 - Per definition the header holds 48 bytes of hashes (two hashes and the stamp), against 128 with three 32-byte hashes and a 32-byte stamp, which were 13% of the compiler's file and 29% of core's (#792).
-- A reader recomputes each stamp from the current headers of the modules it reads. A definition whose stamp differs is checked again before it is used (after a pull, a merge, a checkout or a fetched dependency). `strata check --full` checks every definition whatever its stamp.
+- A reader recomputes each stamp from the current headers of the modules it reads. A definition whose stamp differs is checked again before it is used (after a pull, a merge, a checkout or a fetched dependency). The result goes into the local cache (`~/.cache/strata`), keyed by the definition's code hash and its dependencies' interface hashes, so the next read doesn't check it again; files change only through `edit`, which writes the new stamp. `strata check --full` checks every definition whatever its stamp.
 
 ```strata
 law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
@@ -1369,9 +1388,24 @@ law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
 ### 4.9 Merging
 
 - git merges a module file through `strata merge-file` (set up by `strata setup-git`), definition by definition, matched by id.
-- A definition changed on one side only takes that side. One changed on both sides, differently, becomes a `Hole` holding both (section 3.4).
-- Two branches that drew the same id for different definitions: one side's is drawn again, and that side's references to it rewritten.
-- Two definitions given the same name on the two sides: both are kept, as `?conflict` holes naming each other, until one is renamed or removed.
+- A definition changed on one side only takes that side. One changed on both sides is merged node by node against the base: each part changed on one side only takes that side, and the conflict is kept at the smallest subtree changed differently on both. Where that subtree is an expression (a type included, since types are expressions), it becomes a `Hole` holding both sides (section 3.4), re-elaborated into the merged definition so all its nodes share one numbering. Where it isn't (a parameter, a field, a statement, an arm), the conflict moves up to the nearest enclosing expression, or else to the definition, which becomes a `Conflict` holding both whole definitions.
+- Two branches that drew the same id for different definitions: the incoming side's (theirs) is drawn again, and its references to it rewritten, so the merge gives the same result on every machine.
+- Two definitions given the same name on the two sides: one `Conflict` definition holding both, until it is resolved.
+- `check` and `holes` list every conflict, `build` refuses a program holding one, and an `edit` resolves it.
+- **In text**, a conflict is printed by the reader's setting `conflicts`:
+  - `markers`, the default: git's markers around each side's code, at the conflict's place, so editors show and resolve it as any git conflict:
+
+```text
+<<<<<<< ours
+  total + tax
+=======
+  total + tax(rate)
+>>>>>>> theirs
+```
+
+  - `block`: a Strata form, `?conflict { ours: total + tax, theirs: total + tax(rate) }`.
+
+  `edit` reads either back as the same conflict, and text with one side chosen resolves it.
 - A definition deleted on one side and changed on the other keeps the changed one, and the merge says so.
 - The constants, tables and header are rebuilt from the merged definitions, never merged as bytes.
 
@@ -1486,13 +1520,15 @@ A module's own definition may take one of core's names. In that module the bare 
 No two of the first three may have the same name at any point, and no rule picks between them:
 
 - Two definitions of a module have different names. A type, a function, a trait and a type declared in a sum all share this one set of names.
-- **No shadowing.** A binder may not take a name already in scope: not a local's, a definition's or an import's. `x := x.trimmed()` is an error. A binder may take one of core's bare names (`count`, `text`): core gives way, as below, and in that binder's scope core's is written with its module (`iter.count`). Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
+- **No shadowing.** A binder may not take a name already in scope: not a local's, a definition's or an import's. `x := x.trimmed()` is an error. A binder may take one of core's bare names (`count`, `text`): core gives way, as below, and in that binder's scope core's is written with its module (`iter.count`), and a local named like one of core's modules (`text`) hides the module too, which is then written `core.text`. Write a chain (`text.trimmed().lowercase()`) or a pipe (`text |> trimmed |> lowercase`), or give the new value its own name.
 - An import may not bring in a name the module defines or another import brings in.
 - **Core gives way.** A module may define or import a name that core also has, and a local may take one. There the bare name means the module's own or the local, and core's is written with its core module: `task.Task`, `channel.Sender`. A sum's member named like one of core's (`Some`) is the module's own in every pass. Core's names are keys like any other (section 3), so the two never mix.
 
 An error says which two things have the name, and where each comes from.
 
-What follows a `.` is resolved by section 6 when it is a field or a method of a value (`order.total`, `xs.len()`). After a module name it is a definition of that module (`orders.ship`). After a type, a trait or `Self` it is a method of that type or trait (`Money.zero()`, `Add.add`).
+A module's name is used only in a `use` and before a `.`: `channel()` calls core's function `channel`, while `channel.Sender` names the module's type. So a module and a definition may share a name (core's `channel` module and its `channel` function).
+
+What follows a `.` is resolved by section 6 when it is a field or a method of a value (`order.total`, `xs.len()`). After a module name it is a definition of that module (`orders.ship`). After a type, a trait or `Self` it is a method of that type or trait (`Money.zero()`, `Add.add`), or, for a field, a key path (`Todo.title`, a `KeyPath[Todo, String]`, section 12.10). A type's fields and its own methods have different names, so the two never meet. `key_of(Todo.title)` is the field's key.
 
 ```strata
 law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
@@ -1506,21 +1542,21 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | binder | covers |
 |---|---|
 | a `TypeParameter` | the whole definition |
-| a function's `Parameter` | its contracts and its body |
+| a function's `Parameter` | its contracts, its body, and the defaults of the parameters after it |
 | a `Lambda`'s `Parameter` | the lambda's body |
 | a `Binding` in a `Bind` | the statements after the `Bind` in its block, and the block's result |
 | a `Binding` in an `Arm`'s pattern | the arm's `where` condition and body |
 | a `Binding` in a `For`'s pattern | the loop's invariants and body |
 | a `Binding` in an `Is` pattern | the right side of an `And` or `Implies` whose left side is the `Is`, and the `then` of an `If` whose condition it is |
-| `it` in a `Refinement` | the refinement's predicate |
-| `it` in an `ensures` | that `ensures` |
+| `it` (an `It` node) | a refinement's predicate, an `ensures`, an arm's `where` with no pattern |
+| `name` in `match e as name` | the match's arms, their conditions and bodies |
 
 ### 5.5 Visibility
 
 - A definition marked `pub` can be used by any module that imports it. Any other definition can be used only in its own module.
 - A field marked `pub` can be read, written and given in a record literal outside its module. Other fields can't. Outside its module, a record can be built only when all its fields are `pub`, and a `pub` type with no `pub` field is opaque: other modules hold and pass its values and use its functions.
 - The types and atoms declared in a sum are as visible as the sum. A `pub` sum makes its atoms, records and wrappers `pub`: other modules build them and name them in matches.
-- A `pub` definition's interface may name only `pub` types. That covers a `pub` function's signature, a `pub` trait's or capability's methods, the methods of an `impl` of a `pub` type, and a `pub` type's fields and members. `check` reports any other type: "`X` is used by pub `f`; make `X` pub".
+- A `pub` definition's interface may name only `pub` types. That covers a `pub` function's signature, a `pub` trait's or capability's methods, the methods of an `impl` of a `pub` type, and a `pub` type's `pub` fields and its members. A private field may name a private type: other modules never see it. `check` reports any other type: "`X` is used by pub `f`; make `X` pub".
 - A trait's methods are as visible as the trait. An impl's methods can be called wherever both its trait and its target type are visible (section 6 gives which impl a call takes).
 - An extern function can't be `pub`. Its module wraps it in a function, whose contracts say what the foreign code promises. A handle type can be `pub`; its values are capabilities (section 11.2), held as section 6.9 allows. Core's functions over `core.runtime` are ordinary `pub` functions of core, so no extern is ever `pub`.
 - **A sugar expands to code that is legal where it is written.** A key path `Todo.title` written outside `Todo`'s module needs `title` to be `pub`, as `x.title` does. Every core type a sugar builds (`KeyPath`, ranges, iterators) has `pub` fields, so its expansion can build it in any module.
@@ -1587,7 +1623,7 @@ law names_follow_conventions(m: Module, id: Id)
 
 ## 6. Types
 
-Every type is an expression whose type is `Type` (section 3). `elaborate` checks each definition when it is stored and gives every node its type. A program the rules below don't type is refused at edit, with the reason at the node where it arises. Nothing is typed by a default that accepts anything (rule 10).
+Every type is an expression whose type is `Type` (section 3). `elaborate` checks each definition when it is stored and gives every node its type. A program the rules below don't type is refused at edit, with the reason at the node where it arises. Nothing is typed by a default that accepts anything.
 
 ### 6.1 The types
 
@@ -1603,7 +1639,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 | a refinement | `s64 where it > 0` | the base's values for which the predicate holds |
 | a distinct type | `distinct type Meters = f64` | `Meters(3.0)` |
 | a generic type applied | `List[s64]`, `Patch[User]`, `Matrix[3, 4]` | |
-| a packed array | `Packed[f32]`, for an element type implementing core's `Machine` | elements of a machine type, packed at their own size (section 10.2), passed to C as a pointer (section 11.1); `a[i..j]` and `mut a[i..j]` are views of part of it, read or changed without a copy; an element type's refinement holds of every element read (#784) |
+| a packed array | `Packed[f32]`, for an element type implementing core's `Machine` | elements of a machine type, packed at their own size (section 10.2), passed to C as a pointer (section 11.1); `a[i..j]` and `mut a[i..j]` are views of part of it, read or changed without a copy, as `mut xs[i]` lends an element: a view is an argument, never a value that can be stored or returned, so values keep their meaning (section 7.2); an element type's refinement holds of every element read (#784) |
 | a trait used as a type | `Shape` where `Shape` is a trait | any value whose type implements it (section 6.6) |
 | `Type` | `Type` | the types |
 | `Never` | `Never` | none |
@@ -1612,11 +1648,11 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 - A type definition must add something (R1); each part is allowed as `distinct type`, which makes a new type with the same values, converted by its constructor (`Meters(3.0)`, or R3 in section 6.4) and its `.value`:
   - R1a. A sum whose members, flattened (a member sum counts as its members), all come from outside its module is an alias, and an error. The module's own members are the atoms, records and wrappers it declares, and generics applied to one of them (`List[CursedType]`, `Option[MyRecord]`).
   - R1b. Two sums whose flattened members are the same set are an error. A subset is allowed.
-  - R1c. A definition whose whole body is another type, a generic applied included (`type K = List[CursedType]`, `type M = Dict[String, s64]`, `type R = Result[T, E]`), with no `where`, hides what it is, and is an error.
+  - R1c. A definition whose whole body is another type, a generic applied included (`type K = List[CursedType]`, `type M = Dict[String, s64]`, `type R = Result[T, E]`), with no `where`, hides what it is, and is an error. With a `where` it names a refinement, not a new type: `type Positive = Int where it > 0` is `Int where it > 0` wherever it is written (section 12.2).
   - R1d. A sum doesn't list another module's atom by itself (`None | Bar`: `None` is core's). It may list that module's whole sum or generic sum (`s64 | Option[s64] | MyAtom`, `std.io.IoError | ParseFailed`).
-- R4. A variant that is never used is a warning in `check` and in a build, and an error in `build --release`.
+- R4. A member of a sum that is never used is a warning in `check` and in a build, and an error in `build --release`.
 - A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
-- **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Set(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
+- **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Replace(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
 - `T?` is `Option[T]`, `[]T` is `List[T]` and `A ! E` is `Result[A, E]`: notations section 2 gives, chosen per reader. They never change the tree.
 - There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
 
@@ -1631,7 +1667,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 5. A record with the fields of an open record, with field types that are subtypes, is a subtype of it: `Point <: { x: f64, .. }`. Two closed records are subtypes only when equal.
 6. `G[S1, …] <: G[T1, …]` when each argument pair agrees with that parameter's variance (section 6.3): `Si <: Ti` for covariant, `Ti <: Si` for contravariant, `Si == Ti` for invariant.
 7. `(a: A1) -> R1 <: (b: A2) -> R2` when `A2 <: A1` and `R1 <: R2`. Parameter names don't count. A `mut` parameter's type must be equal on both sides.
-8. A type implementing a trait used as a type is a subtype of it: `Circle <: Shape` when `impl Shape for Circle`.
+8. A type implementing a trait used as a type is a subtype of it: `Circle <: Shape` when `impl Shape for Circle`. A value of a trait type is the value with its impl's method table: passing a `Circle` where a `Shape` is expected pairs it with that table, and a `List[Circle]` passed as a `List[Shape]` is converted element by element, a copy `--copies` reports.
 
 A `distinct` type is a subtype of nothing but itself.
 
@@ -1649,12 +1685,13 @@ Each type parameter of a type definition gets a variance, computed when the type
 
 - Checking is bidirectional. An expression is either checked against the type its place expects, or its type is inferred from its parts. Expected types flow down (into arguments, branches, elements, bodies), inferred types up.
 - Signatures are written: every parameter's type, and every function's result type but `()`, which a function with no `->` returns (section 2.3). Inference only fills the types inside a definition, with unification. A type variable that would contain itself is an error (the occurs check). At the end, every node's type is known, or the definition is refused with "write the type here".
-- **Literals.** An integer literal checked against a number type must fit it (`300` against `u8` is an error at edit). With no expected type it is an `Int`. A decimal literal against `Real` is exact; against a float type it is the nearest float, ties to even. With no expected type it is a `Real`. A text literal is a `String`.
+- **Literals.** An integer literal checked against a number type must fit it (`300` against `u8` is an error at edit). A decimal literal against `Real` is exact; against a float type it is the nearest float, ties to even. With no expected type, an integer literal is an `Int`, a decimal one a `Real`, a text one a `String`, always.
+- **A binding's type is fixed where it is bound**: the written type, or else its value's type, with literals as above and no refinement. Later uses never change it. So after `mut x := 5`, `x = "hello"` is an error, and a variable meant to hold several types says so where it is bound: `mut x: Int | String = 5`. After `x := 5`, `total += x` with `total: s64` is an error too: write `x: s64 = 5`. And `u8(x)` gives a `Result`, while `u8(5)` and `x: u8 = 5` don't. Unification fills the types inside expressions (a lambda's parameters, a generic call's type arguments), never a binding's.
 - **Constructors the types decide.** The stored tree holds every constructor. `view` leaves out those R2 and R3 would put back, wherever they were written, and `edit` puts back every one the text leaves out before storing. Both read the type each place expects and its value's type there.
-  - R2. At a place whose expected type is a generic sum, a value that isn't one of the sum's values is wrapped in the member whose single field is a type parameter, when exactly one such member accepts it. Otherwise the constructor is written. No type is special: `Option[T]` is `Some(T) | None` and `Result[T, E]` is `Ok(T) | Err(E)`, so `f(3)` for an `Option[s64]` parameter is `f(Some(3))`, and in `div` returning `Result[s64, DivideByZero]`, `DivideByZero` and `a / b` are `Err(DivideByZero)` and `Ok(a / b)`. `p.patched(name: "Bob")` is `Set("Bob")`. A `Result[String, String]` needs its constructor written.
+  - R2. At a place whose expected type is a generic sum, a value that isn't one of the sum's values is wrapped in the member whose single field is a type parameter, when exactly one such member accepts it. Otherwise the constructor is written. No type is special: `Option[T]` is `Some(T) | None` and `Result[T, E]` is `Ok(T) | Err(E)`, so `f(3)` for an `Option[s64]` parameter is `f(Some(3))`, and in `div` returning `Result[s64, DivideByZero]`, `DivideByZero` and `a / b` are `Err(DivideByZero)` and `Ok(a / b)`. `p.patched(name: "Bob")` is `Replace("Bob")`. A `Result[String, String]` needs its constructor written.
   - R3. At a place whose expected type is `distinct D`, a value of one of `D`'s members, or of its underlying type, becomes a `D`. Two `distinct` types never convert into each other.
   - R2 and R3 apply at most once each at a place, R3 inside R2: `3` where `Option[KeyValue]` is expected is `Some(KeyValue(3))`.
-  - The places are results and returns, arguments (a generic built-in's when the arguments before it settle its type), fields, typed bindings and assignments to them, list and tuple elements and lambda bodies, and each branch of an `if` or a `match` (and a block's last value) at one of them. A binding without a declared type (`x := Set(5)`) is not a place: leaving its constructor out would change `x`'s type. A typed binding (`x: Change[s64] = 5`) is one.
+  - The places are results and returns, arguments (a generic built-in's when the arguments before it settle its type), fields, typed bindings and assignments to them, list and tuple elements and lambda bodies, and each branch of an `if` or a `match` (and a block's last value) at one of them. A binding without a declared type (`x := Replace(5)`) is not a place: leaving its constructor out would change `x`'s type. A typed binding (`x: Change[s64] = 5`) is one.
 - **Constructors as functions.** A member with fields, written as a value with no arguments, is its constructor function: `Get` is `(Reply[s64]) -> Get`, `Some` is `[T](T) -> Option[T]` with `T` inferred, and a record member's fields are its parameters' names (`Circle` is `(r: f64) -> Circle`). It is stored as the member's `Global` with that function type. An atom is a value already. The member's type is a subtype of its sum (section 6.2), so `counter.ask(Get)` passes where a `(Reply[s64]) -> Request` is expected.
 - **Calls.** The callee is resolved first (section 6.6 for methods), then each argument is checked against its parameter's type. Arguments are named or unnamed as section 2 says. A function type's parameter names count for calls through it and for passing a named function where a function type is expected (its names must match, or a lambda wraps it), never for subtyping.
 
@@ -1694,7 +1731,7 @@ impl Circle {
 - `impl T { … }`, with no trait, gives `T` methods of its own. It is written only in `T`'s module.
 - **One meaning per method call.** `x.m(…)` on a value of a known type `T` takes `T`'s own `m`, or `m` of the one trait `T` implements that has an `m` and is visible. A type can't have its own `m` and a trait's `m` both (an error where the second is declared). Two traits giving `T` an `m` make `x.m(…)` an error naming both; `Tr.m(x, …)` says which. On a value whose type is a type parameter, `x.m(…)` takes `m` from the parameter's bounds (a `Bound` target). On a trait value, it is a `Dynamic` call.
 - **Coherence.** For a trait with its arguments and a type, there is at most one impl in the program. Two impls that could apply to one type are an error, wherever they are.
-- **The orphan rule.** An impl is written in the package of its trait or of its target type (for an applied generic, the generic's package). A blanket impl, `impl[T: Bound] Tr for T`, is written only in `Tr`'s package, and it is part of `Tr`'s interface.
+- **The orphan rule.** An impl is written in the package of its trait, of its target type (for an applied generic, the generic's package), or of a type among the trait's arguments: `impl Mul[Money, Money] for s64`, giving `3 * price`, lives in `Money`'s package. A blanket impl, `impl[T: Bound] Tr for T`, is written only in `Tr`'s package, and it is part of `Tr`'s interface.
 - Core's `Eq`, `Hash`, `Debug` and `Display` have a structural impl for every type whose parts all have one. Functions, capabilities (foreign handles among them), and types holding a `Shared` or a `Weak` have no `Eq` or `Hash`; `same(a, b)` compares the last two by identity. A type's own impl of one of them replaces it; this is the one replacement core allows.
 - A trait can be used as a type when its methods mention `Self` only as their receiver and have no type parameters of their own.
 
@@ -1730,14 +1767,16 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f.
 ### 6.9 Capabilities
 
 - A **capability** is a value whose type implements core's trait `Capability`, which has no methods: `trait Files: Capability { … }`.
-- Capabilities come from three places only: the runtime gives them to `main`'s and a test's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a `mock` of a capability trait makes one, in tests only. No other code makes one.
+- Capabilities come from four places only: the runtime gives them to `main`'s and a test's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a foreign library's calls return handles (section 11.2); a `mock` of a capability trait makes one, in tests only. No other code makes one. A capability may come inside an `Option` or a `Result`, held as the capability is.
 - A capability is held only in parameters and locals. A named record can't hold one in a field. Several travel together only as a structural record holding nothing but capabilities: `cap io: { files: Files, net: Net }`.
 - A lambda can't capture a capability. A lambda that needs one takes it as a `cap` parameter. So a function value reaches the outside world only through the capabilities its caller passes it, and a function type with no `cap` parameter reaches none (it may still `spawn` into an enclosing scope, section 9.1, and call `pure` externs).
-- A `spawn` may use the capabilities in scope, each passed with its mark, as in any call.
+- **Capabilities and tasks.** A `spawn` may use the capabilities in scope, each passed with its mark. It isn't a `mut` capture: the task gets the capability as a capture shared by the scope (section 10.5), which the spawned task never counts, so no count is ever changed from two threads.
+  - A capability whose methods change no Strata state of its own (std's: their state is the operating system's or the runtime's, and each call is one request to it) may be given to several tasks at once.
+  - A capability whose methods change state of its own (a `mock … with model`, a program's own capability with fields it writes) is lent to one task at a time: while a task of the scope holds it, no other task and not the spawner may use it, until that task is awaited. `edit` checks it. A capability changes state of its own when one of its methods takes `mut self` and writes a field, of the capability or of a value it holds; `edit` reads this from the methods' bodies.
 - **Marks.** A capability parameter is declared `cap name: T`, and is passed in place, as a `mut` parameter is (`cap` implies `mut`). A call passing one writes `cap x`; a call passing a `mut` parameter writes `mut x`. The marks are not stored: they are the callee's parameter modes. The printer always writes them, and `edit` refuses text that leaves one out or writes a wrong one. This holds for every call, through a bound or a trait value too: `mut x.push(v)` where `x: T` and `T: Stack` asks the mark, since `Stack.push` takes `mut self`.
 - **Capability code** is the methods of an impl of a capability trait for a concrete type (std's `Console`, a binding's library): the one place a program meets the outside world, and the only place `assumed` may be written (section 8.1).
-- **A capability passed must be used.** A function given a capability it never uses, itself or through a callee, is an error naming the parameter; `strata fix --dead` removes it. Each field of a record of capabilities counts on its own.
-- A function with no capability parameter, no call of an `extern` other than a `pure` one (section 11.1), and no `spawn` is pure. Purity is worked out over the calls' stored targets (section 3.4), to a fixed point. `view` shows which functions are.
+- **A capability passed must be used.** A function given a capability it never uses, itself or through a callee, is an error naming the parameter; `strata fix --dead` removes it. Each field of a record of capabilities counts on its own. A method of a trait's impl, and a lambda passed where a function type is expected, are exempt: their signature is fixed by the trait or the type.
+- A function with no capability parameter, no call of an `extern` other than a `pure` one (section 11.1), no `spawn` and no channel operation (`send`, `recv`, `select`, `race`, `await`) is pure. Core's own calls into `core.runtime` for memory (allocation, counts) don't count: they change no result (section 10). Purity is worked out over the calls' stored targets (section 3.4), to a fixed point. `view` shows which functions are.
 - Output needs a capability: `print` is a method of `Console`. Only `dbg` writes without one, and it is removed from every build but `strata run --debug`.
 
 ### 6.10 Mocks
@@ -1847,7 +1886,7 @@ Evaluation is strict, and goes left to right in the order the text is written:
 - **Bit operations** (`&`, `|`, `^`, `<<`, `>>`) never panic. A shift drops the bits shifted out; a shift by the width or more gives 0, or, for `>>` on a signed number, all sign bits. Rotations are named methods (`rotate_left`, `rotate_right`).
 - **`Int`** and **`Natural`** are integers of any size; `Natural` panics below 0. **`Real`** holds exact rationals.
 - **Division.** `/` and `%` on integers are Euclidean: `a == b * (a / b) + a % b` and `0 <= a % b < |b|`, so `-7 / 2 == -4` and `-7 % 2 == 1`. Division by zero panics.
-- **Floats** (`f16`, `f32`, `f64`, `bf16`) hold finite values only. Each operation rounds to nearest, ties to even, as IEEE 754 does; one whose result would be NaN or infinite panics. So `==` is an equivalence and `<` a total order on floats, with `-0.0 == 0.0`.
+- **Floats** (`f16`, `f32`, `f64`, `bf16`) hold finite values only. Each operation rounds to nearest, ties to even, as IEEE 754 does; one whose result would be NaN or infinite panics. So `==` is an equivalence and `<` a total order on floats. There is no negative zero: an operation whose IEEE result is `-0.0` gives `0.0`, so equal floats print and hash alike.
   - `f64`, `f32` and `f16` compute in their own format. `bf16` computes each operation in `f32` and rounds the result back to `bf16`.
   - Each format's limits (an exact result at or past the overflow threshold rounds to infinity, so it panics; section 8 makes these the obligations):
 
@@ -1958,7 +1997,8 @@ What `verify` proves, how, and what a verdict means. Every condition a program s
   - `panic(message)` is unreachable;
   - an extern's `requires`, and a `CString`'s refinement, at each call (section 11.1).
 - **Termination:** a function whose body a proof sees through, and every type function (section 6.7), ends (section 8.3).
-- **Outside the logic** (`verify` makes no obligation): a capability's own effects, a non-`pure` extern's `ensures` (checked after each call, section 11.1), and the conditions the checker decides at edit (types, exhaustiveness, the duty to close).
+- **Correctness is total.** A function's `ensures` proven means: it holds, and the function ends. A function whose termination isn't proven gets the verdict "proven if it ends", which `--require proven` doesn't accept.
+- **Outside the logic** (`verify` makes no obligation): a capability's own effects, a non-`pure` extern's `ensures` (callers' proofs trust them, and each call checks them after it returns, section 11.1), and the conditions the checker decides at edit (types, exhaustiveness, the duty to close).
 
 `assumed` is written only in capability code, where a contract states what the outside world does. An `assumed` contract is trusted and never checked; `verify --assumed` lists every one.
 
@@ -1991,7 +2031,7 @@ The solver and the kernel read a program through one translation of its stored t
 - **Collections.** A `List[T]` is a sequence. A `Set[T]` is a membership predicate, `(T) -> Bool`, and two sets are equal when they have the same members. A `Dict[K, V]` is a function `(K) -> Option[V]`; its `items()` have no order in the logic. `xs[i]` out of range is an unknown value: the obligation that it is in range is separate.
 - **Core's functions** (`len`, `map`, `filter`, `sorted`, …) are Strata code with their own names in the logic, never clashing with a module's own `all` or `contains`. Core's built-ins that are C have models in core, tied to the C by contracts that `verify` fuzzes (section 11.1).
 - **Refinements** are facts wherever a value has the refined type. In a kernel proof they are hypotheses, assumed at the binder. A refinement the logic can't state (a regular expression, a length in graphemes) is left out: the obligation that needs it stays unknown and is checked at run time.
-- **Calls.** A call is known by its callee's contracts. Its body is seen through only when the callee is non-recursive, or its termination is proven: a body is used in a proof only once it is known to end. Two calls with equal arguments give equal results, except across a write to a `Shared` (section 10.6).
+- **Calls.** A call is known by its callee's contracts. Its body is seen through only when the callee is non-recursive, or its termination is proven: a body is used in a proof only once it is known to end. Two calls of a pure function (section 6.9) with equal arguments give equal results, except across a write to a `Shared` (section 10.6). Calls that reach a capability, a non-`pure` extern or a channel are never assumed equal.
 - **Loops.** A `for` loop that changes one variable is a fold over its elements, and gets an `ensures` over the elements visited. A loop that changes several variables is a fold over a tuple of them (to try in the lab). Any other loop is known by its invariants. `verify` and `build` never search for invariants: `edit` and `fix` do, and write what they find.
 - **Termination** is proven in order: structural recursion on a sum, then a measure inferred from the code, then a written `decreases`. A traversal of a tree through `children` (section 3.1) terminates by the law `children_smaller`.
 - **Generics.** A generic function or law is proven once, for every type meeting its bounds, from the bounds' contracts and laws only (parametricity). The proof holds for types written later. A law over every record (the `Patch` laws) is proven once over the record's fields, in the kernel.
@@ -2040,7 +2080,7 @@ impl Hash for Point {
 
 ```ebnf
 proof      = step | proof_block ;
-proof_block = "{" { proof_line newline } "}" ;
+proof_block = "{" [ proof_line { newline proof_line } ] "}" ;
 proof_line = step
            | "match" expression "{" { pattern "=>" proof "," } "}"
            | "if" expression proof "else" proof ;
@@ -2134,7 +2174,7 @@ type LawProof = { _law: Key, proof: Option[Expression] }
 type Statement =
   …
   | Simplify { laws: List[Expression], _once: Bool }
-  | Fact { law: Expression }
+  | Fact { _law: Expression }
   | Unfold { functions: List[Key] }
   | Witness { value: Expression }
   | Assume { condition: Expression }
@@ -2149,7 +2189,7 @@ type Procedure = | Arithmetic | Nonlinear | Bits | Compute | Auto
 - An `Impl` gains `laws: List[LawProof]`, a field like its models. `Assert` gains `proof: Option[Expression]`.
 - A proof is an `Expression`: a `Block` of proof statements, or a `Match` or `If` whose arms are proofs. A single step `by s` is a block holding `s`.
 - A `Lemma` binds its name in `local_names`. A `Law`'s body is its proof, numbered last as a body (section 3.1).
-- Section 4's tags: `Law` is 6 among the definitions; the proof statements are 71 to 78 in the order above.
+- Section 4's tags: `Law` is 7 among the definitions; the proof statements are 71 to 78 in the order above.
 
 ### 8.10 To try in the lab
 
@@ -2247,31 +2287,39 @@ scope {
 - `send(self, value: T) -> Result[(), NoReceiver]` waits until the value is taken, or there is room. It gives `Err(NoReceiver)` once every copy of the receiver is gone, and drops the value. `tx.send(v) except return` ends the task then (section 2 gives the form `except` + `break`, `continue` or `return`).
 - `recv(self) -> Option[T]` waits for a value. It gives `None` once every copy of the sender is closed and nothing is left to take. `for v in rx` takes values until `None`.
 - `close(self)` closes this holder's copy of the sender. The channel ends for its receivers when every copy is closed.
-  - **The duty to close follows the sender.** A value whose type holds a `Sender` (a sender alone, or inside a record, tuple, list or sum) carries the duty to close it. `Sender` is one `Resource` (section 11.1): the same duty holds for every type implementing `Resource`, such as a file or a database connection. A block that holds such a value, other than a task's, must on every path out of it do one of these: close it (`tx.close()`, or a method of the record that closes its senders), return it, which hands the duty to its caller, or give it to a task. `edit` refuses a path that does none of them.
+  - **The duty to close follows the sender.** A value whose type holds a `Sender` (a sender alone, or inside a record, tuple, list or sum) carries the duty to close it. `Sender` is one `Resource` (section 11.1): the same duty holds for every type implementing `Resource`, such as a file or a database connection. A block that holds such a value, other than a task's, must on every path out of it do one of these: close it (`tx.close()`, or a method of the record that closes its senders), return it, which hands the duty to its caller, or give it to a task. `edit` refuses a path that does none of them. A list or a record of senders carries the duty for all of them: its block closes each (`for tx in senders { tx.close() }`), returns it, or gives it to a task. Copies of a sender within one task are one holder: closing any closes the task's copy.
   - **Giving it to a task** ends the giver's duty when the `spawn`'s capture is the block's last use of it: the sender moves into the task. A capture inside a loop is not a last use, so in the example above each task gets a copy and the block still closes its own.
   - **Parameters are borrowed.** A function given a value with a duty doesn't take the duty: its caller keeps it. A function that closes what it is given takes it by `move` (section 10.7, to try).
   - **Early exits.** A path that leaves the block by `!` or `?` closes what the block holds with a duty, as a task's end does. On every other path the close stays written.
   - A task's copies close when the task ends, on any path: its end, `return`, a panic, or cancellation. Inside a task, `tx.close()` only closes a copy sooner.
+  - Every other `Resource` a task holds is closed the same way when it ends, on any path: a panic or a cancellation closes its files and connections as its end would.
   - Using a copy after its `close`, in the same task or block, is an error at edit.
   - So a program usually writes one `tx.close()`, in the block that made the channel or that holds the handle, as in the example above. A task writes one only to stop sending before it ends.
 - A copy of the receiver lasts until the task or block holding it ends. Receivers have no `close`.
 - **A message can't hold a `Sender`.** A `send` of a value whose type holds one is refused at edit: a sender in a message would be a copy the runtime doesn't count, whose duty nobody could meet.
-- `Reply[T]` is the one exception: a sender for one answer, which carries no duty. The server's `send` is allowed once. The asker closes it once the answer is in. A request dropped unanswered leaves its asker waiting, which the deadlock report shows (section 9.7). A request that needs an answer carries a `Reply[T]` (section 12).
+- `Reply[T]` is the one exception: a sender for one answer, which carries no duty. The server's `send` is allowed once, and closes it; the asker keeps the receiver and has nothing to close. A request dropped unanswered leaves its asker waiting, which the deadlock report shows (section 9.7). A request that needs an answer carries a `Reply[T]` (section 12).
 - **Subscriptions** send a receiver back, never a sender. A task serving events (a chat room, std.web's live pages) makes a channel for each subscriber, keeps the sender, and answers with the receiver. Its senders are its duty, and close when it ends. A subscriber that stops reading drops its receiver, and the next `send` to it gives `Err(NoReceiver)`:
 
 ```strata
 // the subscriber
-events := hub.ask(Subscribe)!
+events := hub.ask(Subscribe) or return
 for event in events { show(event) }
 
 // in the hub
 Subscribe(reply) => {
   (tx, rx) := channel()
-  subscribers.push(tx)
+  mut subscribers.push(tx)
   reply.send(rx)
 }
 …
-subscribers = [s for s in subscribers where s.send(event) is Ok]
+mut kept: List[Sender[Event]] = []
+for s in subscribers {
+  match s.send(event) {
+    Ok(()) => mut kept.push(s),
+    Err(NoReceiver) => s.close(),
+  }
+}
+subscribers = kept
 ```
 
 ### 9.4 `select`
@@ -2295,13 +2343,13 @@ select {
 ```strata
 race {
   fetch(primary) as page => page,
-  supervised fetch(mirror) as attempt => attempt except Panic { … },
+  supervised fetch(mirror) as attempt => attempt except panic { fallback(panic) },
   clock.after(seconds(5)) => timed_out(),
 }
 ```
 
 - `race` starts each arm's operation as a task. The first to end wins. Every other arm is cancelled, the `race` waits until each has stopped, then runs the winner's body with its `as` binding.
-- A `supervised` arm's binding is a `Result[T, Panic]`, and its panic is its result.
+- A `supervised` arm's binding is a `Result[T, Panic]`, and its panic is its result: an arm that panics first wins the race.
 - **Cancellation.** A cancelled task stops at its next cancellation point: any wait (`recv`, `send`, `await`, `select`, `race`, a sleep, the end of a `scope`, an I/O wait) and the back edge of every loop. It then unwinds as `return` would: what it holds is dropped, its copies of senders close, and the tasks it started are cancelled. Code between two cancellation points always runs to its end.
 - **Deadlines.** A deadline is a `race` against `clock.after(d)`. Cancellation reaches every task below the cancelled one, so every call made inside a raced arm is under its deadline, with nothing passed down.
 
@@ -2328,7 +2376,7 @@ scope {
   )
   spawn server.run()
   counter.send(Add(3))
-  total := counter.ask(Get)
+  total := counter.ask(Get) or 0
   counter.close()
 }
 ```
@@ -2373,7 +2421,7 @@ scope {
 type Placement =
   | Anywhere
   | Here
-  | Carrier(u32)
+  | Carrier(Natural)
   | OwnThread
 ```
 
@@ -2438,7 +2486,7 @@ Section 3 lists the nodes: `Scope`, `Spawn`, `Await`, `Select` and `Race` among 
 
 ### 9.16 Laws
 
-Sketched. Those marked *checked* are proven on the checker's code; the others are about running programs, proven against section 7's model with this section's runtime.
+Sketched. Those marked *checked* are proven on the checker's code; the others are about running programs, proven against section 7's model. The runtime's own laws (waking, lock order, the order at a task's end) are about C code: they are tested, by fuzzing and by the seeded scheduler's runs, until the runtime is written in Strata.
 
 ```strata
 // checked: a task's handle never leaves its scope
@@ -2506,8 +2554,8 @@ law seed_replays(test_case: Test, seed: u64)
   holds schedule(run_test(test_case, seed)) == schedule(run_test(test_case, seed))
 
 // a task placed on a carrier runs there for its whole life
-law placement_kept(run: Run, t: TaskId, at: Time)
-  requires placed(run, t) is Carrier(c)
+law placement_kept(run: Run, t: TaskId, c: u32, at: Time)
+  requires placed(run, t) == Carrier(c)
   holds carrier_at(run, t, at) == c
 
 // an OwnThread task shares its thread with no other task
@@ -2546,7 +2594,7 @@ How values are held in memory. None of it changes what a program computes (secti
 - No block is counted by two threads (section 9): counts are plain, never atomic.
 - A parameter is borrowed by default: a function that only reads it doesn't change its count. The compiler infers which parameters a function keeps.
 - A block held in one place only is changed in place by an update (`mut xs.push(x)`, `p.x = 1`), not copied. The compiler proves "held once" where it can, and tests the count where it can't.
-- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. `Shared[T]` keeps this by a type rule: a cycle of strong `Shared` links is a type error, and a link back is a `Weak[T]` (section 10.6). A `Shared`'s block is freed like any other when its count reaches zero, and first cuts its `Weak` links.
+- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. `Shared[T]` keeps this at the writes that could break it: a `mutate` may store a strong `Shared` link only where it doesn't make a block reach itself, and a link that would close a loop must be a `Weak[T]` (section 10.6). A `Shared`'s block is freed like any other when its count reaches zero, and first cuts its `Weak` links.
 
 ### 10.2 Layout
 
@@ -2611,7 +2659,7 @@ Tried in the lab (#752) and kept, to be built late: nothing in std or the compil
 - `s.weak()` gives a `Weak[T]`, which doesn't keep the value alive; `w.shared()` gives `Option[Shared[T]]`, `None` once the value is gone.
 - Both are invariant in `T`. A type holding a `Shared` or a `Weak` has no `==` and no hash; `same(a, b)` says whether two handles share one value.
 - A type holding a `Shared` or a `Weak` can't cross tasks: it can't be captured by a `spawn`, sent, or be a task's result. The check goes by type. State shared between tasks is an actor's; read-only state is `frozen`.
-- A cycle through strong `Shared` links is a type error naming the cycle and suggesting the `Weak` field; a link to many is preferred.
+- **Forward and back links** aren't told apart by type: a tree's `Node { children: List[Shared[Node]], parent: Option[Weak[Node]] }` is allowed, though `Node` reaches `Node` through a strong link. What matters is each write. A `mutate` that stores a strong link from block `a` to block `b` holds the obligation that `b` doesn't reach `a`, so a link down a tree is fine and a link back up must be the `Weak` one. `verify` proves it where it can (a fresh child reaches nothing); elsewhere the write checks it, walking from `b`, and panics on a cycle, naming the link to make `Weak`.
 - **What verification knows.** A snapshot is a valid value of `T`, refinement included, and the same until the next write. A write is a `mutate`, or a call that may reach one: "may write a `Shared[T]`" is inferred from bodies, since a handle copies and a `mut` mark on it doesn't cover every write. `mutate` must put back a valid `T`.
 
 ### 10.7 `Owned[T]` (to try in the lab)
@@ -2619,7 +2667,7 @@ Tried in the lab (#752) and kept, to be built late: nothing in std or the compil
 Decided in direction by the user (2026-11-30; IDEAS.md on #734), not yet tried. Counting stays the default. `Owned[T]` is ownership asked for on the few values that need it, as C++'s `unique_ptr` or Rust's `Box`: a borrow check on those values only.
 
 ```strata
-buf: Owned[Bytes] := Owned(read_file(path)!)
+buf: Owned[Bytes] = Owned(read_file(path)!)
 alias := buf                  // error: `buf` is `Owned`: write `move buf`
 total := checksum(buf)        // borrowed: buf is still yours
 compress(mut buf)             // changed in place
@@ -2717,12 +2765,12 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 | `Packed[T]` (a parameter) | a pointer to its first element; its length is another parameter, tied to it by a `requires` (`requires n == len(a)`) |
 | `Result[T, ForeignError]` (a result) | `T`, with C++'s exceptions caught by a wrapper the compiler generates and given as `Err` |
 
-- `Int` doesn't cross: its size isn't fixed. Lists, records and sums don't cross either, except in core's own runtime declarations, which pass values as compiled code holds them.
+- `Int` doesn't cross: its size isn't fixed. A record whose fields all cross crosses as a C `struct`, laid out as C lays it out, by value or, as a `mut` parameter, by pointer; this is how section 11.2 reads a C `struct`. Lists, other records and sums don't cross, except in core's own runtime declarations, which pass values as compiled code holds them.
 - A `String` or `Bytes` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer. Its length has the C type the header gives it: a `size_t`, or an `int` (as `sqlite3_bind_text` takes), for which the call adds `requires byte_len(text) < 2 ** 31`.
 - A `CString` argument is the string copied with a NUL added. `CString` is core's `String where !it.contains("\0")`: the refinement holds at each call, proven by `verify` or else checked at run time. A wrapper that tests for a NUL and returns an error, as std's do, makes it provable.
 - A string result of a known length comes back through `mut` parameters for its pointer and length. The C side keeps its buffer, which Strata copies.
 - **Foreign memory as `Owned`** (to try, section 10.7): a C or GPU buffer or a mapped file may be an `Owned[T]`, freed at its owner's last use with no count.
-- **Handles and `Resource`.** A handle is opaque: Strata passes it back and never frees it. A handle type may have methods and operators of its own, given in its module. A handle that must be freed implements core's `Resource` trait (module `core.resource`, in the prelude), whose one method is `close(self)`: it takes the value, so nothing can use it after. std.net's streams close the same way. Section 9.3's duty to close then applies to it: a block holding one must close it, return it or give it to a task on every path, and `edit` checks this. `Sender` is a `Resource` too.
+- **Handles and `Resource`.** A handle is opaque: Strata passes it back and never frees it. A handle type may have methods and operators of its own, given in its module. A handle that must be freed implements core's `Resource` trait (module `core.resource`, in the prelude), whose one method is `close(self)`: it takes the value, so nothing can use it after. It is called on a value the block owns (a local, or one returned to it), never on a borrowed parameter: a helper that closes what it is given takes it by `move` (section 10.7), and until that is built, returns it for its caller to close. std.net's streams close the same way. Section 9.3's duty to close then applies to it: a block holding one must close it, return it or give it to a task on every path, and `edit` checks this. `Sender` is a `Resource` too.
 - **Marks.** `blocking` sends the calls to a helper thread (section 9.13). `pure` promises the function has no effect outside its result: no I/O, no global state, the same result for the same arguments. A function calling only `pure` externs can be pure (section 6.9). Neither mark is checked: each is the C author's promise, as `noalloc` is. `pure` is a bit of the extern's `flags` (section 4.4).
 - **Contracts.** An extern's `requires` are proven at each call, as any function's. Its `ensures` are trusted, and are listed by `strata verify --assumed`. `verify` fuzzes the `ensures` of `pure` externs only, each as a target of its own built with the package's `[native]` C, against random arguments meeting the `requires`. It never runs any other extern, since it can't know what the C writes or deletes. A non-`pure` extern's `ensures` are checked after each call instead.
 - The C side is compiled from the package's `[native]` sources or linked from its `link` libraries. Core's runtime is linked into every program.
@@ -2741,7 +2789,7 @@ zod = { ts = "zod" }
 ```strata
 from numpy use Numpy
 
-fn spread(cap np: Numpy, xs: List[f64]) -> f64 {
+fn spread(cap np: Numpy, xs: List[f64]) -> Result[f64, PythonError] {
   np.std(xs)
 }
 ```
@@ -2749,7 +2797,7 @@ fn spread(cap np: Numpy, xs: List[f64]) -> f64 {
 - `[foreign]` in `strata.toml` names foreign libraries as dependencies. `use` and `from … use` import one by its name, as any dependency (section 5.2).
 - **Bindings.** The compiler reads the library's own declarations and writes a **binding**: a package of Strata declarations, with the library's own docs (header comments, rustdoc, docstrings, TSDoc) as their `///` docs. It is cached, stamped by the library's version and the notes (below). Nothing in it is written by hand.
 - **A binding is read like any package.** `strata view sqlite -k fn` lists every function sqlite3 offers, with its signature and doc; `strata view sqlite -k type` its types; `strata view numpy.linalg` one module. What `view` shows is exactly what a program can call.
-- Names follow section 5.6 in the binding (`sqlite3_stmt` is the type `Sqlite3Stmt`), and each keeps its foreign name as the symbol. A simple `#define` is a function of no arguments. A binding's doc is the first paragraph of the library's.
+- Names follow section 5.6 in the binding (`sqlite3_stmt` is the type `Sqlite3Stmt`), and each keeps its foreign name as the symbol. A foreign name that is a Strata keyword takes a leading `_`, as fields do (`np._where`, `_type`); the symbol called is unchanged. A simple `#define` is a function of no arguments. A binding's doc is the first paragraph of the library's.
 - The capability is named after the library; when that name is one of the library's own types (the crate `regex` and its `Regex`), it is followed by `Library`: `RegexLibrary`.
 - **A foreign library is a capability.** Its binding defines a capability type named after it (`Numpy`), and its functions are that type's methods. `main` and tests ask for it like any capability, and a test can mock it. Its `pure` functions are plain functions of the binding and need no capability.
 - **How each language is read and called:**
@@ -2758,14 +2806,14 @@ fn spread(cap np: Numpy, xs: List[f64]) -> f64 {
 |---|---|---|---|
 | C | the headers, by clang | in the program | as section 11.1; `struct` → record, `enum` → sum, simple `#define` → constant, a pointer to an opaque struct → handle |
 | Rust | the crate's public API | in the program, through glue the compiler generates and cargo builds | `struct` → record, `enum` → sum, `Option`, `Result`, `Vec`, `String`, `&str`, `&[T]` → their Strata forms, borrowed where Rust borrows; any other type (generic, with lifetimes, a trait object) → a handle |
-| Python | signatures, type hints, `.pyi` stubs | embedded, the interpreter served by an actor `on: OwnThread` | `int`, `float`, `str`, `bytes`, `list`, `dict`, `tuple`, `None`, dataclasses → their Strata forms; a buffer of numbers (NumPy) is lent without a copy; anything else → a Python object handle |
+| Python | signatures, type hints, `.pyi` stubs | embedded, the interpreter served by an actor `on: OwnThread` | `int`, `float`, `str`, `bytes`, `list`, `dict`, `tuple`, `None`, dataclasses → their Strata forms; a `Packed` argument is lent to Python as a buffer, without a copy; anything else, a NumPy array among them, → a Python object handle |
 | TypeScript | the `.d.ts` files | in a Node worker process | data as JSON; class instances → handles |
 
   - A Python `int` crosses as `Int`: both are unbounded.
   - A call that raises an exception, or a result that isn't of its declared type, gives `Err` of the library's error type.
   - Typed Python results need type hints or `.pyi` stubs: NumPy's functions carry no hints at run time, so without its stubs every result is a `PyObject`. An attribute that appears only after a call (`coef_` after `fit`) is read from the class's documented attributes.
 - `isolated = true` in a Python dependency's entry runs it in a worker process instead, with values as JSON: a crash in a Python extension then ends the worker, not the program.
-- **Notes.** A library's declarations don't say which calls block, which are pure, which function frees a handle, or what a function promises. The binding's defaults are the safe ones: not `pure` (never fuzzed), not `blocking` (in place, reported by `--stalls`), handles never freed. A package states what the library doesn't in its module `foreign.NAME` (`foreign/sqlite.strata`), in Strata:
+- **Notes.** A library's declarations don't say which calls block, which are pure, which function frees a handle, or what a function promises. The binding's defaults are the safe ones: not `pure` (never fuzzed), not `blocking` (in place, reported by `--stalls`), handles never freed. A package states what the library doesn't in its module `notes.NAME` (`notes/sqlite.strata`), in Strata:
 
 ```strata
 //! What sqlite3's header doesn't say.
@@ -2826,7 +2874,7 @@ fn fitted_slopes(cap sk: Sklearn, x: List[List[f64]], y: List[f64]) -> Result[Li
   - Rust's `std::ops` traits, `PartialEq`, `PartialOrd`, `Display` and `Iterator` map the same way.
 - **Lifetime.** A Python or Rust handle is counted like any Strata block (section 10.1). When the last reference goes, the binding releases the Python reference, or runs the Rust `Drop`. No `close` is written. A C handle is never freed by Strata: it is a `Resource` when a note names its `close` (section 11.1), since a header doesn't say who frees what.
 - **Across tasks.**
-  - Every Python object lives in the interpreter, on its `OwnThread` actor. A call on a handle, from any task, is a request to that actor, and the calling task parks until the answer comes. Any task may hold a Python handle.
+  - Every Python object lives in the interpreter, on its `OwnThread` actor. A call on a handle, from any task, is a request to that actor, and the calling task parks until the answer comes. Any task may hold a Python handle. A handle given to another task is a new handle on the same object (the actor takes one more Python reference), counted and released by that task alone, so no count is shared between threads.
   - A Rust handle may be given to another task only if its type is `Send`, which rustdoc states. Otherwise it stays in the task that made it.
   - A C handle may be given to another task unless a note says otherwise.
   - TypeScript objects live in the worker, and calls are requests to it, as for Python.
@@ -2922,7 +2970,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
   Each name means the same in every language: `Positive` never includes 0. `NonEmpty[T]` is `List[T] where len(it) > 0`, and `NonEmptyString` is `String where byte_len(it) > 0`.
 - `Bool` is the sum of the atoms `True` and `False`, written `true` and `false`. `()` is the empty tuple.
 - `Option[T]` is `Some(T) | None`, `Result[T, E]` is `Ok(T) | Err(E)`, `Never` is the empty sum, and `Type` the type of types (section 6.1).
-- **Types as values.** A `Type` has `name`, `parameters`, and `kind`: `Record` with its `fields`, `Sum` with its `members`, or one of the built-in kinds. A field is `{ name: String, _type: Type, public: Bool }`. Type functions (`Patch[T]`, section 6.7) read these while compiling.
+- **Types as values.** A `Type` has `name`, `parameters`, and `kind`: `Record` with its `fields`, `Sum` with its `members`, or one of the built-in kinds. A field is `{ name: String, _type: Type, public: Bool, default: Option[Expression] }`, as section 3.6's `Field` is. Type functions (`Patch[T]`, section 6.7) read these while compiling.
 - **Logic only.** `for_all((x: T) -> p)` and `exists((x: T) -> p)` state quantified facts in contracts and laws (section 8.4, `witness`). They have no run-time meaning, and code outside contracts and laws can't call them.
 
 ### 12.3 Operator traits, equality and order
@@ -2967,13 +3015,13 @@ trait Hash: Eq {
 ```
 
 - **The operators:** `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Pow`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, written as section 2.5's table says. A binary one is declared `trait Add[Right = Self, Output = Self]`, so its `Right` and `Output` are `Self` unless an impl names them: `impl Mul[s64, Money] for Money` is `Money * s64` giving `Money`. A type has at most one impl of an operator trait per `Right`: `Output` is decided by `Self` and `Right`, so `x + 1` always has one meaning. `Neg` has one method, `neg(self) -> Self`.
-- `Index` is `[ ]` (section 2.5). Its key may be any type: an integer, a string, a range, or a tuple of them, which several indices give (`m[i, j]`, `a[0, 1..3]`); a type implements `Index` once per key type it takes. A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
+- `Index` is `[ ]` (section 2.5). A `List`, a `String`'s parts and a `Packed` implement it for every integer type, so `xs[0]` and `xs[i]` with `i: u32` both work, each requiring the key in range. Its key may be any type: an integer, a string, a range, or a tuple of them, which several indices give (`m[i, j]`, `a[0, 1..3]`); a type implements `Index` once per key type it takes. A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
 - `Ord`'s `gt` and `ge` are written from `lt` and `le` the same way. `Eq`, `Hash`, `Debug` and `Display` have a structural impl for every type (section 6.6); `Ord` has none, and is written or derived.
 - A float's `Eq` and `Ord` are IEEE's, which with finite values only are an equivalence and a total order (section 7.3).
 
 ### 12.4 Numbers
 
-- **Conversions** are named by the target type: `s8(x)` … `u64(x)`, `f16(x)`, `bf16(x)`, `f32(x)`, `f64(x)`, `Int(x)`, `Real(x)`. Each gives a plain value when every value of the argument's type fits (its refinement included), and `Result[_, OutOfRange]` otherwise (section 7.3).
+- **Conversions** are core's one overload: `elaborate` picks the one for the argument's type, refinement included, as it picks an operator's impl, and the result type comes with it. They are named by the target type: `s8(x)` … `u64(x)`, `f16(x)`, `bf16(x)`, `f32(x)`, `f64(x)`, `Int(x)`, `Real(x)`. Each gives a plain value when every value of the argument's type fits (its refinement included), and `Result[_, OutOfRange]` otherwise (section 7.3).
 - Floats to integers: `truncated_s64(x)`, `rounded_s64(x)`, `floor_s64(x)`, `ceiling_s64(x)` and the same for every integer target, each a `Result[_, OutOfRange]`.
 - **Named arithmetic** on machine integers, for when overflow is wanted: `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `saturating_add`, `saturating_sub`, `saturating_mul`, `checked_add`, … (giving `Option`), `rotate_left`, `rotate_right`, and `wrap_u8(x)` … to keep an integer's low bits.
 - On floats: `sqrt`, `abs`, `min`, `max`, `floor`, `ceiling`, `exp`, `ln`, `sin`, `cos` and the like, each with the obligation that its result is finite.
@@ -3126,7 +3174,7 @@ Every command behaves in one of two ways, decided when it starts:
 
 **Exit codes.** 0 when there is nothing to report; 1 for findings (an error, a refuted or unproven obligation under `--require proven`, a failing test, a certificate that doesn't replay); 2 for a mistake in the command itself; 130 when a picker or the editor is given up.
 
-**Reader settings** live in `~/.config/strata/settings.toml`, never in a package: the notations of section 2.4, the indentation and the line width, `types` and `core` (section 2.10), colours, the pager. A command's flags override them for that command.
+**Reader settings** live in `~/.config/strata/settings.toml`, never in a package: the notations of section 2.4, the indentation and the line width, `types` and `core` (section 2.10), how conflicts are shown (`conflicts`: `markers` or `block`, section 4.9), colours, the pager. A command's flags override them for that command.
 
 ### 14.2 Reading code
 
@@ -3187,7 +3235,7 @@ Every command behaves in one of two ways, decided when it starts:
 
 **`run [NAME] [ARGUMENTS]`** builds what is needed and runs `main`, or a function given its arguments as code, checked against its parameters' types. `--trace` shows each call and result. `--debug` turns `dbg` on (section 2.8). `--copies`, `--stalls` and `--memory` report copies made between tasks (section 9.6), calls that held a carrier (section 9.13), and memory per place.
 
-**`main`** is `fn main(…)`, taking the capabilities it needs (section 13.1) as `cap` parameters, and returning `()` or `Result[(), E]` with `E` an `Error`. The program exits with 0 when `main` returns, 1 when it returns an `Err` (its message and trace on standard error), and 2 on a panic or a deadlock (the report on standard error).
+**`main`** is `fn main(…)`, taking the capabilities it needs (section 13.1) as `cap` parameters, and returning `()` or `Result[(), E]` with `E` an `Error`. The program exits with 0 when `main` returns, 1 when it returns an `Err` (its message and trace on standard error), and 3 on a panic or a deadlock (the report on standard error), so a program's exit codes never meet `strata`'s own usage error, 2.
 
 ### 14.6 Packages and git
 
@@ -3209,8 +3257,8 @@ law edit_all_or_nothing(before: Package, text: String)
   holds edit(before, text) is Err ==> files_after(before, text) == files(before)
 
 // a rename changes one name and no hash but the renamed definition's text hash
-law rename_one_entry(p: Package, old, new: Name, d: Definition)
-  holds code_hash(rename(p, old, new), d) == code_hash(p, d)
+law rename_one_entry(p: Package, from_name, to_name: Name, d: Definition)
+  holds code_hash(rename(p, from_name, to_name), d) == code_hash(p, d)
 
 // a picker, given up, changes nothing
 law picker_given_up(command: Command, p: Package)
