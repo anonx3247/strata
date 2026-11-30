@@ -5,7 +5,7 @@
 use mir.{
   Program, Routine, BasicBlock, Instruction, Operation, ValueType, Kind, Plain, Counted, Word, Nothing,
   WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, Replace, PartAddress,
-  ReadSlot, WriteSlot, SwapSlot, SlotAddress, Same, Take, Unique, CallNamed, CallAddress, Dup, Drop, Retain, Release,
+  ReadSlot, WriteSlot, SwapSlot, SlotAddress, Take, Unique, CallNamed, CallAddress, Dup, Drop, Retain, Release,
   ReturnValue, ReturnNothing, Unreachable,
   is_counted, successors, counts_balance, owning_routines,
 }
@@ -270,59 +270,71 @@ fn complete_kinds(_results: Dict[String, Kind], _routine: Routine) -> Facts {
         match instruction.operation {
           ReadSlot { slot } => {
             if values.contains(own) && !slots.contains(slot) {
-              mut slots.insert(slot, kind_at(values, own))
+              kind := kind_at(values, own)
+              mut slots.insert(slot, kind)
               changed = true
             }
             if slots.contains(slot) && !values.contains(own) {
-              mut values.insert(own, kind_at(slots, slot))
+              kind := kind_at(slots, slot)
+              mut values.insert(own, kind)
               changed = true
             }
           },
           WriteSlot { slot, value } => {
             if values.contains(value) && !slots.contains(slot) {
-              mut slots.insert(slot, kind_at(values, value))
+              kind := kind_at(values, value)
+              mut slots.insert(slot, kind)
               changed = true
             }
             if slots.contains(slot) && !values.contains(value) && !never.contains(value) {
-              mut values.insert(value, kind_at(slots, slot))
+              kind := kind_at(slots, slot)
+              mut values.insert(value, kind)
               changed = true
             }
           },
           SwapSlot { slot, value } => {
             if values.contains(value) && !slots.contains(slot) {
-              mut slots.insert(slot, kind_at(values, value))
+              kind := kind_at(values, value)
+              mut slots.insert(slot, kind)
               changed = true
             }
             if values.contains(own) && !slots.contains(slot) {
-              mut slots.insert(slot, kind_at(values, own))
+              kind := kind_at(values, own)
+              mut slots.insert(slot, kind)
               changed = true
             }
             if slots.contains(slot) && !values.contains(value) && !never.contains(value) {
-              mut values.insert(value, kind_at(slots, slot))
+              kind := kind_at(slots, slot)
+              mut values.insert(value, kind)
               changed = true
             }
             if slots.contains(slot) && !values.contains(own) {
-              mut values.insert(own, kind_at(slots, slot))
+              kind := kind_at(slots, slot)
+              mut values.insert(own, kind)
               changed = true
             }
           },
           Replace { value, .. } => {
             if values.contains(value) && !values.contains(own) {
-              mut values.insert(own, kind_at(values, value))
+              kind := kind_at(values, value)
+              mut values.insert(own, kind)
               changed = true
             }
             if values.contains(own) && !values.contains(value) && !never.contains(value) {
-              mut values.insert(value, kind_at(values, own))
+              kind := kind_at(values, own)
+              mut values.insert(value, kind)
               changed = true
             }
           },
           Unique { value, .. } => {
             if values.contains(value) && !values.contains(own) {
-              mut values.insert(own, kind_at(values, value))
+              kind := kind_at(values, value)
+              mut values.insert(own, kind)
               changed = true
             }
             if values.contains(own) && !values.contains(value) && !never.contains(value) {
-              mut values.insert(value, kind_at(values, own))
+              kind := kind_at(values, own)
+              mut values.insert(value, kind)
               changed = true
             }
           },
@@ -588,10 +600,10 @@ fn release_of(_kind: Kind) -> String {
 /// Takes a slot's word out, leaving it holding nothing, and owes a drop of the word.
 fn let_go(_facts: Facts, mut _r: Rewrite, _slot: Int) {
   zero := add(mut _r, Word, WordConstant { value: 0 })
-  old := add(mut _r, Word, SwapSlot { slot: _slot, value: zero })
+  former := add(mut _r, Word, SwapSlot { slot: _slot, value: zero })
   kind := kind_at(_facts.slots, _slot)
-  mut _r.made.insert(old, kind)
-  mut _r.drops.push(Drop { value: old, release: release_of(kind) })
+  mut _r.made.insert(former, kind)
+  mut _r.drops.push(Drop { value: former, release: release_of(kind) })
 }
 
 /// One block with its count operations. `start` holds the followed slots that may hold a value where it starts, `after` those live where it ends; the next free value index goes in and out through `values`.
@@ -604,7 +616,8 @@ fn counted_block(_facts: Facts, _routine: Routine, _block: BasicBlock, _start: D
       ReadSlot { slot } => {
         if followed(_facts, slot) {
           mut last.insert(slot, position)
-          mut reads.insert(slot, (reads.get(slot) or 0) + 1)
+          seen := (reads.get(slot) or 0) + 1
+          mut reads.insert(slot, seen)
         }
       },
       WriteSlot { slot, .. } => {
@@ -642,10 +655,10 @@ fn counted_block(_facts: Facts, _routine: Routine, _block: BasicBlock, _start: D
         if _facts.slots.contains(slot) && !_facts.lent.contains(slot) {
           give(_facts, mut r, value)
           if _facts.pinned.contains(slot) || holds_now(held, slot) {
-            old := add(mut r, Word, SwapSlot { slot, value })
+            former := add(mut r, Word, SwapSlot { slot, value })
             kind := kind_at(_facts.slots, slot)
-            mut r.made.insert(old, kind)
-            mut r.drops.push(Drop { value: old, release: release_of(kind) })
+            mut r.made.insert(former, kind)
+            mut r.drops.push(Drop { value: former, release: release_of(kind) })
           } else {
             mut r.instructions.push(instruction)
           }

@@ -281,7 +281,7 @@ pub fn function_fits(_program: Program, _function: Routine) -> Bool {
 }
 
 /// Whether a slot is among those that may hold a value at a point of a routine: the ones `held` gives `true`.
-pub fn holds(_held: Dict[Int, Bool], _slot: SlotIndex) -> Bool {
+pub fn may_hold(_held: Dict[Int, Bool], _slot: SlotIndex) -> Bool {
   _held.get(_slot) or false
 }
 
@@ -305,13 +305,13 @@ fn held_step(_routine: Routine, mut _held: Dict[Int, Bool], _operation: Operatio
     SwapSlot { slot, value } => {
       if is_counted(slot_kind(_routine, slot)) {
         now := is_counted(value_kind(_routine, value))
-        if holds(_held, slot) != now {
+        if may_hold(_held, slot) != now {
           mut _held.insert(slot, now)
         }
       }
     },
     SlotAddress { slot } => {
-      if is_counted(slot_kind(_routine, slot)) && !holds(_held, slot) {
+      if is_counted(slot_kind(_routine, slot)) && !may_hold(_held, slot) {
         mut _held.insert(slot, true)
       }
     },
@@ -338,7 +338,7 @@ fn held_at_starts(_routine: Routine) -> List[Dict[Int, Bool]] {
         mut known := starts.get(target) or Dict {}
         mut grew := false
         for slot in held.keys() {
-          if holds(held, slot) && !holds(known, slot) {
+          if may_hold(held, slot) && !may_hold(known, slot) {
             mut known.insert(slot, true)
             grew = true
           }
@@ -357,7 +357,8 @@ fn held_at_starts(_routine: Routine) -> List[Dict[Int, Bool]] {
 /// Adds `change` to the holders a block has of a counted value.
 fn credit(_routine: Routine, mut _credits: Dict[Int, Int], _value: ValueIndex, _change: Int) {
   if is_counted(value_kind(_routine, _value)) {
-    mut _credits.insert(_value, (_credits.get(_value) or 0) + _change)
+    now := (_credits.get(_value) or 0) + _change
+    mut _credits.insert(_value, now)
   }
 }
 
@@ -388,7 +389,7 @@ fn block_balances(_owning: Set[String], _routine: Routine, _block: BasicBlock, _
       },
       WriteSlot { slot, value } => {
         if is_counted(slot_kind(_routine, slot)) {
-          if holds(held, slot) {
+          if may_hold(held, slot) {
             return false
           }
           credit(_routine, mut credits, value, -1)
@@ -441,7 +442,7 @@ fn block_balances(_owning: Set[String], _routine: Routine, _block: BasicBlock, _
   }
   if returns {
     for slot in held.keys() {
-      if holds(held, slot) {
+      if may_hold(held, slot) {
         return false
       }
     }
