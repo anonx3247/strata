@@ -18,6 +18,9 @@ pub type Set[T] =
   | SetOf
   with { items: List[T], table: s64 }
 
+/// A list with at least one element.
+pub type NonEmpty[T] = List[T] where len(it) > 0
+
 /// `start..end`: from `start` up to `end`, without it.
 pub type Range[T] = { pub start: T, pub end: T }
 
@@ -638,5 +641,38 @@ impl[K, V] Eq for Dict[K, V] {
 impl[T] Eq for Set[T] {
   fn eq(self, other: Set[T]) -> Bool {
     self.len() == other.len() && self.items.all(item -> other.contains(item))
+  }
+}
+
+impl Range[Int] {
+  /// The number of integers in the range.
+  pub fn len(self) -> Natural {
+    if self.end < self.start {
+      0
+    } else {
+      self.end - self.start
+    }
+  }
+  /// Whether the range holds a number.
+  pub fn contains(self, _number: Int) -> Bool {
+    self.start <= _number && _number < self.end
+  }
+  /// Whether a test holds of every number of the range.
+  pub fn all(self, _test: (Int) -> Bool) -> Bool {
+    for number in self {
+      if !_test(number) {
+        return false
+      }
+    }
+    true
+  }
+  /// Whether a test holds of some number of the range.
+  pub fn any(self, _test: (Int) -> Bool) -> Bool {
+    for number in self {
+      if _test(number) {
+        return true
+      }
+    }
+    false
   }
 }

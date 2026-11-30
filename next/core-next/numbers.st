@@ -115,6 +115,36 @@ impl Ord for Int {
   }
 }
 
+impl BitAnd for Int {
+  fn bit_and(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl BitOr for Int {
+  fn bit_or(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl BitXor for Int {
+  fn bit_xor(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Shl for Int {
+  fn shl(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
+impl Shr for Int {
+  fn shr(self, other: Int) -> Int {
+    ?primitive
+  }
+}
+
 impl Int {
   /// The smaller of two.
   pub fn min(self, _other: Int) -> Int {

@@ -1,9 +1,8 @@
 //! Lowering: a program of stored packages to the mid-level IR. Each function is compiled for the types it is used with; every value is a word; a record, a tuple and a member with contents are blocks whose first word is a tag; an atom is its tag.
 
 use tree.{
-  Module, ModulePath, Key, Id, Definition, Expression, ExpressionForm, Parameter, Argument, FieldValue,
-  Statement, Pattern, FieldPattern, Arm, Contract, Target, LiteralNumber,
-  TypeDefinition, Constant,
+  Module, ModulePath, Key, Id, Definition, Expression, Parameter, Argument, FieldValue,
+  Statement, Pattern, FieldPattern, Arm, Target,   TypeDefinition, Constant,
   Integer, Text, Local, Global, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral,
   FieldAccess, TupleElement, Block, If, Match, Return, Break, Continue, And, Or, Implies, Iff, Not, Is, It, Comptime,
   RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole, Refinement, TypeApplication,
@@ -12,21 +11,21 @@ use tree.{
   Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives, ListPattern,
   Requires, Ensures,
 }
-use program.{Package, PackageModule, Problem}
+use program.{Package, Problem}
 use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode}
 use mir.{
   Program, Routine, ForeignFunction, ValueType, Word, Bit, well_formed,
-  WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress,
+  TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress,
   WrappingAdd, AndBits, Equal, LessSigned, LessOrEqualSigned, LessUnsigned,
   Jump, Branch, ReturnValue, Unreachable,
 }
 use mir_builder.{Builder, new_builder, emit, word, effect, constant, truth, new_block, new_slot, end_block, finish}
 use lower_index.{
-  Index, Entry, Home, ImplEntry, FunctionEntry, PrimitiveEntry, ForeignEntry, TraitMethodEntry, TypeEntry, MemberEntry, AtomEntry, ConstantEntry,
+  Index, Home, FunctionEntry, PrimitiveEntry, ForeignEntry, TraitMethodEntry, TypeEntry, MemberEntry, AtomEntry, ConstantEntry,
   build_index, module_text, key_text, tag_limit, head_key, core_key, entry_of, name_of,
 }
 use lower_layout.{FunctionLayout, Interface, PlacedType, interfaces, function_layouts, constant_value_start, impl_type_parameters, type_definition_parameters, type_value_start, field_types}
-use lower_numbers.{IntegerCall, RuntimeCall, SameWord, CheckedConversion, integer_primitive, integer_kind}
+use lower_numbers.{RuntimeCall, SameWord, CheckedConversion, integer_primitive, integer_kind}
 use lower_types.{RecordField, unknown_type, substituted, without_names, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
 
 /// Where a variable's word is: in a slot of its own, or at the address a slot holds (a `mut` parameter).

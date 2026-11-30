@@ -57,6 +57,9 @@ fn part(_text: String, _from: s64, _to: s64) -> String {
   value_of(copy)
 }
 
+/// A text with at least one byte.
+pub type NonEmptyString = String where byte_len(it) > 0
+
 /// Two texts, one after the other: what the backend builds a value's structural text with.
 pub fn joined_pair(_first: String, _second: String) -> String {
   join([_first, _second], "")
@@ -183,6 +186,14 @@ impl String {
   }
   pub fn replace(self, _old: String, _new: String) -> String {
     join(self.split(_old), _new)
+  }
+  /// The text `_count` times over.
+  pub fn repeat(self, _count: Int) -> String {
+    mut parts: List[String] = []
+    for _ in 0.._count {
+      mut parts.push(self)
+    }
+    join(parts, "")
   }
   /// -1, 0 or 1: the order of two texts by their bytes.
   pub fn compare(self, _other: String) -> Int {

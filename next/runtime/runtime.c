@@ -377,6 +377,13 @@ extern char **environ;
 static char **run_arguments;
 static size_t run_count, run_room;
 static word run_output, run_errors;
+static char *run_folder;
+
+// The folder the next program runs in; an empty text is the current one.
+word strata_run_folder(word folder) {
+  run_folder = text_length(folder) > 0 ? c_string(folder) : NULL;
+  return 0;
+}
 
 word strata_run_argument(word text) {
   if (run_count + 2 > run_room) {
@@ -426,6 +433,7 @@ word strata_run(word input) {
   posix_spawn_file_actions_adddup2(&actions, in, 0);
   posix_spawn_file_actions_adddup2(&actions, out, 1);
   posix_spawn_file_actions_adddup2(&actions, err, 2);
+  if (run_folder) posix_spawn_file_actions_addchdir(&actions, run_folder);
   pid_t child;
   int failed = posix_spawnp(&child, run_arguments[0], &actions, NULL, run_arguments, environ);
   posix_spawn_file_actions_destroy(&actions);
@@ -440,6 +448,7 @@ word strata_run(word input) {
   }
   waitpid(child, &status, 0);
   run_count = 0;
+  run_folder = NULL;
   run_output = file_text(out);
   run_errors = file_text(err);
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
@@ -447,3 +456,42 @@ word strata_run(word input) {
 
 word strata_run_output(void) { return run_output ? run_output : text_of("", 0); }
 word strata_run_errors(void) { return run_errors ? run_errors : text_of("", 0); }
+
+word strata_print_error_line(word text) {
+  fflush(stdout);
+  fwrite(text_bytes(text), 1, (size_t)text_length(text), stderr);
+  fputc('\n', stderr);
+  return 0;
+}
+
+// The value of an environment variable, or 0 when it is not set.
+word strata_environment(word name) {
+  char *value = getenv(c_string(name));
+  return value ? text_of(value, strlen(value)) : 0;
+}
+
+word strata_file_exists(word path) {
+  struct stat found;
+  return stat(c_string(path), &found) == 0;
+}
+
+word strata_remove_file(word path) {
+  char *name = c_string(path);
+  if (remove(name) != 0) return note_error("cannot be removed", name);
+  return 1;
+}
+
+// Makes a folder and the folders above it that are missing.
+word strata_make_folder(word path) {
+  char *name = c_string(path);
+  for (char *at = name + 1; *at; at++) {
+    if (*at == '/') {
+      *at = 0;
+      mkdir(name, 0777);
+      *at = '/';
+    }
+  }
+  struct stat found;
+  if (mkdir(name, 0777) != 0 && !(stat(name, &found) == 0 && S_ISDIR(found.st_mode))) return note_error("cannot be made", name);
+  return 1;
+}

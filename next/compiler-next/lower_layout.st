@@ -2,8 +2,7 @@
 
 use tree.{
   Definition, Expression, Parameter, TypeParameter, Contract,
-  Function, Impl, TypeDefinition, Constant, Test, Law,
-  RecordType, SumType, Named, Refinement,
+  Function, Impl, TypeDefinition, Constant,   RecordType, SumType, Named, Refinement,
 }
 use walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ContractNode, FieldNode}
 

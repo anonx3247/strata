@@ -377,3 +377,45 @@ extern c fn strata_run_errors() -> s64
 pub fn runtime_run_errors() -> s64 {
   strata_run_errors()
 }
+
+extern c fn strata_run_folder(_folder: s64) -> s64
+
+/// The folder the next program runs in; an empty text is the current one.
+pub fn runtime_run_folder(_folder: s64) -> s64 {
+  strata_run_folder(_folder)
+}
+
+extern c fn strata_print_error_line(_text: s64) -> s64
+
+/// Writes a text and a newline to standard error.
+pub fn runtime_print_error_line(_text: s64) -> s64 {
+  strata_print_error_line(_text)
+}
+
+extern c fn strata_environment(_name: s64) -> s64
+
+/// The value of an environment variable, or 0 when it is not set.
+pub fn runtime_environment(_name: s64) -> s64 {
+  strata_environment(_name)
+}
+
+extern c fn strata_file_exists(_path: s64) -> s64
+
+/// 1 when something is at a path, else 0.
+pub fn runtime_file_exists(_path: s64) -> s64 {
+  strata_file_exists(_path)
+}
+
+extern c fn strata_remove_file(_path: s64) -> s64
+
+/// 1, or 0 when the file can't be removed.
+pub fn runtime_remove_file(_path: s64) -> s64 {
+  strata_remove_file(_path)
+}
+
+extern c fn strata_make_folder(_path: s64) -> s64
+
+/// Makes a folder and the missing ones above it: 1, or 0.
+pub fn runtime_make_folder(_path: s64) -> s64 {
+  strata_make_folder(_path)
+}

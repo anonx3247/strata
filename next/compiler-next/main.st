@@ -25,6 +25,8 @@ use elaborate.{elaborate_package}
 
 use lab_backend.{emit}
 
+use backend.{build_llvm}
+
 /// A command line: `next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--
 /// ARGUMENTS]`.
 type Options = {
@@ -32,6 +34,10 @@ type Options = {
   folder: String,
   output: Option[String],
   core: Option[String],
+  /// `llvm` builds through the mid-level IR, LLVM and the C runtime; anything else through the lab backend.
+  backend: String,
+  /// The C runtime's source, for the LLVM backend.
+  runtime: Option[String],
   rest: List[String],
 }
 
@@ -47,6 +53,9 @@ fn main() -> Int {
   }
   if options.command == "check" {
     return 0
+  }
+  if options.backend == "llvm" {
+    return build_through_llvm(options, loaded)
   }
   text := lab_text(loaded) except messages {
     return failed(messages)
@@ -94,6 +103,41 @@ fn main() -> Int {
       } else {
         1
       }
+    },
+    Err(problem) => failed([program + ": " + problem]),
+  }
+}
+
+/// `build` and `run` through the LLVM backend: the executable `output`, beside its LLVM IR `output.ll`.
+fn build_through_llvm(_options: Options, _loaded: Loaded) -> Int {
+  if _options.command != "build" && _options.command != "run" {
+    return failed(["next: no command `" + _options.command + "` with the LLVM backend", usage()])
+  }
+  output := _options.output or {
+    match make_folder(_options.folder + "/.next") {
+      Ok(_) => (),
+      Err(problem) => return failed([problem]),
+    }
+    _options.folder + "/.next/program"
+  }
+  runtime := _options.runtime or { environment_variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
+  match build_llvm(_loaded.packages, runtime, output) {
+    Ok(_) => (),
+    Err(messages) => return failed(messages),
+  }
+  if _options.command == "build" {
+    return 0
+  }
+  program := if contains(output, "/") {
+    output
+  } else {
+    "./" + output
+  }
+  match run_program(program, _options.rest, "") {
+    Ok(finished) => {
+      print_line(finished.1)
+      print_error_line(finished.2)
+      Int(finished.0)
     },
     Err(problem) => failed([program + ": " + problem]),
   }
@@ -191,6 +235,8 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   mut folder := ""
   mut output: Option[String] = None
   mut core: Option[String] = None
+  mut backend := "lab"
+  mut runtime: Option[String] = None
   mut rest: List[String] = []
   mut expecting := ""
   mut after_dashes := false
@@ -203,9 +249,15 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
     } else if expecting == "--core" {
       core = argument
       expecting = ""
+    } else if expecting == "--backend" {
+      backend = argument
+      expecting = ""
+    } else if expecting == "--runtime" {
+      runtime = argument
+      expecting = ""
     } else if argument == "--" {
       after_dashes = true
-    } else if argument == "-o" || argument == "--core" {
+    } else if argument == "-o" || argument == "--core" || argument == "--backend" || argument == "--runtime" {
       expecting = argument
     } else if command == "" {
       command = argument
@@ -221,7 +273,7 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   if command == "" || folder == "" {
     return "a command and a folder are needed"
   }
-  Options { command, folder, output, core, rest }
+  Options { command, folder, output, core, backend, runtime, rest }
 }
 
 fn usage() -> String {
@@ -236,6 +288,8 @@ fn usage() -> String {
       "  run FOLDER -- ARGS      build, then run with ARGS",
       "",
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
+      "  --backend llvm          build through the mid-level IR, LLVM and the C runtime (with the core next/core-next)",
+      "  --runtime FILE          the C runtime's source (default: $NEXT_RUNTIME, else next/runtime/runtime.c)",
       "  The lab's strata is $NEXT_LAB_STRATA, else `strata`.",
     ],
     "\n",
