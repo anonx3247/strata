@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Strata: a language for working with agents</title>
-<meta name="description" content="An experimental programming language where types carry contracts that are proven, code is stored as its syntax tree, and every edit is checked before it is stored.">
+<meta name="description" content="An experimental programming language where types have contracts that are proven, code is stored as its syntax tree, and every edit is checked before it is stored.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
 <meta property="og:title" content="Strata: contracts proven as you write, for code written with agents">
-<meta property="og:description" content="An experimental language: types carry contracts that an SMT solver proves or a fuzzer tests, code is stored as its syntax tree, and every edit is checked before it is stored.">
+<meta property="og:description" content="An experimental language: types have contracts that an SMT solver proves or a fuzzer tests, code is stored as its syntax tree, and every edit is checked before it is stored.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://strata-lang.dev/">
 <meta name="twitter:card" content="summary">
@@ -24,6 +24,7 @@
   <nav>
     <a href="tour.html">Tour</a>
     <a href="/docs/">Docs</a>
+    <a href="spec.html">Spec</a>
     <a href="about.html">About</a>
     <a class="gh" href="https://github.com/anonx3247/strata">GitHub →</a>
   </nav>
@@ -34,7 +35,7 @@
     <div class="pitch">
       <div class="kicker rise" style="--d:0s">An experimental programming language</div>
       <h1 id="title">Strata</h1>
-      <p class="tag rise" style="--d:.5s">A language for working with agents. <span class="dim">Code that says what it means, checked and proven as it is written.</span></p>
+      <p class="tag rise" style="--d:.5s">A language for working with agents. <span class="dim">Contracts are proven, and code is stored as its syntax tree.</span></p>
 
       <div class="install rise" style="--d:.8s">
         <div class="install-bar"><span class="dots"><i></i><i></i><i></i></span><span>install</span></div>
@@ -48,7 +49,7 @@
       <div class="ctas rise" style="--d:1s">
         <a class="tour-btn" href="tour.html">
           <span class="big">Take the tour</span>
-          <span class="small">The ideas on real programs, every output recorded from the real CLI</span>
+          <span class="small">The ideas on real programs</span>
           <span class="arrow">→</span>
         </a>
         <div class="minor">
@@ -61,7 +62,7 @@
     <div class="showcase rise" style="--d:.6s">
       <div class="vtabs" id="tabs"></div>
       <div class="pane code"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="file">math.strata</span></div><div class="body" id="code"></div></div>
-      <div class="pane out"><div class="bar"><span class="title">$ strata verify</span><span class="count" id="badge"></span></div><div class="body wrap" id="out"></div></div>
+      <div class="pane out"><div class="bar"><span class="title">$ strata verify</span><span class="count illus">illustrative</span><span class="count" id="badge"></span></div><div class="body wrap" id="out"></div></div>
     </div>
   </section>
 
@@ -96,11 +97,11 @@
     <div class="qs">
       <details>
         <summary>How is this different from Dafny, F* or Liquid Haskell?</summary>
-        <p>The contracts are the same idea: refinement types, <code>requires</code> and <code>ensures</code>, checked by an SMT solver. Strata differs around them. Where the solver can't decide, a fuzzer runs the function against the contract, and the verdict says which of the two it came from. Code is stored as a syntax tree, so unfinished code with holes still checks, and every edit is checked before it is stored. And it is built to be used by agents, through a command line.</p>
+        <p>The contracts are the same idea: refinement types, <code>requires</code> and <code>ensures</code>, checked by an SMT solver. Strata adds three things around them. Where the solver can't decide, a fuzzer runs the function against the contract, and the verdict says which of the two it came from. Code is stored as a syntax tree, so unfinished code with holes still checks, and every edit is checked before it is stored. And it is built to be used by agents, through a command line.</p>
       </details>
       <details>
         <summary>And from Lean?</summary>
-        <p>Lean is a proof assistant and a programming language: it can prove nearly anything, with proofs that someone writes, usually with tactics. Strata aims lower and stays automatic. Its types are refinement types, not dependent types. The solver proves what it can without help, the fuzzer tests the rest, and a <code>lemma</code> or an <code>assert … by</code> is the hint you give when it needs one.</p>
+        <p>Lean is a proof assistant and a programming language: it can prove nearly anything, with proofs that someone writes, usually with tactics. Strata aims lower and stays automatic. Its types are refinement types. The solver proves what it can without help, the fuzzer tests the rest, and a <code>lemma</code> or an <code>assert … by</code> is the hint you give when it needs one.</p>
       </details>
       <details>
         <summary>And from Unison?</summary>
@@ -116,7 +117,7 @@
       </details>
       <details>
         <summary>How does an agent learn to use it?</summary>
-        <p><code>strata skill install</code> writes a short skill into the folders where coding agents look for them. It says that <code>.strata</code> files are binary, that code is read and changed through <code>strata</code>, and lists the commands. <a href="/docs/learn-strata/">Learn Strata in Y minutes</a> is the whole language as one valid file, written to be given to an agent.</p>
+        <p><code>strata skill install</code> writes a short skill into the folders where coding agents look for them. It says that <code>.strata</code> files are binary, that code is read and changed through <code>strata</code>, and lists the commands. <a href="/docs/learn-strata/">Learn Strata in Y minutes</a> is the language on one page, as one valid file, written to be given to an agent.</p>
       </details>
       <details>
         <summary>Which platforms does it run on?</summary>
@@ -132,7 +133,7 @@
   <section class="block start">
     <div class="kicker">Try it</div>
     <div class="links">
-      <a href="tour.html"><b>The tour →</b><span>The ideas on real programs, every output recorded from the CLI.</span></a>
+      <a href="tour.html"><b>The tour →</b><span>The ideas on real programs.</span></a>
       <a href="/docs/learn-strata/"><b>Learn Strata in Y minutes →</b><span>The language on one page, as one valid file. Give it to an agent before it writes Strata.</span></a>
       <a href="/docs/verification/"><b>Verification →</b><span>What <code>strata verify</code> proves, and how it says so.</span></a>
       <a href="about.html"><b>How it was built →</b><span>Built with agents in a week, and how the agents did with it.</span></a>
@@ -141,7 +142,7 @@
 
   <footer>
     <span>Strata is an experiment, built in the open.</span>
-    <span><a href="tour.html">Tour</a> · <a href="/docs/">Docs</a> · <a href="about.html">About</a> · <a href="https://github.com/anonx3247/strata">GitHub</a></span>
+    <span><a href="tour.html">Tour</a> · <a href="/docs/">Docs</a> · <a href="spec.html">Spec</a> · <a href="about.html">About</a> · <a href="https://github.com/anonx3247/strata">GitHub</a></span>
   </footer>
 </main>
 

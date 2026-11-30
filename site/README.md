@@ -2,7 +2,7 @@
 
 `index.html` is the landing page. It shows the install command (`INSTALL` at the top of `landing.js`), a link to the tour, and functions from `examples/math.strata` typed out with what `strata verify` reports for them (from `data/math.js`). `landing.css` and `landing.js` belong to it.
 
-`tour.html` presents Strata as slides. It opens with an illustration of how an agent works in a codebase of text files, then covers Strata's three ideas, each with recorded examples: types as contracts, proving over testing, and the code is the AST. It ends with a short overview of the rest of the language.
+`tour.html` presents Strata as slides. It opens with an illustration of how an agent works in a codebase of text files, then covers Strata's three ideas, each with examples (recorded from `strata`, or marked illustrative where the code is in the spec's syntax and the compiler doesn't run it yet): types as contracts, proving over testing, and the code is the AST. It ends with a short overview of the rest of the language.
 
 ```sh
 tools/bootstrap.sh                        # target/strata (or STRATA=… a strata installed)

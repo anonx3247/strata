@@ -149,14 +149,17 @@ function strataOut(out) {
 
 {
   const D = STRATA, L = D.landing, S = D.session;
+  // (the order system's outputs are illustrative: its code is shown in the spec's syntax)
   const pane = (title, body, { cls = '' } = {}) =>
-    `<div class="pane ${cls}"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">${esc(title)}</span></div><div class="body${cls.includes('term') ? ' wrap' : ''}">${body}</div></div>`;
+    `<div class="pane ${cls}"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">${esc(title)}</span>${cls.includes('term') && !cls.includes('rust') && (title === '~/shop' || title === '~/ledger') ? '<span class="count illus">illustrative</span>' : ''}</div><div class="body${cls.includes('term') ? ' wrap' : ''}">${body}</div></div>`;
   const run = (cmd, out) => cmdLine(cmd) + (out ? term(out) : '');
   const side = (cls, label, n, html) => `<div class="side ${cls}"><h4>${esc(label)} <span class="big-n">${esc(n)}</span></h4><div class="col">${html}</div></div>`;
 
   // ── contracts: the ledger ──
   // the Strata ledger as `strata view` printed it, in reading order: types, the trait (one law in full), the implementation's transfer
-  const defs = L.ledger.strata.split(/\n\n(?=\S)/);
+  // (in the spec's syntax: `ghost` for the lab's `model`, `holds` before a law's block; its output is then illustrative)
+  const specLedger = L.ledger.strata.replace(/^(\s*)model(\s)/gm, '$1ghost$2').replace(/^(\s*law \w+\(.*\)) \{$/gm, '$1 holds {');
+  const defs = specLedger.split(/\n\n(?=\S)/);
   const def = re => defs.find(d => re.test(d));
   const ledger = [def(/type Cents/), def(/type Account/), def(/^(\/\/\/.*\n)*trait Ledger/), 'impl Ledger for MemLedger { … }'].join('\n\n');
   // the Rust file with its implementation folded the same way
@@ -175,12 +178,12 @@ function strataOut(out) {
   const steps = [
     { tab: 'Read it', say: 'To find its way, an agent working in Rust reads the files. In Strata it asks for a view of the part it needs, at the level of detail it needs.',
       rust: [`${R.read.lines} lines`, pane('cat src/*.rs', hlRust(R.read.text), { cls: 'rust' })],
-      strata: ['9 lines', pane('~/shop', cmdLine('strata view slice:Order --level 0') + strataOut(D.orders.levels[0].trimEnd()), { cls: 'term' })],
-      graph: g => g.set(S[0].graph, { layout: every, focus: 'Order' }) },
+      strata: [`${D.orders.levels[0].trimEnd().split('\n').length} lines`, pane('~/shop', cmdLine('strata view slice:Line --level 0') + strataOut(D.orders.levels[0].trimEnd()), { cls: 'term' })],
+      graph: g => g.set(S[0].graph, { layout: every, focus: 'Line' }) },
     { tab: 'Fill a gap', say: 'A Rust <code>todo!()</code> compiles and says nothing about what is missing. A Strata hole is a task: the type to produce, what is in scope, the contract to meet. The edit that fills it is checked before it is stored.',
       rust: [`${R.fill.lines} lines changed`, pane('~/shop', run(R.fill.find.cmd, R.fill.find.out), { cls: 'term rust' }) + pane('git diff', rustDiff(R.fill.diff), { cls: 'rust' })],
       strata: ['1 hole filled', pane('~/shop', strataRun({ ...holes, out: D.orders.holes }) + '\n' + strataRun(fill), { cls: 'term' })],
-      graph: g => g.set(fill.graph, { layout: every, focus: 'refund', changed: new Set(['refund', 'test "refund keeps the handling fee"']) }) },
+      graph: g => g.set(fill.graph, { layout: every, focus: 'refund', changed: new Set(['refund', 'test refund_keeps_the_handling_fee']) }) },
     { tab: 'Check it', say: 'The Rust tests pass. Strata’s <code>verify</code> finds the order the test didn’t try: one worth less than the fee gets a negative refund. After the fix, <code>refund</code> is proven for every order.',
       rust: ['2 tests pass', pane('~/shop', run(R.fill.test.cmd, R.fill.test.out), { cls: 'term rust' })],
       strata: ['1 bug found, then proven', pane('~/shop', strataRun(bug) + '\n' + strataRun(fix), { cls: 'term' })],
