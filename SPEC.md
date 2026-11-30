@@ -1750,10 +1750,25 @@ Evaluation is strict, and goes left to right in the order the text is written:
 - **`Int`** and **`Natural`** are integers of any size; `Natural` panics below 0. **`Real`** holds exact rationals.
 - **Division.** `/` and `%` on integers are Euclidean: `a == b * (a / b) + a % b` and `0 <= a % b < |b|`, so `-7 / 2 == -4` and `-7 % 2 == 1`. Division by zero panics.
 - **Floats** (`f16`, `f32`, `f64`, `bf16`) hold finite values only. Each operation rounds to nearest, ties to even, as IEEE 754 does; one whose result would be NaN or infinite panics. So `==` is an equivalence and `<` a total order on floats, with `-0.0 == 0.0`.
-- Converting between number types is done by core's functions named after the target type (section 12), in three kinds:
+  - `f64`, `f32` and `f16` compute in their own format. `bf16` computes each operation in `f32` and rounds the result back to `bf16`.
+  - Each format's limits (an exact result at or past the overflow threshold rounds to infinity, so it panics; section 8 makes these the obligations):
+
+| format | largest | overflow threshold | relative error of one rounding | half the least subnormal |
+|---|---|---|---|---|
+| `f64` | 2^1024 − 2^971 | 2^1024 − 2^970 | 2^-53 | 2^-1075 |
+| `f32` | 2^128 − 2^104 | 2^128 − 2^103 | 2^-24 | 2^-150 |
+| `f16` | 65504 | 65520 | 2^-11 | 2^-25 |
+| `bf16` | 2^128 − 2^120 | 2^128 − 2^119 | 2^-8 | 2^-134 |
+
+  - A decimal literal rounds to its type's format; one that rounds to infinity is an error at edit.
+  - A float is shown as the shortest decimal that reads back as the same value in its format.
+  - Formats don't mix: `a + b` with an `f32` and an `f64` is an error; one is converted first.
+  - Tried in the lab (#760), kept.
+- Converting between number types is done by core's functions named after the target type (section 12): one name per target (`s8` … `u64`, `f16`, `bf16`, `f32`, `f64`), taking any number type. **Whether a value fits is decided by the argument's type alone, refinement included**: a literal's, a refined parameter's or local's, `len`'s (`u64 where it < 2 ** 62`). The conversions are of three kinds:
   - a value that always fits converts totally: `s64(x)` for an `x: u8`; `Real(x)` for a float, which is its exact value;
   - a value that may not fit returns a `Result`, with `Err(OutOfRange)` when it doesn't: `u8(300)` is `Err(OutOfRange)`, `u8(200)` is `Ok(200)`; `truncated_s64(3.7)` is `Ok(3)` and `rounded_s64(3.7)` is `Ok(4)`; `f32(x)` of an `f64` beyond `f32`'s range is an error, since it would be infinite. An integer may instead keep its low bits: `wrap_u8(300) == 44`;
-  - a value that only loses precision rounds to nearest, ties to even, and doesn't fail: `f64(x)` of a large `s64`, `f32(x)` of an `f64` in range, `f64(r)` of a `Real` in range.
+  - a value that only loses precision rounds to nearest, ties to even, and doesn't fail: `f64(x)` of a large `s64`, `f32(x)` of an `f64` in range, `f64(r)` of a `Real` in range. An integer within the target format's precision converts exactly.
+- `u8(x) except e` and `u8(x) or d` compile to a test and a branch: no `Result` is built.
 
 ### 7.4 Strings
 
@@ -2145,7 +2160,7 @@ How values are held in memory. None of it changes what a program computes (secti
 - No block is counted by two threads (section 9): counts are plain, never atomic.
 - A parameter is borrowed by default: a function that only reads it doesn't change its count. The compiler infers which parameters a function keeps.
 - A block held in one place only is changed in place by an update (`mut xs.push(x)`, `p.x = 1`), not copied. The compiler proves "held once" where it can, and tests the count where it can't.
-- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. (`Shared[T]`, to try, keeps this with `Weak[T]`: section 6.11.)
+- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. `Shared[T]` keeps this by a type rule: a cycle of strong `Shared` links is a type error, and a link back is a `Weak[T]` (section 10.6). A `Shared`'s block is freed like any other when its count reaches zero, and first cuts its `Weak` links.
 
 ### 10.2 Layout
 
@@ -2153,6 +2168,7 @@ How values are held in memory. None of it changes what a program computes (secti
 - A record small enough is held in registers or inline, with no block of its own. An `Option` of a block is a pointer that may be null.
 - A `List` holds its elements one after another. A `String` holds its UTF-8 bytes.
 - A task's stack is reserved with a guard page and committed only as deep as the task goes (section 9.10). Values on it are freed when their frame ends.
+- A `Shared[T]` handle points to a block holding a state word, the value and a pointer to its link block. A `Weak[T]` points to the link block, two words holding the `Shared` block's address, made at the first `weak()`, so a `Shared` that never gives one out has none. A snapshot is a counted read; `mutate` moves the value out and back.
 - Which of these each layer builds is in REBUILD.md (L4, L7). The layout is never visible to a program.
 
 ### 10.3 Arenas
@@ -2168,12 +2184,13 @@ for req in requests {
 ```
 
 - `arena { body }` runs its body with everything it makes going into one region, freed all at once when the body ends.
-- **In:** a value from outside used inside isn't copied. The arena adds one to its count and keeps it on the arena's list, and gives those counts back when it ends. An arena belongs to one task, so these are counts of the same thread.
-- **Out:** a value leaves an arena only by copy: its result, a value it returns or breaks with, and every value stored into a place outside it (an outer variable, an element or field of one, a `Shared` box), which is made outside the arena. Nothing outside an arena ever points into it.
-- **Changes to outer values are safe.** A `mut` update makes the variable hold a new value; it never changes a value someone else holds. A value the arena took a count on is held at least twice, so an update to it inside the arena makes a new value outside, and the arena keeps the old one it took. No other task can reach these values (section 10.5), and code outside the arena doesn't run while its body does.
+- **In:** a value from outside used inside isn't copied. When a pointer to an outside block is stored into one of the arena's blocks, a write barrier on those stores adds one to the outside block's count and puts it on the arena's list; the arena gives those counts back when it ends. Only stores into an arena's blocks pay: counting elsewhere is unchanged. The arena's list never holds the last count of an outside block.
+- **An arena belongs to one task.** Work it spawns or awaits isn't in it: an awaited result is copied in. std's request handlers run the handler in a task of its own, with the request's arena in that task (measured: −86% memory with a frozen router, #763).
+- **Out:** a value leaves an arena only by copy: its result, a value it returns or breaks with, and every value stored into a place outside it (an outer variable, an element or field of one, a `Shared` made outside). Each outer variable or `Shared` the arena changed is copied out once, at the arena's end, and held once more by the arena while it runs; so an update the compiler proves in place outside an arena isn't in place for those variables inside it. Nothing outside an arena ever points into it. A `return` crossing two arenas at once is not built yet.
+- **Changes to outer values are safe.** A `mut` update makes the variable hold a new value; it never changes a value someone else holds. No other task can reach these values (section 10.5), and code outside the arena doesn't run while its body does.
 - Inside an arena, blocks are counted as anywhere else, so updates in place still work.
 - `break`, `continue` and `return` leave an arena as they leave any block, and `mut` variables from outside may be assigned inside it.
-- **When to use one.** An arena pays for a unit of work that makes many short-lived values, keeps few, and repeats: one request, one definition compiled, one frame. A large result is built in a list made before the arena, so each element is made outside and only the work in between is freed. An arena isn't for a whole long-lived task, whose memory would then grow until it ends. std's request handlers run each request in an arena, so most programs get it without writing one. Arenas are never added implicitly.
+- **When to use one.** An arena pays for a unit of work that makes many short-lived values, keeps few, and repeats: one request, one definition compiled, one frame. A large result is built in a list made before the arena, so each element is made outside and only the work in between is freed. An arena isn't for a whole long-lived task, whose memory would then grow until it ends. std's request handlers run each request's handler in an arena, so most programs get it without writing one. Arenas are never added implicitly.
 
 ### 10.4 Frozen values
 
@@ -2188,20 +2205,28 @@ frozen routes as shared {
 - **When to use one.** Many tasks read one large value that doesn't change: a server's routes and settings, a search index queried by several workers, a game's static map. Small values, values one task uses, and data that changes (an actor's) don't need it. A frozen value lives as long as its block: a snapshot published again and again (an actor's state for readers) needs another form, to settle with the memory trial.
 - `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's shape and size.
 - Blocks of a frozen region are never counted. Any task may read `name`: a `spawn` captures it, and a channel sends it, without a copy.
-- `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The region is freed when the block ends, after its result is copied out.
+- `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
 - A value holding a channel end or a task handle can't be frozen.
 - A frozen region's blocks reach only frozen and static blocks.
 
 ### 10.5 Values between tasks
 
 - A value given to a task (captured by `spawn`, sent on a channel, returned by `await`) is copied into the receiving task, moved when nothing else holds it, or shared when it is frozen (section 10.4).
-- **Captures shared by the scope** (to try in the lab). A `scope` outlives its tasks, so a value a `spawn` captures from outside the scope can be shared instead of copied: it is marked shared for the scope, counted by no one (the parent included) until the scope ends, and read by the tasks for free. Immutability isn't enough on its own: a shared block's count would otherwise be changed by two threads. Values sent on channels aren't covered; `frozen` stays for them, and for code that wants a share guaranteed. The lab's first attempt failed because the parent kept counting.
-- A task's captures are freed when the task ends; a finished task, when its handle is dropped.
+- **Captures shared by the scope** (tried in the lab: #763, kept). A `scope` outlives its tasks, so a value a `spawn` captures from outside the scope can be shared instead of copied. It is marked shared for the scope; while the scope is open, only the scope's own task counts it, through the runtime, and the spawned tasks read it without counting. Immutability isn't enough on its own: a shared block's count would otherwise be changed by two threads. Values sent on channels aren't covered; `frozen` stays for them, and for code that wants a share guaranteed.
+- A task's result that holds a shared capture is copied at `await`.
+- A task's own captures are freed when the task ends, and shared captures when the scope ends; a finished task, when its handle is dropped.
 - `strata run --copies` reports each copy made between tasks, with its type, size and place.
 
-### 10.6 To try in the lab
+### 10.6 `Shared[T]` and `Weak[T]`
 
-The proposals of section 6.11: mutability belongs to the variable and reaches everything it holds; `Shared[T]` for several places in one task that must see each other's changes, with `snapshot()`, `mutate()` and `Weak[T]` for links back. Until the memory trial reports, this section's counting and layout don't depend on them.
+Tried in the lab (#752) and kept, to be built late: nothing in std or the compiler needed one.
+
+- `Shared[T]` is the one type with identity: several places in one task that must see each other's changes to one thing hold copies of one handle, made by `shared(v)`. `s.snapshot()` gives its value; `mut s.mutate(mut x -> body)` changes it in place, and its value is `body`'s. A `mutate` body can't jump out, and a `snapshot` or `mutate` of a `Shared` during its own `mutate` panics.
+- `s.weak()` gives a `Weak[T]`, which doesn't keep the value alive; `w.shared()` gives `Option[Shared[T]]`, `None` once the value is gone.
+- Both are invariant in `T`. A type holding a `Shared` or a `Weak` has no `==` and no hash; `same(a, b)` says whether two handles share one value.
+- A type holding a `Shared` or a `Weak` can't cross tasks: it can't be captured by a `spawn`, sent, or be a task's result. The check goes by type. State shared between tasks is an actor's; read-only state is `frozen`.
+- A cycle through strong `Shared` links is a type error naming the cycle and suggesting the `Weak` field; a link to many is preferred.
+- **What verification knows.** A snapshot is a valid value of `T`, refinement included, and the same until the next write. A write is a `mutate`, or a call that may reach one: "may write a `Shared[T]`" is inferred from bodies, since a handle copies and a `mut` mark on it doesn't cover every write. `mutate` must put back a valid `T`.
 
 ### 10.7 Laws
 
@@ -2230,6 +2255,16 @@ law arenas_closed(run: Run, a: ArenaId, b: Block, at: Time)
 law frozen_closed(run: Run, b: Block where is_frozen(it), c: Block, at: Time)
   requires points_to(run, b, c, at)
   holds is_frozen(c) || is_static(c)
+
+// an arena's list never holds the last count of an outside block
+law arena_never_last(run: Run, a: ArenaId, b: Block, at: Time)
+  requires on_list(run, a, b, at) && !inside(run, b, a)
+  holds count_at(run, b, at) > 1
+
+// a Weak never keeps a value alive: its link reads 0 once the Shared's block is freed
+law weak_never_keeps(run: Run, w: WeakLink, at: Time)
+  requires freed(run, target(w), at)
+  holds address(run, w, at) == 0
 
 // freezing keeps the value, and its size
 law freezing_keeps_values(v: Value)
