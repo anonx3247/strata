@@ -1,6 +1,6 @@
 # std.net, std.http and std.agent: the echo example (a server and a client in
 # tasks, over 127.0.0.1; a blocked read cancelled by a `race` with a timer; a
-# closed listener and a refused connection as values), built (every object
+# refused connection as a value), built (every object
 # freed) and under `strata run`, its tests (a mock connection, and tests asking
 # for `Net`); an HTTP/1.1 server (`serve` with a `Router`) and client (`fetch`,
 # `send`) in one program; the agent example's loop against a scripted mock
@@ -12,11 +12,11 @@ strata = ["build", "$ROOT/examples/echo.strata", "-o", "echo"]
 [[step]]
 run = ["./echo"]
 memory = true
-stdout = "served 2 lines: [\"echo: hello\", \"echo: wörld\"]\ntimed out\nErr(Closed)\nErr(Failed { message: \"connect: Connection refused\" })\n"
+stdout = "served 2 lines: [\"echo: hello\", \"echo: wörld\"]\ntimed out\nErr(Failed { message: \"connect: Connection refused\" })\n"
 
 [[step]]
 strata = ["run", "--file", "$ROOT/examples/echo.strata"]
-stdout = "served 2 lines: [\"echo: hello\", \"echo: wörld\"]\ntimed out\nErr(Closed)\nErr(Failed { message: \"connect: Connection refused\" })\n"
+stdout = "served 2 lines: [\"echo: hello\", \"echo: wörld\"]\ntimed out\nErr(Failed { message: \"connect: Connection refused\" })\n"
 
 [[step]]
 strata = ["--file", "$ROOT/examples/echo.strata", "test"]

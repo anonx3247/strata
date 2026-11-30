@@ -776,17 +776,31 @@ __asm__(".text\n"
 #error "green tasks need an arm64 context switch"
 #endif
 
-// The stack a task gets: STRATA_TASK_STACK_KB, else 8 MB, reserved; only
-// the pages it touches take memory.
+// The program's `task_stack` (`[run]` in strata.toml), in bytes, when it
+// sets one: `strata build` adds a definition to the program, in place of
+// this one.
+__attribute__((weak)) int64_t strata_task_stack_default = 0;
+
+// The stack a task gets: STRATA_TASK_STACK_KB, else the program's
+// `task_stack`, else 8 MB, reserved; only the pages it touches take memory.
 static size_t task_stack_size(void) {
   static size_t size;
   if (!size) {
     const char *e = getenv("STRATA_TASK_STACK_KB");
-    size_t s = e && atol(e) > 0 ? (size_t)atol(e) * 1024 : (size_t)8 << 20;
+    int64_t program = strata_task_stack_default;
+    size_t s = e && atol(e) > 0 ? (size_t)atol(e) * 1024 : program > 0 ? (size_t)program : (size_t)8 << 20;
     size_t page = (size_t)getpagesize();
     size = (s + page - 1) / page * page;
   }
   return size;
+}
+
+// The stack the next task this thread starts asks for (`spawn(stack: n)`),
+// in bytes; 0 for the program's.
+static _Thread_local size_t next_task_stack;
+
+void strata_next_task_stack(int64_t bytes) {
+  next_task_stack = bytes > 0 ? (size_t)bytes : 0;
 }
 
 // Stacks of ended tasks, kept for the next ones: each thread's own.
@@ -798,8 +812,11 @@ static Context *new_context(Carrier *k, void (*entry)(void *), void *arg) {
   Context *c = calloc(1, sizeof *c);
   if (!c) strata_fault(6, str_c("out of memory"));
   size_t page = (size_t)getpagesize(), size = task_stack_size();
+  _Bool own_size = next_task_stack != 0;
+  if (own_size) size = (next_task_stack + page - 1) / page * page;
+  next_task_stack = 0;
   c->map_size = size + page;
-  c->map = nkept_stacks ? kept_stacks[--nkept_stacks] : NULL;
+  c->map = nkept_stacks && !own_size ? kept_stacks[--nkept_stacks] : NULL;
   if (!c->map) {
     c->map = mmap(NULL, c->map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (c->map == MAP_FAILED) strata_fault(6, str_c("out of memory (no stack for a task)"));
@@ -824,7 +841,7 @@ static void free_task(struct Task *t);
 
 // (on its carrier, holding the carrier's lock)
 static void free_context(Context *c) {
-  if (nkept_stacks < STACKS_KEPT) kept_stacks[nkept_stacks++] = c->map;
+  if (nkept_stacks < STACKS_KEPT && c->map_size == task_stack_size() + (size_t)getpagesize()) kept_stacks[nkept_stacks++] = c->map;
   else munmap(c->map, c->map_size);
   free(c->calls_frames);
   free(c->calls_counts);
@@ -3044,7 +3061,8 @@ void strata_virtual_sleep(int64_t ns) {
 }
 
 // What a `select` arm waits on: kind 0 `recv` (`ok` says whether a value
-// came, into `slot`), 1 `send` (of `slot`), 2 `await` (a task), 3 a timer of
+// came, into `slot`), 1 `send` (of `slot`; `ok` is 0 when no receiver was
+// left, and the value was dropped), 2 `await` (a task), 3 a timer of
 // the system clock (`clock.after(d)`: `slot` is its deadline, monotonic
 // nanoseconds), 4 a timer of another clock (`slot` is 1 once that clock said
 // its deadline has passed: the compiled code asks the clock, `strata_select`
@@ -3133,9 +3151,18 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
   int64_t chosen = -1;
   // an unbuffered send offered to a receiver (`pending`, its ticket): it is
   // the arm once taken, and is taken back if another arm goes first
-  int64_t pending = -1, ticket = 0;
+  int64_t pending = -1, ticket = 0, unsent = -1;
+  for (int64_t i = 0; i < n; i++)
+    if (ops[i].kind == 1) ops[i].ok = 1;
   while (chosen < 0) {
     if (pending >= 0 && queued(chan_of(ops[pending].target), ticket) < 0) chosen = pending;
+    else if (pending >= 0 && chan_of(ops[pending].target)->receivers == 0) {
+      // offered, and no receiver is left to take it: taken back
+      withdraw(chan_of(ops[pending].target), queued(chan_of(ops[pending].target), ticket));
+      ops[pending].ok = 0;
+      unsent = chosen = pending;
+      pending = -1;
+    }
     for (int64_t k = 0; k < n && chosen < 0; k++) {
       int64_t i = (start + k) % n;
       SelectOp *op = &ops[i];
@@ -3152,8 +3179,15 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
         }
       } else if (op->kind == 1) {
         Channel *c = chan_of(op->target);
-        if (c->cap > 0 && c->len < c->cap) {
+        if (c->receivers == 0) {
+          // no receiver is left: the arm, with `Err(NoReceiver)`, and its
+          // value dropped once the locks are let go
+          op->ok = 0;
+          unsent = i;
+          chosen = i;
+        } else if (c->cap > 0 && c->len < c->cap) {
           push_item(c, op->slot);
+          op->ok = 1;
           chosen = i;
         } else if (c->cap == 0 && pending < 0 && c->waiting > c->len) {
           pending = i;
@@ -3221,6 +3255,7 @@ int64_t strata_select(SelectOp *ops, int64_t n) {
   if (chosen >= 0 || chosen == -2) {
     unlock_all(locks, nlocks);
     if (locks != small_locks) free(locks);
+    if (chosen >= 0 && chosen == unsent && chan_of(ops[chosen].target)->drop) chan_of(ops[chosen].target)->drop(ops[chosen].slot);
     return chosen;
   }
 give_up:
