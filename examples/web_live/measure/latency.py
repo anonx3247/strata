@@ -1,4 +1,4 @@
-"""Posts N messages to one page of the todos app over one kept-alive local
+"""Posts N keystrokes (the title field's `on_input`) to one page of the todos app over one kept-alive local
 connection and times each round trip (the post, `update`, `view`, the patch).
 
 Usage: python3 -I latency.py PORT N
@@ -26,11 +26,11 @@ def response():
 sock.sendall(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
 page = response()
 session = re.search(r"/_strata/events/([0-9-]+)", page).group(1)
-filters = re.findall(r'class="filter[^"]*" data-on:click="@post\(\'/_strata/message/[0-9-]+/(\d+)\'\)"', page)
+title_handler = re.search(r'data-bind:field(\d+)', page).group(1)
 times, sizes = [], []
 for i in range(count):
-    handler = filters[i % 2]
-    body = b"{}"
+    handler = title_handler
+    body = json.dumps({f"field{title_handler}": "x" * (1 + i % 2)}).encode()
     request = (f"POST /_strata/message/{session}/{handler} HTTP/1.1\r\nhost: x\r\n"
                f"content-type: application/json\r\ncontent-length: {len(body)}\r\n\r\n").encode() + body
     t0 = time.perf_counter()

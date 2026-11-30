@@ -6,6 +6,6 @@ set -u
 timer=$!
 until curl -s -m 1 "http://127.0.0.1:$2/" -o /dev/null; do sleep 1; done
 python3 -I "$(dirname "$0")/latency.py" "$2" "$3"
-kill -INT $(pgrep -P $timer)
+kill -TERM $(pgrep -P $timer)
 wait $timer
 grep -E "instructions retired|peak memory" "$TMPDIR/instructions-$2.txt"
