@@ -1,14 +1,14 @@
 //! Lists, dicts, loops and string building.
 
-fn squares(_count: s64) -> List[s64] {
-  mut result: List[s64] = []
+fn squares(_count: Int) -> List[Int] {
+  mut result: List[Int] = []
   for i in 0.._count {
     mut result.push(i * i)
   }
   result
 }
 
-fn joined(_values: List[s64]) -> String {
+fn joined(_values: List[Int]) -> String {
   mut text := ""
   mut first := true
   for value in _values {
@@ -21,8 +21,8 @@ fn joined(_values: List[s64]) -> String {
   text
 }
 
-fn count_words(_text: String) -> Dict[String, s64] {
-  mut counts: Dict[String, s64] = Dict {}
+fn count_words(_text: String) -> Dict[String, Int] {
+  mut counts: Dict[String, Int] = Dict {}
   for word in _text.split(" ") {
     seen := counts.get(word) or 0
     mut counts.insert(word, seen + 1)
@@ -51,10 +51,10 @@ fn main() {
   print_line(f"sum {sum}")
   counts := count_words("a b a c a b")
   print_line(f"a {counts["a"]}, b {counts["b"]}, c {counts.get("c") or 0}, d {counts.get("d") or 0}")
-  mut row: List[s64] = [3, 4]
+  mut row: List[Int] = [3, 4]
   mut row[0] = 9
   print_line(joined(row))
-  pair: (s64, String) = (3, "three")
+  pair := (3, "three")
   print_line(f"{pair.0} is {pair.1}")
   print_line("tab\there, quote \" and \\ done".uppercase())
 }

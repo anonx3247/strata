@@ -1,8 +1,8 @@
 //! Sums, shared fields, matches, generics and closures.
 
 type Shape =
-  | Circle { radius: s64 }
-  | Rectangle { width: s64, height: s64 }
+  | Circle { radius: Int }
+  | Rectangle { width: Int, height: Int }
   | Dot
   with { label: String }
 
@@ -10,9 +10,9 @@ type Tree[T] =
   | Leaf
   | Node { left: Tree[T], value: T, right: Tree[T] }
 
-type Point = { x: s64, y: s64 }
+type Point = { x: Int, y: Int }
 
-fn area(_shape: Shape) -> s64 {
+fn area(_shape: Shape) -> Int {
   match _shape {
     Circle { radius, .. } => 3 * radius * radius,
     Rectangle { width, height, .. } => width * height,
@@ -20,14 +20,14 @@ fn area(_shape: Shape) -> s64 {
   }
 }
 
-fn size[T](_tree: Tree[T]) -> s64 {
+fn size[T](_tree: Tree[T]) -> Int {
   match _tree {
     Leaf => 0,
     Node { left, right, .. } => size(left) + 1 + size(right),
   }
 }
 
-fn insert(_tree: Tree[s64], _value: s64) -> Tree[s64] {
+fn insert(_tree: Tree[Int], _value: Int) -> Tree[Int] {
   match _tree {
     Leaf => Node { left: Leaf, value: _value, right: Leaf },
     Node { left, value, right } => if _value < value {
@@ -38,18 +38,18 @@ fn insert(_tree: Tree[s64], _value: s64) -> Tree[s64] {
   }
 }
 
-fn total(_tree: Tree[s64]) -> s64 {
+fn total(_tree: Tree[Int]) -> Int {
   match _tree {
     Leaf => 0,
     Node { left, value, right } => total(left) + value + total(right),
   }
 }
 
-fn apply_twice(_change: (s64) -> s64, _start: s64) -> s64 {
+fn apply_twice(_change: (Int) -> Int, _start: Int) -> Int {
   _change(_change(_start))
 }
 
-fn moved(_point: Point, step: s64 = 1) -> Point {
+fn moved(_point: Point, step: Int = 1) -> Point {
   Point { ..._point, x: _point.x + step }
 }
 
@@ -62,13 +62,13 @@ fn main() {
   for shape in shapes {
     print_line(f"{shape.label}: {area(shape)}")
   }
-  mut tree: Tree[s64] = Leaf
+  mut tree: Tree[Int] = Leaf
   for value in [5, 2, 8, 1] {
     tree = insert(tree, value)
   }
   print_line(f"size {size(tree)}, total {total(tree)}")
   offset := 10
-  add := (n: s64) -> n + offset
+  add := (n: Int) -> n + offset
   print_line(f"{apply_twice(add, 1)}")
   point := moved(moved(Point { x: 1, y: 2 }), step: 5)
   print_line(f"{point.x}, {point.y}")

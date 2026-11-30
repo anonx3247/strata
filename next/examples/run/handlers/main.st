@@ -2,9 +2,9 @@
 
 type Failure =
   | Empty
-  | Negative { value: s64 }
+  | Negative { value: Int }
 
-fn checked(_value: s64) -> s64 ! Failure {
+fn checked(_value: Int) -> Int ! Failure {
   if _value < 0 {
     return Err(Negative { value: _value })
   }
@@ -14,16 +14,16 @@ fn checked(_value: s64) -> s64 ! Failure {
   Ok(_value)
 }
 
-fn doubled(_value: s64) -> s64 ! Failure {
+fn doubled(_value: Int) -> Int ! Failure {
   value := checked(_value)!
   Ok(value * 2)
 }
 
-fn first_positive(_values: List[s64]) -> s64? {
+fn first_positive(_values: List[Int]) -> Int? {
   _values.find(v -> v > 0)
 }
 
-fn next_after(_values: List[s64]) -> s64? {
+fn next_after(_values: List[Int]) -> Int? {
   first := first_positive(_values)?
   Some(first + 1)
 }
@@ -48,6 +48,6 @@ fn main() {
   }
 }
 
-fn byte_len_of(_text: String) -> s64 {
+fn byte_len_of(_text: String) -> Int {
   _text.byte_len()
 }

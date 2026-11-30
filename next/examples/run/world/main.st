@@ -7,14 +7,14 @@ fn saved(_path: String, _text: String) -> Bool {
   }
 }
 
-fn length_of_file(_path: String) -> s64 {
+fn length_of_file(_path: String) -> Int {
   match read_file(_path) {
     Ok(text) => text.byte_len(),
     Err(_) => -1,
   }
 }
 
-fn main() -> s64 {
+fn main() -> Int {
   given := arguments()
   print_line(f"{given.len()} arguments")
   for argument in given {
