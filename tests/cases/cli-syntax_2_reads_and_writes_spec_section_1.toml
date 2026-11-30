@@ -12,7 +12,7 @@ has = ["//! Totals, as SPEC.md §1 writes them.", "Point { ...p, x: p.x + 16 }",
 
 [[step]]
 strata = ["--file", "c.strata", "view", "main"]
-has = ["// Totals, as SPEC.md §1 writes them.", "Point { ..p, x: p.x + 16 }", "\"\\d+\\.\\d+\"", "f\"{{n}} = {n}\""]
+has = ["//! Totals, as SPEC.md §1 writes them.", "Point { ..p, x: p.x + 16 }", "\"\\d+\\.\\d+\"", "f\"{{n}} = {n}\""]
 
 [[step]]
 strata = ["--file", "c.strata", "run"]
@@ -111,3 +111,43 @@ has = ["unexpected character '$'"]
 [[step]]
 strata = ["parse", "lead.st"]
 has = ["IntLit(7)"]
+
+[[step]]
+write = "double.st"
+text = "fn f(n: Int) -> String { f\"{{n}} {n}\" }\n"
+
+[[step]]
+strata = ["parse", "double.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["`{{` in an f-string: write `\\{` for a literal brace"]
+
+[[step]]
+write = "update.st"
+text = "type P = { a: Int, b: Int }\nfn f(p: P) -> P = P { ..p, a: 1 }\n"
+
+[[step]]
+strata = ["parse", "update.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["a record update is written `...r`"]
+
+[[step]]
+write = "rest.st"
+text = "type P = { a: Int, b: Int }\nfn f(p: P, r: { a: Int, .. }, xs: List[Int]) -> Int = match (p, xs) {\n  (P { a, .. }, [x, ..rest]) => a + x + r.a + len(rest),\n  _ => 0,\n}\nfn g(xs: List[Int]) -> Int = match xs {\n  [x, ...rest] => x,\n  _ => 0,\n}\n"
+
+[[step]]
+strata = ["parse", "rest.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["7:7: `...` is the spread: an open record or a rest pattern ends with `..`"]
+
+[[step]]
+write = "doc.st"
+text = "fn b() -> Int = 2\n\n//! not first\nfn a() -> Int = 1\n"
+
+[[step]]
+strata = ["parse", "doc.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["a module doc (`//!`) goes before the module's first definition"]
