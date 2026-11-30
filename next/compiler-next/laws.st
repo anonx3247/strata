@@ -9,19 +9,17 @@ use tree.{
   Id,
   NodeKey,
   Definition,
-  DefinitionForm,
   Function,
   TypeDefinition,
   Trait,
   Impl,
   Expression,
-  Pattern,
   Static,
   Extern,
   Law,
 }
 
-use program.{Package, PackageModule, WrittenPackage}
+use program.{Package, WrittenPackage}
 
 use walk.{
   Node,
@@ -33,7 +31,6 @@ use walk.{
   TypeParameterNode,
   FieldNode,
   ArmNode,
-  ContractNode,
   children,
   size,
 }
@@ -124,6 +121,10 @@ fn known_of(_packages: List[Package]) -> Known {
               ),
               TypeDefinition { value, .. } => match value.form {
                 tree.RecordType { fields: declared, .. } => mut fields.insert(key, field_ids(declared)),
+                tree.Refinement { base: refined, .. } => match refined.form {
+                  tree.RecordType { fields: declared, .. } => mut fields.insert(key, field_ids(declared)),
+                  _ => (),
+                },
                 _ => (),
               },
               _ => (),
@@ -503,6 +504,10 @@ fn type_problem(_known: Known, _declared: Expression) -> String {
 
 fn is_binder(_node: Node) -> Bool {
   match _node {
+    StatementNode(statement) => match statement {
+      tree.Lemma { .. } => true,
+      _ => false,
+    },
     PatternNode(pattern) => match pattern.form {
       tree.Binding { .. } => true,
       _ => false,

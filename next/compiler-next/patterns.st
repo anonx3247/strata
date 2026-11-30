@@ -10,11 +10,6 @@ use world.{
   TypeNamed,
   TypeRecord,
   TypeTuple,
-  TypeSum,
-  TypeFunction,
-  TypeRefined,
-  TypeGeneric,
-  TypeVariable,
   RecordField,
   flattened_members,
   unrefined,
@@ -25,7 +20,6 @@ use world.{
   RecordPayload,
   TuplePayload,
   WrapperPayload,
-  FieldInfo,
 }
 
 use builtin_keys.{CoreKeys}

@@ -1,5 +1,7 @@
 //! What elaboration knows of every module it can see: the types it computes with, and what each key names. All of it is read from stored trees (`read`), so a dependency and the package being elaborated are known the same way.
 
+use tree
+
 use tree.{Key, ModulePath, Id, Expression, ParameterMode}
 
 pub type World = {
@@ -34,27 +36,17 @@ pub type TypeInfo = {
   pub name: String,
   pub public: Bool,
   pub generics: Int,
+  pub variances: List[tree.Variance],
+  pub bounds: List[List[Bound]],
   pub is_distinct: Bool,
   pub shape: TypeShape,
 }
 
-pub type TypeShape =
-  // declared `?primitive`: the backend gives it
-  | PrimitiveShape
-  | RecordShape { pub fields: List[FieldInfo] }
-  | TupleShape { pub elements: List[Type] }
-  | SumShape { pub members: List[Type] }
-  // the name of a refinement: no new type
-  | RefinementShape { pub base: Type }
-  | DistinctShape { pub underlying: Type }
-
-pub type FieldInfo = {
-  pub key: Key,
-  pub name: String,
-  pub public: Bool,
-  pub _type: Type,
-  pub has_default: Bool,
-}
+/// What a type parameter's type must be: one that implements a trait with
+/// these type arguments, or a record with these fields (SPEC.md 6.7).
+pub type Bound =
+  | TraitBound { pub _trait: Key, pub arguments: List[Type] }
+  | RecordBound { pub _type: Type }
 
 /// A type as elaboration computes with it. A stored type is an expression;
 /// `read` turns one into this and `types.type_expression` turns it back.
@@ -78,6 +70,24 @@ pub type RecordField = { pub name: String, pub _type: Type }
 
 pub type FunctionParameter = { pub name: String, pub _type: Type, pub mode: ParameterMode }
 
+pub type TypeShape =
+  // declared `?primitive`: the backend gives it
+  | PrimitiveShape
+  | RecordShape { pub fields: List[FieldInfo] }
+  | TupleShape { pub elements: List[Type] }
+  | SumShape { pub members: List[Type] }
+  // the name of a refinement: no new type
+  | RefinementShape { pub base: Type }
+  | DistinctShape { pub underlying: Type }
+
+pub type FieldInfo = {
+  pub key: Key,
+  pub name: String,
+  pub public: Bool,
+  pub _type: Type,
+  pub has_default: Bool,
+}
+
 /// A type or an atom declared in a sum. Its type arguments are its sum's.
 pub type MemberInfo = {
   pub key: Key,
@@ -99,6 +109,8 @@ pub type FunctionInfo = {
   pub name: String,
   pub public: Bool,
   pub generics: Int,
+  // the bounds of each type parameter
+  pub bounds: List[List[Bound]],
   pub parameters: List[ParameterInfo],
   pub result: Type,
   pub has_self: Bool,
@@ -130,9 +142,14 @@ pub type TraitInfo = {
   pub supertraits: List[Key],
   pub methods: List[MethodName],
   pub laws: List[MethodName],
+  // the ghost state the trait declares
+  pub models: List[ModelInfo],
 }
 
 pub type MethodName = { pub name: String, pub key: Key }
+
+/// A trait's ghost state: `ghost name: T`.
+pub type ModelInfo = { pub name: String, pub key: Key, pub _type: Type }
 
 pub type ConstantInfo = { pub key: Key, pub name: String, pub public: Bool, pub _type: Type }
 
@@ -141,6 +158,7 @@ pub type ImplInfo = {
   pub key: Key,
   pub module: ModulePath,
   pub generics: Int,
+  pub bounds: List[List[Bound]],
   pub _trait: Option[Key],
   pub arguments: List[Type],
   pub target: Type,

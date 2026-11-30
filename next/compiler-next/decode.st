@@ -3,7 +3,6 @@
 
 use tree.{
   Definition,
-  DefinitionForm,
   Function,
   Extern,
   TypeDefinition,
@@ -89,7 +88,6 @@ use tree.{
   TypeTest,
   Alternatives,
   Contract,
-  ContractForm,
   Requires,
   Ensures,
   Decreases,
@@ -590,6 +588,7 @@ pub law accepted_is_written(_bytes: List[Byte], _path: ModulePath)
     Ok(stored) => encode_buffer(stored, stored_hashes(_bytes, _path)) == Ok(as_buffer(_bytes)),
     Err(_) => true,
   }
+  by ?proof_of_accepted_is_written
 
 /// The module a file at `path` holds, with the names of the other modules'
 /// keys it uses and each definition's check. Total: every byte string gives

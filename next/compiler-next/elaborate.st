@@ -14,7 +14,6 @@ use tree.{
   Names,
   ImportedName,
   Definition,
-  Expression,
   Global,
   Call,
   Static,
@@ -27,14 +26,12 @@ use tree.{
   RecordPattern,
   Impl,
   TypeDefinition,
-  Function,
   Trait,
 }
 
 use written.{
   WrittenModule,
   WrittenImport,
-  WrittenDefinition,
   WrittenDefinitionForm,
   WrittenFunction,
   WrittenExtern,
@@ -76,7 +73,6 @@ use world.{
   flattened_members,
   ImplInfo,
   substitute,
-  substitute_all,
   no_key,
   RecordShape,
   TupleShape,
@@ -95,6 +91,7 @@ use world.{
   TypeGeneric,
   TypeVariable,
   FunctionInfo,
+  TypeInfo,
 }
 
 use builtin_keys.{CoreKeys, find_builtin_keys}
@@ -103,7 +100,7 @@ use read.{read_names, read_module}
 
 use number.{nodes, node_count}
 
-use walk.{Node, ExpressionNode, PatternNode}
+use walk.{ExpressionNode, PatternNode}
 
 use state.{
   State,
@@ -245,9 +242,11 @@ pub fn elaborate_package(
       )
     }
   }
+  mut varied_world := second_world
+  with_variance := with_variances(mut varied_world, core, second)
   mut finished: List[Work] = []
-  for work in second {
-    mut finished.push(finish_module(work, second_world, core))
+  for work in with_variance {
+    mut finished.push(finish_module(work, varied_world, core))
   }
   for work in finished {
     for found in work.opened_problems {
@@ -257,7 +256,7 @@ pub fn elaborate_package(
       mut problems.push(found)
     }
   }
-  for found in package_problems(second_world, core, finished) {
+  for found in package_problems(varied_world, core, finished) {
     mut problems.push(found)
   }
   if len(problems) == 0 {
@@ -657,6 +656,7 @@ fn open_module(
     aliases,
     prelude: Dict {},
     _law: [],
+    used_names: [],
   }
   mut state := new_state(
     empty_world(),
@@ -722,7 +722,13 @@ fn declare_module(
       mut aliases.insert(name, alias)
     }
   }
-  mut state.module_scope = ModuleScope { ...state.module_scope, aliases, prelude, _law: [] }
+  mut state.module_scope = ModuleScope {
+    ...state.module_scope,
+    aliases,
+    prelude,
+    _law: [],
+    used_names: [],
+  }
   mut state.expressions = _expressions
   mut state.next_id = _work.first_free_id
   mut state.names = _work.opened_names
@@ -844,6 +850,297 @@ fn method_id(_definition: Definition, _place: Int) -> Id {
   }
 }
 
+/// Gives each type parameter of the package's type definitions its variance
+/// (SPEC.md 6.3), in the world and in the stored definitions: covariant when
+/// it is used in covariant positions only, contravariant in contravariant
+/// ones only, invariant in both or in none. Core's `List`, `Dict` and `Set`,
+/// which have no fields to read, are stated covariant.
+fn with_variances(
+  mut _world: World,
+  _core: CoreKeys,
+  _works: List[Work],
+) -> List[Work] {
+  mut uses: Dict[Key, List[Int]] = Dict {}
+  mut own: List[Key] = []
+  for work in _works {
+    for definition in work.module.definitions {
+      key := Key { module: work.path, id: definition.id }
+      match _world.types.get(key) {
+        Some(info) => {
+          mut marks: List[Int] = []
+          stated := key == _core.list || key == _core.dict || key == _core.set
+          for _ in info.variances {
+            mut marks.push(
+              if stated {
+                1
+              } else {
+                0
+              },
+            )
+          }
+          mut uses.insert(key, marks)
+          mut own.push(key)
+        },
+        None => (),
+      }
+    }
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    for key in own {
+      match _world.types.get(key) {
+        Some(info) => {
+          before := uses.get(key) or []
+          mut marks := before
+          for held in held_types(_world, info) {
+            mark_uses(_world, uses, held, 1, mut marks)
+          }
+          if marks != before {
+            changed = true
+            mut uses.insert(key, marks)
+          }
+        },
+        None => (),
+      }
+    }
+  }
+  for key in own {
+    match _world.types.get(key) {
+      Some(info) => {
+        mut variances: List[tree.Variance] = []
+        for mark in uses.get(key) or [] {
+          mut variances.push(
+            if mark == 1 {
+              tree.Covariant
+            } else if mark == 2 {
+              tree.Contravariant
+            } else {
+              tree.Invariant
+            },
+          )
+        }
+        mut _world.types.insert(key, TypeInfo { ...info, variances })
+      },
+      None => (),
+    }
+  }
+  mut next: List[Work] = []
+  for work in _works {
+    mut declared: List[Option[Declared]] = []
+    for found in work._type {
+      match found {
+        Some(known) => mut declared.push(
+          Declared {
+            ...known,
+            definition: varied(_world, work.path, known.definition),
+          },
+        ),
+        None => mut declared.push(None),
+      }
+    }
+    mut definitions: List[Definition] = []
+    for definition in work.module.definitions {
+      mut definitions.push(varied(_world, work.path, definition))
+    }
+    mut next.push(
+      Work {
+        ...work,
+        _type: declared,
+        module: Module { ...work.module, definitions },
+      },
+    )
+  }
+  next
+}
+
+/// The types a type definition holds: its fields', its members' and their
+/// contents'.
+fn held_types(_world: World, _info: TypeInfo) -> List[Type] {
+  mut held: List[Type] = []
+  match _info.shape {
+    RecordShape { fields } => {
+      for field in fields {
+        mut held.push(field._type)
+      }
+    },
+    TupleShape { elements } => {
+      for element in elements {
+        mut held.push(element)
+      }
+    },
+    SumShape { members } => {
+      for member in members {
+        match member {
+          TypeNamed { key, .. } => match _world.members.get(key) {
+            Some(member_info) => if member_info.sum == _info.key {
+              match member_info.payload {
+                RecordPayload { fields } => {
+                  for field in fields {
+                    mut held.push(field._type)
+                  }
+                },
+                TuplePayload { elements } => {
+                  for element in elements {
+                    mut held.push(element)
+                  }
+                },
+                WrapperPayload { inner } => mut held.push(inner),
+                AtomPayload => (),
+              }
+            } else {
+              mut held.push(member)
+            },
+            None => mut held.push(member),
+          },
+          _ => mut held.push(member),
+        }
+      }
+    },
+    RefinementShape { base } => mut held.push(base),
+    DistinctShape { underlying } => mut held.push(underlying),
+    PrimitiveShape => (),
+  }
+  held
+}
+
+/// Marks how a type's parameters are used inside `declared`, met at a
+/// position: 1 for covariant, 2 for contravariant, 3 for both (SPEC.md 6.3).
+/// `uses` holds what is known so far of each type of the package.
+fn mark_uses(
+  _world: World,
+  _uses: Dict[Key, List[Int]],
+  _declared: Type,
+  _position: Int,
+  mut _marks: List[Int],
+) {
+  match _declared {
+    TypeGeneric { index } => if index >= 0 && index < len(_marks) {
+      before := get(_marks, index) or 0
+      mut _marks[index] = if before == _position || before == 0 {
+        _position
+      } else {
+        3
+      }
+    },
+    TypeNamed { key, arguments } => {
+      sum_key := match _world.members.get(key) {
+        Some(member) => member.sum,
+        None => key,
+      }
+      mut place := 0
+      for argument in arguments {
+        inner := match _uses.get(sum_key) {
+          Some(known) => get(known, place) or 0,
+          None => match _world.types.get(sum_key) {
+            Some(info) => match get(info.variances, place) or tree.Invariant {
+              tree.Covariant => 1,
+              tree.Contravariant => 2,
+              tree.Invariant => 3,
+            },
+            None => 3,
+          },
+        }
+        if inner == 1 {
+          mark_uses(_world, _uses, argument, _position, mut _marks)
+        }
+        if inner == 2 {
+          mark_uses(
+            _world,
+            _uses,
+            argument,
+            flipped(_position),
+            mut _marks,
+          )
+        }
+        if inner == 3 {
+          mark_uses(_world, _uses, argument, 3, mut _marks)
+        }
+        place += 1
+      }
+    },
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        mark_uses(_world, _uses, field._type, _position, mut _marks)
+      }
+    },
+    TypeTuple { elements } => {
+      for element in elements {
+        mark_uses(_world, _uses, element, _position, mut _marks)
+      }
+    },
+    TypeSum { members } => {
+      for member in members {
+        mark_uses(_world, _uses, member, _position, mut _marks)
+      }
+    },
+    TypeFunction { parameters, result } => {
+      for parameter in parameters {
+        mark_uses(
+          _world,
+          _uses,
+          parameter._type,
+          if parameter.mode == tree.Mutable {
+            3
+          } else {
+            flipped(_position)
+          },
+          mut _marks,
+        )
+      }
+      mark_uses(_world, _uses, result, _position, mut _marks)
+    },
+    TypeRefined { base, .. } => mark_uses(_world, _uses, base, _position, mut _marks),
+    TypeVariable { .. } => (),
+  }
+}
+
+fn flipped(_position: Int) -> Int {
+  if _position == 1 {
+    2
+  } else if _position == 2 {
+    1
+  } else {
+    _position
+  }
+}
+
+/// A type definition with the variance found for each of its type parameters.
+fn varied(
+  _world: World,
+  _path: ModulePath,
+  _definition: Definition,
+) -> Definition {
+  match _definition.form {
+    TypeDefinition { is_distinct, type_parameters, value } => match _world.types.get(Key { module: _path, id: _definition.id }) {
+      Some(info) => {
+        mut changed: List[tree.TypeParameter] = []
+        mut place := 0
+        for parameter in type_parameters {
+          mut changed.push(
+            tree.TypeParameter {
+              ...parameter,
+              variance: get(info.variances, place) or tree.Invariant,
+            },
+          )
+          place += 1
+        }
+        Definition {
+          id: _definition.id,
+          public: _definition.public,
+          form: TypeDefinition {
+            is_distinct,
+            type_parameters: changed,
+            value,
+          },
+        }
+      },
+      None => _definition,
+    },
+    _ => _definition,
+  }
+}
+
 /// Elaborates every body, test and law of a module, and checks each
 /// definition's node count against the nodes `number` finds in it.
 fn finish_module(_work: Work, _seen: World, _core: CoreKeys) -> Work {
@@ -887,6 +1184,20 @@ fn finish_module(_work: Work, _seen: World, _core: CoreKeys) -> Work {
           f"the import of `{join(written.path, ".")}` is used nowhere",
         ),
       )
+    } else {
+      for item in written.names or [] {
+        given := item.alias or item.name
+        if state.module_scope.imported.contains(given)
+          && !contains(state.module_scope.used_names, given) {
+          mut state.problems.push(
+            problem(
+              _work.path,
+              item.position,
+              f"the import of `{given}` is used nowhere",
+            ),
+          )
+        }
+      }
     }
     place += 1
   }

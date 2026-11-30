@@ -3,7 +3,6 @@
 use tree.{
   Key,
   Expression,
-  ExpressionForm,
   Integer,
   Decimal,
   Text,
@@ -30,45 +29,28 @@ use tree.{
   Iff,
   Not,
   Is,
-  Scope,
   Spawn,
   Await,
-  Select,
-  Race,
-  Arena,
-  Frozen,
   It,
   Mock,
   Old,
   Comptime,
-  RecordType,
-  TupleType,
-  Named,
-  Atom,
   SumType,
   FunctionType,
   Refinement,
   TypeApplication,
-  Hole,
   Target,
   Static,
   Bound,
   Dynamic,
   Value,
   Argument,
-  Parameter,
   ParameterMode,
   Plain,
   Mutable,
-  Capability,
-  AtComptime,
   Statement,
   Bind,
-  Assign,
-  While,
-  Evaluate,
   Pattern,
-  PatternForm,
   Wildcard,
   Binding,
   LiteralPattern,
@@ -76,20 +58,11 @@ use tree.{
   Arm,
 }
 
-use walk.{
-  Node,
-  ExpressionNode,
-  PatternNode,
-  StatementNode,
-  ParameterNode,
-  ArmNode,
-  size,
-}
+use walk.{PatternNode, StatementNode, ArmNode, size}
 
 use print_scope.{
   Site,
   Signature,
-  SignatureParameter,
   signature_of,
   takes_self,
   name_of_key,
@@ -98,8 +71,11 @@ use print_scope.{
   is_core_global,
   local_name,
   binder_name,
+  is_closed,
   expression_size,
 }
+
+use world.{Type}
 
 /// The form an expression is written in.
 pub type Reading =
@@ -132,17 +108,25 @@ pub type Callee =
   | ValueCallee(Placed)
 
 /// An argument with the name and mode of the parameter it is for.
-pub type NamedArgument = { pub name: String, pub mode: ParameterMode, pub value: Placed }
+pub type NamedArgument = {
+  pub name: String,
+  pub mode: ParameterMode,
+  pub value: Placed,
+  // the parameter's type, when the callee is known and the type is closed
+  pub expected: Option[Type],
+}
 
 /// What a handler does when its subject holds no value.
 pub type Fallback =
   // `x or { b }`, `x except e { b }`: the block
   | FallbackBlock(Placed)
-  // `x except { P => b, … }`
+  // `x except { P => b, … }`, the arms covering every member of the error
   | FallbackArms(List[PlacedArm])
+  // the same, the arms leaving some members: a `Result` of the rest
+  | FallbackSomeArms(List[PlacedArm])
 
-/// A match arm and the index of the first node below it.
-pub type PlacedArm = { pub arm: Arm, pub start: Int }
+/// A match arm, the index of the first node below it and its own.
+pub type PlacedArm = { pub arm: Arm, pub start: Int, pub index: Int }
 
 /// A part of an f-string.
 pub type FormatPiece =
@@ -466,6 +450,7 @@ pub fn named_arguments(
         name,
         mode: mode_of(signature, name),
         value: placed(argument.value, next),
+        expected: parameter_type(_site, _target, argument.parameter),
       },
     )
     next += expression_size(argument.value)
@@ -486,6 +471,27 @@ fn mode_of(_signature: Option[Signature], _name: String) -> ParameterMode {
       Plain
     },
     None => Plain,
+  }
+}
+
+/// The declared type of a parameter of the definition a call runs, when it
+/// names no type parameter.
+fn parameter_type(_site: Site, _target: Target, _parameter: Key) -> Option[Type] {
+  match _target {
+    Static { definition, .. } => {
+      info := get(_site.world.functions, definition)?
+      for candidate in info.parameters {
+        if candidate.key == _parameter {
+          return if is_closed(candidate._type) {
+            candidate._type
+          } else {
+            None
+          }
+        }
+      }
+      None
+    },
+    _ => None,
   }
 }
 
@@ -757,6 +763,10 @@ pub fn read_comprehension(_site: Site, _part: Placed) -> Option[Reading] {
     },
     None => (),
   }
+  match (mapped.body.written.form, mapped.name) {
+    (Block { .. }, Some(_)) => return None,
+    _ => (),
+  }
   Comprehension {
     element: mapped.body,
     clauses: [Clause { binder: mapped.binder, iterable: mapped.receiver }],
@@ -1017,7 +1027,13 @@ pub fn placed_arms(_arms: List[Arm], _start: Int) -> List[PlacedArm] {
   mut parts: List[PlacedArm] = []
   mut next := _start
   for arm in _arms {
-    mut parts.push(PlacedArm { arm, start: next })
+    mut parts.push(
+      PlacedArm {
+        arm,
+        start: next,
+        index: next + arm_size(arm) - 1,
+      },
+    )
     next += arm_size(arm)
   }
   parts
@@ -1117,13 +1133,13 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
   if is_unwrapping_arm(_site, first, "Some")
     && is_none_pattern(_site, second.arm.pattern) {
     return match second.arm.body.form {
-      Block { .. } => Some(Handled {
+      Block { .. } => Handled {
         subject,
         keyword: "or",
         binder: None,
         fallback: FallbackBlock(body),
         marked: is_marked(_site, subject),
-      }),
+      },
       _ => None,
     }
   }
@@ -1137,13 +1153,13 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
       }
       match inner.form {
         Wildcard => match second.arm.body.form {
-          Block { .. } => Some(Handled {
+          Block { .. } => Handled {
             subject,
             keyword: "except",
             binder: None,
             fallback: FallbackBlock(body),
             marked: is_marked(_site, subject),
-          }),
+          },
           _ => None,
         },
         Binding { mutable } => {
@@ -1153,13 +1169,13 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
           match local_name(_site, second.start) {
             Some(name) => match second.arm.body.form {
               Block { .. } => if starts_lowercase(name) {
-                Some(Handled {
+                Handled {
                   subject,
                   keyword: "except",
-                  binder: Some(name),
+                  binder: name,
                   fallback: FallbackBlock(body),
                   marked: is_marked(_site, subject),
-                })
+                }
               } else {
                 None
               },
@@ -1168,15 +1184,19 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
             None => match second.arm.body.form {
               Match { subject: inner_subject, name: inner_name, arms: inner_arms } => match inner_subject.form {
                 Local { binder: used } => if used == second.start && inner_name == None {
-                  Some(Handled {
+                  stored_arms := placed_arms(inner_arms, body_start + 1)
+                  written_arms := written_except_arms(_site, stored_arms)?
+                  Handled {
                     subject,
                     keyword: "except",
                     binder: None,
-                    fallback: FallbackArms(
-                      placed_arms(inner_arms, body_start + 1),
-                    ),
+                    fallback: if len(written_arms) < len(stored_arms) {
+                      FallbackSomeArms(written_arms)
+                    } else {
+                      FallbackArms(written_arms)
+                    },
                     marked: is_marked(_site, subject),
-                  })
+                  }
                 } else {
                   None
                 },
@@ -1200,6 +1220,59 @@ pub fn starts_lowercase(_name: String) -> Bool {
   }
   first := Int(byte_at(_name, 0))
   first >= 97 && first <= 122 || first == 95
+}
+
+/// The arms written in `x except { P => b, … }`. Arms that cover every
+/// member of the error are stored as they are. Arms that leave some are
+/// stored as a `Result` of the rest (SPEC.md section 2.9): each `P => Ok(b)`,
+/// then `r => Err(r)` with a binder no program named; the arms written are
+/// those before it, each giving `b`.
+fn written_except_arms(
+  _site: Site,
+  _arms: List[PlacedArm],
+) -> Option[List[PlacedArm]] {
+  if len(_arms) == 0 {
+    return _arms
+  }
+  last := get(_arms, len(_arms) - 1) or { return _arms }
+  rest_binder := match last.arm.pattern.form {
+    Binding { mutable } => if !mutable && local_name(_site, last.start) == None {
+      Some(last.start)
+    } else {
+      None
+    },
+    _ => None,
+  }
+  passes_on := match (rest_binder, last.arm.body.form) {
+    (Some(binder), Construct { named, value }) => is_core(_site, named, "Err")
+      && unwrapped_local(value) == Some(binder)
+      && last.arm.condition == None,
+    _ => false,
+  }
+  if !passes_on {
+    return _arms
+  }
+  mut written: List[PlacedArm] = []
+  for arm in _arms {
+    if len(written) + 1 < len(_arms) {
+      match arm.arm.body.form {
+        Construct { named, value } => {
+          if !is_core(_site, named, "Ok") {
+            return None
+          }
+          mut written.push(
+            PlacedArm { arm: Arm {
+              pattern: arm.arm.pattern,
+              condition: arm.arm.condition,
+              body: value,
+            }, start: arm.start, index: arm.index },
+          )
+        },
+        _ => mut written.push(arm),
+      }
+    }
+  }
+  written
 }
 
 /// `a < b <= c`: the operands and the symbols, when an `And` of comparisons
