@@ -6,20 +6,20 @@ import re
 import sys
 
 SECTIONS = [
-    ("Lexical structure", "draft"),
-    ("Syntax", "draft"),
-    ("The tree", "draft"),
-    ("Binary format and hashing", "draft"),
-    ("Names and modules", "draft"),
-    ("Types", "draft"),
-    ("Semantics", "draft"),
-    ("Verification", "draft"),
-    ("Concurrency", "draft"),
-    ("Memory", "draft"),
-    ("Foreign code", "draft"),
-    ("Core library", "draft"),
-    ("Standard library", "draft"),
-    ("Commands", "draft"),
+    ("Lexical structure", "binding"),
+    ("Syntax", "binding"),
+    ("The tree", "binding"),
+    ("Binary format and hashing", "binding"),
+    ("Names and modules", "binding"),
+    ("Types", "binding"),
+    ("Semantics", "binding"),
+    ("Verification", "binding"),
+    ("Concurrency", "binding"),
+    ("Memory", "binding"),
+    ("Foreign code", "binding"),
+    ("Core library", "binding"),
+    ("Standard library", "binding"),
+    ("Commands", "binding"),
 ]
 
 KEYWORDS = set("""fn type trait impl test law lemma extern pub use from as mock derive with
@@ -170,8 +170,8 @@ def body(md):
 def strip(md):
     written = []
     for n, (name, state) in enumerate(SECTIONS, 1):
-        cls = "draft" if state == "draft" else "wait" if state.startswith("waits") else "todo"
-        link = f'href="#s{n}"' if state == "draft" else ""
+        cls = "draft" if state in ("draft", "binding") else "wait" if state.startswith("waits") else "todo"
+        link = f'href="#s{n}"' if state in ("draft", "binding") else ""
         written.append(
             f'<a class="sec {cls}" {link}><b>{n}</b><span>{html.escape(name)}</span>'
             f"<i>{html.escape(state)}</i></a>"
