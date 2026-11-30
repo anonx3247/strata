@@ -1,0 +1,13 @@
+# tools/bindings over libtorch (pip's torch 2.15, in the lab's venv):
+#   strata run tools/bindings -- torch.yaml --cpp c/bindings.cpp --strata torch.st
+#   clang++ -std=c++20 -O2 -dynamiclib -Ic -I$TORCH/include \
+#     -I$TORCH/include/torch/csrc/api/include -L$TORCH/lib -ltorch_cpu -lc10 \
+#     -Wl,-rpath,$TORCH/lib -o lib/libtorchbind.dylib c/bindings.cpp \
+#     -install_name @rpath/libtorchbind.dylib
+#   strata edit torch < torch.st
+# with TORCH the venv's site-packages/torch, written below.
+name = "libtorch"
+
+[native]
+lib_dirs = ["lib", "/Users/neosapien/dev/strata-lab-venv/lib/python3.14/site-packages/torch/lib"]
+libs = ["torchbind"]

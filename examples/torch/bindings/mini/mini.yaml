@@ -1,0 +1,26 @@
+# Operators of examples' mini library, described as PyTorch's
+# native_functions.yaml describes ATen's.
+# bindings: namespace mini
+# bindings: include mini_prelude.h
+
+- func: full(SymInt[] size, Scalar fill_value) -> Tensor
+  variants: function
+
+- func: add.Tensor(Tensor self, Tensor other, *, Scalar alpha=1) -> Tensor
+  variants: function, method
+
+- func: relu(Tensor self) -> Tensor
+  variants: function, method
+
+- func: sum(Tensor self, *, ScalarType? dtype=None) -> Tensor
+  variants: function, method
+
+- func: sum.dim_IntList(Tensor self, int[1]? dim, bool keepdim=False, *, ScalarType? dtype=None) -> Tensor
+  variants: function, method
+
+- func: reshape(Tensor(a) self, SymInt[] shape) -> Tensor(a)
+  variants: function, method
+
+- func: scaled(Tensor self, Tensor? weight=None, float factor=1.0) -> Tensor
+
+- func: split.Tensor(Tensor(a -> *) self, SymInt split_size, int dim=0) -> Tensor(a)[]
