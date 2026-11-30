@@ -26,6 +26,7 @@ use lower_index.{
   build_index, module_text, key_text, tag_limit, head_key, core_key, entry_of, name_of,
 }
 use lower_layout.{FunctionLayout, Interface, interfaces, function_layouts, constant_value_start, impl_type_parameters}
+use lower_numbers.{IntegerCall, RuntimeCall, SameWord, CheckedConversion, integer_primitive}
 use lower_types.{RecordField, unknown_type, substituted, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
 
 /// Where a variable's word is: in a slot of its own, or at the address a slot holds (a `mut` parameter).
@@ -995,12 +996,7 @@ fn lower_call(mut _l: Lowering, mut _f: Frame, _expression: Expression, _target:
         },
         PrimitiveEntry { name } => {
           values := lower_arguments(mut _l, mut _f, _arguments)
-          if name == "word_of" || name == "value_of" {
-            values.get(0) or 0
-          } else {
-            report(mut _l, f"the primitive `{name}` has no code")
-            constant(mut _f.builder, 0)
-          }
+          lower_primitive(mut _l, mut _f, name, values)
         },
         TraitMethodEntry { implemented, name } => {
           mut subject := unknown_type()
@@ -1040,6 +1036,82 @@ fn lower_call(mut _l: Lowering, mut _f: Frame, _expression: Expression, _target:
       skip_type(mut _l, mut _f, _expression)
     },
   }
+}
+
+/// The code of a primitive of core: a word seen as another type, or an integer operation as a call of the runtime.
+fn lower_primitive(mut _l: Lowering, mut _f: Frame, _name: String, _values: List[Int]) -> Int {
+  first := _values.get(0) or 0
+  if _name == "word_of" || _name == "value_of" {
+    return first
+  }
+  match integer_primitive(_name) {
+    Some(call) => match call {
+      SameWord => first,
+      RuntimeCall { symbol, swapped, constants } => {
+        mut arguments: List[Int] = []
+        if swapped {
+          mut arguments.push(_values.get(1) or 0)
+          mut arguments.push(first)
+        } else {
+          arguments = _values
+        }
+        for value in constants {
+          mut arguments.push(constant(mut _f.builder, value))
+        }
+        foreign_call(mut _l, mut _f, symbol, arguments)
+      },
+      CheckedConversion { from_signed, width: wide, signed } => {
+        given := kept(mut _f, first)
+        from := constant(mut _f.builder, from_signed)
+        width := constant(mut _f.builder, wide)
+        to := constant(mut _f.builder, signed)
+        fits := foreign_call(mut _l, mut _f, "strata_integer_fits", [first, from, width, to])
+        bit := truth(mut _f.builder, fits)
+        result := new_slot(mut _f.builder)
+        inside := new_block(mut _f.builder)
+        outside := new_block(mut _f.builder)
+        after := new_block(mut _f.builder)
+        end_block(mut _f.builder, Branch { condition: bit, then: inside, otherwise: outside }, inside)
+        value := read_slot(mut _f, given)
+        ok_tag := core_tag(mut _l, "types", "Ok")
+        ok := make_block(mut _l, mut _f, ok_tag, [value])
+        effect(mut _f.builder, WriteSlot { slot: result, value: ok })
+        end_block(mut _f.builder, Jump { block: after }, outside)
+        reason := core_tag(mut _l, "numbers", "OutOfRange")
+        atom := constant(mut _f.builder, reason)
+        err_tag := core_tag(mut _l, "types", "Err")
+        err := make_block(mut _l, mut _f, err_tag, [atom])
+        effect(mut _f.builder, WriteSlot { slot: result, value: err })
+        end_block(mut _f.builder, Jump { block: after }, after)
+        read_slot(mut _f, result)
+      },
+    },
+    None => {
+      report(mut _l, f"the primitive `{_name}` has no code")
+      constant(mut _f.builder, 0)
+    },
+  }
+}
+
+/// The tag of a member or an atom of core, by the name core declares it with.
+fn core_tag(mut _l: Lowering, _module: String, _name: String) -> Int {
+  match core_key(_l.index, _module, _name) {
+    Some(key) => match entry_of(_l.index, key) {
+      Some(entry) => match entry {
+        MemberEntry { tag, .. } => {
+          return tag
+        },
+        AtomEntry { tag } => {
+          return tag
+        },
+        _ => {},
+      },
+      None => {},
+    },
+    None => {},
+  }
+  report(mut _l, f"core declares no member `{_module}.{_name}`")
+  0
 }
 
 fn lower_arguments(mut _l: Lowering, mut _f: Frame, _arguments: List[Argument]) -> List[Int] {

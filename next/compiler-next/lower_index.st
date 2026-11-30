@@ -13,7 +13,7 @@ pub type Home = { pub module: ModulePath, pub top: Definition, pub method: Int }
 pub type Entry =
   /// A function or a method with a body.
   | FunctionEntry { pub home: Home }
-  /// A function the backend gives the code of: `core.runtime`'s `word_of` and `value_of`.
+  /// A function the backend gives the code of, by the name core declares it with: `word_of`, or `Add.s64.add` for an impl's method (trait, type, method; a conversion's is `Conversion.u8.s8.Result`: from, to, and what it gives).
   | PrimitiveEntry { pub name: String }
   /// A C function of the runtime, by its symbol.
   | ForeignEntry { pub symbol: String, pub parameters: Int }
@@ -94,7 +94,7 @@ fn member_tag(mut _tags: Tags, _core: Bool, _name: String) -> Int {
 }
 
 fn add_function(mut _index: Index, _path: ModulePath, _key: Key, _name: String, _parameters: List[Parameter], _body: Expression?, _home: Home) {
-  runtime := _path.package == "core" && _path.path == ["runtime"]
+  runtime := _path.package == "core" && (_path.path == ["runtime"] || _path.path == ["machine"])
   entry := if !hole_body(_body) {
     FunctionEntry { home: _home }
   } else if runtime && _name.starts_with("strata_") {
@@ -163,6 +163,34 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
         Some(found) => _index.names.get(key_text(found)) or "",
         None => "",
       }
+      mut prefix := "." + target_name + "."
+      match _trait {
+        Some(implemented) => {
+          trait_name := match head_key(implemented) {
+            Some(found) => _index.names.get(key_text(found)) or "",
+            None => "",
+          }
+          prefix = trait_name + "." + target_name + "."
+          if trait_name == "Conversion" {
+            match implemented.form {
+              TypeApplication { arguments, .. } => {
+                mut heads: List[String] = []
+                for argument in arguments {
+                  match head_key(argument) {
+                    Some(found) => {
+                      mut heads.push(_index.names.get(key_text(found)) or "")
+                    },
+                    None => {},
+                  }
+                }
+                prefix = "Conversion." + (heads.get(0) or "") + "." + target_name + "." + (heads.get(1) or "") + "."
+              },
+              _ => {},
+            }
+          }
+        },
+        None => {},
+      }
       mut position := 0
       for method in methods {
         match method.form {
@@ -174,7 +202,7 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
             if _trait is None {
               mut _index.named.insert(module_text(_path) + "." + target_name + "." + method_name, method_key)
             }
-            add_function(mut _index, _path, method_key, method_name, parameters, body, Home { module: _path, top: _definition, method: position })
+            add_function(mut _index, _path, method_key, prefix + method_name, parameters, body, Home { module: _path, top: _definition, method: position })
             position += 1
           },
           _ => {},
