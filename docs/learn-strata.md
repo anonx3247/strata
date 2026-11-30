@@ -249,7 +249,7 @@ fn is_open(o: Order) -> Bool {
   o is Pending
 }
 
-// ─── 7. Errors: Option, Result, `!` `?`, `except` `or`, `!!` `??` ───────────
+// ─── 7. Errors: Option, Result, `!` `?`, `except` `or` ───────────────────────
 type ParseError =
   | Blank
   | NotANumber { text: String }
@@ -279,15 +279,15 @@ fn first_upper(words: List[String]) -> Option[String] {
   Some(to_upper(words.find(w -> w != "")?))
 }
 
-// Handle it here instead. A Result: `e !! fallback`, or `e except err { … }`.
-// An Option: `e ?? fallback`, or `e or { … }`. A block may `return`.
+// Handle it here instead. A Result: `e except fallback`, or `e except err { … }`.
+// An Option: `e or fallback`, or `e or { … }`. A block may `return`.
 // Each pair works on its own type only.
 fn qty_or_one(s: String) -> Int {
-  parse_qty(s) !! 1
+  parse_qty(s) except 1
 }
 
 fn port(text: String) -> Int {
-  parse_int(text) ?? 8080
+  parse_int(text) or 8080
 }
 
 fn first_long(words: List[String]) -> String {
@@ -351,7 +351,7 @@ fn collections(xs: NonEmpty[Int], text: String) -> Int {
   // xs[i] must be in range: checked at run time, proven by `verify` (here xs
   // is NonEmpty). get(xs, i) gives an Option instead. No negative indices.
   head := xs[0]
-  maybe := get(xs, 5) ?? 0
+  maybe := get(xs, 5) or 0
   // Slices take a range and are clamped, as in Python.
   rest := xs[1..]
   // A string isn't counted or indexed itself: the unit is named (bytes,
@@ -370,7 +370,7 @@ fn collections(xs: NonEmpty[Int], text: String) -> Int {
   top := mut stack.pop()
   // New values are expressions: `xs + [x]`, `xs.sorted()`, `xs.reversed()`.
   more := xs + [4]
-  price := get(d2, "tea") ?? 0
+  price := get(d2, "tea") or 0
   lengths := Dict { w: len(w.code_points()) for w in split(text, " ") }
   s := Set { 1, 2, 2, 3 }
   empty := Dict[String, Int] {}
@@ -625,7 +625,7 @@ test "a mocked capability" {
 - **Lists, dicts and sets change through `mut` methods**, in place: `mut xs.push(x)`, `mut d.insert(k, v)`, `mut xs.sort()`. `xs.push(x)` without the marker is an error. A new value is an expression: `xs + [x]`, `xs.sorted()`.
 - **A declared type holds for the variable's whole life**: `mut x: Positive = 1` followed by `x = 0` is an error, at compile time for literals and at run time otherwise.
 - **Matches are exhaustive, and every arm must be reachable.** Conditions comparing `it` with constants are decided exactly. Any other condition (`matches(it, …)`, a call) needs a `_` arm.
-- **`Result` and `Option` have separate operators**: `!`, `except` and `!!` for `Result`, and `?`, `or` and `??` for `Option`. Using one on the other type is an error. A single-value fallback is always written in the short form (`x ?? 0`, not `x or { 0 }`). `??` and `!!` bind looser than arithmetic and tighter than comparisons.
+- **`Result` and `Option` have separate operators**: `!` and `except` for `Result`, and `?` and `or` for `Option`. Using one on the other type is an error. `except` and `or` bind as tightly as a call: without braces the fallback is one operand (`x or 0`, `x or cfg.port`) or a jump with no value (`x except return`). Anything else goes in a block (`x or { a + b }`).
 - **There are no implicit conversions.** `Int` and `Float` don't mix, and error types don't convert. `!` passes an error up only when it already fits the function's error type: the same type, one of its variants, or a member of its union.
 - **Comments attach to what follows them.** A comment with nothing after it (after a block's last statement, inside an argument list) is an error. Comments are never silently dropped.
 - **Empty literals need a type when the context doesn't give one**: `let xs: List[Money] = []`, `Dict[String, Int] {}`.

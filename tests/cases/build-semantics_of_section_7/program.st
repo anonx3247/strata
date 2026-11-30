@@ -1,10 +1,10 @@
 fn pick(xs: List[Int], i: Int) -> Int {
-  get(xs, i) ?? panic("index checked by the caller")
+  get(xs, i) or panic("index checked by the caller")
 }
 
 fn safe(xs: List[Int]) -> Int
   requires len(xs) > 0 {
-  get(xs, 0) ?? panic("not empty")
+  get(xs, 0) or panic("not empty")
 }
 
 fn shifts() {

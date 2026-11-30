@@ -239,7 +239,7 @@ impl[T: Record] Show for T {
       }
       mut parts.push(f.name + ": " + self.(f.name).show())
     }
-    (comptime T.name ?? "") + " { " + join(parts, ", ") + " }"
+    (comptime T.name or "") + " { " + join(parts, ", ") + " }"
   }
 }
 
@@ -247,9 +247,9 @@ impl[U: Union] Show for U {
   fn show(self) -> String {
     match self {
       m => if comptime m.kind is Atom {
-        comptime m.name ?? ""
+        comptime m.name or ""
       } else {
-        (comptime m.name ?? "") + "(" + self.0.show() + ")"
+        (comptime m.name or "") + "(" + self.0.show() + ")"
       } for m in U.members,
     }
   }

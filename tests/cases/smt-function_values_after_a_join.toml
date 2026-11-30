@@ -1,4 +1,4 @@
-# smt: a function value is the same value after a branch joins (`??`, a
+# smt: a function value is the same value after a branch joins (`or`, a
 # `match`, an `if`), so its call's result keeps its type's refinements,
 # in a loop too
 [[step]]
@@ -11,7 +11,7 @@ type Resp = { code: Code, body: String }
 fn use_resp(r: Resp) -> Int = r.code
 
 fn after_default(o: Option[Int], handler: (Int) -> Resp) -> Int {
-  x := o ?? 0
+  x := o or 0
   use_resp(handler(x))
 }
 
@@ -36,7 +36,7 @@ fn in_loop(n: Int, d: Dict[String, String], handler: (Int) -> Resp) -> Int {
   mut total := 0
   mut i := 0
   while i < n {
-    c := get(d, "connection") ?? ""
+    c := get(d, "connection") or ""
     got := scope {
       h := supervised spawn handler(i)
       await h

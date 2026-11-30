@@ -38,8 +38,8 @@ fn main() {
 strata = ["--file", "a.strata", "check"]
 fails = true
 has = [
-  "error in main: call to `std.json.stringify`, argument 1: expected `std.json.JsonValue`, found `Result[std.json.JsonValue, String]`: handle its error (`!`, `!!`, `match`)",
-  "error in counted: call to `twice`, argument 1: expected `Int`, found `Result[Int, String]`: handle its error (`!`, `!!`, `match`)",
+  "error in main: call to `std.json.stringify`, argument 1: expected `std.json.JsonValue`, found `Result[std.json.JsonValue, String]`: handle its error (`!`, `except`, `match`)",
+  "error in counted: call to `twice`, argument 1: expected `Int`, found `Result[Int, String]`: handle its error (`!`, `except`, `match`)",
 ]
 
 [[step]]
@@ -65,8 +65,8 @@ fn twice(n: Int) -> Int {
 
 fn main() {
   p := P { name: "a", age: 3 }
-  print(stringify(p.to_json() !! Null))
-  print(twice(p.count() !! 0))
+  print(stringify(p.to_json() except Null))
+  print(twice(p.count() except 0))
 }
 '''
 

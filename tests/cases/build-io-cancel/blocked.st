@@ -3,7 +3,7 @@ from std.io use Console
 
 fn line_of(c: Console) -> String {
   mut d := c
-  mut d.read_line() ?? "the end of the input"
+  mut d.read_line() or "the end of the input"
 }
 
 fn pick(xs: List[Int], i: Int) -> Int {

@@ -63,5 +63,5 @@ fn main(net: Net) {
   // the schema of a tuple-shaped member is the object std.json reads
   let t: List[Tool] = [resize]
   print(stringify(t[0].schema()))
-  print(t[0].call(parse("{\"size\": {\"type\": \"Pixels\", \"value\": 3}}") !! std.json.Null))
+  print(t[0].call(parse("{\"size\": {\"type\": \"Pixels\", \"value\": 3}}") except std.json.Null))
 }

@@ -5,6 +5,6 @@ type Sh =
 fn a(s: Sh) -> Int { s }
 fn e(o: Option[Int]) -> String { o }
 fn f(o: Option[Int]) -> String { match o { Some(n) => n, None => "z" } }
-fn g(o: Option[Int]) -> String { o ?? 1 }
+fn g(o: Option[Int]) -> String { o or 1 }
 fn h(s: Sh) -> Bool { s == 3 }
 fn main() { print(1) }

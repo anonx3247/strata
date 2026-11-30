@@ -5,7 +5,7 @@ packages: compiler std core tools/check
 
 # Why
 REBUILD.md rule 7: a `.strata` file holds only core forms, sugar lives only in
-text. The parser stores the handlers (`x!`, `x?`, `except`, `or`, `!!`, `??`)
+text. The parser stores the handlers (`x!`, `x?`, `except`, `or`)
 as the `match` each stands for, and ranges, elements, slices, element
 assignments, comprehensions, `Dict`/`Set` literals and `loop` as calls of
 builtins and `while true`; the printer shows them back. The tree loses seven
@@ -61,9 +61,9 @@ handler match as the handler, with the same precedence and layout rules.
 ```
 
 ```strata-also
-parse.binary: `??` and `!!`
-text.prec text.short_fallback text.brace_on_spine text.handler_on_spine: precedence and layout of a handler (and `(-1).abs()` kept in parentheses)
-text.shorthand: replaced by `short_fallback`
+parse.handler_after: `x or v` and `x except v`
+text.prec text.tight_operand text.brace_on_spine text.handler_on_spine: precedence and layout of a handler (and `(-1).abs()` kept in parentheses)
+text.shorthand: replaced by `tight_operand`
 parse.use* text.use*: imports
 ```
 
@@ -103,11 +103,11 @@ paths, the prover's encoding.
 ```
 
 ```strata-also
-check.narrowed_in: a handler narrows nothing (else `o ?? "s"` typed `o` as unknown)
+check.narrowed_in: a handler narrows nothing (else `o or "s"` typed `o` as unknown)
 codegen.expr_want_node codegen.result_kind codegen.escapes codegen.sub_exprs: as before for handlers
 smt.eval_expr smt.try_value: the same encoding
 capabilities.walk capabilities.allocation capabilities.noalloc_sites: `!` in a task, noalloc sites
-derive.expr derive.data_in: `comptime v.name ?? ""` read at compile time, not a type match
+derive.expr derive.data_in: `(comptime v.name) or ""` read at compile time, not a type match
 exhaustive.seen_in: a handler's arms cover its value
 graph.block_flow graph.flow_of graph.stmt_flow: a handler is a value (its arms as branches made `view --graph` exponential)
 ```

@@ -331,8 +331,8 @@ from = "misuse.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file misuse.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in a: `except` / `!!` handle a Result, found `Int`
-error in b: `except` / `!!` handle a Result; an Option is handled with `or { … }` / `??`
+error in a: `except` handles a Result, found `Int`
+error in b: `except` handles a Result; an Option is handled with `or`
 error in c: `!` needs a Result, found `Int` (use `?` on an Option)
 error in d: `?` needs an Option, found `Result[Int, String]` (use `!` on a Result)
 error in e: `for` needs a List, Set, Dict or an `Iterator`, found `Int`
@@ -528,7 +528,7 @@ from = "trait_values.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file trait_values.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in a: `or` / `??` handle an Option, found `Shape`
+error in a: `or` handles an Option, found `Shape`
 error in a: function body: expected `String`, found `Int`
 error in b: using it as a `Shape`: `Pt` does not implement `Shape`
 error in c: function body: expected `String`, found `Int`

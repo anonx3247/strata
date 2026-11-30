@@ -360,7 +360,7 @@ fn room_left(q: Bounded) -> Natural { q.capacity() - q.size() }   // proven by t
 mock MemDisk = { files: Dict[String, String] = Dict[String, String] {} }
 
 impl Files for MemDisk {
-  fn read(self, path: String) -> Result[String, FsError] { Ok(get(self.files, path) ?? "") }
+  fn read(self, path: String) -> Result[String, FsError] { Ok(get(self.files, path) or "") }
   fn write(mut self, path: String, text: String) -> Result[(), FsError] {
     mut self.files.insert(path, text)
     Ok(())
@@ -570,7 +570,7 @@ These updates happen in place when nothing else holds the value:
 - `mut d.insert(k, v)` and `mut d.remove(k)` on a dict or set, where `d` is a variable or a field at any depth (`mut s.d.insert(k, v)`, `mut b.bids.words.remove(k)`): O(1) average.
 - `xs[i] = v` (`xs = set_at(xs, i, v)`) on a list: O(1).
 - `x.f = v` and `x.a.b = v`: a record or tuple field at any depth. The exception is a `distinct` record, or a record with its own refinement, where the check runs on the new record.
-- `mut xs.push(e)`, `mut xs.pop()`, `xs += ys`, `xs = xs + ys`, `xs = xs + [e]` on a list: O(1) average per element added, **even when `xs` is shared**. The list's buffer is extended past its end if no other list built from it has used those slots, and copied otherwise. A copy reserves room for as many elements again, so a list grown repeatedly is copied O(log n) times. Any `a + b` on lists does the same with `a`'s buffer, so `mut d.insert(k, (get(d, k) ?? []) + [x])` grows the dict's list at O(1) average: `a` and every other list sharing its buffer keep their elements.
+- `mut xs.push(e)`, `mut xs.pop()`, `xs += ys`, `xs = xs + ys`, `xs = xs + [e]` on a list: O(1) average per element added, **even when `xs` is shared**. The list's buffer is extended past its end if no other list built from it has used those slots, and copied otherwise. A copy reserves room for as many elements again, so a list grown repeatedly is copied O(log n) times. Any `a + b` on lists does the same with `a`'s buffer, so `mut d.insert(k, get(d, k) or [] + [x])` grows the dict's list at O(1) average: `a` and every other list sharing its buffer keep their elements.
 - `mut xs.grow(n)` makes room for `n` more elements past the end (`n >= 0`), so the next `n` pushes copy nothing. The list's value doesn't change (`ensures xs == old xs`: capacity is not part of it), so `verify` sees through it. Held once, the buffer grows in place, or moves once into a buffer of the new size. Shared, `xs` becomes a copy with the room, as any change would make it. Before a loop of `n` pushes it saves the O(log n) copies and the buffers they leave.
 - `s += t` and `s = s + t` on a string: in place when only `s` holds the string (and, for a field, only one owner holds each record on the path to it). Otherwise the string is copied, with room to grow.
 - Containers and records with refined element types (`Dict[Int, Word]`): an update checks only what it adds (`insert`'s key and value, `push`'s element), not every element.
@@ -581,7 +581,7 @@ A value is held by each of the following, and changing it through one of them co
 
 - Each variable, field and container element it is stored in. After `ys := xs` the value has two holders, so the next `mut xs.insert(…)` copies it once.
 - A `mut` parameter, which is the caller's variable passed by reference. `fn add(mut s: State)` changing `s.d` changes the caller's value in place, and so does a `mut self` method (`mut c.add(1)`). A field passed to a `mut` parameter, as in `bump(mut b.bids)`, is lent to the call. It is updated in place when each record on its path has one owner and no other argument of the call reads `b`.
-- The container a value was read from. After `mut inner := get(outer, k) ?? Dict {}`, every `mut inner.insert(k2, v)` copies the whole inner dict. Remove it first with `mut outer.remove(k)`, change `inner`, then put it back with `mut outer.insert(k, inner)`. A list read out of a container is the exception: pushing to it is cheap (see above).
+- The container a value was read from. After `mut inner := get(outer, k) or Dict {}`, every `mut inner.insert(k2, v)` copies the whole inner dict. Remove it first with `mut outer.remove(k)`, change `inner`, then put it back with `mut outer.insert(k, inner)`. A list read out of a container is the exception: pushing to it is cheap (see above).
 - A `for` loop, which holds what it iterates over until it ends. Changing the container inside the loop copies it once.
 - A closure, which holds what it captures for as long as the closure exists.
 - A function's non-`mut` parameter, which is still the caller's value. `mut e := d` followed by `mut e.insert(…)` copies `d` once.
@@ -608,19 +608,20 @@ fn transfer(from: Account, to: Account, amount: Cents) -> Result[(Account, Accou
 fn status_of(q: MemQueue, id: TaskId) -> Option[Status] {
   Some(q.entries.find(e -> e.task.id == id)?.status)  // None is returned from `status_of`
 }
-port := parse_int(text) ?? 8080                          // an Option: its value, or a fallback
+port := parse_int(text) or 8080                          // an Option: its value, or a fallback
 user := find_user(id) or { return not_found() }          // ... or a block, which may return
-n := parse(s) !! 0                                       // a Result: its value, or a fallback
+n := parse(s) except 0                                   // a Result: its value, or a fallback
 n := parse(s) except e { return describe_error(e) }      // ... or a block, with the error by name
 ```
 
 - `e!` evaluates to the `Ok` value of a `Result`, or returns its `Err` from the function. The error must fit the function's error type: the same type, a variant of it, or a member of its union. There are no conversion functions.
 - `e?` does the same for an `Option`: the `Some` value, or return `None`.
-- `e except { fallback }` handles a failed `Result` in place: the `Ok` value, or else the block. `except err { ... }` binds the error. The fallback must produce the same type or leave with `return` (or `break` or `continue` in a loop: `x := opt or { continue }`). A block that always leaves produces no value, so the binding gets the `Ok` type.
-- `e or { fallback }` does the same for an `Option`. There is no error to bind.
-- `e !! value` and `e ?? value` are the short forms, for a fallback that is a single value on one line, and the printer always uses them for such fallbacks. They bind tighter than comparisons and looser than arithmetic: `n ?? 0 + 1` is `n ?? (0 + 1)`, and `n ?? 0 == 1` is `(n ?? 0) == 1`. They chain: `a ?? b ?? 0`.
+- `e except fallback` handles a failed `Result` in place: the `Ok` value, or else the fallback. `except err { ... }` binds the error. The fallback must produce the same type or leave with `return` (or `break` or `continue` in a loop: `x := opt or continue`). A fallback that always leaves produces no value, so the binding gets the `Ok` type.
+- `e or fallback` does the same for an `Option`. There is no error to bind.
+- `except` and `or` bind as tightly as a call or a field access. Without braces, the fallback is one operand: a literal, a name, a call, a field or an index access (`or 0`, `or -1`, `or default()`, `or cfg.port`). It can also be a jump that carries no value: `except return`, `except break`, `except continue`. Anything else goes in a block: `n or { 0 + 1 }`, `r except { return fallback() }`. `n or 0 + 1` is `(n or 0) + 1`, and `n or 0 == 1` is `(n or 0) == 1`.
+- A handler used as a receiver or as a field's base is written in parentheses: `(get(m, k) or []).len()`. `comptime` and `mut` take the whole handler: `comptime x or d` is `comptime (x or d)`, and `mut q.pop() or 0` handles the call's result.
 - `!` and `?` chain too: `load(path)!.lines()`, `find(xs, p)?.name`.
-- Each is stored as the `match` it stands for: `r!` is `match r { Ok(v) => v, Err(e) => return Err(e) }`, `o ?? d` is `match o { Some(v) => v, None => d }`. `view` shows it as written. A `match` written out in full in one of these shapes is the same program, and is shown as the handler: `match r { Ok(v) => v, Err(e) => return Err(e) }` is shown `r!`. A handler is typed from its value, so `!` returns only the function's own error type.
+- Each is stored as the `match` it stands for: `r!` is `match r { Ok(v) => v, Err(e) => return Err(e) }`, `o or d` is `match o { Some(v) => v, None => d }`. `view` shows it as written. A `match` written out in full in one of these shapes is the same program, and is shown as the handler: `match r { Ok(v) => v, Err(e) => return Err(e) }` is shown `r!`. A handler is typed from its value, so `!` returns only the function's own error type.
 
 ## Tasks: `scope`, `spawn` and `await`
 
@@ -704,7 +705,7 @@ An arm is `rx.recv()` (its `as` name is an `Option`), `tx.send(v)` (its `as` nam
 ```rust
 fn first_answer(mirrors: Receiver[Page], local: Cache, key: String) -> Page {
   race {
-    mirrors.recv() as p => p ?? not_found(key),
+    mirrors.recv() as p => p or not_found(key),
     lookup(local, key) as hit => hit,
   }
 }
@@ -753,7 +754,7 @@ A test of timeouts asks for a `VirtualClock`, a capability like `SystemClock`. E
 ```rust
 /// Waits for a question; none ever comes.
 fn answer(questions: Receiver[Int]) -> Int {
-  questions.recv() ?? 0
+  questions.recv() or 0
 }
 
 test "gives up after 30 seconds" (clock: VirtualClock) {

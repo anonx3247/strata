@@ -7,7 +7,7 @@ save = "t.strata"
 text = '''
 fn first(xs: List[Option[Int]]) -> Option[Int]
   ensures xs.all(it -> it is Some) {
-  get(xs, 0) ?? None
+  get(xs, 0) or None
 }
 
 fn main() {

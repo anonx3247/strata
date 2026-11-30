@@ -10,9 +10,9 @@ derive Json for Box
 
 fn main() {
   print(stringify(
-    Box { p: Pair { a: 1, b: 2 } }.to_json() !! std.json.Null,
+    Box { p: Pair { a: 1, b: 2 } }.to_json() except std.json.Null,
   ))
   print(Box.from_json(
-    parse("{\"p\": {\"a\": 3, \"b\": 4}}") !! std.json.Null,
+    parse("{\"p\": {\"a\": 3, \"b\": 4}}") except std.json.Null,
   ))
 }

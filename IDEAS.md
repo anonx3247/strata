@@ -292,7 +292,7 @@ impl Cache {
   fn get(self, key: String) -> Option[Bytes] {
     (reply, answer) := channel()
     self.requests.send(Get { key, reply })
-    answer.receive() ?? None
+    answer.receive() or None
   }
   fn put(self, key: String, value: Bytes) { self.requests.send(Put { key, value }) }
 }

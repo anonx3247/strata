@@ -98,7 +98,7 @@ fn bad_box(n: Int) -> Box {
 }
 
 fn opt_or(o: Option[Int]) -> Int {
-  o ?? 0
+  o or 0
 }
 
 fn opt_pos(o: Option[Pos]) -> Pos {

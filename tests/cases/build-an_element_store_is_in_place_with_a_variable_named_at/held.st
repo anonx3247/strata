@@ -10,7 +10,7 @@ fn ends_of(n: Int) -> List[Int] {
     if k % 2 == 0 {
       mut open.push(k)
     } else {
-      at := mut open.pop() ?? -1
+      at := mut open.pop() or -1
       if at >= 0 && at < n {
         ends[at] = k + 1
       }
@@ -44,10 +44,10 @@ fn mirrored(n: Int) -> List[Int] {
 fn main() {
   n := 40000
   e := ends_of(n)
-  print(get(e, 0) ?? 0)
-  print(get(e, 1) ?? 0)
+  print(get(e, 0) or 0)
+  print(get(e, 1) or 0)
   m := mirrored(n)
-  print(get(m, 0) ?? 0)
+  print(get(m, 0) or 0)
   at := 1
   mut xs := [5, 6]
   xs[at] = 7

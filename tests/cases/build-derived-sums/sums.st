@@ -4,7 +4,7 @@ from std.typing use Choice, Union
 derivable(Choice) trait Named {
   derived fn from_name(name: String) -> Option[Self] {
     comptime for v in Self.members {
-      if to_lower(v.name ?? "") == name {
+      if to_lower(v.name or "") == name {
         return Some(v.make())
       }
     }
@@ -12,7 +12,7 @@ derivable(Choice) trait Named {
   }
   derived fn name(self) -> String {
     match self {
-      v => to_lower(v.name ?? "") for v in Self.members,
+      v => to_lower(v.name or "") for v in Self.members,
     }
   }
 }

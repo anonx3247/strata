@@ -59,7 +59,7 @@ fn nested_read(n: Int) -> Int {
   mut dicts := Dict[Int, Dict[Int, Int]] {}
   for i in 0..n {
     // the inner dict, read out with `get`, is the outer one's too
-    mut inner := get(dicts, 0) ?? Dict[Int, Int] {}
+    mut inner := get(dicts, 0) or Dict[Int, Int] {}
     mut inner.insert(i, i)
     mut dicts.insert(0, inner)
   }

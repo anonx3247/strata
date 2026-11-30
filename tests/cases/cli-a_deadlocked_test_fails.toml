@@ -11,12 +11,12 @@ test "two tasks wait for each other" {
   (btx, brx) := channel()
   scope {
     spawn {
-      x := brx.recv() ?? 0
+      x := brx.recv() or 0
       atx.send(x) except { () }
       atx.close()
     }
     spawn {
-      y := arx.recv() ?? 0
+      y := arx.recv() or 0
       btx.send(y) except { () }
       btx.close()
     }
@@ -27,7 +27,7 @@ test "two tasks wait for each other" {
 
 test "the test itself waits for nothing" {
   (tx, rx) := channel()
-  x := rx.recv() ?? 0
+  x := rx.recv() or 0
   tx.close()
   assert x == 0
 }
@@ -35,7 +35,7 @@ test "the test itself waits for nothing" {
 test "a timeout on a virtual clock" (clock: VirtualClock) {
   (tx, rx) := channel()
   r := race {
-    rx.recv() as v => v ?? 0,
+    rx.recv() as v => v or 0,
     clock.sleep(seconds(5)) => -1,
   }
   tx.close()

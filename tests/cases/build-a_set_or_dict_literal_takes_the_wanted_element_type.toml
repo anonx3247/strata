@@ -13,7 +13,7 @@ fn total(s: Set[U8]) -> U8 {
   t
 }
 
-fn first(d: Dict[String, U8]) -> U8 = (get(d, "a") ?? 0) + (get(d, "b") ?? 0)
+fn first(d: Dict[String, U8]) -> U8 = (get(d, "a") or 0) + (get(d, "b") or 0)
 
 fn main() {
   print(total(Set { 200, 100 }))

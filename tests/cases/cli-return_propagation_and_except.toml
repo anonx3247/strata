@@ -131,16 +131,16 @@ text = "fn f() -> Int { 1 except { 0 } }"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file exceptint.strata edit < exceptint.src && \"$STRATA\" --file exceptint.strata check"]
 fails = true
-has = ["`except` / `!!` handle a Result, found `Int`"]
+has = ["`except` handles a Result, found `Int`"]
 
 [[step]]
 write = "orint.src"
-text = "fn f() -> Int { 1 ?? 0 }"
+text = "fn f() -> Int { 1 or 0 }"
 
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file orint.strata edit < orint.src && \"$STRATA\" --file orint.strata check"]
 fails = true
-has = ["`or` / `??` handle an Option, found `Int`"]
+has = ["`or` handles an Option, found `Int`"]
 
 [[step]]
 write = "returntest.src"

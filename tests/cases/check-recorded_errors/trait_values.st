@@ -12,7 +12,7 @@ impl Shape for Sq {
 impl Named for Sq {
   fn name(self) -> String { "sq" }
 }
-fn a(xs: List[Shape]) -> String { (xs[0] ?? Sq { s: 1 }).area() }
+fn a(xs: List[Shape]) -> String { (xs[0] or Sq { s: 1 }).area() }
 fn b() -> List[Shape] { [Sq { s: 1 }, Pt { x: 2 }] }
 fn c(s: Shape) -> String { s.area() }
 fn d(s: Shape) -> Int { s }
