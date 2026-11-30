@@ -49,6 +49,8 @@ pub type Translator = {
   functions: Dict[String, String],
   laws: Dict[String, Theorem],
   busy: List[String],
+  /// The types being made, the innermost last.
+  making: List[String],
 }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
@@ -138,7 +140,7 @@ pub fn translator_for(_packages: List[Package]) -> Result[Translator, ProofError
     },
     None => {},
   }
-  Ok(Translator { library, index, types, members, functions: Dict {}, laws: Dict {}, busy: [] })
+  Ok(Translator { library, index, types, members, functions: Dict {}, laws: Dict {}, busy: [], making: [] })
 }
 
 fn qualified(_t: Translator, _key: Key) -> String {
@@ -199,6 +201,9 @@ fn named_type(mut _t: Translator, _key: Key) -> Result[NamedTerm, ProofError] {
   }
   match _t.types.get(text) {
     Some(info) => {
+      if _t.making.contains(text) && _t.making.last() != Some(text) {
+        return Err(unsupported(f"`{name}`, a type that refers to itself through another type,"))
+      }
       return Ok(Name(info.name))
     },
     None => {},
@@ -234,8 +239,27 @@ fn named_type(mut _t: Translator, _key: Key) -> Result[NamedTerm, ProofError] {
   }
 }
 
-/// Adds the inductive type of a sum or a record: one constructor per member, a member's record or tuple as its fields.
+/// Adds the inductive type of a sum or a record: one constructor per member, a member's record or tuple as its fields. A type that can't be made leaves no trace.
 fn added_type(
+  mut _t: Translator,
+  _module: Module,
+  _key: Key,
+  _definition: Id,
+  _type_parameters: List[TypeParameter],
+  _members: List[Expression],
+) -> Result[(), ProofError] {
+  text := key_text(_key)
+  mut _t.types.insert(text, TypeInfo { name: qualified(_t, _key), constructors: [] })
+  mut _t.making.push(text)
+  result := added_type_inside(mut _t, _module, _key, _definition, _type_parameters, _members)
+  _ := mut _t.making.pop()
+  if result is Err(_) {
+    mut _t.types.remove(text)
+  }
+  result
+}
+
+fn added_type_inside(
   mut _t: Translator,
   _module: Module,
   _key: Key,
@@ -254,7 +278,6 @@ fn added_type(
     mut parameters.push((parameter, Name("Type")))
     mut frame.next = index + 1
   }
-  mut _t.types.insert(text, TypeInfo { name, constructors: [] })
   mut constructors: List[(String, List[(String, NamedTerm)])] = []
   mut infos: List[ConstructorInfo] = []
   mut position := 0
@@ -395,6 +418,14 @@ fn type_info(mut _t: Translator, _frame: Frame, _type: Option[Expression]) -> Re
       None => Err(unsupported(f"a match on a `{qualified(_t, head)}`")),
     },
   }
+}
+
+/// The constructor at `position` of a type, when the type is made and has it.
+fn constructor_of(_info: TypeInfo, _position: Int) -> Result[ConstructorInfo, ProofError] {
+  if _position < 0 || _position >= len(_info.constructors) {
+    return Err(unsupported(f"a member of `{_info.name}` used before the type is made, or of another type,"))
+  }
+  Ok(_info.constructors[_position])
 }
 
 fn stripped(_type: Expression) -> Expression {
@@ -607,7 +638,8 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
             return Err(unsupported("this atom"))
           }
           items := type_arguments(mut _t, _f, _e._type)!
-          Ok(call(info.constructors[member.position].name, items))
+          constructor := constructor_of(info, member.position)!
+          Ok(call(constructor.name, items))
         },
         None => {
           _ := type_term(mut _t, _f, _e._type or _e)!
@@ -617,7 +649,8 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
                 return Err(unsupported("this atom"))
               }
               items := type_arguments(mut _t, _f, _e._type)!
-              Ok(call(info.constructors[member.position].name, items))
+              constructor := constructor_of(info, member.position)!
+          Ok(call(constructor.name, items))
             },
             None => Err(unsupported(f"the constant `{qualified(_t, key)}`")),
           }
@@ -747,7 +780,8 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
           mut fields.push(one)
         },
       }
-      Ok(call(info.constructors[member.position].name, items + fields))
+      made := constructor_of(info, member.position)!
+      Ok(call(made.name, items + fields))
     },
     FieldAccess { record, field } => {
       subject := value(mut _t, mut _f, record)!
@@ -917,7 +951,7 @@ fn shape_of(_t: Translator, mut _f: Frame, _info: TypeInfo, _pattern: Pattern) -
       member := _t.members.get(key_text(named)) or {
         return Err(unsupported("a pattern of this member"))
       }
-      constructor := _info.constructors[member.position]
+      constructor := constructor_of(_info, member.position)!
       shape = Shape { position: member.position, names: constructor.fields.map(field -> "_"), nodes: constructor.fields.map(field -> -1) }
       match inner.form {
         RecordPattern { fields, .. } => {
@@ -1001,7 +1035,8 @@ fn arms_of(
       return Err(unsupported("an arm with a condition"))
     }
     names := if shape.position >= 0 {
-      arm_names(mut _f, _info.constructors[shape.position], shape)
+      constructor := constructor_of(_info, shape.position)!
+      arm_names(mut _f, constructor, shape)
     } else {
       []
     }
@@ -1069,6 +1104,9 @@ fn function_added(mut _t: Translator, _key: Key) -> Result[String, ProofError] {
         mut binders.push((parameter, Name("Type")))
       }
       mut plain: List[(String, NamedTerm)] = []
+      if len(layout.parameters) != len(parameters) {
+        return Err(unsupported(f"`{name}`, whose parameters are not laid out one by one,"))
+      }
       for position in 0..len(parameters) {
         index := layout.parameters[position]
         parameter := parameter_name(frame, parameters[position], index)
@@ -1079,12 +1117,13 @@ fn function_added(mut _t: Translator, _key: Key) -> Result[String, ProofError] {
       result_type := type_term(mut _t, frame, result)!
       mut _t.busy.push(text)
       mut frame.next = layout.body
-      translated := if calls(ExpressionNode(given), text) {
-        recursive_value(mut _t, mut frame, text, layout.parameters, plain, result_type, given)!
+      attempt := if calls(ExpressionNode(given), text) {
+        recursive_value(mut _t, mut frame, text, layout.parameters, plain, result_type, given)
       } else {
-        value(mut _t, mut frame, given)!
+        value(mut _t, mut frame, given)
       }
       _ := mut _t.busy.pop()
+      translated := attempt!
       library := with_definition(
         _t.library,
         name,
@@ -1461,7 +1500,8 @@ fn proof_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Lis
         for arm in arms {
           shape := shape_of(_t, mut _f, info, arm.pattern)!
           names := if shape.position >= 0 {
-            arm_names(mut _f, info.constructors[shape.position], shape)
+            constructor := constructor_of(info, shape.position)!
+            arm_names(mut _f, constructor, shape)
           } else {
             []
           }

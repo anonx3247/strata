@@ -1,78 +1,62 @@
 # Gaps found in the new compiler while writing the kernel
 
-Each was met with `next0` built from origin/main on 2026-11-30 and tried again after merging #826, and worked around as said.
+Round 1's gaps were tried again on the self-built compiler (`next2` of `tools/self-build.sh`, 2026-11-30). Gone: a match on a tuple of values known by their variants, `!` in a law, a list of tuples holding a variant, the message for a keyword used as a name, an unused name in an import list.
 
-## 1. A match on a tuple of values known by their variants: the lab refuses the emitted text
+## Still there
+
+### 1. A refinement is neither proven nor checked
 
 ```strata
 type Term =
   | Sort(Int)
   | Variable(Natural)
 
-fn main() {
-  narrow := (Sort(1), Sort(2))
-  match narrow {
-    (Sort(a), Sort(b)) => print_line(f"sorts {a + b}"),
-  }
-}
-```
-
-`narrow` is a `(Sort, Sort)`, so `next0 check` takes the one arm as covering it (and refuses a `_` arm after it as unreachable). The lab backend emits the match over the lab's sum, and the lab refuses it: "non-exhaustive match on `_`: `(Main__Sort, Main__Variable)` is not covered". A tuple of two `Term`s (parameters, say) matches as it should. Met in a probe; the kernel has no such match.
-
-## 2. `!` in a law is refused
-
-```strata
-fn half(_value: Int) -> Result[Int, String] {
-  if _value % 2 == 0 {
-    Ok(_value / 2)
-  } else {
-    Err("odd")
-  }
-}
-
-law half_doubles(value: Int)
-  requires half(value) is Ok
-  holds half(value)! * 2 == value
-```
-
-"`return` is written in a function's body (inside a lambda it is not built yet)", then "`Never` is expected, found `Err[_, String]`". SPEC.md's own laws use the form (`lex(s)![i]` in section 1.11). Worked around by giving the law the value as a parameter: `law half_doubles(value, result: Int) requires half(value) == Ok(result) holds result * 2 == value`.
-
-## 3. A list of tuples holding a variant was not a list of tuples holding its sum (fixed on main by #826)
-
-`x := Name("a")` then `count([("a", x)])` for `fn count(_items: List[(String, Named)])` gave "`List[(String, Named)]` is expected, found `List[(String, Name)]`" before the merge of `next-elaborate-2`; it checks now. `main.st` still has the annotation `integer: Named = Name("Integer")` it was worked around with.
-
-## 4. A refinement is neither proven nor checked
-
-```strata
-type Term =
-  | Variable(Natural)
-
 fn lowered(_term: Term, _amount: Int) -> Term {
   match _term {
     Variable(index) => Variable(index - _amount),
+    Sort(level) => Sort(level),
   }
 }
 ```
 
-`lowered(Variable(0), 5)` gives `Variable(-5)`: nothing checks `Natural` at edit or at run time (section 7.6 says an obligation that isn't proven is checked). The kernel keeps its own range checks (`NegativeLevel`, `UnboundVariable`) and doesn't rely on the types.
+`lowered(Variable(0), 5)` gives `Variable(-5)` in a program built through LLVM: nothing checks `Natural` at edit or at run time. `kernel_core` keeps its own range checks and doesn't rely on the types.
 
-## 5. A keyword used as a name gets a message about something else
+### 2. Nothing runs a `test` in the ported compiler
 
-- `mut scope: List[String] = []` gives "expected `{`, found `:`" (`scope` is the tasks keyword).
-- `for law in laws {` gives "expected a pattern, found the keyword `law`", which is right.
-- A module file `arithmetic.st` can't be imported: "expected a module's name, found the keyword `arithmetic`". The file itself is read without complaint.
+`compiler-next/main.st` has no `test` command. `kernel_goals` holds the kernel's goals as a function a `test` asserts, and `next/kernel-check` calls that function from its `main`.
 
-The proof-step keywords (`arithmetic`, `simplify`, `compute`, `auto`, `witness`, `assume`, `unfold`, `calc`, `bits`, `nonlinear`, `once`, `law`, `lemma`, `holds`) are the natural names of a prover's own functions. The kernel's module is `linear_arithmetic`, its steps are the variants `Simplify`, `Decide(Arithmetic)`, …, and a `Simplify`'s flag is `once_only`.
+## New
 
-## 6. Nothing runs a `test`
+### 3. A proof can't name a trait's law for a bound type parameter
 
-`test` definitions are checked and stored, and `next0` has no command that runs them. The tests are functions that `main` calls, and the `test`s assert the same functions.
+```strata
+trait Combine: Eq {
+  fn combine(self, _other: Self) -> Self
+  law combine_associative(_a: Self, _b: Self, _c: Self)
+    holds _a.combine(_b).combine(_c) == _a.combine(_b.combine(_c))
+}
 
-## 7. Unused imports
+law combine_four[T: Combine](_a, _b, _c, _d: T)
+  holds _a.combine(_b).combine(_c).combine(_d) == _a.combine(_b.combine(_c.combine(_d)))
+  by {
+    simplify by combine_associative
+  }
+```
 
-`use names.{Library, show}` with neither used is an error ("the import of `names` is used nowhere"); with one of the two used, the unused name is not reported.
+- `simplify by combine_associative`: "no `combine_associative` is in scope".
+- `simplify by Combine.combine_associative`: "`Combine.combine_associative` as a value (key paths and methods as values): not built yet".
+- `Combine.combine_associative(_a, _b, _c)` and `_a.combine_associative(_b, _c)`: "`T` is a type parameter with no bound that has a method `combine_associative`".
 
-## Not gaps, noted
+SPEC.md 8.4 says a proven law is used by name and that a generic law follows from its bounds' laws. The translation puts each law of a bound in the goal's context as a hypothesis, so `simplify` alone uses it; `next/examples/laws` proves `combine_four` that way.
 
-- `Int` is the lab's 64-bit integer in a built program. The kernel adds and multiplies integer literals with it, so a literal past 2^63 would wrap where SPEC.md's `Int` is unbounded. The kernel is sound for literals in range; it needs the unbounded `Int` before it is trusted.
-- A build and run of the package takes about 13 s (the lab compiles the emitted text), of which the proofs take under 2 s.
+### 4. The self-built compiler's memory
+
+The L0 runtime frees nothing, so a compile's memory is everything it allocated. `next2 check next/compiler-next` takes 4.8 GB and `next2 build` of it 5.9 GB on origin/main (measured with `/usr/bin/time -l`), against the 6000 MB cap `tools/self-build.sh` ran it under. With the kernel's 9 modules in the package the build takes 6.5 GB and the guard killed it at 5 s. The caps of the `next2` and `next3` steps are 7500 MB in this branch; the fix is the runtime's, not a bigger cap.
+
+### 5. `mut` and a value read from the same variable in one call
+
+```strata
+mut declared.push((f"item{len(declared)}", element))
+```
+
+"a `mut` argument can't overlap another argument of the call: bind the other value first". The rule is SPEC.md's; the message could name the value (`len(declared)`) it means. Worked around with `place := len(declared)`.
