@@ -10,17 +10,21 @@ use lower_index.{name_of, key_text}
 
 use solver.{find_solver, default_budget}
 
-use verdict.{Static}
+use smt_terms.{script}
+
+use facts.{assertions_of}
+
+use verdict.{Static, Refuted, Unknown, NotEncoded}
 
 use proof_cache.{empty_cache, prover_version, load, save}
 
-use ladder.{Settings}
+use ladder.{Settings, Outcome}
 
 use obligations.{Stated}
 
 use verify.{Line, read_options, verify_stated, counts_of, accepted, report}
 
-use obligation_walk.{Walk, Placed, start_walk, walk_function, provable}
+use obligation_walk.{Walk, Placed, start_walk, walk_function, provable, doubt_of}
 
 /// The milliseconds since 1970, asked of `perl`: the interim world has no clock. 0 when it can't be asked.
 fn milliseconds() -> Int {
@@ -149,13 +153,35 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
     }
     if wanted {
       started := if timed { milliseconds() } else { 0 }
-      first := walk.stated.len()
       walk_function(mut walk, placed)
-      stated: List[Stated] = walk.stated.drop(first)
+      stated: List[Stated] = walk.stated
+      if given.contains("--scripts") {
+        for asked in stated {
+          mut store := walk.logic.terms
+          match assertions_of(mut store, asked.obligation.facts, goal: asked.obligation.goal) {
+            Ok(assertions) => print_line(f"; {name} node {asked.obligation.node}\n{script(store, assertions)}"),
+            Err(_) => print_line(f"; {name} node {asked.obligation.node}: no script"),
+          }
+        }
+      }
       walked := if timed { milliseconds() } else { 0 }
-      mut terms := walk.logic.terms
-      decided := verify_stated(settings, mut terms, mut cache, stated)
-      mut walk.logic.terms = terms
+      reached := verify_stated(settings, mut walk.logic.terms, mut cache, stated)
+      mut decided: List[Line] = []
+      mut asked_at := 0
+      for line in reached {
+        doubt := match line.outcome.verdict {
+          Refuted { .. } => match stated.get(asked_at) {
+            Some(asked) => doubt_of(walk, asked.obligation),
+            None => None,
+          },
+          _ => None,
+        }
+        match doubt {
+          Some(role) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason: f"no counterexample: it rests on {role}" } }, how: line.outcome.how }, finding: None }),
+          None => mut decided.push(line),
+        }
+        asked_at += 1
+      }
       for line in decided {
         mut lines.push(line)
       }

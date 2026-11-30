@@ -52,6 +52,8 @@ pub type Walk = {
   pub ends_plainly: Dict[String, Bool],
   pub relied_on: List[String],
   pub first_of_definition: Int,
+  pub made_unknowns: Int,
+  pub gaps: Dict[Int, String],
   pub hashing: Bool,
   pub yes: Int,
   pub no: Int,
@@ -123,6 +125,8 @@ pub fn start_walk(_packages: List[Package], _hashing: Bool) -> Walk {
     ends_plainly: Dict {},
     relied_on: [],
     first_of_definition: 0,
+    made_unknowns: 0,
+    gaps: Dict {},
     hashing: _hashing,
     yes,
     no,
@@ -313,20 +317,40 @@ fn sort_at(_walk: Walk, _term: Int) -> Sort {
   if smt_terms.has_term(_walk.logic.terms, _term) { _walk.logic.terms.nodes[_term].sort } else { BooleanSort }
 }
 
-/// An unknown that stands for a node's part in a frame.
+/// An unknown that stands for a node's part in a frame. Each but a parameter and a loop's state in the definition's own code is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
 fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort) -> Int {
-  standing := Standing { definition: _frame.name, node: if _node < 0 { 0 } else { _node }, role: _frame.prefix + _role }
-  match unknown(mut _walk.logic.terms, standing, _sort) {
-    Ok(made) => made,
-    Err(_) => match unknown(mut _walk.logic.terms, Standing { definition: _frame.name, node: if _node < 0 { 0 } else { _node }, role: _frame.prefix + _role + " again" }, _sort) {
-      Ok(made) => made,
-      Err(_) => _walk.yes,
-    },
+  mut role := _frame.prefix + _role
+  if _role != "parameter" {
+    mut _walk.made_unknowns = _walk.made_unknowns + 1
+    role = f"{role} #{_walk.made_unknowns}"
   }
+  standing := Standing { definition: _frame.name, node: if _node < 0 { 0 } else { _node }, role }
+  term := match unknown(mut _walk.logic.terms, standing, _sort) {
+    Ok(found) => found,
+    Err(_) => _walk.yes,
+  }
+  of_a_loop := _role.starts_with("in pass") || _role.starts_with("after the loop") || _role == "item" || _role == "more items" || _role == "left the loop"
+  if _role == "parameter" || (of_a_loop && _frame.depth == 0) {
+    return term
+  }
+  doubt := if of_a_loop {
+    "a loop in a callee's body"
+  } else if _role == "call" || _role.starts_with("after ") {
+    "a callee known by its contract alone"
+  } else {
+    f"a form the encoder does not read ({_role})"
+  }
+  mut _walk.gaps.insert(term, doubt)
+  term
 }
 
 /// The unknown of an expression the encoder does not read.
 fn unread(mut _walk: Walk, _frame: Frame, _expression: Expression, _node: Int, _role: String) -> Int {
+  result_unknown(mut _walk, _frame, _expression, _node, _role)
+}
+
+/// The unknown of an expression's value, of its type's sort: what a call the proof knows by its contract gives.
+fn result_unknown(mut _walk: Walk, _frame: Frame, _expression: Expression, _node: Int, _role: String) -> Int {
   sort := match _expression._type {
     Some(declared) => sort_of(mut _walk.logic, declared),
     None => BooleanSort,
@@ -1077,7 +1101,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
       None => (),
     }
   }
-  mut result := unread(mut _walk, _frame, _expression, node, "call")
+  mut result := result_unknown(mut _walk, _frame, _expression, node, "call")
   mut asking: List[String] = []
   all_plain := signature.parameters.all(parameter -> parameter.mode != Mutable)
   match signature.body {
@@ -1641,7 +1665,7 @@ fn run(mut _walk: Walk, mut _frame: Frame, _statement: Statement, _start: Int) {
   }
 }
 
-/// A loop, known by its invariants (SPEC.md 8.3): each stated on entry; every local the body may change then stands for any pass; the invariants and the condition are taken, the body run, each invariant stated after the pass and the measure stated to go down; after the loop the invariants hold, and the condition does not unless the body breaks out.
+/// A loop, known by its invariants (SPEC.md 8.3): each stated on entry; every local the body may change then stands for any pass; the invariants and the condition are taken, the body run, each invariant stated after the pass and the measure stated to go down. After the loop those locals stand for the state it left, where the invariants hold and the condition does not, unless the body breaks out; a body that returns leaves that state reached only when the loop was left.
 fn run_loop(
   mut _walk: Walk,
   mut _frame: Frame,
@@ -1745,11 +1769,50 @@ fn run_loop(
   }
   mut _frame.env = loop_env
   mut _frame.guard = outer
-  if !breaks(ExpressionNode(_body)) {
-    denied := negation(mut _walk, tested)
-    origin := origin_at(_frame, _node)
+  for binder in changed {
+    match _frame.env.get(binder) {
+      Some(current) => {
+        sort := sort_at(_walk, current)
+        after := fresh(mut _walk, _frame, _node, f"after the loop {binder}", sort)
+        mut _frame.env.insert(binder, after)
+      },
+      None => (),
+    }
+  }
+  if returns(ExpressionNode(_body)) {
+    left := fresh(mut _walk, _frame, _node, "left the loop", BooleanSort)
+    mut _frame.guard = both(mut _walk, outer, left)
+  }
+  at = first_invariant
+  for stated_invariant in _invariants {
+    held := eval(mut _walk, mut _frame, stated_invariant, at)
+    origin := origin_at(_frame, node_at(stated_invariant, at))
     code := _frame.code
-    take_fact(mut _walk, mut _frame, origin, code, denied)
+    take_fact(mut _walk, mut _frame, origin, code, held)
+    if at >= 0 {
+      at += size(ExpressionNode(stated_invariant))
+    }
+  }
+  match _condition {
+    Some(condition) => if !breaks(ExpressionNode(_body)) {
+      again := eval(mut _walk, mut _frame, condition, _head)
+      denied := negation(mut _walk, again)
+      origin := origin_at(_frame, _node)
+      code := _frame.code
+      take_fact(mut _walk, mut _frame, origin, code, denied)
+    },
+    None => (),
+  }
+}
+
+/// Whether the nodes at and below `node` return from the function.
+fn returns(_node: Node) -> Bool {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      Return { .. } => true,
+      _ => children(_node).any(child -> returns(child)),
+    },
+    _ => children(_node).any(child -> returns(child)),
   }
 }
 
@@ -1792,7 +1855,7 @@ fn state_ensures(mut _walk: Walk, mut _frame: Frame, _value: Int, _node: Int) {
   mut _frame.subject = kept
 }
 
-/// The obligations of one placed function or law, added to the walk's. Its parameters are unknowns that meet their types; its `requires` are facts; a law's statement is its goal.
+/// The obligations of one placed function or law: the walk's terms and obligations start anew, and hold this definition's alone afterwards. Its parameters are unknowns that meet their types; its `requires` are facts; a law's statement is its goal.
 pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   signature := signature_of(_placed.function) or {
     return
@@ -1803,8 +1866,15 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   layout := layout_of(_placed)
   name := key_text(Key { module: _placed.module, id: _placed.function.id })
   code := if _walk.hashing { interim_code_hash(_placed.module, _placed.top) } else { no_hash() }
-  first := _walk.stated.len()
+  mut fresh_terms := empty_terms()
+  mut _walk.yes = boolean(mut fresh_terms, true)
+  mut _walk.no = boolean(mut fresh_terms, false)
+  mut _walk.logic.terms = fresh_terms
+  mut _walk.stated = []
+  mut _walk.gaps = Dict {}
+  first := 0
   mut _walk.first_of_definition = first
+  mut _walk.made_unknowns = 0
   mut relied := _walk.relied_on
   mut _walk.relied_on = []
   mut frame := Frame {
@@ -1930,6 +2000,22 @@ pub fn provable(_walk: Walk, _package: Package) -> List[Placed] {
 }
 
 /// A written proof's verdict from rung 3. The kernel's translation from the stored tree is not joined yet: until it is, the obligation is unknown and says so.
+/// What a refutation of an obligation rests on that the encoder did not read, when it rests on any: such a refutation is no counterexample.
+pub fn doubt_of(_walk: Walk, _obligation: Obligation) -> Option[String] {
+  mut roots: List[Int] = [_obligation.goal]
+  for fact in _obligation.facts {
+    mut roots.push(fact.term)
+  }
+  marks := smt_terms.reached(_walk.logic.terms, roots)
+  for entry in _walk.gaps.items() {
+    (term, role) := entry
+    if term >= 0 && term < marks.len() && marks[term] {
+      return Some(role)
+    }
+  }
+  None
+}
+
 pub fn prove_by_kernel(_obligation: Obligation, _proof: Expression) -> Verdict {
   Unknown { reason: NeedsKernel }
 }
