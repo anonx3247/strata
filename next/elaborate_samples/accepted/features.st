@@ -197,3 +197,7 @@ fn fail() -> Never {
 law clamp_twice(x: s64, low: s64, high: s64)
   requires low <= high
   holds clamp(clamp(x, low, high), low, high) == clamp(x, low, high)
+
+fn entry_name(entry: Entry) -> String {
+  entry.name
+}
