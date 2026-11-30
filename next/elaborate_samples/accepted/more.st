@@ -7,11 +7,11 @@ trait Console {
 type Failure =
   | NotFound { path: String }
   | Denied
-  | TimedOut(s64)
+  | TimedOut(Int)
 
-type Settings = { host: String, port: s64 = 80, retries: s64 = 3 }
+type Settings = { host: String, port: Int = 80, retries: Int = 3 }
 
-type Counter = { count: s64, label: String }
+type Counter = { count: Int, label: String }
 
 fn report(_line: String, cap console: Console) {
 }
@@ -20,16 +20,16 @@ fn run(cap console: Console) {
   report("started", cap console)
 }
 
-fn connect(host: String, port: s64, retries: s64 = 1) -> s64 {
+fn connect(host: String, port: Int, retries: Int = 1) -> Int {
   port + retries + byte_len(host)
 }
 
-fn connect_with(settings: Settings) -> s64 {
+fn connect_with(settings: Settings) -> Int {
   connect(...settings)
 }
 
-fn connect_default(host: String) -> s64 {
-  port: s64 = 8080
+fn connect_default(host: String) -> Int {
+  port: Int = 8080
   connect(host, port)
 }
 
@@ -41,14 +41,14 @@ fn explain(failure: Failure) -> String {
   }
 }
 
-fn code(failure: Failure) -> s64 {
+fn code(failure: Failure) -> Int {
   match failure as whole {
     NotFound { .. } => 404,
     Denied | TimedOut(_) => if whole is Denied { 403 } else { 408 },
   }
 }
 
-fn sign(number: s64) -> s64 {
+fn sign(number: Int) -> Int {
   match number {
     0 => 0,
     where it > 0 => 1,
@@ -65,8 +65,8 @@ fn renamed(counter: Counter, label: String) -> Counter {
   Counter { ...counter, label }
 }
 
-fn tally(words: List[String]) -> Dict[String, s64] {
-  mut counts: Dict[String, s64] = Dict {}
+fn tally(words: List[String]) -> Dict[String, Int] {
+  mut counts: Dict[String, Int] = Dict {}
   for word in words {
     seen := counts.get(word) or 0
     mut counts[word] = seen + 1
@@ -74,19 +74,19 @@ fn tally(words: List[String]) -> Dict[String, s64] {
   counts
 }
 
-fn pairs(counts: Dict[String, s64]) -> s64 {
-  mut sum: s64 = 0
+fn pairs(counts: Dict[String, Int]) -> Int {
+  mut sum: Int = 0
   for (word, count) in counts {
     sum += count + byte_len(word)
   }
   sum
 }
 
-fn nested(grid: List[List[s64]]) -> s64 {
+fn nested(grid: List[List[Int]]) -> Int {
   grid[0][1] + len(grid[0][0..1])
 }
 
-fn either(left: Option[s64], right: Option[s64]) -> Option[s64] {
+fn either(left: Option[Int], right: Option[Int]) -> Option[Int] {
   if left is Some(value) {
     value
   } else {
@@ -94,8 +94,8 @@ fn either(left: Option[s64], right: Option[s64]) -> Option[s64] {
   }
 }
 
-fn count_some(values: List[Option[s64]]) -> s64 {
-  mut found: s64 = 0
+fn count_some(values: List[Option[Int]]) -> Int {
+  mut found: Int = 0
   for value in values {
     if value is None {
       continue
@@ -105,21 +105,21 @@ fn count_some(values: List[Option[s64]]) -> s64 {
   found
 }
 
-fn try_all(values: List[Result[s64, Failure]]) -> s64 ! Failure {
-  mut sum: s64 = 0
+fn try_all(values: List[Result[Int, Failure]]) -> Int ! Failure {
+  mut sum: Int = 0
   for value in values {
     sum += value!
   }
   sum
 }
 
-fn recover(value: Result[s64, Failure]) -> s64 {
+fn recover(value: Result[Int, Failure]) -> Int {
   value except failure {
     code(failure)
   }
 }
 
-fn label(value: Result[s64, Failure]) -> String {
+fn label(value: Result[Int, Failure]) -> String {
   number := value except {
     NotFound { path } => return path,
     Denied => 0,
@@ -128,11 +128,11 @@ fn label(value: Result[s64, Failure]) -> String {
   f"fine: {number}"
 }
 
-fn compose(first: (s64) -> s64, second: (s64) -> s64) -> (s64) -> s64 {
+fn compose(first: (Int) -> Int, second: (Int) -> Int) -> (Int) -> Int {
   value -> second(first(value))
 }
 
-fn typed_lambda() -> s64 {
-  double := (value: s64) -> value * 2
+fn typed_lambda() -> Int {
+  double := (value: Int) -> value * 2
   double(value: 21)
 }

@@ -16,7 +16,11 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
     - `types`: unification with the occurs check, subtyping, the stored expression of a type; `patterns`: exhaustiveness, in one place.
     - `state`: a module's names (section 5.3), the tables it fills, node making; `infer`: expressions, statements, patterns and types; `declare`: definitions, interfaces first and bodies after; `settle`: types and deferred targets put into the tree.
     - `laws`: the laws of section 3 as checks of a stored package; `dump`: a stored definition as lines; `elaborate_tests`: the tests.
-- `core/`: the interim core library in the new language (section 12.1's modules). A built-in the language can't express yet is declared `?primitive`.
+  - `lab_backend`: a throwaway backend, a program of stored packages printed as one lab source text (`emit`); `lab_primitives` holds the lab code of each core primitive; `lab_backend_samples` are stored programs built by hand, for its tests.
+  - `files`: a package folder read as modules' texts.
+  - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`.
+- `core/`: the interim core library in the new language (section 12.1's modules). A built-in the language can't express yet is declared `?primitive`. `interim.st` reaches the outside world until std's capabilities exist.
+- `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
   - The binary format of section 4:
     - `bytes`: the primitives of 4.1, a writer and a reader each, with the laws that reading gives back what a buffer holds.
