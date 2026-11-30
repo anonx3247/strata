@@ -1,0 +1,70 @@
+# After an `if` whose branch always leaves (`return`, `break`, `continue`),
+# a variable the condition narrows keeps the other branch's narrowing for
+# the rest of the block, until a statement assigns it.
+
+[[step]]
+save = "n.strata"
+text = '''
+type Shape = | Circle { r: Int } | Square { side: Int }
+
+fn radius(s: Shape) -> Int {
+  if !(s is Circle) {
+    return 0
+  }
+  s.r
+}
+
+fn side(s: Shape) -> Int {
+  if s is Circle {
+    return 0
+  }
+  s.side
+}
+
+fn radii(xs: List[Shape]) -> Int {
+  mut total := 0
+  for s in xs {
+    if !(s is Circle) {
+      continue
+    }
+    total += s.r
+  }
+  total
+}
+
+fn main() {
+  print(radius(Circle { r: 3 }))
+  print(radius(Square { side: 2 }))
+  print(side(Square { side: 5 }))
+  print(radii([Circle { r: 1 }, Square { side: 9 }, Circle { r: 4 }]))
+}
+'''
+
+[[step]]
+strata = ["--file", "n.strata", "run"]
+stdout = '''
+3
+0
+5
+5
+'''
+
+[[step]]
+save = "ended.strata"
+text = '''
+type Shape = | Circle { r: Int } | Square { side: Int }
+
+fn reset(start: Shape) -> Int {
+  mut s := start
+  if !(s is Circle) {
+    return 0
+  }
+  s = Square { side: 1 }
+  s.r
+}
+'''
+
+[[step]]
+strata = ["--file", "ended.strata", "check"]
+fails = true
+has = ["error in reset"]
