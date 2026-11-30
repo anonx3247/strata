@@ -122,6 +122,7 @@ lacks = ["(cached)"]
 # `leading`, which sees `CountStore.first` by its contract
 [[step]]
 strata = ["--file", "p.strata", "edit"]
+env = { STRATA_CACHE = "$TMP/cache" }
 text = '''
 /// A store of numbers.
 trait Store {
@@ -156,6 +157,7 @@ counts = { "(cached)" = 15 }
 # the default `total`'s body: `total` of each implementation, and `summed`
 [[step]]
 strata = ["--file", "p.strata", "edit"]
+env = { STRATA_CACHE = "$TMP/cache" }
 text = '''
 /// A store of numbers.
 trait Store {
