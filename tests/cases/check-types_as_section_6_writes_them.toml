@@ -1,0 +1,139 @@
+# Lab trial 21 (SPEC.md section 6): narrowing after an `if` that leaves
+# holds for the rest of the block (`radius` checks and runs), and
+# STRATA_TYPES_6=1 reports section 6's other rules as findings: a capability
+# in a record's field, a lambda capturing one, a type's own method named as
+# its trait's, `impl T` outside T's module, a type parameter bare in a sum
+# of a signature, and which written constructors the expected type decides.
+
+[[step]]
+write = "q/strata.toml"
+text = 'name = "q"'
+
+[[step]]
+module = "a"
+into = "$TMP/q/"
+text = '''
+from std.fs use Files
+from std.io use Console
+
+pub type Point = { x: Int, y: Int }
+
+
+pub type Json = | Number(Int) | Text(String)
+
+pub type Two = | Left(Int) | Right(Int)
+
+pub type Shape = | Circle { r: Int } | Square { side: Int }
+
+pub type Holder = { files: Files }
+
+pub trait Sized {
+  fn size(self) -> Int
+}
+
+impl Sized for Point {
+  fn size(self) -> Int {
+    self.x + self.y
+  }
+}
+
+impl Point {
+  fn size(self) -> Int {
+    self.x
+  }
+}
+
+pub fn text() -> Json {
+  Text("a")
+}
+
+pub fn two() -> Two {
+  Left(1)
+}
+
+pub fn named() -> Option[String] {
+  Some("a")
+}
+
+pub fn radius(s: Shape) -> Int {
+  if !(s is Circle) {
+    return 0
+  }
+  s.r
+}
+
+pub fn shout(console: Console, xs: List[String]) -> List[String] {
+  xs.map(x -> {
+    console.print(x)
+    x
+  })
+}
+
+pub fn add(a: Int, b: Int) -> Int {
+  a + b
+}
+'''
+
+[[step]]
+module = "c"
+into = "$TMP/q/"
+text = '''
+pub fn retry[T, E](attempt: () -> Result[T, E]) -> Result[T, E | Timeout] {
+  match attempt() {
+    Ok(x) => Ok(x),
+    Err(e) => Err(e),
+  }
+}
+
+pub type Timeout = { seconds: Int }
+
+pub fn last(xs: List[Int]) -> Int {
+  mut best: Option[Int] = None
+  for x in xs {
+    best = Some(x)
+  }
+  if best is None {
+    return 0
+  }
+  best = None
+  0
+}
+'''
+
+[[step]]
+strata = ["--file", "q", "run", "a.radius", "Circle { r: 3 }"]
+has = ["3"]
+
+[[step]]
+strata = ["--file", "q", "view", "a", "--pure"]
+has = ["pure    a.add", "impure  a.shout: a capability parameter"]
+
+[[step]]
+module = "b"
+into = "$TMP/q/"
+text = '''
+use a
+
+impl a.Point {
+  fn twice(self) -> Int {
+    2 * self.x
+  }
+}
+'''
+
+[[step]]
+env = { STRATA_TYPES_6 = "1" }
+strata = ["--file", "q", "check"]
+fails = true
+has = [
+  "types-6 capability-field: a.Holder: field `files` holds a capability, which only parameters and locals may",
+  "types-6 own-method-name: impl a.Point.size: `a.Point` has its own `size` and `a.Sized`'s",
+  "types-6 capability-captured: a.shout: a lambda captures the capability `console`: take it as a `cap` parameter",
+  "types-6 own-method-module: impl a.Point: `impl a.Point` is written in `b`, but `a.Point` is defined in `a`",
+  "types-6 sum-parameter: c.retry: type parameter `E` stands bare in a sum: wrap it, or bound it by `Error`",
+  "types-6 constructor other-sum left-out: Text (in a.text)",
+  "types-6 constructor other-sum ambiguous: Left (in a.two)",
+  "types-6 constructor option-result left-out: Some (in a.named)",
+  "types-6 narrowing after-exit: s (in a.radius)",
+  "types-6 narrowing ended: best (in c.last)",
+]
