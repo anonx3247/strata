@@ -1,7 +1,7 @@
 # a package's verdicts are kept in its certificate, `strata.proofs`: a
-# check whose key (its code, all it depends on, the settings, the compiler)
-# matches isn't run again, with no cache; `--recheck` ignores it; `build`
-# leaves out the checks it proves
+# check whose key (its code, all it depends on, the settings, the release
+# and the prover's version) matches isn't run again, with no cache;
+# `--recheck` ignores it; `build` leaves out the checks it proves
 
 [[step]]
 write = "p/strata.toml"
