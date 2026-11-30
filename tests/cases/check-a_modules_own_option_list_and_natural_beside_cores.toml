@@ -56,7 +56,7 @@ fn main() {
 
 [[step]]
 strata = ["--file", ".", "run"]
-out = "tea 2 none 5\n"
+stdout = "tea 2 none 5\n"
 
 [[step]]
 strata = ["--file", ".", "check"]

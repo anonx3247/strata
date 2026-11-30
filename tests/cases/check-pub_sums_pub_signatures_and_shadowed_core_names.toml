@@ -1,0 +1,125 @@
+# Three visibility rules. A `pub` sum makes its members `pub`: another module
+# builds and matches them. A `pub` definition names only `pub` types: a
+# function's signature, a trait's methods, an inherent impl's methods and a
+# type's fields and members. A definition named like one of core's names
+# shadows it: `edit` warns when it adds one, and `check` warns for each.
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+save = "shapes.strata"
+text = '''
+pub type Shape = Circle { r: Int } | Square(Int) | Empty
+
+pub fn circle(r: Int) -> Circle = Circle { r }
+
+pub fn area(s: Shape) -> Int = match s {
+  Circle { r } => r * r * 3,
+  Square(n) => n * n,
+  Empty => 0,
+}
+'''
+
+[[step]]
+save = "main.strata"
+text = '''
+from shapes use Shape, Circle, Square, Empty
+
+fn side(s: Shape) -> Int = match s {
+  Circle { r } => r,
+  Square(n) => n,
+  Empty => 0,
+}
+
+fn main() {
+  print(side(Circle { r: 2 }) + side(Square(5)) + shapes.area(shapes.circle(1)) + side(Empty))
+}
+'''
+
+[[step]]
+strata = ["run"]
+out = "10\n"
+
+# a private type in pub signatures, fields and members
+[[step]]
+save = "vault.strata"
+text = '''
+type Secret = { code: Int }
+
+pub type Box = { inner: Secret }
+
+pub type Hint = Plain | Coded(Secret)
+
+pub trait Sealed {
+  fn seal(self) -> Secret
+}
+
+pub type Wallet = { cents: Int }
+
+impl Wallet {
+  fn key(self) -> Secret = Secret { code: self.cents }
+}
+
+pub fn reveal(s: Secret) -> Int = s.code
+
+pub fn plain() -> Plain = Plain
+
+fn inside(s: Secret) -> Int = s.code
+'''
+
+[[step]]
+strata = ["check"]
+fails = true
+has = [
+  "error in vault.Box: `Secret` is used by pub `Box`; make `Secret` pub",
+  "error in vault.Hint: `Secret` is used by pub `Hint`; make `Secret` pub",
+  "error in vault.Sealed.seal: `Secret` is used by pub `Sealed.seal`; make `Secret` pub",
+  "error in vault.Wallet.key: `Secret` is used by pub `Wallet.key`; make `Secret` pub",
+  "error in vault.reveal: `Secret` is used by pub `reveal`; make `Secret` pub",
+]
+lacks = ["pub `plain`", "pub `inside`", "pub `circle`"]
+
+# made pub: no error
+[[step]]
+save = "vault.strata"
+text = '''
+pub type Secret = { code: Int }
+
+pub fn reveal(s: Secret) -> Int = s.code
+'''
+
+[[step]]
+strata = ["check"]
+lacks = ["is used by pub"]
+
+# a definition named like core's `Task`: allowed, core's then written by its
+# path; the edit that adds it warns, and so does `check`
+[[step]]
+strata = ["--file", "work.strata", "edit"]
+text = '''
+/// A unit of work in a queue.
+pub type Task = { item: Int }
+
+pub fn wait(h: core.task.Task[Int]) -> Int {
+  await h
+}
+'''
+has = ["warning: in `work.Task`: `Task` shadows core's `core.task.Task`; core's is now written by its path"]
+
+# an edit that only changes it doesn't warn again
+[[step]]
+strata = ["--file", "work.strata", "edit"]
+text = '''
+/// A unit of work in a queue, tried once.
+pub type Task = { item: Int }
+'''
+lacks = ["shadows core"]
+
+[[step]]
+strata = ["check"]
+has = ["warning: in `work.Task`: `Task` shadows core's `core.task.Task`; core's is now written by its path"]
+
+[[step]]
+strata = ["--file", "work.strata", "view", "work"]
+has = ["pub fn wait(h: task.Task[Int]) -> Int {"]
