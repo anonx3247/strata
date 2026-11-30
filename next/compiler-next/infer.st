@@ -1,0 +1,5680 @@
+//! Types for expressions (SPEC.md 6.4 to 6.11): each written expression, statement, pattern and type becomes its stored node, checked against the type its place expects or inferred from its parts.
+
+use walk
+
+use tree.{
+  Key,
+  ModulePath,
+  Id,
+  Expression,
+  ExpressionForm,
+  Integer,
+  Text,
+  Local,
+  Global,
+  SelfType,
+  Call,
+  Lambda,
+  Construct,
+  RecordLiteral,
+  Tuple,
+  ListLiteral,
+  FieldAccess,
+  TupleElement,
+  Block,
+  If,
+  Match,
+  Return,
+  Break,
+  Continue,
+  And,
+  Or,
+  Implies,
+  Iff,
+  Not,
+  Is,
+  It,
+  Old,
+  RecordType,
+  TupleType,
+  SumType,
+  FunctionType,
+  Refinement,
+  TypeApplication,
+  Hole,
+  LiteralNumber,
+  Small,
+  Large,
+  Target,
+  Static,
+  Bound,
+  Value,
+  Argument,
+  Parameter,
+  ParameterMode,
+  Plain,
+  Mutable,
+  Capability,
+  Comptime,
+  FieldValue,
+  Statement,
+  Bind,
+  Assign,
+  While,
+  For,
+  Assert,
+  Debug,
+  Evaluate,
+  Pattern,
+  PatternForm,
+  Wildcard,
+  Binding,
+  LiteralPattern,
+  NamedPattern,
+  RecordPattern,
+  ListPattern,
+  TuplePattern,
+  TypeTest,
+  Alternatives,
+  FieldPattern,
+  Arm,
+  Field,
+}
+
+use written.{
+  WrittenExpression,
+  WrittenExpressionForm,
+  WrittenInteger,
+  WrittenDecimal,
+  WrittenText,
+  WrittenName,
+  WrittenSelfType,
+  WrittenIt,
+  WrittenMember,
+  WrittenApply,
+  WrittenBracket,
+  WrittenOperator,
+  WrittenCore,
+  WrittenMarked,
+  WrittenLambda,
+  WrittenRecord,
+  WrittenTuple,
+  WrittenList,
+  WrittenTupleElement,
+  WrittenBlock,
+  WrittenIf,
+  WrittenMatch,
+  WrittenReturn,
+  WrittenBreak,
+  WrittenContinue,
+  WrittenAnd,
+  WrittenOr,
+  WrittenImplies,
+  WrittenIff,
+  WrittenNot,
+  WrittenIs,
+  WrittenScope,
+  WrittenSpawn,
+  WrittenAwait,
+  WrittenSelect,
+  WrittenRace,
+  WrittenArena,
+  WrittenFrozen,
+  WrittenMock,
+  WrittenOld,
+  WrittenComptime,
+  WrittenRecordType,
+  WrittenTupleType,
+  WrittenSumType,
+  WrittenDeclared,
+  WrittenFunctionType,
+  WrittenRefinement,
+  WrittenHole,
+  WrittenArgument,
+  ArgumentMark,
+  Unmarked,
+  MarkedMutable,
+  MarkedCapability,
+  MarkedMove,
+  Operator,
+  OperatorNegate,
+  OperatorEqual,
+  CoreItem,
+  CoreOk,
+  CoreErr,
+  CoreSome,
+  CoreNone,
+  CoreTrue,
+  CoreFalse,
+  CoreConcat,
+  CoreDisplayText,
+  CoreDict,
+  CoreSet,
+  CoreOption,
+  CoreList,
+  CoreResult,
+  WrittenParameter,
+  WrittenFieldValue,
+  WrittenFieldGiven,
+  WrittenFieldSpread,
+  WrittenStatement,
+  WrittenStatementForm,
+  WrittenBind,
+  WrittenAssign,
+  WrittenWhile,
+  WrittenFor,
+  WrittenAssert,
+  WrittenDebug,
+  WrittenEvaluate,
+  WrittenSimplify,
+  WrittenFact,
+  WrittenUnfold,
+  WrittenWitness,
+  WrittenAssume,
+  WrittenLemma,
+  WrittenCalc,
+  WrittenDecide,
+  WrittenPattern,
+  WrittenPatternForm,
+  WrittenWildcard,
+  WrittenBinding,
+  WrittenLiteralPattern,
+  WrittenNamedPattern,
+  WrittenRecordPattern,
+  WrittenListPattern,
+  WrittenTuplePattern,
+  WrittenTypeTest,
+  WrittenAlternatives,
+  WrittenFieldPattern,
+  WrittenArm,
+  WrittenField,
+}
+
+use world.{
+  World,
+  Type,
+  TypeNamed,
+  TypeRecord,
+  TypeTuple,
+  TypeSum,
+  TypeFunction,
+  TypeRefined,
+  TypeGeneric,
+  TypeVariable,
+  RecordField,
+  FunctionParameter,
+  Entry,
+  TypeEntry,
+  MemberEntry,
+  FunctionEntry,
+  TraitEntry,
+  ConstantEntry,
+  TestEntry,
+  LawEntry,
+  TypeInfo,
+  PrimitiveShape,
+  RecordShape,
+  TupleShape,
+  SumShape,
+  RefinementShape,
+  DistinctShape,
+  FieldInfo,
+  MemberInfo,
+  AtomPayload,
+  RecordPayload,
+  TuplePayload,
+  WrapperPayload,
+  ParameterInfo,
+  FunctionInfo,
+  FreeFunction,
+  TraitMethod,
+  ImplMethod,
+  ImplInfo,
+  substitute,
+  substitute_all,
+  generic_arguments,
+  flattened_members,
+  declaring_sum,
+  fields_of,
+  structural_key,
+  structural_id,
+  unrefined,
+  no_key,
+}
+
+use builtin_keys.{
+  CoreKeys,
+  OperatorMethod,
+  IntegerType,
+  integer_type,
+  operator_method,
+  range_function,
+}
+
+use types.{Solver, resolve, settled, has_variable, head, widened}
+
+use patterns.{
+  Shape,
+  ShapeAny,
+  ShapeNode,
+  ShapeFields,
+  ShapeEither,
+  ShapeField,
+  Constructor,
+  MemberConstructor,
+  TupleConstructor,
+  RecordConstructor,
+  LiteralConstructor,
+  ListConstructor,
+  uncovered,
+  reachable,
+}
+
+use state.{
+  State,
+  LocalBinding,
+  GenericBinder,
+  Fact,
+  PendingLiteral,
+  DeferredOperator,
+  SettledTarget,
+  report,
+  not_built,
+  make,
+  make_pattern,
+  count_node,
+  name_node,
+  comment,
+  document,
+  variable,
+  find_local,
+  bind_local,
+  narrow,
+  end_narrowing,
+  leave_scope,
+  is_written_name,
+  find_global,
+  find_module,
+  find_in_module,
+  show,
+  require_snake_case,
+  deferred_module,
+  deferred_type,
+}
+
+/// An elaborated expression and its type.
+pub type Typed = { expression: Expression, _type: Type }
+
+/// The members of a generic sum whose one field is a type parameter, each
+/// with the type that field has in `wanted`.
+/// A member that wraps one value, and the type of that value.
+type Wrapping = { key: Key, inner: Type, through_distinct: Bool }
+
+/// The underlying type of a `distinct` type, with its key.
+/// A `distinct` type's key and what it is over.
+type Underlying = { key: Key, underlying: Type }
+
+/// A method found for a call: what it is, its type arguments, what the call
+/// runs, and the solver after the receiver's type was matched.
+type MethodChoice = {
+  info: FunctionInfo,
+  instantiation: List[Type],
+  target: Target,
+  solver: Solver,
+}
+
+/// An impl chosen for an operator, a conversion or `Display.text`: the method
+/// that runs, its parameters' keys, its result's type, and the solver after
+/// the operands were matched.
+type ImplChoice = {
+  definition: Key,
+  parameters: List[Key],
+  result: Type,
+  solver: Solver,
+}
+
+/// Where each parameter's argument comes from: the index of a written
+/// argument, or -1 when none is written for it.
+type ArgumentPlan = { sources: List[Int], problems: List[PlanProblem] }
+
+type PlanProblem = { position: Int, message: String }
+
+/// A condition with what it tells of variables when it holds and when it
+/// doesn't (SPEC.md 6.5).
+type Conditioned = {
+  expression: Expression,
+  when_true: List[Fact],
+  when_false: List[Fact],
+}
+
+/// A pattern as stored, what it covers, and the type of what it matches.
+type PatternResult = { pattern: Pattern, shape: Shape, matched: Type }
+
+/// Ends the inference of what was elaborated since the last call: checks each
+/// integer literal left for later against the type found for it, finds the
+/// impl of each operator left for later (into `state.targets`), and reports a
+/// type that was never found. Gives each slot's type.
+pub fn finish_types(mut _state: State) -> List[Type] {
+  mut reported: List[Int] = []
+  for pending in _state.literals {
+    match top(_state, pending._type) {
+      TypeNamed { key, .. } => match integer_type(_state.core, key) {
+        Some(integer) => if !literal_fits(integer, pending.value, pending.negative) {
+          report(
+            mut _state,
+            pending.position,
+            f"`{literal_text(...pending)}` does not fit `{show(_state, pending._type)}`",
+          )
+        },
+        None => (),
+      },
+      TypeVariable { .. } => if !contains(reported, pending.position) {
+        mut reported.push(pending.position)
+        report(
+          mut _state,
+          pending.position,
+          f"an integer literal with no expected type is an `Int`, which is not built yet: write its type, `({literal_text(...pending)}: s64)`",
+        )
+      },
+      _ => (),
+    }
+  }
+  mut _state.literals = []
+  mut place := 0
+  for deferred in _state.deferred {
+    if place >= len(_state.targets) {
+      operand := settled(_state.solver, deferred.operand)
+      mut found: Option[SettledTarget] = None
+      if !has_variable(operand) {
+        mut operands: List[Type] = []
+        mut count := 0
+        while count < deferred.operands {
+          mut operands.push(operand)
+          count += 1
+        }
+        choices := impls_taking(_state, deferred.method, operand, operands)
+        if len(choices) == 1 {
+          for choice in choices {
+            found = Some(SettledTarget {
+              definition: choice.definition,
+              parameters: choice.parameters,
+            })
+          }
+        } else if len(choices) == 0
+          && deferred.method._trait == _state.core.equal._trait {
+          found = Some(SettledTarget {
+            definition: deferred.method.method,
+            parameters: parameter_keys(_state, deferred.method.method),
+          })
+        } else {
+          report(
+            mut _state,
+            deferred.position,
+            f"no one impl of `{_state.world.names.get(deferred.method._trait) or "?"}` takes `{show(_state, operand)}`",
+          )
+        }
+      }
+      mut _state.targets.push(found)
+    }
+    place += 1
+  }
+  mut slots: List[Type] = []
+  mut unknown := len(reported) > 0
+  mut index := 0
+  for slot in _state.slots {
+    found := settled(_state.solver, slot)
+    if index >= _state.slots_checked && has_variable(found) && !unknown {
+      unknown = true
+      report(
+        mut _state,
+        get(_state.slot_positions, index) or 0,
+        "write the type here: it could not be inferred",
+      )
+    }
+    mut slots.push(found)
+    index += 1
+  }
+  mut _state.slots_checked = len(slots)
+  slots
+}
+
+fn top(_state: State, _declared: Type) -> Type {
+  head(_state.solver, _state.world, _declared)
+}
+
+/// Whether a literal, negated or not, is a value of a machine integer type
+/// (SPEC.md 6.4).
+pub fn literal_fits(
+  _integer: IntegerType,
+  _value: LiteralNumber,
+  _negative: Bool,
+) -> Bool {
+  match _value {
+    Small(number) => if _integer.signed {
+      if _negative {
+        number <= two_to(_integer.width - 1)
+      } else {
+        number < two_to(_integer.width - 1)
+      }
+    } else if _negative {
+      number == 0
+    } else {
+      number < two_to(..._integer)
+    },
+    Large(_) => false,
+  }
+}
+
+fn two_to(_bits: Int) -> Int {
+  mut power := 1
+  mut count := 0
+  while count < _bits {
+    power *= 2
+    count += 1
+  }
+  power
+}
+
+fn literal_text(_value: LiteralNumber, _negative: Bool) -> String {
+  sign := if _negative {
+    "-"
+  } else {
+    ""
+  }
+  match _value {
+    Small(number) => f"{sign}{number}",
+    Large(_) => f"{sign}(a number of 2^64 or more)",
+  }
+}
+
+/// The impls of a trait of core whose target is `target` and whose method
+/// takes the operands.
+fn impls_taking(
+  _state: State,
+  _method: OperatorMethod,
+  _target: Type,
+  _operands: List[Type],
+) -> List[ImplChoice] {
+  mut found: List[ImplChoice] = []
+  name := match _state.world.functions.get(_method.method) {
+    Some(info) => info.name,
+    None => return found,
+  }
+  for place in _state.world.impls_of.get(_method._trait) or [] {
+    match get(_state.world.impls, place) {
+      Some(implementation) => match method_named(implementation.methods, name) {
+        Some(own_method) => match _state.world.functions.get(own_method) {
+          Some(info) => {
+            mut solver := _state.solver
+            instantiation := fresh_in(mut solver, info.generics)
+            mut taken := targets(
+                mut solver,
+                _state,
+                _target,
+                substitute(implementation.target, instantiation),
+              )
+              && len(info.parameters) == len(_operands)
+            mut keys: List[Key] = []
+            mut index := 0
+            for parameter in info.parameters {
+              mut keys.push(parameter.key)
+              if taken {
+                operand := get(_operands, index) or _target
+                taken = types.fits(
+                  mut solver,
+                  _state.world,
+                  _state.core,
+                  operand,
+                  substitute(parameter._type, instantiation),
+                )
+              }
+              index += 1
+            }
+            if taken {
+              mut found.push(
+                ImplChoice {
+                  definition: own_method,
+                  parameters: keys,
+                  result: substitute(info.result, instantiation),
+                  solver,
+                },
+              )
+            }
+          },
+          None => (),
+        },
+        None => (),
+      },
+      None => (),
+    }
+  }
+  found
+}
+
+fn method_named(_methods: List[world.MethodName], _name: String) -> Option[Key] {
+  for method in _methods {
+    if method.name == _name {
+      return method.key
+    }
+  }
+  None
+}
+
+fn fresh_in(mut _solver: Solver, _count: Int) -> List[Type] {
+  mut made: List[Type] = []
+  mut index := 0
+  while index < _count {
+    mut made.push(types.fresh(mut _solver, false))
+    index += 1
+  }
+  made
+}
+
+/// Whether a value of type `receiver` is one of the impl's target type,
+/// giving the impl's type parameters their types.
+fn targets(
+  mut _solver: Solver,
+  _state: State,
+  _receiver: Type,
+  _target: Type,
+) -> Bool {
+  mut trial := _solver
+  if types.unify(mut trial, _state.world, _state.core, _receiver, _target) {
+    _solver = trial
+    return true
+  }
+  wide := widened(_state.world, head(_solver, _state.world, _receiver))
+  if types.unify(mut _solver, _state.world, _state.core, wide, _target) {
+    true
+  } else {
+    false
+  }
+}
+
+fn unify(mut _state: State, _left: Type, _right: Type) -> Bool {
+  mut trial := _state.solver
+  if types.unify(mut trial, _state.world, _state.core, _left, _right) {
+    mut _state.solver = trial
+    true
+  } else {
+    false
+  }
+}
+
+fn fits(mut _state: State, _actual: Type, _expected: Type) -> Bool {
+  mut trial := _state.solver
+  if types.fits(mut trial, _state.world, _state.core, _actual, _expected) {
+    mut _state.solver = trial
+    true
+  } else {
+    if trial.cyclic {
+      mut _state.solver.cyclic = true
+    }
+    false
+  }
+}
+
+fn parameter_keys(_state: State, _method: Key) -> List[Key] {
+  mut keys: List[Key] = []
+  match _state.world.functions.get(_method) {
+    Some(info) => {
+      for parameter in info.parameters {
+        mut keys.push(parameter.key)
+      }
+    },
+    None => (),
+  }
+  keys
+}
+
+pub fn unit() -> Type {
+  TypeTuple { elements: [] }
+}
+
+fn named(_key: Key) -> Type {
+  TypeNamed { key: _key, arguments: [] }
+}
+
+fn never(_state: State) -> Type {
+  named(_state.core.never)
+}
+
+fn boolean(_state: State) -> Type {
+  named(_state.core.bool)
+}
+
+fn type_of_types(_state: State) -> Type {
+  named(_state.core.type_of_types)
+}
+
+/// What stands for an expression that was refused: a hole of type `Never`,
+/// which fits every place, so one problem is reported once.
+fn failed(mut _state: State, _position: Int) -> Typed {
+  Typed {
+    expression: make(mut _state, _position, never(_state), Hole { choices: [] }),
+    _type: never(_state),
+  }
+}
+
+/// Reports a problem and gives what stands for the refused expression.
+fn refuse(mut _state: State, _position: Int, _message: String) -> Typed {
+  report(mut _state, _position, _message)
+  failed(mut _state, _position)
+}
+
+fn fresh_types(mut _state: State, _count: Int) -> List[Type] {
+  mut made: List[Type] = []
+  mut index := 0
+  while index < _count {
+    mut made.push(variable(mut _state))
+    index += 1
+  }
+  made
+}
+
+fn is_never(_state: State, _declared: Type) -> Bool {
+  match top(_state, _declared) {
+    TypeNamed { key, .. } => key == _state.core.never,
+    _ => false,
+  }
+}
+
+/// Whether a type is an integer literal's still to be found.
+fn is_open_literal(_state: State, _declared: Type) -> Bool {
+  match resolve(_state.solver, _declared) {
+    TypeVariable { index } => get(_state.solver.integer, index) or false,
+    _ => false,
+  }
+}
+
+/// An integer literal: of the type its place expects when that is a machine
+/// integer, which it must fit; else of a type found later.
+fn literal(
+  mut _state: State,
+  _position: Int,
+  _value: LiteralNumber,
+  _negative: Bool,
+  _expected: Option[Type],
+) -> Typed {
+  mut declared: Option[Type] = None
+  match _expected {
+    Some(wanted) => match top(_state, wanted) {
+      TypeNamed { key, .. } => match integer_type(_state.core, key) {
+        Some(integer) => {
+          if !literal_fits(integer, _value, _negative) {
+            report(
+              mut _state,
+              _position,
+              f"`{literal_text(_value, _negative)}` does not fit `{show(_state, wanted)}`",
+            )
+          }
+          declared = top(_state, wanted)
+        },
+        None => (),
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  given := declared or {
+    open := types.fresh(mut _state.solver, true)
+    mut _state.literals.push(
+      PendingLiteral { position: _position, _type: open, value: _value, negative: _negative },
+    )
+    open
+  }
+  Typed {
+    expression: make(mut _state, _position, given, Integer { value: _value }),
+    _type: given,
+  }
+}
+
+/// The key a written type name refers to, with what it is.
+fn type_entry(mut _state: State, _written: WrittenExpression) -> Option[Entry] {
+  match _written.form {
+    WrittenName { name } => find_global(mut _state, name),
+    WrittenMember { base, name } => match module_of(mut _state, base) {
+      Some(module) => find_in_module(mut _state, _written.position, module, name),
+      None => None,
+    },
+    WrittenCore { item } => core_entry(_state, item),
+    _ => None,
+  }
+}
+
+/// The module an expression before a `.` names: an import's module name, a
+/// module of core, or `core.name`. None when it is a value.
+fn module_of(
+  mut _state: State,
+  _written: WrittenExpression,
+) -> Option[ModulePath] {
+  match _written.form {
+    WrittenName { name } => {
+      if find_local(_state, name) is Some {
+        return None
+      }
+      find_module(mut _state, name)
+    },
+    WrittenMember { base, name } => match base.form {
+      WrittenName { name: package } => {
+        if find_local(_state, package) is Some {
+          return None
+        }
+        path := ModulePath { package, path: [name] }
+        if _state.world.module_names.contains(path)
+          && (package == "core"
+            || package == _state.module_scope.path.package) {
+          path
+        } else {
+          None
+        }
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+fn core_entry(_state: State, _item: CoreItem) -> Entry {
+  match _item {
+    CoreOk => Entry { key: _state.core.ok, public: true, kind: MemberEntry },
+    CoreErr => Entry { key: _state.core.err, public: true, kind: MemberEntry },
+    CoreSome => Entry { key: _state.core.some, public: true, kind: MemberEntry },
+    CoreNone => Entry { key: _state.core.none, public: true, kind: MemberEntry },
+    CoreTrue => Entry {
+      key: _state.core.true_atom,
+      public: true,
+      kind: MemberEntry,
+    },
+    CoreFalse => Entry {
+      key: _state.core.false_atom,
+      public: true,
+      kind: MemberEntry,
+    },
+    CoreConcat => Entry {
+      key: _state.core.concat,
+      public: true,
+      kind: FunctionEntry,
+    },
+    CoreDisplayText => Entry {
+      key: _state.core.display_text.method,
+      public: true,
+      kind: FunctionEntry,
+    },
+    CoreDict => Entry {
+      key: _state.core.dict_function,
+      public: true,
+      kind: FunctionEntry,
+    },
+    CoreSet => Entry {
+      key: _state.core.set_function,
+      public: true,
+      kind: FunctionEntry,
+    },
+    CoreOption => Entry { key: _state.core.option, public: true, kind: TypeEntry },
+    CoreList => Entry { key: _state.core.list, public: true, kind: TypeEntry },
+    CoreResult => Entry { key: _state.core.result, public: true, kind: TypeEntry },
+  }
+}
+
+fn generics_of(_state: State, _key: Key) -> Int {
+  match _state.world.types.get(_key) {
+    Some(info) => info.generics,
+    None => match _state.world.members.get(_key) {
+      Some(member) => member.generics,
+      None => 0,
+    },
+  }
+}
+
+/// A written type as the node the stored tree holds, and the type it stands
+/// for.
+pub fn type_node(mut _state: State, _written: WrittenExpression) -> Typed {
+  position := _written.position
+  kind := type_of_types(_state)
+  match _written.form {
+    WrittenName { name } => {
+      mut index := 0
+      for generic in _state.generics {
+        if generic.name == name {
+          form := if generic.binder >= 0 && generic.binder < 4294967296 {
+            Local { binder: generic.binder }
+          } else {
+            Hole { choices: [] }
+          }
+          return Typed {
+            expression: make(mut _state, position, kind, form),
+            _type: TypeGeneric { index },
+          }
+        }
+        index += 1
+      }
+      named_type(mut _state, _written, [])
+    },
+    WrittenMember { .. } => named_type(mut _state, _written, []),
+    WrittenCore { .. } => named_type(mut _state, _written, []),
+    WrittenBracket { base, items } => named_type(mut _state, base, items),
+    WrittenSelfType => match _state.self_type {
+      Some(declared) => Typed {
+        expression: make(mut _state, position, kind, SelfType),
+        _type: declared,
+      },
+      None => refuse(
+        mut _state,
+        position,
+        "`Self` is written only in a trait or an impl",
+      ),
+    },
+    WrittenTupleType { elements } => {
+      mut nodes: List[Expression] = []
+      mut declared: List[Type] = []
+      for element in elements {
+        typed := type_node(mut _state, element)
+        mut nodes.push(typed.expression)
+        mut declared.push(typed._type)
+      }
+      Typed {
+        expression: make(
+          mut _state,
+          position,
+          kind,
+          TupleType { elements: nodes },
+        ),
+        _type: TypeTuple { elements: declared },
+      }
+    },
+    WrittenRecordType { fields, open } => {
+      mut ordered := fields
+      mut sorted_fields: List[WrittenField] = []
+      for field in ordered {
+        mut place := 0
+        for earlier in sorted_fields {
+          if compare(earlier.name, field.name) < 0 {
+            place += 1
+          }
+        }
+        mut sorted_fields.insert(place, field)
+      }
+      mut nodes: List[Field] = []
+      mut declared: List[RecordField] = []
+      for field in sorted_fields {
+        if any(declared, earlier -> earlier.name == field.name) {
+          report(
+            mut _state,
+            field.position,
+            f"the field `{field.name}` is written twice",
+          )
+        }
+        require_snake_case(
+          mut _state,
+          field.position,
+          "a field",
+          field.name,
+        )
+        typed := type_node(mut _state, field._type)
+        if field.default is Some {
+          not_built(
+            mut _state,
+            field.position,
+            "a default in a structural record type",
+          )
+        }
+        id := structural_id(...field)
+        remember_structural(
+          mut _state,
+          field.position,
+          id,
+          field.name,
+        )
+        mut nodes.push(
+          Field {
+            id,
+            public: true,
+            _type: typed.expression,
+            default: None,
+          },
+        )
+        _ := count_node(mut _state)
+        mut declared.push(
+          RecordField { name: field.name, _type: typed._type },
+        )
+      }
+      Typed { expression: make(
+        mut _state,
+        position,
+        kind,
+        RecordType { fields: nodes, open },
+      ), _type: TypeRecord { fields: declared, open } }
+    },
+    WrittenSumType { members, shared } => {
+      if len(shared) > 0 {
+        report(
+          mut _state,
+          position,
+          "shared fields are written only in a type definition",
+        )
+      }
+      mut nodes: List[Expression] = []
+      mut declared: List[Type] = []
+      for member in members {
+        typed := match member.form {
+          WrittenDeclared { name, payload, .. } => if payload is Some {
+            refuse(
+              mut _state,
+              member.position,
+              f"`{name}` is declared here: a sum declares its members only in a type definition",
+            )
+          } else {
+            type_node(mut _state, WrittenExpression {
+              position: member.position,
+              annotation: None,
+              form: WrittenName { name },
+            })
+          },
+          _ => type_node(mut _state, member),
+        }
+        match typed._type {
+          TypeGeneric { .. } => report(
+            mut _state,
+            member.position,
+            "a type parameter in a sum is wrapped: write a member that holds it, `Replace(T)`",
+          ),
+          _ => (),
+        }
+        mut nodes.push(typed.expression)
+        if !contains(declared, typed._type) {
+          mut declared.push(typed._type)
+        }
+      }
+      Typed {
+        expression: make(mut _state, position, kind, SumType { members: nodes }),
+        _type: TypeSum { members: declared },
+      }
+    },
+    WrittenFunctionType { parameters, result } => {
+      mut nodes: List[Parameter] = []
+      mut declared: List[FunctionParameter] = []
+      mut place := 0
+      for parameter in parameters {
+        name := if parameter.name == "" {
+          f"_{place}"
+        } else {
+          parameter.name
+        }
+        typed := match parameter._type {
+          Some(written_type) => type_node(mut _state, written_type),
+          None => refuse(
+            mut _state,
+            parameter.position,
+            "a function type's parameter has a type",
+          ),
+        }
+        id := structural_id(name)
+        remember_structural(mut _state, parameter.position, id, name)
+        if parameter.mode == Comptime {
+          not_built(
+            mut _state,
+            parameter.position,
+            "a `comptime` parameter",
+          )
+        }
+        mut nodes.push(
+          Parameter {
+            id,
+            _type: typed.expression,
+            mode: parameter.mode,
+            default: None,
+          },
+        )
+        _ := count_node(mut _state)
+        mut declared.push(
+          FunctionParameter {
+            name,
+            _type: typed._type,
+            mode: parameter.mode,
+          },
+        )
+        place += 1
+      }
+      typed_result := type_node(mut _state, result)
+      Typed {
+        expression: make(mut _state, position, kind, FunctionType {
+          parameters: nodes,
+          result: typed_result.expression,
+        }),
+        _type: TypeFunction {
+          parameters: declared,
+          result: typed_result._type,
+        },
+      }
+    },
+    WrittenRefinement { base, predicate } => {
+      typed := type_node(mut _state, base)
+      if !_state.expressions {
+        return typed
+      }
+      saved := _state.it_type
+      mut _state.it_type = Some(typed._type)
+      mark := len(_state.locals)
+      condition := check(mut _state, predicate, boolean(_state))
+      leave_scope(mut _state, mark)
+      mut _state.it_type = saved
+      source := make(
+        mut _state,
+        position,
+        kind,
+        Refinement { base: typed.expression, predicate: condition },
+      )
+      Typed {
+        expression: source,
+        _type: TypeRefined { base: typed._type, source },
+      }
+    },
+    _ => refuse(
+      mut _state,
+      position,
+      "a type is expected here (type functions and value arguments are not built yet)",
+    ),
+  }
+}
+
+/// A type written by name, with its type arguments.
+fn named_type(
+  mut _state: State,
+  _written: WrittenExpression,
+  _items: List[WrittenExpression],
+) -> Typed {
+  position := _written.position
+  kind := type_of_types(_state)
+  entry := type_entry(mut _state, _written) or {
+    match _written.form {
+      WrittenName { name } => report(mut _state, position, f"no type `{name}` is in scope"),
+      WrittenMember { name, .. } => report(
+        mut _state,
+        position,
+        f"no type `{name}` is in that module",
+      ),
+      _ => report(mut _state, position, "a type is expected here"),
+    }
+    return failed(mut _state, position)
+  }
+  match entry.kind {
+    TypeEntry => (),
+    MemberEntry => (),
+    TraitEntry => if !_state.capability_type {
+      not_built(mut _state, position, "a trait used as a type")
+    },
+    _ => {
+      report(
+        mut _state,
+        position,
+        "this names a value where a type is expected",
+      )
+      return failed(mut _state, position)
+    },
+  }
+  wanted := generics_of(_state, entry.key)
+  if len(_items) != wanted && entry.kind != TraitEntry {
+    report(
+      mut _state,
+      position,
+      f"`{_state.world.names.get(entry.key) or "?"}` takes {wanted} type arguments, and {len(_items)} are written",
+    )
+  }
+  generic := make(mut _state, position, kind, Global { key: entry.key })
+  if len(_items) == 0 {
+    return Typed {
+      expression: generic,
+      _type: TypeNamed { key: entry.key, arguments: [] },
+    }
+  }
+  mut nodes: List[Expression] = []
+  mut arguments: List[Type] = []
+  for item in _items {
+    typed := type_node(mut _state, item)
+    mut nodes.push(typed.expression)
+    mut arguments.push(typed._type)
+  }
+  Typed { expression: make(
+    mut _state,
+    position,
+    kind,
+    TypeApplication { generic, arguments: nodes },
+  ), _type: TypeNamed { key: entry.key, arguments } }
+}
+
+/// Records the name a structural field's or a function type's parameter's id
+/// stands for.
+fn remember_structural(mut _state: State, _position: Int, _id: Id, _name: String) {
+  match _state.names.get(_id) {
+    Some(known) => if known != _name {
+      report(
+        mut _state,
+        _position,
+        f"`{_name}` and `{known}` get the same structural id: rename one",
+      )
+    },
+    None => mut _state.names.insert(_id, _name),
+  }
+}
+
+/// Checks an expression against the type its place expects, putting in the
+/// constructor the types decide (SPEC.md 6.4, R2 and R3).
+pub fn check(
+  mut _state: State,
+  _written: WrittenExpression,
+  _expected: Type,
+) -> Expression {
+  typed := infer(mut _state, _written, _expected)
+  coerce(mut _state, typed, _expected, _written.position)
+}
+
+/// The expression and type of a written expression. `expected` is the type
+/// its place expects, when one is known: literals, lambdas, lists, records
+/// and constructors take it, and the branches of an `if`, a `match` and a
+/// block are checked against it. The result is not yet checked against it:
+/// `check` does that.
+pub fn infer(
+  mut _state: State,
+  _written: WrittenExpression,
+  _expected: Option[Type],
+) -> Typed {
+  match _written.annotation {
+    Some(annotation) => {
+      declared := annotation_type(mut _state, annotation)
+      typed := infer_form(mut _state, _written, declared)
+      Typed {
+        expression: coerce(mut _state, typed, declared, _written.position),
+        _type: declared,
+      }
+    },
+    None => infer_form(mut _state, _written, _expected),
+  }
+}
+
+/// The type a written type stands for, where the stored tree holds no node
+/// for it: a binding's or an expression's annotation.
+pub fn annotation_type(mut _state: State, _written: WrittenExpression) -> Type {
+  saved_node := _state.next_node
+  saved_scratch := _state.scratch
+  mut _state.scratch = true
+  typed := type_node(mut _state, _written)
+  mut _state.scratch = saved_scratch
+  mut _state.next_node = saved_node
+  typed._type
+}
+
+fn infer_form(
+  mut _state: State,
+  _written: WrittenExpression,
+  _expected: Option[Type],
+) -> Typed {
+  position := _written.position
+  match _written.form {
+    WrittenInteger { value } => literal(mut _state, position, value, false, _expected),
+    WrittenDecimal { .. } => {
+      not_built(
+        mut _state,
+        position,
+        "decimal literals (`Real` and the floats)",
+      )
+      failed(mut _state, position)
+    },
+    WrittenText { value } => {
+      declared := named(_state.core.string)
+      Typed {
+        expression: make(mut _state, position, declared, Text { value }),
+        _type: declared,
+      }
+    },
+    WrittenName { name } => {
+      match find_local(_state, name) {
+        Some(binding) => return local_value(mut _state, position, binding),
+        None => (),
+      }
+      mut place := 0
+      for result_name in _state.result_names {
+        if result_name == name {
+          match _state.it_type {
+            Some(whole) => {
+              it_node := make(mut _state, position, whole, It)
+              return tuple_element(
+                mut _state,
+                position,
+                Typed { expression: it_node, _type: whole },
+                place,
+              )
+            },
+            None => (),
+          }
+        }
+        place += 1
+      }
+      match find_global(mut _state, name) {
+        Some(entry) => global_value(mut _state, position, entry, _expected),
+        None => refuse(mut _state, position, f"no `{name}` is in scope"),
+      }
+    },
+    WrittenSelfType => refuse(
+      mut _state,
+      position,
+      "`Self` names a type where a value is expected",
+    ),
+    WrittenIt => match _state.it_type {
+      Some(declared) => Typed {
+        expression: make(mut _state, position, declared, It),
+        _type: declared,
+      },
+      None => refuse(
+        mut _state,
+        position,
+        "`it` is written in a refinement, an `ensures` or a `where` arm",
+      ),
+    },
+    WrittenMember { base, name } => member_value(mut _state, position, base, name, _expected),
+    WrittenApply { function, arguments } => apply(
+      mut _state,
+      position,
+      function,
+      arguments,
+      Unmarked,
+      _expected,
+    ),
+    WrittenBracket { base, items } => {
+      subject := infer(mut _state, base, None)
+      key := index_key(mut _state, position, items)
+      operator_call(
+        mut _state,
+        position,
+        _state.core.index_at,
+        [subject, key],
+      )
+    },
+    WrittenOperator { operator, operands } => operation(mut _state, position, operator, operands, _expected),
+    WrittenCore { item } => global_value(
+      mut _state,
+      position,
+      core_entry(_state, item),
+      _expected,
+    ),
+    WrittenMarked { mark, value } => match value.form {
+      WrittenApply { function, arguments } => {
+        if mark == MarkedMove {
+          not_built(mut _state, position, "`move`")
+        }
+        apply(
+          mut _state,
+          value.position,
+          function,
+          arguments,
+          mark,
+          _expected,
+        )
+      },
+      _ => refuse(
+        mut _state,
+        position,
+        "a `mut` mark stands before a call that changes its receiver, or before an argument",
+      ),
+    },
+    WrittenLambda { parameters, body } => lambda(mut _state, position, parameters, body, _expected),
+    WrittenRecord { named: record_name, fields } => record(mut _state, position, record_name, fields, _expected),
+    WrittenTuple { elements } => {
+      wanted: List[Type] = match _expected {
+        Some(whole) => match top(_state, whole) {
+          TypeTuple { elements: known } => if len(known) == len(elements) {
+            known
+          } else {
+            []
+          },
+          _ => [],
+        },
+        None => [],
+      }
+      mut nodes: List[Expression] = []
+      mut declared: List[Type] = []
+      for element in elements {
+        match get(wanted, len(nodes)) {
+          Some(element_type) => {
+            mut nodes.push(check(mut _state, element, element_type))
+            mut declared.push(element_type)
+          },
+          None => {
+            typed := infer(mut _state, element, None)
+            mut nodes.push(typed.expression)
+            mut declared.push(typed._type)
+          },
+        }
+      }
+      whole := TypeTuple { elements: declared }
+      Typed {
+        expression: make(mut _state, position, whole, Tuple { elements: nodes }),
+        _type: whole,
+      }
+    },
+    WrittenList { elements } => {
+      mut element_type: Option[Type] = None
+      match _expected {
+        Some(whole) => match top(_state, whole) {
+          TypeNamed { key, arguments } => if key == _state.core.list {
+            element_type = get(arguments, 0)
+          },
+          _ => (),
+        },
+        None => (),
+      }
+      item := element_type or variable(mut _state)
+      mut nodes: List[Expression] = []
+      for element in elements {
+        mut nodes.push(check(mut _state, element, item))
+      }
+      whole := TypeNamed { key: _state.core.list, arguments: [item] }
+      Typed { expression: make(
+        mut _state,
+        position,
+        whole,
+        ListLiteral { elements: nodes },
+      ), _type: whole }
+    },
+    WrittenTupleElement { tuple, index } => {
+      whole := infer(mut _state, tuple, None)
+      tuple_element(mut _state, position, whole, index)
+    },
+    WrittenBlock { statements, result } => block(mut _state, position, statements, result, _expected),
+    WrittenIf { condition, then, otherwise } => conditional(
+      mut _state,
+      position,
+      condition,
+      then,
+      otherwise,
+      _expected,
+    ),
+    WrittenMatch { subject, name, arms } => matching(mut _state, position, subject, name, arms, _expected),
+    WrittenReturn { value } => {
+      wanted := _state.result or {
+        report(
+          mut _state,
+          position,
+          "`return` is written in a function's body (inside a lambda it is not built yet)",
+        )
+        never(_state)
+      }
+      returned := match value {
+        Some(given) => check(mut _state, given, wanted),
+        None => {
+          empty := Typed {
+            expression: make(
+              mut _state,
+              position,
+              unit(),
+              Tuple { elements: [] },
+            ),
+            _type: unit(),
+          }
+          coerce(mut _state, empty, wanted, position)
+        },
+      }
+      Typed { expression: make(
+        mut _state,
+        position,
+        never(_state),
+        Return { value: returned },
+      ), _type: never(_state) }
+    },
+    WrittenBreak { loops } => {
+      if loops > _state.loops {
+        report(
+          mut _state,
+          position,
+          "`break` leaves more loops than enclose it",
+        )
+      }
+      form := if loops >= 0 {
+        Break { loops }
+      } else {
+        Continue
+      }
+      Typed {
+        expression: make(mut _state, position, never(_state), form),
+        _type: never(_state),
+      }
+    },
+    WrittenContinue => {
+      if _state.loops < 1 {
+        report(
+          mut _state,
+          position,
+          "`continue` is written in a loop",
+        )
+      }
+      Typed {
+        expression: make(mut _state, position, never(_state), Continue),
+        _type: never(_state),
+      }
+    },
+    WrittenAnd { .. } => logic(mut _state, _written),
+    WrittenOr { .. } => logic(mut _state, _written),
+    WrittenImplies { .. } => logic(mut _state, _written),
+    WrittenIff { .. } => logic(mut _state, _written),
+    WrittenNot { .. } => logic(mut _state, _written),
+    WrittenIs { .. } => logic(mut _state, _written),
+    WrittenOld { value } => {
+      typed := infer(mut _state, value, _expected)
+      Typed { expression: make(
+        mut _state,
+        position,
+        typed._type,
+        Old { value: typed.expression },
+      ), _type: typed._type }
+    },
+    WrittenHole { name } => {
+      declared := _expected or variable(mut _state)
+      index := _state.next_node
+      hole := make(mut _state, position, declared, Hole { choices: [] })
+      name_node(mut _state, index, name)
+      Typed { expression: hole, _type: declared }
+    },
+    WrittenScope { .. } => unbuilt(mut _state, position, "tasks (`scope`)"),
+    WrittenSpawn { .. } => unbuilt(mut _state, position, "tasks (`spawn`)"),
+    WrittenAwait { .. } => unbuilt(mut _state, position, "tasks (`await`)"),
+    WrittenSelect { .. } => unbuilt(mut _state, position, "tasks (`select`)"),
+    WrittenRace { .. } => unbuilt(mut _state, position, "tasks (`race`)"),
+    WrittenArena { .. } => unbuilt(mut _state, position, "arenas"),
+    WrittenFrozen { .. } => unbuilt(mut _state, position, "`frozen`"),
+    WrittenMock { .. } => unbuilt(mut _state, position, "mocks"),
+    WrittenComptime { .. } => unbuilt(mut _state, position, "`comptime`"),
+    WrittenRecordType { .. } => refuse(
+      mut _state,
+      position,
+      "a type is written where a value is expected",
+    ),
+    WrittenTupleType { .. } => refuse(
+      mut _state,
+      position,
+      "a type is written where a value is expected",
+    ),
+    WrittenSumType { .. } => refuse(
+      mut _state,
+      position,
+      "a type is written where a value is expected",
+    ),
+    WrittenDeclared { .. } => refuse(
+      mut _state,
+      position,
+      "a type is written where a value is expected",
+    ),
+    WrittenFunctionType { .. } => refuse(
+      mut _state,
+      position,
+      "a type is written where a value is expected",
+    ),
+    WrittenRefinement { .. } => refuse(
+      mut _state,
+      position,
+      "a type is written where a value is expected",
+    ),
+  }
+}
+
+/// A use of a local variable.
+fn local_value(
+  mut _state: State,
+  _position: Int,
+  _binding: LocalBinding,
+) -> Typed {
+  if _binding.capability && _binding.depth < _state.lambda_depth {
+    report(
+      mut _state,
+      _position,
+      f"a lambda can't capture the capability `{_binding.name}`: give the lambda a `cap` parameter",
+    )
+  }
+  form := if _binding.binder >= 0 && _binding.binder < 4294967296 {
+    Local { binder: _binding.binder }
+  } else {
+    Hole { choices: [] }
+  }
+  Typed {
+    expression: make(mut _state, _position, _binding._type, form),
+    _type: _binding._type,
+  }
+}
+
+fn tuple_element(
+  mut _state: State,
+  _position: Int,
+  _whole: Typed,
+  _index: Int,
+) -> Typed {
+  match tuple_types(_state, _whole._type) {
+    Some(elements) => match get(elements, _index) {
+      Some(declared) => Typed { expression: make(
+        mut _state,
+        _position,
+        declared,
+        TupleElement { tuple: _whole.expression, index: _index },
+      ), _type: declared },
+      None => refuse(
+        mut _state,
+        _position,
+        f"`{show(_state, _whole._type)}` has no element {_index}",
+      ),
+    },
+    None => {
+      if is_never(_state, _whole._type) {
+        return failed(mut _state, _position)
+      }
+      refuse(
+        mut _state,
+        _position,
+        f"`.{_index}` reads a tuple's element, and this is a `{show(_state, _whole._type)}`",
+      )
+    },
+  }
+}
+
+/// The elements of a tuple type, nominal or not.
+fn tuple_types(_state: State, _declared: Type) -> Option[List[Type]] {
+  match top(_state, _declared) {
+    TypeTuple { elements } => elements,
+    TypeNamed { key, arguments } => match _state.world.types.get(key) {
+      Some(info) => match info.shape {
+        TupleShape { elements } => substitute_all(elements, arguments),
+        _ => None,
+      },
+      None => match _state.world.members.get(key) {
+        Some(member) => match member.payload {
+          TuplePayload { elements } => substitute_all(elements, arguments),
+          _ => None,
+        },
+        None => None,
+      },
+    },
+    _ => None,
+  }
+}
+
+/// A use of a definition as a value: an atom, a constant, a function, or a
+/// member's constructor as a function (SPEC.md 6.4).
+fn global_value(
+  mut _state: State,
+  _position: Int,
+  _entry: Entry,
+  _expected: Option[Type],
+) -> Typed {
+  key := _entry.key
+  match _entry.kind {
+    MemberEntry => match _state.world.members.get(key) {
+      Some(member) => {
+        arguments := member_arguments(mut _state, member, _expected)
+        own := TypeNamed { key, arguments }
+        declared := match member.payload {
+          AtomPayload => own,
+          WrapperPayload { inner } => TypeFunction { parameters: [FunctionParameter {
+            name: "_0",
+            _type: substitute(inner, arguments),
+            mode: Plain,
+          }], result: own },
+          TuplePayload { elements } => {
+            mut parameters: List[FunctionParameter] = []
+            for element in elements {
+              mut parameters.push(
+                FunctionParameter {
+                  name: f"_{len(parameters)}",
+                  _type: substitute(element, arguments),
+                  mode: Plain,
+                },
+              )
+            }
+            TypeFunction { parameters, result: own }
+          },
+          RecordPayload { fields } => {
+            mut parameters: List[FunctionParameter] = []
+            for field in fields {
+              mut parameters.push(
+                FunctionParameter {
+                  name: field.name,
+                  _type: substitute(field._type, arguments),
+                  mode: Plain,
+                },
+              )
+            }
+            TypeFunction { parameters, result: own }
+          },
+        }
+        Typed {
+          expression: make(mut _state, _position, declared, Global { key }),
+          _type: declared,
+        }
+      },
+      None => refuse(mut _state, _position, "this member is not known"),
+    },
+    FunctionEntry => match _state.world.functions.get(key) {
+      Some(info) => {
+        declared := function_type(info, fresh_types(mut _state, info.generics))
+        Typed {
+          expression: make(mut _state, _position, declared, Global { key }),
+          _type: declared,
+        }
+      },
+      None => refuse(mut _state, _position, "this function is not known"),
+    },
+    ConstantEntry => match _state.world.constants.get(key) {
+      Some(info) => Typed {
+        expression: make(mut _state, _position, info._type, Global { key }),
+        _type: info._type,
+      },
+      None => refuse(mut _state, _position, "this constant is not known"),
+    },
+    TypeEntry => refuse(
+      mut _state,
+      _position,
+      "this names a type where a value is expected (types as values are not built yet)",
+    ),
+    TraitEntry => refuse(
+      mut _state,
+      _position,
+      "this names a trait where a value is expected",
+    ),
+    TestEntry => refuse(mut _state, _position, "a test is not a value"),
+    LawEntry => refuse(
+      mut _state,
+      _position,
+      "a law is used only in a proof: not built yet",
+    ),
+  }
+}
+
+/// The type arguments a member's value takes at a place: those of the
+/// expected type when that is the member's sum or the member itself, else new
+/// variables.
+fn member_arguments(
+  mut _state: State,
+  _member: MemberInfo,
+  _expected: Option[Type],
+) -> List[Type] {
+  match _expected {
+    Some(wanted) => match top(_state, wanted) {
+      TypeNamed { key, arguments } => if (key == _member.sum || key == _member.key)
+        && len(arguments) == _member.generics {
+        return arguments
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  fresh_types(mut _state, _member.generics)
+}
+
+/// A function's type, its type parameters replaced by `arguments`.
+fn function_type(_info: FunctionInfo, _arguments: List[Type]) -> Type {
+  mut parameters: List[FunctionParameter] = []
+  for parameter in _info.parameters {
+    mut parameters.push(
+      FunctionParameter {
+        name: parameter.name,
+        _type: substitute(parameter._type, _arguments),
+        mode: parameter.mode,
+      },
+    )
+  }
+  TypeFunction {
+    parameters,
+    result: substitute(_info.result, _arguments),
+  }
+}
+
+/// `base.name` as a value: a definition of a module, or a field.
+fn member_value(
+  mut _state: State,
+  _position: Int,
+  _base: WrittenExpression,
+  _name: String,
+  _expected: Option[Type],
+) -> Typed {
+  match module_of(mut _state, _base) {
+    Some(module) => return match find_in_module(mut _state, _position, module, _name) {
+      Some(entry) => global_value(mut _state, _position, entry, _expected),
+      None => refuse(
+        mut _state,
+        _position,
+        f"module `{world.module_text(module)}` has no `{_name}` to use here",
+      ),
+    },
+    None => (),
+  }
+  match _base.form {
+    WrittenName { name: base_name } => if !(find_local(_state, base_name) is Some) {
+      match find_global(mut _state, base_name) {
+        Some(entry) => if entry.kind == TypeEntry || entry.kind == TraitEntry {
+          return unbuilt(
+            mut _state,
+            _position,
+            f"`{base_name}.{_name}` as a value (key paths and methods as values)",
+          )
+        },
+        None => (),
+      }
+    },
+    _ => (),
+  }
+  subject := infer(mut _state, _base, None)
+  field_access(mut _state, _position, subject, _name)
+}
+
+fn unbuilt(mut _state: State, _position: Int, _what: String) -> Typed {
+  not_built(mut _state, _position, _what)
+  failed(mut _state, _position)
+}
+
+fn field_access(
+  mut _state: State,
+  _position: Int,
+  _subject: Typed,
+  _name: String,
+) -> Typed {
+  if is_never(_state, _subject._type) {
+    return failed(mut _state, _position)
+  }
+  whole := top(_state, _subject._type)
+  match fields_of(_state.world, whole) {
+    Some(fields) => {
+      for field in fields {
+        if field.name == _name {
+          if !field.public
+            && field.key.module != _state.module_scope.path {
+            report(
+              mut _state,
+              _position,
+              f"the field `{_name}` is private to module `{world.module_text(field.key.module)}`",
+            )
+          }
+          return Typed {
+            expression: make(mut _state, _position, field._type, FieldAccess {
+              record: _subject.expression,
+              field: field.key,
+            }),
+            _type: field._type,
+          }
+        }
+      }
+    },
+    None => (),
+  }
+  match flattened_members(_state.world, whole) {
+    Some(members) => {
+      mut shared: Option[FieldInfo] = None
+      mut in_all := len(members) > 0
+      for member in members {
+        mut here: Option[FieldInfo] = None
+        for field in fields_of(_state.world, top(_state, member)) or [] {
+          if field.name == _name {
+            here = field
+          }
+        }
+        match here {
+          Some(field) => match shared {
+            Some(first) => if first.key != field.key {
+              in_all = false
+            },
+            None => {
+              shared = field
+            },
+          },
+          None => {
+            in_all = false
+          },
+        }
+      }
+      match shared {
+        Some(field) => if in_all {
+          return Typed {
+            expression: make(mut _state, _position, field._type, FieldAccess {
+              record: _subject.expression,
+              field: field.key,
+            }),
+            _type: field._type,
+          }
+        },
+        None => (),
+      }
+    },
+    None => (),
+  }
+  match distinct_underlying(_state, whole) {
+    Some(over) => if _name == "value" {
+      mut _state.names.insert(structural_id("value"), "value")
+      return Typed {
+        expression: make(mut _state, _position, over.underlying, FieldAccess {
+          record: _subject.expression,
+          field: structural_key("value"),
+        }),
+        _type: over.underlying,
+      }
+    },
+    None => (),
+  }
+  refuse(
+    mut _state,
+    _position,
+    f"`{show(_state, _subject._type)}` has no field `{_name}`",
+  )
+}
+
+fn distinct_underlying(_state: State, _wanted: Type) -> Option[Underlying] {
+  match _wanted {
+    TypeNamed { key, arguments } => match _state.world.types.get(key) {
+      Some(info) => match info.shape {
+        DistinctShape { underlying } => Underlying {
+          key,
+          underlying: substitute(underlying, arguments),
+        },
+        _ => None,
+      },
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// A written call: what it calls is settled here, by names first and then by
+/// the receiver's type (SPEC.md 2.1, 5.3, 6.6).
+fn apply(
+  mut _state: State,
+  _position: Int,
+  _function: WrittenExpression,
+  _arguments: List[WrittenArgument],
+  _call_mark: ArgumentMark,
+  _expected: Option[Type],
+) -> Typed {
+  match _function.form {
+    WrittenName { name } => {
+      match find_local(_state, name) {
+        Some(binding) => {
+          callee := local_value(mut _state, _function.position, binding)
+          return call_value(mut _state, _position, callee, _arguments)
+        },
+        None => (),
+      }
+      match find_global(mut _state, name) {
+        Some(entry) => apply_entry(
+          mut _state,
+          _position,
+          entry,
+          _arguments,
+          _call_mark,
+          _expected,
+        ),
+        None => method_as_function(
+          mut _state,
+          _position,
+          name,
+          None,
+          _call_mark,
+          _arguments,
+        ),
+      }
+    },
+    WrittenCore { item } => {
+      if item == CoreDisplayText {
+        return display(mut _state, _position, _arguments)
+      }
+      apply_entry(
+        mut _state,
+        _position,
+        core_entry(_state, item),
+        _arguments,
+        _call_mark,
+        _expected,
+      )
+    },
+    WrittenMember { base, name } => {
+      match module_of(mut _state, base) {
+        Some(module) => return match find_in_module(mut _state, _position, module, name) {
+          Some(entry) => apply_entry(
+            mut _state,
+            _position,
+            entry,
+            _arguments,
+            _call_mark,
+            _expected,
+          ),
+          None => refuse(
+            mut _state,
+            _position,
+            f"module `{world.module_text(module)}` has no `{name}` to use here",
+          ),
+        },
+        None => (),
+      }
+      match base.form {
+        WrittenSelfType => match _state.self_type {
+          Some(declared) => return static_call(
+            mut _state,
+            _position,
+            declared,
+            name,
+            _call_mark,
+            _arguments,
+          ),
+          None => return refuse(
+            mut _state,
+            _position,
+            "`Self` is written only in a trait or an impl",
+          ),
+        },
+        WrittenName { name: base_name } => if !(find_local(_state, base_name) is Some) {
+          match find_global(mut _state, base_name) {
+            Some(entry) => {
+              if entry.kind == TraitEntry {
+                return method_as_function(
+                  mut _state,
+                  _position,
+                  name,
+                  entry.key,
+                  _call_mark,
+                  _arguments,
+                )
+              }
+              if entry.kind == TypeEntry {
+                return static_call(
+                  mut _state,
+                  _position,
+                  TypeNamed {
+                    key: entry.key,
+                    arguments: fresh_types(
+                      mut _state,
+                      generics_of(_state, entry.key),
+                    ),
+                  },
+                  name,
+                  _call_mark,
+                  _arguments,
+                )
+              }
+            },
+            None => (),
+          }
+        },
+        _ => (),
+      }
+      receiver := infer(mut _state, base, None)
+      method_call(
+        mut _state,
+        _position,
+        receiver,
+        name,
+        None,
+        _call_mark,
+        _arguments,
+      )
+    },
+    _ => {
+      callee := infer(mut _state, _function, None)
+      call_value(mut _state, _position, callee, _arguments)
+    },
+  }
+}
+
+/// A call of a function value: its type's parameters are named, or `_0`, `_1`
+/// when unnamed.
+fn call_value(
+  mut _state: State,
+  _position: Int,
+  _callee: Typed,
+  _arguments: List[WrittenArgument],
+) -> Typed {
+  if is_never(_state, _callee._type) {
+    return failed(mut _state, _position)
+  }
+  match top(_state, _callee._type) {
+    TypeFunction { parameters, result } => {
+      mut infos: List[ParameterInfo] = []
+      for parameter in parameters {
+        mut infos.push(
+          ParameterInfo {
+            key: structural_key(...parameter),
+            name: parameter.name,
+            _type: parameter._type,
+            mode: parameter.mode,
+            has_default: false,
+          },
+        )
+      }
+      info := FunctionInfo {
+        key: no_key(),
+        name: "the function",
+        public: true,
+        generics: 0,
+        parameters: infos,
+        result,
+        has_self: false,
+        has_body: true,
+        home: FreeFunction,
+      }
+      call_function(
+        mut _state,
+        _position,
+        info,
+        [],
+        Value { function: _callee.expression },
+        None,
+        Unmarked,
+        _arguments,
+      )
+    },
+    _ => refuse(
+      mut _state,
+      _position,
+      f"a `{show(_state, _callee._type)}` is called, and it is no function",
+    ),
+  }
+}
+
+/// A call of a function whose signature is known. `receiver` is the first
+/// argument when it was elaborated already (a method's `self`), with
+/// `call_mark` the mark written before the call. The arguments are stored by
+/// parameter, in parameter order.
+fn call_function(
+  mut _state: State,
+  _position: Int,
+  _info: FunctionInfo,
+  _instantiation: List[Type],
+  _target: Target,
+  _receiver: Option[Typed],
+  _call_mark: ArgumentMark,
+  _arguments: List[WrittenArgument],
+) -> Typed {
+  mut values: List[Argument] = []
+  mut changed: List[Int] = []
+  mut first := 0
+  match _receiver {
+    Some(given) => match get(_info.parameters, 0) {
+      Some(self_parameter) => {
+        declared := substitute(self_parameter._type, _instantiation)
+        mut trial := _state.solver
+        if !types.fits(
+          mut trial,
+          _state.world,
+          _state.core,
+          given._type,
+          declared,
+        ) {
+          wide := widened(_state.world, top(_state, given._type))
+          _ := fits(mut _state, wide, declared)
+        }
+        value := coerce(mut _state, given, declared, _position)
+        if self_parameter.mode == Mutable {
+          if _call_mark != MarkedMutable {
+            report(
+              mut _state,
+              _position,
+              f"`{_info.name}` changes its receiver: write `mut` before the call",
+            )
+          } else {
+            match value.form {
+              Local { binder } => {
+                mut is_mutable := false
+                for binding in _state.locals {
+                  if binding.binder == binder && binding.mutable {
+                    is_mutable = true
+                  }
+                }
+                if !is_mutable {
+                  report(
+                    mut _state,
+                    _position,
+                    "the receiver is not `mut`: this call can't change it",
+                  )
+                }
+                mut changed.push(binder)
+              },
+              FieldAccess { .. } => (),
+              _ => report(
+                mut _state,
+                _position,
+                "a call that changes its receiver is made on a place: a `mut` variable, or a field of one",
+              ),
+            }
+          }
+        } else if _call_mark != Unmarked {
+          report(
+            mut _state,
+            _position,
+            f"`{_info.name}` does not change its receiver: write the call with no mark",
+          )
+        }
+        mut values.push(
+          Argument { parameter: self_parameter.key, value },
+        )
+        first = 1
+      },
+      None => report(
+        mut _state,
+        _position,
+        f"`{_info.name}` takes no receiver",
+      ),
+    },
+    None => if _call_mark != Unmarked {
+      report(
+        mut _state,
+        _position,
+        "this call has no receiver to mark",
+      )
+    },
+  }
+  plan := plan_arguments(_info.parameters, first, _arguments)
+  for problem in plan.problems {
+    report(mut _state, problem.position, problem.message)
+  }
+  mut index := 0
+  mut last_written := -1
+  for parameter in _info.parameters {
+    if index >= first {
+      declared := substitute(parameter._type, _instantiation)
+      source := get(plan.sources, index) or -1
+      match get(_arguments, source) {
+        Some(argument) => {
+          if source < last_written {
+            report(
+              mut _state,
+              argument.position,
+              f"the arguments are written in the order of the parameters: `{parameter.name}` comes earlier",
+            )
+          }
+          last_written = source
+          match check_mark(
+            mut _state,
+            argument.position,
+            parameter.mode,
+            argument.mark,
+            argument.value,
+            parameter.name,
+          ) {
+            Some(binder) => {
+              if contains(changed, binder) {
+                report(
+                  mut _state,
+                  argument.position,
+                  "two `mut` arguments of one call can't be the same variable",
+                )
+              }
+              mut changed.push(binder)
+            },
+            None => (),
+          }
+          mut values.push(
+            Argument {
+              parameter: parameter.key,
+              value: check(mut _state, argument.value, declared),
+            },
+          )
+        },
+        None => {
+          mut spread_value: Option[Expression] = None
+          for argument in _arguments {
+            if argument.spread && spread_value is None {
+              match argument.value.form {
+                WrittenName { name } => match find_local(_state, name) {
+                  Some(binding) => {
+                    for field in fields_of(
+                      _state.world,
+                      top(_state, binding._type),
+                    ) or [] {
+                      if field.name == parameter.name
+                        && spread_value is None {
+                        if parameter.mode != Plain {
+                          report(
+                            mut _state,
+                            argument.position,
+                            f"`{parameter.name}` is a `mut` or `cap` parameter: a spread can't give it",
+                          )
+                        }
+                        record := local_value(
+                          mut _state,
+                          argument.position,
+                          binding,
+                        )
+                        spread_value = coerce(
+                          mut _state,
+                          Typed { expression: make(
+                            mut _state,
+                            argument.position,
+                            field._type,
+                            FieldAccess {
+                              record: record.expression,
+                              field: field.key,
+                            },
+                          ), _type: field._type },
+                          declared,
+                          argument.position,
+                        )
+                      }
+                    }
+                  },
+                  None => report(
+                    mut _state,
+                    argument.position,
+                    f"no variable `{name}` is in scope",
+                  ),
+                },
+                _ => not_built(
+                  mut _state,
+                  argument.position,
+                  "a spread of a value that is no variable",
+                ),
+              }
+            }
+          }
+          match spread_value {
+            Some(value) => mut values.push(
+              Argument { parameter: parameter.key, value },
+            ),
+            None => if !parameter.has_default {
+              report(
+                mut _state,
+                _position,
+                f"the call gives no `{parameter.name}`",
+              )
+            },
+          }
+        },
+      }
+    }
+    index += 1
+  }
+  for binder in changed {
+    mut uses := 0
+    for value in values {
+      if mentions(value.value, binder) {
+        uses += 1
+      }
+    }
+    if uses > 1 {
+      report(
+        mut _state,
+        _position,
+        "a `mut` argument can't overlap another argument of the call: bind the other value first",
+      )
+    }
+  }
+  result := substitute(_info.result, _instantiation)
+  Typed { expression: make(
+    mut _state,
+    _position,
+    result,
+    Call { target: _target, arguments: values },
+  ), _type: result }
+}
+
+/// A value at a place that expects `expected`: as it is when its type fits;
+/// under the `distinct` type's constructor when it is a value of the
+/// underlying type (R3); under the one member of a generic sum whose single
+/// field is a type parameter that accepts it (R2, with R3 inside). Else the
+/// mismatch is reported.
+pub fn coerce(
+  mut _state: State,
+  _typed: Typed,
+  _expected: Type,
+  _position: Int,
+) -> Expression {
+  if fits(mut _state, _typed._type, _expected) {
+    return _typed.expression
+  }
+  wanted := top(_state, _expected)
+  match distinct_underlying(_state, wanted) {
+    Some(over) => if fits(mut _state, _typed._type, over.underlying) {
+      return make(
+        mut _state,
+        _position,
+        wanted,
+        Construct { named: over.key, value: _typed.expression },
+      )
+    },
+    None => (),
+  }
+  mut accepting: List[Wrapping] = []
+  for wrapping in wrapping_members(_state, wanted) {
+    mut trial := _state.solver
+    if types.fits(
+      mut trial,
+      _state.world,
+      _state.core,
+      _typed._type,
+      wrapping.inner,
+    ) {
+      mut accepting.push(wrapping)
+    } else {
+      match distinct_underlying(_state, top(_state, wrapping.inner)) {
+        Some(over) => {
+          mut second := _state.solver
+          if types.fits(
+            mut second,
+            _state.world,
+            _state.core,
+            _typed._type,
+            over.underlying,
+          ) {
+            mut accepting.push(
+              Wrapping { ...wrapping, through_distinct: true },
+            )
+          }
+        },
+        None => (),
+      }
+    }
+  }
+  if len(accepting) == 1 {
+    for wrapping in accepting {
+      mut value := _typed.expression
+      if wrapping.through_distinct {
+        match distinct_underlying(_state, top(_state, wrapping.inner)) {
+          Some(over) => {
+            _ := fits(mut _state, _typed._type, over.underlying)
+            value = make(
+              mut _state,
+              _position,
+              wrapping.inner,
+              Construct { named: over.key, value },
+            )
+          },
+          None => (),
+        }
+      } else {
+        _ := fits(mut _state, _typed._type, wrapping.inner)
+      }
+      arguments := match wanted {
+        TypeNamed { arguments: sum_arguments, .. } => sum_arguments,
+        _ => [],
+      }
+      return make(
+        mut _state,
+        _position,
+        TypeNamed { key: wrapping.key, arguments },
+        Construct { named: wrapping.key, value },
+      )
+    }
+  }
+  if len(accepting) > 1 {
+    report(
+      mut _state,
+      _position,
+      f"`{show(_state, _expected)}` is expected and several of its members accept `{show(_state, _typed._type)}`: write the constructor",
+    )
+  } else if _state.solver.cyclic {
+    mut _state.solver.cyclic = false
+    report(
+      mut _state,
+      _position,
+      f"`{show(_state, _expected)}` is expected, found `{show(_state, _typed._type)}`: a type would contain itself",
+    )
+  } else {
+    report(
+      mut _state,
+      _position,
+      f"`{show(_state, _expected)}` is expected, found `{show(_state, _typed._type)}`",
+    )
+  }
+  _typed.expression
+}
+
+fn wrapping_members(_state: State, _wanted: Type) -> List[Wrapping] {
+  mut found: List[Wrapping] = []
+  match _wanted {
+    TypeNamed { key, arguments } => match _state.world.types.get(key) {
+      Some(info) => match info.shape {
+        SumShape { members } => if info.generics > 0 {
+          for member in members {
+            match member {
+              TypeNamed { key: member_key, .. } => match _state.world.members.get(member_key) {
+                Some(member_info) => match member_info.payload {
+                  WrapperPayload { inner } => match inner {
+                    TypeGeneric { .. } => mut found.push(
+                      Wrapping {
+                        key: member_key,
+                        inner: substitute(inner, arguments),
+                        through_distinct: false,
+                      },
+                    ),
+                    _ => (),
+                  },
+                  _ => (),
+                },
+                None => (),
+              },
+              _ => (),
+            }
+          }
+        },
+        _ => (),
+      },
+      None => (),
+    },
+    _ => (),
+  }
+  found
+}
+
+/// SPEC.md 2.6: which parameter each written argument is for, read from the
+/// parameters alone. A named argument goes to its parameter. A bare variable
+/// named like a named parameter is a pun for it, unless a `_` parameter with
+/// no default is still to fill; any other bare argument fills the next `_`
+/// parameter.
+fn plan_arguments(
+  _parameters: List[ParameterInfo],
+  _first: Int,
+  _arguments: List[WrittenArgument],
+) -> ArgumentPlan {
+  mut sources: List[Int] = []
+  for _ in _parameters {
+    mut sources.push(-1)
+  }
+  mut problems: List[PlanProblem] = []
+  mut written_index := 0
+  for argument in _arguments {
+    if !argument.spread {
+      mut chosen := -1
+      match argument.name {
+        Some(name) => {
+          mut index := 0
+          for parameter in _parameters {
+            if index >= _first && parameter.name == name {
+              chosen = index
+            }
+            index += 1
+          }
+          if chosen < 0 {
+            mut problems.push(
+              PlanProblem {
+                position: argument.position,
+                message: f"no parameter is named `{name}`",
+              },
+            )
+          }
+        },
+        None => {
+          mut pun := -1
+          mut required := -1
+          mut open := -1
+          bare_name := match argument.value.form {
+            WrittenName { name } => name,
+            _ => "",
+          }
+          mut index := 0
+          for parameter in _parameters {
+            if index >= _first && get(sources, index) or 0 < 0 {
+              if is_positional(...parameter) {
+                if open < 0 {
+                  open = index
+                }
+                if required < 0 && !parameter.has_default {
+                  required = index
+                }
+              } else if parameter.name == bare_name && pun < 0 {
+                pun = index
+              }
+            }
+            index += 1
+          }
+          if pun >= 0 && required < 0 {
+            chosen = pun
+          } else if open >= 0 {
+            chosen = if required >= 0 {
+              required
+            } else {
+              open
+            }
+          } else {
+            mut wanted := ""
+            mut scan := 0
+            for parameter in _parameters {
+              if scan >= _first
+                && get(sources, scan) or 0 < 0
+                && wanted == "" {
+                wanted = parameter.name
+              }
+              scan += 1
+            }
+            message := if wanted == "" {
+              "this argument has no parameter to go to"
+            } else {
+              f"name this argument: `{wanted}: …`"
+            }
+            mut problems.push(
+              PlanProblem { position: argument.position, message },
+            )
+          }
+        },
+      }
+      if chosen >= 0 && chosen < len(sources) {
+        if get(sources, chosen) or -1 >= 0 {
+          mut problems.push(
+            PlanProblem {
+              position: argument.position,
+              message: "this parameter is given twice",
+            },
+          )
+        } else {
+          mut sources[chosen] = written_index
+        }
+      }
+    }
+    written_index += 1
+  }
+  ArgumentPlan { sources, problems }
+}
+
+fn is_positional(_name: String) -> Bool {
+  byte_len(_name) > 0 && byte_at(_name, 0) == 95
+}
+
+/// Checks the mark written on an argument against its parameter's mode
+/// (SPEC.md 6.9, 6.11), and that a `mut` argument is a place of a `mut`
+/// variable. Gives that variable's binder.
+fn check_mark(
+  mut _state: State,
+  _position: Int,
+  _mode: ParameterMode,
+  _mark: ArgumentMark,
+  _value: WrittenExpression,
+  _name: String,
+) -> Option[Int] {
+  match _mode {
+    Mutable => {
+      if _mark != MarkedMutable {
+        report(
+          mut _state,
+          _position,
+          f"`{_name}` is a `mut` parameter: write `mut` before this argument",
+        )
+        return None
+      }
+      match _value.form {
+        WrittenBracket { .. } => {
+          not_built(
+            mut _state,
+            _position,
+            "lending an element (`mut xs[i]`) to a `mut` parameter",
+          )
+          return None
+        },
+        _ => (),
+      }
+      match place_root(_state, _value) {
+        Some(binding) => {
+          if !binding.mutable {
+            report(
+              mut _state,
+              _position,
+              f"`{binding.name}` is not `mut`: it can't be passed to a `mut` parameter",
+            )
+          }
+          if binding.depth < _state.lambda_depth {
+            report(
+              mut _state,
+              _position,
+              f"a lambda can't change `{binding.name}`, which it captures",
+            )
+          }
+          binding.binder
+        },
+        None => {
+          report(
+            mut _state,
+            _position,
+            "a `mut` argument is a place: a `mut` variable, or a field of one",
+          )
+          None
+        },
+      }
+    },
+    Capability => {
+      if _mark != MarkedCapability {
+        report(
+          mut _state,
+          _position,
+          f"`{_name}` is a `cap` parameter: write `cap` before this argument",
+        )
+      }
+      None
+    },
+    Plain => {
+      if _mark == MarkedMove {
+        not_built(mut _state, _position, "`move`")
+      } else if _mark != Unmarked {
+        report(
+          mut _state,
+          _position,
+          f"`{_name}` is neither a `mut` nor a `cap` parameter: write this argument with no mark",
+        )
+      }
+      None
+    },
+    Comptime => {
+      not_built(mut _state, _position, "a `comptime` parameter")
+      None
+    },
+  }
+}
+
+/// The variable a place starts from: `xs` in `xs[i].f`.
+fn place_root(
+  _state: State,
+  _written: WrittenExpression,
+) -> Option[LocalBinding] {
+  match _written.form {
+    WrittenName { name } => find_local(_state, name),
+    WrittenMember { base, .. } => place_root(_state, base),
+    WrittenBracket { base, .. } => place_root(_state, base),
+    _ => None,
+  }
+}
+
+/// A record literal: under its type's or member's name a `Construct` of a
+/// `RecordLiteral`, with no name a structural record. Fields are written in
+/// declared order (a structural record's in name order).
+fn record(
+  mut _state: State,
+  _position: Int,
+  _record_name: Option[WrittenExpression],
+  _fields: List[WrittenFieldValue],
+  _expected: Option[Type],
+) -> Typed {
+  mut named_key: Option[Key] = None
+  mut own: Type = unit()
+  mut declared_fields: List[FieldInfo] = []
+  match _record_name {
+    Some(written_name) => {
+      entry := type_entry(mut _state, written_name) or {
+        return refuse(
+          mut _state,
+          written_name.position,
+          "no such record type or member is in scope",
+        )
+      }
+      generics := generics_of(_state, entry.key)
+      mut instantiation: List[Type] = []
+      match _expected {
+        Some(wanted) => match top(_state, wanted) {
+          TypeNamed { key, arguments } => {
+            is_sum := match _state.world.members.get(entry.key) {
+              Some(member) => member.sum == key,
+              None => false,
+            }
+            if (key == entry.key || is_sum)
+              && len(arguments) == generics {
+              instantiation = arguments
+            }
+          },
+          _ => (),
+        },
+        None => (),
+      }
+      if len(instantiation) != generics {
+        instantiation = fresh_types(mut _state, generics)
+      }
+      own = TypeNamed { key: entry.key, arguments: instantiation }
+      match fields_of(_state.world, own) {
+        Some(found) => {
+          declared_fields = found
+        },
+        None => return refuse(
+          mut _state,
+          written_name.position,
+          f"`{show(_state, own)}` is not a record",
+        ),
+      }
+      named_key = entry.key
+    },
+    None => match _expected {
+      Some(wanted) => match top(_state, wanted) {
+        TypeRecord { fields: known, open } => if !open {
+          own = top(_state, wanted)
+          for field in known {
+            mut declared_fields.push(
+              FieldInfo {
+                key: structural_key(...field),
+                name: field.name,
+                public: true,
+                _type: field._type,
+                has_default: false,
+              },
+            )
+          }
+        },
+        _ => (),
+      },
+      None => (),
+    },
+  }
+  structural := named_key is None && len(declared_fields) == 0
+  mut base: Option[Expression] = None
+  mut values: List[FieldValue] = []
+  mut given: List[String] = []
+  mut structural_fields: List[RecordField] = []
+  mut last_place := -1
+  for field_value in _fields {
+    match field_value {
+      WrittenFieldSpread { position: spread_position, value } => {
+        if structural {
+          not_built(
+            mut _state,
+            spread_position,
+            "a spread in a structural record",
+          )
+        }
+        if base is Some || len(values) > 0 {
+          report(
+            mut _state,
+            spread_position,
+            "`...` comes first in a record, and once",
+          )
+        }
+        base = check(mut _state, value, own)
+      },
+      WrittenFieldGiven { position: field_position, name, value } => {
+        if contains(given, name) {
+          report(
+            mut _state,
+            field_position,
+            f"the field `{name}` is given twice",
+          )
+        }
+        mut given.push(name)
+        written_value := value or {
+          WrittenExpression {
+            position: field_position,
+            annotation: None,
+            form: WrittenName { name },
+          }
+        }
+        if structural {
+          typed := infer(mut _state, written_value, None)
+          for earlier in structural_fields {
+            if compare(earlier.name, name) > 0 {
+              report(
+                mut _state,
+                field_position,
+                f"a structural record's fields are written in name order: `{name}` comes before `{earlier.name}`",
+              )
+            }
+          }
+          mut structural_fields.push(
+            RecordField { name, _type: typed._type },
+          )
+          mut _state.names.insert(structural_id(name), name)
+          mut values.push(
+            FieldValue {
+              field: structural_key(name),
+              value: typed.expression,
+            },
+          )
+        } else {
+          mut place := 0
+          mut found := false
+          for field in declared_fields {
+            if field.name == name {
+              found = true
+              if place < last_place {
+                report(
+                  mut _state,
+                  field_position,
+                  f"fields are written in the order the type declares them: `{name}` comes earlier",
+                )
+              }
+              last_place = place
+              if !field.public
+                && field.key.module != _state.module_scope.path {
+                report(
+                  mut _state,
+                  field_position,
+                  f"the field `{name}` is private to module `{world.module_text(field.key.module)}`",
+                )
+              }
+              mut values.push(
+                FieldValue {
+                  field: field.key,
+                  value: check(mut _state, written_value, field._type),
+                },
+              )
+            }
+            place += 1
+          }
+          if !found {
+            report(
+              mut _state,
+              field_position,
+              f"`{show(_state, own)}` has no field `{name}`",
+            )
+            _ := infer(mut _state, written_value, None)
+          }
+        }
+      },
+    }
+  }
+  if structural {
+    own = TypeRecord { fields: structural_fields, open: false }
+  } else if base is None {
+    for field in declared_fields {
+      if !contains(given, field.name) && !field.has_default {
+        report(
+          mut _state,
+          _position,
+          f"the record gives no `{field.name}`",
+        )
+      }
+    }
+    if named_key is Some {
+      for field in declared_fields {
+        if !field.public
+          && field.key.module != _state.module_scope.path
+          && !contains(given, field.name) {
+          report(
+            mut _state,
+            _position,
+            f"`{show(_state, own)}` has the private field `{field.name}`: only its module builds it",
+          )
+        }
+      }
+    }
+  }
+  literal_node := make(
+    mut _state,
+    _position,
+    own,
+    RecordLiteral { base, fields: values },
+  )
+  match named_key {
+    Some(key) => Typed { expression: make(
+      mut _state,
+      _position,
+      own,
+      Construct { named: key, value: literal_node },
+    ), _type: own },
+    None => Typed { expression: literal_node, _type: own },
+  }
+}
+
+/// Whether an expression reads the variable bound at `binder`.
+fn mentions(_expression: Expression, _binder: Int) -> Bool {
+  match _expression.form {
+    Local { binder: used } => used == _binder,
+    _ => any(
+      walk.children(walk.ExpressionNode(_expression)),
+      child -> node_mentions(child, _binder),
+    ),
+  }
+}
+
+fn node_mentions(_node: walk.Node, _binder: Int) -> Bool {
+  match _node {
+    walk.ExpressionNode(expression) => mentions(expression, _binder),
+    _ => any(walk.children(_node), child -> node_mentions(child, _binder)),
+  }
+}
+
+fn apply_entry(
+  mut _state: State,
+  _position: Int,
+  _entry: Entry,
+  _arguments: List[WrittenArgument],
+  _call_mark: ArgumentMark,
+  _expected: Option[Type],
+) -> Typed {
+  match _entry.kind {
+    FunctionEntry => match _state.world.functions.get(_entry.key) {
+      Some(info) => call_function(
+        mut _state,
+        _position,
+        info,
+        fresh_types(mut _state, info.generics),
+        Static { definition: _entry.key, written_as: None },
+        None,
+        _call_mark,
+        _arguments,
+      ),
+      None => refuse(mut _state, _position, "this function is not known"),
+    },
+    MemberEntry => match _state.world.members.get(_entry.key) {
+      Some(member) => construct_member(
+        mut _state,
+        _position,
+        member,
+        _arguments,
+        _expected,
+      ),
+      None => refuse(mut _state, _position, "this member is not known"),
+    },
+    TypeEntry => type_call(mut _state, _position, _entry.key, _arguments, _expected),
+    ConstantEntry => {
+      callee := global_value(mut _state, _position, _entry, None)
+      call_value(mut _state, _position, callee, _arguments)
+    },
+    TraitEntry => refuse(
+      mut _state,
+      _position,
+      "a trait is not called: name one of its methods",
+    ),
+    TestEntry => refuse(mut _state, _position, "a test is not called"),
+    LawEntry => unbuilt(mut _state, _position, "a law used as a proof step"),
+  }
+}
+
+/// A member built from its contents: `Some(x)`, `Pair(a, b)`.
+fn construct_member(
+  mut _state: State,
+  _position: Int,
+  _member: MemberInfo,
+  _arguments: List[WrittenArgument],
+  _expected: Option[Type],
+) -> Typed {
+  instantiation := member_arguments(mut _state, _member, _expected)
+  own := TypeNamed { key: _member.key, arguments: instantiation }
+  for argument in _arguments {
+    if argument.name is Some
+      || argument.spread
+      || argument.mark != Unmarked {
+      report(
+        mut _state,
+        argument.position,
+        "a constructor's arguments are written bare",
+      )
+    }
+  }
+  match _member.payload {
+    AtomPayload => refuse(
+      mut _state,
+      _position,
+      f"`{_member.name}` is an atom: it takes no arguments",
+    ),
+    RecordPayload { .. } => refuse(
+      mut _state,
+      _position,
+      f"`{_member.name}` holds a record: write `{_member.name} "
+        + "{ … }`",
+    ),
+    WrapperPayload { inner } => {
+      if len(_arguments) != 1 {
+        return refuse(
+          mut _state,
+          _position,
+          f"`{_member.name}` holds one value",
+        )
+      }
+      mut value: Option[Expression] = None
+      for argument in _arguments {
+        value = check(
+          mut _state,
+          argument.value,
+          substitute(inner, instantiation),
+        )
+      }
+      match value {
+        Some(held) => Typed { expression: make(
+          mut _state,
+          _position,
+          own,
+          Construct { named: _member.key, value: held },
+        ), _type: own },
+        None => failed(mut _state, _position),
+      }
+    },
+    TuplePayload { elements } => {
+      if len(_arguments) != len(elements) {
+        return refuse(
+          mut _state,
+          _position,
+          f"`{_member.name}` holds {len(elements)} values",
+        )
+      }
+      whole := tuple_of(
+        mut _state,
+        _position,
+        _arguments,
+        substitute_all(elements, instantiation),
+      )
+      Typed { expression: make(
+        mut _state,
+        _position,
+        own,
+        Construct { named: _member.key, value: whole },
+      ), _type: own }
+    },
+  }
+}
+
+fn tuple_of(
+  mut _state: State,
+  _position: Int,
+  _arguments: List[WrittenArgument],
+  _elements: List[Type],
+) -> Expression {
+  mut nodes: List[Expression] = []
+  for argument in _arguments {
+    declared := get(_elements, len(nodes)) or unit()
+    mut nodes.push(check(mut _state, argument.value, declared))
+  }
+  make(
+    mut _state,
+    _position,
+    TypeTuple { elements: _elements },
+    Tuple { elements: nodes },
+  )
+}
+
+/// A call written with a type's name: a conversion to a machine integer
+/// (SPEC.md 12.4), or the constructor of a `distinct` type or of a tuple
+/// type.
+fn type_call(
+  mut _state: State,
+  _position: Int,
+  _key: Key,
+  _arguments: List[WrittenArgument],
+  _expected: Option[Type],
+) -> Typed {
+  info := _state.world.types.get(_key) or {
+    return refuse(mut _state, _position, "this type is not known")
+  }
+  instantiation: List[Type] = match _expected {
+    Some(wanted) => match top(_state, wanted) {
+      TypeNamed { key: wanted_key, arguments: wanted_arguments } => if wanted_key == _key {
+        wanted_arguments
+      } else {
+        fresh_types(mut _state, info.generics)
+      },
+      _ => fresh_types(mut _state, info.generics),
+    },
+    None => fresh_types(mut _state, info.generics),
+  }
+  own := TypeNamed { key: _key, arguments: instantiation }
+  if integer_type(_state.core, _key) is Some {
+    if len(_arguments) != 1 {
+      return refuse(mut _state, _position, "a conversion takes one value")
+    }
+    mut given: Option[Typed] = None
+    for argument in _arguments {
+      given = infer(mut _state, argument.value, own)
+    }
+    value := given or { return failed(mut _state, _position) }
+    mut trial := _state.solver
+    if types.unify(
+      mut trial,
+      _state.world,
+      _state.core,
+      value._type,
+      own,
+    ) {
+      mut _state.solver = trial
+      return Typed { expression: value.expression, _type: own }
+    }
+    choices := impls_taking(_state, _state.core.convert, own, [value._type])
+    if len(choices) == 1 {
+      for choice in choices {
+        mut _state.solver = choice.solver
+        return call_of(
+          mut _state,
+          _position,
+          choice.definition,
+          _state.core.convert.method,
+          choice.parameters,
+          [value],
+          choice.result,
+        )
+      }
+    }
+    return refuse(
+      mut _state,
+      _position,
+      f"no conversion gives a `{info.name}` from a `{show(_state, value._type)}`",
+    )
+  }
+  match info.shape {
+    DistinctShape { underlying } => {
+      if len(_arguments) != 1 {
+        return refuse(
+          mut _state,
+          _position,
+          f"`{info.name}` holds one value",
+        )
+      }
+      mut value: Option[Expression] = None
+      for argument in _arguments {
+        value = Some(check(
+          mut _state,
+          argument.value,
+          substitute(underlying, instantiation),
+        ))
+      }
+      match value {
+        Some(held) => Typed { expression: make(
+          mut _state,
+          _position,
+          own,
+          Construct { named: _key, value: held },
+        ), _type: own },
+        None => failed(mut _state, _position),
+      }
+    },
+    TupleShape { elements } => {
+      if len(_arguments) != len(elements) {
+        return refuse(
+          mut _state,
+          _position,
+          f"`{info.name}` holds {len(elements)} values",
+        )
+      }
+      whole := tuple_of(
+        mut _state,
+        _position,
+        _arguments,
+        substitute_all(elements, instantiation),
+      )
+      Typed { expression: make(
+        mut _state,
+        _position,
+        own,
+        Construct { named: _key, value: whole },
+      ), _type: own }
+    },
+    _ => refuse(
+      mut _state,
+      _position,
+      f"`{info.name}` is not built by a call: write its record, or one of its members",
+    ),
+  }
+}
+
+fn call_of(
+  mut _state: State,
+  _position: Int,
+  _definition: Key,
+  _written_as: Key,
+  _parameters: List[Key],
+  _operands: List[Typed],
+  _result: Type,
+) -> Typed {
+  mut arguments: List[Argument] = []
+  mut index := 0
+  for operand in _operands {
+    mut arguments.push(
+      Argument {
+        parameter: get(_parameters, index) or no_key(),
+        value: operand.expression,
+      },
+    )
+    index += 1
+  }
+  Typed { expression: make(
+    mut _state,
+    _position,
+    _result,
+    Call { target: Static { definition: _definition, written_as: _written_as }, arguments },
+  ), _type: _result }
+}
+
+/// `name(first, …)` where `name` is a method of the first argument's type
+/// (SPEC.md 5.3), or `Trait.name(first, …)`.
+fn method_as_function(
+  mut _state: State,
+  _position: Int,
+  _name: String,
+  _only: Option[Key],
+  _call_mark: ArgumentMark,
+  _arguments: List[WrittenArgument],
+) -> Typed {
+  match get(_arguments, 0) {
+    Some(first) => {
+      if first.name is Some || first.spread {
+        return refuse(mut _state, _position, f"no `{_name}` is in scope")
+      }
+      receiver := infer(mut _state, first.value, None)
+      if _only is None
+        && len(methods_of(mut _state, receiver._type, _name, None)) == 0
+        && !is_never(_state, receiver._type) {
+        return refuse(
+          mut _state,
+          _position,
+          f"no `{_name}` is in scope, and `{show(_state, receiver._type)}` has no method `{_name}`",
+        )
+      }
+      mark := if first.mark == Unmarked {
+        _call_mark
+      } else {
+        first.mark
+      }
+      method_call(
+        mut _state,
+        _position,
+        receiver,
+        _name,
+        _only,
+        mark,
+        drop(_arguments, 1),
+      )
+    },
+    None => refuse(mut _state, _position, f"no `{_name}` is in scope"),
+  }
+}
+
+/// The methods named `name` a value of type `receiver` has: its type's own,
+/// and those of each trait its type implements (of `only`, when given).
+fn methods_of(
+  mut _state: State,
+  _receiver: Type,
+  _name: String,
+  _only: Option[Key],
+) -> List[MethodChoice] {
+  mut found: List[MethodChoice] = []
+  subject := top(_state, _receiver)
+  match subject {
+    TypeGeneric { index } => {
+      if index == 0 && _state.self_generic {
+        match _state.in_trait {
+          Some(trait_key) => match _state.world.traits.get(trait_key) {
+            Some(trait_info) => match method_named(trait_info.methods, _name) {
+              Some(method) => match _state.world.functions.get(method) {
+                Some(info) => {
+                  mut solver := _state.solver
+                  instantiation := generic_arguments(trait_info.generics)
+                    + fresh_in(
+                      mut solver,
+                      info.generics - trait_info.generics,
+                    )
+                  binder := match get(_state.generics, 0) {
+                    Some(generic) => generic.binder,
+                    None => 0,
+                  }
+                  if binder >= 0 && binder < 4294967296 {
+                    mut found.push(
+                      MethodChoice {
+                        info,
+                        instantiation,
+                        target: Bound { type_parameter: binder, method },
+                        solver,
+                      },
+                    )
+                  }
+                },
+                None => (),
+              },
+              None => (),
+            },
+            None => (),
+          },
+          None => (),
+        }
+      }
+      return found
+    },
+    _ => (),
+  }
+  if _only is None {
+    for own in _state.world.own_methods.get(_name) or [] {
+      match get(_state.world.impls, own.implementation) {
+        Some(implementation) => match _state.world.functions.get(own.method) {
+          Some(info) => {
+            mut solver := _state.solver
+            instantiation := fresh_in(mut solver, info.generics)
+            if targets(
+              mut solver,
+              _state,
+              subject,
+              substitute(implementation.target, instantiation),
+            ) {
+              mut found.push(
+                MethodChoice {
+                  info,
+                  instantiation,
+                  target: Static {
+                    definition: own.method,
+                    written_as: None,
+                  },
+                  solver,
+                },
+              )
+            }
+          },
+          None => (),
+        },
+        None => (),
+      }
+    }
+  }
+  for trait_method in _state.world.trait_methods.get(_name) or [] {
+    if _only is None || _only == Some(trait_method._trait) {
+      for place in _state.world.impls_of.get(trait_method._trait) or [] {
+        match get(_state.world.impls, place) {
+          Some(implementation) => {
+            mut solver := _state.solver
+            match method_named(implementation.methods, _name) {
+              Some(own_method) => match _state.world.functions.get(own_method) {
+                Some(info) => {
+                  instantiation := fresh_in(mut solver, info.generics)
+                  if targets(
+                    mut solver,
+                    _state,
+                    subject,
+                    substitute(implementation.target, instantiation),
+                  ) {
+                    mut found.push(
+                      MethodChoice {
+                        info,
+                        instantiation,
+                        target: Static {
+                          definition: own_method,
+                          written_as: trait_method.method,
+                        },
+                        solver,
+                      },
+                    )
+                  }
+                },
+                None => (),
+              },
+              None => match _state.world.functions.get(trait_method.method) {
+                Some(info) => {
+                  impl_arguments := fresh_in(mut solver, implementation.generics)
+                  target := substitute(implementation.target, impl_arguments)
+                  if info.has_body
+                    && targets(mut solver, _state, subject, target) {
+                    of_trait := trait_arguments(
+                      mut solver,
+                      _state,
+                      implementation,
+                      target,
+                      impl_arguments,
+                    )
+                    instantiation := of_trait
+                      + fresh_in(
+                        mut solver,
+                        info.generics - len(of_trait),
+                      )
+                    mut found.push(
+                      MethodChoice {
+                        info,
+                        instantiation,
+                        target: Static {
+                          definition: trait_method.method,
+                          written_as: trait_method.method,
+                        },
+                        solver,
+                      },
+                    )
+                  }
+                },
+                None => (),
+              },
+            }
+          },
+          None => (),
+        }
+      }
+    }
+  }
+  found
+}
+
+/// The type arguments an impl gives its trait after `Self`: those written,
+/// then each default.
+fn trait_arguments(
+  mut _solver: Solver,
+  _state: State,
+  _implementation: ImplInfo,
+  _target: Type,
+  _instantiation: List[Type],
+) -> List[Type] {
+  mut arguments: List[Type] = [_target]
+  for written_argument in _implementation.arguments {
+    mut arguments.push(substitute(written_argument, _instantiation))
+  }
+  match _implementation._trait {
+    Some(trait_key) => match _state.world.traits.get(trait_key) {
+      Some(info) => {
+        mut index := len(arguments)
+        while index < info.generics {
+          match get(info.defaults, index) {
+            Some(Some(default)) => mut arguments.push(substitute(default, arguments)),
+            _ => mut arguments.push(types.fresh(mut _solver, false)),
+          }
+          index += 1
+        }
+      },
+      None => (),
+    },
+    None => (),
+  }
+  arguments
+}
+
+/// A method called on a receiver already elaborated. With no such method, a
+/// field holding a function is called.
+fn method_call(
+  mut _state: State,
+  _position: Int,
+  _receiver: Typed,
+  _name: String,
+  _only: Option[Key],
+  _call_mark: ArgumentMark,
+  _arguments: List[WrittenArgument],
+) -> Typed {
+  if is_never(_state, _receiver._type) {
+    return failed(mut _state, _position)
+  }
+  choices := methods_of(mut _state, _receiver._type, _name, _only)
+  if len(choices) > 1 {
+    mut homes: List[String] = []
+    for choice in choices {
+      match choice.info.home {
+        TraitMethod { _trait: implemented } => mut homes.push(_state.world.names.get(implemented) or "?"),
+        ImplMethod { implementation } => {
+          mut home := "the type's own"
+          for candidate in _state.world.impls {
+            if candidate.key == implementation {
+              match candidate._trait {
+                Some(trait_key) => {
+                  home = _state.world.names.get(trait_key) or "?"
+                },
+                None => (),
+              }
+            }
+          }
+          mut homes.push(home)
+        },
+        FreeFunction => (),
+      }
+    }
+    return refuse(
+      mut _state,
+      _position,
+      f"`{show(_state, _receiver._type)}` has several methods `{_name}` ({join(homes, ", ")}): name the trait, `Trait.{_name}(…)`",
+    )
+  }
+  for choice in choices {
+    mut _state.solver = choice.solver
+    if !choice.info.has_self {
+      return refuse(
+        mut _state,
+        _position,
+        f"`{_name}` takes no `self`: it is called on its type, `Type.{_name}(…)`",
+      )
+    }
+    return call_function(
+      mut _state,
+      _position,
+      choice.info,
+      choice.instantiation,
+      choice.target,
+      _receiver,
+      _call_mark,
+      _arguments,
+    )
+  }
+  match top(_state, _receiver._type) {
+    TypeGeneric { .. } => return unbuilt(
+      mut _state,
+      _position,
+      f"a method of a type parameter's bound (`{_name}`)",
+    ),
+    TypeNamed { key, .. } => if _state.world.traits.contains(key) {
+      return unbuilt(
+        mut _state,
+        _position,
+        f"a method called through a trait value (`{_name}`)",
+      )
+    },
+    _ => (),
+  }
+  match fields_of(_state.world, top(_state, _receiver._type)) {
+    Some(fields) => if any(fields, field -> field.name == _name) && _only is None {
+      callee := field_access(mut _state, _position, _receiver, _name)
+      return call_value(mut _state, _position, callee, _arguments)
+    },
+    None => (),
+  }
+  refuse(
+    mut _state,
+    _position,
+    f"`{show(_state, _receiver._type)}` has no method `{_name}`",
+  )
+}
+
+/// `Display.text(value)`: the type's impl of `Display`, or with none core's
+/// structural one, stored as the trait's own method.
+fn display(
+  mut _state: State,
+  _position: Int,
+  _arguments: List[WrittenArgument],
+) -> Typed {
+  method := _state.core.display_text
+  text := named(_state.core.string)
+  mut operands: List[Typed] = []
+  for argument in _arguments {
+    mut operands.push(infer(mut _state, argument.value, None))
+  }
+  if len(operands) != 1 {
+    return refuse(mut _state, _position, "`Display.text` takes one value")
+  }
+  subject := match get(operands, 0) {
+    Some(operand) => operand._type,
+    None => unit(),
+  }
+  choices := impls_taking(_state, method, subject, [subject])
+  if len(choices) == 1 {
+    for choice in choices {
+      mut _state.solver = choice.solver
+      return call_of(
+        mut _state,
+        _position,
+        choice.definition,
+        method.method,
+        choice.parameters,
+        operands,
+        text,
+      )
+    }
+  }
+  call_of(
+    mut _state,
+    _position,
+    method.method,
+    method.method,
+    parameter_keys(_state, method.method),
+    operands,
+    text,
+  )
+}
+
+/// `Type.name(…)`: a method of a type's own impl or of a trait it implements,
+/// called on the type.
+fn static_call(
+  mut _state: State,
+  _position: Int,
+  _declared: Type,
+  _name: String,
+  _call_mark: ArgumentMark,
+  _arguments: List[WrittenArgument],
+) -> Typed {
+  choices := methods_of(mut _state, _declared, _name, None)
+  if len(choices) > 1 {
+    return refuse(
+      mut _state,
+      _position,
+      f"`{show(_state, _declared)}` has several methods `{_name}`: name the trait",
+    )
+  }
+  for choice in choices {
+    if choice.info.has_self {
+      return method_as_function(
+        mut _state,
+        _position,
+        _name,
+        None,
+        _call_mark,
+        _arguments,
+      )
+    }
+    mut _state.solver = choice.solver
+    return call_function(
+      mut _state,
+      _position,
+      choice.info,
+      choice.instantiation,
+      choice.target,
+      None,
+      _call_mark,
+      _arguments,
+    )
+  }
+  refuse(
+    mut _state,
+    _position,
+    f"`{show(_state, _declared)}` has no method `{_name}`",
+  )
+}
+
+/// The key of an index: the one item, or a tuple of several.
+fn index_key(
+  mut _state: State,
+  _position: Int,
+  _items: List[WrittenExpression],
+) -> Typed {
+  if len(_items) == 1 {
+    for item in _items {
+      return infer(mut _state, item, None)
+    }
+  }
+  mut nodes: List[Expression] = []
+  mut declared: List[Type] = []
+  for item in _items {
+    typed := infer(mut _state, item, None)
+    mut nodes.push(typed.expression)
+    mut declared.push(typed._type)
+  }
+  whole := TypeTuple { elements: declared }
+  Typed {
+    expression: make(mut _state, _position, whole, Tuple { elements: nodes }),
+    _type: whole,
+  }
+}
+
+/// A call of an operator's trait method on operands already elaborated. The
+/// impl is the one whose target and parameters take the operands; `==` with
+/// no impl is core's structural equality, stored as the trait's own method.
+/// When every operand is an integer literal of a type not known yet, the impl
+/// is found when the definition is settled.
+fn operator_call(
+  mut _state: State,
+  _position: Int,
+  _method: OperatorMethod,
+  _operands: List[Typed],
+) -> Typed {
+  mut declared: List[Type] = []
+  for operand in _operands {
+    mut declared.push(operand._type)
+  }
+  first := get(declared, 0) or unit()
+  if any(declared, operand -> is_never(_state, operand)) {
+    return Typed {
+      expression: failed(mut _state, _position).expression,
+      _type: never(_state),
+    }
+  }
+  choices := impls_taking(_state, _method, first, declared)
+  if len(choices) == 1 {
+    for choice in choices {
+      mut _state.solver = choice.solver
+      return call_of(
+        mut _state,
+        _position,
+        choice.definition,
+        _method.method,
+        choice.parameters,
+        _operands,
+        choice.result,
+      )
+    }
+  }
+  is_comparison := _method._trait == _state.core.equal._trait
+    || _method._trait == _state.core.less._trait
+  if all(declared, operand -> is_open_literal(_state, operand)) {
+    for other in drop(declared, 1) {
+      _ := unify(mut _state, first, other)
+    }
+    number := len(_state.deferred) + 1
+    mut _state.deferred.push(
+      DeferredOperator {
+        position: _position,
+        method: _method,
+        operand: first,
+        operands: len(_operands),
+      },
+    )
+    result := if is_comparison {
+      boolean(_state)
+    } else {
+      first
+    }
+    mut arguments: List[Argument] = []
+    mut place := 1
+    for operand in _operands {
+      mut arguments.push(
+        Argument { parameter: Key {
+          module: deferred_module(),
+          id: if place > 0 && place < 100 {
+            place
+          } else {
+            1
+          },
+        }, value: operand.expression },
+      )
+      place += 1
+    }
+    id := if number > 0 && number < 4294967296 {
+      number
+    } else {
+      1
+    }
+    return Typed {
+      expression: make(mut _state, _position, result, Call { target: Static {
+        definition: Key { module: deferred_module(), id },
+        written_as: _method.method,
+      }, arguments }),
+      _type: result,
+    }
+  }
+  trait_name := _state.world.names.get(_method._trait) or "?"
+  if len(choices) > 1 {
+    return refuse(
+      mut _state,
+      _position,
+      f"several impls of `{trait_name}` take these operands: write a literal's type, `(3: s64)`",
+    )
+  }
+  if _method._trait == _state.core.equal._trait {
+    second := get(declared, 1) or first
+    if is_function(_state, first) || is_function(_state, second) {
+      return refuse(mut _state, _position, "functions have no `==`")
+    }
+    if types.joined(
+      mut _state.solver,
+      _state.world,
+      _state.core,
+      first,
+      second,
+    ) is None {
+      return refuse(
+        mut _state,
+        _position,
+        f"`==` compares two values of one type, and these are `{show(_state, first)}` and `{show(_state, second)}`",
+      )
+    }
+    return call_of(
+      mut _state,
+      _position,
+      _method.method,
+      _method.method,
+      parameter_keys(_state, _method.method),
+      _operands,
+      boolean(_state),
+    )
+  }
+  mut shown: List[String] = []
+  for operand in declared {
+    mut shown.push(f"`{show(_state, operand)}`")
+  }
+  refuse(
+    mut _state,
+    _position,
+    f"no impl of `{trait_name}` takes {join(shown, " and ")}",
+  )
+}
+
+fn is_function(_state: State, _declared: Type) -> Bool {
+  match top(_state, _declared) {
+    TypeFunction { .. } => true,
+    _ => false,
+  }
+}
+
+/// A written operator: a call of its trait's method, or of core's range
+/// function.
+fn operation(
+  mut _state: State,
+  _position: Int,
+  _operator: Operator,
+  _operands: List[WrittenExpression],
+  _expected: Option[Type],
+) -> Typed {
+  match range_function(_state.core, _operator) {
+    Some(function) => {
+      mut arguments: List[WrittenArgument] = []
+      for operand in _operands {
+        mut arguments.push(
+          WrittenArgument {
+            position: operand.position,
+            name: None,
+            mark: Unmarked,
+            spread: false,
+            value: operand,
+          },
+        )
+      }
+      return match _state.world.functions.get(function) {
+        Some(info) => call_function(
+          mut _state,
+          _position,
+          info,
+          fresh_types(mut _state, info.generics),
+          Static { definition: function, written_as: None },
+          None,
+          Unmarked,
+          arguments,
+        ),
+        None => refuse(mut _state, _position, "core has no range function"),
+      }
+    },
+    None => (),
+  }
+  method := operator_method(_state.core, _operator) or {
+    return refuse(mut _state, _position, "this operator is not known")
+  }
+  mut typed: List[Typed] = []
+  for operand in _operands {
+    negated_literal: Option[LiteralNumber] = match operand.form {
+      WrittenInteger { value } => if _operator == OperatorNegate && operand.annotation is None {
+        value
+      } else {
+        None
+      },
+      _ => None,
+    }
+    match negated_literal {
+      Some(value) => mut typed.push(
+        literal(mut _state, operand.position, value, true, _expected),
+      ),
+      None => mut typed.push(infer(mut _state, operand, None)),
+    }
+  }
+  operator_call(mut _state, _position, method, typed)
+}
+
+/// A lambda: its parameters take the expected function type's types where
+/// none is written, and its body is checked against that type's result. It
+/// may read the variables in scope and never assigns them (SPEC.md 6.9).
+fn lambda(
+  mut _state: State,
+  _position: Int,
+  _parameters: List[WrittenParameter],
+  _body: WrittenExpression,
+  _expected: Option[Type],
+) -> Typed {
+  mut wanted: List[FunctionParameter] = []
+  mut wanted_result: Option[Type] = None
+  match _expected {
+    Some(whole) => match top(_state, whole) {
+      TypeFunction { parameters: known, result } => if len(known) == len(_parameters) {
+        wanted = known
+        wanted_result = result
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  mark := len(_state.locals)
+  saved_result := _state.result
+  saved_loops := _state.loops
+  mut _state.lambda_depth += 1
+  mut _state.result = None
+  mut _state.loops = 0
+  mut nodes: List[Parameter] = []
+  mut declared: List[FunctionParameter] = []
+  for parameter in _parameters {
+    known := get(wanted, len(nodes))
+    typed := match parameter._type {
+      Some(written_type) => {
+        given := type_node(mut _state, written_type)
+        match known {
+          Some(wanted_parameter) => {
+            _ := fits(
+              mut _state,
+              wanted_parameter._type,
+              given._type,
+            )
+          },
+          None => (),
+        }
+        given
+      },
+      None => match known {
+        Some(wanted_parameter) => Typed { expression: synthesized(
+          mut _state,
+          parameter.position,
+          wanted_parameter._type,
+        ), _type: wanted_parameter._type },
+        None => refuse(
+          mut _state,
+          parameter.position,
+          f"write the type of `{parameter.name}`: nothing here says what this lambda takes",
+        ),
+      },
+    }
+    mode := match known {
+      Some(wanted_parameter) => {
+        if parameter.mode != wanted_parameter.mode
+          && parameter.mode != Plain {
+          report(
+            mut _state,
+            parameter.position,
+            "this parameter's mark differs from the expected function type's",
+          )
+        }
+        wanted_parameter.mode
+      },
+      None => parameter.mode,
+    }
+    if parameter.default is Some {
+      report(
+        mut _state,
+        parameter.position,
+        "a lambda's parameter has no default",
+      )
+    }
+    mut nodes.push(
+      Parameter {
+        id: None,
+        _type: typed.expression,
+        mode,
+        default: None,
+      },
+    )
+    index := count_node(mut _state)
+    bind_local(
+      mut _state,
+      parameter.position,
+      parameter.name,
+      index,
+      typed._type,
+      mode == Mutable,
+      mode == Capability,
+    )
+    if is_written_name(...parameter) {
+      name_node(mut _state, index, parameter.name)
+    }
+    comment(mut _state, index, parameter.comments)
+    mut declared.push(
+      FunctionParameter {
+        name: parameter.name,
+        _type: typed._type,
+        mode,
+      },
+    )
+  }
+  value := match wanted_result {
+    Some(result) => Typed {
+      expression: check(mut _state, _body, result),
+      _type: result,
+    },
+    None => infer(mut _state, _body, None),
+  }
+  leave_scope(mut _state, mark)
+  mut _state.lambda_depth -= 1
+  mut _state.result = saved_result
+  mut _state.loops = saved_loops
+  whole := TypeFunction { parameters: declared, result: value._type }
+  Typed { expression: make(
+    mut _state,
+    _position,
+    whole,
+    Lambda { parameters: nodes, body: value.expression },
+  ), _type: whole }
+}
+
+/// Nodes for a type that was not written: an untyped lambda parameter's.
+fn synthesized(mut _state: State, _position: Int, _declared: Type) -> Expression {
+  kind := type_of_types(_state)
+  if is_open_literal(_state, _declared) {
+    return deferred_type(mut _state, _position, kind, _declared)
+  }
+  match settled(_state.solver, _declared) {
+    TypeNamed { key, arguments } => {
+      generic := make(mut _state, _position, kind, Global { key })
+      if len(arguments) == 0 {
+        return generic
+      }
+      mut nodes: List[Expression] = []
+      for argument in arguments {
+        mut nodes.push(synthesized(mut _state, _position, argument))
+      }
+      make(
+        mut _state,
+        _position,
+        kind,
+        TypeApplication { generic, arguments: nodes },
+      )
+    },
+    TypeRecord { fields, open } => {
+      mut nodes: List[Field] = []
+      for field in fields {
+        inner := synthesized(mut _state, _position, field._type)
+        mut nodes.push(
+          Field {
+            id: structural_id(...field),
+            public: true,
+            _type: inner,
+            default: None,
+          },
+        )
+        _ := count_node(mut _state)
+      }
+      make(
+        mut _state,
+        _position,
+        kind,
+        RecordType { fields: nodes, open },
+      )
+    },
+    TypeTuple { elements } => {
+      mut nodes: List[Expression] = []
+      for element in elements {
+        mut nodes.push(synthesized(mut _state, _position, element))
+      }
+      make(mut _state, _position, kind, TupleType { elements: nodes })
+    },
+    TypeSum { members } => {
+      mut nodes: List[Expression] = []
+      for member in members {
+        mut nodes.push(synthesized(mut _state, _position, member))
+      }
+      make(mut _state, _position, kind, SumType { members: nodes })
+    },
+    TypeFunction { parameters, result } => {
+      mut nodes: List[Parameter] = []
+      for parameter in parameters {
+        inner := synthesized(mut _state, _position, parameter._type)
+        mut nodes.push(
+          Parameter {
+            id: structural_id(...parameter),
+            _type: inner,
+            mode: parameter.mode,
+            default: None,
+          },
+        )
+        _ := count_node(mut _state)
+      }
+      inner_result := synthesized(mut _state, _position, result)
+      make(
+        mut _state,
+        _position,
+        kind,
+        FunctionType { parameters: nodes, result: inner_result },
+      )
+    },
+    TypeRefined { source, .. } => {
+      mut _state.next_node += walk.size(walk.ExpressionNode(source))
+      source
+    },
+    TypeGeneric { index } => {
+      if _state.self_generic && index == 0 {
+        return make(mut _state, _position, kind, SelfType)
+      }
+      binder := match get(_state.generics, index) {
+        Some(generic) => generic.binder,
+        None => 0,
+      }
+      form := if binder >= 0 && binder < 4294967296 {
+        Local { binder }
+      } else {
+        Hole { choices: [] }
+      }
+      make(mut _state, _position, kind, form)
+    },
+    TypeVariable { .. } => {
+      report(
+        mut _state,
+        _position,
+        "write this parameter's type: it is not known here",
+      )
+      make(mut _state, _position, kind, Hole { choices: [] })
+    },
+  }
+}
+
+/// The type of the values a `for` goes through: a list's or a set's elements,
+/// a range's numbers, a dict's pairs. The iterator traits are not built.
+fn element_type(mut _state: State, _position: Int, _iterable: Type) -> Type {
+  match top(_state, _iterable) {
+    TypeNamed { key, arguments } => {
+      if key == _state.core.list
+        || key == _state.core.set
+        || key == _state.core.range_type {
+        return get(arguments, 0) or never(_state)
+      }
+      if key == _state.core.dict {
+        return TypeTuple { elements: arguments }
+      }
+      if key == _state.core.never {
+        return never(_state)
+      }
+    },
+    _ => (),
+  }
+  report(
+    mut _state,
+    _position,
+    f"`for` goes through a list, a set, a dict or a range, and this is a `{show(_state, _iterable)}` (`Iterable` is not built yet)",
+  )
+  never(_state)
+}
+
+fn block(
+  mut _state: State,
+  _position: Int,
+  _statements: List[WrittenStatement],
+  _result: Option[WrittenExpression],
+  _expected: Option[Type],
+) -> Typed {
+  mark := len(_state.locals)
+  mut stored: List[Statement] = []
+  for statement in _statements {
+    mut _state.exit_facts = []
+    mut stored.push(statement_node(mut _state, statement))
+    is_test := match statement.form {
+      WrittenEvaluate { value } => value.form is WrittenIf,
+      _ => false,
+    }
+    if is_test {
+      for fact in _state.exit_facts {
+        narrow(mut _state, fact)
+      }
+    }
+    mut _state.exit_facts = []
+  }
+  value := match _result {
+    Some(result_written) => {
+      typed := infer(mut _state, result_written, _expected)
+      match _expected {
+        Some(wanted) => Typed {
+          expression: coerce(mut _state, typed, wanted, result_written.position),
+          _type: wanted,
+        },
+        None => typed,
+      }
+    },
+    None => {
+      empty := Typed {
+        expression: make(mut _state, _position, unit(), Tuple { elements: [] }),
+        _type: unit(),
+      }
+      match _expected {
+        Some(wanted) => Typed {
+          expression: coerce(mut _state, empty, wanted, _position),
+          _type: wanted,
+        },
+        None => empty,
+      }
+    },
+  }
+  leave_scope(mut _state, mark)
+  mut _state.exit_facts = []
+  Typed { expression: make(
+    mut _state,
+    _position,
+    value._type,
+    Block { statements: stored, result: value.expression },
+  ), _type: value._type }
+}
+
+fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
+  position := _written.position
+  stored: Statement = match _written.form {
+    WrittenBind { pattern, value } => {
+      size := bind_size(mut _state, pattern) or {
+        report(
+          mut _state,
+          pattern.position,
+          "a binding's pattern can't fail: bind a name, a tuple or a record, or use `match`",
+        )
+        1
+      }
+      base := _state.next_node
+      mut _state.next_node = base + size
+      mutable := match pattern.form {
+        WrittenBinding { mutable: is_mutable, .. } => is_mutable,
+        _ => false,
+      }
+      typed := match pattern.annotation {
+        Some(annotation) => {
+          declared := annotation_type(mut _state, annotation)
+          Typed {
+            expression: check(mut _state, value, declared),
+            _type: declared,
+          }
+        },
+        None => {
+          given := infer(mut _state, value, None)
+          if mutable {
+            Typed {
+              expression: given.expression,
+              _type: widened(_state.world, top(_state, given._type)),
+            }
+          } else {
+            given
+          }
+        },
+      }
+      declared := if mutable && pattern.annotation is None {
+        typed._type
+      } else {
+        typed._type
+      }
+      Bind {
+        pattern: late_pattern(mut _state, pattern, declared, base, size),
+        value: typed.expression,
+      }
+    },
+    WrittenAssign { marked, place, value } => assignment(mut _state, position, marked, place, value),
+    WrittenWhile { condition: condition_written, invariants, _decreases: decreasing, body } => {
+      mark := len(_state.locals)
+      tested := condition(mut _state, condition_written)
+      for fact in tested.when_true {
+        narrow(mut _state, fact)
+      }
+      mut stored_invariants: List[Expression] = []
+      for invariant_ in invariants {
+        mut stored_invariants.push(
+          check(mut _state, invariant_, boolean(_state)),
+        )
+      }
+      mut stored_decreasing: List[Expression] = []
+      for measure in decreasing {
+        mut stored_decreasing.push(
+          infer(mut _state, measure, None).expression,
+        )
+      }
+      mut _state.loops += 1
+      looped := infer(mut _state, body, None)
+      mut _state.loops -= 1
+      require_unit(
+        mut _state,
+        body.position,
+        looped,
+        "the loop's body",
+      )
+      leave_scope(mut _state, mark)
+      While {
+        condition: tested.expression,
+        invariants: stored_invariants,
+        _decreases: stored_decreasing,
+        body: looped.expression,
+      }
+    },
+    WrittenFor { pattern, iterable, invariants, _decreases: decreasing, unrolled, body } => {
+      if unrolled {
+        not_built(mut _state, position, "`comptime for`")
+      }
+      mark := len(_state.locals)
+      size := bind_size(mut _state, pattern) or {
+        report(
+          mut _state,
+          pattern.position,
+          "a loop's pattern can't fail: bind a name, a tuple or a record",
+        )
+        1
+      }
+      base := _state.next_node
+      mut _state.next_node = base + size
+      source := infer(mut _state, iterable, None)
+      element := match pattern.annotation {
+        Some(annotation) => annotation_type(mut _state, annotation),
+        None => element_type(mut _state, iterable.position, source._type),
+      }
+      stored_pattern := late_pattern(mut _state, pattern, element, base, size)
+      mut stored_invariants: List[Expression] = []
+      for invariant_ in invariants {
+        mut stored_invariants.push(
+          check(mut _state, invariant_, boolean(_state)),
+        )
+      }
+      mut stored_decreasing: List[Expression] = []
+      for measure in decreasing {
+        mut stored_decreasing.push(
+          infer(mut _state, measure, None).expression,
+        )
+      }
+      mut _state.loops += 1
+      looped := infer(mut _state, body, None)
+      mut _state.loops -= 1
+      require_unit(
+        mut _state,
+        body.position,
+        looped,
+        "the loop's body",
+      )
+      leave_scope(mut _state, mark)
+      For {
+        pattern: stored_pattern,
+        iterable: source.expression,
+        invariants: stored_invariants,
+        _decreases: stored_decreasing,
+        unrolled,
+        body: looped.expression,
+      }
+    },
+    WrittenAssert { condition: condition_written, proof } => {
+      if proof is Some {
+        not_built(mut _state, position, "`assert … by`")
+      }
+      Assert {
+        condition: logic(mut _state, condition_written).expression,
+        proof: None,
+      }
+    },
+    WrittenDebug { value } => Debug { value: infer(mut _state, value, None).expression },
+    WrittenEvaluate { value } => {
+      typed := infer(mut _state, value, None)
+      require_unit(
+        mut _state,
+        value.position,
+        typed,
+        "this statement",
+      )
+      Evaluate { value: typed.expression }
+    },
+    WrittenSimplify { .. } => Evaluate {
+      value: unbuilt(mut _state, position, "proof steps (`simplify`)").expression,
+    },
+    WrittenFact { .. } => Evaluate { value: unbuilt(
+      mut _state,
+      position,
+      "proof steps (a law used as a fact)",
+    ).expression },
+    WrittenUnfold { .. } => Evaluate {
+      value: unbuilt(mut _state, position, "proof steps (`unfold`)").expression,
+    },
+    WrittenWitness { .. } => Evaluate {
+      value: unbuilt(mut _state, position, "proof steps (`witness`)").expression,
+    },
+    WrittenAssume { .. } => Evaluate {
+      value: unbuilt(mut _state, position, "proof steps (`assume`)").expression,
+    },
+    WrittenLemma { .. } => Evaluate {
+      value: unbuilt(
+        mut _state,
+        position,
+        "proof steps (a lemma in a proof)",
+      ).expression,
+    },
+    WrittenCalc { .. } => Evaluate {
+      value: unbuilt(mut _state, position, "proof steps (`calc`)").expression,
+    },
+    WrittenDecide { .. } => Evaluate { value: unbuilt(
+      mut _state,
+      position,
+      "proof steps (a decision procedure)",
+    ).expression },
+  }
+  index := count_node(mut _state)
+  comment(mut _state, index, _written.comments)
+  stored
+}
+
+/// The number of nodes a binding statement's pattern is stored as: None for a
+/// pattern that can fail.
+fn bind_size(mut _state: State, _written: WrittenPattern) -> Option[Int] {
+  match _written.form {
+    WrittenWildcard => 1,
+    WrittenBinding { .. } => 1,
+    WrittenTuplePattern { elements } => {
+      mut total := 1
+      for element in elements {
+        total += bind_size(mut _state, element)?
+      }
+      total
+    },
+    WrittenRecordPattern { named: record_name, fields, .. } => {
+      mut total := 1
+      match record_name {
+        Some(written_name) => match type_entry(mut _state, written_name) {
+          Some(entry) => if entry.kind == MemberEntry {
+            total = 2
+          },
+          None => (),
+        },
+        None => (),
+      }
+      for field in fields {
+        match field.pattern {
+          Some(inner) => {
+            total += bind_size(mut _state, inner)?
+          },
+          None => {
+            total += 1
+          },
+        }
+      }
+      total
+    },
+    _ => None,
+  }
+}
+
+/// A binder's pattern, elaborated after the value it takes its type from, at
+/// the node indices that come before that value's.
+fn late_pattern(
+  mut _state: State,
+  _written: WrittenPattern,
+  _declared: Type,
+  _base: Int,
+  _size: Int,
+) -> Pattern {
+  after := _state.next_node
+  mut _state.next_node = _base
+  found := pattern_node(mut _state, _written, _declared, true)
+  if _state.next_node != _base + _size && len(_state.problems) == 0 {
+    report(
+      mut _state,
+      _written.position,
+      "internal: a binding pattern's node count differs from the one reserved for it",
+    )
+  }
+  mut _state.next_node = after
+  found.pattern
+}
+
+/// A pattern matched against a value of type `expected`. A bare name is a
+/// constant when it refers to an atom or a constant in scope, and a new
+/// variable otherwise; with `binds`, as in a binding statement, it is always
+/// a new variable.
+fn pattern_node(
+  mut _state: State,
+  _written: WrittenPattern,
+  _expected: Type,
+  _binds: Bool,
+) -> PatternResult {
+  position := _written.position
+  match _written.form {
+    WrittenWildcard => {
+      pattern := make_pattern(mut _state, position, _expected, Wildcard).pattern
+      PatternResult { pattern, shape: ShapeAny, matched: _expected }
+    },
+    WrittenBinding { name, mutable } => {
+      if !_binds && !(find_local(_state, name) is Some) {
+        match find_global(mut _state, name) {
+          Some(entry) => {
+            is_atom := match _state.world.members.get(entry.key) {
+              Some(member) => member.payload == AtomPayload,
+              None => false,
+            }
+            if is_atom || entry.kind == ConstantEntry {
+              return constant_pattern(
+                mut _state,
+                position,
+                WrittenExpression {
+                  position,
+                  annotation: None,
+                  form: WrittenName { name },
+                },
+                _expected,
+              )
+            }
+            if entry.kind == MemberEntry || entry.kind == TypeEntry {
+              return type_pattern(mut _state, position, entry.key, _expected)
+            }
+          },
+          None => (),
+        }
+      }
+      binding_pattern(mut _state, position, name, mutable, _expected)
+    },
+    WrittenLiteralPattern { value } => constant_pattern(mut _state, position, value, _expected),
+    WrittenNamedPattern { named: named_written, arguments } => {
+      entry := type_entry(mut _state, named_written) or {
+        return refuse_pattern(
+          mut _state,
+          position,
+          _expected,
+          "no such member is in scope",
+        )
+      }
+      match _state.world.members.get(entry.key) {
+        Some(member) => {
+          instantiation := member_arguments(mut _state, member, _expected)
+          own := TypeNamed { key: member.key, arguments: instantiation }
+          if !fits(mut _state, own, _expected) {
+            return refuse_named(
+              mut _state,
+              position,
+              _expected,
+              arguments,
+              f"`{member.name}` is not a member of `{show(_state, _expected)}`",
+            )
+          }
+          match member.payload {
+            WrapperPayload { inner } => {
+              if len(arguments) != 1 {
+                return refuse_pattern(
+                  mut _state,
+                  position,
+                  _expected,
+                  f"`{member.name}` holds one value",
+                )
+              }
+              mut held: Option[PatternResult] = None
+              for argument in arguments {
+                held = pattern_node(
+                  mut _state,
+                  argument,
+                  substitute(inner, instantiation),
+                  _binds,
+                )
+              }
+              match held {
+                Some(inner_result) => {
+                  pattern := make_pattern(
+                    mut _state,
+                    position,
+                    own,
+                    NamedPattern {
+                      named: member.key,
+                      inner: inner_result.pattern,
+                    },
+                  ).pattern
+                  PatternResult { pattern, shape: ShapeNode {
+                    constructor: MemberConstructor { key: member.key },
+                    parts: [inner_result.shape],
+                  }, matched: own }
+                },
+                None => refuse_pattern(
+                  mut _state,
+                  position,
+                  _expected,
+                  "a pattern is expected",
+                ),
+              }
+            },
+            TuplePayload { elements } => {
+              if len(arguments) != len(elements) {
+                return refuse_pattern(
+                  mut _state,
+                  position,
+                  _expected,
+                  f"`{member.name}` holds {len(elements)} values",
+                )
+              }
+              whole := tuple_pattern(
+                mut _state,
+                position,
+                arguments,
+                substitute_all(elements, instantiation),
+                _binds,
+              )
+              pattern := make_pattern(mut _state, position, own, NamedPattern {
+                named: member.key,
+                inner: whole.pattern,
+              }).pattern
+              PatternResult { pattern, shape: ShapeNode {
+                constructor: MemberConstructor { key: member.key },
+                parts: [whole.shape],
+              }, matched: own }
+            },
+            AtomPayload => refuse_pattern(
+              mut _state,
+              position,
+              _expected,
+              f"`{member.name}` is an atom: it holds nothing",
+            ),
+            RecordPayload { .. } => refuse_pattern(
+              mut _state,
+              position,
+              _expected,
+              f"`{member.name}` holds a record: write `{member.name} "
+                + "{ … }`",
+            ),
+          }
+        },
+        None => match tuple_types(_state, TypeNamed {
+          key: entry.key,
+          arguments: fresh_types(mut _state, generics_of(_state, entry.key)),
+        }) {
+          Some(_) => {
+            own := _expected
+            elements := tuple_types(_state, own) or []
+            if len(arguments) != len(elements) {
+              return refuse_pattern(
+                mut _state,
+                position,
+                _expected,
+                f"this type holds {len(elements)} values",
+              )
+            }
+            whole := tuple_pattern(
+              mut _state,
+              position,
+              arguments,
+              elements,
+              _binds,
+            )
+            pattern := make_pattern(
+              mut _state,
+              position,
+              own,
+              NamedPattern {
+                named: entry.key,
+                inner: whole.pattern,
+              },
+            ).pattern
+            PatternResult {
+              pattern,
+              shape: whole.shape,
+              matched: own,
+            }
+          },
+          None => refuse_pattern(
+            mut _state,
+            position,
+            _expected,
+            "this names no member of a sum and no tuple type",
+          ),
+        },
+      }
+    },
+    WrittenRecordPattern { named: record_name, fields, rest } => {
+      mut own := _expected
+      mut member_key: Option[Key] = None
+      match record_name {
+        Some(written_name) => {
+          entry := type_entry(mut _state, written_name) or {
+            return refuse_pattern(
+              mut _state,
+              position,
+              _expected,
+              "no such record type or member is in scope",
+            )
+          }
+          match _state.world.members.get(entry.key) {
+            Some(member) => {
+              own = TypeNamed {
+                key: member.key,
+                arguments: member_arguments(mut _state, member, _expected),
+              }
+              member_key = member.key
+            },
+            None => {
+              own = TypeNamed {
+                key: entry.key,
+                arguments: fresh_types(
+                  mut _state,
+                  generics_of(_state, entry.key),
+                ),
+              }
+            },
+          }
+          if !fits(mut _state, own, _expected) {
+            return refuse_pattern(
+              mut _state,
+              position,
+              _expected,
+              f"`{show(_state, own)}` is not a `{show(_state, _expected)}`",
+            )
+          }
+        },
+        None => (),
+      }
+      declared_fields := fields_of(_state.world, top(_state, own)) or {
+        return refuse_pattern(
+          mut _state,
+          position,
+          _expected,
+          f"`{show(_state, own)}` is not a record",
+        )
+      }
+      mut stored: List[FieldPattern] = []
+      mut shapes: List[ShapeField] = []
+      mut given: List[String] = []
+      for field_pattern in fields {
+        mut found := false
+        for field in declared_fields {
+          if field.name == field_pattern.name && !found {
+            found = true
+            inner := match field_pattern.pattern {
+              Some(inner_written) => pattern_node(
+                mut _state,
+                inner_written,
+                field._type,
+                _binds,
+              ),
+              None => binding_pattern(
+                mut _state,
+                field_pattern.position,
+                field_pattern.name,
+                false,
+                field._type,
+              ),
+            }
+            mut stored.push(
+              FieldPattern {
+                field: field.key,
+                pattern: inner.pattern,
+              },
+            )
+            mut shapes.push(
+              ShapeField { name: field.name, shape: inner.shape },
+            )
+            mut given.push(field.name)
+          }
+        }
+        if !found {
+          report(
+            mut _state,
+            field_pattern.position,
+            f"`{show(_state, own)}` has no field `{field_pattern.name}`",
+          )
+        }
+      }
+      if !rest && len(given) < len(declared_fields) {
+        report(
+          mut _state,
+          position,
+          "the pattern leaves fields out: write `..` after the last",
+        )
+      }
+      record_pattern := make_pattern(
+        mut _state,
+        position,
+        own,
+        RecordPattern { fields: stored, rest },
+      ).pattern
+      match member_key {
+        Some(key) => {
+          pattern := make_pattern(
+            mut _state,
+            position,
+            own,
+            NamedPattern { named: key, inner: record_pattern },
+          ).pattern
+          PatternResult { pattern, shape: ShapeNode {
+            constructor: MemberConstructor { key },
+            parts: [ShapeFields { fields: shapes }],
+          }, matched: own }
+        },
+        None => PatternResult {
+          pattern: record_pattern,
+          shape: ShapeFields { fields: shapes },
+          matched: own,
+        },
+      }
+    },
+    WrittenTuplePattern { elements } => match tuple_types(_state, _expected) {
+      Some(declared) => {
+        if len(declared) != len(elements) {
+          return refuse_pattern(
+            mut _state,
+            position,
+            _expected,
+            f"`{show(_state, _expected)}` has {len(declared)} elements, and the pattern {len(elements)}",
+          )
+        }
+        tuple_pattern(
+          mut _state,
+          position,
+          elements,
+          declared,
+          _binds,
+        )
+      },
+      None => {
+        if is_never(_state, _expected) {
+          mut unknown: List[Type] = []
+          for _ in elements {
+            mut unknown.push(never(_state))
+          }
+          return tuple_pattern(
+            mut _state,
+            position,
+            elements,
+            unknown,
+            _binds,
+          )
+        }
+        refuse_pattern(
+          mut _state,
+          position,
+          _expected,
+          f"a tuple pattern matches a tuple, and this is a `{show(_state, _expected)}`",
+        )
+      },
+    },
+    WrittenListPattern { elements, rest } => {
+      element := match top(_state, _expected) {
+        TypeNamed { key, arguments } => if key == _state.core.list {
+          get(arguments, 0)
+        } else {
+          None
+        },
+        _ => None,
+      }
+      match element {
+        Some(declared) => {
+          mut stored: List[Pattern] = []
+          mut shapes: List[Shape] = []
+          for item in elements {
+            inner := pattern_node(mut _state, item, declared, _binds)
+            mut stored.push(inner.pattern)
+            mut shapes.push(inner.shape)
+          }
+          stored_rest := match rest {
+            Some(rest_written) => Some(
+              pattern_node(mut _state, rest_written, _expected, true).pattern,
+            ),
+            None => None,
+          }
+          pattern := make_pattern(
+            mut _state,
+            position,
+            _expected,
+            ListPattern { elements: stored, rest: stored_rest },
+          ).pattern
+          PatternResult {
+            pattern,
+            shape: ShapeNode { constructor: ListConstructor {
+              length: len(elements),
+              more: rest is Some,
+            }, parts: shapes },
+            matched: _expected,
+          }
+        },
+        None => refuse_pattern(
+          mut _state,
+          position,
+          _expected,
+          f"a list pattern matches a list, and this is a `{show(_state, _expected)}`",
+        ),
+      }
+    },
+    WrittenTypeTest { name, tested } => {
+      typed := type_node(mut _state, tested)
+      if !fits(mut _state, typed._type, _expected) {
+        report(
+          mut _state,
+          position,
+          f"`{show(_state, typed._type)}` is not among the types of `{show(_state, _expected)}`",
+        )
+      }
+      bound := binding_pattern(
+        mut _state,
+        position,
+        name,
+        false,
+        typed._type,
+      )
+      pattern := make_pattern(
+        mut _state,
+        position,
+        typed._type,
+        TypeTest {
+          tested: typed.expression,
+          binding: bound.pattern,
+        },
+      ).pattern
+      PatternResult {
+        pattern,
+        shape: shape_of_type(_state, typed._type),
+        matched: typed._type,
+      }
+    },
+    WrittenAlternatives { patterns: alternatives } => {
+      mut stored: List[Pattern] = []
+      mut shapes: List[Shape] = []
+      mut matched: List[Type] = []
+      mark := len(_state.locals)
+      for alternative in alternatives {
+        inner := pattern_node(mut _state, alternative, _expected, false)
+        mut stored.push(inner.pattern)
+        mut shapes.push(inner.shape)
+        if !contains(matched, inner.matched) {
+          mut matched.push(inner.matched)
+        }
+      }
+      if len(_state.locals) != mark {
+        not_built(
+          mut _state,
+          position,
+          "alternatives that bind variables",
+        )
+        leave_scope(mut _state, mark)
+      }
+      whole := if len(matched) == 1 {
+        get(matched, 0) or _expected
+      } else if all(
+        matched,
+        one -> declaring_sum(_state.world, top(_state, one)) is Some,
+      ) {
+        TypeSum { members: matched }
+      } else {
+        _expected
+      }
+      pattern := make_pattern(
+        mut _state,
+        position,
+        _expected,
+        Alternatives { patterns: stored },
+      ).pattern
+      PatternResult {
+        pattern,
+        shape: ShapeEither { options: shapes },
+        matched: whole,
+      }
+    },
+  }
+}
+
+/// A pattern that is one value: an atom, a literal, a constant.
+fn constant_pattern(
+  mut _state: State,
+  _position: Int,
+  _value: WrittenExpression,
+  _expected: Type,
+) -> PatternResult {
+  typed := infer(mut _state, _value, _expected)
+  mut shape: Shape = ShapeNode {
+    constructor: LiteralConstructor { text: f"the value at byte {_position}" },
+    parts: [],
+  }
+  mut matched := _expected
+  match typed.expression.form {
+    Global { key } => if _state.world.members.contains(key) {
+      shape = ShapeNode {
+        constructor: MemberConstructor { key },
+        parts: [],
+      }
+      matched = typed._type
+    } else {
+      shape = ShapeNode {
+        constructor: LiteralConstructor {
+          text: _state.world.names.get(key) or "?",
+        },
+        parts: [],
+      }
+    },
+    Integer { value: number } => {
+      shape = ShapeNode {
+        constructor: LiteralConstructor { text: literal_text(number, false) },
+        parts: [],
+      }
+    },
+    Text { value: text } => {
+      shape = ShapeNode {
+        constructor: LiteralConstructor { text: debug(text) },
+        parts: [],
+      }
+    },
+    Call { arguments, .. } => {
+      for argument in arguments {
+        match argument.value.form {
+          Integer { value: number } => {
+            shape = ShapeNode {
+              constructor: LiteralConstructor {
+                text: literal_text(number, true),
+              },
+              parts: [],
+            }
+          },
+          _ => (),
+        }
+      }
+    },
+    _ => (),
+  }
+  stored := coerce_pattern_value(mut _state, typed, _expected, _position)
+  pattern := make_pattern(
+    mut _state,
+    _position,
+    matched,
+    LiteralPattern { value: stored },
+  ).pattern
+  PatternResult { pattern, shape, matched }
+}
+
+fn coerce_pattern_value(
+  mut _state: State,
+  _typed: Typed,
+  _expected: Type,
+  _position: Int,
+) -> Expression {
+  if !fits(mut _state, _typed._type, _expected) {
+    report(
+      mut _state,
+      _position,
+      f"this pattern is a `{show(_state, _typed._type)}`, and it is matched against a `{show(_state, _expected)}`",
+    )
+  }
+  _typed.expression
+}
+
+/// A bare name of a type or of a member that holds something: the test that
+/// the value is of that type, binding nothing.
+fn type_pattern(
+  mut _state: State,
+  _position: Int,
+  _key: Key,
+  _expected: Type,
+) -> PatternResult {
+  arguments := match _state.world.members.get(_key) {
+    Some(member) => member_arguments(mut _state, member, _expected),
+    None => fresh_types(mut _state, generics_of(_state, _key)),
+  }
+  tested := TypeNamed { key: _key, arguments }
+  if !fits(mut _state, tested, _expected) {
+    report(
+      mut _state,
+      _position,
+      f"`{show(_state, tested)}` is not among the types of `{show(_state, _expected)}`",
+    )
+  }
+  node := make(mut _state, _position, type_of_types(_state), Global { key: _key })
+  pattern := make_pattern(
+    mut _state,
+    _position,
+    tested,
+    TypeTest { tested: node, binding: None },
+  ).pattern
+  PatternResult {
+    pattern,
+    shape: shape_of_type(_state, tested),
+    matched: tested,
+  }
+}
+
+/// The shape of every value of a type that is a member of a sum, or a sum of
+/// such.
+fn shape_of_type(_state: State, _declared: Type) -> Shape {
+  match flattened_members(_state.world, top(_state, _declared)) {
+    Some(members) => {
+      mut options: List[Shape] = []
+      for member in members {
+        mut options.push(shape_of_type(_state, member))
+      }
+      ShapeEither { options }
+    },
+    None => match top(_state, _declared) {
+      TypeNamed { key, .. } => {
+        arity := match _state.world.members.get(key) {
+          Some(member) => if member.payload == AtomPayload {
+            0
+          } else {
+            1
+          },
+          None => 0,
+        }
+        ShapeNode {
+          constructor: MemberConstructor { key },
+          parts: any_shapes(arity),
+        }
+      },
+      _ => ShapeAny,
+    },
+  }
+}
+
+fn any_shapes(_count: Int) -> List[Shape] {
+  mut shapes: List[Shape] = []
+  mut index := 0
+  while index < _count {
+    mut shapes.push(ShapeAny)
+    index += 1
+  }
+  shapes
+}
+
+fn binding_pattern(
+  mut _state: State,
+  _position: Int,
+  _name: String,
+  _mutable: Bool,
+  _expected: Type,
+) -> PatternResult {
+  made := make_pattern(mut _state, _position, _expected, Binding { mutable: _mutable })
+  bind_local(
+    mut _state,
+    _position,
+    _name,
+    made.index,
+    _expected,
+    _mutable,
+    false,
+  )
+  if is_written_name(_name) {
+    name_node(mut _state, made.index, _name)
+  }
+  PatternResult {
+    pattern: made.pattern,
+    shape: ShapeAny,
+    matched: _expected,
+  }
+}
+
+fn refuse_pattern(
+  mut _state: State,
+  _position: Int,
+  _expected: Type,
+  _message: String,
+) -> PatternResult {
+  report(mut _state, _position, _message)
+  pattern := make_pattern(mut _state, _position, _expected, Wildcard).pattern
+  PatternResult { pattern, shape: ShapeAny, matched: _expected }
+}
+
+/// Reports a named pattern that can't be matched, and still binds the
+/// variables of the patterns inside it, so that each is reported once.
+fn refuse_named(
+  mut _state: State,
+  _position: Int,
+  _expected: Type,
+  _inside: List[WrittenPattern],
+  _message: String,
+) -> PatternResult {
+  for inner in _inside {
+    _ := pattern_node(mut _state, inner, never(_state), true)
+  }
+  refuse_pattern(mut _state, _position, _expected, _message)
+}
+
+fn tuple_pattern(
+  mut _state: State,
+  _position: Int,
+  _elements: List[WrittenPattern],
+  _declared: List[Type],
+  _binds: Bool,
+) -> PatternResult {
+  mut stored: List[Pattern] = []
+  mut shapes: List[Shape] = []
+  for element in _elements {
+    inner := pattern_node(
+      mut _state,
+      element,
+      get(_declared, len(stored)) or unit(),
+      _binds,
+    )
+    mut stored.push(inner.pattern)
+    mut shapes.push(inner.shape)
+  }
+  whole := TypeTuple { elements: _declared }
+  pattern := make_pattern(
+    mut _state,
+    _position,
+    whole,
+    TuplePattern { elements: stored },
+  ).pattern
+  PatternResult {
+    pattern,
+    shape: ShapeNode { constructor: TupleConstructor, parts: shapes },
+    matched: whole,
+  }
+}
+
+/// An assignment. A whole `mut` variable is assigned with no mark; an element
+/// is set by `Index.set`, and a field of a `mut` variable is assigned in
+/// place, both written with `mut` (SPEC.md 2.8).
+fn assignment(
+  mut _state: State,
+  _position: Int,
+  _marked: Bool,
+  _place: WrittenExpression,
+  _value: WrittenExpression,
+) -> Statement {
+  root := place_root(_state, _place)
+  match root {
+    Some(binding) => {
+      if !binding.mutable {
+        report(
+          mut _state,
+          _position,
+          f"`{binding.name}` is not `mut`: it can't be assigned",
+        )
+      }
+      if binding.depth < _state.lambda_depth {
+        report(
+          mut _state,
+          _position,
+          f"a lambda can't assign `{binding.name}`, which it captures",
+        )
+      }
+    },
+    None => report(
+      mut _state,
+      _position,
+      "an assignment's place starts from a `mut` variable",
+    ),
+  }
+  match _place.form {
+    WrittenName { .. } => {
+      if _marked {
+        report(
+          mut _state,
+          _position,
+          "a whole variable is assigned with no `mut` mark",
+        )
+      }
+      match root {
+        Some(binding) => {
+          form := if binding.binder >= 0 && binding.binder < 4294967296 {
+            Local { binder: binding.binder }
+          } else {
+            Hole { choices: [] }
+          }
+          target := make(mut _state, _place.position, binding.original, form)
+          stored := check(mut _state, _value, binding.original)
+          end_narrowing(mut _state, binding.binder)
+          Assign { place: target, value: stored }
+        },
+        None => Evaluate { value: infer(mut _state, _value, None).expression },
+      }
+    },
+    WrittenBracket { base, items } => {
+      if !_marked {
+        report(
+          mut _state,
+          _position,
+          "changing an element is marked: write `mut` before the assignment",
+        )
+      }
+      match base.form {
+        WrittenName { .. } => (),
+        _ => not_built(
+          mut _state,
+          _position,
+          "assigning through a nested place (`mut grid[r][c] = v`, `mut p.xs[i] = v`)",
+        ),
+      }
+      subject := infer(mut _state, base, None)
+      key := index_key(mut _state, _place.position, items)
+      given := infer(mut _state, _value, None)
+      Evaluate { value: operator_call(
+        mut _state,
+        _position,
+        _state.core.index_set,
+        [subject, key, given],
+      ).expression }
+    },
+    WrittenMember { base, name } => {
+      if !_marked {
+        report(
+          mut _state,
+          _position,
+          "changing a field is marked: write `mut` before the assignment",
+        )
+      }
+      match base.form {
+        WrittenBracket { .. } => not_built(
+          mut _state,
+          _position,
+          "assigning a field of an element (`mut xs[i].f = v`)",
+        ),
+        _ => (),
+      }
+      subject := infer(mut _state, base, None)
+      target := field_access(mut _state, _place.position, subject, name)
+      Assign {
+        place: target.expression,
+        value: check(mut _state, _value, target._type),
+      }
+    },
+    _ => {
+      report(
+        mut _state,
+        _position,
+        "this is no place to assign: a variable, a field or an element is",
+      )
+      Evaluate { value: infer(mut _state, _value, None).expression }
+    },
+  }
+}
+
+/// A condition. The variables its `is` patterns bind stay in scope for the
+/// caller to cut back; so do the narrowings an `&&` makes for its right side.
+fn condition(mut _state: State, _written: WrittenExpression) -> Conditioned {
+  position := _written.position
+  truth := boolean(_state)
+  match _written.form {
+    WrittenIs { subject, pattern } => {
+      typed := infer(mut _state, subject, None)
+      binder := local_binder(_state, subject)
+      found := pattern_node(mut _state, pattern, typed._type, false)
+      expression := make(
+        mut _state,
+        position,
+        truth,
+        Is { subject: typed.expression, pattern: found.pattern },
+      )
+      mut when_true: List[Fact] = []
+      mut when_false: List[Fact] = []
+      match binder {
+        Some(index) => {
+          mut when_true.push(
+            Fact { binder: index, narrowed: found.matched },
+          )
+          match without(_state, typed._type, found.matched) {
+            Some(left) => mut when_false.push(Fact { binder: index, narrowed: left }),
+            None => (),
+          }
+        },
+        None => (),
+      }
+      Conditioned { expression, when_true, when_false }
+    },
+    WrittenNot { value } => {
+      mark := len(_state.locals)
+      inner := condition(mut _state, value)
+      leave_scope(mut _state, mark)
+      Conditioned { expression: make(
+        mut _state,
+        position,
+        truth,
+        Not { value: inner.expression },
+      ), when_true: inner.when_false, when_false: inner.when_true }
+    },
+    WrittenAnd { left, right } => {
+      first := condition(mut _state, left)
+      for fact in first.when_true {
+        narrow(mut _state, fact)
+      }
+      second := condition(mut _state, right)
+      Conditioned { expression: make(
+        mut _state,
+        position,
+        truth,
+        And { left: first.expression, right: second.expression },
+      ), when_true: first.when_true + second.when_true, when_false: [] }
+    },
+    WrittenOr { left, right } => {
+      mark := len(_state.locals)
+      first := condition(mut _state, left)
+      leave_scope(mut _state, mark)
+      for fact in first.when_false {
+        narrow(mut _state, fact)
+      }
+      second := condition(mut _state, right)
+      leave_scope(mut _state, mark)
+      Conditioned { expression: make(
+        mut _state,
+        position,
+        truth,
+        Or { left: first.expression, right: second.expression },
+      ), when_true: [], when_false: first.when_false + second.when_false }
+    },
+    WrittenImplies { left, right } => {
+      mark := len(_state.locals)
+      first := condition(mut _state, left)
+      for fact in first.when_true {
+        narrow(mut _state, fact)
+      }
+      second := condition(mut _state, right)
+      leave_scope(mut _state, mark)
+      Conditioned { expression: make(
+        mut _state,
+        position,
+        truth,
+        Implies { left: first.expression, right: second.expression },
+      ), when_true: [], when_false: [] }
+    },
+    WrittenIff { left, right } => {
+      first := logic(mut _state, left)
+      second := logic(mut _state, right)
+      Conditioned { expression: make(
+        mut _state,
+        position,
+        truth,
+        Iff { left: first.expression, right: second.expression },
+      ), when_true: [], when_false: [] }
+    },
+    _ => Conditioned {
+      expression: check(mut _state, _written, truth),
+      when_true: [],
+      when_false: [],
+    },
+  }
+}
+
+fn local_binder(_state: State, _written: WrittenExpression) -> Option[Int] {
+  match _written.form {
+    WrittenName { name } => match find_local(_state, name) {
+      Some(binding) => binding.binder,
+      None => None,
+    },
+    _ => None,
+  }
+}
+
+/// The type a sum has without what a pattern matched: None when nothing is
+/// known to be left out.
+fn without(_state: State, _whole: Type, _matched: Type) -> Option[Type] {
+  members := flattened_members(_state.world, top(_state, _whole))?
+  taken: List[Type] = flattened_members(_state.world, top(_state, _matched)) or {
+    [top(_state, _matched)]
+  }
+  mut taken_keys: List[Key] = []
+  for member in taken {
+    match top(_state, member) {
+      TypeNamed { key, .. } => mut taken_keys.push(key),
+      _ => return None,
+    }
+  }
+  mut left: List[Type] = []
+  for member in members {
+    match top(_state, member) {
+      TypeNamed { key, .. } => if !contains(taken_keys, key) {
+        mut left.push(member)
+      },
+      _ => mut left.push(member),
+    }
+  }
+  if len(left) == len(members) {
+    return None
+  }
+  if len(left) == 1 {
+    for member in left {
+      return member
+    }
+  }
+  TypeSum { members: left }
+}
+
+/// A condition used as a value: what it binds and narrows ends with it.
+fn logic(mut _state: State, _written: WrittenExpression) -> Typed {
+  mark := len(_state.locals)
+  tested := condition(mut _state, _written)
+  leave_scope(mut _state, mark)
+  Typed { expression: tested.expression, _type: boolean(_state) }
+}
+
+fn require_unit(mut _state: State, _position: Int, _typed: Typed, _what: String) {
+  if !is_never(_state, _typed._type)
+    && !fits(mut _state, _typed._type, unit()) {
+    report(
+      mut _state,
+      _position,
+      f"{_what} gives a `{show(_state, _typed._type)}` that is thrown away: write `_ := …`",
+    )
+  }
+}
+
+fn conditional(
+  mut _state: State,
+  _position: Int,
+  _tested_written: WrittenExpression,
+  _then: WrittenExpression,
+  _otherwise: Option[WrittenExpression],
+  _expected: Option[Type],
+) -> Typed {
+  mark := len(_state.locals)
+  tested := condition(mut _state, _tested_written)
+  for fact in tested.when_true {
+    narrow(mut _state, fact)
+  }
+  first := infer(mut _state, _then, _expected)
+  first_value := match _expected {
+    Some(wanted) => coerce(mut _state, first, wanted, _then.position),
+    None => first.expression,
+  }
+  leave_scope(mut _state, mark)
+  for fact in tested.when_false {
+    narrow(mut _state, fact)
+  }
+  second := match _otherwise {
+    Some(other) => infer(mut _state, other, _expected),
+    None => Typed {
+      expression: make(mut _state, _position, unit(), Tuple { elements: [] }),
+      _type: unit(),
+    },
+  }
+  second_value := match _expected {
+    Some(wanted) => coerce(mut _state, second, wanted, _position),
+    None => second.expression,
+  }
+  leave_scope(mut _state, mark)
+  declared := _expected or {
+    branch_type(
+      mut _state,
+      _position,
+      first._type,
+      second._type,
+    )
+  }
+  first_leaves := is_never(_state, first._type)
+  second_leaves := is_never(_state, second._type)
+  mut _state.exit_facts = if first_leaves && !second_leaves {
+    tested.when_false
+  } else if second_leaves && !first_leaves {
+    tested.when_true
+  } else {
+    []
+  }
+  Typed { expression: make(mut _state, _position, declared, If {
+    condition: tested.expression,
+    then: first_value,
+    otherwise: second_value,
+  }), _type: declared }
+}
+
+/// The type two branches give together.
+fn branch_type(
+  mut _state: State,
+  _position: Int,
+  _first: Type,
+  _second: Type,
+) -> Type {
+  types.joined(
+    mut _state.solver,
+    _state.world,
+    _state.core,
+    _first,
+    _second,
+  ) or {
+    report(
+      mut _state,
+      _position,
+      f"the branches give a `{show(_state, _first)}` and a `{show(_state, _second)}`: write the type they share",
+    )
+    _first
+  }
+}
+
+fn matching(
+  mut _state: State,
+  _position: Int,
+  _subject_written: WrittenExpression,
+  _name: Option[String],
+  _arms: List[WrittenArm],
+  _expected: Option[Type],
+) -> Typed {
+  subject := infer(mut _state, _subject_written, None)
+  mark := len(_state.locals)
+  binder := local_binder(_state, _subject_written)
+  stored_name := match _name {
+    Some(given) => Some(binding_pattern(
+      mut _state,
+      _position,
+      given,
+      false,
+      subject._type,
+    ).pattern),
+    None => None,
+  }
+  mut rows: List[Shape] = []
+  mut stored: List[Arm] = []
+  mut declared: Option[Type] = _expected
+  mut conditions := false
+  subject_type := settled(_state.solver, subject._type)
+  for arm in _arms {
+    arm_mark := len(_state.locals)
+    found := match arm.pattern {
+      Some(pattern_written) => pattern_node(
+        mut _state,
+        pattern_written,
+        subject._type,
+        false,
+      ),
+      None => {
+        pattern := make_pattern(
+          mut _state,
+          arm.position,
+          subject._type,
+          Wildcard,
+        ).pattern
+        PatternResult {
+          pattern,
+          shape: ShapeAny,
+          matched: subject._type,
+        }
+      },
+    }
+    if !is_never(_state, subject._type)
+      && !reachable(
+        _state.world,
+        _state.core,
+        rows,
+        found.shape,
+        subject_type,
+      ) {
+      report(
+        mut _state,
+        arm.position,
+        "no value reaches this arm: the arms before it match everything it does",
+      )
+    }
+    match binder {
+      Some(index) => narrow(
+        mut _state,
+        Fact { binder: index, narrowed: found.matched },
+      ),
+      None => (),
+    }
+    stored_condition := match arm.condition {
+      Some(condition_written) => {
+        saved := _state.it_type
+        if arm.pattern is None {
+          mut _state.it_type = Some(subject._type)
+        }
+        tested := condition(mut _state, condition_written)
+        mut _state.it_type = saved
+        conditions = true
+        Some(tested.expression)
+      },
+      None => {
+        mut rows.push(found.shape)
+        None
+      },
+    }
+    body := infer(mut _state, arm.body, _expected)
+    value := match _expected {
+      Some(wanted) => coerce(mut _state, body, wanted, arm.body.position),
+      None => {
+        declared = match declared {
+          Some(earlier) => branch_type(
+            mut _state,
+            arm.body.position,
+            earlier,
+            body._type,
+          ),
+          None => body._type,
+        }
+        body.expression
+      },
+    }
+    mut stored.push(
+      Arm {
+        pattern: found.pattern,
+        condition: stored_condition,
+        body: value,
+      },
+    )
+    index := count_node(mut _state)
+    comment(mut _state, index, arm.comments)
+    leave_scope(mut _state, arm_mark)
+  }
+  leave_scope(mut _state, mark)
+  if !is_never(_state, subject._type) {
+    match uncovered(_state.world, _state.core, rows, subject_type) {
+      Some(example) => {
+        note := if conditions {
+          " (an arm with a `where` is left to `verify`, which is not built: it covers nothing here)"
+        } else {
+          ""
+        }
+        report(
+          mut _state,
+          _position,
+          f"the match does not cover `{example}`{note}",
+        )
+      },
+      None => (),
+    }
+  }
+  whole := declared or never(_state)
+  mut _state.exit_facts = []
+  Typed { expression: make(mut _state, _position, whole, Match {
+    subject: subject.expression,
+    name: stored_name,
+    arms: stored,
+  }), _type: whole }
+}
