@@ -96,3 +96,11 @@ fn main() {
   flag := sum > 5 && !(count == 0) || false
   print_line(f"{flag}")
 }
+
+law half_doubles(n: Positive)
+  requires n % 2 == 0
+  holds half(n) * 2 == n
+
+test sign_of_zero {
+  assert sign(0) == "zero"
+}

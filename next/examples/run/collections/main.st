@@ -54,6 +54,8 @@ fn main() {
   mut row: List[Int] = [3, 4]
   mut row[0] = 9
   print_line(joined(row))
+  doubled := values.flat_map(v -> [v, v])
+  print_line(f"{doubled.len()} {doubled.first() or 0} {doubled.last() or 0} {"a".compare("b")} {values[1..3].len()}")
   pair := (3, "three")
   print_line(f"{pair.0} is {pair.1}")
   print_line("tab\there, quote \" and \\ done".uppercase())
