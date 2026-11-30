@@ -1,0 +1,46 @@
+{
+ "typing: focus kept": true,
+ "typing: text kept": true,
+ "typing: caret at the end": true,
+ "typing: counter updated": "44 characters left",
+ "middle: text": "WaterX the plants",
+ "middle: caret": 6,
+ "submit: field cleared": true,
+ "submit: items": [
+  "Read the counter example",
+  "Try a title that is far too long for this list",
+  "Low thing",
+  "High thing",
+  "Normal thing"
+ ],
+ "submit: focus after": "title",
+ "keyed: order before": [
+  "todo-0",
+  "todo-1",
+  "todo-2",
+  "todo-3",
+  "todo-4"
+ ],
+ "keyed: order after": [
+  "todo-1",
+  "todo-3",
+  "todo-0",
+  "todo-4",
+  "todo-2"
+ ],
+ "keyed: every element kept": true,
+ "keyed: elements kept": "5 of 5",
+ "scroll: before": 111,
+ "scroll: after": 111,
+ "checkbox: checked follows the model": [
+  "item done:true",
+  "item:false",
+  "item done:true",
+  "item:false",
+  "item:false"
+ ],
+ "latency ms (click to patched, 100 clicks): median": 1.1,
+ "latency ms: p90": 1.5,
+ "latency ms: min": 0.7,
+ "errors": []
+}
