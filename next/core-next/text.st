@@ -1,6 +1,8 @@
 //! `String`, `Display`, `concat` and the string functions (SPEC.md 12.5), written over the runtime's bytes. A `String` is the address of a block the runtime knows: its length in bytes, then the bytes.
 //! Interim: `text_of_bytes` does not check that the bytes are UTF-8 yet, and case changes only ASCII letters.
 
+use runtime.{word_of, value_of, runtime_fail, runtime_load_byte, runtime_store_byte, runtime_copy_bytes, runtime_integer_text, runtime_text_address, runtime_text_length, runtime_text_new, runtime_text_equal, runtime_text_compare, runtime_text_find}
+
 pub type String = ?primitive
 
 /// Where bytes stop being UTF-8.
@@ -34,24 +36,24 @@ impl Display for Bool {
 
 impl Eq for String {
   fn eq(self, other: String) -> Bool {
-    value_of(strata_text_equal(word_of(self), word_of(other)))
+    value_of(runtime_text_equal(word_of(self), word_of(other)))
   }
 }
 
 /// The length of a text in bytes, as a word.
 fn length_of(_text: String) -> s64 {
-  strata_text_length(word_of(_text))
+  runtime_text_length(word_of(_text))
 }
 
 /// The address of a text's first byte.
 fn bytes_of(_text: String) -> s64 {
-  strata_text_address(word_of(_text))
+  runtime_text_address(word_of(_text))
 }
 
 /// The bytes of `text` from `from` up to `to`, as a new text.
 fn part(_text: String, _from: s64, _to: s64) -> String {
-  copy := strata_text_new(_to - _from)
-  _ := strata_copy_bytes(strata_text_address(copy), bytes_of(_text) + _from, _to - _from)
+  copy := runtime_text_new(_to - _from)
+  _ := runtime_copy_bytes(runtime_text_address(copy), bytes_of(_text) + _from, _to - _from)
   value_of(copy)
 }
 
@@ -72,15 +74,15 @@ pub fn join(_parts: List[String], _separator: String) -> String {
     total += length_of(item)
     first = false
   }
-  joined := strata_text_new(total)
-  mut at := strata_text_address(joined)
+  joined := runtime_text_new(total)
+  mut at := runtime_text_address(joined)
   first = true
   for item in _parts {
     if !first {
-      _ := strata_copy_bytes(at, bytes_of(_separator), between)
+      _ := runtime_copy_bytes(at, bytes_of(_separator), between)
       at += between
     }
-    _ := strata_copy_bytes(at, bytes_of(item), length_of(item))
+    _ := runtime_copy_bytes(at, bytes_of(item), length_of(item))
     at += length_of(item)
     first = false
   }
@@ -90,10 +92,10 @@ pub fn join(_parts: List[String], _separator: String) -> String {
 /// The text these bytes are.
 pub fn text_of_bytes(_bytes: List[u8]) -> Result[String, InvalidUtf8] {
   count: s64 = word_of(_bytes.len())
-  made := strata_text_new(count)
+  made := runtime_text_new(count)
   mut at: s64 = 0
   for byte in _bytes {
-    _ := strata_store_byte(strata_text_address(made), at, word_of(byte))
+    _ := runtime_store_byte(runtime_text_address(made), at, word_of(byte))
     at += 1
   }
   Ok(value_of(made))
@@ -108,15 +110,15 @@ impl String {
   pub fn byte_at(self, _offset: Int) -> u8 {
     offset: s64 = word_of(_offset)
     if offset < 0 || offset >= length_of(self) {
-      _ := strata_fail(2)
+      _ := runtime_fail(2)
     }
-    value_of(strata_load_byte(bytes_of(self), offset))
+    value_of(runtime_load_byte(bytes_of(self), offset))
   }
   pub fn bytes(self) -> List[u8] {
     mut found: List[u8] = []
     mut at: s64 = 0
     while at < length_of(self) {
-      mut found.push(value_of(strata_load_byte(bytes_of(self), at)))
+      mut found.push(value_of(runtime_load_byte(bytes_of(self), at)))
       at += 1
     }
     found
@@ -126,12 +128,12 @@ impl String {
     from: s64 = word_of(_from)
     to: s64 = word_of(_to)
     if from < 0 || to < from || to > length_of(self) {
-      _ := strata_fail(3)
+      _ := runtime_fail(3)
     }
     part(self, from, to)
   }
   pub fn contains(self, _part: String) -> Bool {
-    strata_text_find(word_of(self), word_of(_part), 0) >= 0
+    runtime_text_find(word_of(self), word_of(_part), 0) >= 0
   }
   pub fn starts_with(self, _part: String) -> Bool {
     length_of(_part) <= length_of(self) && part(self, 0, length_of(_part)) == _part
@@ -147,11 +149,11 @@ impl String {
       return parts
     }
     mut from: s64 = 0
-    mut found := strata_text_find(word_of(self), word_of(_separator), from)
+    mut found := runtime_text_find(word_of(self), word_of(_separator), from)
     while found >= 0 {
       mut parts.push(part(self, from, found))
       from = found + length_of(_separator)
-      found = strata_text_find(word_of(self), word_of(_separator), from)
+      found = runtime_text_find(word_of(self), word_of(_separator), from)
     }
     mut parts.push(part(self, from, length_of(self)))
     parts
@@ -160,10 +162,10 @@ impl String {
   pub fn trimmed(self) -> String {
     mut from: s64 = 0
     mut to := length_of(self)
-    while from < to && is_space(strata_load_byte(bytes_of(self), from)) {
+    while from < to && is_space(runtime_load_byte(bytes_of(self), from)) {
       from += 1
     }
-    while to > from && is_space(strata_load_byte(bytes_of(self), to - 1)) {
+    while to > from && is_space(runtime_load_byte(bytes_of(self), to - 1)) {
       to -= 1
     }
     part(self, from, to)
@@ -179,7 +181,7 @@ impl String {
   }
   /// -1, 0 or 1: the order of two texts by their bytes.
   pub fn compare(self, _other: String) -> Int {
-    value_of(strata_text_compare(word_of(self), word_of(_other)))
+    value_of(runtime_text_compare(word_of(self), word_of(_other)))
   }
   /// The text of one code point.
   pub fn from_code_point(_point: Int) -> Option[String] {
@@ -213,7 +215,7 @@ impl String {
     count := length_of(self)
     mut at: s64 = 0
     mut negative := false
-    if count > 0 && strata_load_byte(bytes_of(self), 0) == 45 {
+    if count > 0 && runtime_load_byte(bytes_of(self), 0) == 45 {
       negative = true
       at = 1
     }
@@ -222,7 +224,7 @@ impl String {
     }
     mut total: s64 = 0
     while at < count {
-      digit := strata_load_byte(bytes_of(self), at) - 48
+      digit := runtime_load_byte(bytes_of(self), at) - 48
       if digit < 0 || digit > 9 {
         return None
       }
@@ -244,14 +246,14 @@ fn is_space(_byte: s64) -> Bool {
 /// `text` with each byte from `low` to `high` moved by `shift`.
 fn shifted(_text: String, _low: s64, _high: s64, _shift: s64) -> String {
   count := length_of(_text)
-  copy := strata_text_new(count)
+  copy := runtime_text_new(count)
   mut at: s64 = 0
   while at < count {
-    byte := strata_load_byte(bytes_of(_text), at)
+    byte := runtime_load_byte(bytes_of(_text), at)
     if byte >= _low && byte <= _high {
-      _ := strata_store_byte(strata_text_address(copy), at, byte + _shift)
+      _ := runtime_store_byte(runtime_text_address(copy), at, byte + _shift)
     } else {
-      _ := strata_store_byte(strata_text_address(copy), at, byte)
+      _ := runtime_store_byte(runtime_text_address(copy), at, byte)
     }
     at += 1
   }
@@ -266,69 +268,69 @@ impl Add for String {
 
 impl Ord for String {
   fn lt(self, other: String) -> Bool {
-    strata_text_compare(word_of(self), word_of(other)) < 0
+    runtime_text_compare(word_of(self), word_of(other)) < 0
   }
   fn le(self, other: String) -> Bool {
-    strata_text_compare(word_of(self), word_of(other)) <= 0
+    runtime_text_compare(word_of(self), word_of(other)) <= 0
   }
   fn gt(self, other: String) -> Bool {
-    strata_text_compare(word_of(self), word_of(other)) > 0
+    runtime_text_compare(word_of(self), word_of(other)) > 0
   }
   fn ge(self, other: String) -> Bool {
-    strata_text_compare(word_of(self), word_of(other)) >= 0
+    runtime_text_compare(word_of(self), word_of(other)) >= 0
   }
 }
 
 impl Display for Int {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 1))
+    value_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for s8 {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 1))
+    value_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for u8 {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 0))
+    value_of(runtime_integer_text(word_of(self), 0))
   }
 }
 
 impl Display for s16 {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 1))
+    value_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for u16 {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 0))
+    value_of(runtime_integer_text(word_of(self), 0))
   }
 }
 
 impl Display for s32 {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 1))
+    value_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for u32 {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 0))
+    value_of(runtime_integer_text(word_of(self), 0))
   }
 }
 
 impl Display for s64 {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 1))
+    value_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for u64 {
   fn text(self) -> String {
-    value_of(strata_integer_text(word_of(self), 0))
+    value_of(runtime_integer_text(word_of(self), 0))
   }
 }

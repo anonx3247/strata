@@ -2,6 +2,8 @@
 //! A list is a buffer and a length. The buffer's first word counts the items written to it and its second is its room; a push writes in place when the list ends where the buffer's items end, and copies otherwise, so a list another list was pushed from keeps its items.
 //! Interim: a `Dict` and a `Set` are lists searched from the start (hashing needs trait bounds, not built yet), and setting an item copies the list (in place needs counting, at L2).
 
+use runtime.{word_of, value_of, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words}
+
 /// A list of values of one type.
 pub type List[T] = { buffer: s64, length: s64 }
 
@@ -68,12 +70,12 @@ pub fn set[T](_items: List[T]) -> Set[T] {
 
 /// A list of the first `count` items of `list` in a buffer of its own with room for `room`.
 fn copied[T](_list: List[T], _count: s64, _room: s64) -> List[T] {
-  buffer := strata_allocate(_room + 2)
+  buffer := runtime_allocate(_room + 2)
   if _count > 0 {
-    _ := strata_copy_words(buffer + 16, _list.buffer + 16, _count)
+    _ := runtime_copy_words(buffer + 16, _list.buffer + 16, _count)
   }
-  _ := strata_store(buffer, 0, _count)
-  _ := strata_store(buffer, 1, _room)
+  _ := runtime_store(buffer, 0, _count)
+  _ := runtime_store(buffer, 1, _room)
   List { buffer: buffer, length: _count }
 }
 
@@ -86,14 +88,14 @@ impl[T] List[T] {
   pub fn item(self, _index: Int) -> T {
     index: s64 = word_of(_index)
     if index < 0 || index >= self.length {
-      _ := strata_fail(1)
+      _ := runtime_fail(1)
     }
-    value_of(strata_load(self.buffer, index + 2))
+    value_of(runtime_load(self.buffer, index + 2))
   }
   /// Adds an item at the end.
   pub fn push(mut self, _item: T) {
     count := self.length
-    if count == 0 || strata_load(self.buffer, 0) != count || strata_load(self.buffer, 1) == count {
+    if count == 0 || runtime_load(self.buffer, 0) != count || runtime_load(self.buffer, 1) == count {
       room: s64 = if count < 4 {
         8
       } else {
@@ -101,8 +103,8 @@ impl[T] List[T] {
       }
       self = copied(self, count, room)
     }
-    _ := strata_store(self.buffer, count + 2, word_of(_item))
-    _ := strata_store(self.buffer, 0, count + 1)
+    _ := runtime_store(self.buffer, count + 2, word_of(_item))
+    _ := runtime_store(self.buffer, 0, count + 1)
     self = List { buffer: self.buffer, length: count + 1 }
   }
   /// Takes the last item off, if there is one.
@@ -110,7 +112,7 @@ impl[T] List[T] {
     if self.length == 0 {
       return None
     }
-    last: T = value_of(strata_load(self.buffer, self.length + 1))
+    last: T = value_of(runtime_load(self.buffer, self.length + 1))
     self = List { buffer: self.buffer, length: self.length - 1 }
     Some(last)
   }
@@ -118,7 +120,7 @@ impl[T] List[T] {
   pub fn insert(mut self, _index: Int, _item: T) {
     index: s64 = word_of(_index)
     if index < 0 || index > self.length {
-      _ := strata_fail(1)
+      _ := runtime_fail(1)
     }
     mut made: List[T] = empty_list()
     mut at: s64 = 0
@@ -126,7 +128,7 @@ impl[T] List[T] {
       if at == index {
         mut made.push(_item)
       }
-      mut made.push(value_of(strata_load(self.buffer, at + 2)))
+      mut made.push(value_of(runtime_load(self.buffer, at + 2)))
       at += 1
     }
     if index == self.length {
@@ -138,13 +140,13 @@ impl[T] List[T] {
   pub fn remove(mut self, _index: Int) {
     index: s64 = word_of(_index)
     if index < 0 || index >= self.length {
-      _ := strata_fail(1)
+      _ := runtime_fail(1)
     }
     mut made: List[T] = empty_list()
     mut at: s64 = 0
     while at < self.length {
       if at != index {
-        mut made.push(value_of(strata_load(self.buffer, at + 2)))
+        mut made.push(value_of(runtime_load(self.buffer, at + 2)))
       }
       at += 1
     }
@@ -156,16 +158,16 @@ impl[T] List[T] {
     if index < 0 || index >= self.length {
       return None
     }
-    Some(value_of(strata_load(self.buffer, index + 2)))
+    Some(value_of(runtime_load(self.buffer, index + 2)))
   }
   /// The list with one item set, in a buffer of its own.
   pub fn with_item(self, _index: Int, _item: T) -> List[T] {
     index: s64 = word_of(_index)
     if index < 0 || index >= self.length {
-      _ := strata_fail(1)
+      _ := runtime_fail(1)
     }
     made := copied(self, self.length, self.length)
-    _ := strata_store(made.buffer, index + 2, word_of(_item))
+    _ := runtime_store(made.buffer, index + 2, word_of(_item))
     made
   }
   /// Each item changed by a function.
@@ -260,14 +262,14 @@ impl[T] List[T] {
     if self.length == 0 {
       return None
     }
-    Some(value_of(strata_load(self.buffer, self.length + 1)))
+    Some(value_of(runtime_load(self.buffer, self.length + 1)))
   }
   pub fn reversed(self) -> List[T] {
     mut made: List[T] = empty_list()
     mut at := self.length
     while at > 0 {
       at -= 1
-      mut made.push(value_of(strata_load(self.buffer, at + 2)))
+      mut made.push(value_of(runtime_load(self.buffer, at + 2)))
     }
     made
   }
@@ -291,7 +293,7 @@ impl[T] List[T] {
     }
     mut made: List[T] = empty_list()
     while from < to {
-      mut made.push(value_of(strata_load(self.buffer, from + 2)))
+      mut made.push(value_of(runtime_load(self.buffer, from + 2)))
       from += 1
     }
     made
@@ -497,7 +499,7 @@ impl[K, V] Index[K, V] for Dict[K, V] {
   fn at(self, key: K) -> V {
     match self.get(key) {
       Some(found) => found,
-      None => value_of(strata_fail(4)),
+      None => value_of(runtime_fail(4)),
     }
   }
   fn set(mut self, key: K, value: V) {

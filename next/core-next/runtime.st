@@ -1,0 +1,331 @@
+//! The C runtime's declarations (SPEC.md 11.1, 12.12): what every built-in of core is written over. Each C function is an `extern c` with its contracts, and the function `runtime_…` of the same name wraps it for core's other modules. Every one takes and gives words, as compiled code holds values.
+//! This module refers to `core.numbers` for the word type `s64` alone, and to nothing that refers back to it.
+
+/// A value as the word compiled code holds it.
+pub fn word_of[T](_value: T) -> s64 { ?primitive }
+
+/// The value a word holds.
+pub fn value_of[T](_word: s64) -> T { ?primitive }
+
+extern c fn strata_allocate(_words: s64) -> s64
+  requires _words >= 0
+  ensures it != 0
+
+/// The address of `words` zeroed words, never freed.
+pub fn runtime_allocate(_words: s64) -> s64 {
+  strata_allocate(_words)
+}
+
+extern c fn strata_panic(_message: s64) -> s64
+
+/// Stops the program with a message on standard error.
+pub fn runtime_panic(_message: s64) -> s64 {
+  strata_panic(_message)
+}
+
+extern c fn strata_fail(_code: s64) -> s64
+
+/// Stops the program with the message of a code: 1 an index outside a list, 2 a byte offset outside a text, 3 a slice outside a text, 4 a key a dict does not have.
+pub fn runtime_fail(_code: s64) -> s64 {
+  strata_fail(_code)
+}
+
+extern c fn strata_exit(_code: s64) -> s64
+
+/// Ends the program with an exit code.
+pub fn runtime_exit(_code: s64) -> s64 {
+  strata_exit(_code)
+}
+
+extern c fn strata_load(_address: s64, _offset: s64) -> s64
+  requires _address != 0 && _offset >= 0
+
+/// The word at `address` plus `offset` words.
+pub fn runtime_load(_address: s64, _offset: s64) -> s64 {
+  strata_load(_address, _offset)
+}
+
+extern c fn strata_store(_address: s64, _offset: s64, _value: s64) -> s64
+  requires _address != 0 && _offset >= 0
+
+pub fn runtime_store(_address: s64, _offset: s64, _value: s64) -> s64 {
+  strata_store(_address, _offset, _value)
+}
+
+extern c fn strata_load_byte(_address: s64, _offset: s64) -> s64
+  requires _address != 0 && _offset >= 0
+  ensures 0 <= it && it <= 255
+
+/// The byte at `address` plus `offset` bytes.
+pub fn runtime_load_byte(_address: s64, _offset: s64) -> s64 {
+  strata_load_byte(_address, _offset)
+}
+
+extern c fn strata_store_byte(_address: s64, _offset: s64, _value: s64) -> s64
+  requires _address != 0 && _offset >= 0 && 0 <= _value && _value <= 255
+
+pub fn runtime_store_byte(_address: s64, _offset: s64, _value: s64) -> s64 {
+  strata_store_byte(_address, _offset, _value)
+}
+
+extern c fn strata_copy_bytes(_to: s64, _from: s64, _count: s64) -> s64
+  requires _count >= 0
+
+pub fn runtime_copy_bytes(_to: s64, _from: s64, _count: s64) -> s64 {
+  strata_copy_bytes(_to, _from, _count)
+}
+
+extern c fn strata_copy_words(_to: s64, _from: s64, _count: s64) -> s64
+  requires _count >= 0
+
+pub fn runtime_copy_words(_to: s64, _from: s64, _count: s64) -> s64 {
+  strata_copy_words(_to, _from, _count)
+}
+
+extern c fn strata_write(_descriptor: s64, _address: s64, _length: s64) -> s64
+  requires _length >= 0
+  ensures it <= _length
+
+/// Writes `length` bytes at `address` to a descriptor: the count written, or -1.
+pub fn runtime_write(_descriptor: s64, _address: s64, _length: s64) -> s64 {
+  strata_write(_descriptor, _address, _length)
+}
+
+extern c fn strata_integer_add(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_add(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_add(_left, _right, _bits, _signed)
+}
+
+extern c fn strata_integer_sub(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_sub(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_sub(_left, _right, _bits, _signed)
+}
+
+extern c fn strata_integer_mul(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_mul(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_mul(_left, _right, _bits, _signed)
+}
+
+extern c fn strata_integer_div(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_div(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_div(_left, _right, _bits, _signed)
+}
+
+extern c fn strata_integer_rem(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_rem(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_rem(_left, _right, _bits, _signed)
+}
+
+extern c fn strata_integer_pow(_base: s64, _exponent: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_pow(_base: s64, _exponent: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_pow(_base, _exponent, _bits, _signed)
+}
+
+extern c fn strata_integer_neg(_value: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_neg(_value: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_neg(_value, _bits, _signed)
+}
+
+extern c fn strata_integer_and(_left: s64, _right: s64) -> s64
+
+pub fn runtime_integer_and(_left: s64, _right: s64) -> s64 {
+  strata_integer_and(_left, _right)
+}
+
+extern c fn strata_integer_or(_left: s64, _right: s64) -> s64
+
+pub fn runtime_integer_or(_left: s64, _right: s64) -> s64 {
+  strata_integer_or(_left, _right)
+}
+
+extern c fn strata_integer_xor(_left: s64, _right: s64) -> s64
+
+pub fn runtime_integer_xor(_left: s64, _right: s64) -> s64 {
+  strata_integer_xor(_left, _right)
+}
+
+extern c fn strata_integer_shl(_value: s64, _count: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_shl(_value: s64, _count: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_shl(_value, _count, _bits, _signed)
+}
+
+extern c fn strata_integer_shr(_value: s64, _count: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_shr(_value: s64, _count: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_shr(_value, _count, _bits, _signed)
+}
+
+extern c fn strata_integer_wrapping_add(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_wrapping_add(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_wrapping_add(_left, _right, _bits, _signed)
+}
+
+extern c fn strata_integer_wrapping_sub(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_wrapping_sub(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_wrapping_sub(_left, _right, _bits, _signed)
+}
+
+extern c fn strata_integer_wrapping_mul(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64
+
+pub fn runtime_integer_wrapping_mul(_left: s64, _right: s64, _bits: s64, _signed: s64) -> s64 {
+  strata_integer_wrapping_mul(_left, _right, _bits, _signed)
+}
+
+extern c fn strata_integer_less(_left: s64, _right: s64, _signed: s64) -> s64
+  ensures it == 0 || it == 1
+
+/// 1 when `left < right`, else 0.
+pub fn runtime_integer_less(_left: s64, _right: s64, _signed: s64) -> s64 {
+  strata_integer_less(_left, _right, _signed)
+}
+
+extern c fn strata_integer_less_or_equal(_left: s64, _right: s64, _signed: s64) -> s64
+  ensures it == 0 || it == 1
+
+pub fn runtime_integer_less_or_equal(_left: s64, _right: s64, _signed: s64) -> s64 {
+  strata_integer_less_or_equal(_left, _right, _signed)
+}
+
+extern c fn strata_equal_words(_left: s64, _right: s64) -> s64
+  ensures it == 0 || it == 1
+
+/// 1 when two words are the same, else 0.
+pub fn runtime_equal_words(_left: s64, _right: s64) -> s64 {
+  strata_equal_words(_left, _right)
+}
+
+extern c fn strata_integer_fits(_value: s64, _from_signed: s64, _bits: s64, _to_signed: s64) -> s64
+  ensures it == 0 || it == 1
+
+/// 1 when an integer of a type (signed or not) fits a type of `bits` bits, else 0.
+pub fn runtime_integer_fits(_value: s64, _from_signed: s64, _bits: s64, _to_signed: s64) -> s64 {
+  strata_integer_fits(_value, _from_signed, _bits, _to_signed)
+}
+
+extern c fn strata_integer_text(_value: s64, _signed: s64) -> s64
+
+/// An integer's decimal text.
+pub fn runtime_integer_text(_value: s64, _signed: s64) -> s64 {
+  strata_integer_text(_value, _signed)
+}
+
+extern c fn strata_text_address(_text: s64) -> s64
+
+/// The address of a text's bytes.
+pub fn runtime_text_address(_text: s64) -> s64 {
+  strata_text_address(_text)
+}
+
+extern c fn strata_text_length(_text: s64) -> s64
+  ensures it >= 0
+
+pub fn runtime_text_length(_text: s64) -> s64 {
+  strata_text_length(_text)
+}
+
+extern c fn strata_text_new(_length: s64) -> s64
+  requires _length >= 0
+  ensures it != 0
+
+/// A new text of `length` zero bytes, to fill before anything reads it.
+pub fn runtime_text_new(_length: s64) -> s64 {
+  strata_text_new(_length)
+}
+
+extern c fn strata_text_equal(_left: s64, _right: s64) -> s64
+  ensures it == 0 || it == 1
+
+pub fn runtime_text_equal(_left: s64, _right: s64) -> s64 {
+  strata_text_equal(_left, _right)
+}
+
+extern c fn strata_text_compare(_left: s64, _right: s64) -> s64
+  ensures -1 <= it && it <= 1
+
+/// -1, 0 or 1: the order of two texts by their bytes.
+pub fn runtime_text_compare(_left: s64, _right: s64) -> s64 {
+  strata_text_compare(_left, _right)
+}
+
+extern c fn strata_text_find(_text: s64, _part: s64, _from: s64) -> s64
+  requires _from >= 0
+  ensures it >= -1
+
+/// The offset of the first `part` in `text` at or after `from`, or -1.
+pub fn runtime_text_find(_text: s64, _part: s64, _from: s64) -> s64 {
+  strata_text_find(_text, _part, _from)
+}
+
+extern c fn strata_print_line(_text: s64) -> s64
+
+pub fn runtime_print_line(_text: s64) -> s64 {
+  strata_print_line(_text)
+}
+
+extern c fn strata_last_error() -> s64
+
+/// The text of why the last file operation failed.
+pub fn runtime_last_error() -> s64 {
+  strata_last_error()
+}
+
+extern c fn strata_read_file(_path: s64) -> s64
+
+/// The text of a file, or 0.
+pub fn runtime_read_file(_path: s64) -> s64 {
+  strata_read_file(_path)
+}
+
+extern c fn strata_write_file(_path: s64, _text: s64) -> s64
+  ensures it == 0 || it == 1
+
+/// 1, or 0 when the file can't be written.
+pub fn runtime_write_file(_path: s64, _text: s64) -> s64 {
+  strata_write_file(_path, _text)
+}
+
+extern c fn strata_argument_count() -> s64
+  ensures it >= 0
+
+pub fn runtime_argument_count() -> s64 {
+  strata_argument_count()
+}
+
+extern c fn strata_argument(_index: s64) -> s64
+  requires _index >= 0
+
+pub fn runtime_argument(_index: s64) -> s64 {
+  strata_argument(_index)
+}
+
+extern c fn strata_is_folder(_path: s64) -> s64
+  ensures it == 0 || it == 1
+
+pub fn runtime_is_folder(_path: s64) -> s64 {
+  strata_is_folder(_path)
+}
+
+extern c fn strata_list_folder(_path: s64) -> s64
+  ensures it >= -1
+
+/// Reads a folder's entry names, sorted: how many, or -1.
+pub fn runtime_list_folder(_path: s64) -> s64 {
+  strata_list_folder(_path)
+}
+
+extern c fn strata_folder_entry(_index: s64) -> s64
+  requires _index >= 0
+
+pub fn runtime_folder_entry(_index: s64) -> s64 {
+  strata_folder_entry(_index)
+}

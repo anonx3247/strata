@@ -94,11 +94,8 @@ fn member_tag(mut _tags: Tags, _core: Bool, _name: String) -> Int {
 }
 
 fn add_function(mut _index: Index, _path: ModulePath, _key: Key, _name: String, _parameters: List[Parameter], _body: Expression?, _home: Home) {
-  runtime := _path.package == "core" && (_path.path == ["runtime"] || _path.path == ["machine"])
   entry := if !hole_body(_body) {
     FunctionEntry { home: _home }
-  } else if runtime && _name.starts_with("strata_") {
-    ForeignEntry { symbol: _name, parameters: _parameters.len() }
   } else {
     PrimitiveEntry { name: _name }
   }
