@@ -1081,16 +1081,91 @@ fn lower_refinement_instance(mut _l: Lowering, _instance: Instance) {
   return_frame(mut _l, mut f)
 }
 
-/// Expressions lowered in order; their values, each usable in the block open afterwards.
-fn lower_operands(mut _l: Lowering, mut _f: Frame, _expressions: List[Expression]) -> List[Int] {
-  mut slots: List[Int] = []
+/// Whether evaluating an expression changes no variable and runs no code of its own: a variable, a field or an element of one, a literal, a definition's name.
+fn writes_nothing(_expression: Expression) -> Bool {
+  match _expression.form {
+    Local { .. } => true,
+    Integer { .. } => true,
+    Text { .. } => true,
+    Global { .. } => true,
+    FieldAccess { record, .. } => writes_nothing(record),
+    TupleElement { tuple, .. } => writes_nothing(tuple),
+    _ => false,
+  }
+}
+
+/// Which of `expressions` are read where their values are used, not where they stand: a place (`is_place`) when no expression after it can change a variable. Such a value is lent by its place, with no slot and no holder of its own.
+fn read_late(_expressions: List[Expression]) -> List[Bool] {
+  mut quiet_after: List[Bool] = []
+  mut quiet := true
+  for expression in _expressions.reversed() {
+    mut quiet_after.push(quiet)
+    quiet = quiet && writes_nothing(expression)
+  }
+  mut late: List[Bool] = []
+  mut position := _expressions.len()
   for expression in _expressions {
-    value := lower_expression(mut _l, mut _f, expression)
-    mut slots.push(kept(mut _f, value))
+    position -= 1
+    mut late.push(is_place(expression) && (quiet_after.get(position) or false))
+  }
+  late
+}
+
+/// The value of a place, read without walking its nodes: a variable, or a field or an element of a place.
+fn read_place(mut _l: Lowering, mut _f: Frame, _place: Expression) -> Int {
+  read := match _place.form {
+    Local { binder } => match _f.variables.get(binder) {
+      Some(variable) => read_variable(mut _f, variable),
+      None => {
+        report(mut _l, "a place names a variable with no slot")
+        constant(mut _f.builder, 0)
+      },
+    },
+    FieldAccess { record, field } => {
+      base := read_place(mut _l, mut _f, record)
+      word(mut _f.builder, Load { address: base, offset: field_place(mut _l, record, field) })
+    },
+    TupleElement { tuple, index } => {
+      base := read_place(mut _l, mut _f, tuple)
+      word(mut _f.builder, Load { address: base, offset: index + 1 })
+    },
+    _ => {
+      report(mut _l, "a place that is not a variable, a field or an element")
+      constant(mut _f.builder, 0)
+    },
+  }
+  typed_read(mut _l, mut _f, read, _place._type)
+}
+
+/// Expressions lowered in order; their values, each usable in the block open afterwards. A place nothing after it can change is read last, lent (`read_late`).
+fn lower_operands(mut _l: Lowering, mut _f: Frame, _expressions: List[Expression]) -> List[Int] {
+  late := read_late(_expressions)
+  mut slots: List[Int] = []
+  mut position := 0
+  for expression in _expressions {
+    if late.get(position) or false {
+      skip(mut _l, ExpressionNode(expression))
+      mut slots.push(-1)
+    } else {
+      value := lower_expression(mut _l, mut _f, expression)
+      mut slots.push(kept(mut _f, value))
+    }
+    position += 1
   }
   mut values: List[Int] = []
+  position = 0
   for slot in slots {
-    mut values.push(read_slot(mut _f, slot))
+    if slot >= 0 {
+      mut values.push(read_slot(mut _f, slot))
+    } else {
+      match _expressions.get(position) {
+        Some(place) => {
+          mut values.push(read_place(mut _l, mut _f, place))
+        },
+        None => {},
+      }
+    }
+    position += 1
   }
   values
 }
@@ -2201,8 +2276,33 @@ fn lower_function_call(mut _l: Lowering, mut _f: Frame, _expression: Expression,
   routine := request_function(mut _l, _key, _home, type_arguments_given)
   mut slots: List[Int] = []
   mut places: Dict[Int, Expression] = Dict {}
+  mut lent: Dict[Int, Expression] = Dict {}
   mut pending: List[WriteBack] = []
   mut bound: Dict[Int, Variable] = Dict {}
+  mut in_order: List[Expression] = []
+  mut defaulted := false
+  for parameter in interface.parameters {
+    mut found := false
+    for argument in _arguments {
+      match parameter.id {
+        Some(id) => {
+          if argument.parameter.id == id {
+            mut in_order.push(argument.value)
+            found = true
+          }
+        },
+        None => {},
+      }
+    }
+    if !found {
+      defaulted = true
+    }
+  }
+  late := if defaulted {
+    []
+  } else {
+    read_late(in_order)
+  }
   mut position := 0
   for parameter in interface.parameters {
     mut given: Expression? = None
@@ -2219,7 +2319,10 @@ fn lower_function_call(mut _l: Lowering, mut _f: Frame, _expression: Expression,
     mut slot := -1
     match given {
       Some(expression) => {
-        if parameter.mode is Mutable {
+        if !(parameter.mode is Mutable) && (late.get(position) or false) {
+          skip(mut _l, ExpressionNode(expression))
+          mut lent.insert(position, expression)
+        } else if parameter.mode is Mutable {
           if is_place(expression) {
             skip(mut _l, ExpressionNode(expression))
             mut places.insert(position, expression)
@@ -2268,8 +2371,13 @@ fn lower_function_call(mut _l: Lowering, mut _f: Frame, _expression: Expression,
         Some(place) => {
           mut values.push(place_address(mut _l, mut _f, place))
         },
-        None => {
-          mut values.push(constant(mut _f.builder, 0))
+        None => match lent.get(position) {
+          Some(place) => {
+            mut values.push(read_place(mut _l, mut _f, place))
+          },
+          None => {
+            mut values.push(constant(mut _f.builder, 0))
+          },
         },
       }
     }

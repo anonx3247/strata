@@ -5,7 +5,8 @@
 #                (an example's check reads core-next and std-next alone)
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
-#                exit-code.txt
+#                exit-code.txt; then run with freed blocks poisoned: the same
+#                output, and no block left at the end
 #   kernel       next/tools/kernel-check.sh: the kernel's goals, the laws of
 #                next/examples/laws proven from their text, none of
 #                next/examples/laws-refused proven
@@ -67,6 +68,15 @@ example() {
   diff -u "$folder/expected.txt" "$out/output.txt" || return 1
   if [ -f "$folder/exit-code.txt" ] && [ "$code" != "$(cat "$folder/exit-code.txt")" ]; then
     echo "it exits with $code, not $(cat "$folder/exit-code.txt")"
+    return 1
+  fi
+  # counting: run again with every freed block poisoned and kept: the same
+  # output, and no block left when the program ends (an exit inside it apart)
+  (cd "$folder" && STRATA_POISON=1 STRATA_MEMORY=1 perl -e 'alarm 120; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/memory.txt" 2>&1
+  grep -v '^memory: ' "$out/memory.txt" > "$out/poisoned.txt"
+  diff -u "$folder/expected.txt" "$out/poisoned.txt" || return 1
+  if ! grep -q '^memory: 0 blocks live\|^memory: .*an exit inside the program' "$out/memory.txt"; then
+    echo "blocks are left when it ends: $(grep '^memory: ' "$out/memory.txt")"
     return 1
   fi
 }

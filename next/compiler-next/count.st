@@ -5,7 +5,7 @@
 use mir.{
   Program, Routine, BasicBlock, Instruction, Operation, ValueType, Kind, Plain, Counted, Word, Nothing,
   WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, Replace, PartAddress,
-  ReadSlot, WriteSlot, SwapSlot, SlotAddress, Take, Unique, CallNamed, CallAddress, Dup, Drop, Retain, Release,
+  ReadSlot, WriteSlot, SwapSlot, SlotAddress, Same, Take, Unique, CallNamed, CallAddress, Dup, Drop, Retain, Release,
   ReturnValue, ReturnNothing, Unreachable,
   is_counted, successors, counts_balance, owning_routines,
 }
@@ -25,10 +25,10 @@ law parameters_stay_borrowed(_program: Program, _routine: Routine)
   requires _program.functions.contains(_routine)
   holds drops_no_parameter(counted(result_kinds(_program), _routine))
 
-/// The pass adds count operations and nothing else: without them, and with each taking of a slot's word read as the plain read or write it was, a counted routine is the routine it was made from. So counting changes no result (SPEC.md 10.8, `memory_invisible`, for this pass).
+/// The pass adds count operations and nothing else: without them, with each taking of a slot's word read as the plain read or write it was, and with each slot that only copied a word within a block read as that word, a counted routine is the routine it was made from. So counting changes no result (SPEC.md 10.8, `memory_invisible`, for this pass).
 law counting_keeps_the_work(_program: Program, _routine: Routine)
   requires _program.functions.contains(_routine)
-  holds same_work(_routine, counted(result_kinds(_program), _routine))
+  holds same_work(without_copies(complete_kinds(result_kinds(_program), _routine), _routine), counted(result_kinds(_program), _routine))
 
 /// A word inside a block is replaced, and its address given out, only for a block held once: the result of a `Unique` of the same basic block. The pass keeps each `Unique` where lowering put it.
 law in_place_only_when_held_once(_program: Program, _routine: Routine)
@@ -383,6 +383,89 @@ fn complete_kinds(_results: Dict[String, Kind], _routine: Routine) -> Facts {
     }
   }
   Facts { results: _results, values, slots, lent, pinned }
+}
+
+/// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
+fn without_copies(_facts: Facts, _routine: Routine) -> Routine {
+  mut written: Dict[Int, Int] = Dict {}
+  mut source: Dict[Int, Int] = Dict {}
+  mut refused: Set[Int] = Set {}
+  mut at := 0
+  for block in _routine.blocks {
+    mut borrowed: Set[Int] = Set {}
+    for instruction in block.instructions {
+      match instruction.operation {
+        ReadSlot { slot } => {
+          if (written.get(slot) or -1) != at {
+            mut refused.insert(slot)
+          }
+          if _facts.slots.contains(slot) && !_facts.pinned.contains(slot) {
+            mut borrowed.insert(instruction.defines)
+          }
+        },
+        WriteSlot { slot, value } => {
+          if written.contains(slot) || !(value < _routine.parameters.len() || borrowed.contains(value)) {
+            mut refused.insert(slot)
+          }
+          mut written.insert(slot, at)
+          mut source.insert(slot, value)
+        },
+        SwapSlot { slot, .. } => {
+          mut refused.insert(slot)
+        },
+        SlotAddress { slot } => {
+          mut refused.insert(slot)
+        },
+        _ => {},
+      }
+    }
+    at += 1
+  }
+  mut copies: Set[Int] = Set {}
+  for slot in written.keys() {
+    if !refused.contains(slot) && _facts.slots.contains(slot) && !_facts.lent.contains(slot) {
+      mut copies.insert(slot)
+    }
+  }
+  if copies.len() == 0 {
+    return _routine
+  }
+  mut blocks: List[BasicBlock] = []
+  for block in _routine.blocks {
+    mut instructions: List[Instruction] = []
+    for instruction in block.instructions {
+      match instruction.operation {
+        ReadSlot { slot } => {
+          if copies.contains(slot) {
+            mut instructions.push(Instruction { defines: instruction.defines, gives: Word, operation: Same { value: source.get(slot) or 0 } })
+          } else {
+            mut instructions.push(instruction)
+          }
+        },
+        WriteSlot { slot, .. } => {
+          if !copies.contains(slot) {
+            mut instructions.push(instruction)
+          }
+        },
+        _ => {
+          mut instructions.push(instruction)
+        },
+      }
+    }
+    mut blocks.push(BasicBlock { instructions, end: block.end })
+  }
+  Routine {
+    name: _routine.name,
+    parameters: _routine.parameters,
+    result: _routine.result,
+    values: _routine.values,
+    slots: _routine.slots,
+    blocks,
+    value_kinds: _routine.value_kinds,
+    slot_kinds: _routine.slot_kinds,
+    result_kind: _routine.result_kind,
+    by_hand: _routine.by_hand,
+  }
 }
 
 /// Whether the pass follows a slot's value from block to block: a counted slot that is not lent and whose address is not taken.
@@ -775,13 +858,14 @@ pub fn counted(_results: Dict[String, Kind], _routine: Routine) -> Routine {
     return _routine
   }
   facts := complete_kinds(_results, _routine)
-  live := live_at_starts(facts, _routine)
-  starts := held_at_starts(facts, _routine, live)
+  direct := without_copies(facts, _routine)
+  live := live_at_starts(facts, direct)
+  starts := held_at_starts(facts, direct, live)
   mut values := _routine.values
   mut made: Dict[Int, Kind] = Dict {}
   mut blocks: List[BasicBlock] = []
   mut index := 0
-  for block in _routine.blocks {
+  for block in direct.blocks {
     mut blocks.push(counted_block(facts, _routine, block, starts.get(index) or Dict {}, live_after(live, block), mut values, mut made))
     index += 1
   }

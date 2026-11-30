@@ -203,11 +203,11 @@ fn words(_count: Int) -> List[ValueType] {
 }
 
 /// Whether an instruction's operands are defined before it, in its block or as parameters, with the types its operation takes, and whether it gives the type its operation gives.
-fn instruction_fits(_program: Program, _function: Routine, defined: Dict[Int, ValueType], instruction: Instruction) -> Bool {
+fn instruction_fits(_program: Program, _signatures: Dict[String, Signature], _function: Routine, defined: Dict[Int, ValueType], instruction: Instruction) -> Bool {
   match instruction.operation {
     WordConstant { .. } => instruction.gives == Word,
     TextAddress { text } => instruction.gives == Word && 0 <= text && text < _program.texts.len(),
-    FunctionAddress { function } => instruction.gives == Word && signature_of(_program, name: function) is Some,
+    FunctionAddress { function } => instruction.gives == Word && _signatures.contains(function),
     WordArithmetic { left, right, .. } => instruction.gives == Word && usable(_function, defined, index: left, wanted: Word) && usable(_function, defined, index: right, wanted: Word),
     Compare { left, right, .. } => instruction.gives == Bit && usable(_function, defined, index: left, wanted: Word) && usable(_function, defined, index: right, wanted: Word),
     BitWord { bit } => instruction.gives == Word && usable(_function, defined, index: bit, wanted: Bit),
@@ -221,22 +221,22 @@ fn instruction_fits(_program: Program, _function: Routine, defined: Dict[Int, Va
     SlotAddress { slot } => instruction.gives == Word && slot < _function.slots,
     Same { value } => instruction.gives == Word && usable(_function, defined, index: value, wanted: Word),
     Take { value } => instruction.gives == Word && usable(_function, defined, index: value, wanted: Word),
-    Unique { value, copy } => instruction.gives == Word && usable(_function, defined, index: value, wanted: Word) && takes_one_word(_program, copy),
-    CallNamed { function, arguments } => match signature_of(_program, name: function) {
+    Unique { value, copy } => instruction.gives == Word && usable(_function, defined, index: value, wanted: Word) && takes_one_word(_signatures, copy),
+    CallNamed { function, arguments } => match _signatures.get(function) {
       Some(signature) => instruction.gives == signature.result && all_usable(_function, defined, indices: arguments, wanted: signature.parameters) && (!is_counted(signature.result_kind) || is_counted(value_kind(_function, instruction.defines))),
       None => false,
     },
     CallAddress { address, arguments } => instruction.gives == Word && usable(_function, defined, index: address, wanted: Word) && all_usable(_function, defined, indices: arguments, wanted: words(arguments.len())),
     Dup { value } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word) && is_counted(value_kind(_function, value)),
-    Drop { value, release } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word) && is_counted(value_kind(_function, value)) && takes_one_word(_program, release),
+    Drop { value, release } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word) && is_counted(value_kind(_function, value)) && takes_one_word(_signatures, release),
     Retain { value } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word),
-    Release { value, release } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word) && takes_one_word(_program, release),
+    Release { value, release } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word) && takes_one_word(_signatures, release),
   }
 }
 
 /// Whether `name` is a routine or a foreign function of one word that gives a word: what a release routine and a copy routine are.
-fn takes_one_word(_program: Program, _name: String) -> Bool {
-  match signature_of(_program, name: _name) {
+fn takes_one_word(_signatures: Dict[String, Signature], _name: String) -> Bool {
+  match _signatures.get(_name) {
     Some(signature) => signature.result == Word && signature.parameters.len() == 1 && (signature.parameters.get(0) or Nothing) == Word,
     None => false,
   }
@@ -256,6 +256,27 @@ fn end_fits(_function: Routine, defined: Dict[Int, ValueType], end: Terminator) 
 
 /// Whether every block of a function fits: each instruction defines a value of its own after the parameters, uses values of its block defined before it, and each end fits.
 pub fn function_fits(_program: Program, _function: Routine) -> Bool {
+  fits_among(_program, signatures_of(_program), _function)
+}
+
+/// The signature of each routine and foreign function of a program, by name.
+pub fn signatures_of(_program: Program) -> Dict[String, Signature] {
+  mut signatures: Dict[String, Signature] = Dict {}
+  for function in _program.functions {
+    if !signatures.contains(function.name) {
+      mut signatures.insert(function.name, Signature { parameters: function.parameters, result: function.result, result_kind: function.result_kind })
+    }
+  }
+  for declared in _program.externs {
+    if !signatures.contains(declared.name) {
+      mut signatures.insert(declared.name, Signature { parameters: declared.parameters, result: declared.result, result_kind: Plain })
+    }
+  }
+  signatures
+}
+
+/// `function_fits`, with the program's signatures already by name.
+fn fits_among(_program: Program, _signatures: Dict[String, Signature], _function: Routine) -> Bool {
   if _function.blocks.len() == 0 {
     return false
   }
@@ -263,7 +284,7 @@ pub fn function_fits(_program: Program, _function: Routine) -> Bool {
   for block in _function.blocks {
     mut defined: Dict[Int, ValueType] = Dict {}
     for instruction in block.instructions {
-      if !instruction_fits(_program, _function, defined, instruction) {
+      if !instruction_fits(_program, _signatures, _function, defined, instruction) {
         return false
       }
       own := instruction.defines
@@ -486,12 +507,13 @@ pub fn counts_balance(_owning: Set[String], _routine: Routine) -> Bool {
 pub fn well_formed(_program: Program) -> Bool {
   mut names: Set[String] = Set {}
   owning := owning_routines(_program)
+  signatures := signatures_of(_program)
   for function in _program.functions {
     if names.contains(function.name) {
       return false
     }
     mut names.insert(function.name)
-    if !function_fits(_program, function) || !counts_balance(owning, function) {
+    if !fits_among(_program, signatures, function) || !counts_balance(owning, function) {
       return false
     }
   }
@@ -510,8 +532,9 @@ pub fn well_formed(_program: Program) -> Bool {
 /// The name of the first function of a program that doesn't fit, for a message.
 pub fn first_misfit(_program: Program) -> String? {
   owning := owning_routines(_program)
+  signatures := signatures_of(_program)
   for function in _program.functions {
-    if !function_fits(_program, function) {
+    if !fits_among(_program, signatures, function) {
       return Some(function.name)
     }
     if !counts_balance(owning, function) {
