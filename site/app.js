@@ -361,7 +361,7 @@ feature('behaviour', {
       say: '<code>Ledger</code> is any place accounts are kept. Each method says what it does, with <code>old</code> for a value before the call. Every implementation must keep these contracts.' },
     { title: 'Laws say how operations combine.', file: 'bank', where: '~/bank',
       code: `/// Depositing then withdrawing the same amount gives the balance back.
-law deposit_then_withdraw[L: Ledger](ledger: L, id: AccountId, amount: Cents)
+law deposit_then_withdraw(ledger: Ledger, id: AccountId, amount: Cents)
   holds {
     mut after := ledger
     mut after.deposit(id, amount)
@@ -632,8 +632,9 @@ function drawTree(el, roots, fast) {
   B.tree = async (k, { fast, alive }) => {
     const code = $('#tree-code');
     $('#tree-say').innerHTML = '<p></p>';
-    say($('#tree-say p'), 'Strata keeps each definition as its tree, with a hash, and the links between them. Each definition here takes its place next to what it uses. Text is printed from the trees when someone reads it.', fast);
-    if (fast) { graph.set(g0, { statuses: false, fast }); code.innerHTML = hl(order.at(-1).text); return; }
+    say($('#tree-say p'), 'Strata keeps each definition as its tree, with a hash, and the links between them. Each definition here takes its place next to what it uses. Text is printed from the trees when someone reads it. Click a definition to see its code.', fast);
+    ready = false;
+    if (fast) { graph.set(g0, { statuses: false, fast }); code.innerHTML = hl(order.at(-1).text); ready = true; return; }
     graph.set([], { layout: g0 }); code.innerHTML = '';
     const shown = [];
     for (const d of order) {
@@ -649,7 +650,18 @@ function drawTree(el, roots, fast) {
       graph.set(shown, { layout: g0, statuses: false, changed: new Set([d.name]) });
       await sleep(60);
     }
+    ready = true;
   };
+  // once every definition is placed, a click on one shows its code
+  let ready = false;
+  $('#tree-graph').addEventListener('click', e => {
+    const el = e.target.closest('.gnode');
+    if (!ready || !el) return;
+    const name = [...graph.nodes].find(([, x]) => x === el)?.[0], d = g0.find(x => x.name === name);
+    if (!d) return;
+    $('#tree-code').innerHTML = hl(d.text);
+    graph.set(g0, { layout: g0, statuses: false, focus: name, fast: true });
+  });
 }
 
 // ───────────────────────── structural changes ─────────────────────────
@@ -942,7 +954,7 @@ fn is_sku(cap re: RegexLibrary, text: String) -> Result[Bool, regex.Error] {
     ],
   });
   feature('tasks', {
-    kicker: K, title: 'Concurrency.',
+    kicker: K, title: 'Structured concurrency.',
     steps: [
       { file: 'crawl', code: `(tx, rx) := channel()
 scope {
