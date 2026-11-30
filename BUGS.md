@@ -529,6 +529,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Test cases failing on main
 
+- [ ] **`cli-mocks_for_tests` fails: a mock's method is reported as "may not terminate".** Step 4 (`verify` of `m.strata`) prints `may not terminate: it calls `write`, which may not terminate` for a function over the mock `MemDisk`, whose methods are assumed. Fails the same with the main build before front-end-3's changes.
+  Where: termination (calls of a mock's methods), tests/cases/cli-mocks_for_tests. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
+
 - [ ] **Nothing checks that a WebAssembly module starts again after a fault.** `build-wasm_ts` checked it with `clamp`'s broken `requires`, which is an `arguments` answer since #721 (`Self.try_call` checks the `requires`); examples/wasm has no other function that can fault, so the loader's restart after `strata_wasm_fault` is untested.
   Where: tests/cases/build-wasm_ts, examples/wasm, the TypeScript loader (derive TypeScript). Source: main-cases-green-5 PR. Confidence: sure.
 
