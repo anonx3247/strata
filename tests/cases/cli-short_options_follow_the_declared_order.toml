@@ -1,0 +1,61 @@
+# `derive CommandLine` gives each option and flag a short name, in the order
+# the record declares them: its first letter in lowercase if no earlier one
+# has it, else in uppercase, else none. `-h` is `--help`'s (so `--host` is
+# `-H`), and a flag on by default has none. The `strata` command's own
+# options follow the same rule, over the order each command lists them.
+
+[[step]]
+save = "tool.strata"
+text = '''
+from std.cli use CommandLine
+
+/// A tool.
+derive CommandLine for
+type Options = {
+  /// A name.
+  name: Option[String],
+  /// How many.
+  number: Int = 1,
+  /// Go on to the next.
+  next: Bool,
+  /// The server.
+  host: Option[String],
+  /// Show lines.
+  lines: Bool = true,
+  /// The files.
+  files: List[String],
+}
+
+fn main(opts: Options) {
+  print(opts)
+}
+'''
+
+[[step]]
+strata = ["--file", "tool.strata", "run", "--", "--help"]
+has = ["  -n, --name <String>", "  -N, --number <Int>", "  --next ", "  -H, --host <String>", "  --no-lines ", "  -h, --help "]
+
+[[step]]
+strata = ["--file", "tool.strata", "run", "--", "-n", "ada", "-N", "3", "-H", "x", "a.txt"]
+stdout = "Options { name: Some(\"ada\"), number: 3, next: false, host: Some(\"x\"), lines: true, files: [\"a.txt\"] }\n"
+
+[[step]]
+strata = ["--file", "tool.strata", "run", "--", "-x"]
+code = 2
+has = ["unknown option `-x`"]
+
+# the strata command: `history -n`, `build -o`, `view -k -l`
+[[step]]
+strata = ["history", "--help"]
+has = ["Short options: -n --number, -p --patch, -N --no-patch (-h --help)"]
+
+[[step]]
+strata = ["build", "--help"]
+has = ["Short options: -o --output, -l --lib, -t --target, -e --emit-llvm, -a --all-checks, -n --no-verify, -r --release, -c --copies, -m --memory-sites (-h --help)"]
+
+[[step]]
+strata = ["--file", "tool.strata", "build", "-o", "t"]
+
+[[step]]
+run = ["./t", "-N", "2"]
+has = ["number: 2"]

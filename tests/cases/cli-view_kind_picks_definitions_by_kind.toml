@@ -1,0 +1,74 @@
+# `view --kind`/`-k`: only the definitions of those kinds, several
+# comma-separated, at any `--level`/`-l`. With `law` (and not `trait`), a
+# trait is shown with its laws only, and at level 0 each law and lemma is a
+# line. A module's name selects its definitions.
+
+[[step]]
+save = "shop.strata"
+text = '''
+/// Something that can be combined.
+pub trait Combine {
+  /// Joins two.
+  fn combine(self, other: Self) -> Self
+  /// The order of combining doesn't matter.
+  law commutes(a: Self, b: Self): a.combine(b) == b.combine(a)
+}
+
+/// Money in cents.
+pub type Money = { cents: Int }
+
+impl Combine for Money {
+  fn combine(self, other: Money) -> Money {
+    Money { cents: self.cents + other.cents }
+  }
+}
+
+/// Doubles.
+pub fn double(m: Money) -> Money {
+  m.combine(m)
+}
+
+/// Doubling adds the cents twice.
+lemma doubled(m: Money)
+  ensures double(m).cents == m.cents + m.cents
+{
+}
+
+extern c fn abs(x: I32) -> I32
+
+test "double" {
+  assert double(Money { cents: 2 }).cents == 4
+}
+'''
+
+[[step]]
+strata = ["--file", "shop.strata", "view", "main", "-k", "law", "-l", "0"]
+stdout = "law    Combine.commutes\nlaw    doubled\n"
+
+[[step]]
+strata = ["--file", "shop.strata", "view", "main", "--kind", "law"]
+has = ["/// Something that can be combined.\npub trait Combine {\n  /// The order of combining doesn't matter.\n  law commutes(a: Self, b: Self): a.combine(b) == b.combine(a)\n}", "/// Doubling adds the cents twice.", "lemma doubled(m: Money)"]
+lacks = ["Joins two.", "fn combine", "Money in cents."]
+
+[[step]]
+strata = ["--file", "shop.strata", "view", "-k", "fn,extern"]
+stdout = "fn     double  → Combine, Money, impl Combine for Money\nextern abs\n"
+
+[[step]]
+strata = ["--file", "shop.strata", "view", "--kind", "trait,type", "--level", "1"]
+has = ["  /// Joins two.\n  fn combine(self, other: Self) -> Self", "law commutes", "pub type Money = { cents: Int }"]
+lacks = ["impl Combine", "fn double", "test \"double\""]
+
+[[step]]
+strata = ["--file", "shop.strata", "view", "-k", "impl,test", "-l", "2"]
+has = ["impl Combine for Money {\n  fn combine(self, other: Money) -> Money {", "test \"double\" {\n  assert double(Money { cents: 2 }).cents == 4\n}"]
+lacks = ["pub fn double", "trait Combine"]
+
+[[step]]
+strata = ["--file", "shop.strata", "view", "-k", "variant"]
+code = 2
+has = ["`--kind variant`: one of fn, type, trait, impl, law, test, extern"]
+
+[[step]]
+strata = ["view", "--help"]
+has = ["-k/--kind fn|type|trait|impl|law|test|extern", "Short options: -l --level, -k --kind, -m --mocks, -p --proofs"]

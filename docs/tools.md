@@ -331,6 +331,8 @@ Added and removed lines, here and in `strata diff` at a terminal, keep their syn
 - `strata view MODULE` (`shop`, `main` for the root module, or a file such as `shop/orders.strata`) prints a module in reading order (below). This is the text `edit` reads back.
 - `strata view SELECTOR --level N` shows the definitions a selector picks, at a level of detail (1 by default).
 - `strata view` alone prints the package's map (level 0).
+- `--kind`/`-k fn|type|trait|impl|law|test|extern` keeps only definitions of those kinds, several comma-separated: `strata view shop -k law -l 1` prints `shop`'s laws with their docs and statements, each trait with its laws only (at level 0, a line per law); `strata view -k trait,type` the package's interfaces. A lemma is a `law`, not a `fn`.
+- Each option of a `strata` command has a short name, by `derive CommandLine`'s rule over the order the command lists them (`strata COMMAND --help` lists them): `-l` is `--level`, `-k` `--kind`, `-m` `--message`, `-o` `--output`.
 - `view --split DIR` writes every module as a text file (`shop/orders.st`) for reading, never for reading back.
 
 | Level | Shows |

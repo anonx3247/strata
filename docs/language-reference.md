@@ -796,9 +796,9 @@ Markup is an expression, read by the parser into calls to `std.web` and shown by
 - Names use dashes (`dry_run` is `--dry-run`), and `--` ends the options.
 - Every refinement is checked (`--times: 0 does not satisfy …`), and a usage error exits with code 2.
 - `--help` is generated from the record's and fields' `///` doc comments.
-- A field whose doc starts with `-n` can also be given as `-n`.
+- Every option and flag has a short name, taken in the order the record declares them: its first letter in lowercase if no earlier option has it, else in uppercase, else none (`--times` is `-t`). `-h` is `--help`'s; a flag that is on by default has none.
 - An `Option` field whose doc starts with `[name]` is an optional positional argument.
-- A `List` field whose doc starts with its flag (`/// --rm …`) or a short name is a repeatable option (`--rm a --rm b`).
+- A `List` field whose doc starts with its flag (`/// --rm …`) is a repeatable option (`--rm a --rm b`).
 - `strata check` rejects a `CommandLine` record that no command line could fill.
 
 **Subcommands** are a union that derives `CommandLine`. Each member is a subcommand (`Edit` is `edit`), its fields are the subcommand's options, and its `///` doc is its help. An options record with a field of that union type parses its other fields as global options before the subcommand.

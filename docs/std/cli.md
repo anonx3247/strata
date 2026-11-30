@@ -117,9 +117,9 @@ arguments are left.
 `Choice`: `type Level = Quiet | Loud` is `quiet` or `loud`.
 
 - Names are written with dashes: `dry_run` is `--dry-run`.
-- An option or flag whose doc starts with `-` and a letter (`/// -n Stop
+- Each option and flag has a short name (`short_names`), in the order the
 
-after…`) also has that short name: `-n 3`.
+record declares them: `-n 3` for `--number 3`. `-h` is `--help`'s.
 
 - In a union of commands, each member is a record or an atom, named in
 
@@ -204,3 +204,22 @@ fn error_line(message: String, p: Paint) -> String
 ```
 
 `error: message`, with `error:` in bold red when the paint is on.
+
+### short_names
+
+```rust
+fn short_names(names: List[String]) -> List[String]
+  ensures len(it) == len(names)
+```
+
+Each name's short name, in order: its first letter in lowercase if no
+earlier name has it, else in uppercase, else `""`. `h` is `--help`'s.
+
+### with_short_names
+
+```rust
+fn with_short_names(specs: List[OptSpec]) -> List[OptSpec]
+```
+
+`specs` with the short names of their options and flags (`short_names`),
+those of flags that are on unless `--no-` is given left out.
