@@ -1,5 +1,5 @@
 // expect: write `cap` before this argument
-trait Console {
+trait Console: Capability {
   fn print(mut self, _line: String)
 }
 fn g(cap console: Console) {

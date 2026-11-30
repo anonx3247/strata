@@ -1,6 +1,6 @@
 //! Capabilities' marks, spreads, type tests, `match … as`, `where` arms, places.
 
-trait Console {
+trait Console: Capability {
   fn print(mut self, _line: String)
 }
 
@@ -14,6 +14,7 @@ type Settings = { host: String, port: Int = 80, retries: Int = 3 }
 type Counter = { count: Int, label: String }
 
 fn report(_line: String, cap console: Console) {
+  console.print(_line)
 }
 
 fn run(cap console: Console) {
