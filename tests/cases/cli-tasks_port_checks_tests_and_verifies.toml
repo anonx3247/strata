@@ -8,8 +8,8 @@ strata = ["--file", "$ROOT/examples/tasks", "verify", "--no-race"]
 # every definition is proven
 has = [
   "✓ law enqueue_once for memory.MemQueue[P, E] proven",
-  "✓ model.drain",
-  "✓ model.run_worker         proven",
+  "✓ task_model.drain",
+  "✓ task_model.run_worker    proven",
   "✓ memory.MemQueue[P, E].claim proven",
   "✓ memory.MemQueue[P, E].record proven",
   "✓ memory.MemQueue[P, E].release proven",
