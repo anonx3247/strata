@@ -1,7 +1,7 @@
-// Arenas: what `arena(f)` gives back is copied out of the arena, which is
+// Arenas: what `in_arena(f)` gives back is copied out of the arena, which is
 // then freed; `arena_kept(f)` keeps its arena.
 
-from std.memory use arena, arena_kept
+from std.memory use in_arena, arena_kept
 
 type Shape =
   | Circle(Float)
@@ -42,7 +42,7 @@ fn pick(n: Int) -> Int | String | Shape {
 
 fn main() {
   outside := work(2)
-  b := arena(() -> work(50))
+  b := in_arena(() -> work(50))
   print(b.label)
   print(len(b.items))
   print(get(b.items, 49) ?? "")
@@ -51,25 +51,25 @@ fn main() {
     Some(Rect { name, .. }) => print(name),
     _ => (),
   }
-  d := arena(() -> table(10))
+  d := in_arena(() -> table(10))
   print(get(d, "k7") ?? [])
-  t := arena(() -> ("a" + to_string(len(b.items)), [1, 2, 3]))
+  t := in_arena(() -> ("a" + to_string(len(b.items)), [1, 2, 3]))
   print(t.0)
   print(t.1)
-  o := arena(() -> get(work(4).items, 2))
+  o := in_arena(() -> get(work(4).items, 2))
   print(o)
-  shared := arena(() -> (outside.label, outside.items, "x" + outside.label))
+  shared := in_arena(() -> (outside.label, outside.items, "x" + outside.label))
   print(shared)
   k := arena_kept(() -> work(3))
   print(k.label)
-  nested := arena(() -> {
-    inner := arena(() -> work(5))
+  nested := in_arena(() -> {
+    inner := in_arena(() -> work(5))
     inner.label + "!"
   })
   print(nested)
-  n := arena(() -> len(work(10).items))
+  n := in_arena(() -> len(work(10).items))
   print(n)
-  r := arena(() -> scope {
+  r := in_arena(() -> scope {
     x := spawn work(4)
     y := spawn work(6).label
     (await x).label + " " + await y
@@ -77,21 +77,21 @@ fn main() {
   print(r)
   mut total := 0
   for i in 0..200 {
-    s := arena(() -> work(i % 7).items)
+    s := in_arena(() -> work(i % 7).items)
     total += len(s)
   }
   print(total)
-  print(arena(() -> [pick(1), pick(4), pick(9)]))
+  print(in_arena(() -> [pick(1), pick(4), pick(9)]))
   // arenas inside tasks (each thread's own), a task started inside a
   // task's arena (which is then kept), and tasks pushing onto one list
   shared_list := [1, 2, 3]
   sizes := scope {
-    a := spawn arena(() -> len(work(30).items) + len(shared_list + [4]))
-    b := spawn arena(() -> scope {
+    a := spawn in_arena(() -> len(work(30).items) + len(shared_list + [4]))
+    b := spawn in_arena(() -> scope {
       inner := spawn work(7)
       len((await inner).items) + len(shared_list + [5])
     })
-    c := spawn len(shared_list + [6]) + len(arena(() -> table(20)))
+    c := spawn len(shared_list + [6]) + len(in_arena(() -> table(20)))
     (await a, await b, await c)
   }
   print(sizes)

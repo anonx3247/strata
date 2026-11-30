@@ -16,7 +16,7 @@ pub derivable(Record) trait Named
 }
 
 comptime fn kind_of(comptime f: Field) -> String {
-  match comptime f.type {
+  match comptime f.field_type {
     _ => f.name,
   }
 }
@@ -59,7 +59,7 @@ derive Named for
 type Pair = { a: Int, b: Int }
 
 comptime fn kind_of(comptime f: Field) -> String {
-  match comptime f.type {
+  match comptime f.field_type {
     _ => f.name,
   }
 }

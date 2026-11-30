@@ -26,7 +26,7 @@ fn main() {
     print(parse_int("123456789012345678901234567890"))
     print(parse_int("x"))
     print(parse_float("2.5"))
-    print(to_string(12) + debug("q"))
+    print(to_string(12) + debug_text("q"))
     print(abs(-5))
     print(abs(-2.5))
     print(min(3, 7))

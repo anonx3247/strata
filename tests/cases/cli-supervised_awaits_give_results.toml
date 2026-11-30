@@ -28,9 +28,9 @@ fn handled() -> Int {
   }
 }
 
-fn named(supervised: Int) -> Int {
+fn named(is_supervised: Int) -> Int {
   scope {
-    h := spawn supervised + 1
+    h := spawn is_supervised + 1
     await h
   }
 }

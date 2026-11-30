@@ -12,13 +12,13 @@ fn next(i: Int) -> Int
   i + 1
 }
 
-fn quoted_end(src: String, from: Natural, tab: Int) -> Int
-  requires from <= byte_len(src)
+fn quoted_end(src: String, source: Natural, tab: Int) -> Int
+  requires source <= byte_len(src)
   ensures it <= byte_len(src)
-  ensures it >= from
+  ensures it >= source
 {
   n := byte_len(src)
-  mut at := from
+  mut at := source
   mut s := ""
   mut col := 0
   while at < n && char_at(src, at) != "\"" {

@@ -20,7 +20,7 @@ fn third(x: real.Real) -> real.Real {
 
 fn main() {
   mine := Real { value: 3, sure: true }
-  t := third(real.Real.from(1)) + 0.5
+  t := third(real.Real.source(1)) + 0.5
   print(f"{confident(mine)} {t} {t * 6} {0.1 + 0.2 == 0.3}")
 }
 '''

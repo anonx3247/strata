@@ -9,7 +9,7 @@
 save = "main.strata"
 text = '''
 /// A way through a building.
-type KeyPath = { from: String, to: String }
+type KeyPath = { source: String, to: String }
 
 /// Raw material, by weight.
 type Raw = { kilos: Int }
@@ -100,7 +100,7 @@ fn sent(r: Result[(), channel.NoReceiver]) -> String {
 }
 
 fn main() {
-  route := KeyPath { from: "hall", to: "lab" }
+  route := KeyPath { source: "hall", to: "lab" }
   ore := Raw { kilos: 4 }
   back := NoReceiver { why: "moved" }
   disk := Bytes { size: 10 }

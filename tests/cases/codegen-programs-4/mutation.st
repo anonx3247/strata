@@ -5,9 +5,9 @@ type Outer = { x: Int, inner: Inner, items: List[String] }
 type Counter = { n: Int, log: List[String] }
 
 impl Counter {
-    fn bump(mut self, by: Int) {
-        self.n += by
-        mut self.log.push(f"+{by}")
+    fn bump(mut self, amount: Int) {
+        self.n += amount
+        mut self.log.push(f"+{amount}")
     }
 
     fn total(self) -> Int {

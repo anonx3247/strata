@@ -1,10 +1,10 @@
 /// Where a sum is in its text.
-type Span = { from: Int, to: Int }
+type Span = { source: Int, to: Int }
 
 from std.io use Console
 
 test "a sum parses" {
-  assert parse("1+2") == Some(Sum { left: 1, right: 2, at: Span { from: 0, to: 3 } })
+  assert parse("1+2") == Some(Sum { left: 1, right: 2, at: Span { source: 0, to: 3 } })
 }
 
 fn number(s: String) -> Option[Int] {
@@ -24,7 +24,7 @@ type Sum = { left: Int, right: Int, at: Span }
 
 fn sum(s: String) -> Option[Expr] {
   match split(s, "+") {
-    [a, b] => Some(Sum { left: number(a)?, right: number(b)?, at: Span { from: 0, to: byte_len(s) } }),
+    [a, b] => Some(Sum { left: number(a)?, right: number(b)?, at: Span { source: 0, to: byte_len(s) } }),
     _ => None,
   }
 }

@@ -1,6 +1,6 @@
 from std.json use Json
 
-type Bad = { type: Int }
+type Bad = { field_type: Int }
 
 derive Json for Bad
 

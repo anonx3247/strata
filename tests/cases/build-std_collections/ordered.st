@@ -43,21 +43,21 @@ fn main() {
   }
   print((h.peek(), h.len(), h.to_list()))
   print((mut h.pop(), mut h.pop(), h.len()))
-  mut jobs := Heap.by((j: Job) -> j.priority)
+  mut jobs := Heap.by_key((j: Job) -> j.priority)
   mut jobs.push(Job { name: "mail", priority: 3 })
   mut jobs.push(Job { name: "build", priority: 1 })
   mut jobs.push(Job { name: "deploy", priority: 2 })
   print(jobs.to_list().map(j -> j.name))
-  mut most := Heap.with((a: Int, b: Int) -> compare(b, a))
+  mut most := Heap.by_order((a: Int, b: Int) -> compare(b, a))
   for x in [5, 3, 9] {
     mut most.push(x)
   }
   print(most.to_list())
   // heap sort, and a heap made from a list in O(n)
   mut sorted := []
-  mut from := heap([(i * 7919) % 101 for i in 0..101])
-  while !from.is_empty() {
-    match mut from.pop() {
+  mut source := heap([(i * 7919) % 101 for i in 0..101])
+  while !source.is_empty() {
+    match mut source.pop() {
       Some(x) => {
         mut sorted.push(x)
       },

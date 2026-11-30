@@ -4,7 +4,7 @@
 // keep seeing its own elements, extended (`+=`), inserted into, held in a
 // record's field; then copied out of the arena.
 
-from std.memory use arena
+from std.memory use in_arena
 
 type Bag = { name: String, xs: List[Int] }
 
@@ -79,27 +79,27 @@ fn nested(n: Int) -> List[List[Item]] {
 }
 
 fn main() {
-  xs := arena(() -> squares(100000))
+  xs := in_arena(() -> squares(100000))
   print(len(xs))
   print(xs[99999] + xs[0] + xs[4])
   print(squares(5))
-  ls := arena(() -> labels(3000))
+  ls := in_arena(() -> labels(3000))
   print(len(ls))
   print(ls[2999])
-  (a, b, c) := arena(() -> shared())
+  (a, b, c) := in_arena(() -> shared())
   print(a)
   print(len(b))
   print(b[3] + b[4] + b[34])
   print(c)
   print(shared().2)
-  (m, ys, bag) := arena(() -> mixed(500))
+  (m, ys, bag) := in_arena(() -> mixed(500))
   print(len(m))
   print(m[999] + m[1000])
   print(len(ys))
   print(ys[0] - ys[499])
   print(len(bag.xs))
   print(bag.xs[499])
-  rows := arena(() -> nested(60))
+  rows := in_arena(() -> nested(60))
   print(len(rows))
   print(len(rows[59]))
   print(rows[59][58])

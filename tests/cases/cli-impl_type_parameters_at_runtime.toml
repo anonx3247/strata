@@ -119,7 +119,7 @@ distinct type Id = Int
 type Secret = { key: String }
 
 impl Debug for Secret {
-  fn debug(self) -> String { "Secret { key: *** }" }
+  fn debug_text(self) -> String { "Secret { key: *** }" }
 }
 
 fn show_all[T: Display](xs: List[T]) -> List[String] { xs.map(x -> x.to_string()) }
@@ -136,7 +136,7 @@ fn main() {
   print(f"total: {Money { cents: 99 }} / {Money { cents: 7 }:>8}|")
   print(Secret { key: "k" })
   print(Some(Secret { key: "k" }))
-  print(debug("x"))
+  print(debug_text("x"))
   print(Money { cents: 1 }.debug())
   print(to_string(Money { cents: 100 }))
   print(show_all([1, 2]))

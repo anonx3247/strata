@@ -22,17 +22,17 @@ derivable(Record) trait FromText {
   }
 }
 
-fn zero_of(comptime f: Field) -> f.type {
-  match comptime f.type {
+fn zero_of(comptime f: Field) -> f.field_type {
+  match comptime f.field_type {
     Int => 0,
     String => "",
     Bool => false,
   }
 }
 
-fn read(comptime f: Field, texts: List[String]) -> Result[f.type, String] {
+fn read(comptime f: Field, texts: List[String]) -> Result[f.field_type, String] {
   text := get(texts, index_of_name(comptime f.name)) or { "" }
-  match comptime f.type {
+  match comptime f.field_type {
     Int => match parse_int(text) {
       Some(n) => Ok(n),
       None => Err(f"{f.name}: `{text}` is not a number"),

@@ -9,7 +9,7 @@ import re
 # (where: a regex on `who`; word; a regex on the line, or None; the new name)
 RULES = [
     # from: an index a range starts at -> start; where something comes from -> source
-    (r"^compiler:main$", "from", r"LogOptions", "start"),
+    (r"^compiler:main$", "from", r"LogOptions|JInt\(from\)", "start"),
     (r"^runtime/", "from", r"str_replace|str_split\(s, from", "pattern"),
     (r"^runtime/", "from", None, "start"),
     (r"^compiler:(highlight|binary|roots|resolve|diff|check)$", "from", None, "start"),
@@ -29,7 +29,7 @@ RULES = [
     (r"^compiler:walk$", "by", None, "replacement"),
     (r"", "by", r"Heap\.by|fn by\[", "by_key"),
     (r"^core:int$", "by", None, "shift"),
-    (r"^examples/tasks:", "by", None, "worker"),
+    (r"^examples/tasks:", "by", None, "claimant"),
     (r"^case:build-a_programs_own_iterator", "by", None, "taker"),
     (r"^case:smt-", "by", None, "worker"),
     (r"", "by", None, "amount"),

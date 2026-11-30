@@ -18,7 +18,7 @@ trait Db {
   model orders: Dict[Int, Order]
 
   fn save(mut self, id: Int, o: Order)
-    ensures self.orders == old self.orders.with(id, o)
+    ensures self.orders == old self.orders.inserted(id, o)
   fn lookup(self, id: Int) -> Option[Order]
     ensures it == self.orders.get(id)
 }
@@ -63,7 +63,7 @@ impl Db for OneOrder {
 fn ship(mut db: Db, id: Int) -> Result[(), String]
   ensures match old db.orders.get(id) {
     Some(o) => it is Ok
-      && db.orders == (old db.orders).with(id, Order { ..o, shipped: true }),
+      && db.orders == (old db.orders).inserted(id, Order { ..o, shipped: true }),
     None => it is Err && db.orders == old db.orders,
   } {
   match db.lookup(id) {
@@ -96,7 +96,7 @@ test "the mock runs the model" {
 [[step]]
 strata = ["--file", "m.strata", "view", "main"]
 has = [
-  "trait Db {\n  /// Every order, by id.\n  model orders: Dict[Int, Order]\n\n  fn save(mut self, id: Int, o: Order)\n    ensures self.orders == old self.orders.with(id, o)\n",
+  "trait Db {\n  /// Every order, by id.\n  model orders: Dict[Int, Order]\n\n  fn save(mut self, id: Int, o: Order)\n    ensures self.orders == old self.orders.inserted(id, o)\n",
   "impl Db for MemDb {\n  model orders = self.all\n\n",
 ]
 
@@ -105,9 +105,9 @@ strata = ["--file", "m.strata", "verify", "--checks", "--no-race"]
 fails = true
 has = [
   "✓ MemDb.save",
-  "proven:  ensures self.Db::orders() == old self.Db::orders().with(id, o)",
+  "proven:  ensures self.Db::orders() == old self.Db::orders().inserted(id, o)",
   "✗ OneOrder.save            Ensures violation (found by the solver)",
-  "postcondition of `OneOrder.save` violated: ensures self.orders() == old self.orders().with(id, o)",
+  "postcondition of `OneOrder.save` violated: ensures self.orders() == old self.orders().inserted(id, o)",
   "✓ ship",
   "None => it is Err && db.Db::orders() == old db.Db::orders(),\n}\n",
 ]
@@ -139,7 +139,7 @@ fn main() {
 [[step]]
 strata = ["--file", "m.strata", "run"]
 fails = true
-has = ["postcondition of `OneOrder.save` violated: ensures self.orders() == old self.orders().with(id, o)"]
+has = ["postcondition of `OneOrder.save` violated: ensures self.orders() == old self.orders().inserted(id, o)"]
 
 # a trait's invariant: a refinement of every implementing type's model
 # (each method of `self` knows it, a `mut self` one keeps it, a result of

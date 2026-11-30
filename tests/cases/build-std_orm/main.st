@@ -42,13 +42,13 @@ fn demo(sqlite: Sqlite) -> Result[(), SqlError] {
   print(a)
   print(db.load(b.key())!)
   print(db.load(a.project))
-  print(db.select(Todo.filter(Todo.done.eq(false)).order_by(Todo.priority))!.map(t -> t.title))
+  print(db.fetch(Todo.filter(Todo.done.eq(false)).order_by(Todo.priority))!.map(t -> t.title))
   print(mut db.update(Todo { ..a, done: true }))
   print(db.count(Todo.filter(Todo.done.eq(false).and(Todo.priority.ge(2)))))
-  print(db.select(Todo.query().order_by_desc(Todo.title).limit(2))!.map(t -> t.title))
+  print(db.fetch(Todo.query().order_by_desc(Todo.title).limit(2))!.map(t -> t.title))
   print(db.count(Todo.filter(Todo.due.eq(None))))
   print(mut db.delete(b.key()))
-  print(db.select(Todo.query())!.map(t -> t.title))
+  print(db.fetch(Todo.query())!.map(t -> t.title))
   // a to-do of a project that isn't there: SQLite refuses it (`insert` requires
   // the project, so the program would fault there)
   print(mut db.execute("INSERT INTO todo (project, title, priority) VALUES (7, 'lost', 3)", []))
@@ -60,10 +60,10 @@ fn demo(sqlite: Sqlite) -> Result[(), SqlError] {
   (mut db.run("CREATE TABLE weird (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"))!
   print(mut db.execute("INSERT INTO project (name) VALUES ('')", []))
   _ := (mut db.execute("INSERT INTO project (name) VALUES ('a/b')", []))!
-  print(db.select(Project.query()))
+  print(db.fetch(Project.query()))
   print(create_sql(Project.table().schema))
   print(mut db.delete_where(Todo.filter(Todo.title.eq("fix bike"))))
-  print(db.select(Todo.query())!.map(t -> t.title))
+  print(db.fetch(Todo.query())!.map(t -> t.title))
   Ok(())
 }
 
@@ -126,7 +126,7 @@ fn more(sqlite: Sqlite) -> Result[(), SqlError] {
   print(mut db.execute("INSERT INTO tag (id) VALUES ('home')", []))
   print(db.load(tag_key("home")))
   print(db.load(tag_key("work")))
-  print(db.select(Span.filter(Span.note.ne(None))))
+  print(db.fetch(Span.filter(Span.note.ne(None))))
   bolt := added(mut db, Item { code: "B1", name: "bolt" })!
   print(bolt)
   print(mut db.execute("INSERT INTO item (code, name) VALUES ('B1', 'another')", []))
@@ -136,13 +136,13 @@ fn more(sqlite: Sqlite) -> Result[(), SqlError] {
   print(mut db.execute("INSERT INTO slot (shelf, slot, item) VALUES (1, 4, 'X9')", []))
   print(mut db.execute("INSERT INTO slot (shelf, slot, item, note) VALUES (1, 4, 'B1', 'work')", []))
   print(mut db.delete_where(Slot.filter(Slot.shelf.eq(1).and(Slot.slot.eq(2)))))
-  print(db.select(Slot.query()))
+  print(db.fetch(Slot.query()))
   d := added(mut db, Delivery { to: Address { city: "Paris", zip: "75001" }, items: ["tea", "cups"] })!
-  print(db.select(Delivery.query()))
+  print(db.fetch(Delivery.query()))
   print(db.load(d.key()))
   // JSON the record refuses, written by hand
   _ := (mut db.execute("INSERT INTO delivery (\"to\", items) VALUES (jsonb('{\"city\": \"\", \"zip\": \"1\"}'), jsonb('[]'))", []))!
-  print(db.select(Delivery.query()))
+  print(db.fetch(Delivery.query()))
   Ok(())
 }
 

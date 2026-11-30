@@ -24,20 +24,20 @@ fn read_one(d: Dict[String, Int], k: String) -> Int
 fn put(d: Dict[String, Int], k: String, v: Int) -> Dict[String, Int]
   requires all_positive(d) && v > 0
   ensures all_positive(it) {
-  d.with(k, v)
+  d.inserted(k, v)
 }
 
 /// The others are kept through a store.
 fn bump(d: Dict[String, Int], k: String) -> Dict[String, Int]
   ensures all(d.items(), (j, v) -> j == k || it.get(j) == Some(v)) {
-  d.with(k, 1)
+  d.inserted(k, 1)
 }
 
 /// Wrong: a zero put in.
 fn put_zero(d: Dict[String, Int], k: String) -> Dict[String, Int]
   requires all_positive(d)
   ensures all_positive(it) {
-  d.with(k, 0)
+  d.inserted(k, 0)
 }
 
 /// A set's item read is one the quantifier is about.
@@ -60,7 +60,7 @@ type Table = { rows: Dict[Int, Int] }
 
 /// Kept by a store that obeys it.
 fn add(t: Table, k: Int) -> Table {
-  Table { rows: t.rows.with(k, k) }
+  Table { rows: t.rows.inserted(k, k) }
 }
 
 fn main() {

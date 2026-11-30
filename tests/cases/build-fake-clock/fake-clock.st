@@ -39,7 +39,7 @@ fn main(clock: SystemClock) {
   (tx, rx) := channel()
   _ := clock.now()
   // the frozen clock's 1 ms never passes, though 50 ms of real time do
-  frozen := FrozenClock { at: 5 }
+  stopped := FrozenClock { at: 5 }
   r := scope {
     spawn {
       clock.sleep(ms(50))
@@ -48,14 +48,14 @@ fn main(clock: SystemClock) {
     }
     select {
       rx.recv() as x => "received",
-      frozen.after(ms(1)) => "frozen timer",
+      stopped.after(ms(1)) => "frozen timer",
     }
   }
   print(r)
   // a timer of 0 is ready at once, in any clock's time
   print(select {
     rx.recv() as x => "received",
-    frozen.after(nanos(0)) => "frozen timer at 0",
+    stopped.after(nanos(0)) => "frozen timer at 0",
   })
   // ten seconds of a clock 1000 times faster are 10 ms of the system's
   fast := FastClock { inner: clock, speed: 1000 }

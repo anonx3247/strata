@@ -8,11 +8,11 @@ fn char_at(lx: Lexer, i: Int) -> String {
   }
 }
 
-fn quoted_end(src: String, from: Natural, limit: Int, tab: Int) -> Int
-  requires from <= byte_len(src)
+fn quoted_end(src: String, source: Natural, limit: Int, tab: Int) -> Int
+  requires source <= byte_len(src)
   ensures it <= byte_len(src)
 {
-  mut lx := Lexer { src, at: from }
+  mut lx := Lexer { src, at: source }
   n := byte_len(src)
   mut s := ""
   mut col := 0

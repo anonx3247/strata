@@ -9,11 +9,11 @@ fn kept(n: Int) -> Int {
     mut d.insert(i, i)
   }
   // `old := d`: both hold it; the next insert copies it, once
-  old := d
+  previous := d
   for i in 0..n {
     mut d.insert(n + i, i)
   }
-  len(d) + len(old)
+  len(d) + len(previous)
 }
 
 fn looped(n: Int) -> Int {

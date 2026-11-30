@@ -45,7 +45,7 @@ fn main(sqlite: Sqlite) -> Result[(), SqlError] {
   print(db.count(Box.filter(Box.size.lt(Some(3)).not())))
   _ := (mut db.insert(Item { price: 5.0 }))!
   _ := (mut db.insert(Item { price: 1000.0 }))!
-  print(db.select(Item.filter(Item.price.lt(10.0))) is Err)
+  print(db.fetch(Item.filter(Item.price.lt(10.0))) is Err)
   print(db.first(Item.query().order_by(Item.price)))
   print(db.count(Item.filter(Item.price.eq(5.0))))
   Ok(())

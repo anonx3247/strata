@@ -22,7 +22,7 @@ fn total(xs: List[Shape]) -> Float {
 }
 
 fn mean(xs: List[Real] where len(it) > 0) -> Real {
-  sum(xs) / Real.from(len(xs))
+  sum(xs) / Real.from_int(len(xs))
 }
 
 fn main() {
@@ -76,7 +76,7 @@ pub fn reckless(x: Real) -> Real {
 }
 
 pub fn floored(x: Real) -> Int
-  ensures Real.from(it) <= x && x < Real.from(it + 1) {
+  ensures Real.from_int(it) <= x && x < Real.from_int(it + 1) {
   floor(x)
 }
 
@@ -115,7 +115,7 @@ pub fn b(x: Float) -> Real {
 }
 
 pub fn c() -> Float {
-  sqrt(Real.from(2))
+  sqrt(Real.from_int(2))
 }
 
 pub fn d(r: Real) -> Float {
@@ -132,7 +132,7 @@ any_code = true
 strata = ["--file", "e.strata", "check"]
 fails = true
 has = [
-  "error in a: a decimal literal is a `Real` or a `Float`, not `Int`: write what it meets as one (`1.0`, `Real.from(n)`)",
+  "error in a: a decimal literal is a `Real` or a `Float`, not `Int`: write what it meets as one (`1.0`, `Real.from_int(n)`)",
   "error in b: function body: expected `Real`, found `Float`",
   "error in c: call to `sqrt`, argument 1: expected `Float`, found `Real`",
   "error in d: function body: expected `Float`, found `Real`",
@@ -172,7 +172,7 @@ fn main() {
   // an integer literal with no `Real` asked for is an `Int`, next to Real code
   n := 5
   print([n / 2, n % 2])
-  print(r * Real.from(n))
+  print(r * Real.from_int(n))
   p := Price { amount: 0.1 + 0.2, rate: 0.5 }
   print(stringify(p.to_json() !! std.json.Null))
   print(Price.from_json(parse("{\"amount\": 12345678901234567890.123456789, \"rate\": 0.25}") !! std.json.Null))
@@ -252,7 +252,7 @@ any_code = true
 strata = ["--file", "q.strata", "check"]
 fails = true
 has = [
-  "error in a: a `Real` is made by a literal (`0.5`, `2`), `Real.from(n)`, `Real.parse(s)` or arithmetic, not from its parts (`num` and `den` are kept in lowest terms)",
+  "error in a: a `Real` is made by a literal (`0.5`, `2`), `Real.from_int(n)`, `Real.parse(s)` or arithmetic, not from its parts (`num` and `den` are kept in lowest terms)",
   "error in b: `x.num`: a `Real`'s `num` and `den` can't be assigned (it is kept in lowest terms): make a new one with arithmetic",
   "error in d: `*` operands: expected `Real`, found `Int`",
 ]

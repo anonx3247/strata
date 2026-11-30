@@ -25,7 +25,7 @@ shared trait Queue {
     ensures self.pending == if old self.claimed.contains(id) {
       old self.pending
     } else {
-      old self.pending.with(id)
+      old self.pending.inserted(id)
     }
     ensures self.claimed == old self.claimed
 
@@ -34,7 +34,7 @@ shared trait Queue {
     ensures it == old self.pending.contains(id)
     ensures self.pending == old self.pending.without(id)
     ensures self.claimed == if it {
-      old self.claimed.with(id)
+      old self.claimed.inserted(id)
     } else {
       old self.claimed
     }

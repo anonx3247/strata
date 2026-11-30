@@ -7,7 +7,7 @@ trait Shape: Named {
   fn bigger(self, other: Self) -> Self
   fn scaled(self, k: Int) -> Self
   fn tag[U](self, extra: U) -> (String, U)
-  fn grow(mut self, by: Int)
+  fn grow(mut self, amount: Int)
   fn count(self, mut seen: Int) -> Int
 }
 
@@ -48,8 +48,8 @@ impl Shape for Sq {
     (f"sq{self.side}", extra)
   }
 
-  fn grow(mut self, by: Int) {
-    self.side += by
+  fn grow(mut self, amount: Int) {
+    self.side += amount
   }
 
   fn count(self, mut seen: Int) -> Int {
@@ -79,8 +79,8 @@ impl Shape for Ci {
     (f"ci{self.r}", extra)
   }
 
-  fn grow(mut self, by: Int) {
-    self.r += by
+  fn grow(mut self, amount: Int) {
+    self.r += amount
   }
 
   fn count(self, mut seen: Int) -> Int {

@@ -8,7 +8,7 @@ text = '''
 trait Show {
   fn show(self) -> String
   fn width(self, n: Int) -> Int
-  fn grow(mut self, by: Int)
+  fn grow(mut self, amount: Int)
   fn same(self, other: Self) -> Bool
 }
 
@@ -27,7 +27,7 @@ impl Show for P {
   fn width(self) -> Int {
     1
   }
-  fn grow(self, by: Int) {
+  fn grow(self, amount: Int) {
   }
   fn same(self, other: Q) -> Bool {
     self.x == other.x
@@ -41,8 +41,8 @@ impl Show for Q {
   fn width(self, n: Int) -> Int {
     n
   }
-  fn grow(mut self, by: Int) {
-    self.x += by
+  fn grow(mut self, amount: Int) {
+    self.x += amount
   }
   fn same(self, other: Q) -> Bool {
     self.x == other.x

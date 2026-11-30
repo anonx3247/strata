@@ -44,7 +44,7 @@ pub lemma ran_push(
 pub fn run_one(d: Dict[String, Job], k: String, j: Job) -> Dict[String, Job]
   requires d.get(k) == Some(j)
   ensures ran(d, it, k) {
-  n := d.with(k, Job { done: true, runs: j.runs + 1 })
+  n := d.inserted(k, Job { done: true, runs: j.runs + 1 })
   assert ran(d, n, k) by {
     assert n.get(k) == Some(Job { done: true, runs: j.runs + 1 })
   }

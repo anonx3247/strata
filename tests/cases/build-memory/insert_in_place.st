@@ -18,12 +18,12 @@ fn main() {
   (k5, k699) := ("k5", "k699")
   print(f"{len(d)} {get(d, k5) ?? -9} {get(d, k699) ?? -9}")
   // a copy keeps its value
-  old := d
+  previous := d
   mut d.insert("new", -1)
   mut d.insert("k5", 5)
   new := "new"
   print(
-    f"{len(old)} {len(d)} {get(old, k5) ?? -9} {get(d, k5) ?? -9} {contains(old, new)}",
+    f"{len(previous)} {len(d)} {get(previous, k5) ?? -9} {get(d, k5) ?? -9} {contains(previous, new)}",
   )
   // so does one in a list
   ds := [d]

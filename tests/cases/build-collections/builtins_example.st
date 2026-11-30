@@ -43,7 +43,7 @@ fn mean(xs: List[Float]) -> Option[Float] {
 }
 
 type Stats = {
-  distinct: Natural,
+  is_distinct: Natural,
   top: List[(NonEmptyString, Positive)],
   hapax: Probability,
   mean_length: Option[Float],
@@ -53,7 +53,7 @@ fn stats(text: String) -> Stats {
   ws := words(text)
   freq := frequencies(ws)
   Stats {
-    distinct: len(freq),
+    is_distinct: len(freq),
     top: top(freq, 3),
     hapax: hapax_ratio(freq),
     mean_length: mean(ws.map(w -> float(len(w.code_points())))),
@@ -79,7 +79,7 @@ fn digits(s: String) -> Option[Natural] {
 fn main() {
   {
     s := stats("the cat and the hat and the bat")
-    assert s.distinct == 5
+    assert s.is_distinct == 5
     assert s.top == [("the", 3), ("and", 2), ("bat", 1)]
     assert s.hapax == 0.6
     assert Set { 3, 1, 3, 2 } == Set { 1, 2, 3 }

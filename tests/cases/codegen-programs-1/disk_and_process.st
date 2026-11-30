@@ -1,8 +1,8 @@
 from std.fs use Disk, Files, FsError
 from std.process use Process, Environment, ExitCode
 
-fn copy(mut f: Files, from: String, to: String) -> Result[Int, FsError] {
-  text := f.read(from)!
+fn copy(mut f: Files, source: String, to: String) -> Result[Int, FsError] {
+  text := f.read(source)!
   mut f.write(to, text + "!")!
   Ok(len(text.bytes()))
 }

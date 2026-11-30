@@ -11,12 +11,12 @@ pub fn zeroed(d: Dict[Int, Int], ks: List[Int]) -> Dict[Int, Int]
     invariant out.excluding(done) == d.excluding(done)
     invariant done == set(ks[..i]) {
     k := ks[i]
-    assert out.with(k, 0).excluding(done.with(k)) == d.excluding(done.with(k)) by {
+    assert out.inserted(k, 0).excluding(done.inserted(k)) == d.excluding(done.inserted(k)) by {
       frame_with(out, k, 0, done)
       frame_grows(out, d, done, k)
     }
-    out = out.with(k, 0)
-    done = done.with(k)
+    out = out.inserted(k, 0)
+    done = done.inserted(k)
     i += 1
   }
   out

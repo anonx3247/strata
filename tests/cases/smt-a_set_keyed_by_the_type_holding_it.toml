@@ -8,7 +8,7 @@ save = "f.strata"
 text = '''
 type Value = | Num(Int) | Group(Set[Value])
 
-fn holds(v: Value) -> Bool ensures it {
+fn holds_for(v: Value) -> Bool ensures it {
   match Group(Set { v }) {
     Group(s) => s.contains(v),
     Num(_) => false,

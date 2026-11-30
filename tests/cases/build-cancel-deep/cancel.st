@@ -33,11 +33,11 @@ fn level(rx: Receiver[String], depth: Int) -> String {
   }
 }
 
-fn pure(n: Int) -> Int {
+fn plain(n: Int) -> Int {
   if n < 2 {
     n
   } else {
-    pure(n - 1) + pure(n - 2)
+    plain(n - 1) + plain(n - 2)
   }
 }
 
@@ -46,7 +46,7 @@ fn apply(f: () -> String) -> String {
   f() + xs[0]
 }
 
-fn from(s: Source) -> String {
+fn source(s: Source) -> String {
   xs := ["from", "held"]
   s.take() + xs[0]
 }
@@ -74,11 +74,11 @@ fn main() {
     w := race {
       level(rx, 6) as a => a,
       apply(() -> level(rx, 2)) as b => b,
-      from(line) as c => c,
+      source(line) as c => c,
       by_bound(line) as d => d,
       each(rx) as e => e,
       chosen(rx, bottom) as f => f,
-      from(Fixed { text: f"fixed {pure(10)}" }) as x => x,
+      source(Fixed { text: f"fixed {plain(10)}" }) as x => x,
     }
     if w == "fixed 55from" {
       wins += 1

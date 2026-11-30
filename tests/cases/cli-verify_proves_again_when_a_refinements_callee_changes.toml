@@ -4,13 +4,13 @@
 [[step]]
 save = "p.strata"
 text = '''
-fn cap() -> Int
+fn capacity() -> Int
   ensures it <= 10
 {
   10
 }
-type Small = Int where it < cap()
-fn by_param(x: Int where it < cap()) -> Int
+type Small = Int where it < capacity()
+fn by_param(x: Int where it < capacity()) -> Int
   ensures it < 11
 {
   x
@@ -30,7 +30,7 @@ lacks = ["(cached)"]
 [[step]]
 strata = ["--file", "p.strata", "edit"]
 text = '''
-fn cap() -> Int
+fn capacity() -> Int
   ensures it <= 20
 {
   20

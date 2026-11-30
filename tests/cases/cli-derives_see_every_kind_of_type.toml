@@ -51,7 +51,7 @@ derive Json for All
 derivable(Record) trait Docs {
   derived fn docs(self) -> List[String] {
     comptime Self.fields.map(
-      f -> join(f.type.members.map(
+      f -> join(f.field_type.members.map(
         m -> (m.name ?? "") + ": " + join(m.doc, " "),
       ), "; "),
     )

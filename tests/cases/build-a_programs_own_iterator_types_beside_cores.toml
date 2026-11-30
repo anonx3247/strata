@@ -32,7 +32,7 @@ type Mapped = { area: String }
 type Filtered = { litres: Int }
 
 /// A seat that is taken.
-type Taken = { by: String }
+type Taken = { taker: String }
 
 /// A call that was dropped.
 type Dropped = { after: Int }
@@ -81,7 +81,7 @@ fn total(it: iter.ListIter[Int]) -> Int {
 
 fn main() {
   bus := ListIter { line: "7", names: ["a", "b"] }
-  others := [Mapped { area: "x" }.area, f"{Filtered { litres: 2 }.litres}", Taken { by: "me" }.by, f"{Dropped { after: 3 }.after}", f"{Enumerated { count: 4 }.count}"]
+  others := [Mapped { area: "x" }.area, f"{Filtered { litres: 2 }.litres}", Taken { taker: "me" }.taker, f"{Dropped { after: 3 }.after}", f"{Enumerated { count: 4 }.count}"]
   mut n := 0
   c := Countdown { left: 5 }
   for x in c.map(x -> x * 10).filter(x -> x > 10).take(3) {

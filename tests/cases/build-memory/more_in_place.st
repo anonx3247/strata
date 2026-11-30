@@ -36,14 +36,14 @@ fn main() {
   for k in 0..300 {
     mut d.insert("k" + to_string(k), k)
   }
-  old := d
+  previous := d
   for k in 0..300 {
     if k % 3 == 0 {
       mut d.remove("k" + to_string(k))
     }
   }
   mut d.remove("absent")
-  print(f"{len(d)} {len(old)}")
+  print(f"{len(d)} {len(previous)}")
   mut s := Set[Int] { 1, 2, 3 }
   mut s.remove(2)
   mut s.remove(9)

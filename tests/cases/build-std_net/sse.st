@@ -57,7 +57,7 @@ fn main(net: Net) {
     Message { role: Agent, content: s.content },
     Message { role: User, content: [ToolResult { id: "t1", output: "42", failed: false }] },
   ]
-  print(request_json(claude.model, claude.max_tokens, claude.effort, conversation, [], true))
+  print(request_json(claude.state, claude.max_tokens, claude.effort, conversation, [], true))
   // a `data:` line loses one space after the colon, nothing else
   print([event_data("data: x "), event_data("data:x"), event_data("data:  y")])
   // the schema of a tuple-shaped member is the object std.json reads

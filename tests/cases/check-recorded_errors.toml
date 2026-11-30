@@ -25,7 +25,7 @@ from = "bad_derives.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file bad_derives.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in derive std.json.Json for Bad: deriving `to_json_at`: `Some("Bad").type`: a field named `type` can't be written to JSON, where "type" names the type
+error in derive std.json.Json for Bad: deriving `to_json_at`: `Some("Bad").field_type`: a field named `type` can't be written to JSON, where "type" names the type
 error in derive std.json.Json for Outer: deriving `from_json_at`: `Inner` doesn't implement `Json`: write `derive Json for Inner`
 error in derive std.json.Json for Pairs: deriving `to_json_at`: `Two` has several positional fields: name them (`Two { .. }`) to write it to JSON
 '''

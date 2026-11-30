@@ -24,9 +24,9 @@ fn found(xs: List[Natural], ys: List[Int]) -> Int requires xs.find(i -> ys[i] > 
 
 fn halves(xs: List[Int]) -> List[Int] ensures it == xs.map(x -> 10 / x) = xs.map(x -> 10 / x)
 
-fn passed(xs: List[Int], ys: List[Int]) -> Int requires holds(xs, i -> ys[i] > 0) = 0
+fn passed(xs: List[Int], ys: List[Int]) -> Int requires holds_for(xs, i -> ys[i] > 0) = 0
 
-fn holds(xs: List[Int], f: (Int) -> Bool) -> Bool = xs.all(f)
+fn holds_for(xs: List[Int], f: (Int) -> Bool) -> Bool = xs.all(f)
 
 fn nested(xss: List[List[Natural]], ys: List[Int]) -> Int
   requires xss.all(xs -> xs.count(i -> ys[i] > 0) > 0)

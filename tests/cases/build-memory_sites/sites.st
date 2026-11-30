@@ -3,7 +3,7 @@
 // releases, updates in place that test the count, a list and a string
 // extended.
 
-from std.memory use arena
+from std.memory use in_arena
 
 type Point = { x: Int, y: Int }
 
@@ -38,7 +38,7 @@ fn main() {
   mut xs := [1, 2, 3]
   ys := xs
   xs[0] = 9
-  a := arena(() -> grow(5))
+  a := in_arena(() -> grow(5))
   mut total := 0
   for i in 0..4 {
     c := Point { x: i, y: 1 }
