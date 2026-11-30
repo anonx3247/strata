@@ -1,0 +1,38 @@
+# a rename reaches the condition of a `where` pattern; a new name that is core's (`len`) is
+# refused, since the definition would take over the package's calls of core's `len`
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit"]
+text = '''
+fn small(x: Int) -> Bool = x < 10
+
+fn helper(xs: List[Int]) -> Int = 3
+
+fn main() {
+  print(helper([1]) + len([5, 6, 7, 8]))
+  match 4 {
+    where small(it) => print("small"),
+    _ => print("big"),
+  }
+}
+'''
+
+[[step]]
+strata = ["rename", "small", "tiny"]
+has = ["renamed small → tiny"]
+
+[[step]]
+strata = ["view", "main", "--level", "2"]
+has = ["where tiny(it) => print(\"small\")"]
+
+[[step]]
+strata = ["rename", "helper", "len"]
+code = 2
+has = ["`len` is core's name"]
+
+[[step]]
+strata = ["run"]
+has = ["7\nsmall"]
