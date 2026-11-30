@@ -1,0 +1,4 @@
+1	3	12	examples/wc/strata.toml
+warning: in `count`: `count` shadows core's `core.builtins.count`; core's is now written by its path
+
+--- exit 0

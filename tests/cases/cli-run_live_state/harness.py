@@ -11,6 +11,9 @@ def defs_of(text):
     """The base text cut into top-level definitions (with their docs)."""
     out, cur = {}, []
     for line in text.split("\n"):
+        # (the import line is the program's own, written once by `program`)
+        if line.startswith("from ") or line.startswith("use "):
+            continue
         cur.append(line)
         if line == "}" or (line.startswith("type Rec")):
             body = "\n".join(cur).strip("\n")
