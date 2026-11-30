@@ -87,14 +87,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Type checker
 
-- [ ] **The built-in types can't be defined in the root module.** `Int`, `Float`, `Bool`, `String`, `List`, `Dict`, `Set`, `Tuple` and the sized integers `I8` … `U64` (core.types' `builtin type`s) are named bare everywhere, inside the compiler too (about 1000 places: `check.lower`, codegen's layouts, smt's sorts, std's `Type.path`), and literals and conversions make them (`[1]`, `"a"`, `Set { .. }`, `to_i8`). The root module's `type List` is refused ("`List` is a built-in type (pick another name)"); before the core-types-by-path-2 PR a root `type I8` was accepted and crashed where it met a sized integer. Another module's own `List` works (qualified, `shelf.List`; core's written `types.List` there). Keying them by a path (`core.types.List`) would mean the same full-path change as `Option`'s across every pass and every message.
-  Where: compiler.check.builtin_types, definition_errors. Source: core-types-by-path-2 PR. Confidence: sure.
-- [ ] **A sum's variant named like one of core's is core's.** `resolve` turns `type Outcome = Ok(Int) | Fail` into a union with core's `Ok` as a member (`core.types_and_variants`, by short name), unless every variant is core's and the type is named like core's; a program can't have a positional variant `Ok`, `Some` of its own.
-  Where: compiler.resolve (the union rewrite around `types_and_variants`). Source: core-types-by-path-2 PR. Confidence: sure (read).
-- [ ] **std.ffi recognises core's types by a `Type`'s short name.** `std.ffi`'s C, Rust and TypeScript mappings match `t.name` (`Some("Option")`, `"Int"`, `"String"`, `"Result"`, 33 places), so a program's own record `Option` crossing to Rust or TypeScript is taken for core's. std.json, std.toml, std.orm and std.agent match `Type.path` (core-types-by-path-2 PR).
-  Where: std.ffi. Source: core-types-by-path-2 PR. Confidence: likely (read).
-- [ ] **std.python's and the passes' JSON forms know types by short name.** `capabilities.python_errors` has the types with a JSON form "by short name" (`Int`, `Option`, `Json` impls by `short(i.trait_name)`), as stored; a program's own `Option` record passes as core's.
-  Where: compiler.capabilities.python_errors. Source: core-types-by-path-2 PR. Confidence: likely (read).
+- [ ] **Capabilities and std.python's error type are still known by short name.** `capabilities.not_capability` takes a test parameter for `Console` or `RunMode` when `short(name)` is one, and `python_errors` takes a result `Result[T, E]` when `short(E)` is the language's error (`PythonError`): a program's own `Console`, `RunMode` or `PythonError` passes as std's.
+  Where: compiler.capabilities (not_capability, python_errors). Source: full-names-2 PR. Confidence: likely (read).
 - [ ] **A desugared `impl`'s name spells core's trait by its full path.** `desugar.decl_name` of `impl Add for Int` is `impl core.ops.Add for Int` once `builtins.core_named` has run (stored, it is `impl Add for Int` unless the root module has its own `Add`). `store.graph` names definitions by their stored form now; any other pass that keys stored data by the name of a desugared `impl` would miss it.
   Where: compiler.desugar.decl_name and its callers on desugared definitions. Source: core-types-by-path PR. Confidence: possible.
 - [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
@@ -103,8 +97,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.text (printing a stored `$index_k` local), views. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **`view` rewraps a long doc line, so its first round trip changes the definition.** A stored `///` line past the width is written as two; edited back it is stored as two (std.json, std.http, std.agent and 13 compiler modules were re-stored so in the core-types-by-path PR); the second round trip changes nothing.
   Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
-- [ ] **Other passes still label errors by short name.** `decl_type_errors` labels with the full name and `main.qualified` keeps a name already qualified, but `declarations`, `expression_errors_in`, `definition_errors`, `contract_errors_in`, the capability and noalloc passes label with the short name, which `main.qualified` gives the first module defining it.
-  Where: compiler.declarations, compiler.check (the passes `main.check_errors_in` joins), main.qualified. Source: full-names PR. Confidence: likely.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
   Where: compiler.check.implemented_args. Source: full-names PR. Confidence: sure.
 - [ ] **Patterns and union members are matched by short name.** `binding`, `cover_of`, `member_for` and `covers` compare `last_part` of constructor and member names, so a variant or member named like another module's can be taken for it.
@@ -178,8 +170,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Front end
 
-- [ ] **Trait methods go into the module's global namespace.** A type's own methods no longer do; a trait's still do, by their short name (`mut table.insert(qualified(m, tm.decl.name), item)`), so `from m use describe` imports a trait's method as a function, and the trait's `pub` makes the method a public name of the module.
-  Where: resolve.names_of (the `TraitDef` arm). Source: review front-end. Confidence: likely.
 - [ ] **Refinements written as type arguments are hoisted to root-level aliases keyed by their printed text.** `text := type_text(a); if !contains(all, text) { … made.push((base, pred)) }`.
   Where: desugar.inline_refinements (compiler.desugar.st:1431), desugar.unrefined_type. Source: review front-end. Confidence: likely.
 - [ ] **Markup is recognised by call shape, so user code is shown as markup.** `MethodCall { recv: Var("web"), name, args } => Some((name, args))`, and likewise `Call { callee: Var("web.…") }`. Any value named `web` with methods `element`/`children`/`attr` (a local, a parameter, a record) prints as `<…>`, which reparses as `std.web.element(…)`.
@@ -235,6 +225,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Code generation
 
+- [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 21) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
+  Where: compiler.codegen (patterns on a union member that is one of core's variants). Source: full-names-2 PR. Confidence: sure (reproduced).
 - [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
   ```
   trait Parse { fn parse(s: List[String]) -> Result[Self, String] }
@@ -343,8 +335,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
-- [ ] **An error in a std.orm function named `std.toml.key_value`.** A checker error in a function of std.orm was reported under std.toml's function of a similar name: the reported definition is looked up by short name across std's modules.
-  Where: the checker's error labels. Source: orm-through-capability PR #737. Confidence: likely.
 
 - [ ] **`strata move` refuses a function that uses `Array`'s impl.** Moving `schema_of` from std.orm to std.sqlite failed with "uses `std.array.impl std.array.Array`, which is private"; an `impl` isn't private and should move with no error. The code was copied by hand.
   Where: compiler (move's visibility check). Source: orm-through-capability PR #737. Confidence: confirmed once.
