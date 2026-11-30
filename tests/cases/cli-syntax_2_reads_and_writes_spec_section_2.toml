@@ -90,7 +90,7 @@ has = ["\n    xs := [1, 2, 3, 4]\n"]
 
 [[step]]
 write = "old.st"
-text = "fn f(x: Int?) -> Int { x ?? 0 }\n"
+text = "fn f(x: Option[Int]) -> Int { x ?? 0 }\n"
 
 [[step]]
 strata = ["parse", "old.st"]
