@@ -28,6 +28,10 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
   - `static_rung`: rung 1, one pass over formulas (ranges, nonzero, differences, lengths, Booleans, variants, one or two linear facts); `static_terms` reads terms as its formulas.
   - `ladder`: one obligation through the cache, rung 1 and rung 2.
   - `obligations`: the kinds of section 8.1, when a callee's body may be read, the vacuity checks; `verify`: the command's options, lines and counts.
+- `kernel/`: rung 3 of the verification ladder (SPEC.md section 8.5), written in the new language; its own package until it joins the compiler. `next0 run next/kernel` proves its goals and prints `expected.txt`.
+  - `kernel_core`: the trusted part. Terms, `infer`, `check`, `weak_head`, `convertible`, inductive types with recursors, the built-in equality, integers and integer axioms, and `define`, `declare`, `add_inductives`, `prove`.
+  - Untrusted, checked by it: `names` (terms written with names, the library's name table), `library` (connectives, equality's lemmas, natural numbers, lists), `rewrite` (normal forms and rewriting), `steps` (the proof steps of section 8.4 and `proven`), `linear_arithmetic` (the `arithmetic` procedure), `integers` (its lemmas), `main` (the tests).
+  - `GAPS.md`: what the new compiler refused or got wrong on the way.
 - `core/`: the interim core library in the new language (section 12.1's modules): `Int`, `Real`, the machine integers and two floats with their operators and conversions, the refinements of 12.2, the collections and strings. A built-in the language can't express yet is declared `?primitive`.
 - `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
