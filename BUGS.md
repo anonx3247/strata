@@ -259,8 +259,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: ast.bare_stmt (`_ => s`), ast.without_notes (`ImplDef(ImplDecl { ..i, … })` keeps `clauses` with their comments; `DeriveFnDef(x) => DeriveFnDef(x)`). Source: review front-end. Confidence: sure.
 - [ ] **`tests_it` ignores shadowing of `it`.** `IsExpr { value: Var("it"), .. } => true`, even inside a lambda whose parameter is named `it`. `check.narrowed_result` would then narrow on the wrong fact.
   Where: walk.tests_it. Source: review front-end. Confidence: possible.
-- [ ] **`let`/`for` patterns naming a removed variant still reject the edit.** Patterns outside `match` keep a removed variant and block the edit.
-  Where: edit. Source: ledger F7. Confidence: likely.
 - [ ] **The tree-sitter grammar doesn't know `decreases`.** Editors mis-highlight or mis-parse a `decreases` clause.
   Where: tree-sitter grammar. Source: ledger F10 (#461). Confidence: possible.
 - [ ] **A private std name imported while std is read as headers is "unknown variable".** With std read as precompiled headers (`edit` without `--as-given`), `from std.json use hex_digit` gives "unknown variable `hex_digit`": the header lacks the name, and `use_errors_from` drops "module `std.…` has no …". `strata check` names it as private.
