@@ -9,6 +9,9 @@ import re
 # (where: a regex on `who`; word; a regex on the line, or None; the new name)
 RULES = [
     # from: an index a range starts at -> start; where something comes from -> source
+    (r"^compiler:main$", "from", r"LogOptions", "start"),
+    (r"^runtime/", "from", r"str_replace|str_split\(s, from", "pattern"),
+    (r"^runtime/", "from", None, "start"),
     (r"^compiler:(highlight|binary|roots|resolve|diff|check)$", "from", None, "start"),
     (r"^compiler:checked$", "from", None, "starts"),
     (r"^std:(regex|http)$", "from", None, "start"),
@@ -70,6 +73,7 @@ RULES = [
     # holds
     (r"^compiler:derive$", "holds", None, "condition"),
     (r"", "holds", None, "holds_for"),
+    (r"^compiler:main$", "assumed", r"methods\.assumed", "is_assumed"),
     (r"^compiler:main$", "assumed", None, "assumed_by"),
     (r"", "assumed", None, "is_assumed"),
     # once
@@ -110,10 +114,25 @@ def keyword_use(word, line, col):
         return False
     if word == "from" and re.match(r"^\s*$", before) and re.match(r"^ [A-Za-z_][\w.]* use\b", after):
         return True
-    if word == "old" and re.match(r"^ +[A-Za-z_(]", after) and not re.match(r"^ +(is|or|and|in|as|else)\b", after):
+    if word == "old" and re.match(r"^ +[A-Za-z_(]", after) and not re.match(r"^ +(is|or|and|in|as|else|where|with|by|then)\b", after):
         return True
-    if word in ("race", "calc", "select", "supervised") and re.match(r"^ *\{", after):
+    if word in ("race", "calc", "select") and re.match(r"^ *\{", after):
         return True
-    if word == "supervised" and re.match(r"^ +[a-z]", after):
+    if word == "supervised" and re.match(r"^ +[a-z]", after) and not re.match(r"^ +(or|and|then)\b", after):
         return True
     return False
+
+# Modules whose names are keywords: (package folder, old module, new module).
+MODULE_RENAMES = [("compiler", "derive", "deriving"), ("examples/tasks", "model", "task_model"), ("tests/data/graph/tasks", "model", "task_model")]
+
+def module_rename(who, word, line, col):
+    """The new name of a module named `word` in an import on `line`, or None."""
+    before = line[:col - 1]
+    if not (re.match(r"^\s*(pub )?from $", before) or re.match(r"^\s*(pub )?use $", before)):
+        return None
+    return word
+
+def module_qualifier(who, word, line, col):
+    """Whether `word` on `line` is a module renamed with its file (MODULE_RENAMES), as a qualifier."""
+    after = line[col - 1 + len(word):]
+    return after.startswith(".") and any(who.startswith(p + ":") and word == old for p, old, _ in MODULE_RENAMES)
