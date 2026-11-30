@@ -16,6 +16,6 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
     - `types`: unification with the occurs check, subtyping, the stored expression of a type; `patterns`: exhaustiveness, in one place.
     - `state`: a module's names (section 5.3), the tables it fills, node making; `infer`: expressions, statements, patterns and types; `declare`: definitions, interfaces first and bodies after; `settle`: types and deferred targets put into the tree.
     - `laws`: the laws of section 3 as checks of a stored package; `dump`: a stored definition as lines; `elaborate_tests`: the tests.
-- `core/`: the interim core library in the new language (section 12.1's modules). A built-in the language can't express yet is declared `?primitive`.
+- `core/`: the interim core library in the new language (section 12.1's modules): `Int`, `Real`, the machine integers and two floats with their operators and conversions, the refinements of 12.2, the collections and strings. A built-in the language can't express yet is declared `?primitive`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
 - `examples/`: sample texts in the new language (`.st`), from SPEC.md's own examples, each a module that parses; `grammar.st` holds one of each form. The tests of `lex` and `parse_tests` read them.
