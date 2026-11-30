@@ -92,7 +92,7 @@ fn main(clock: SystemClock, net: Net) -> Result[(), NetError] {
   listener := net.listen("127.0.0.1", 0)!
   port := listener.port()!
   out := race {
-    serve(listener, handle) as e => [f"server stopped: {e}"],
+    serve(listener, handle, clock) as e => [f"server stopped: {e}"],
     calls(clock, net, port) as xs => xs,
   }
   for line in out {

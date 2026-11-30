@@ -84,7 +84,7 @@ Not yet expressed as contracts: `matches` with a pattern that isn't a valid regu
 
 `--emit-llvm` prints the IR instead. A program that `compiler/codegen` can't compile is an error that says why.
 
-**Optimization levels.** Programs are compiled unoptimized (`-O0`), the fastest to build. `--release` compiles at `-O2`, and `run` and `test` accept it too. Compile-time code and the probes that confirm counterexamples are always unoptimized, since they run once. `verify`'s fuzzing is always optimized, since its cases run many times. std's precompiled library is built once at `-O2`.
+**Optimization levels.** Programs are compiled unoptimized (`-O0`), the fastest to build. `--release` compiles at `-O2`, and `run` and `test` accept it too. Compile-time code and the probes that confirm counterexamples are always unoptimized, since they run once. `verify`'s fuzzing is always optimized, since its cases run many times. std's precompiled library is built once at `-O2`, by the first `run`, `build`, `test` or `check` that needs it. `verify` never builds it: it loads it when it is already made, and otherwise its fuzzed and compiled checks compile the std functions they call.
 
 **The runtime.** The runtime is linked in as a precompiled object. A release ships `runtime-lto.o`: runtime.c and core.rt in one module, optimized together at `-O3` by tools/release.sh, so a user's build never compiles it. Without it, runtime.c (C compiler, `-O2`) and core.rt (`-O2`) are each compiled once and cached.
 
