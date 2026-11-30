@@ -1,0 +1,14 @@
+# Lab trial 27's `web` (examples/web_live): nothing a page's code is given
+# reaches the page or its event stream unescaped. Hostile text, attribute
+# values, a key and a field's value stay in their place: no `<script`, no
+# line of an SSE event that isn't its own `data:` line, no carriage return.
+# Datastar's attributes (`data-on:…`, `data-bind`, `data-init`, …), `on…`
+# and `srcdoc` are refused when made at run time too.
+
+[[step]]
+strata = ["--file", "$ROOT/examples/web_live", "test", "security"]
+has = [
+  "✓ web: security: text, attribute values and field values can't leave their place in the page or the event stream",
+  "✓ web: security: a Datastar attribute or an `on` attribute made at run time is refused",
+  "2 passed, 0 failed",
+]
