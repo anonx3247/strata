@@ -13,3 +13,9 @@ strata = ["build", "program.strata", "--no-verify", "-o", "prog"]
 [[step]]
 run = ["./prog"]
 golden = "tests/data/build/expected/semantics_of_section_7.out"
+
+# the laws hold, and a `panic` is proven unreachable where the value fits
+[[step]]
+strata = ["--file", "program.strata", "verify", "euclidean,shift_back,shift_any,fits,safe,small,count,pick"]
+any_code = true
+has = ["✓ euclidean", "✓ shift_back", "✓ shift_any", "✓ fits", "✓ safe", "✓ small", "✓ count", "✗ pick", "panic: index checked by the caller"]

@@ -56,3 +56,27 @@ fn main() {
   conversions()
   print(pick([1, 2], 5))
 }
+/// `/` and `%` are Euclidean.
+pub fn euclidean(a: Int, b: Int) -> Bool
+  requires b != 0
+  ensures it {
+  a == b * (a / b) + a % b && 0 <= a % b && a % b < abs(b)
+}
+
+/// A negative count shifts the other way.
+pub fn shift_back(a: Int) -> Bool
+  ensures it {
+  a << -3 == a >> 3 && a >> -2 == a << 2
+}
+
+/// A shift count of any sign never fails.
+pub fn shift_any(a: I32, n: I32) -> I32 {
+  a << n
+}
+
+/// A conversion is `Ok` exactly in range, and keeps the value.
+pub fn fits(n: Int) -> Bool
+  ensures it {
+  (u8(n) is Ok) == (0 <= n && n <= 255)
+}
+
