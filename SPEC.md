@@ -52,7 +52,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 | group | keywords |
 |---|---|
 | definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `from` `as` `mock` `derive` `with` `blocking` `pure` `model` |
-| bindings | `mut` `cap` `comptime` |
+| bindings | `mut` `cap` `comptime` `move` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
 | tasks | `spawn` `scope` `await` `select` `race` `supervised` |
@@ -1656,7 +1656,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f.
 - No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
 - **Mutability belongs to the variable** (tried in the lab: #752, kept). A `mut` variable reaches everything it holds: its fields, its elements, their fields. There is no `mut` inside a type (`List[mut T]`) or a comprehension. Fields that must never change are kept so by the type's API, not by a mark.
 - `f(mut xs[i])` lends one element: it is taken out of the list when no other argument names the list, changed by the callee, and set back with `Index.set` after the call.
-- `Shared[T]` and `Weak[T]` are section 10's.
+- `Shared[T]` and `Weak[T]` are section 10's, and so is `Owned[T]` (section 10.7, to try in the lab), whose moves are written `move x` and checked by the same path analysis as section 9.3's duty to close.
 
 ### 6.12 Laws
 
@@ -1928,7 +1928,7 @@ race {
 
 ### 9.6 Values across tasks
 
-- A value given to a task (captured by `spawn`, sent on a channel, or given back by `await`) is copied, or moved when nothing else holds it, or shared when it is frozen (section 10).
+- A value given to a task (captured by `spawn`, sent on a channel, or given back by `await`) is copied, or moved when nothing else holds it, or shared when it is frozen (section 10). An `Owned[T]` given with `move` changes owner with no copy (section 10.7, to try).
 - No object is ever counted by two threads, so no count is atomic.
 - `strata run --copies` reports each copy made at a `spawn`, `send` or `await`, with its size and place.
 - Shared mutable state between tasks is an actor: one task owns the state and serves requests that arrive on a channel, one at a time, so no change is lost. Read-mostly state is published as frozen snapshots (section 10).
@@ -2228,7 +2228,28 @@ Tried in the lab (#752) and kept, to be built late: nothing in std or the compil
 - A cycle through strong `Shared` links is a type error naming the cycle and suggesting the `Weak` field; a link to many is preferred.
 - **What verification knows.** A snapshot is a valid value of `T`, refinement included, and the same until the next write. A write is a `mutate`, or a call that may reach one: "may write a `Shared[T]`" is inferred from bodies, since a handle copies and a `mut` mark on it doesn't cover every write. `mutate` must put back a valid `T`.
 
-### 10.7 Laws
+### 10.7 `Owned[T]` (to try in the lab)
+
+Decided in direction by the user (2026-11-30; IDEAS.md on #734), not yet tried. Counting stays the default. `Owned[T]` is ownership asked for on the few values that need it, as C++'s `unique_ptr` or Rust's `Box`: a borrow check on those values only.
+
+```strata
+buf: Owned[Bytes] := Owned(read_file(path)!)
+alias := buf                  // error: `buf` is `Owned`: write `move buf`
+total := checksum(buf)        // borrowed: buf is still yours
+compress(mut buf)             // changed in place
+tx.send(move buf)             // the receiving task owns it now, with no copy
+print(buf.len())              // error: `buf` was moved to `tx.send` on line 5
+```
+
+- An `Owned[T]` has one owner and no count word. It is never copied, only moved, and it is freed at its owner's last use: there is no `free` to write.
+- **Every move is written** `move x`: `y := move x`, `return move x`, `T { f: move x }`, `y = move x`, `tx.send(move x)`. `y := x` is an error at edit ("`x` is `Owned`: write `move x` to give it to `y`"). A use after a move is an error naming the line of the move. So the marks at a use are one family: plain borrows, `mut x` changes in place, `cap x` passes a capability, `move x` gives the value away.
+- "Moved, then used" is checked by the same path analysis as section 9.3's duty to close. Freeing in a set order stays `Resource`'s; there is no unchecked `free`.
+- **Between tasks:** a value moved into a `send` or a `spawn` changes owner with no copy and no `frozen`, and no two threads ever count it (section 9.6).
+- **Foreign memory:** C and GPU buffers, mapped files and handles can be `Owned`, with no count (section 11).
+- An `Owned[T]` goes only into a type itself declared owned. This first rule loosens if a real program needs it.
+- The trial measures the count operations left in hot paths after Perceus, and handing a large buffer between tasks as `Owned`, as `frozen` and as a copy.
+
+### 10.8 Laws
 
 Sketched, about running programs, proven against section 7's model with this section's memory.
 
@@ -2312,6 +2333,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - A `String` or `Bytes` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer.
 - A `CString` argument is the string copied with a NUL added. `CString` is core's `String where !it.contains("\0")`, so the call proves the string holds no NUL.
 - A string result of a known length comes back through `mut` parameters for its pointer and length. The C side keeps its buffer, which Strata copies.
+- **Foreign memory as `Owned`** (to try, section 10.7): a C or GPU buffer or a mapped file may be an `Owned[T]`, freed at its owner's last use with no count.
 - **Handles and `Resource`.** A handle is opaque: Strata passes it back and never frees it. A handle that must be freed implements core's `Resource` trait, whose one method is `close(self)`. Section 9.3's duty to close then applies to it: a block holding one must close it, return it or give it to a task on every path, and `edit` checks this. `Sender` is a `Resource` too.
 - **Marks.** `blocking` sends the calls to a helper thread (section 9.13). `pure` promises the function has no effect outside its result: no I/O, no global state, the same result for the same arguments. A function calling only `pure` externs can be pure (section 6.9). Neither mark is checked: each is the C author's promise, as `noalloc` is.
 - **Contracts.** An extern's `requires` are proven at each call, as any function's. Its `ensures` are trusted, and are listed by `strata verify --assumed`. `verify` fuzzes the `ensures` of `pure` externs only, against random arguments meeting the `requires`. It never runs any other extern, since it can't know what the C writes or deletes. A non-`pure` extern's `ensures` are checked after each call instead.
