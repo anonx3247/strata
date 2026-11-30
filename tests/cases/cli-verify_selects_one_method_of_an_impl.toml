@@ -10,9 +10,9 @@ into = "$TMP/"
 text = '''
 pub trait Counter {
   fn bump(self, n: Int) -> Int
-    ensures result > n
+    ensures it > n
   fn drop_one(self, n: Int) -> Int
-    ensures result < n
+    ensures it < n
 }
 
 pub type C = { k: Int }
