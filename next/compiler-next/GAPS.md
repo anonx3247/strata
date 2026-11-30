@@ -61,7 +61,7 @@ What `next check next/compiler-next` still refuses (42 problems, in `lex`, `walk
 7. **`all` over a range**: `all(0..len(xs), i -> xs[i] >= 0)` (`lex`: four invariants and refinements). `Range[Int]` has no `all`.
 8. **`repeat`**: `repeat("0", count)` (`lab_backend`: two calls). `String` has no `repeat`.
 9. **Bit operations on `Int`**: `&`, `^`, `<<`, `>>` (`sha256`: 14 problems; its words are `Int where it >= 0 && it < 4294967296`). `Int` has no `BitAnd`, `BitXor`, `Shl`, `Shr`.
-10. **The outside world** (`core.interim`): a program has no exit code, no error output, no environment variable, no working folder for `run_program`, and can't remove a file or make a folder. `main.st` prints its problems on standard output and has no `run` command.
+10. ~~The outside world~~: settled on `next-lab-gaps` (`core.interim` has error output, the environment, folders, a working folder for `run_program_in`; `main` gives the exit code). `main.st` uses them; it has no `test` and no `dump` command yet.
 
 ## What the lab code needed, and the script does
 

@@ -123,8 +123,17 @@ use lab_primitives.{
   primitives,
   native_names,
   is_integer_name,
-  prelude,
+  lab_prelude,
+  start_lines,
+  Ending,
+  EndsPlain,
+  EndsWithCode,
+  EndsWithResult,
 }
+
+use walk.{DefinitionNode}
+
+use nodes.{node_count}
 
 /// A parameter in lab text, and its default's.
 type ParameterText = { text: String, given: Option[String] }
@@ -175,6 +184,12 @@ type Printer = {
   references: List[Reference],
   pending: List[Pending],
   problems: List[Problem],
+  loops: Int,
+  leaving: Int,
+  leaves: Bool,
+  erasing: Bool,
+  alternative: Bool,
+  aliases: Dict[String, String],
 }
 
 /// The whole program as the printer reads it: every key's entry, every module
@@ -186,6 +201,9 @@ type Context = {
   prefixes: Dict[String, String],
   world: Dict[String, Bool],
   final: Bool,
+  refined: Dict[String, Expression],
+  testing: Bool,
+  own: String,
 }
 
 /// What a key names, and its lab name. `native` marks a core definition the
@@ -218,6 +236,24 @@ type Shape =
 /// A call or a use of `callee` in the code of `caller`.
 type Reference = { caller: String, callee: String }
 
+/// One condition of a chain of `&&`: an expression, or an `is` whose
+/// pattern binds for the conditions after it and for what the chain guards.
+type Conjunct =
+  | PlainConjunct { text: String }
+  | IsConjunct { subject: String, name: String, pattern: String, pending: List[Pending] }
+
+/// A default's lab text, and the lab names of its function's parameters
+/// when it reads one of them.
+type DefaultText = { text: String, reads: Bool, names: List[String] }
+
+/// A program that runs one test, the one whose position in `tests` is its
+/// first argument.
+pub type TestProgram = { pub text: String, pub tests: List[TestCase] }
+
+/// A test of the program's own package: its name, the lines of its `///`
+/// description, and the lab function it is printed as.
+pub type TestCase = { pub name: String, pub description: List[String], pub lab: String }
+
 /// What printing every definition gives.
 type Printed = {
   texts: List[String],
@@ -231,6 +267,7 @@ type Builder = {
   modules: Dict[String, Module],
   table: Dict[String, Primitive],
   natives: Dict[String, String],
+  refined: Dict[String, Expression],
 }
 
 /// The lab source text of a program: `packages` in dependency order, the
@@ -286,6 +323,7 @@ fn build_context(_packages: List[Package]) -> Context {
     modules,
     table,
     natives,
+    refined: Dict {},
   }
   for package in _packages {
     for item in package.modules {
@@ -307,6 +345,9 @@ fn build_context(_packages: List[Package]) -> Context {
     prefixes,
     world: b.world,
     final: false,
+    refined: b.refined,
+    testing: false,
+    own: own_package(_packages),
   }
 }
 
@@ -411,7 +452,13 @@ fn add_definition(
         }
       }
     },
-    TypeDefinition { is_distinct, value, .. } => {
+    TypeDefinition { is_distinct, type_parameters, value } => {
+      match value.form {
+        Refinement { base, .. } => if len(type_parameters) == 0 && !is_distinct {
+          mut _b.refined.insert(key, base)
+        },
+        _ => (),
+      }
       native := native_lab(_b, core, name)
       lab := native or {
         if value.form is (Hole { .. }) {
@@ -677,6 +724,15 @@ fn member_shape(_inner: Expression) -> Shape {
   }
 }
 
+/// The name of the program's own package: the last.
+fn own_package(_packages: List[Package]) -> String {
+  mut name := ""
+  for package in _packages {
+    name = package.name
+  }
+  name
+}
+
 fn print_program(_context: Context, _packages: List[Package]) -> Printed {
   mut texts: List[String] = []
   mut references: List[Reference] = []
@@ -715,6 +771,12 @@ fn new_printer(
     references: [],
     pending: [],
     problems: [],
+    loops: 0,
+    leaving: 0,
+    leaves: false,
+    erasing: false,
+    alternative: false,
+    aliases: Dict {},
   }
 }
 
@@ -765,10 +827,33 @@ fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
       }
       _ := take_index(mut _p)
       mut _p.current = key
+      mut _p.leaves = false
+      if _p.context.testing {
+        if _p.module.package != _p.context.own {
+          skip_expression(mut _p, body)
+          return []
+        }
+        mut _p.world = needs_world(_p, key)
+        inner := print_inner(mut _p, body)
+        return ["fn "
+          + test_lab(_p.prefix, _definition.id)
+          + "("
+          + if _p.world {
+            "world: Interim__World"
+          } else {
+            ""
+          }
+          + ") {\n"
+          + leaving_declaration(_p)
+          + inner
+          + "\n}\n"]
+      }
+      inner := print_inner(mut _p, body)
       ["test "
         + quoted(module_text(_p.module) + " " + name)
         + " {\n"
-        + print_inner(mut _p, body)
+        + leaving_declaration(_p)
+        + inner
         + "\n}\n"]
     },
     Constant { _type: declared, value } => {
@@ -997,11 +1082,11 @@ fn print_form(mut _p: Printer, _expression: Expression) -> String {
       for parameter in parameters {
         mut texts.push(print_parameter(mut _p, parameter).text)
       }
-      "(("
-        + join(texts, ", ")
-        + ") -> "
-        + print_expression(mut _p, body)
-        + ")"
+      kept_loops := _p.loops
+      mut _p.loops = 0
+      text := print_expression(mut _p, body)
+      mut _p.loops = kept_loops
+      "((" + join(texts, ", ") + ") -> " + text + ")"
     },
     Construct { named, value } => print_construct(mut _p, named, value),
     RecordLiteral { base, fields } => {
@@ -1032,13 +1117,20 @@ fn print_form(mut _p: Printer, _expression: Expression) -> String {
     } else {
       "return " + print_expression(mut _p, value)
     },
-    Break { loops } => if loops == 1 {
+    Break { loops } => if loops <= 1 {
       "break"
     } else {
-      unmapped(mut _p, "a `break` out of several loops")
+      mut _p.leaving = max(_p.leaving, loops - 1)
+      mut _p.leaves = true
+      "{\nleaving_0 = " + Display.text(loops - 1) + ";\nbreak\n}"
     },
     Continue => "continue",
-    And { left, right } => {
+    And { left, right } => if binds_in_chain(_expression) {
+      mut items: List[Conjunct] = []
+      collect_conjuncts(mut _p, left, mut items)
+      collect_conjuncts(mut _p, right, mut items)
+      "(" + chain_text(items, 0, "true", "false") + ")"
+    } else {
       a := print_expression(mut _p, left)
       "(" + a + " && " + print_expression(mut _p, right) + ")"
     },
@@ -1092,11 +1184,22 @@ fn print_form(mut _p: Printer, _expression: Expression) -> String {
     },
     Refinement { base, predicate } => {
       a := print_expression(mut _p, base)
-      "(" + a + " where " + print_expression(mut _p, predicate) + ")"
+      b := print_expression(mut _p, predicate)
+      if _p.erasing {
+        a
+      } else {
+        "(" + a + " where " + b + ")"
+      }
     },
     TypeApplication { generic, arguments } => {
       a := print_expression(mut _p, generic)
-      a + "[" + join(print_all(mut _p, arguments), ", ") + "]"
+      kept := _p.erasing
+      if a == "Dict" {
+        mut _p.erasing = true
+      }
+      texts := print_all(mut _p, arguments)
+      mut _p.erasing = kept
+      a + "[" + join(texts, ", ") + "]"
     },
     Hole { choices } => {
       for choice in choices {
@@ -1231,6 +1334,12 @@ fn local_name(_p: Printer, _index: Int) -> String {
 /// A use of a definition as a value.
 fn print_global(mut _p: Printer, _expression: Expression, _key: Key) -> String {
   text := key_text(_key)
+  if _p.erasing {
+    match get(_p.context.refined, text) {
+      Some(base) => return type_text(mut _p, base) or "()",
+      None => (),
+    }
+  }
   match get(_p.context.entries, text) {
     Some(entry) => match entry.kind {
       FunctionEntry { primitive, .. } => {
@@ -1267,6 +1376,20 @@ fn print_global(mut _p: Printer, _expression: Expression, _key: Key) -> String {
       _ => lab_of(mut _p, _key),
     },
     None => unmapped(mut _p, "the name " + text + ", which nothing defines,"),
+  }
+}
+
+/// A type that is not a node of the definition (a `typed` field), printed
+/// without numbering it.
+fn type_text(mut _p: Printer, _typed: Option[Expression]) -> Option[String] {
+  match _typed {
+    Some(expression) => {
+      mut scratch := _p
+      text := print_expression(mut scratch, expression)
+      mut _p.problems = scratch.problems
+      text
+    },
+    None => None,
   }
 }
 
@@ -1319,20 +1442,6 @@ fn lambda_parameters(
     )
   }
   LambdaParameters { _type: join(declared, ", "), names }
-}
-
-/// A type that is not a node of the definition (a `typed` field), printed
-/// without numbering it.
-fn type_text(mut _p: Printer, _typed: Option[Expression]) -> Option[String] {
-  match _typed {
-    Some(expression) => {
-      mut scratch := _p
-      text := print_expression(mut scratch, expression)
-      mut _p.problems = scratch.problems
-      text
-    },
-    None => None,
-  }
 }
 
 /// A call of a function in lab text; `values` are the arguments in parameter
@@ -1491,6 +1600,9 @@ fn print_call(
         Some(entry) => match entry.kind {
           FunctionEntry { parameters, home, .. } => {
             mut ordered: List[String] = []
+            mut given: List[Bool] = []
+            mut reading := false
+            mut names: List[String] = []
             mut matched := 0
             mut position := 0
             for parameter in parameters {
@@ -1502,11 +1614,22 @@ fn print_call(
                 }
               }
               match found {
-                Some(value) => mut ordered.push(value),
-                None => if parameter.has_default {
-                  mut ordered.push(default_text(mut _p, home, position))
-                } else {
-                  mut ordered.push("")
+                Some(value) => {
+                  mut ordered.push(value)
+                  mut given.push(true)
+                },
+                None => {
+                  if parameter.has_default {
+                    left_out := default_text(mut _p, home, position)
+                    if left_out.reads {
+                      reading = true
+                      names = left_out.names
+                    }
+                    mut ordered.push(left_out.text)
+                  } else {
+                    mut ordered.push("")
+                  }
+                  mut given.push(false)
                 },
               }
               position += 1
@@ -1521,7 +1644,19 @@ fn print_call(
                 )
               }
             }
-            call_text(mut _p, text, entry, ordered)
+            if reading && matched == len(values) {
+              reading_call(
+                mut _p,
+                text,
+                entry,
+                parameters,
+                ordered,
+                given,
+                names,
+              )
+            } else {
+              call_text(mut _p, text, entry, ordered)
+            }
           },
           OtherEntry => unmapped(mut _p, "a call of a trait's own method"),
           _ => unmapped(
@@ -1550,7 +1685,7 @@ fn print_call(
 
 /// The default of the parameter at `position` of the function at `home`,
 /// printed for a call that leaves it out.
-fn default_text(mut _p: Printer, _home: Home, _position: Int) -> String {
+fn default_text(mut _p: Printer, _home: Home, _position: Int) -> DefaultText {
   mut q := new_printer(
     _p.context,
     get(_p.context.modules, module_text(_home.module)) or _p.source,
@@ -1568,25 +1703,122 @@ fn default_text(mut _p: Printer, _home: Home, _position: Int) -> String {
         if contains(text, "(world") {
           require_world(mut _p)
         }
-        for name in values(q.binders) {
-          if contains(text, name) {
-            report(
-              mut _p,
-              "a default that reads another parameter is not mapped to lab code",
-            )
+        mut names: List[String] = []
+        mut reads := false
+        for parameter in header.parameters {
+          name := parameter_name(parameter)
+          mut names.push(name)
+          if mentions(text, name) {
+            reads = true
           }
         }
-        text
+        DefaultText { text, reads, names }
       },
-      None => unmapped(
+      None => DefaultText { text: unmapped(
         mut _p,
         "a call that leaves out a parameter with no default",
-      ),
+      ), reads: false, names: [] },
     },
-    None => unmapped(
+    None => DefaultText { text: unmapped(
       mut _p,
       "a call of a function whose definition was not found",
-    ),
+    ), reads: false, names: [] },
+  }
+}
+
+/// The name of a parameter printed as `name: T` or `mut name: T`.
+fn parameter_name(_text: String) -> String {
+  start := if starts_with(_text, "mut ") {
+    4
+  } else {
+    0
+  }
+  mut end := start
+  while end < byte_len(_text) && Int(byte_at(_text, end)) != 58 {
+    end += 1
+  }
+  slice(_text, start, end)
+}
+
+/// Whether `text` holds the word `name`: with no letter, digit or `_` on
+/// either side.
+fn mentions(_text: String, _name: String) -> Bool {
+  count := byte_len(_name)
+  if count == 0 {
+    return false
+  }
+  mut at := 0
+  while at + count <= byte_len(_text) {
+    if slice(_text, at, at + count) == _name
+      && (at == 0 || !is_word_byte(Int(byte_at(_text, at - 1))))
+      && (at + count == byte_len(_text)
+        || !is_word_byte(Int(byte_at(_text, at + count)))) {
+      return true
+    }
+    at += 1
+  }
+  false
+}
+
+fn is_word_byte(_byte: Int) -> Bool {
+  _byte == 95
+    || _byte >= 48 && _byte <= 57
+    || _byte >= 65 && _byte <= 90
+    || _byte >= 97 && _byte <= 122
+}
+
+/// A call whose defaults read other parameters: the arguments given are
+/// bound to the parameters' names first, each default after them, in
+/// parameter order.
+fn reading_call(
+  mut _p: Printer,
+  _key: String,
+  _entry: Entry,
+  _parameters: List[ParameterEntry],
+  _ordered: List[String],
+  _given: List[Bool],
+  _names: List[String],
+) -> String {
+  mut bound: List[String] = []
+  mut values: List[String] = []
+  mut defaults := ""
+  mut position := 0
+  for parameter in _parameters {
+    name := get(_names, position) or "parameter"
+    value := get(_ordered, position) or ""
+    if get(_given, position) or false {
+      if parameter.mode is Mutable {
+        report(
+          mut _p,
+          "a default that reads another parameter, in a call with a `mut` argument, is not mapped to lab code",
+        )
+      }
+      mut bound.push(name)
+      mut values.push(value)
+    } else {
+      defaults = defaults + name + " := " + value + ";\n"
+    }
+    position += 1
+  }
+  inner := "{\n" + defaults + call_text(mut _p, _key, _entry, _names) + "\n}"
+  if len(bound) == 0 {
+    inner
+  } else if len(bound) == 1 {
+    "(match "
+      + join(values, ", ")
+      + " { "
+      + join(bound, ", ")
+      + " => "
+      + inner
+      + " })"
+  } else {
+    "(match ("
+      + join(values, ", ")
+      + ") { ("
+      + join(bound, ", ")
+      + ") => "
+      + inner
+      + " })"
   }
 }
 
@@ -1799,14 +2031,28 @@ fn print_statement(mut _p: Printer, _statement: Statement) -> String {
       target + " = " + print_expression(mut _p, value) + ";"
     },
     While { condition, invariants, _decreases: decreasing, body } => {
-      tested_text := print_expression(mut _p, condition)
-      clauses := print_loop_clauses(mut _p, invariants, decreasing, true)
+      chained := binds_in_chain(condition)
+      mut items: List[Conjunct] = []
+      mut tested_text := "true"
+      if chained {
+        collect_conjuncts(mut _p, condition, mut items)
+      } else {
+        tested_text = print_expression(mut _p, condition)
+      }
+      clauses := print_loop_clauses(mut _p, invariants, decreasing, !chained)
+      kept_leaving := _p.leaving
+      mut _p.leaving = 0
+      mut _p.loops += 1
+      inner := print_inner(mut _p, body)
+      mut _p.loops -= 1
+      after := leave_after(mut _p, kept_leaving)
       "while "
         + tested_text
         + clauses
         + " {\n"
-        + print_inner(mut _p, body)
+        + chain_text(items, 0, inner, "break")
         + "\n};"
+        + after
     },
     For { pattern, iterable, invariants, _decreases: decreasing, body, .. } => {
       kept := _p.pending
@@ -1831,18 +2077,21 @@ fn print_statement(mut _p: Printer, _statement: Statement) -> String {
         printed
       }
       clauses := print_loop_clauses(mut _p, invariants, decreasing, false)
+      kept_leaving := _p.leaving
+      mut _p.leaving = 0
+      mut _p.loops += 1
+      inner := print_inner(mut _p, body)
+      mut _p.loops -= 1
+      after := leave_after(mut _p, kept_leaving)
       "for "
         + pattern_text
         + " in "
         + source
         + clauses
         + " {\n"
-        + wrap(
-          pending,
-          print_inner(mut _p, body),
-          "panic(\"no match arm\")",
-        )
+        + wrap(pending, inner, "panic(\"no match arm\")")
         + "\n};"
+        + after
     },
     Assert { condition, proof } => {
       tested_text := print_expression(mut _p, condition)
@@ -1975,7 +2224,20 @@ fn print_pattern(mut _p: Printer, _pattern: Pattern, _top: Bool) -> String {
     },
     Binding { mutable } => {
       index := take_index(mut _p)
-      name := local_name(_p, index)
+      mut name := local_name(_p, index)
+      if _p.alternative {
+        written := get(
+          _p.source.local_names,
+          NodeKey { definition: _p.definition, node: index },
+        ) or ""
+        match get(_p.aliases, written) {
+          Some(first) => {
+            name = first
+            mut _p.binders.insert(index, first)
+          },
+          None => mut _p.aliases.insert(written, name),
+        }
+      }
       if mutable {
         annotation := type_text(mut _p, _pattern._type)
         mut _p.pending.push(
@@ -1999,20 +2261,54 @@ fn print_pattern(mut _p: Printer, _pattern: Pattern, _top: Bool) -> String {
       text
     },
     RecordPattern { fields, rest } => {
-      name := match _pattern._type {
+      mut nominal: Option[String] = None
+      match _pattern._type {
         Some(typed) => match typed.form {
-          Global { key } => lab_of(mut _p, key),
-          TypeApplication { generic, .. } => match generic.form {
-            Global { key } => lab_of(mut _p, key),
-            _ => unmapped(mut _p, "a pattern of a structural record"),
+          Global { key } => {
+            nominal = lab_of(mut _p, key)
           },
-          _ => unmapped(mut _p, "a pattern of a structural record"),
+          TypeApplication { generic, .. } => match generic.form {
+            Global { key } => {
+              nominal = lab_of(mut _p, key)
+            },
+            _ => (),
+          },
+          _ => (),
         },
-        None => unmapped(mut _p, "a record pattern with no type"),
+        None => (),
       }
-      text := name + " " + print_field_patterns(mut _p, fields, rest)
-      _ := take_index(mut _p)
-      text
+      match nominal {
+        Some(name) => {
+          text := name + " " + print_field_patterns(mut _p, fields, rest)
+          _ := take_index(mut _p)
+          text
+        },
+        None => {
+          kept := _p.pending
+          mut _p.pending = []
+          mut names: List[String] = []
+          mut texts: List[String] = []
+          for field in fields {
+            mut names.push(field_name(_p, field.field))
+            mut texts.push(print_pattern(mut _p, field.pattern, false))
+          }
+          inner := _p.pending
+          index := take_index(mut _p)
+          variable := "record_" + Display.text(index)
+          mut reads: List[Pending] = []
+          for (name, text) in zip(names, texts) {
+            if text != "_" {
+              mut reads.push(
+                PendingStatement {
+                  text: text + " := " + variable + "." + name + ";",
+                },
+              )
+            }
+          }
+          mut _p.pending = kept + reads + inner
+          variable
+        },
+      }
     },
     ListPattern { elements, rest } => {
       mut texts: List[String] = []
@@ -2074,10 +2370,16 @@ fn print_pattern(mut _p: Printer, _pattern: Pattern, _top: Bool) -> String {
       }
     },
     Alternatives { patterns } => {
+      kept_alternative := _p.alternative
+      kept_aliases := _p.aliases
+      mut _p.alternative = true
+      mut _p.aliases = Dict {}
       mut texts: List[String] = []
       for alternative in patterns {
         mut texts.push(print_pattern(mut _p, alternative, _top))
       }
+      mut _p.alternative = kept_alternative
+      mut _p.aliases = kept_aliases
       _ := take_index(mut _p)
       join(texts, " | ")
     },
@@ -2135,145 +2437,13 @@ fn print_field_patterns(
   "{ " + join(parts, ", ") + " }"
 }
 
-fn print_loop_clauses(
-  mut _p: Printer,
-  _invariants: List[Expression],
-  _decreasing: List[Expression],
-  _measured: Bool,
-) -> String {
-  mut text := ""
-  for invariant_clause in _invariants {
-    text = text
-      + "\n  invariant "
-      + print_expression(mut _p, invariant_clause)
-  }
-  measures := print_all(mut _p, _decreasing)
-  if _measured && len(measures) == 1 {
-    text = text + "\n  decreases " + join(measures, ", ")
-  }
-  if _measured && len(measures) > 1 {
-    text = text + "\n  decreases (" + join(measures, ", ") + ")"
-  }
-  text
-}
-
-/// An expression as the inside of a lab block: a block's statements and
-/// result, or the expression itself; nothing for `()`.
-fn print_inner(mut _p: Printer, _expression: Expression) -> String {
+/// Whether a chain of `&&` (or one condition) holds an `is` whose pattern
+/// binds.
+fn binds_in_chain(_expression: Expression) -> Bool {
   match _expression.form {
-    Block { statements, result } => {
-      text := print_block(mut _p, statements, result)
-      _ := take_index(mut _p)
-      text
-    },
-    _ => {
-      text := print_compound(mut _p, _expression)
-      if unit_value(_expression) {
-        ""
-      } else {
-        text
-      }
-    },
-  }
-}
-
-fn unit_value(_expression: Expression) -> Bool {
-  match _expression.form {
-    Tuple { elements } => len(elements) == 0,
+    And { left, right } => binds_in_chain(left) || binds_in_chain(right),
+    Is { pattern, .. } => pattern_binds(pattern),
     _ => false,
-  }
-}
-
-/// `inner` after what the patterns' `pending` items ask: each statement
-/// before it, each narrowing around it. `fallback` is the value when a
-/// narrowing fails.
-fn wrap(_pending: List[Pending], _inner: String, _fallback: String) -> String {
-  mut text := _inner
-  for item in reversed(_pending) {
-    match item {
-      PendingStatement { text: statement } => {
-        text = statement + "\n" + text
-      },
-      PendingNarrow { variable, narrowed, binding } => {
-        bound := if binding == "" {
-          ""
-        } else {
-          "let "
-            + binding
-            + ": "
-            + narrowed
-            + " = "
-            + variable
-            + ";\n"
-        }
-        text = "match "
-          + variable
-          + " { "
-          + narrowed
-          + " => {\n"
-          + bound
-          + text
-          + "\n}, _ => "
-          + _fallback
-          + " }"
-      },
-    }
-  }
-  text
-}
-
-fn print_evaluate(mut _p: Printer, _value: Expression) -> String {
-  text := print_compound(mut _p, _value)
-  plain := match _value.form {
-    Return { .. } => true,
-    Break { .. } => true,
-    Continue => true,
-    _ => _value._type is None
-      || unit_type(_value._type)
-      || lab_type_is(_p, _value._type, "Never"),
-  }
-  if plain {
-    text + ";"
-  } else {
-    "_ := " + text + ";"
-  }
-}
-
-fn unit_type(_typed: Option[Expression]) -> Bool {
-  match _typed {
-    Some(expression) => match expression.form {
-      TupleType { elements } => len(elements) == 0,
-      _ => false,
-    },
-    None => false,
-  }
-}
-
-fn print_if(
-  mut _p: Printer,
-  _condition: Expression,
-  _then: Expression,
-  _otherwise: Expression,
-) -> String {
-  match _condition.form {
-    Is { subject, pattern } => if pattern_binds(pattern) {
-      return print_if_is(mut _p, subject, pattern, _then, _otherwise)
-    },
-    _ => (),
-  }
-  tested_text := print_expression(mut _p, _condition)
-  first := print_inner(mut _p, _then)
-  second := print_inner(mut _p, _otherwise)
-  if unit_value(_otherwise) {
-    "if " + tested_text + " {\n" + first + "\n}"
-  } else {
-    "if "
-      + tested_text
-      + " {\n"
-      + first
-      + "\n} else {\n"
-      + second
-      + "\n}"
   }
 }
 
@@ -2326,41 +2496,151 @@ fn pattern_binds(_pattern: Pattern) -> Bool {
   }
 }
 
-/// `if subject is pattern { then } else { otherwise }` where the pattern
-/// binds: a lab `match` of two arms.
-fn print_if_is(
+/// The conditions of a chain of `&&`, in order, each printed as its nodes
+/// are numbered.
+fn collect_conjuncts(
   mut _p: Printer,
-  _subject: Expression,
-  _pattern: Pattern,
-  _then: Expression,
-  _otherwise: Expression,
+  _expression: Expression,
+  mut _items: List[Conjunct],
+) {
+  match _expression.form {
+    And { left, right } => {
+      collect_conjuncts(mut _p, left, mut _items)
+      collect_conjuncts(mut _p, right, mut _items)
+      _ := take_index(mut _p)
+    },
+    Is { subject, pattern } => if pattern_binds(pattern) {
+      subject_text := print_expression(mut _p, subject)
+      name := "matched_" + Display.text(_p.next)
+      kept := _p.pending
+      kept_matched := _p.matched
+      mut _p.pending = []
+      mut _p.matched = name
+      pattern_text := print_pattern(mut _p, pattern, true)
+      pending := _p.pending
+      mut _p.pending = kept
+      mut _p.matched = kept_matched
+      _ := take_index(mut _p)
+      mut _items.push(
+        IsConjunct {
+          subject: subject_text,
+          name,
+          pattern: pattern_text,
+          pending,
+        },
+      )
+    } else {
+      mut _items.push(
+        PlainConjunct { text: print_expression(mut _p, _expression) },
+      )
+    },
+    _ => mut _items.push(
+      PlainConjunct { text: print_expression(mut _p, _expression) },
+    ),
+  }
+}
+
+fn print_loop_clauses(
+  mut _p: Printer,
+  _invariants: List[Expression],
+  _decreasing: List[Expression],
+  _measured: Bool,
 ) -> String {
-  subject_text := print_expression(mut _p, _subject)
-  name := "matched_" + Display.text(_p.next)
-  kept := _p.pending
-  kept_matched := _p.matched
-  mut _p.pending = []
-  mut _p.matched = name
-  pattern_text := print_pattern(mut _p, _pattern, true)
-  pending := _p.pending
-  mut _p.pending = kept
-  mut _p.matched = kept_matched
-  _ := take_index(mut _p)
-  first := print_inner(mut _p, _then)
-  second := print_inner(mut _p, _otherwise)
-  assemble_match(subject_text, name, [ArmText {
-    pattern: pattern_text,
-    pending,
-    condition: None,
-    body: first,
-    irrefutable: false,
-  }, ArmText {
-    pattern: "_",
-    pending: [],
-    condition: None,
-    body: second,
-    irrefutable: true,
-  }])
+  mut text := ""
+  for invariant_clause in _invariants {
+    text = text
+      + "\n  invariant "
+      + print_expression(mut _p, invariant_clause)
+  }
+  measures := print_all(mut _p, _decreasing)
+  if _measured && len(measures) == 1 {
+    text = text + "\n  decreases " + join(measures, ", ")
+  }
+  if _measured && len(measures) > 1 {
+    text = text + "\n  decreases (" + join(measures, ", ") + ")"
+  }
+  text
+}
+
+/// An expression as the inside of a lab block: a block's statements and
+/// result, or the expression itself; nothing for `()`.
+fn print_inner(mut _p: Printer, _expression: Expression) -> String {
+  match _expression.form {
+    Block { statements, result } => {
+      text := print_block(mut _p, statements, result)
+      _ := take_index(mut _p)
+      text
+    },
+    _ => {
+      text := print_compound(mut _p, _expression)
+      if unit_value(_expression) {
+        ""
+      } else {
+        text
+      }
+    },
+  }
+}
+
+fn unit_value(_expression: Expression) -> Bool {
+  match _expression.form {
+    Tuple { elements } => len(elements) == 0,
+    _ => false,
+  }
+}
+
+/// After a loop: what leaves the loop around it too, when a `break` inside
+/// asked to leave several. `kept` is what the loops around already carry.
+fn leave_after(mut _p: Printer, _kept: Int) -> String {
+  escaping := _p.leaving
+  mut _p.leaving = max(_kept, escaping - 1)
+  if escaping <= 0 {
+    ""
+  } else if _p.loops > 0 {
+    "\nif leaving_0 > 0 {\nleaving_0 = leaving_0 - 1;\nbreak\n};"
+  } else {
+    report(
+      mut _p,
+      "a `break` out of more loops than are around it is not mapped to lab code",
+    )
+    ""
+  }
+}
+
+/// `then` when every condition from `from` on holds, else `otherwise`: an
+/// `if` for an expression, a lab `match` of two arms for an `is` that binds,
+/// each around the conditions after it.
+fn chain_text(
+  _items: List[Conjunct],
+  _from: Int,
+  _then: String,
+  _otherwise: String,
+) -> String {
+  match get(_items, _from) {
+    None => _then,
+    Some(item) => match item {
+      PlainConjunct { text } => "if "
+        + text
+        + " {\n"
+        + chain_text(_items, _from + 1, _then, _otherwise)
+        + "\n} else {\n"
+        + _otherwise
+        + "\n}",
+      IsConjunct { subject, name, pattern, pending } => assemble_match(subject, name, [ArmText {
+        pattern,
+        pending,
+        condition: None,
+        body: chain_text(_items, _from + 1, _then, _otherwise),
+        irrefutable: false,
+      }, ArmText {
+        pattern: "_",
+        pending: [],
+        condition: None,
+        body: _otherwise,
+        irrefutable: true,
+      }]),
+    },
+  }
 }
 
 /// A lab `match` of `subject`, named `name` where an arm needs to match it
@@ -2441,6 +2721,100 @@ fn narrows(_pending: List[Pending]) -> Bool {
   found
 }
 
+/// `inner` after what the patterns' `pending` items ask: each statement
+/// before it, each narrowing around it. `fallback` is the value when a
+/// narrowing fails.
+fn wrap(_pending: List[Pending], _inner: String, _fallback: String) -> String {
+  mut text := _inner
+  for item in reversed(_pending) {
+    match item {
+      PendingStatement { text: statement } => {
+        text = statement + "\n" + text
+      },
+      PendingNarrow { variable, narrowed, binding } => {
+        bound := if binding == "" {
+          ""
+        } else {
+          "let "
+            + binding
+            + ": "
+            + narrowed
+            + " = "
+            + variable
+            + ";\n"
+        }
+        text = "match "
+          + variable
+          + " { "
+          + narrowed
+          + " => {\n"
+          + bound
+          + text
+          + "\n}, _ => "
+          + _fallback
+          + " }"
+      },
+    }
+  }
+  text
+}
+
+fn print_evaluate(mut _p: Printer, _value: Expression) -> String {
+  text := print_compound(mut _p, _value)
+  plain := match _value.form {
+    Return { .. } => true,
+    Break { .. } => true,
+    Continue => true,
+    _ => _value._type is None
+      || unit_type(_value._type)
+      || lab_type_is(_p, _value._type, "Never"),
+  }
+  if plain {
+    text + ";"
+  } else {
+    "_ := " + text + ";"
+  }
+}
+
+fn unit_type(_typed: Option[Expression]) -> Bool {
+  match _typed {
+    Some(expression) => match expression.form {
+      TupleType { elements } => len(elements) == 0,
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+fn print_if(
+  mut _p: Printer,
+  _condition: Expression,
+  _then: Expression,
+  _otherwise: Expression,
+) -> String {
+  if binds_in_chain(_condition) {
+    mut items: List[Conjunct] = []
+    collect_conjuncts(mut _p, _condition, mut items)
+    first := print_inner(mut _p, _then)
+    second := print_inner(mut _p, _otherwise)
+    return chain_text(items, 0, first, second)
+  }
+  tested_text := print_expression(mut _p, _condition)
+  first := print_inner(mut _p, _then)
+  second := print_inner(mut _p, _otherwise)
+  if unit_value(_otherwise) {
+    "if " + tested_text + " {\n" + first + "\n}"
+  } else {
+    "if "
+      + tested_text
+      + " {\n"
+      + first
+      + "\n} else {\n"
+      + second
+      + "\n}"
+  }
+}
+
 fn print_match(
   mut _p: Printer,
   _subject: Expression,
@@ -2455,8 +2829,21 @@ fn print_match(
   kept := _p.matched
   mut _p.matched = given
   mut texts: List[ArmText] = []
+  mut total := false
   for arm in _arms {
     mut texts.push(print_arm(mut _p, arm))
+    total = arm.condition is None && takes_all(arm.pattern)
+  }
+  if !total && narrowed_tuple(_p, _subject._type) {
+    mut texts.push(
+      ArmText {
+        pattern: "_",
+        pending: [],
+        condition: None,
+        body: "panic(\"no match arm\")",
+        irrefutable: true,
+      },
+    )
   }
   mut _p.matched = kept
   text := assemble_match(subject_text, given, texts)
@@ -2496,6 +2883,54 @@ fn print_arm(mut _p: Printer, _arm: Arm) -> ArmText {
     condition,
     body,
     irrefutable: _arm.pattern.form is Wildcard || _arm.pattern.form is (Binding { .. }),
+  }
+}
+
+/// Whether a pattern takes every value: `_`, a name, or a tuple of them.
+fn takes_all(_pattern: Pattern) -> Bool {
+  match _pattern.form {
+    Wildcard => true,
+    Binding { .. } => true,
+    TuplePattern { elements } => {
+      mut every := true
+      for element in elements {
+        if !takes_all(element) {
+          every = false
+        }
+      }
+      every
+    },
+    _ => false,
+  }
+}
+
+/// Whether a match's subject is a tuple with a value known by its member:
+/// the lab reads the member's whole sum there.
+fn narrowed_tuple(_p: Printer, _typed: Option[Expression]) -> Bool {
+  match _typed {
+    Some(expression) => match expression.form {
+      TupleType { elements } => {
+        mut found := false
+        for element in elements {
+          head := match element.form {
+            TypeApplication { generic, .. } => generic,
+            _ => element,
+          }
+          match head.form {
+            Global { key } => match get(_p.context.entries, key_text(key)) {
+              Some(entry) => if entry.kind is (MemberEntry { .. }) || entry.kind is AtomEntry {
+                found = true
+              },
+              None => (),
+            },
+            _ => (),
+          }
+        }
+        found
+      },
+      _ => false,
+    },
+    None => false,
   }
 }
 
@@ -2601,8 +3036,11 @@ fn finish_functions(
       } else {
         mut _p.current = header.key
         mut _p.world = needs_world(_p, header.key)
+        mut _p.leaves = false
         text := print_inner(mut _p, expression)
-        mut out.push(function_text(_p, header, text))
+        mut out.push(
+          function_text(_p, header, leaving_declaration(_p) + text),
+        )
       },
       None => (),
     }
@@ -2658,6 +3096,16 @@ fn generics_text(_names: List[String]) -> String {
     ""
   } else {
     "[" + join(_names, ", ") + "]"
+  }
+}
+
+/// The variable a `break` out of several loops counts in, declared where
+/// the body printed has one.
+fn leaving_declaration(_p: Printer) -> String {
+  if _p.leaves {
+    "mut leaving_0: Int = 0;\n"
+  } else {
+    ""
   }
 }
 
@@ -2751,6 +3199,11 @@ fn print_member(mut _p: Printer, _member: Expression) -> String {
   }
 }
 
+/// The lab function a test is printed as in a program that runs tests.
+fn test_lab(_prefix: String, _id: Int) -> String {
+  _prefix + "__test_" + Display.text(_id)
+}
+
 /// `world` with every function that calls one in it, through `edges` (caller,
 /// callee), until nothing is added.
 fn close_world(
@@ -2810,7 +3263,14 @@ fn find_main(
                 } else {
                   lab + "()"
                 }
-                return prelude(call, !unit_type(result))
+                ending := if unit_type(result) {
+                  EndsPlain
+                } else if head_name(_context.modules, result) == "Result" {
+                  EndsWithResult { code: !holds_unit(result) }
+                } else {
+                  EndsWithCode
+                }
+                return lab_prelude(start_lines(call, ending))
               },
               _ => (),
             }
@@ -2828,5 +3288,80 @@ fn find_main(
       position: 0,
       message: "lab backend: no package",
     },
+  }
+}
+
+/// Whether a type applied to arguments has `()` as its first.
+fn holds_unit(_applied: Expression) -> Bool {
+  match _applied.form {
+    TypeApplication { arguments, .. } => {
+      for argument in arguments {
+        return unit_type(argument)
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+/// The lab source text of a program that runs the tests of the program's
+/// own package, those whose name holds `filter`: given a test's position as
+/// its first argument, it runs that test and exits with 0; a failed `assert`
+/// ends it as the lab ends a program that faults.
+pub fn emit_tests(
+  _packages: List[Package],
+  _filter: String,
+) -> Result[TestProgram, List[Problem]] {
+  context := Context { ...build_context(_packages), testing: true }
+  first := print_program(context, _packages)
+  closed := Context {
+    ...context,
+    world: close_world(context.world, first.references),
+    final: true,
+  }
+  second := print_program(closed, _packages)
+  if len(second.problems) > 0 {
+    return second.problems
+  }
+  mut tests: List[TestCase] = []
+  mut lines := "  let chosen: String = get(process.args(), 0) or \"\";\n"
+  for package in _packages {
+    if package.name == closed.own {
+      for item in package.modules {
+        prefix := get(closed.prefixes, module_text(item.path)) or ""
+        for definition in item.module.definitions {
+          name := get(item.module.names, definition.id) or ""
+          if definition.form is (Test { .. }) && contains(name, _filter) {
+            key := key_text(Key { module: item.path, id: definition.id })
+            lab := test_lab(prefix, definition.id)
+            call := if contains(closed.world, key) {
+              lab + "(world)"
+            } else {
+              lab + "()"
+            }
+            lines = lines
+              + "  if chosen == \""
+              + Display.text(len(tests))
+              + "\" {\n    "
+              + call
+              + "\n  };\n"
+            mut tests.push(
+              TestCase {
+                name: join(item.path.path, ".") + "." + name,
+                description: get(item.module.docs, NodeKey {
+                  definition: definition.id,
+                  node: node_count(DefinitionNode(definition)) - 1,
+                }) or [],
+                lab,
+              },
+            )
+          }
+        }
+      }
+    }
+  }
+  TestProgram {
+    text: lab_prelude(lines + "  0\n") + "\n" + join(second.texts, "\n"),
+    tests,
   }
 }

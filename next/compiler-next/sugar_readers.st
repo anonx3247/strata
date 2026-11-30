@@ -1160,13 +1160,13 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
   if is_unwrapping_arm(_site, first, "Some")
     && is_none_pattern(_site, second.arm.pattern) {
     return match second.arm.body.form {
-      Block { .. } => Some(Handled {
+      Block { .. } => Handled {
         subject,
         keyword: "or",
         binder: None,
         fallback: FallbackBlock(body),
         marked: is_marked(_site, subject),
-      }),
+      },
       _ => None,
     }
   }
@@ -1180,13 +1180,13 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
       }
       match inner.form {
         Wildcard => match second.arm.body.form {
-          Block { .. } => Some(Handled {
+          Block { .. } => Handled {
             subject,
             keyword: "except",
             binder: None,
             fallback: FallbackBlock(body),
             marked: is_marked(_site, subject),
-          }),
+          },
           _ => None,
         },
         Binding { mutable } => {
@@ -1196,13 +1196,13 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
           match local_name(_site, second.start) {
             Some(name) => match second.arm.body.form {
               Block { .. } => if starts_lowercase(name) {
-                Some(Handled {
+                Handled {
                   subject,
                   keyword: "except",
-                  binder: Some(name),
+                  binder: name,
                   fallback: FallbackBlock(body),
                   marked: is_marked(_site, subject),
-                })
+                }
               } else {
                 None
               },
@@ -1213,7 +1213,7 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
                 Local { binder: used } => if used == second.start && inner_name == None {
                   stored_arms := placed_arms(inner_arms, body_start + 1)
                   written_arms := written_except_arms(_site, stored_arms)?
-                  Some(Handled {
+                  Handled {
                     subject,
                     keyword: "except",
                     binder: None,
@@ -1223,7 +1223,7 @@ pub fn read_handled(_site: Site, _part: Placed) -> Option[Reading]
                       FallbackArms(written_arms)
                     },
                     marked: is_marked(_site, subject),
-                  })
+                  }
                 } else {
                   None
                 },
