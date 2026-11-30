@@ -216,7 +216,7 @@ run = ["sh", "-c", "\"$STRATA\" --file front.strata check 2>&1 | grep -E \"^(err
 stdout = '''
 error in Name: `type Name = String` adds nothing: constrain it (`type Name = String where …`) or make it a separate type (`distinct type Name = String`)
 error in abs: `extern c fn abs`, parameter `x`: `Int` has no fixed size: use a sized integer (`I32`, `I64`, `U8`, ...)
-error in abs: `extern c fn abs`, result: `List[Int]` doesn't cross to C: use a sized integer, `Float`, `Bool`, `String`, `()`, an `extern c type` or an `Option` of one
+error in abs: `extern c fn abs`, result: `List[Int]` doesn't cross to C: use a sized integer, a float (`Float`, `F32`, `F16`, `BF16`), `Bool`, `String`, `()`, an `extern c type` or an `Option` of one
 error in builtin: `mut xs`: `len` has no `mut` parameters
 error in fill: `extern c fn fill`, parameter `s`: a `String` can't be `mut` (an out-pointer): return it instead
 error in forge: unknown constructor `Handle`

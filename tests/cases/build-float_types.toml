@@ -1,0 +1,21 @@
+# Lab trial 22 follow-up: F32, F16 and BF16 (finite only, as Float), their
+# literals, display, conversions (a value where every source value fits, a
+# Result where one may not), conversions whose argument's range is known
+# giving the value, and verify on narrow float arithmetic
+
+[[step]]
+save = "program.strata"
+from = "program.st"
+
+[[step]]
+strata = ["build", "program.strata", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+any_code = true
+golden = "tests/data/build/expected/float_types.out"
+
+[[step]]
+strata = ["--file", "program.strata", "verify", "scale,square,narrowed_fits,bf_step,widen"]
+any_code = true
+has = ["✓ scale", "✗ square", "65504 * 65504 is not a finite number", "✓ narrowed_fits", "✓ bf_step", "✓ widen"]

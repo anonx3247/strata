@@ -1,0 +1,29 @@
+# Lab trial 22 follow-up: F32, F16 and BF16 cross extern c as C's float,
+# _Float16 and __bf16, built and on the JIT
+[[step]]
+write = "strata.toml"
+text = "name = \"narrow\"\n\n[native]\nsources = [\"narrow.c\"]\n"
+
+[[step]]
+write = "narrow.c"
+from = "narrow.c"
+
+[[step]]
+module = "c"
+into = "."
+from = "c.st"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+stdout = "5.0 0.75 3.0\n"
+
+[[step]]
+strata = ["run", "."]
+stdout = "5.0 0.75 3.0\n"

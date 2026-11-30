@@ -27,7 +27,7 @@ fn shifts() {
 }
 
 fn count(xs: List[Int]) -> I64 {
-  i64(len(xs)) except { panic("a length fits in I64") }
+  i64(len(xs))
 }
 
 fn small(n: Int) -> U8
@@ -36,7 +36,7 @@ fn small(n: Int) -> U8
 }
 
 fn method_form(xs: List[Int]) -> Bool {
-  (len(xs).i64() except { panic("fits") }) == wrap_i64(len(xs))
+  len(xs).i64() == wrap_i64(len(xs))
 }
 
 fn conversions() {
