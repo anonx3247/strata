@@ -1,0 +1,6 @@
+name = "regex_binding"
+
+# the regex crate read from rustdoc's JSON into a binding package
+# (.strata/foreign/regex), called in this process through glue cargo builds
+[foreign]
+regex = { rust = "regex@1" }
