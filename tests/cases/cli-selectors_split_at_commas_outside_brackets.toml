@@ -1,0 +1,45 @@
+# A selector's parts are split at its commas, but not at those inside brackets: an impl
+# for `Dict[String, Int]` is named whole, in `view` as in `verify`. `verify` takes several
+# selectors, each verified.
+
+[[step]]
+save = "s.strata"
+text = """
+trait Size {
+  fn size(self) -> Int
+}
+
+impl Size for Dict[String, Int] {
+  fn size(self) -> Int = len(self)
+}
+
+fn one(x: Int) -> Int
+  ensures it == x + 1
+{
+  x + 1
+}
+
+fn two(x: Int) -> Int
+  ensures it == x + 2
+{
+  x + 2
+}
+
+fn main() {
+  print(one(two(Dict[String, Int] {}.size())))
+}
+"""
+
+[[step]]
+strata = ["--file", "s.strata", "view", "impl Size for Dict[String, Int]", "--level", "2"]
+has = ["impl Size for Dict[String, Int] {\n  fn size(self) -> Int {\n    len(self)"]
+
+[[step]]
+strata = ["--file", "s.strata", "view", "impl Size for Dict[String, Int],one"]
+has = ["impl Size for Dict[String, Int] {", "fn one(x: Int) -> Int"]
+lacks = ["fn two"]
+
+[[step]]
+strata = ["--file", "s.strata", "verify", "one", "two"]
+has = ["one", "two", "proven"]
+counts = { "proven" = 2 }

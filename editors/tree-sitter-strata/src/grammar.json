@@ -914,6 +914,14 @@
           "value": "terminates"
         },
         {
+          "type": "STRING",
+          "value": "noalloc"
+        },
+        {
+          "type": "STRING",
+          "value": "blocking"
+        },
+        {
           "type": "SEQ",
           "members": [
             {

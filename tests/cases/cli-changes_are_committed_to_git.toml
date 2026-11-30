@@ -129,3 +129,34 @@ text = "fn total(amount: Int) -> Int { amount + tax(amount, 15) }"
 
 [[step]]
 run = ["sh", "-c", "test $(git rev-list --count HEAD) -eq 3"]
+
+# `auto_commit` is read from the TOML: written without spaces it is still off, and a comment
+# holding the words doesn't turn it off
+[[step]]
+write = "pkg/strata.toml"
+text = "name = \"pkg\"\nauto_commit=false\n"
+
+[[step]]
+strata = ["edit"]
+dir = "pkg"
+env = { "GIT_AUTHOR_NAME" = "t", "GIT_AUTHOR_EMAIL" = "t@example.com", "GIT_COMMITTER_NAME" = "t", "GIT_COMMITTER_EMAIL" = "t@example.com" }
+text = "fn total(amount: Int) -> Int { amount + tax(amount, 16) }"
+
+[[step]]
+run = ["sh", "-c", "test $(git rev-list --count HEAD) -eq 3"]
+
+[[step]]
+run = ["sh", "-c", "cd pkg && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm settings"]
+
+[[step]]
+write = "pkg/strata.toml"
+text = "name = \"pkg\"\n# auto_commit = false would turn commits off\n"
+
+[[step]]
+strata = ["edit"]
+dir = "pkg"
+env = { "GIT_AUTHOR_NAME" = "t", "GIT_AUTHOR_EMAIL" = "t@example.com", "GIT_COMMITTER_NAME" = "t", "GIT_COMMITTER_EMAIL" = "t@example.com" }
+text = "fn total(amount: Int) -> Int { amount + tax(amount, 17) }"
+
+[[step]]
+run = ["sh", "-c", "test $(git rev-list --count HEAD) -eq 5"]

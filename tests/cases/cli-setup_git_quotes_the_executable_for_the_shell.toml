@@ -1,0 +1,43 @@
+# `setup-git` writes the driver with the executable quoted for the shell, so a path holding
+# `'` and spaces runs: a merge of two branches that change different definitions goes
+# through it. Outside a git repository it fails, saying so.
+
+[[step]]
+strata = ["setup-git"]
+code = 2
+has = ["`setup-git` needs a git repository"]
+
+[[step]]
+run = ["sh", "-c", "mkdir -p \"it's here\" && ln -s \"$STRATA\" \"it's here/strata\" && git init -q -b main && git config user.name t && git config user.email t@example.com && echo '*.strata binary merge=strata diff=strata' > .gitattributes"]
+
+[[step]]
+strata = ["setup-git"]
+env = { "STRATA_EXE" = "$TMP/it's here/strata" }
+has = ["git will merge .strata files with: '", "/it'\\''s here/strata' merge-file %O %A %B %P"]
+lacks = ["add `*.strata"]
+
+[[step]]
+save = "app.strata"
+text = "fn f(x: Int) -> Int = x + 1\n\nfn g(x: Int) -> Int = x * 2\n"
+
+[[step]]
+run = ["sh", "-c", "git add . && git commit -qm base && git checkout -qb side"]
+
+[[step]]
+save = "app.strata"
+text = "fn f(x: Int) -> Int = x + 10\n\nfn g(x: Int) -> Int = x * 2\n"
+
+[[step]]
+run = ["sh", "-c", "git commit -qam side && git checkout -q main"]
+
+[[step]]
+save = "app.strata"
+text = "fn f(x: Int) -> Int = x + 1\n\nfn g(x: Int) -> Int = x * 20\n"
+
+[[step]]
+run = ["sh", "-c", "git commit -qam main && git merge -q --no-edit side && echo merged"]
+has = ["merged"]
+
+[[step]]
+strata = ["--file", "app.strata", "view", "main"]
+has = ["x + 10", "x * 20"]
