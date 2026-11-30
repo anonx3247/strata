@@ -10,6 +10,9 @@ pub type Dict[K, V] = ?primitive
 /// Distinct values.
 pub type Set[T] = ?primitive
 
+/// A list with at least one element.
+pub type NonEmpty[T] = List[T] where len(it) > 0
+
 /// `start..end`: from `start` up to `end`, which is left out.
 pub type Range[T] = { pub start: T, pub end: T }
 
@@ -54,7 +57,7 @@ pub fn set[T](_items: List[T]) -> Set[T] {
 
 impl[T] List[T] {
   /// The number of elements.
-  pub fn len(self) -> s64 {
+  pub fn len(self) -> Natural {
     ?primitive
   }
   /// Adds an element at the end.
@@ -66,15 +69,15 @@ impl[T] List[T] {
     ?primitive
   }
   /// Puts an element before the one at an index.
-  pub fn insert(mut self, _index: s64, _item: T) {
+  pub fn insert(mut self, _index: Int, _item: T) {
     ?primitive
   }
   /// Takes the element at an index out.
-  pub fn remove(mut self, _index: s64) {
+  pub fn remove(mut self, _index: Int) {
     ?primitive
   }
   /// The element at an index, when the list is that long.
-  pub fn get(self, _index: s64) -> Option[T] {
+  pub fn get(self, _index: Int) -> Option[T] {
     ?primitive
   }
   /// Each element changed by a function.
@@ -105,20 +108,32 @@ impl[T] List[T] {
   pub fn find(self, _test: (T) -> Bool) -> Option[T] {
     ?primitive
   }
+  /// The elements in order, the smallest first. The element type needs an `Ord` (bounds are not built: the backend refuses one without).
+  pub fn sorted(self) -> List[T] {
+    ?primitive
+  }
+  /// The first element, when there is one.
+  pub fn first(self) -> Option[T] {
+    ?primitive
+  }
+  /// The last element, when there is one.
+  pub fn last(self) -> Option[T] {
+    ?primitive
+  }
   /// The elements in the opposite order.
   pub fn reversed(self) -> List[T] {
     ?primitive
   }
   /// The first `_count` elements, or all when there are fewer.
-  pub fn take(self, _count: s64) -> List[T] {
+  pub fn take(self, _count: Int) -> List[T] {
     ?primitive
   }
   /// The elements after the first `_count`.
-  pub fn drop(self, _count: s64) -> List[T] {
+  pub fn drop(self, _count: Int) -> List[T] {
     ?primitive
   }
   /// The elements from index `_from` up to `_to`, which is left out.
-  pub fn slice(self, _from: s64, _to: s64) -> List[T] {
+  pub fn slice(self, _from: Int, _to: Int) -> List[T] {
     ?primitive
   }
   /// Whether an element equals `_item`.
@@ -126,11 +141,74 @@ impl[T] List[T] {
     ?primitive
   }
   /// Each element with its index.
-  pub fn enumerate(self) -> List[(s64, T)] {
+  pub fn enumerate(self) -> List[(Int, T)] {
     ?primitive
   }
   /// The pairs of the elements of two lists at the same index.
   pub fn zip[U](self, _other: List[U]) -> List[(T, U)] {
+    ?primitive
+  }
+}
+
+impl[T] Index[Int, T] for List[T] {
+  fn at(self, key: Int) -> T {
+    ?primitive
+  }
+  fn set(mut self, key: Int, value: T) {
+    ?primitive
+  }
+}
+
+impl[T] Index[s8, T] for List[T] {
+  fn at(self, key: s8) -> T {
+    ?primitive
+  }
+  fn set(mut self, key: s8, value: T) {
+    ?primitive
+  }
+}
+
+impl[T] Index[u8, T] for List[T] {
+  fn at(self, key: u8) -> T {
+    ?primitive
+  }
+  fn set(mut self, key: u8, value: T) {
+    ?primitive
+  }
+}
+
+impl[T] Index[s16, T] for List[T] {
+  fn at(self, key: s16) -> T {
+    ?primitive
+  }
+  fn set(mut self, key: s16, value: T) {
+    ?primitive
+  }
+}
+
+impl[T] Index[u16, T] for List[T] {
+  fn at(self, key: u16) -> T {
+    ?primitive
+  }
+  fn set(mut self, key: u16, value: T) {
+    ?primitive
+  }
+}
+
+impl[T] Index[s32, T] for List[T] {
+  fn at(self, key: s32) -> T {
+    ?primitive
+  }
+  fn set(mut self, key: s32, value: T) {
+    ?primitive
+  }
+}
+
+impl[T] Index[u32, T] for List[T] {
+  fn at(self, key: u32) -> T {
+    ?primitive
+  }
+  fn set(mut self, key: u32, value: T) {
     ?primitive
   }
 }
@@ -144,11 +222,20 @@ impl[T] Index[s64, T] for List[T] {
   }
 }
 
-impl[T] Index[Range[s64], List[T]] for List[T] {
-  fn at(self, key: Range[s64]) -> List[T] {
+impl[T] Index[u64, T] for List[T] {
+  fn at(self, key: u64) -> T {
     ?primitive
   }
-  fn set(mut self, key: Range[s64], value: List[T]) {
+  fn set(mut self, key: u64, value: T) {
+    ?primitive
+  }
+}
+
+impl[T] Index[Range[Int], List[T]] for List[T] {
+  fn at(self, key: Range[Int]) -> List[T] {
+    ?primitive
+  }
+  fn set(mut self, key: Range[Int], value: List[T]) {
     ?primitive
   }
 }
@@ -161,7 +248,7 @@ impl[T] Add for List[T] {
 
 impl[K, V] Dict[K, V] {
   /// The number of entries.
-  pub fn len(self) -> s64 {
+  pub fn len(self) -> Natural {
     ?primitive
   }
   /// The value of a key, when the dict has it.
@@ -209,7 +296,7 @@ impl[K, V] Index[K, V] for Dict[K, V] {
 
 impl[T] Set[T] {
   /// The number of values.
-  pub fn len(self) -> s64 {
+  pub fn len(self) -> Natural {
     ?primitive
   }
   /// Whether the set has a value.

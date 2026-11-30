@@ -5,12 +5,20 @@
 pub type String = ?primitive
 
 /// Where bytes stop being UTF-8.
-pub type InvalidUtf8 = { pub at: s64 }
+pub type InvalidUtf8 = { pub at: Natural }
 
 /// What a user reads of a value. Every type has the structural impl; a type's own impl replaces it.
 pub trait Display {
   fn text(self) -> String
 }
+
+/// What a programmer reads of a value: the value as code. Every type has the structural impl; a type's own impl replaces it.
+pub trait Debug {
+  fn debug(self) -> String
+}
+
+/// A text with at least one byte.
+pub type NonEmptyString = String where byte_len(it) > 0
 
 /// The texts one after the other: what an f-string is.
 pub fn concat(_parts: List[String]) -> String {
@@ -29,11 +37,11 @@ pub fn text_of_bytes(_bytes: List[u8]) -> Result[String, InvalidUtf8] {
 
 impl String {
   /// The number of bytes.
-  pub fn byte_len(self) -> s64 {
+  pub fn byte_len(self) -> Natural {
     ?primitive
   }
   /// The byte at an offset.
-  pub fn byte_at(self, _offset: s64) -> u8 {
+  pub fn byte_at(self, _offset: Int) -> u8 {
     ?primitive
   }
   /// The bytes.
@@ -41,7 +49,7 @@ impl String {
     ?primitive
   }
   /// The text from byte `_from` up to byte `_to`, which is left out.
-  pub fn slice(self, _from: s64, _to: s64) -> String {
+  pub fn slice(self, _from: Int, _to: Int) -> String {
     ?primitive
   }
   /// Whether `_part` is somewhere in the text.
@@ -76,8 +84,16 @@ impl String {
   pub fn replace(self, _old: String, _new: String) -> String {
     ?primitive
   }
-  /// The integer the text writes in decimal, when it writes one that fits.
-  pub fn parse_int(self) -> Option[s64] {
+  /// Less than 0 when the text comes before `_other` by its bytes, 0 when they are equal, more than 0 when it comes after.
+  pub fn compare(self, _other: String) -> Int {
+    ?primitive
+  }
+  /// The text of one code point, when the number is one.
+  pub fn from_code_point(_point: Int) -> Option[String] {
+    ?primitive
+  }
+  /// The integer the text writes in decimal, when it writes one.
+  pub fn parse_int(self) -> Option[Int] {
     ?primitive
   }
 }
