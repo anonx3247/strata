@@ -3,8 +3,6 @@
 //! Patterns: SPEC.md section 2.5.
 //! Statements, blocks and proofs: SPEC.md sections 2.8 and 8.4.
 
-use parse_cursor
-
 use parse_cursor.{
   Parser,
   start,
@@ -2385,12 +2383,12 @@ fn parse_statement_form(
   } else {
     0
   }
-  match parse_cursor.peek_at(_p, offset).kind {
+  match peek_at(_p, offset).kind {
     Keyword(word) => if word != "self"
       && (punctuation_ahead(_p, offset + 1, ":")
         || punctuation_ahead(_p, offset + 1, ":=")) {
       return ParseError {
-        position: parse_cursor.peek_at(_p, offset).position,
+        position: peek_at(_p, offset).position,
         message: f"`{word}` is a keyword: a variable takes another name",
       }
     },

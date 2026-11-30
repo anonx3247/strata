@@ -1,0 +1,364 @@
+//! Rewriting a goal with equalities: full reduction, matching a law's left side inside a statement, and the proof term of each rewrite, built on the equality recursor. Untrusted: `kernel_core` checks the terms it builds.
+use kernel_core.{Term, Variable, Pi, Lambda, Apply, Equal, EqualRecursor, KernelError, OutOfFuel, Environment, weak_head, convertible, infer, sort_of, spine, apply, lift, instantiate, equal, default_fuel}
+use kernel_names.{Library, ProofError, Goal, failed, refused_goal}
+
+/// One rewrite of a statement: `left == right` at `carrier`, proven by `equation`, and the statement with `left` replaced by the variable 0.
+pub type Rewrite = { carrier: Term, left: Term, right: Term, equation: Term, abstracted: Term, level: Natural }
+
+/// A law usable for rewriting: its proof, how many variables it is for, and its left side with those variables as the innermost.
+type Pattern = { proof: Term, variables: Natural, left: Term }
+
+/// `term` reduced everywhere, definitions unfolded: its normal form.
+pub fn normalize(_environment: Environment, _term: Term, _fuel: Int) -> Result[Term, KernelError] {
+  if _fuel <= 0 {
+    return Err(OutOfFuel)
+  }
+  reduced := weak_head(_environment, _term, default_fuel)!
+  match reduced {
+    Pi { domain, body } => {
+      normal_domain := normalize(_environment, domain, _fuel - 1)!
+      normal_body := normalize(_environment, body, _fuel - 1)!
+      Ok(Pi { domain: normal_domain, body: normal_body })
+    },
+    Lambda { domain, body } => {
+      normal_domain := normalize(_environment, domain, _fuel - 1)!
+      normal_body := normalize(_environment, body, _fuel - 1)!
+      Ok(Lambda { domain: normal_domain, body: normal_body })
+    },
+    Apply { .. } => {
+      (head, arguments) := spine(reduced)
+      mut result := head
+      for argument in arguments {
+        normal := normalize(_environment, argument, _fuel - 1)!
+        result = Apply { function: result, argument: normal }
+      }
+      Ok(result)
+    },
+    _ => Ok(reduced),
+  }
+}
+
+/// `term`, written under `depth` binders more than it needs, in the context outside them; `None` when it uses one of them. `inner` counts the binders inside `term` itself.
+pub fn lowered(_term: Term, _depth: Natural, _inner: Natural) -> Option[Term] {
+  match _term {
+    Variable(index) => if index < _inner {
+      Some(_term)
+    } else if index < _inner + _depth {
+      None
+    } else {
+      Some(Variable(index - _depth))
+    },
+    Pi { domain, body } => {
+      lowered_domain := lowered(domain, _depth, _inner)?
+      lowered_body := lowered(body, _depth, _inner + 1)?
+      Some(Pi { domain: lowered_domain, body: lowered_body })
+    },
+    Lambda { domain, body } => {
+      lowered_domain := lowered(domain, _depth, _inner)?
+      lowered_body := lowered(body, _depth, _inner + 1)?
+      Some(Lambda { domain: lowered_domain, body: lowered_body })
+    },
+    Apply { function, argument } => {
+      lowered_function := lowered(function, _depth, _inner)?
+      lowered_argument := lowered(argument, _depth, _inner)?
+      Some(Apply { function: lowered_function, argument: lowered_argument })
+    },
+    _ => Some(_term),
+  }
+}
+
+/// The values of a pattern's variables that make it `subject`, added to `bindings`; `None` when there are none. The pattern's `variables` variables come just above its own `inner` binders.
+fn matched(_pattern: Term, _subject: Term, _variables: Natural, _inner: Natural, _bindings: List[Option[Term]]) -> Option[List[Option[Term]]] {
+  match _pattern {
+    Variable(index) => {
+      if index < _inner {
+        if _subject == _pattern {
+          return Some(_bindings)
+        }
+        return None
+      }
+      if index >= _inner + _variables {
+        if _subject == Variable(index - _variables) {
+          return Some(_bindings)
+        }
+        return None
+      }
+      value := lowered(_subject, _inner, 0)?
+      match _bindings[index - _inner] {
+        Some(bound) => if bound == value {
+          Some(_bindings)
+        } else {
+          None
+        },
+        None => {
+          mut bindings := _bindings
+          mut bindings[index - _inner] = Some(value)
+          Some(bindings)
+        },
+      }
+    },
+    Pi { domain, body } => match _subject {
+      Pi { domain: subject_domain, body: subject_body } => {
+        bindings := matched(domain, subject_domain, _variables, _inner, _bindings)?
+        matched(body, subject_body, _variables, _inner + 1, bindings)
+      },
+      _ => None,
+    },
+    Lambda { domain, body } => match _subject {
+      Lambda { domain: subject_domain, body: subject_body } => {
+        bindings := matched(domain, subject_domain, _variables, _inner, _bindings)?
+        matched(body, subject_body, _variables, _inner + 1, bindings)
+      },
+      _ => None,
+    },
+    Apply { function, argument } => match _subject {
+      Apply { function: subject_function, argument: subject_argument } => {
+        bindings := matched(function, subject_function, _variables, _inner, _bindings)?
+        matched(argument, subject_argument, _variables, _inner, bindings)
+      },
+      _ => None,
+    },
+    _ => if _pattern == _subject {
+      Some(_bindings)
+    } else {
+      None
+    },
+  }
+}
+
+/// The arguments at which `pattern`'s left side is `subject`, in the order the law takes them.
+fn instance(_pattern: Pattern, _subject: Term) -> Option[List[Term]] {
+  mut unbound: List[Option[Term]] = []
+  for position in 0.._pattern.variables {
+    mut unbound.push(None)
+  }
+  bindings := matched(_pattern.left, _subject, _pattern.variables, 0, unbound)?
+  mut arguments: List[Term] = []
+  for position in 0.._pattern.variables {
+    argument := bindings[_pattern.variables - 1 - position]?
+    mut arguments.push(argument)
+  }
+  Some(arguments)
+}
+
+/// The first place in `term` where `pattern` applies, largest terms first: the arguments it applies at. `depth` counts the binders of `term` passed.
+fn found(_pattern: Pattern, _term: Term, _depth: Natural) -> Option[List[Term]] {
+  here := match lowered(_term, _depth, 0) {
+    Some(subject) => instance(_pattern, subject),
+    None => None,
+  }
+  if here is Some {
+    return here
+  }
+  match _term {
+    Pi { domain, body } => {
+      inside := found(_pattern, domain, _depth)
+      if inside is Some {
+        return inside
+      }
+      found(_pattern, body, _depth + 1)
+    },
+    Lambda { domain, body } => {
+      inside := found(_pattern, domain, _depth)
+      if inside is Some {
+        return inside
+      }
+      found(_pattern, body, _depth + 1)
+    },
+    Apply { function, argument } => {
+      inside := found(_pattern, function, _depth)
+      if inside is Some {
+        return inside
+      }
+      found(_pattern, argument, _depth)
+    },
+    _ => None,
+  }
+}
+
+/// `term` under one more binder, with every occurrence of `target` replaced by that binder's variable.
+pub fn abstracted(_term: Term, _target: Term, _depth: Natural) -> Term {
+  if _term == lift(_target, _depth, 0) {
+    return Variable(_depth)
+  }
+  match _term {
+    Variable(index) => if index >= _depth {
+      Variable(index + 1)
+    } else {
+      _term
+    },
+    Pi { domain, body } => Pi { domain: abstracted(domain, _target, _depth), body: abstracted(body, _target, _depth + 1) },
+    Lambda { domain, body } => Lambda { domain: abstracted(domain, _target, _depth), body: abstracted(body, _target, _depth + 1) },
+    Apply { function, argument } => Apply { function: abstracted(function, _target, _depth), argument: abstracted(argument, _target, _depth) },
+    _ => _term,
+  }
+}
+
+/// The sides of an equality at level 0: its carrier, left and right.
+pub fn equality_sides(_statement: Term) -> Option[(Term, Term, Term)] {
+  (head, arguments) := spine(_statement)
+  if head == Equal(0) && arguments.len() == 3 {
+    Some((arguments[0], arguments[1], arguments[2]))
+  } else {
+    None
+  }
+}
+
+/// The pattern of the law `proof` proves, when its normal statement is an equality under any number of variables, and its left side is more than one of them.
+fn pattern_of(_library: Library, _context: List[Term], _proof: Term) -> Result[Option[Pattern], KernelError] {
+  statement := infer(_library.environment, _context, _proof, default_fuel)!
+  mut body := normalize(_library.environment, statement, 1000)!
+  mut variables := 0
+  mut going := true
+  while going {
+    match body {
+      Pi { body: inner, .. } => {
+        body = inner
+        variables += 1
+      },
+      _ => {
+        going = false
+      },
+    }
+  }
+  match equality_sides(body) {
+    Some(sides) => match sides.1 {
+      Variable(index) => if index < variables {
+        Ok(None)
+      } else {
+        Ok(Some(Pattern { proof: _proof, variables, left: sides.1 }))
+      },
+      _ => Ok(Some(Pattern { proof: _proof, variables, left: sides.1 })),
+    },
+    None => Ok(None),
+  }
+}
+
+/// `goal`'s statement in normal form, rewritten left to right with `laws` (proof terms in the goal's context) and then with the equalities among the goal's hypotheses, until none applies, or once only. Gives the statement reached and the rewrites that lead to it.
+pub fn simplified(_library: Library, _goal: Goal, _laws: List[Term], _once_only: Bool) -> Result[(Term, List[Rewrite]), ProofError] {
+  environment := _library.environment
+  mut patterns: List[Pattern] = []
+  mut proofs := _laws
+  for index in 0.._goal.context.len() {
+    mut proofs.push(Variable(_goal.context.len() - 1 - index))
+  }
+  for proof in proofs {
+    match pattern_of(_library, _goal.context, proof) {
+      Ok(Some(pattern)) => {
+        mut patterns.push(pattern)
+      },
+      Ok(None) => {},
+      Err(error) => {
+        return Err(refused_goal(_library, "simplify", _goal, error))
+      },
+    }
+  }
+  mut statement := normalize(environment, _goal.statement, 1000) except error {
+    return Err(refused_goal(_library, "simplify", _goal, error))
+  }
+  level := sort_of(environment, _goal.context, _goal.statement, default_fuel) except error {
+    return Err(refused_goal(_library, "simplify", _goal, error))
+  }
+  mut rewrites: List[Rewrite] = []
+  mut changed := true
+  mut rounds := 0
+  while changed {
+    changed = false
+    rounds += 1
+    if rounds > 200 {
+      return Err(failed(_library, "simplify", _goal, "the rewriting did not end in 200 rewrites"))
+    }
+    for pattern in patterns {
+      if !changed {
+        match found(pattern, statement, 0) {
+          Some(arguments) => {
+            equation := apply(pattern.proof, arguments)
+            rewrite := rewrite_with(_library, _goal, statement, equation, level)!
+            match rewrite {
+              Some(step) => {
+                statement = step.0
+                mut rewrites.push(step.1)
+                changed = true
+              },
+              None => {},
+            }
+          },
+          None => {},
+        }
+      }
+    }
+    if _once_only {
+      changed = false
+    }
+  }
+  Ok((statement, rewrites))
+}
+
+/// `statement` with the left side of the equality `equation` proves replaced by its right side, in normal form, and the rewrite; `None` when that changes nothing.
+pub fn rewrite_with(_library: Library, _goal: Goal, _statement: Term, _equation: Term, _level: Natural) -> Result[Option[(Term, Rewrite)], ProofError] {
+  environment := _library.environment
+  found_statement := infer(environment, _goal.context, _equation, default_fuel) except error {
+    return Err(refused_goal(_library, "simplify", _goal, error))
+  }
+  normal := normalize(environment, found_statement, 1000) except error {
+    return Err(refused_goal(_library, "simplify", _goal, error))
+  }
+  match equality_sides(normal) {
+    Some(sides) => {
+      if sides.1 == sides.2 {
+        return Ok(None)
+      }
+      body := abstracted(_statement, sides.1, 0)
+      next := normalize(environment, instantiate(body, sides.2, 0), 1000) except error {
+        return Err(refused_goal(_library, "simplify", _goal, error))
+      }
+      if next == _statement {
+        return Ok(None)
+      }
+      Ok(
+        Some(
+          (
+            next,
+            Rewrite { carrier: sides.0, left: sides.1, right: sides.2, equation: _equation, abstracted: body, level: _level },
+          ),
+        ),
+      )
+    },
+    None => Ok(None),
+  }
+}
+
+/// The proof of the statement `rewrites` started from, given `proof` of the statement they reached. `symmetric` is the library's proof that equality is symmetric.
+pub fn rewritten(_rewrites: List[Rewrite], _proof: Term, _symmetric: Term) -> Term {
+  mut proof := _proof
+  for rewrite in _rewrites.reversed() {
+    motive := Lambda {
+      domain: rewrite.carrier,
+      body: Lambda {
+        domain: equal(0, lift(rewrite.carrier, 1, 0), lift(rewrite.right, 1, 0), Variable(0)),
+        body: lift(rewrite.abstracted, 1, 0),
+      },
+    }
+    proof = apply(
+      EqualRecursor { level: 0, motive_level: rewrite.level },
+      [
+        rewrite.carrier,
+        rewrite.right,
+        motive,
+        proof,
+        rewrite.left,
+        apply(_symmetric, [rewrite.carrier, rewrite.left, rewrite.right, rewrite.equation]),
+      ],
+    )
+  }
+  proof
+}
+
+/// A normal form is equal by definition to the term it came from.
+law normal_form_is_convertible(environment: Environment, term, normal: Term, fuel: Int)
+  requires normalize(environment, term, fuel) == Ok(normal)
+  holds convertible(environment, term, normal, default_fuel) == Ok(true)
+
+/// Putting the target back where it was taken out gives the term back.
+law abstracted_then_instantiated(term, target: Term)
+  holds instantiate(abstracted(term, target, 0), target, 0) == term

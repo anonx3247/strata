@@ -34,6 +34,7 @@ use tree.{
   Break,
   Calc,
   Call,
+  Capability,
   Comptime,
   Conflict,
   Constant,
@@ -124,9 +125,9 @@ use lab_primitives.{
   EndsWithResult,
 }
 
-use walk.{DefinitionNode}
+use walk.{Node, DefinitionNode}
 
-use nodes.{node_count}
+use nodes.{node_count, interface_children, declared_ids}
 
 /// A parameter in lab text, and its default's.
 type ParameterText = { text: String, given: Option[String] }
@@ -198,6 +199,8 @@ type Context = {
   refined: Dict[String, Expression],
   testing: Bool,
   own: String,
+  owners: Dict[String, String],
+  implementers: Dict[String, List[String]],
 }
 
 /// What a key names, and its lab name. `native` marks a core definition the
@@ -231,6 +234,16 @@ type Shape =
 
 /// A call or a use of `callee` in the code of `caller`.
 type Reference = { caller: String, callee: String }
+
+/// What printing one top-level definition gives: its lab definitions, its
+/// problems, and every key its text names.
+type Piece = {
+  key: String,
+  own: Bool,
+  texts: List[String],
+  problems: List[Problem],
+  uses: List[String],
+}
 
 /// One condition of a chain of `&&`: an expression, or an `is` whose
 /// pattern binds for the conditions after it and for what the chain guards.
@@ -344,6 +357,8 @@ fn build_context(_packages: List[Package]) -> Context {
     refined: b.refined,
     testing: false,
     own: own_package(_packages),
+    owners: owners_of(_packages),
+    implementers: implementers_of(_packages),
   }
 }
 
@@ -450,12 +465,18 @@ fn add_definition(
     },
     TypeDefinition { is_distinct, type_parameters, value } => {
       match value.form {
-        Refinement { base, .. } => if len(type_parameters) == 0 && !is_distinct {
+        Refinement { base, .. } => if len(type_parameters) == 0
+          && !is_distinct
+          && !(base.form is (RecordType { .. })) {
           mut _b.refined.insert(key, base)
         },
         _ => (),
       }
-      native := native_lab(_b, core, name)
+      native := if _path.package == "std" {
+        std_native(name)
+      } else {
+        native_lab(_b, core, name)
+      }
       lab := native or {
         if value.form is (Hole { .. }) {
           ""
@@ -674,6 +695,18 @@ fn first_argument_name(
   }
 }
 
+/// The lab type of one of std's types that the runtime gives `main`: each
+/// is the interim world, which holds the lab's capabilities.
+fn std_native(_name: String) -> Option[String] {
+  if _name == "SystemConsole"
+    || _name == "Disk"
+    || _name == "SystemProcess" {
+    "Interim__World"
+  } else {
+    None
+  }
+}
+
 fn native_lab(_b: Builder, _core: Bool, _name: String) -> Option[String] {
   if !_core {
     return None
@@ -700,6 +733,7 @@ fn shape_of(_is_distinct: Bool, _value: Expression) -> Shape {
   }
   match _value.form {
     RecordType { .. } => RecordShape,
+    Refinement { base, .. } => shape_of(false, base),
     TupleType { elements } => if len(elements) >= 2 {
       TupleShape { arity: len(elements) }
     } else {
@@ -764,18 +798,110 @@ fn own_package(_packages: List[Package]) -> String {
   name
 }
 
+/// For every id a top-level definition declares in its interface (itself,
+/// its methods, members, atoms, fields, parameters): that definition's key.
+fn owners_of(_packages: List[Package]) -> Dict[String, String] {
+  mut owners: Dict[String, String] = Dict {}
+  for package in _packages {
+    for item in package.modules {
+      for definition in item.module.definitions {
+        add_owned(
+          mut owners,
+          item.path,
+          key_text(Key { module: item.path, id: definition.id }),
+          DefinitionNode(definition),
+        )
+      }
+    }
+  }
+  owners
+}
+
+fn add_owned(
+  mut _owners: Dict[String, String],
+  _path: ModulePath,
+  _top: String,
+  _node: Node,
+) {
+  for id in declared_ids(_node) {
+    mut _owners.insert(key_text(Key { module: _path, id }), _top)
+  }
+  for child in interface_children(_node) {
+    add_owned(mut _owners, _path, _top, child)
+  }
+}
+
+/// For every trait's key: the keys of its impls.
+fn implementers_of(_packages: List[Package]) -> Dict[String, List[String]] {
+  mut found: Dict[String, List[String]] = Dict {}
+  for package in _packages {
+    for item in package.modules {
+      for definition in item.module.definitions {
+        match definition.form {
+          Impl { _trait: implemented, .. } => match implemented {
+            Some(named) => {
+              head := match named.form {
+                TypeApplication { generic, .. } => generic,
+                _ => named,
+              }
+              match head.form {
+                Global { key } => {
+                  mut known := get(found, key_text(key)) or []
+                  mut known.push(
+                    key_text(
+                      Key { module: item.path, id: definition.id },
+                    ),
+                  )
+                  mut found.insert(key_text(key), known)
+                },
+                _ => (),
+              }
+            },
+            None => (),
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  found
+}
+
+/// Every definition printed, and of them the lab text and the problems of
+/// those the program reaches: the definitions of its own package, what their
+/// text names, and the impls of the traits reached.
 fn print_program(_context: Context, _packages: List[Package]) -> Printed {
-  mut texts: List[String] = []
+  mut pieces: List[Piece] = []
   mut references: List[Reference] = []
-  mut problems: List[Problem] = []
   for package in _packages {
     for item in package.modules {
       for definition in item.module.definitions {
         mut p := new_printer(_context, item.module, item.path, definition.id)
-        texts += print_definition(mut p, definition)
+        texts := print_definition(mut p, definition)
         references += p.references
-        problems += p.problems
+        mut uses: List[String] = []
+        for reference in p.references {
+          mut uses.push(reference.callee)
+        }
+        mut pieces.push(
+          Piece {
+            key: key_text(Key { module: item.path, id: definition.id }),
+            own: package.name == _context.own,
+            texts,
+            problems: p.problems,
+            uses,
+          },
+        )
       }
+    }
+  }
+  reached := reached_keys(_context, pieces)
+  mut texts: List[String] = []
+  mut problems: List[Problem] = []
+  for piece in pieces {
+    if contains(reached, piece.key) {
+      texts += piece.texts
+      problems += piece.problems
     }
   }
   Printed { texts, references, problems }
@@ -883,6 +1009,10 @@ fn print_definition(mut _p: Printer, _definition: Definition) -> List[String] {
           + leaving_declaration(_p)
           + inner
           + "\n}\n"]
+      }
+      if needs_world(_p, key) {
+        skip_expression(mut _p, body)
+        return []
       }
       inner := print_inner(mut _p, body)
       ["test "
@@ -1247,7 +1377,17 @@ fn print_form(mut _p: Printer, _expression: Expression) -> String {
     Local { binder } => binder_name(_p, binder),
     Global { key } => print_global(mut _p, _expression, key),
     SelfType => _p.self_type,
-    Call { target, arguments } => print_call(mut _p, target, arguments),
+    Call { target, arguments } => {
+      text := print_call(mut _p, target, arguments)
+      if lab_type_is(_p, _expression._type, "()")
+        && !starts_with(text, "panic(") {
+        "{\n"
+          + text
+          + ";\npanic(\"a call that never returns returned\")\n}"
+      } else {
+        text
+      }
+    },
     Lambda { parameters, body } => {
       mut texts: List[String] = []
       for parameter in parameters {
@@ -1334,7 +1474,7 @@ fn print_form(mut _p: Printer, _expression: Expression) -> String {
       lab_of(mut _p, key_3)
     },
     SumType { members } => if len(members) == 0 {
-      "Never"
+      "()"
     } else {
       join(print_all(mut _p, members), " | ")
     },
@@ -1402,7 +1542,7 @@ fn lab_type_is(_p: Printer, _typed: Option[Expression], _lab: String) -> Bool {
         Some(entry) => entry.lab == _lab,
         None => false,
       },
-      SumType { members } => _lab == "Never" && len(members) == 0,
+      SumType { members } => _lab == "()" && len(members) == 0,
       _ => false,
     },
     None => false,
@@ -1643,7 +1783,7 @@ fn call_text(
           mut arguments.push("world")
         }
         for (parameter, value) in zip(parameters, _values) {
-          if parameter.mode is Mutable {
+          if parameter.mode is Mutable || parameter.mode is Capability {
             mut arguments.push("mut " + value)
           } else {
             mut arguments.push(value)
@@ -1732,6 +1872,10 @@ fn constructor_value(
 
 /// The lab name of a type, member or atom.
 fn lab_of(mut _p: Printer, _key: Key) -> String {
+  value := Reference { caller: _p.current, callee: key_text(_key) }
+  mut _p.references.push(
+    value,
+  )
   match get(_p.context.entries, key_text(_key)) {
     Some(entry) => if entry.lab == "" {
       what := "the primitive type `"
@@ -1875,7 +2019,31 @@ fn print_call(
         ),
       }
     },
-    Dynamic { .. } => unmapped(mut _p, "a call through a trait value"),
+    Dynamic { method } => {
+      mut values: List[String] = []
+      for argument in _arguments {
+        mut values.push(print_expression(mut _p, argument.value))
+      }
+      text := key_text(method)
+      value_4 := Reference { caller: _p.current, callee: text }
+      mut _p.references.push(
+        value_4,
+      )
+      match get(_p.context.entries, text) {
+        Some(entry) => match entry.kind {
+          TraitMethodEntry { owner, name, parameters, .. } => trait_call(owner, name, parameters, values),
+          FunctionEntry { .. } => call_text(mut _p, text, entry, values),
+          _ => unmapped(
+            mut _p,
+            "a call through a value of one of core's traits",
+          ),
+        },
+        None => unmapped(
+          mut _p,
+          "a call of " + text + ", which nothing defines,",
+        ),
+      }
+    },
   }
 }
 
@@ -2018,7 +2186,9 @@ fn reading_call(
   }
 }
 
-/// A call of a trait's method through the lab's trait: `Trait.method(…)`.
+/// A call of a trait's method through the lab's trait: `Trait.method(…)`,
+/// or `mut receiver.method(…)` when the method changes its receiver (the
+/// lab miscompiles `Trait.method(mut receiver, …)`).
 fn trait_call(
   _owner: String,
   _name: String,
@@ -2029,7 +2199,7 @@ fn trait_call(
   mut position := 0
   for value in _values {
     mutable := match get(_parameters, position) {
-      Some(parameter) => parameter.mode is Mutable,
+      Some(parameter) => parameter.mode is Mutable || parameter.mode is Capability,
       None => false,
     }
     if mutable {
@@ -2039,79 +2209,27 @@ fn trait_call(
     }
     position += 1
   }
-  _owner + "." + safe(_name) + "(" + join(arguments, ", ") + ")"
-}
-
-/// `name` as a lab field name: itself, or with a `_` after it when the lab
-/// keeps the word.
-fn safe(_name: String) -> String {
-  if contains(lab_keywords(), _name) {
-    _name + "_"
+  receiver := get(arguments, 0) or ""
+  if starts_with(receiver, "mut ") {
+    receiver
+      + "."
+      + method_lab(_name)
+      + "("
+      + join(drop(arguments, 1), ", ")
+      + ")"
   } else {
-    _name
+    _owner
+      + "."
+      + method_lab(_name)
+      + "("
+      + join(arguments, ", ")
+      + ")"
   }
 }
 
-fn lab_keywords() -> List[String] {
-  [
-    "type",
-    "model",
-    "trait",
-    "effect",
-    "from",
-    "use",
-    "let",
-    "shared",
-    "pure",
-    "mut",
-    "fn",
-    "if",
-    "else",
-    "match",
-    "while",
-    "for",
-    "in",
-    "return",
-    "break",
-    "continue",
-    "loop",
-    "impl",
-    "pub",
-    "test",
-    "lemma",
-    "law",
-    "assert",
-    "requires",
-    "ensures",
-    "where",
-    "is",
-    "as",
-    "or",
-    "except",
-    "old",
-    "it",
-    "true",
-    "false",
-    "self",
-    "Self",
-    "spawn",
-    "scope",
-    "await",
-    "select",
-    "race",
-    "mock",
-    "capability",
-    "distinct",
-    "comptime",
-    "extern",
-    "invariant",
-    "decreases",
-    "assumed",
-    "derive",
-    "dbg",
-    "move",
-    "world",
-  ]
+/// A trait's method in its lab trait: no lab method has the name.
+fn method_lab(_name: String) -> String {
+  _name + "_method"
 }
 
 /// A parameter as lab text, `name: T` with `mut` before a mutable one, and
@@ -2134,7 +2252,7 @@ fn print_parameter(mut _p: Printer, _parameter: Parameter) -> ParameterText {
     None => local_name(_p, index),
   }
   mut _p.binders.insert(index, name)
-  mark := if _parameter.mode is Mutable {
+  mark := if _parameter.mode is Mutable || _parameter.mode is Capability {
     "mut "
   } else {
     ""
@@ -2220,6 +2338,78 @@ fn field_name(_p: Printer, _key: Key) -> String {
     Some(name) => safe(name),
     None => "field_" + Display.text(_key.id),
   }
+}
+
+/// `name` as a lab field name: itself, or with a `_` after it when the lab
+/// keeps the word.
+fn safe(_name: String) -> String {
+  if contains(lab_keywords(), _name) {
+    _name + "_"
+  } else {
+    _name
+  }
+}
+
+fn lab_keywords() -> List[String] {
+  [
+    "type",
+    "model",
+    "trait",
+    "effect",
+    "from",
+    "use",
+    "let",
+    "shared",
+    "pure",
+    "mut",
+    "fn",
+    "if",
+    "else",
+    "match",
+    "while",
+    "for",
+    "in",
+    "return",
+    "break",
+    "continue",
+    "loop",
+    "impl",
+    "pub",
+    "test",
+    "lemma",
+    "law",
+    "assert",
+    "requires",
+    "ensures",
+    "where",
+    "is",
+    "as",
+    "or",
+    "except",
+    "old",
+    "it",
+    "true",
+    "false",
+    "self",
+    "Self",
+    "spawn",
+    "scope",
+    "await",
+    "select",
+    "race",
+    "mock",
+    "capability",
+    "distinct",
+    "comptime",
+    "extern",
+    "invariant",
+    "decreases",
+    "assumed",
+    "derive",
+    "dbg",
+    "move",
+    "world",
+  ]
 }
 
 fn print_block(
@@ -2987,7 +3177,7 @@ fn print_evaluate(mut _p: Printer, _value: Expression) -> String {
     Continue => true,
     _ => _value._type is None
       || unit_type(_value._type)
-      || lab_type_is(_p, _value._type, "Never"),
+      || lab_type_is(_p, _value._type, "()"),
   }
   if plain {
     text + ";"
@@ -3409,6 +3599,7 @@ fn trait_impl(
             home.top.id,
           )
           declared := print_headers(mut q, home.top)
+          mut _p.references += q.references
           mut lines: List[String] = []
           mut position := 0
           for method_key in keys {
@@ -3429,14 +3620,31 @@ fn trait_impl(
                           "a trait's method that reaches the outside world is not mapped to lab code",
                         )
                       }
+                      names := names_inside(header.parameters)
+                      body := match get(_p.context.entries, header.key) {
+                        Some(found_entry) => match found_entry.kind {
+                          FunctionEntry { primitive, .. } => match primitive {
+                            Some(given) => expand(given.template, names),
+                            None => header.lab
+                              + "("
+                              + passed_on(header.parameters)
+                              + ")",
+                          },
+                          _ => header.lab
+                            + "("
+                            + passed_on(header.parameters)
+                            + ")",
+                        },
+                        None => header.lab
+                          + "("
+                          + passed_on(header.parameters)
+                          + ")",
+                      }
                       mut lines.push(
                         "  "
                           + trait_signature(header, name, "Self")
                           + " = "
-                          + header.lab
-                          + "("
-                          + passed_on(header.parameters)
-                          + ")",
+                          + body,
                       )
                     },
                     None => match get(declared, position) {
@@ -3488,12 +3696,45 @@ fn trait_impl(
   }
 }
 
+/// The names a lab trait's or impl's method knows its parameters by: `self`
+/// for the receiver.
+fn names_inside(_parameters: List[String]) -> List[String] {
+  mut names: List[String] = []
+  for parameter in _parameters {
+    if is_receiver(parameter) {
+      mut names.push("self")
+    } else {
+      mut names.push(parameter_name(parameter))
+    }
+  }
+  names
+}
+
+/// Whether a printed parameter is a method's `self`.
+fn is_receiver(_parameter: String) -> Bool {
+  name := parameter_name(_parameter)
+  name == "self" || starts_with(name, "self_")
+}
+
+/// The arguments that pass a method's parameters on, by their names.
+fn passed_on(_parameters: List[String]) -> String {
+  mut names: List[String] = []
+  for (parameter, name) in zip(_parameters, names_inside(_parameters)) {
+    if starts_with(parameter, "mut ") {
+      mut names.push("mut " + name)
+    } else {
+      mut names.push(name)
+    }
+  }
+  join(names, ", ")
+}
+
 /// A method's signature as a lab trait or impl states it: `self` first when
 /// the method has it, the trait's own type written `Self`.
 fn trait_signature(_header: Header, _name: String, _own: String) -> String {
   mut parameters: List[String] = []
   for parameter in _header.parameters {
-    if parameter_name(parameter) == "self" {
+    if is_receiver(parameter) {
       if starts_with(parameter, "mut ") {
         mut parameters.push("mut self")
       } else {
@@ -3508,7 +3749,12 @@ fn trait_signature(_header: Header, _name: String, _own: String) -> String {
   } else {
     " -> " + with_word(_header.result, _own, "Self")
   }
-  "fn " + safe(_name) + "(" + join(parameters, ", ") + ")" + result
+  "fn "
+    + method_lab(_name)
+    + "("
+    + join(parameters, ", ")
+    + ")"
+    + result
 }
 
 /// `text` with each whole word `word` replaced.
@@ -3533,19 +3779,6 @@ fn with_word(_text: String, _word: String, _replacement: String) -> String {
     }
   }
   out + slice(_text, start, byte_len(_text))
-}
-
-/// The arguments that pass a method's parameters on, by their names.
-fn passed_on(_parameters: List[String]) -> String {
-  mut names: List[String] = []
-  for parameter in _parameters {
-    if starts_with(parameter, "mut ") {
-      mut names.push("mut " + parameter_name(parameter))
-    } else {
-      mut names.push(parameter_name(parameter))
-    }
-  }
-  join(names, ", ")
 }
 
 fn print_type_definition(
@@ -3643,6 +3876,40 @@ fn test_lab(_prefix: String, _id: Int) -> String {
   _prefix + "__test_" + Display.text(_id)
 }
 
+/// The keys of the top-level definitions the program reaches.
+fn reached_keys(_context: Context, _pieces: List[Piece]) -> Dict[String, Bool] {
+  mut uses: Dict[String, List[String]] = Dict {}
+  mut reached: Dict[String, Bool] = Dict {}
+  mut waiting: List[String] = []
+  for piece in _pieces {
+    mut uses.insert(piece.key, piece.uses)
+    if piece.own {
+      mut reached.insert(piece.key, true)
+      mut waiting.push(piece.key)
+    }
+  }
+  mut at := 0
+  while at < len(waiting)
+    invariant at <= len(waiting) {
+    key := waiting[at]
+    at += 1
+    mut next: List[String] = get(_context.implementers, key) or []
+    for used in get(uses, key) or [] {
+      match get(_context.owners, used) {
+        Some(top) => mut next.push(top),
+        None => (),
+      }
+    }
+    for top in next {
+      if !contains(reached, top) {
+        mut reached.insert(top, true)
+        mut waiting.push(top)
+      }
+    }
+  }
+  reached
+}
+
 /// `world` with every function that calls one in it, through `edges` (caller,
 /// callee), until nothing is added.
 fn close_world(
@@ -3683,12 +3950,31 @@ fn find_main(
           for definition in item.module.definitions {
             match definition.form {
               Function { parameters, result, .. } => if (get(item.module.names, definition.id) or "") == "main" {
-                if len(parameters) > 0 {
-                  return Problem {
-                    module: item.path,
-                    position: 0,
-                    message: "lab backend: `main` takes no parameters yet",
+                mut given: List[String] = []
+                mut copies := ""
+                for parameter in parameters {
+                  kind := head_name(_context.modules, parameter._type)
+                  if !(parameter.mode is Capability)
+                    || !contains([
+                      "Console",
+                      "SystemConsole",
+                      "Files",
+                      "Disk",
+                      "Process",
+                      "SystemProcess",
+                    ], kind) {
+                    return Problem {
+                      module: item.path,
+                      position: 0,
+                      message: "lab backend: `main` takes a parameter that is not one of std's capabilities `Console`, `Files` and `Process`",
+                    }
                   }
+                  name := "given_" + Display.text(len(given))
+                  copies = copies
+                    + "  mut "
+                    + name
+                    + ": Interim__World = world;\n"
+                  mut given.push("mut " + name)
                 }
                 key := key_text(
                   Key { module: item.path, id: definition.id },
@@ -3698,9 +3984,9 @@ fn find_main(
                   None => "main__main",
                 }
                 call := if contains(_context.world, key) {
-                  lab + "(world)"
+                  lab + "(" + join(["world"] + given, ", ") + ")"
                 } else {
-                  lab + "()"
+                  lab + "(" + join(given, ", ") + ")"
                 }
                 ending := if unit_type(result) {
                   EndsPlain
@@ -3709,7 +3995,7 @@ fn find_main(
                 } else {
                   EndsWithCode
                 }
-                return lab_prelude(start_lines(call, ending))
+                return lab_prelude(copies + start_lines(call, ending))
               },
               _ => (),
             }
