@@ -2028,16 +2028,16 @@ type Definition =
   | Law {
       type_parameters: List[TypeParameter],
       parameters: List[Parameter],
-      requires: Option[Expression],
-      holds: Expression,
+      _requires: Option[Expression],
+      _holds: Expression,
       proof: Option[Expression],
     }
 
-type LawProof = { law: Key, proof: Option[Expression] }
+type LawProof = { _law: Key, proof: Option[Expression] }
 
 type Statement =
   …
-  | Simplify { laws: List[Expression], once: Bool }
+  | Simplify { laws: List[Expression], _once: Bool }
   | Fact { law: Expression }
   | Unfold { functions: List[Key] }
   | Witness { value: Expression }
