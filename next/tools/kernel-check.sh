@@ -14,6 +14,10 @@ core="$root/next/core-next"
 out="$root/next/kernel-check/.next"
 mkdir -p "$out"
 cd "$root" || exit 1
+for module in next/compiler-next/*.st; do
+  name=$(basename "$module")
+  [ "$name" = main.st ] || ln -sf "../compiler-next/$name" "next/kernel-check/$name"
+done
 if [ -z "${SKIP_BUILD:-}" ]; then
   run 7500 900 "$next" build next/kernel-check --core "$core" --backend llvm --runtime next/runtime/runtime.c -o "$out/kernel-check" > "$out/build.log" 2>&1 || { head -30 "$out/build.log"; exit 1; }
 fi
