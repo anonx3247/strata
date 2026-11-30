@@ -1,0 +1,14 @@
+# A selection on core's package verifies each module file it names with the
+# parts naming it: before, the whole selection went to the first module it
+# named, and `core.float.two_to` "named no definition". A part naming no
+# module of core is an error.
+
+[[step]]
+strata = ["--file", "$ROOT/core", "verify", "core.gen.shift_out,core.float.two_to"]
+has = ["✓ core.gen.shift_out", "✓ core.float.two_to"]
+lacks = ["names no definition"]
+
+[[step]]
+strata = ["--file", "$ROOT/core", "verify", "core.gen.shift_out,nowhere.f"]
+fails = true
+has = ["`nowhere.f` names no module of core"]
