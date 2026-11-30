@@ -72,8 +72,8 @@ run = ["mkdir", "-p", "t2"]
 run = ["cp", "$ROOT/examples/tasks/strata.toml", "t2/strata.toml"]
 
 [[step]]
-save = "t2/model.strata"
-from_tmp = "t1/model.st"
+save = "t2/task_model.strata"
+from_tmp = "t1/task_model.st"
 
 [[step]]
 save = "t2/memory.strata"
@@ -87,7 +87,7 @@ from_tmp = "t1/print.st"
 strata = ["--file", "t2", "view", "--split", "t3"]
 
 [[step]]
-run = ["diff", "t1/model.st", "t3/model.st"]
+run = ["diff", "t1/task_model.st", "t3/task_model.st"]
 
 [[step]]
 run = ["diff", "t1/memory.st", "t3/memory.st"]

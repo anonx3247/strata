@@ -2,7 +2,7 @@
 # before the loop (shown `at₀`). `edit` writes them with no new syntax:
 # as the expression the variable was set to just before the loop, when the
 # loop and the statements since leave that expression's variables unchanged
-# (`mut at := from`: `invariant at >= from`); else with a binding it makes
+# (`mut at := source`: `invariant at >= source`); else with a binding it makes
 # just before the loop (`start_at := at`: `invariant at >= start_at`),
 # named apart from the function's names (`start_at` is taken in
 # `quoted_after`: `start_at_2`). Of what the search finds, only what the
@@ -15,19 +15,19 @@
 strata = ["--file", "q.strata", "edit"]
 source = "q.st"
 has = [
-  '''warning: in `quoted_end`: added `invariant at <= byte_len(src)`, `invariant at >= from` to `while at < n && char_at(src, at) != "\""` (found by search)''',
+  '''warning: in `quoted_end`: added `invariant at <= byte_len(src)`, `invariant at >= source` to `while at < n && char_at(src, at) != "\""` (found by search)''',
   '''warning: in `quoted_after`: added `invariant at <= byte_len(src)`, `invariant at >= start_at_2` to `while at < n && char_at(src, at) != "\""` and `start_at_2 := at` before it (found by search)''',
 ]
 
 [[step]]
 strata = ["--file", "q.strata", "view", "main", "--proofs"]
 has = [
-  '''  mut at := from
+  '''  mut at := source
   mut s := ""
   mut col := 0
   while at < n && char_at(src, at) != "\""
     invariant at <= byte_len(src)
-    invariant at >= from {''',
+    invariant at >= source {''',
   '''    s = "wide"
   }
   start_at_2 := at
@@ -42,7 +42,7 @@ has = [
 strata = ["--file", "q.strata", "verify", "--no-race", "--no-cache", "--checks"]
 has = [
   "✓ quoted_end ",
-  '''proven:  invariant `at >= from` after a pass of `while at < n && char_at(src, at) != "\""`''',
+  '''proven:  invariant `at >= source` after a pass of `while at < n && char_at(src, at) != "\""`''',
   "✓ quoted_after ",
   '''proven:  invariant `at >= start_at_2` after a pass of `while at < n && char_at(src, at) != "\""`''',
 ]
