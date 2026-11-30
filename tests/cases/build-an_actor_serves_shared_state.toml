@@ -1,0 +1,15 @@
+# std.actor: SPEC.md section 9.6's counter (a `send`, an `ask` carrying a
+# `Reply`, the server's final state once the handle is closed), and
+# build-channels' worker pool with its total kept by an actor. Every object
+# freed.
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "main.strata", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "asked 3, final 3\ntotal 385\n"

@@ -686,7 +686,8 @@ loop {
       Some(x) => run(x),
       None => break,
     },
-    results.send(last) => {
+    results.send(last) as result => {
+      result except break
       sent += 1
     },
     await download as d => show(d),
@@ -694,7 +695,7 @@ loop {
 }
 ```
 
-An arm is `rx.recv()` (its `as` name is an `Option`), `tx.send(v)` (nothing to name) or `await h` (the task's result). An arm that is not chosen has no effect: its value is not sent, and the task it awaits keeps running. A `recv` on an ended channel is always ready and yields `None`, so a loop over several channels can tell when each one ends. When several arms are ready, which one runs is unspecified.
+An arm is `rx.recv()` (its `as` name is an `Option`), `tx.send(v)` (its `as` name, which a send arm must have, is the `Result[(), NoReceiver]`: `Err` once no receiver is left, and then the arm is ready at once) or `await h` (the task's result). An arm that is not chosen has no effect: its value is not sent, and the task it awaits keeps running. A `recv` on an ended channel is always ready and yields `None`, so a loop over several channels can tell when each one ends. When several arms are ready, which one runs is unspecified.
 
 ### `race`
 

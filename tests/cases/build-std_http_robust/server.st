@@ -16,7 +16,13 @@ fn handle(req: Request) -> Response {
 
 fn main(net: Net, disk: Disk) -> Result[(), NetError] {
   listener := net.listen("127.0.0.1", 0)!
-  port := listener.port()!
+  port := match listener.port() {
+    Ok(p) => p,
+    Err(e) => {
+      listener.close()
+      return Err(e)
+    },
+  }
   mut d := disk
   match mut d.write("port.tmp", f"{port}") {
     _ => (),
