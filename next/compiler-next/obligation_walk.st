@@ -12,6 +12,8 @@ use tree.{
   Requires, Ensures, Decreases,
 }
 
+use tree
+
 use program.{Package}
 
 use walk.{size, children, Node, ExpressionNode, PatternNode, StatementNode, ParameterNode, TypeParameterNode, ContractNode, ArmNode}
@@ -20,11 +22,7 @@ use lower_index.{PrimitiveEntry, TraitMethodEntry, entry_of, key_text, build_ind
 
 use lower_numbers.{integer_kind}
 
-use hashes.{interface_hash, code_hash, hash_of}
-
-use sha256.{hexadecimal}
-
-use bytes.{text_bytes}
+use interim_hashes.{interim_code_hash, interim_interface_hash, interim_stamp}
 
 use smt_terms.{
   Sort, IntegerSort, BooleanSort, SequenceSort, DatatypeSort, Standing, Operator, Apply,
@@ -471,6 +469,15 @@ pub fn kernel_reason() -> String {
   "its written proof goes to the kernel"
 }
 
+/// Whether a body is `?primitive`: the backend gives the function's code, and a proof knows it by its contracts.
+fn is_primitive(_body: Expression) -> Bool {
+  match _body.form {
+    tree.Hole { .. } => true,
+    Block { statements, result } => statements.len() == 0 && is_primitive(result),
+    _ => false,
+  }
+}
+
 /// The hash of a run that keeps no verdict.
 fn no_hash() -> String {
   "00000000000000000000000000000000"
@@ -482,7 +489,7 @@ fn interface_stamp(mut _walk: Walk, _key: String) -> String {
     Some(found) => found,
     None => {
       text := match _walk.places.get(_key) {
-        Some(placed) => if _walk.hashing { hexadecimal(interface_hash(placed.module, placed.top)) } else { no_hash() },
+        Some(placed) => if _walk.hashing { interim_interface_hash(placed.module, placed.top) } else { no_hash() },
         None => no_hash(),
       }
       mut _walk.interface_hashes.insert(_key, text)
@@ -1112,8 +1119,8 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   mut asking: List[String] = []
   all_plain := signature.parameters.all(parameter -> parameter.mode != Mutable)
   match signature.body {
-    Some(body) => if all_plain && _frame.depth < 2 && layout.body >= 0 && ends_plainly(mut _walk, name, mut asking) {
-      code := if _walk.hashing { hexadecimal(code_hash(placed.module, placed.top)) } else { no_hash() }
+    Some(body) => if all_plain && !is_primitive(body) && _frame.depth < 2 && layout.body >= 0 && ends_plainly(mut _walk, name, mut asking) {
+      code := if _walk.hashing { interim_code_hash(placed.module, placed.top) } else { no_hash() }
       mut inside := frame_for(_frame, placed.module, name, BodyFrame { callee: name }, code, node)
       mut inside.env = callee.env
       mut inside.before = callee.env
@@ -1312,6 +1319,33 @@ fn eval(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start: Int
     Integer { value } => match value {
       Small(number) => integer(mut _walk.logic.terms, number),
       _ => unread(mut _walk, _frame, _expression, node, "number"),
+    },
+    tree.Text { value } => {
+      bytes := value.bytes()
+      if bytes.len() > 64 {
+        return unread(mut _walk, _frame, _expression, node, "a long text")
+      }
+      mut units: List[Int] = []
+      for byte in bytes {
+        code := integer(mut _walk.logic.terms, Int(byte))
+        mut units.push(apply(mut _walk.logic.terms, smt_terms.SequenceUnit, [code]) except _walk.no)
+      }
+      if units.len() == 0 {
+        smt_terms.empty_sequence(mut _walk.logic.terms, IntegerSort) except _walk.no
+      } else if units.len() == 1 {
+        units[0]
+      } else {
+        made(mut _walk, _frame, smt_terms.SequenceConcat, units, _expression, node)
+      }
+    },
+    tree.Break { .. } => {
+      mut _frame.guard = _walk.no
+      _walk.yes
+    },
+    tree.Continue => {
+      oblige_constant(mut _walk, _frame, InvariantAfterPass, node, false, Some("a pass that ends by `continue`"))
+      mut _frame.guard = _walk.no
+      _walk.yes
     },
     Local { binder } => match _frame.env.get(binder) {
       Some(term) => term,
@@ -1611,7 +1645,22 @@ fn eval(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start: Int
       value := eval(mut _walk, mut _frame, subject, _start)
       matches(mut _walk, mut _frame, pattern, if _start < 0 { -1 } else { _start + size(ExpressionNode(subject)) }, value)
     },
-    _ => unread(mut _walk, _frame, _expression, node, "value"),
+    _ => unread(mut _walk, _frame, _expression, node, form_name(_expression)),
+  }
+}
+
+/// The name of a form the encoder does not read, for what it reports.
+fn form_name(_expression: Expression) -> String {
+  match _expression.form {
+    tree.Text { .. } => "a text",
+    tree.Decimal { .. } => "a decimal",
+    tree.Lambda { .. } => "a lambda",
+    tree.RecordLiteral { .. } => "a record written in place",
+    tree.Comptime { .. } => "comptime",
+    tree.Hole { .. } => "a hole",
+    tree.Break { .. } => "break",
+    tree.Continue => "continue",
+    _ => "a form of types or tasks",
   }
 }
 
@@ -1672,7 +1721,7 @@ fn run(mut _walk: Walk, mut _frame: Frame, _statement: Statement, _start: Int) {
   }
 }
 
-/// A loop, known by its invariants (SPEC.md 8.3): each stated on entry; every local the body may change then stands for any pass; the invariants and the condition are taken, the body run, each invariant stated after the pass and the measure stated to go down. After the loop those locals stand for the state it left, where the invariants hold and the condition does not, unless the body breaks out; a body that returns leaves that state reached only when the loop was left.
+/// A loop, known by its invariants (SPEC.md 8.3): each stated on entry; every local the body may change then stands for any pass; the invariants and the condition are taken, the body run, each invariant stated after the pass and the measure stated to go down. After the loop those locals stand for the state it left, where the invariants hold and the condition does not; nothing is known of it when the body breaks out; a body that returns leaves that state reached only when the loop was left.
 fn run_loop(
   mut _walk: Walk,
   mut _frame: Frame,
@@ -1790,6 +1839,9 @@ fn run_loop(
     left := fresh(mut _walk, _frame, _node, "left the loop", BooleanSort)
     mut _frame.guard = both(mut _walk, outer, left)
   }
+  if breaks(ExpressionNode(_body)) {
+    return
+  }
   at = first_invariant
   for stated_invariant in _invariants {
     held := eval(mut _walk, mut _frame, stated_invariant, at)
@@ -1801,7 +1853,7 @@ fn run_loop(
     }
   }
   match _condition {
-    Some(condition) => if !breaks(ExpressionNode(_body)) {
+    Some(condition) => {
       again := eval(mut _walk, mut _frame, condition, _head)
       denied := negation(mut _walk, again)
       origin := origin_at(_frame, _node)
@@ -1862,7 +1914,7 @@ fn state_ensures(mut _walk: Walk, mut _frame: Frame, _value: Int, _node: Int) {
   mut _frame.subject = kept
 }
 
-/// The obligations of one placed function or law: the walk's terms and obligations start anew, and hold this definition's alone afterwards. Its parameters are unknowns that meet their types; its `requires` are facts; a law's statement is its goal.
+/// The obligations of one placed function or law (none for a function whose body is `?primitive`: it is known by its contracts, which nothing checks): the walk's terms and obligations start anew, and hold this definition's alone afterwards. Its parameters are unknowns that meet their types; its `requires` are facts; a law's statement is its goal.
 pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   signature := signature_of(_placed.function) or {
     return
@@ -1870,9 +1922,12 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   body := signature.body or {
     return
   }
+  if is_primitive(body) {
+    return
+  }
   layout := layout_of(_placed)
   name := key_text(Key { module: _placed.module, id: _placed.function.id })
-  code := if _walk.hashing { hexadecimal(code_hash(_placed.module, _placed.top)) } else { no_hash() }
+  code := if _walk.hashing { interim_code_hash(_placed.module, _placed.top) } else { no_hash() }
   mut fresh_terms := empty_terms()
   mut _walk.yes = boolean(mut fresh_terms, true)
   mut _walk.no = boolean(mut fresh_terms, false)
@@ -1957,7 +2012,7 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   for callee in _walk.relied_on.sorted() {
     mut dependencies.push(interface_stamp(mut _walk, callee))
   }
-  stamp := if _walk.hashing { hexadecimal(hash_of(text_bytes(join(dependencies, "")))) } else { no_hash() }
+  stamp := if _walk.hashing { interim_stamp(dependencies) } else { no_hash() }
   mut restamped: List[Stated] = []
   mut index := 0
   for stated in _walk.stated {

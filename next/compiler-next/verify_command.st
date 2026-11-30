@@ -1,4 +1,4 @@
-//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--times] [--scripts] [--z3 PATH]` (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict.
+//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--cache] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
 
 use core.interim.{print_line, print_error_line, run_program}
 
@@ -23,6 +23,8 @@ use ladder.{Settings, Outcome, NotAsked}
 use kernel_translate.{Translator, translator_for, prove_with}
 
 use obligations.{Stated, LawHolds}
+
+use prover_samples.{run_samples}
 
 use verify.{Line, read_options, verify_stated, counts_of, accepted, report}
 
@@ -119,6 +121,9 @@ fn assumed_lines(_walk: Walk, _package: Package) -> List[String] {
 /// Verifies the last of the packages, the program's own, kept in `folder`. The exit code: 0 when `verify` accepts what it found.
 pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: List[String]) -> Int {
   given := with_rung_names(_arguments)
+  if given.contains("--samples") {
+    return run_samples(given)
+  }
   options := read_options(given) except problem {
     print_error_line("next verify: " + problem)
     return 1
@@ -138,7 +143,7 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
   settings := Settings { solver: solver_path, budget: default_budget(), prover: prover_version(), only: options.rung }
   timed := given.contains("--times")
   selector := selector_of(given)
-  keeps := !given.contains("--no-cache")
+  keeps := given.contains("--cache")
   mut cache := if keeps { load(_folder, prover: prover_version()) } else { empty_cache(prover_version()) }
   mut walk := start_walk(_packages, keeps)
   if options.list_assumed {
