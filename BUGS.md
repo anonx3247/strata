@@ -176,9 +176,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported.** (`setting(..)` reads strata.toml now, for the keys `deps.package_settings` lists: checked by front-end-3.)
   Where: derive, comptime. Source: old IDEAS.md, "Derived traits, comptime". Confidence: not rechecked.
 - [ ] **Desugared code names `take`, `len`, `to_list` and `real_of` plainly.** compiler/smt's loop rewriting (beside its `$for_xs{n}` names) and check's and codegen's internal `to_list`/`real_of` aren't hygienic, so a program's own function of that name may be taken.
-  Where: smt (loop rewriting), check, codegen. Source: old IDEAS.md, "Desugared code calls the built-ins". Confidence: not rechecked.
+  Where: smt (loop rewriting: `take(xs, i)` for a `for`'s visited prefix, smt.st's `Var("take")`), check, codegen. Source: old IDEAS.md, "Desugared code calls the built-ins". Confidence: possible: a program with its own `take`, `to_list` and `real_of` beside a `for` over a list and over a set runs and verifies as without them (front-end-tools-leftovers PR); a case where the loop's prefix matters to the proof wasn't found.
 - [ ] **A root-module local named like a rewritten function is rewritten too.**
-  Where: desugar (rewritten calls). Source: old IDEAS.md, "Networking". Confidence: not rechecked.
+  Where: desugar (rewritten calls). Source: old IDEAS.md, "Networking". Confidence: possible: locals named `print`, `len` and `to_string` in `main` run as written (front-end-tools-leftovers PR); which functions are "rewritten" isn't recorded.
 - [ ] **A spread into a method is shown written out when another method of that name takes other parameters anywhere in the program or std.** std.array's `add(self, other)` beside a program's `add(mut self, x, y)`: `cli-spread_a_record_into_a_call` expects `mut t.add(p.x, p.y)`. Operator traits' impls don't count.
   Where: sugar (spreads shown again). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: not rechecked.
 
@@ -342,14 +342,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main.merged_checks. Source: review tools. Confidence: likely.
 - [ ] **Round-tripping `core/builtins` through a non-core file loses overloads.**
   Where: edit / view. Source: ledger T8. Confidence: likely.
-- [ ] **Exit codes are inconsistent.** An edit rejected by the checker exits 1 (`Err(_) => 1`), a parse error in the same command exits 2 (`fail_with`, a mistake in the command), and a failed log append exits 1. (`fail_with`'s doc said 1; it says 2 now.)
-  Where: main.edit_command, main.apply_edit. Source: review tools. Confidence: sure.
 - [ ] **`piped_input` with `--rm` ignores slow piped input.** `if console.interactive() || driver_stdin_idle().to_int() == 1 { return if removing { Ok("") } … }`. `driver_stdin_idle` is "silent for 100 ms". `slow_producer | strata edit --rm X` then applies only the removal and drops the piped definitions without an error.
   Where: main.piped_input. Source: review tools. Confidence: possible.
-- [ ] **`done --keep-holes` can produce duplicate hole names.** Holes are numbered from `len(p.holes) + 1` within a pending change and renamed `pending_k` → `todo_k` at `done`. A second pending change starts again at `pending_1`, so the next `done --keep-holes` makes a second `?todo_1` next to the first.
-  Where: pending.keep_holes, main.apply_edit (`first`). Source: review tools. Confidence: likely.
-- [ ] **`module_files` stops at depth 64 without a word.** `for _ in 0..64 { … }`. Deeper module files are left out of every package operation, including `upgrade` and `restore_files`, which deletes module files missing from `before`.
-  Where: deps.module_files. Source: review tools. Confidence: sure.
 - [ ] **`edit` can't delete a detached `//` section banner.**
   Where: edit. Source: ledger T4. Confidence: likely.
 - [ ] **`strata diff` and `tour --check` report untouched `noalloc` functions as changed.** About 35 functions in untouched core modules show "signature changed".
@@ -390,8 +384,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: diff, main. Source: old IDEAS.md, "strata diff in seconds". Confidence: not rechecked.
 - [ ] **`strata resolve core/rt.strata` stores core calls qualified, so core.rt's build drops every function.**
   Where: main resolve, merge. Source: old IDEAS.md, "Diff and three-way merge on trees". Confidence: not rechecked.
-- [ ] **The level-0 map lists no lemma, and `view` of a module hides lemmas with no marker.** `strata --file m.strata view` of a file with a lemma and `fn f` lists `fn f` only; `view main` shows `f` alone. A marker in the module's text would be stored as the next definition's comment by `edit`.
-  Where: views (the map, hidden lemmas), main.view_command. Source: old IDEAS.md, "Written proofs"; rechecked 2026-11-30 (tools-5). Confidence: confirmed.
 - [ ] **`view --graph` passes 4.5 GB, and `check` of compiler keeps 112 MB read by `read_bytes`.**
   Where: views (graph), main check. Source: old IDEAS.md, "Known gaps" (speed and memory). Confidence: not rechecked.
 - [ ] **Tests compiled bare aren't run.**

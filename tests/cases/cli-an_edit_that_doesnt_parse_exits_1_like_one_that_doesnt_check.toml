@@ -1,0 +1,26 @@
+# An edit's text that doesn't parse is refused with exit code 1, as one the
+# checker refuses is (2 is for a mistake in the command).
+
+[[step]]
+save = "m.strata"
+text = '''
+fn f() -> Int {
+  1
+}
+'''
+
+[[step]]
+strata = ["--file", "m.strata", "edit"]
+text = "fn g() -> Int { 1 +"
+code = 1
+has = ["parse error at"]
+
+[[step]]
+strata = ["--file", "m.strata", "edit"]
+text = "fn g() -> Int { \"x\" }"
+code = 1
+
+[[step]]
+strata = ["--file", "m.strata", "edit", "--no-such-option"]
+text = "fn g() -> Int { 1 }"
+code = 2
