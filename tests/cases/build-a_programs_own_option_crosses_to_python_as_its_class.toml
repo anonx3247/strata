@@ -10,7 +10,7 @@ from std.ffi use Python
 from std.json use Json
 
 /// A choice of this program's own, named like core's.
-type Option = { label: String }
+pub type Option = { label: String }
 
 derive Json for Option
 

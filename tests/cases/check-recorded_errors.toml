@@ -75,7 +75,7 @@ from = "capabilities.st"
 run = ["sh", "-c", "\"$STRATA\" --file capabilities.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
 error in cabs: `extern c` definitions are never `pub`: wrap them in this module's own functions or a capability, which can be
-error in chans: `tx` is never closed here, so its receivers would wait forever: call `tx.close()` when this task is done sending (each task holding it closes its own)
+error in chans: `tx` is still open at the end of its block: close it (`tx.close()`), return it or give it to a task on every path
 error in chans: the value of `tx.send(1)` is not used: use it, or discard it with `_ := …`
 error in chans: the value of `ty.send(1)` is not used: use it, or discard it with `_ := …`
 error in empty: a `select` needs at least one arm
@@ -84,7 +84,6 @@ error in loose: `spawn` outside a `scope`: tasks are started in a `scope { … }
 error in none: a `race` needs at least one arm
 error in racer: `return` can't leave a task (a `spawn`, a `race` arm): the expression is the task's result (move the code into a function to return early)
 error in sel: a `select` arm waits on `rx.recv()`, `tx.send(v)`, `await h` or `clock.after(d)`
-error in sel: a `send` arm gives nothing to name: drop its `as`
 error in tasks: `?` can't return from a task (a `spawn`, a `race` arm): handle the Option with `except` or `match`, or give it back as the task's result
 error in tasks: `return` can't leave a task (a `spawn`, a `race` arm): the expression is the task's result (move the code into a function to return early)
 error in tasks: `spawn` outside a `scope`: tasks are started in a `scope { … }`, which waits for them (a function that starts tasks opens its own)

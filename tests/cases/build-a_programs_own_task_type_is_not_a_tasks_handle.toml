@@ -29,7 +29,7 @@ fn main() {
 
 [[step]]
 strata = ["--file", "a.strata", "run"]
-out = "1999000\n"
+stdout = "1999000\n"
 
 [[step]]
 save = "b.strata"

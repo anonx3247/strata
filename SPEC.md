@@ -1341,6 +1341,8 @@ A name written in a definition's text refers to the one thing in scope at that p
 3. the **imports**: the names `from … use` brings in, and the module names `use` brings in;
 4. **core's names**: every module of the core package is imported in every module, as if by `use core.task`, `use core.channel`, …, and every `pub` name of these modules is in scope bare (`Task`, `Sender`, `Option`). std has no such import: its modules are always imported by `use`.
 
+A module's own definition may take one of core's names. In that module the bare name is the module's own, and core's is written by its path (`core.task.Task`, or `task.Task`). A root module's definition does so in every module. `edit` warns when it adds such a definition, and `check` warns for each: "`Task` shadows core's `core.task.Task`; core's is now written by its path".
+
 No two of the first three may have the same name at any point, and no rule picks between them:
 
 - Two definitions of a module have different names. A type, a function, a trait and a type declared in a sum all share this one set of names.
@@ -1377,10 +1379,10 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 
 - A definition marked `pub` can be used by any module that imports it. Any other definition can be used only in its own module.
 - A field marked `pub` can be read, written and given in a record literal outside its module. Other fields can't. Outside its module, a record can be built only when all its fields are `pub`, and a `pub` type with no `pub` field is opaque: other modules hold and pass its values and use its functions.
-- The types and atoms declared in a sum are as visible as the sum.
-- A `pub` definition's interface may name only `pub` types. A `pub` function that takes or returns a type private to its module is an error.
+- The types and atoms declared in a sum are as visible as the sum. A `pub` sum makes its atoms, records and wrappers `pub`: other modules build them and name them in matches.
+- A `pub` definition's interface may name only `pub` types. That covers a `pub` function's signature, a `pub` trait's or capability's methods, the methods of an `impl` of a `pub` type, and a `pub` type's fields and members. `check` reports any other type: "`X` is used by pub `f`; make `X` pub".
 - A trait's methods are as visible as the trait. An impl's methods can be called wherever both its trait and its target type are visible (section 6 gives which impl a call takes).
-- An `Extern` can't be `pub`. Its module wraps it in a function, whose contracts say what the foreign code promises.
+- An extern function can't be `pub`. Its module wraps it in a function, whose contracts say what the foreign code promises. An extern type can be `pub`, so a `pub` type can hold one.
 
 ### 5.6 Naming conventions
 
@@ -1506,7 +1508,7 @@ Each type parameter of a type definition gets a variance, computed when the type
   - R2. At a place whose expected type is a generic sum, a value that isn't one of the sum's values is wrapped in the member whose single field is a type parameter, when exactly one such member accepts it. Otherwise the constructor is written. No type is special: `Option[T]` is `Some(T) | None` and `Result[T, E]` is `Ok(T) | Err(E)`, so `f(3)` for an `Option[s64]` parameter is `f(Some(3))`, and in `div` returning `Result[s64, DivideByZero]`, `DivideByZero` and `a / b` are `Err(DivideByZero)` and `Ok(a / b)`. `p.patched(name: "Bob")` is `Set("Bob")`. A `Result[String, String]` needs its constructor written.
   - R3. At a place whose expected type is `distinct D`, a value of one of `D`'s members, or of its underlying type, becomes a `D`. Two `distinct` types never convert into each other.
   - R2 and R3 apply at most once each at a place, R3 inside R2: `3` where `Option[KeyValue]` is expected is `Some(KeyValue(3))`.
-  - The places are results and returns, arguments, fields, typed bindings, list and tuple elements and lambda bodies, and each branch of an `if` or a `match` (and a block's last value) at one of them. A binding without a declared type (`x := Set(5)`) is not a place: leaving its constructor out would change `x`'s type. A typed binding (`x: Change[s64] = 5`) is one.
+  - The places are results and returns, arguments (a generic built-in's when the arguments before it settle its type), fields, typed bindings and assignments to them, list and tuple elements and lambda bodies, and each branch of an `if` or a `match` (and a block's last value) at one of them. A binding without a declared type (`x := Set(5)`) is not a place: leaving its constructor out would change `x`'s type. A typed binding (`x: Change[s64] = 5`) is one.
 - **Calls.** The callee is resolved first (section 6.6 for methods), then each argument is checked against its parameter's type. Arguments are named or unnamed as section 2 says. A function type's parameter names count for calls through it and for passing a named function where a function type is expected (its names must match, or a lambda wraps it), never for subtyping.
 
 ### 6.5 Narrowing and exhaustiveness
