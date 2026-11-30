@@ -64,14 +64,14 @@
       <div class="kicker fx">Proving over testing</div>
       <h2 class="fx small">Proven, fuzzed or refuted.</h2>
       <p class="lede" id="verdicts-say"></p>
-      <div class="pane fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">$ strata verify · examples/math.strata</span></div><div class="body wrap" id="math-verify"></div></div>
+      <div class="pane fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">$ strata verify · examples/math.strata</span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span></div><div class="body wrap" id="math-verify"></div></div>
     </div>
     <div class="graph fx" id="math-graph"></div>
   </div>
 </section>
 
 <section class="slide feature" id="capabilities" data-section="Side effects" data-nav="Capabilities"></section>
-<section class="slide feature" id="foreign" data-nav="Foreign libraries" data-steps="2"></section>
+<section class="slide feature" id="foreign" data-nav="Foreign libraries"></section>
 
 <!-- ═════════════════════════ the code is the AST ═════════════════════════ -->
 <section class="slide" id="ast" data-section="The code is the AST" data-nav="From text to a graph" data-steps="5">
@@ -80,7 +80,7 @@
       <div class="kicker fx">The code is the AST</div>
       <h2 class="fx small" id="ast-h"></h2>
       <div class="say" id="ast-say"></div>
-      <div class="pane code-pane fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="ast-title"></span></div><div class="body" id="ast-code"></div></div>
+      <div class="pane code-pane fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="ast-title"></span><span class="count illus" id="ast-illus">illustrative</span></div><div class="body" id="ast-code"></div></div>
     </div>
     <div class="astage fx" id="astage"><div class="tokens" id="ast-tokens"></div><div class="tree" id="ast-tree"></div><div class="graph" id="ast-graph"></div></div>
   </div>
@@ -102,12 +102,12 @@
   <div class="kicker fx">Structural changes</div>
   <h2 class="fx small" id="diff-h"></h2>
   <p class="lede" id="diff-say"></p>
-  <div class="bigdiff" id="bigdiff"><div class="pane"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">$ git diff · examples/tasks</span><span class="count bad" id="big-count"></span></div><div class="body" id="big-body"></div></div></div>
+  <div class="bigdiff" id="bigdiff"><div class="pane"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">$ git diff · examples/tasks</span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span><span class="count bad" id="big-count"></span></div><div class="body" id="big-body"></div></div></div>
   <div class="diffview" id="diffview">
     <div class="tabs" id="diff-tabs"></div>
     <div class="vs">
-      <div class="side old"><h4>✗ line diff <span class="big-n" id="ld-n"></span></h4><div class="pane"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">git diff</span><span class="count bad" id="ld-count"></span></div><div class="body" id="ld-body"></div></div></div>
-      <div class="side new"><h4>✓ structural change <span class="big-n" id="sd-n"></span></h4><div class="pane"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="sd-title">strata diff</span><span class="count ok" id="sd-count"></span></div><div class="body wrap" id="sd-body" style="white-space:normal"></div></div></div>
+      <div class="side old"><h4>✗ line diff <span class="big-n" id="ld-n"></span></h4><div class="pane"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">git diff</span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span><span class="count bad" id="ld-count"></span></div><div class="body" id="ld-body"></div></div></div>
+      <div class="side new"><h4>✓ structural change <span class="big-n" id="sd-n"></span></h4><div class="pane"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="sd-title">strata diff</span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span><span class="count ok" id="sd-count"></span></div><div class="body wrap" id="sd-body" style="white-space:normal"></div></div></div>
     </div>
   </div>
 </section>
@@ -119,7 +119,7 @@
     <div class="col">
       <div class="kicker fx">The code is the AST</div>
       <div class="say" id="travel-say"></div>
-      <div class="pane term fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="travel-term-title">~/shop</span></div><div class="body wrap" id="travel-term"></div></div>
+      <div class="pane term fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="travel-term-title">~/shop</span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span></div><div class="body wrap" id="travel-term"></div></div>
     </div>
     <div class="col stage">
       <div class="graph fx" id="travel-graph"></div>
@@ -136,9 +136,9 @@
   <p class="lede" id="merge-say"></p>
   <div class="lanes fx" id="lanes"></div>
   <div class="three">
-    <div class="pane" data-k="0"><div class="bar"><span class="title">agent A, on main</span></div><div class="body wrap" id="m-a"></div></div>
-    <div class="pane" data-k="1"><div class="bar"><span class="title">agent B, on agent-b</span></div><div class="body wrap" id="m-b"></div></div>
-    <div class="pane" data-k="2"><div class="bar"><span class="title">agent B: strata sync main</span></div><div class="body wrap" id="m-sync"></div></div>
+    <div class="pane" data-k="0"><div class="bar"><span class="title">agent A, on main</span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span></div><div class="body wrap" id="m-a"></div></div>
+    <div class="pane" data-k="1"><div class="bar"><span class="title">agent B, on agent-b</span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span></div><div class="body wrap" id="m-b"></div></div>
+    <div class="pane" data-k="2"><div class="bar"><span class="title">agent B: strata sync main</span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span></div><div class="body wrap" id="m-sync"></div></div>
   </div>
 </section>
 
@@ -148,7 +148,7 @@
       <div class="kicker fx">The code is the AST</div>
       <h2 class="fx small" id="views-h"></h2>
       <div class="say" id="views-say"></div>
-      <div class="pane code-pane fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="views-title"></span><span class="count ok" id="views-count"></span></div><div class="body" id="views-code"></div></div>
+      <div class="pane code-pane fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="views-title"></span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span><span class="count ok" id="views-count"></span></div><div class="body" id="views-code"></div></div>
     </div>
     <div class="graph fx" id="views-graph"></div>
   </div>
@@ -160,7 +160,7 @@
       <div class="kicker fx">The code is the AST</div>
       <h2 class="fx small" id="edit-h"></h2>
       <div class="say" id="edit-say"></div>
-      <div class="pane term fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="edit-term-title"></span></div><div class="body wrap" id="edit-term"></div></div>
+      <div class="pane term fx"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title" id="edit-term-title"></span><span class="count illus" title="written in the spec's syntax by hand: the current compiler prints this for its own syntax">illustrative</span></div><div class="body wrap" id="edit-term"></div></div>
     </div>
     <div class="astage fx" id="estage"><div class="tokens" id="edit-tokens"></div><div class="tree" id="edit-tree"></div><div class="graph" id="edit-graph"></div><div class="rendered" id="edit-rendered"></div></div>
   </div>

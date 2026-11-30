@@ -271,7 +271,7 @@ const V = D.verify, F = D.features;
       code: hl(V.contracts.types.split('\n').slice(0, 2).join('\n') + '\n\n' + sig) },
     { t: 'Proving over testing', say: 'A solver proves each contract for every input, or finds an input that breaks it. A fuzzer checks what it can\'t prove.',
       code: term([...pick(/^✓ factorial/), ...pick(/^~ isqrt/), ...pick(/^✗ next_digit/, 2)].join('\n')) },
-    { t: 'The code is the AST', say: 'Code is stored as its syntax tree, not as text files. Changes, views and checks work on definitions, not lines.',
+    { t: 'The code is the AST', say: 'Code is stored as its syntax tree. Changes, views and checks work on definitions.',
       code: hl(D.orders.levels[0].trimEnd().split('\n').slice(0, 7).join('\n')) },
   ];
   $('#ideas-cards').innerHTML = ideas.map((x, i) => `<div class="idea"><div class="n">0${i + 1}</div><h3>${x.t}</h3><p></p><pre>${x.code}</pre></div>`).join('');
@@ -404,11 +404,11 @@ feature('loops', {
   ],
 });
 feature('shares', {
-  kicker: 'Proving over testing', title: 'Tests check the cases you thought of.',
+  kicker: 'Proving over testing', title: 'Three tests that pass.',
   steps: [
-    { file: 'shares', code: V.shares.code + '\n\n' + V.shares.tests, hot: /^test/, where: '~/shares', outs: [V.shares.test],
+    { file: 'shares', code: V.shares.code + '\n\n' + V.shares.tests, hot: /^test/, where: '~/shares', outs: [{ ...V.shares.test, illus: true }],
       say: 'A function that splits a bill, and three tests. All three pass.' },
-    { title: 'One line says what the tests meant.', file: 'shares', code: V.shares.contract, hot: /ensures/, where: '~/shares', outs: [V.shares.verify],
+    { title: 'The tests as one contract.', file: 'shares', code: V.shares.contract, hot: /ensures/, where: '~/shares', outs: [V.shares.verify],
       say: 'The tests meant: the shares add up to the total. As a contract, it covers every bill, and <code>verify</code> finds one where 6 cents disappear.' },
     { title: 'Fuzzing where the solver can\'t prove.', file: 'shares', code: V.shares.fixed, hot: /extra/, where: '~/shares', outs: [V.shares.verify_fixed],
       say: 'Fixed. The solver can\'t prove a sum over a list yet, and says so. The fuzzer then checks the contract on 200 random inputs.' },
@@ -594,6 +594,7 @@ function drawTree(el, roots, fast) {
     $('#ast-h').textContent = s.h;
     $('#ast-say').innerHTML = '<p></p>'; say($('#ast-say p'), s.say, fast);
     $('#ast-code').classList.toggle('wrap', k === 4);
+    $('#ast-illus').hidden = k !== 4;
     if (k === 4) { $('#ast-title').textContent = '$ strata run total … --trace'; $('#ast-code').innerHTML = ''; typeTerm($('#ast-code'), { cmd: D.orders.traceCmd, out: D.orders.trace }, alive, { fast }); }
     else { $('#ast-title').textContent = 'orders.strata'; $('#ast-code').innerHTML = hl(src); }
     if (k <= 1) {
@@ -659,7 +660,7 @@ function drawTree(el, roots, fast) {
   // each step: the line diffs and the structural changes it shows, side by side
   const ch = (snap, step) => ({ linediff: snap === R ? R.diff : snap.linediff, change: snap.changes[step], title: snap.changes.all.steps.find(s => s.id === step).title });
   const cases = [
-    { tab: 0, parts: [ch(R, R.step), ch(renameV, lastStep(renameV))], h: 'A rename should read as a rename.',
+    { tab: 0, parts: [ch(R, R.step), ch(renameV, lastStep(renameV))], h: 'Renames.',
       say: `<code>strata rename Task Job</code> renamed a type, and the ${R.updated} definitions that use it followed; <code>strata rename Shipped Sent</code> renamed a variant. As text, ${big + diffCount(renameV.linediff)} changed lines. As changes, two.` },
     { tab: 1, parts: [{ ...ch(C, stepTitled(C, 'discount: members')), linediff: C.paramDiff }, { ...ch(fill, stepTitled(fill, 'coupons')), linediff: D.orders.couponsDiff }], h: 'New parameters.',
       say: `<code>discount</code> takes a new <code>member</code> flag, and <code>total</code> takes a coupon and uses it. Each change shows the new signature and the changed lines; the callers that followed are listed by name.` },
@@ -720,7 +721,7 @@ function drawTree(el, roots, fast) {
   const SAY = [
     'Every change is checked before it is stored, so no agent leaves the codebase broken for the others. Agent A renames <code>line_total</code> on <code>main</code>.',
     'Agent B rewrites the body of <code>line_total</code> on its branch. As text, the two changes touch the same lines: a merge conflict.',
-    'Strata merges definitions, not lines. It applies A\'s rename to B\'s code, and checks the result before committing it.',
+    'Strata merges definition by definition. It applies A\'s rename to B\'s code, and checks the result before committing it.',
   ];
   B.merge = async (k, { fast, alive }) => {
     say($('#merge-say'), SAY[k], fast);
@@ -796,7 +797,7 @@ function drawTree(el, roots, fast) {
   const E = V.edit, g0 = D.session[0].graph, graph = new Graph($('#edit-graph'));
   const stage = $('#estage'), show = layer => stage.dataset.show = layer;
   const STEPS = [
-    { h: 'Agents still write text.', say: 'An agent writes the definition it changes as text, in any layout, and sends it to <code>strata edit</code>. Only that definition, not a file.' },
+    { h: 'Agents still write text.', say: 'An agent writes the definition it changes as text, in any layout, and sends only that definition to <code>strata edit</code>.' },
     { h: 'The text is parsed into a tree.', say: 'Only the tree is kept. The spacing is gone.' },
     { h: 'The tree replaces the old one, if it checks.', say: 'The code around <code>line_total</code> is checked with it before anything is stored.' },
     { h: 'It is printed back as text.', say: 'In one format, the same for every reader. There is no formatter to run.' },
@@ -921,7 +922,6 @@ fn main(cap console: Console) {
   const FOREIGN = `[foreign]
 numpy = { python = "numpy" }
 regex = { rust = "regex@1" }
-sqlite = { c = "sqlite3.h", link = "sqlite3" }
 
 use numpy.Numpy
 use regex.RegexLibrary
@@ -938,15 +938,7 @@ fn is_sku(cap re: RegexLibrary, text: String) -> Result[Bool, regex.Error] {
     kicker: 'Side effects', title: 'Foreign libraries.',
     steps: [
       { file: 'strata.toml · stats.strata', code: FOREIGN, hot: /^\[foreign\]|= \{|^use|cap (np|re)/,
-        say: 'A library from C, Rust, Python or TypeScript is a dependency. Strata reads its declarations and writes typed bindings. Each library is a capability, so a signature shows what can call it.' },
-      { title: 'A binding is read like any package.', file: 'strata.toml · stats.strata', code: FOREIGN, where: '~/stats',
-        outs: [illus('strata view sqlite -k fn', `/// Run-Time Library Version Numbers
-fn sqlite3_libversion(self) -> CString
-fn sqlite3_libversion_number(self) -> s32
-/// Opening A New Database Connection
-fn sqlite3_open(self, filename: CString, mut pp_db: Option[Sqlite3]) -> s32
-… 280 more`)],
-        say: 'The binding comes from the library\'s own header, with its docs. Nothing in it is written by hand.' },
+        say: 'A library from C, Rust, Python or TypeScript is a dependency. Strata reads its declarations and writes typed bindings, with the library\'s docs. Each library is a capability, so a signature shows what can call it.' },
     ],
   });
   feature('tasks', {
@@ -1003,9 +995,9 @@ tx.send(move buf)`, hot: /^\s*arena|= Owned\(|move buf/,
 feature('history', {
   kicker: 'The code is the AST', title: 'One definition\'s history.',
   steps: [
-    { file: 'shop', code: D.orders.history.now, hot: /^fn refund/, where: '~/shop', outs: [D.orders.history.short],
+    { file: 'shop', code: D.orders.history.now, hot: /^fn refund/, where: '~/shop', outs: [{ ...D.orders.history.short, illus: true }],
       say: 'Every change is a git commit. <code>strata history refund</code> lists the commits that changed <code>refund</code>, and skips the others.' },
-    { title: 'What each commit changed in it.', file: 'shop', code: D.orders.history.now, hot: /Sent/, where: '~/shop', outs: [D.orders.history.last],
+    { title: 'What each commit changed in it.', file: 'shop', code: D.orders.history.now, hot: /Sent/, where: '~/shop', outs: [{ ...D.orders.history.last, illus: true }],
       say: 'Each commit comes with its structural diff: here, a renamed variant. <code>strata revert refund COMMIT</code> puts back that one definition.' },
   ],
 });

@@ -149,8 +149,9 @@ function strataOut(out) {
 
 {
   const D = STRATA, L = D.landing, S = D.session;
+  // (the order system's outputs are illustrative: its code is shown in the spec's syntax)
   const pane = (title, body, { cls = '' } = {}) =>
-    `<div class="pane ${cls}"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">${esc(title)}</span></div><div class="body${cls.includes('term') ? ' wrap' : ''}">${body}</div></div>`;
+    `<div class="pane ${cls}"><div class="bar"><span class="dots"><i></i><i></i><i></i></span><span class="title">${esc(title)}</span>${cls.includes('term') && !cls.includes('rust') && title === '~/shop' ? '<span class="count illus">illustrative</span>' : ''}</div><div class="body${cls.includes('term') ? ' wrap' : ''}">${body}</div></div>`;
   const run = (cmd, out) => cmdLine(cmd) + (out ? term(out) : '');
   const side = (cls, label, n, html) => `<div class="side ${cls}"><h4>${esc(label)} <span class="big-n">${esc(n)}</span></h4><div class="col">${html}</div></div>`;
 
@@ -180,7 +181,7 @@ function strataOut(out) {
     { tab: 'Fill a gap', say: 'A Rust <code>todo!()</code> compiles and says nothing about what is missing. A Strata hole is a task: the type to produce, what is in scope, the contract to meet. The edit that fills it is checked before it is stored.',
       rust: [`${R.fill.lines} lines changed`, pane('~/shop', run(R.fill.find.cmd, R.fill.find.out), { cls: 'term rust' }) + pane('git diff', rustDiff(R.fill.diff), { cls: 'rust' })],
       strata: ['1 hole filled', pane('~/shop', strataRun({ ...holes, out: D.orders.holes }) + '\n' + strataRun(fill), { cls: 'term' })],
-      graph: g => g.set(fill.graph, { layout: every, focus: 'refund', changed: new Set(['refund', 'test "refund keeps the handling fee"']) }) },
+      graph: g => g.set(fill.graph, { layout: every, focus: 'refund', changed: new Set(['refund', 'test refund_keeps_the_handling_fee']) }) },
     { tab: 'Check it', say: 'The Rust tests pass. Strata’s <code>verify</code> finds the order the test didn’t try: one worth less than the fee gets a negative refund. After the fix, <code>refund</code> is proven for every order.',
       rust: ['2 tests pass', pane('~/shop', run(R.fill.test.cmd, R.fill.test.out), { cls: 'term rust' })],
       strata: ['1 bug found, then proven', pane('~/shop', strataRun(bug) + '\n' + strataRun(fix), { cls: 'term' })],
