@@ -59,24 +59,24 @@ has = [
   "get(xs, 0) or 0",
   "checked(s) except -1",
   "lo <= x < hi",
-  "(a & b) | (a ^ b) << 1",
+  "a & b | (a ^ b) << 1",
   "fn halve(n: Int where it > 0) -> Int",
   "debug len(xs)",
   "[x * x for x in xs where x > 1]",
   "[(a, b) for a in xs for b in ys where b > a]",
   "zs[0] = 9",
   "{xs[1..=2]} {xs[2..]}",
-  "len(xs) |> twice |> twice",
+  "len(xs) |> twice |> twice |> print",
 ]
 lacks = ["??", "!!", "Index", "$"]
 
 [[step]]
 strata = ["--file", "c.strata", "view", "main"]
-has = ["get(xs, 0) ?? 0", "checked(s) !! -1", "lo <= x && x < hi", "twice(twice(len(xs)))"]
+has = ["get(xs, 0) ?? 0", "checked(s) !! -1", "lo <= x && x < hi", "print(twice(twice(len(xs))))"]
 
 [[step]]
 strata = ["--file", "c.strata", "run"]
-has = ["[4, 9, 16] 8 [2, 3] [3, 4] 9\n2\ntrue\n16\n4"]
+has = ["[4, 9, 16] 11 [2, 3] [3, 4] 9\n9\ntrue\n16\n4"]
 lacks = ["len(xs) = 4"]
 
 [[step]]
