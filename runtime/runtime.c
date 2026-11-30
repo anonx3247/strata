@@ -2234,17 +2234,33 @@ static pthread_mutex_t kept_lock = PTHREAD_MUTEX_INITIALIZER;
 void *strata_shares_new(void);
 void strata_shares_restore(void *t);
 
-// The table of the captures scope `s` shares (core.rt's `strata_shares_new`),
-// NULL when sharing is off. Counts go through the runtime while it is open:
-// the scope's thread counts shared blocks in their marks, others don't.
-void *strata_scope_shares(TaskScope *s) {
+void strata_shares_on(void *t);
+void strata_shares_off(void);
+
+// For code from this trial's first compiler, which asked for a scope's
+// table at its start: sharing is decided at each spawn now.
+void *strata_scope_shares(TaskScope *s) { (void)s; return NULL; }
+
+// Around a `spawn`'s crossing of what it captures (`on`, then off): while
+// sharing is on (core.rt's `strata_shares_new`), the innermost scope's table
+// of shared captures, made at its first spawn, takes each block crossing,
+// marked shared in place. Counts go through the runtime while the table is
+// open: the scope's thread counts shared blocks in their marks, others don't.
+void strata_spawn_sharing(_Bool on) {
 #ifdef STRATA_CORE_RT
+  if (!on) {
+    strata_shares_off();
+    return;
+  }
+  TaskScope *s = open_scopes;
+  if (!s) return;
   if (!s->shares) {
     s->shares = strata_shares_new();
-    if (s->shares) counts_slow_sharing(1);
+    if (!s->shares) return;
+    counts_slow_sharing(1);
   }
+  strata_shares_on(s->shares);
 #endif
-  return s->shares;
 }
 
 // At the end of a sharing scope, its tasks all ended: the shared blocks are
@@ -3395,6 +3411,7 @@ static void finish_open_scopes(void) {
   while (open_scopes) {
     TaskScope *s = open_scopes;
     for (Task *t = s->first; t; t = t->next) join(t);
+    shares_end(s);
     open_scopes = s->up;
     release_scope(s, 1);
   }
