@@ -11,7 +11,7 @@ text = "name = \"p\"\nversion = \"0.1.0\"\n"
 [[step]]
 module = "main"
 into = "p"
-text = "type Small = Int where 0 <= it && it <= 10\nfn f(x: Small) -> Int\n  ensures it >= 0\n{\n  x * 2\n}\nfn g(x: Small) -> Int\n  ensures it >= 0\n{\n  f(x) + 1\n}\npub fn h(x: Small) -> Int\n  ensures it <= 10\n{\n  x\n}\nfn r(x: Int) -> Int\n  ensures true\n{\n  x\n}\nfn main() {\n  print(g(3))\n}\n"
+text = "pub type Small = Int where 0 <= it && it <= 10\nfn f(x: Small) -> Int\n  ensures it >= 0\n{\n  x * 2\n}\nfn g(x: Small) -> Int\n  ensures it >= 0\n{\n  f(x) + 1\n}\npub fn h(x: Small) -> Int\n  ensures it <= 10\n{\n  x\n}\nfn r(x: Int) -> Int\n  ensures true\n{\n  x\n}\nfn main() {\n  print(g(3))\n}\n"
 
 [[step]]
 strata = ["verify"]
