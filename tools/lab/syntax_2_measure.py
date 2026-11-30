@@ -204,7 +204,7 @@ def measure_text(item):
                 literal_counts=dict(counts), reserved=reserved)
 
 if __name__ == "__main__":
-    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(int(os.environ.get("JOBS", "6"))) as pool:
         mods = list(pool.map(measure_module, modules()))
         json.dump(mods, open(os.path.join(OUT, "modules.json"), "w"), indent=1)
         cases = list(pool.map(measure_text, list(case_texts())))
