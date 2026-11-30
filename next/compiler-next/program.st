@@ -5,18 +5,18 @@ use tree.{Module, ModulePath}
 use written.{WrittenModule}
 
 /// A package as read from text: each module at its path.
-pub type WrittenPackage = { name: String, modules: List[WrittenPackageModule] }
+pub type WrittenPackage = { pub name: String, pub modules: List[WrittenPackageModule] }
 
 pub type WrittenPackageModule = {
-  path: ModulePath,
-  text: String,
-  module: WrittenModule,
+  pub path: ModulePath,
+  pub text: String,
+  pub module: WrittenModule,
 }
 
 /// A package of stored modules.
-pub type Package = { name: String, modules: List[PackageModule] }
+pub type Package = { pub name: String, pub modules: List[PackageModule] }
 
-pub type PackageModule = { path: ModulePath, module: Module }
+pub type PackageModule = { pub path: ModulePath, pub module: Module }
 
 /// Something wrong at a byte offset of a module's text.
-pub type Problem = { module: ModulePath, position: Int, message: String }
+pub type Problem = { pub module: ModulePath, pub position: Int, pub message: String }

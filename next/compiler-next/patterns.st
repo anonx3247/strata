@@ -33,23 +33,23 @@ pub type Shape =
   // every value
   | ShapeAny
   // the values built by one constructor, their parts matched in turn
-  | ShapeNode { constructor: Constructor, parts: List[Shape] }
+  | ShapeNode { pub constructor: Constructor, pub parts: List[Shape] }
   // the records whose named fields match; the fields not named match anything
-  | ShapeFields { fields: List[ShapeField] }
+  | ShapeFields { pub fields: List[ShapeField] }
   // the values any of the options matches
-  | ShapeEither { options: List[Shape] }
+  | ShapeEither { pub options: List[Shape] }
 
 pub type Constructor =
   // a type or atom declared in a sum, or any other type that is a member of a sum, by its key
-  | MemberConstructor { key: Key }
+  | MemberConstructor { pub key: Key }
   | TupleConstructor
   | RecordConstructor
   // one value of a type with too many to list, by its text
-  | LiteralConstructor { text: String }
+  | LiteralConstructor { pub text: String }
   // the lists of exactly `length` elements, or with `more` of at least that many
-  | ListConstructor { length: Int, more: Bool }
+  | ListConstructor { pub length: Int, pub more: Bool }
 
-pub type ShapeField = { name: String, shape: Shape }
+pub type ShapeField = { pub name: String, pub shape: Shape }
 
 /// A value of `subject` that no arm matches: None when the arms cover the
 /// type.

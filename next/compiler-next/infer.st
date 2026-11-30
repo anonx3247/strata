@@ -79,6 +79,8 @@ use tree.{
   FieldPattern,
   Arm,
   Field,
+  Decimal,
+  Fact,
 }
 
 use written.{
@@ -247,6 +249,7 @@ use builtin_keys.{
   OperatorMethod,
   IntegerType,
   integer_type,
+  is_number,
   operator_method,
   range_function,
 }
@@ -303,7 +306,7 @@ use state.{
 }
 
 /// An elaborated expression and its type.
-pub type Typed = { expression: Expression, _type: Type }
+pub type Typed = { pub expression: Expression, pub _type: Type }
 
 /// The members of a generic sum whose one field is a type parameter, each
 /// with the type that field has in `wanted`.
@@ -355,8 +358,8 @@ type PatternResult = { pattern: Pattern, shape: Shape, matched: Type }
 /// impl of each operator left for later (into `state.targets`), and reports a
 /// type that was never found. Gives each slot's type.
 pub fn finish_types(mut _state: State) -> List[Type] {
-  mut reported: List[Int] = []
   for pending in _state.literals {
+    default_literals(mut _state, pending._type)
     match top(_state, pending._type) {
       TypeNamed { key, .. } => match integer_type(_state.core, key) {
         Some(integer) => if !literal_fits(integer, pending.value, pending.negative) {
@@ -368,16 +371,11 @@ pub fn finish_types(mut _state: State) -> List[Type] {
         },
         None => (),
       },
-      TypeVariable { .. } => if !contains(reported, pending.position) {
-        mut reported.push(pending.position)
-        report(
-          mut _state,
-          pending.position,
-          f"an integer literal with no expected type is an `Int`, which is not built yet: write its type, `({literal_text(...pending)}: s64)`",
-        )
-      },
       _ => (),
     }
+  }
+  for slot in _state.slots {
+    default_literals(mut _state, slot)
   }
   mut _state.literals = []
   mut place := 0
@@ -419,7 +417,7 @@ pub fn finish_types(mut _state: State) -> List[Type] {
     place += 1
   }
   mut slots: List[Type] = []
-  mut unknown := len(reported) > 0
+  mut unknown := false
   mut index := 0
   for slot in _state.slots {
     found := settled(_state.solver, slot)
@@ -436,6 +434,69 @@ pub fn finish_types(mut _state: State) -> List[Type] {
   }
   mut _state.slots_checked = len(slots)
   slots
+}
+
+/// Gives each literal's type still to be found inside a type the type a
+/// literal has with no expected type: `Int` for an integer, `Real` for a
+/// decimal (SPEC.md 6.4).
+fn default_literals(mut _state: State, _declared: Type) {
+  match resolve(_state.solver, _declared) {
+    TypeNamed { arguments, .. } => {
+      for argument in arguments {
+        default_literals(mut _state, argument)
+      }
+    },
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        default_literals(mut _state, field._type)
+      }
+    },
+    TypeTuple { elements } => {
+      for element in elements {
+        default_literals(mut _state, element)
+      }
+    },
+    TypeSum { members } => {
+      for member in members {
+        default_literals(mut _state, member)
+      }
+    },
+    TypeFunction { parameters, result } => {
+      for parameter in parameters {
+        default_literals(mut _state, parameter._type)
+      }
+      default_literals(mut _state, result)
+    },
+    TypeRefined { base, .. } => default_literals(mut _state, base),
+    TypeGeneric { .. } => (),
+    TypeVariable { index } => if get(_state.solver.integer, index) or false {
+      _ := unify(
+        mut _state,
+        TypeVariable { index },
+        named(_state.core.int),
+      )
+    } else if get(_state.solver.decimal, index) or false {
+      _ := unify(
+        mut _state,
+        TypeVariable { index },
+        named(_state.core.real),
+      )
+    },
+  }
+}
+
+fn unify(mut _state: State, _left: Type, _right: Type) -> Bool {
+  mut trial := _state.solver
+  if types.unify(mut trial, _state.world, _state.core, _left, _right) {
+    mut _state.solver = trial
+    true
+  } else {
+    false
+  }
+}
+
+fn named(_key: Key) -> Type {
+  TypeNamed { key: _key, arguments: [] }
 }
 
 fn top(_state: State, _declared: Type) -> Type {
@@ -591,16 +652,6 @@ fn targets(
   }
 }
 
-fn unify(mut _state: State, _left: Type, _right: Type) -> Bool {
-  mut trial := _state.solver
-  if types.unify(mut trial, _state.world, _state.core, _left, _right) {
-    mut _state.solver = trial
-    true
-  } else {
-    false
-  }
-}
-
 fn fits(mut _state: State, _actual: Type, _expected: Type) -> Bool {
   mut trial := _state.solver
   if types.fits(mut trial, _state.world, _state.core, _actual, _expected) {
@@ -629,10 +680,6 @@ fn parameter_keys(_state: State, _method: Key) -> List[Key] {
 
 pub fn unit() -> Type {
   TypeTuple { elements: [] }
-}
-
-fn named(_key: Key) -> Type {
-  TypeNamed { key: _key, arguments: [] }
 }
 
 fn never(_state: State) -> Type {
@@ -679,11 +726,27 @@ fn is_never(_state: State, _declared: Type) -> Bool {
   }
 }
 
-/// Whether a type is an integer literal's still to be found.
+/// Whether a type is a literal's still to be found.
 fn is_open_literal(_state: State, _declared: Type) -> Bool {
   match resolve(_state.solver, _declared) {
-    TypeVariable { index } => get(_state.solver.integer, index) or false,
+    TypeVariable { index } => get(_state.solver.integer, index) or false
+      || get(_state.solver.decimal, index) or false,
     _ => false,
+  }
+}
+
+/// A type without its refinement, when it is one: what a binding with no
+/// written type takes (SPEC.md 6.4).
+fn unrefined_type(_state: State, _declared: Type) -> Type {
+  plain := top(_state, _declared)
+  match resolve(_state.solver, _declared) {
+    TypeRefined { .. } => plain,
+    TypeNamed { .. } => if plain == resolve(_state.solver, _declared) {
+      _declared
+    } else {
+      plain
+    },
+    _ => _declared,
   }
 }
 
@@ -710,7 +773,9 @@ fn literal(
           }
           declared = top(_state, wanted)
         },
-        None => (),
+        None => if key == _state.core.int {
+          declared = top(_state, wanted)
+        },
       },
       _ => (),
     },
@@ -1212,13 +1277,27 @@ fn infer_form(
   position := _written.position
   match _written.form {
     WrittenInteger { value } => literal(mut _state, position, value, false, _expected),
-    WrittenDecimal { .. } => {
-      not_built(
-        mut _state,
-        position,
-        "decimal literals (`Real` and the floats)",
-      )
-      failed(mut _state, position)
+    WrittenDecimal { digits, exponent } => {
+      mut declared: Option[Type] = None
+      match _expected {
+        Some(wanted) => match top(_state, wanted) {
+          TypeNamed { key, .. } => if key == _state.core.real || contains(_state.core.floats, key) {
+            declared = Some(top(_state, wanted))
+          },
+          _ => (),
+        },
+        None => (),
+      }
+      given := declared or types.fresh_decimal(mut _state.solver)
+      Typed {
+        expression: make(
+          mut _state,
+          position,
+          given,
+          Decimal { digits, exponent },
+        ),
+        _type: given,
+      }
     },
     WrittenText { value } => {
       declared := named(_state.core.string)
@@ -3087,7 +3166,7 @@ fn type_call(
     None => fresh_types(mut _state, info.generics),
   }
   own := TypeNamed { key: _key, arguments: instantiation }
-  if integer_type(_state.core, _key) is Some {
+  if is_number(_state.core, _key) {
     if len(_arguments) != 1 {
       return refuse(mut _state, _position, "a conversion takes one value")
     }
@@ -3742,6 +3821,38 @@ fn operator_call(
       _type: result,
     }
   }
+  if len(choices) > 1 {
+    mut preferred: List[ImplChoice] = []
+    for choice in choices {
+      mut plain := true
+      for operand in declared {
+        if is_open_literal(_state, operand) {
+          found := settled(choice.solver, operand)
+          if found != named(_state.core.int)
+            && found != named(_state.core.real) {
+            plain = false
+          }
+        }
+      }
+      if plain {
+        mut preferred.push(choice)
+      }
+    }
+    if len(preferred) == 1 {
+      for choice in preferred {
+        mut _state.solver = choice.solver
+        return call_of(
+          mut _state,
+          _position,
+          choice.definition,
+          _method.method,
+          choice.parameters,
+          _operands,
+          choice.result,
+        )
+      }
+    }
+  }
   trait_name := _state.world.names.get(_method._trait) or "?"
   if len(choices) > 1 {
     return refuse(
@@ -4212,13 +4323,15 @@ fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
         },
         None => {
           given := infer(mut _state, value, None)
+          default_literals(mut _state, given._type)
+          plain := unrefined_type(_state, given._type)
           if mutable {
             Typed {
               expression: given.expression,
-              _type: widened(_state.world, top(_state, given._type)),
+              _type: widened(_state.world, top(_state, plain)),
             }
           } else {
-            given
+            Typed { expression: given.expression, _type: plain }
           }
         },
       }

@@ -27,26 +27,26 @@ use written.{ParseError, WrittenExpression}
 /// pipe step's `_` stands for. `mentions` collects the names read while
 /// `tracking`, and `renamed` is the name read as `it`.
 pub type Parser = {
-  tokens: List[Token],
-  at: Int,
-  comments: List[PlacedComment],
-  claimed: Int,
-  orphans: List[String],
-  head: Bool,
-  piped: Option[WrittenExpression],
-  piped_used: Bool,
-  tracking: Bool,
-  mentions: List[String],
-  renamed: Option[String],
+  pub tokens: List[Token],
+  pub at: Int,
+  pub comments: List[PlacedComment],
+  pub claimed: Int,
+  pub orphans: List[String],
+  pub head: Bool,
+  pub piped: Option[WrittenExpression],
+  pub piped_used: Bool,
+  pub tracking: Bool,
+  pub mentions: List[String],
+  pub renamed: Option[String],
 }
 
 /// A plain comment set aside: the index of the token it stands before, and
 /// whether a token comes before it with no line break kept between them.
-pub type PlacedComment = { before: Int, trailing: Bool, text: String }
+pub type PlacedComment = { pub before: Int, pub trailing: Bool, pub text: String }
 
 /// What the first item after an opening bracket holds at its own level:
 /// `=>`, an assignment (`=` or `:=`), and whether a line break ends it.
-pub type FirstItem = { arrow: Bool, assigns: Bool, newline: Bool }
+pub type FirstItem = { pub arrow: Bool, pub assigns: Bool, pub newline: Bool }
 
 /// A parser at the start of the tokens, with the plain comments set aside
 /// and each run of newlines kept as one.

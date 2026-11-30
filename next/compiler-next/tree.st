@@ -3,26 +3,26 @@
 /// A module: its definitions, and the tables holding every name, doc and
 /// comment.
 pub type Module = {
-  doc: List[String],
-  imports: List[Import],
-  definitions: List[Definition],
-  names: Dict[Id, String],
-  local_names: Dict[NodeKey, String],
-  docs: Dict[NodeKey, List[String]],
-  comments: Dict[NodeKey, List[String]],
+  pub doc: List[String],
+  pub imports: List[Import],
+  pub definitions: List[Definition],
+  pub names: Dict[Id, String],
+  pub local_names: Dict[NodeKey, String],
+  pub docs: Dict[NodeKey, List[String]],
+  pub comments: Dict[NodeKey, List[String]],
 }
 
 pub type Import =
-  | WholeModule { module: ModulePath, alias: Option[String] }
-  | Names { module: ModulePath, names: List[ImportedName] }
+  | WholeModule { pub module: ModulePath, pub alias: Option[String] }
+  | Names { pub module: ModulePath, pub names: List[ImportedName] }
 
 /// A module's package and its path within it.
-pub type ModulePath = { package: String, path: List[String] }
+pub type ModulePath = { pub package: String, pub path: List[String] }
 
-pub type ImportedName = { key: Key, alias: Option[String] }
+pub type ImportedName = { pub key: Key, pub alias: Option[String] }
 
 /// What an id names, in any module.
-pub type Key = { module: ModulePath, id: Id }
+pub type Key = { pub module: ModulePath, pub id: Id }
 
 /// The id of a definition, field, parameter, member, model or law within its
 /// module.
@@ -30,76 +30,76 @@ pub type Id = Int
   where it > 0 && it < 4294967296
 
 /// A definition; `id` and `public` are the fields every form shares.
-pub type Definition = { id: Id, public: Bool, form: DefinitionForm }
+pub type Definition = { pub id: Id, pub public: Bool, pub form: DefinitionForm }
 
 pub type DefinitionForm =
-  | Function { type_parameters: List[TypeParameter], parameters: List[Parameter], result: Expression, contracts: List[Contract], body: Option[Expression] }
-  | Extern { language: ForeignLanguage, _blocking: Bool, _pure: Bool, parameters: List[Parameter], result: Expression, contracts: List[Contract] }
-  | TypeDefinition { is_distinct: Bool, type_parameters: List[TypeParameter], value: Expression }
-  | Trait { type_parameters: List[TypeParameter], supertraits: List[Expression], models: List[ModelDeclaration], contracts: List[Contract], laws: List[Definition], methods: List[Definition] }
-  | Impl { type_parameters: List[TypeParameter], _trait: Option[Expression], target: Expression, models: List[ModelValue], laws: List[LawProof], derived: Option[Key], methods: List[Definition] }
-  | Test { parameters: List[Parameter], body: Expression }
-  | Conflict { ours: Definition, theirs: Definition }
-  | Constant { _type: Expression, value: Expression }
-  | Law { type_parameters: List[TypeParameter], parameters: List[Parameter], _requires: Option[Expression], _holds: Expression, proof: Option[Expression] }
+  | Function { pub type_parameters: List[TypeParameter], pub parameters: List[Parameter], pub result: Expression, pub contracts: List[Contract], pub body: Option[Expression] }
+  | Extern { pub language: ForeignLanguage, pub _blocking: Bool, pub _pure: Bool, pub parameters: List[Parameter], pub result: Expression, pub contracts: List[Contract] }
+  | TypeDefinition { pub is_distinct: Bool, pub type_parameters: List[TypeParameter], pub value: Expression }
+  | Trait { pub type_parameters: List[TypeParameter], pub supertraits: List[Expression], pub models: List[ModelDeclaration], pub contracts: List[Contract], pub laws: List[Definition], pub methods: List[Definition] }
+  | Impl { pub type_parameters: List[TypeParameter], pub _trait: Option[Expression], pub target: Expression, pub models: List[ModelValue], pub laws: List[LawProof], pub derived: Option[Key], pub methods: List[Definition] }
+  | Test { pub parameters: List[Parameter], pub body: Expression }
+  | Conflict { pub ours: Definition, pub theirs: Definition }
+  | Constant { pub _type: Expression, pub value: Expression }
+  | Law { pub type_parameters: List[TypeParameter], pub parameters: List[Parameter], pub _requires: Option[Expression], pub _holds: Expression, pub proof: Option[Expression] }
 
 pub type TypeParameter = {
-  _type: Expression,
-  bounds: List[Expression],
-  variance: Variance,
-  default: Option[Expression],
+  pub _type: Expression,
+  pub bounds: List[Expression],
+  pub variance: Variance,
+  pub default: Option[Expression],
 }
 
 /// An expression with its type; only core's `Type` itself has none.
-pub type Expression = { _type: Option[Expression], form: ExpressionForm }
+pub type Expression = { pub _type: Option[Expression], pub form: ExpressionForm }
 
 pub type ExpressionForm =
-  | Integer { value: LiteralNumber }
-  | Decimal { digits: LiteralNumber, exponent: Int }
-  | Text { value: String }
-  | Local { binder: NodeIndex }
-  | Global { key: Key }
+  | Integer { pub value: LiteralNumber }
+  | Decimal { pub digits: LiteralNumber, pub exponent: Int }
+  | Text { pub value: String }
+  | Local { pub binder: NodeIndex }
+  | Global { pub key: Key }
   | SelfType
-  | Call { target: Target, arguments: List[Argument] }
-  | Lambda { parameters: List[Parameter], body: Expression }
-  | Construct { named: Key, value: Expression }
-  | RecordLiteral { base: Option[Expression], fields: List[FieldValue] }
-  | Tuple { elements: List[Expression] }
-  | ListLiteral { elements: List[Expression] }
-  | FieldAccess { record: Expression, field: Key }
-  | TupleElement { tuple: Expression, index: Int }
-  | Block { statements: List[Statement], result: Expression }
-  | If { condition: Expression, then: Expression, otherwise: Expression }
-  | Match { subject: Expression, name: Option[Pattern], arms: List[Arm] }
-  | Return { value: Expression }
-  | Break { loops: Int }
+  | Call { pub target: Target, pub arguments: List[Argument] }
+  | Lambda { pub parameters: List[Parameter], pub body: Expression }
+  | Construct { pub named: Key, pub value: Expression }
+  | RecordLiteral { pub base: Option[Expression], pub fields: List[FieldValue] }
+  | Tuple { pub elements: List[Expression] }
+  | ListLiteral { pub elements: List[Expression] }
+  | FieldAccess { pub record: Expression, pub field: Key }
+  | TupleElement { pub tuple: Expression, pub index: Int }
+  | Block { pub statements: List[Statement], pub result: Expression }
+  | If { pub condition: Expression, pub then: Expression, pub otherwise: Expression }
+  | Match { pub subject: Expression, pub name: Option[Pattern], pub arms: List[Arm] }
+  | Return { pub value: Expression }
+  | Break { pub loops: Int }
   | Continue
-  | And { left: Expression, right: Expression }
-  | Or { left: Expression, right: Expression }
-  | Implies { left: Expression, right: Expression }
-  | Iff { left: Expression, right: Expression }
-  | Not { value: Expression }
-  | Is { subject: Expression, pattern: Pattern }
-  | Scope { body: Expression }
-  | Spawn { _supervised: Bool, stack: Option[Expression], on: Option[Expression], task: Expression }
-  | Await { tasks: Expression }
-  | Select { arms: List[SelectArm] }
-  | Race { arms: List[RaceArm] }
-  | Arena { body: Expression }
-  | Frozen { value: Expression, body: Expression }
+  | And { pub left: Expression, pub right: Expression }
+  | Or { pub left: Expression, pub right: Expression }
+  | Implies { pub left: Expression, pub right: Expression }
+  | Iff { pub left: Expression, pub right: Expression }
+  | Not { pub value: Expression }
+  | Is { pub subject: Expression, pub pattern: Pattern }
+  | Scope { pub body: Expression }
+  | Spawn { pub _supervised: Bool, pub stack: Option[Expression], pub on: Option[Expression], pub task: Expression }
+  | Await { pub tasks: Expression }
+  | Select { pub arms: List[SelectArm] }
+  | Race { pub arms: List[RaceArm] }
+  | Arena { pub body: Expression }
+  | Frozen { pub value: Expression, pub body: Expression }
   | It
-  | Mock { mocked: Expression, behaviour: MockBehaviour }
-  | Old { value: Expression }
-  | Comptime { value: Expression }
-  | RecordType { fields: List[Field], open: Bool }
-  | TupleType { elements: List[Expression] }
-  | Named { id: Id, inner: Expression }
-  | Atom { id: Id }
-  | SumType { members: List[Expression] }
-  | FunctionType { parameters: List[Parameter], result: Expression }
-  | Refinement { base: Expression, predicate: Expression }
-  | TypeApplication { generic: Expression, arguments: List[Expression] }
-  | Hole { choices: List[Expression] }
+  | Mock { pub mocked: Expression, pub behaviour: MockBehaviour }
+  | Old { pub value: Expression }
+  | Comptime { pub value: Expression }
+  | RecordType { pub fields: List[Field], pub open: Bool }
+  | TupleType { pub elements: List[Expression] }
+  | Named { pub id: Id, pub inner: Expression }
+  | Atom { pub id: Id }
+  | SumType { pub members: List[Expression] }
+  | FunctionType { pub parameters: List[Parameter], pub result: Expression }
+  | Refinement { pub base: Expression, pub predicate: Expression }
+  | TypeApplication { pub generic: Expression, pub arguments: List[Expression] }
+  | Hole { pub choices: List[Expression] }
 
 /// A natural number: below 2^64 in `Small`, else its bytes, least significant
 /// first.
@@ -112,18 +112,18 @@ pub type NodeIndex = Int
   where it >= 0 && it < 4294967296
 
 pub type Target =
-  | Static { definition: Key, written_as: Option[Key] }
-  | Bound { type_parameter: NodeIndex, method: Key }
-  | Dynamic { method: Key }
-  | Value { function: Expression }
+  | Static { pub definition: Key, pub written_as: Option[Key] }
+  | Bound { pub type_parameter: NodeIndex, pub method: Key }
+  | Dynamic { pub method: Key }
+  | Value { pub function: Expression }
 
-pub type Argument = { parameter: Key, value: Expression }
+pub type Argument = { pub parameter: Key, pub value: Expression }
 
 pub type Parameter = {
-  id: Option[Id],
-  _type: Expression,
-  mode: ParameterMode,
-  default: Option[Expression],
+  pub id: Option[Id],
+  pub _type: Expression,
+  pub mode: ParameterMode,
+  pub default: Option[Expression],
 }
 
 pub type ParameterMode =
@@ -132,41 +132,41 @@ pub type ParameterMode =
   | Capability
   | Comptime
 
-pub type FieldValue = { field: Key, value: Expression }
+pub type FieldValue = { pub field: Key, pub value: Expression }
 
 pub type Statement =
-  | Bind { pattern: Pattern, value: Expression }
-  | Assign { place: Expression, value: Expression }
-  | While { condition: Expression, invariants: List[Expression], _decreases: List[Expression], body: Expression }
-  | For { pattern: Pattern, iterable: Expression, invariants: List[Expression], _decreases: List[Expression], unrolled: Bool, body: Expression }
-  | Assert { condition: Expression, proof: Option[Expression] }
-  | Debug { value: Expression }
-  | Evaluate { value: Expression }
-  | Simplify { laws: List[Expression], _once: Bool }
-  | Fact { _law: Expression }
-  | Unfold { functions: List[Key] }
-  | Witness { value: Expression }
-  | Assume { condition: Expression }
-  | Lemma { condition: Expression, proof: Expression }
-  | Calc { first: Expression, steps: List[CalcStep] }
-  | Decide { procedure: Procedure }
+  | Bind { pub pattern: Pattern, pub value: Expression }
+  | Assign { pub place: Expression, pub value: Expression }
+  | While { pub condition: Expression, pub invariants: List[Expression], pub _decreases: List[Expression], pub body: Expression }
+  | For { pub pattern: Pattern, pub iterable: Expression, pub invariants: List[Expression], pub _decreases: List[Expression], pub unrolled: Bool, pub body: Expression }
+  | Assert { pub condition: Expression, pub proof: Option[Expression] }
+  | Debug { pub value: Expression }
+  | Evaluate { pub value: Expression }
+  | Simplify { pub laws: List[Expression], pub _once: Bool }
+  | Fact { pub _law: Expression }
+  | Unfold { pub functions: List[Key] }
+  | Witness { pub value: Expression }
+  | Assume { pub condition: Expression }
+  | Lemma { pub condition: Expression, pub proof: Expression }
+  | Calc { pub first: Expression, pub steps: List[CalcStep] }
+  | Decide { pub procedure: Procedure }
 
-pub type Pattern = { _type: Option[Expression], form: PatternForm }
+pub type Pattern = { pub _type: Option[Expression], pub form: PatternForm }
 
 pub type PatternForm =
   | Wildcard
-  | Binding { mutable: Bool }
-  | LiteralPattern { value: Expression }
-  | NamedPattern { named: Key, inner: Pattern }
-  | RecordPattern { fields: List[FieldPattern], rest: Bool }
-  | ListPattern { elements: List[Pattern], rest: Option[Pattern] }
-  | TuplePattern { elements: List[Pattern] }
-  | TypeTest { tested: Expression, binding: Option[Pattern] }
-  | Alternatives { patterns: List[Pattern] }
+  | Binding { pub mutable: Bool }
+  | LiteralPattern { pub value: Expression }
+  | NamedPattern { pub named: Key, pub inner: Pattern }
+  | RecordPattern { pub fields: List[FieldPattern], pub rest: Bool }
+  | ListPattern { pub elements: List[Pattern], pub rest: Option[Pattern] }
+  | TuplePattern { pub elements: List[Pattern] }
+  | TypeTest { pub tested: Expression, pub binding: Option[Pattern] }
+  | Alternatives { pub patterns: List[Pattern] }
 
-pub type FieldPattern = { field: Key, pattern: Pattern }
+pub type FieldPattern = { pub field: Key, pub pattern: Pattern }
 
-pub type CalcStep = { relation: Key, value: Expression, proof: Option[Expression] }
+pub type CalcStep = { pub relation: Key, pub value: Expression, pub proof: Option[Expression] }
 
 pub type Procedure =
   | Arithmetic
@@ -175,19 +175,19 @@ pub type Procedure =
   | Compute
   | Auto
 
-pub type Arm = { pattern: Pattern, condition: Option[Expression], body: Expression }
+pub type Arm = { pub pattern: Pattern, pub condition: Option[Expression], pub body: Expression }
 
 pub type SelectArm = {
-  operation: Expression,
-  binding: Option[Pattern],
-  body: Expression,
+  pub operation: Expression,
+  pub binding: Option[Pattern],
+  pub body: Expression,
 }
 
 pub type RaceArm = {
-  _supervised: Bool,
-  task: Expression,
-  binding: Option[Pattern],
-  body: Expression,
+  pub _supervised: Bool,
+  pub task: Expression,
+  pub binding: Option[Pattern],
+  pub body: Expression,
 }
 
 pub type MockBehaviour =
@@ -196,10 +196,10 @@ pub type MockBehaviour =
   | Generated
 
 pub type Field = {
-  id: Id,
-  public: Bool,
-  _type: Expression,
-  default: Option[Expression],
+  pub id: Id,
+  pub public: Bool,
+  pub _type: Expression,
+  pub default: Option[Expression],
 }
 
 pub type Variance =
@@ -207,12 +207,12 @@ pub type Variance =
   | Contravariant
   | Invariant
 
-pub type Contract = { _assumed: Bool, form: ContractForm }
+pub type Contract = { pub _assumed: Bool, pub form: ContractForm }
 
 pub type ContractForm =
-  | Requires { condition: Expression }
-  | Ensures { condition: Expression }
-  | Decreases { measures: List[Expression] }
+  | Requires { pub condition: Expression }
+  | Ensures { pub condition: Expression }
+  | Decreases { pub measures: List[Expression] }
 
 pub type ForeignLanguage =
   | C
@@ -220,11 +220,11 @@ pub type ForeignLanguage =
   | Python
   | TypeScript
 
-pub type ModelDeclaration = { id: Id, _type: Expression }
+pub type ModelDeclaration = { pub id: Id, pub _type: Expression }
 
-pub type ModelValue = { model: Key, value: Expression }
+pub type ModelValue = { pub model: Key, pub value: Expression }
 
-pub type LawProof = { _law: Key, proof: Option[Expression] }
+pub type LawProof = { pub _law: Key, pub proof: Option[Expression] }
 
 /// A node of a module: its definition's id and its index.
-pub type NodeKey = { definition: Id, node: NodeIndex }
+pub type NodeKey = { pub definition: Id, pub node: NodeIndex }

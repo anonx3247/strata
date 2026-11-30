@@ -39,11 +39,11 @@ use state.{SettledTarget, deferred_module}
 /// type parameter in scope, and the target found for each operator left for
 /// later.
 pub type SettleContext = {
-  core: CoreKeys,
-  slots: List[Type],
-  binders: List[Int],
-  self_generic: Bool,
-  targets: List[Option[SettledTarget]],
+  pub core: CoreKeys,
+  pub slots: List[Type],
+  pub binders: List[Int],
+  pub self_generic: Bool,
+  pub targets: List[Option[SettledTarget]],
 }
 
 pub fn settle_definition(

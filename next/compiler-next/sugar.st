@@ -60,10 +60,10 @@ use written.{
 }
 
 /// One `for pattern in iterable` of a comprehension.
-pub type ForClause = { pattern: WrittenPattern, iterable: WrittenExpression }
+pub type ForClause = { pub pattern: WrittenPattern, pub iterable: WrittenExpression }
 
 /// One `key: value` of a dict literal.
-pub type Entry = { key: WrittenExpression, value: WrittenExpression }
+pub type Entry = { pub key: WrittenExpression, pub value: WrittenExpression }
 
 /// A part of an f-string, its interpolation already read.
 pub type FormatPiece =
@@ -71,7 +71,7 @@ pub type FormatPiece =
   | ValuePiece(WrittenExpression)
 
 /// A name in a parameter group, at its byte offset.
-pub type GroupedName = { position: Int, name: String }
+pub type GroupedName = { pub position: Int, pub name: String }
 
 /// Where one part of a contract goes: it stays a contract, or it becomes
 /// the refinement of the one value it is about.
@@ -83,25 +83,25 @@ pub type ContractHome =
   | SaysNothing
 
 /// The parts of `x or { b }`: the subject and the fallback.
-pub type HandledNone = { subject: WrittenExpression, fallback: WrittenExpression }
+pub type HandledNone = { pub subject: WrittenExpression, pub fallback: WrittenExpression }
 
 /// The parts of `x except e { b }`: the subject, the binder when one is
 /// written, and the fallback.
 pub type HandledError = {
-  subject: WrittenExpression,
-  binder: Option[String],
-  fallback: WrittenExpression,
+  pub subject: WrittenExpression,
+  pub binder: Option[String],
+  pub fallback: WrittenExpression,
 }
 
 /// The two sides of `a != b`.
-pub type Sides = { left: WrittenExpression, right: WrittenExpression }
+pub type Sides = { pub left: WrittenExpression, pub right: WrittenExpression }
 
 /// The parts of `place op= value`.
 pub type Compound = {
-  marked: Bool,
-  place: WrittenExpression,
-  applied: Operator,
-  value: WrittenExpression,
+  pub marked: Bool,
+  pub place: WrittenExpression,
+  pub applied: Operator,
+  pub value: WrittenExpression,
 }
 
 /// `x except { P => b, … }`: `match x { Ok(v) => v, Err(e) => match e { P =>

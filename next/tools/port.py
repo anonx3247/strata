@@ -504,10 +504,7 @@ def port_import(item, report, module):
         report.note(f"{module}: the import of {path} is left out")
         return ""
     names = [ATOMS.get(name, name) for name in names]
-    line = f"use {path}.{{{', '.join(names)}}}"
-    if len(line) > 80:
-        line = f"use {path}.{{\n  " + ",\n  ".join(names) + ",\n}"
-    return render(comments) + item[head].space + line
+    return render(comments) + item[head].space + import_line(path, names)
 
 
 def join_clauses(clauses):
@@ -638,12 +635,28 @@ def port_test(item, head, report, module, state):
 def port_type(item, head, report, module, state):
     kinds = ["record" if kind == "block" else kind for kind in contexts(item)]
     tokens = rename_names(item, set(), kinds, range(0), report, module)
+    public = any(token.text == "pub" for token in item[:head])
+    if public:
+        for index, token in enumerate(tokens):
+            if token.kind == "name" and kinds[index] == "record" \
+                    and tokens[index + 1].text == ":" and tokens[index - 1].text in ("{", ","):
+                token.text = "pub " + token.text
     return render(tokens)
 
 
-def port_module(module, text, report):
+def imported_modules(tokens):
+    modules = []
+    for item in split_definitions(tokens):
+        head = head_of(item)
+        if head < len(item) and item[head].text in ("from", "use"):
+            modules.append(item[head + 1].text)
+    return modules
+
+
+def port_module(module, text, report, tables):
     tokens = tokenize(text)
-    state = {"tests": set()}
+    state = {"tests": set(), "tables": tables, "imports": imported_modules(tokens),
+             "module": module}
     pieces = []
     for item in split_definitions(tokens):
         head = head_of(item)
@@ -666,6 +679,7 @@ def port_module(module, text, report):
         else:
             raise SystemExit(f"port: {module}: a definition starting with `{word}` is not understood")
     out = "".join(pieces)
+    out = import_members(out, module, tokens, tables, state["imports"], report)
     used = sorted(name for name in INTERIM if re.search(r"\b" + name + r"\(", out))
     if used:
         out = add_import(out, f"use core.interim.{{{', '.join(used)}}}")
@@ -674,6 +688,43 @@ def port_module(module, text, report):
             raise SystemExit(f"port: {module}: the fix-up for {old!r} finds nothing")
         out = out.replace(old, new)
     return out.rstrip("\n") + "\n"
+
+
+def import_members(out, module, tokens, tables, imports, report):
+    """Adds to the imports the sum members of other modules the module names."""
+    used = {token.text for index, token in enumerate(tokens)
+            if token.kind == "name" and is_upper(token.text)
+            and tokens[index - 1].text != "."}
+    wanted = {}
+    for name in sorted(used):
+        found = tables.members.get(name, {})
+        if not found or module in found or "core" in found:
+            continue
+        if name in tables.types and module in tables.types[name]:
+            continue
+        sources = [other for other in imports if other in found]
+        if not sources:
+            sources = sorted(found)
+        if len(sources) > 1:
+            report.note(f"{module}: `{name}` is a member in {', '.join(sources)}; took {sources[0]}")
+        wanted.setdefault(sources[0], []).append(ATOMS.get(name, name))
+    for source, names in wanted.items():
+        pattern = re.compile(r"^use " + re.escape(source) + r"\.\{([^}]*)\}", re.M | re.S)
+        match = pattern.search(out)
+        if match:
+            have = [name.strip() for name in match.group(1).split(",") if name.strip()]
+            names = have + [name for name in names if name not in have]
+            out = out[:match.start()] + import_line(source, names) + out[match.end():]
+        else:
+            out = add_import(out, import_line(source, names))
+    return out
+
+
+def import_line(path, names):
+    line = f"use {path}.{{{', '.join(names)}}}"
+    if len(line) > 80:
+        line = f"use {path}.{{\n  " + ",\n  ".join(names) + ",\n}"
+    return line
 
 
 def add_import(text, line):
@@ -687,6 +738,121 @@ def add_import(text, line):
 
 # Per-module fix-ups, applied to the ported text: (old, new).
 FIXES = {}
+
+
+class Tables:
+    """What every module declares: sum members and their shapes, records'
+    fields in order, functions' parameters."""
+
+    def __init__(self):
+        self.members = {}     # member -> {module: shape}; shape: atom, tuple size, or field list
+        self.records = {}     # record type -> {module: fields}
+        self.functions = {}   # function -> {module: parameters}
+        self.types = {}       # type -> modules
+        for name, shape in (("Some", 1), ("Ok", 1), ("Err", 1), ("None", "atom")):
+            self.members[name] = {"core": shape}
+
+    def read(self, module, tokens):
+        for item in split_definitions(tokens):
+            head = head_of(item)
+            if head >= len(item):
+                continue
+            word = item[head].text
+            if word == "fn":
+                open_index = next(i for i in range(head, len(item)) if item[i].text == "(")
+                names, _ = parameter_names(item, open_index)
+                self.functions.setdefault(item[head + 1].text, {})[module] = names
+            elif word == "type":
+                self.types.setdefault(item[head + 1].text, set()).add(module)
+                self.read_type(module, item, head)
+
+    def read_type(self, module, item, head):
+        at = next(i for i in range(head, len(item)) if item[i].text == "=") + 1
+        if item[at].text == "{":
+            self.records.setdefault(item[head + 1].text, {})[module] = fields_of(item, at)
+            return
+        depth = 0
+        for index in range(at, len(item)):
+            token = item[index]
+            if token.kind == "mark" and token.text in OPEN:
+                depth += 1
+            elif token.kind == "mark" and token.text in CLOSE:
+                depth -= 1
+            elif depth == 0 and token.text == "|" and item[index + 1].kind == "name":
+                name = item[index + 1].text
+                after = item[index + 2] if index + 2 < len(item) else Token('end', '', '')
+                if after.text == "{":
+                    shape = fields_of(item, index + 2)
+                elif after.text == "(" and not after.space:
+                    close = matching(item, index + 2)
+                    shape = 1
+                    inner = 0
+                    for k in range(index + 3, close):
+                        if item[k].text in OPEN:
+                            inner += 1
+                        elif item[k].text in CLOSE:
+                            inner -= 1
+                        elif item[k].text == "," and inner == 0 and k + 1 < close:
+                            shape += 1
+                else:
+                    shape = "atom"
+                self.members.setdefault(name, {})[module] = shape
+
+    def shape(self, name, module, imports):
+        """A member's shape as `module` sees it, or None."""
+        found = self.members.get(name)
+        if not found:
+            return None
+        if module in found:
+            return found[module]
+        for other in imports:
+            if other in found:
+                return found[other]
+        if len(found) == 1:
+            return next(iter(found.values()))
+        return None
+
+    def fields(self, name, module, imports):
+        shape = self.shape(name, module, imports)
+        if isinstance(shape, list):
+            return shape
+        found = self.records.get(name)
+        if not found:
+            return None
+        if module in found:
+            return found[module]
+        if len(found) == 1:
+            return next(iter(found.values()))
+        for other in imports:
+            if other in found:
+                return found[other]
+        return None
+
+    def parameters(self, name, module):
+        found = self.functions.get(name)
+        if not found:
+            return None
+        if module in found:
+            return found[module]
+        if len(found) == 1:
+            return next(iter(found.values()))
+        return None
+
+
+def fields_of(item, open_index):
+    close = matching(item, open_index)
+    names = []
+    depth = 0
+    for index in range(open_index, close):
+        token = item[index]
+        if token.kind == "mark" and token.text in OPEN:
+            depth += 1
+        elif token.kind == "mark" and token.text in CLOSE:
+            depth -= 1
+        elif depth == 1 and token.kind == "name" and item[index + 1].text == ":" \
+                and item[index - 1].text in ("{", ","):
+            names.append(token.text)
+    return names
 
 
 def view(module):
@@ -704,8 +870,12 @@ def main():
     modules = [a for a in arguments if not a.startswith("--")] or MODULES
     os.makedirs(OUT, exist_ok=True)
     report = Report()
+    texts = {module: view(module) for module in MODULES}
+    tables = Tables()
+    for module in MODULES:
+        tables.read(module, tokenize(texts[module]))
     for module in modules:
-        text = port_module(module, view(module), report)
+        text = port_module(module, texts[module], report, tables)
         with open(os.path.join(OUT, module + ".st"), "w") as out:
             out.write(text)
     if show:

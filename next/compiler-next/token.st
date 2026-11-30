@@ -3,11 +3,11 @@
 use tree.{LiteralNumber}
 
 /// The first error in a text, at its byte offset.
-pub type LexError = { position: Int, message: String }
+pub type LexError = { pub position: Int, pub message: String }
 
 /// A token: what it is, the byte offset where it starts, and whether space, a
 /// newline or a comment comes directly before it.
-pub type Token = { kind: TokenKind, position: Int, space_before: Bool }
+pub type Token = { pub kind: TokenKind, pub position: Int, pub space_before: Bool }
 
 pub type TokenKind =
   | Identifier(String)
@@ -15,7 +15,7 @@ pub type TokenKind =
   | WildcardToken
   | HoleToken(String)
   | IntegerToken(LiteralNumber)
-  | DecimalToken { digits: LiteralNumber, exponent: Int }
+  | DecimalToken { pub digits: LiteralNumber, pub exponent: Int }
   | StringToken(String)
   | RawStringToken(String)
   | FormatStringToken(List[FormatPart])

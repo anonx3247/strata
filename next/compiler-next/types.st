@@ -52,13 +52,14 @@ use builtin_keys.{CoreKeys, integer_type}
 /// What unification has found: the type of each variable that has one, and
 /// which variables stand for an integer literal's type.
 pub type Solver = {
-  bindings: List[Option[Type]],
-  integer: List[Bool],
-  cyclic: Bool,
+  pub bindings: List[Option[Type]],
+  pub integer: List[Bool],
+  pub decimal: List[Bool],
+  pub cyclic: Bool,
 }
 
 pub fn empty_solver() -> Solver {
-  Solver { bindings: [], integer: [], cyclic: false }
+  Solver { bindings: [], integer: [], decimal: [], cyclic: false }
 }
 
 /// A new type variable. An `integer` one can only become a machine integer
@@ -67,6 +68,17 @@ pub fn fresh(mut _solver: Solver, _integer: Bool) -> Type {
   index := len(_solver.bindings)
   mut _solver.bindings.push(None)
   mut _solver.integer.push(_integer)
+  mut _solver.decimal.push(false)
+  TypeVariable { index }
+}
+
+/// A new type variable for a decimal literal's type: it can only become a
+/// float type or `Real`.
+pub fn fresh_decimal(mut _solver: Solver) -> Type {
+  index := len(_solver.bindings)
+  mut _solver.bindings.push(None)
+  mut _solver.integer.push(false)
+  mut _solver.decimal.push(true)
   TypeVariable { index }
 }
 
@@ -220,17 +232,30 @@ pub fn fits(
 }
 
 /// Gives the variable `index` the type `bound`: refused when the variable is
-/// inside it, or when an integer literal's variable would become a type that
-/// is no machine integer.
+/// inside it, when an integer literal's variable would become a type that is
+/// neither a machine integer nor `Int`, or a decimal literal's one that is
+/// neither a float nor `Real`.
 fn bind(mut _solver: Solver, _core: CoreKeys, _index: Int, _bound: Type) -> Bool {
+  is_integer := get(_solver.integer, _index) or false
+  is_decimal := get(_solver.decimal, _index) or false
   match _bound {
     TypeVariable { index: other } => {
       if other == _index {
         return true
       }
-      if get(_solver.integer, _index) or false {
-        if other >= 0 && other < len(_solver.integer) {
+      if other >= 0
+        && other < len(_solver.integer)
+        && other < len(_solver.decimal) {
+        other_integer := get(_solver.integer, other) or false
+        other_decimal := get(_solver.decimal, other) or false
+        if is_integer && other_decimal || is_decimal && other_integer {
+          return false
+        }
+        if is_integer {
           mut _solver.integer[other] = true
+        }
+        if is_decimal {
+          mut _solver.decimal[other] = true
         }
       }
     },
@@ -239,10 +264,19 @@ fn bind(mut _solver: Solver, _core: CoreKeys, _index: Int, _bound: Type) -> Bool
         mut _solver.cyclic = true
         return false
       }
-      if get(_solver.integer, _index) or false {
+      if is_integer || is_decimal {
         match _bound {
-          TypeNamed { key, .. } => if integer_type(_core, key) is None {
-            return false
+          TypeNamed { key, .. } => {
+            if is_integer
+              && integer_type(_core, key) is None
+              && key != _core.int {
+              return false
+            }
+            if is_decimal
+              && key != _core.real
+              && !contains(_core.floats, key) {
+              return false
+            }
           },
           _ => return false,
         }

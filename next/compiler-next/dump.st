@@ -28,6 +28,13 @@ use tree.{
   LiteralNumber,
   Small,
   Large,
+  Assert,
+  Assign,
+  Bind,
+  Debug,
+  Evaluate,
+  For,
+  While,
 }
 
 use program.{Package}

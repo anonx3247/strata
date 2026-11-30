@@ -129,20 +129,20 @@ use settle.{SettleContext, settle_node, settle_type}
 
 /// A definition's stored interface, the bodies it still lacks, and how many
 /// nodes the interface has.
-pub type Declared = { definition: Definition, jobs: List[BodyJob], nodes: Int }
+pub type Declared = { pub definition: Definition, pub jobs: List[BodyJob], pub nodes: Int }
 
 /// A function body still to elaborate, with what was in scope at the end of
 /// its signature. `method` is the function's place among its trait's or
 /// impl's methods, or -1 for a function of the module.
 pub type BodyJob = {
-  method: Int,
-  body: WrittenExpression,
-  generics: List[GenericBinder],
-  self_generic: Bool,
-  self_type: Option[Type],
-  in_trait: Option[Key],
-  locals: List[LocalBinding],
-  result: Type,
+  pub method: Int,
+  pub body: WrittenExpression,
+  pub generics: List[GenericBinder],
+  pub self_generic: Bool,
+  pub self_type: Option[Type],
+  pub in_trait: Option[Key],
+  pub locals: List[LocalBinding],
+  pub result: Type,
 }
 
 /// A function's interface: its type parameters, parameters, result and

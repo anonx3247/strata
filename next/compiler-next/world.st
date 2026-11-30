@@ -3,22 +3,22 @@
 use tree.{Key, ModulePath, Id, Expression, ParameterMode}
 
 pub type World = {
-  modules: List[ModulePath],
-  module_names: Dict[ModulePath, Dict[String, Entry]],
-  types: Dict[Key, TypeInfo],
-  members: Dict[Key, MemberInfo],
-  functions: Dict[Key, FunctionInfo],
-  traits: Dict[Key, TraitInfo],
-  constants: Dict[Key, ConstantInfo],
-  impls: List[ImplInfo],
-  names: Dict[Key, String],
-  own_methods: Dict[String, List[OwnMethod]],
-  trait_methods: Dict[String, List[TraitMethodName]],
-  impls_of: Dict[Key, List[Int]],
+  pub modules: List[ModulePath],
+  pub module_names: Dict[ModulePath, Dict[String, Entry]],
+  pub types: Dict[Key, TypeInfo],
+  pub members: Dict[Key, MemberInfo],
+  pub functions: Dict[Key, FunctionInfo],
+  pub traits: Dict[Key, TraitInfo],
+  pub constants: Dict[Key, ConstantInfo],
+  pub impls: List[ImplInfo],
+  pub names: Dict[Key, String],
+  pub own_methods: Dict[String, List[OwnMethod]],
+  pub trait_methods: Dict[String, List[TraitMethodName]],
+  pub impls_of: Dict[Key, List[Int]],
 }
 
 /// What a name of a module refers to.
-pub type Entry = { key: Key, public: Bool, kind: EntryKind }
+pub type Entry = { pub key: Key, pub public: Bool, pub kind: EntryKind }
 
 pub type EntryKind =
   | TypeEntry
@@ -30,127 +30,127 @@ pub type EntryKind =
   | LawEntry
 
 pub type TypeInfo = {
-  key: Key,
-  name: String,
-  public: Bool,
-  generics: Int,
-  is_distinct: Bool,
-  shape: TypeShape,
+  pub key: Key,
+  pub name: String,
+  pub public: Bool,
+  pub generics: Int,
+  pub is_distinct: Bool,
+  pub shape: TypeShape,
 }
 
 pub type TypeShape =
   // declared `?primitive`: the backend gives it
   | PrimitiveShape
-  | RecordShape { fields: List[FieldInfo] }
-  | TupleShape { elements: List[Type] }
-  | SumShape { members: List[Type] }
+  | RecordShape { pub fields: List[FieldInfo] }
+  | TupleShape { pub elements: List[Type] }
+  | SumShape { pub members: List[Type] }
   // the name of a refinement: no new type
-  | RefinementShape { base: Type }
-  | DistinctShape { underlying: Type }
+  | RefinementShape { pub base: Type }
+  | DistinctShape { pub underlying: Type }
 
 pub type FieldInfo = {
-  key: Key,
-  name: String,
-  public: Bool,
-  _type: Type,
-  has_default: Bool,
+  pub key: Key,
+  pub name: String,
+  pub public: Bool,
+  pub _type: Type,
+  pub has_default: Bool,
 }
 
 /// A type as elaboration computes with it. A stored type is an expression;
 /// `read` turns one into this and `types.type_expression` turns it back.
 pub type Type =
   // a type definition, or a type or atom declared in a sum, with its type arguments
-  | TypeNamed { key: Key, arguments: List[Type] }
+  | TypeNamed { pub key: Key, pub arguments: List[Type] }
   // a structural record, its fields in name order
-  | TypeRecord { fields: List[RecordField], open: Bool }
-  | TypeTuple { elements: List[Type] }
+  | TypeRecord { pub fields: List[RecordField], pub open: Bool }
+  | TypeTuple { pub elements: List[Type] }
   // a sum written in place: `NotFound | Denied`
-  | TypeSum { members: List[Type] }
-  | TypeFunction { parameters: List[FunctionParameter], result: Type }
+  | TypeSum { pub members: List[Type] }
+  | TypeFunction { pub parameters: List[FunctionParameter], pub result: Type }
   // `base where predicate`; `source` is the stored expression of the whole refinement
-  | TypeRefined { base: Type, source: Expression }
+  | TypeRefined { pub base: Type, pub source: Expression }
   // the type parameter at `index` among those of the definition being read: an impl's or trait's first, then the method's own
-  | TypeGeneric { index: Int }
+  | TypeGeneric { pub index: Int }
   // a type still to be found by unification
-  | TypeVariable { index: Int }
+  | TypeVariable { pub index: Int }
 
-pub type RecordField = { name: String, _type: Type }
+pub type RecordField = { pub name: String, pub _type: Type }
 
-pub type FunctionParameter = { name: String, _type: Type, mode: ParameterMode }
+pub type FunctionParameter = { pub name: String, pub _type: Type, pub mode: ParameterMode }
 
 /// A type or an atom declared in a sum. Its type arguments are its sum's.
 pub type MemberInfo = {
-  key: Key,
-  name: String,
-  public: Bool,
-  sum: Key,
-  generics: Int,
-  payload: Payload,
+  pub key: Key,
+  pub name: String,
+  pub public: Bool,
+  pub sum: Key,
+  pub generics: Int,
+  pub payload: Payload,
 }
 
 pub type Payload =
   | AtomPayload
-  | RecordPayload { fields: List[FieldInfo] }
-  | TuplePayload { elements: List[Type] }
-  | WrapperPayload { inner: Type }
+  | RecordPayload { pub fields: List[FieldInfo] }
+  | TuplePayload { pub elements: List[Type] }
+  | WrapperPayload { pub inner: Type }
 
 pub type FunctionInfo = {
-  key: Key,
-  name: String,
-  public: Bool,
-  generics: Int,
-  parameters: List[ParameterInfo],
-  result: Type,
-  has_self: Bool,
-  has_body: Bool,
-  home: FunctionHome,
+  pub key: Key,
+  pub name: String,
+  pub public: Bool,
+  pub generics: Int,
+  pub parameters: List[ParameterInfo],
+  pub result: Type,
+  pub has_self: Bool,
+  pub has_body: Bool,
+  pub home: FunctionHome,
 }
 
 pub type ParameterInfo = {
-  key: Key,
-  name: String,
-  _type: Type,
-  mode: ParameterMode,
-  has_default: Bool,
+  pub key: Key,
+  pub name: String,
+  pub _type: Type,
+  pub mode: ParameterMode,
+  pub has_default: Bool,
 }
 
 pub type FunctionHome =
   | FreeFunction
-  | TraitMethod { _trait: Key }
-  | ImplMethod { implementation: Key }
+  | TraitMethod { pub _trait: Key }
+  | ImplMethod { pub implementation: Key }
 
 /// A trait. Its first type parameter is `Self`; `defaults` has one entry for
 /// each type parameter.
 pub type TraitInfo = {
-  key: Key,
-  name: String,
-  public: Bool,
-  generics: Int,
-  defaults: List[Option[Type]],
-  supertraits: List[Key],
-  methods: List[MethodName],
+  pub key: Key,
+  pub name: String,
+  pub public: Bool,
+  pub generics: Int,
+  pub defaults: List[Option[Type]],
+  pub supertraits: List[Key],
+  pub methods: List[MethodName],
 }
 
-pub type MethodName = { name: String, key: Key }
+pub type MethodName = { pub name: String, pub key: Key }
 
-pub type ConstantInfo = { key: Key, name: String, public: Bool, _type: Type }
+pub type ConstantInfo = { pub key: Key, pub name: String, pub public: Bool, pub _type: Type }
 
 /// An impl. `arguments` are the trait's type arguments after `Self`.
 pub type ImplInfo = {
-  key: Key,
-  module: ModulePath,
-  generics: Int,
-  _trait: Option[Key],
-  arguments: List[Type],
-  target: Type,
-  methods: List[MethodName],
+  pub key: Key,
+  pub module: ModulePath,
+  pub generics: Int,
+  pub _trait: Option[Key],
+  pub arguments: List[Type],
+  pub target: Type,
+  pub methods: List[MethodName],
 }
 
 /// A method of a type's own impl, by its name.
-pub type OwnMethod = { implementation: Int, method: Key }
+pub type OwnMethod = { pub implementation: Int, pub method: Key }
 
 /// A trait's method, by its name.
-pub type TraitMethodName = { _trait: Key, method: Key }
+pub type TraitMethodName = { pub _trait: Key, pub method: Key }
 
 pub fn empty_world() -> World {
   World {

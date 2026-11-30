@@ -1,11 +1,33 @@
 //! The lexer of SPEC.md section 1: a text's tokens, and the printer that writes tokens back as text.
 
-use token.{Token, TokenKind, LexError, FormatPart}
+use token.{
+  Token,
+  TokenKind,
+  LexError,
+  FormatPart,
+  CommentToken,
+  DecimalToken,
+  DocCommentToken,
+  End,
+  FormatStringToken,
+  FormatText,
+  HoleToken,
+  Identifier,
+  IntegerToken,
+  Interpolation,
+  Keyword,
+  ModuleDocToken,
+  Newline,
+  Punctuation,
+  RawStringToken,
+  StringToken,
+  WildcardToken,
+}
 
-use tree.{LiteralNumber}
+use tree.{LiteralNumber, Large, Small}
 
 /// A place in a text for messages: both from 1, the column in code points.
-pub type LineColumn = { line: Int where it >= 1, column: Int where it >= 1 }
+pub type LineColumn = { pub line: Int where it >= 1, pub column: Int where it >= 1 }
 
 /// A code point read from a text and the bytes it took. `code` is -1 for
 /// bytes that are no UTF-8 sequence.
@@ -18,10 +40,10 @@ type Read = { kind: TokenKind, end: Int }
 /// each starts and ends: no token ends before its start or after the next
 /// one's start.
 pub type Scan = {
-  tokens: List[Token],
-  starts: List[Int],
-  ends: List[Int],
-  end: Int,
+  pub tokens: List[Token],
+  pub starts: List[Int],
+  pub ends: List[Int],
+  pub end: Int,
 }
   where len(it.ends) == len(it.starts)
     && len(it.tokens) == len(it.starts)

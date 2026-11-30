@@ -11,6 +11,7 @@ use tree.{
   Pattern,
   PatternForm,
   Hole,
+  Global,
 }
 
 use program.{Problem}
@@ -22,104 +23,104 @@ use builtin_keys.{CoreKeys}
 use types.{Solver, empty_solver, fresh}
 
 pub type State = {
-  world: World,
-  core: CoreKeys,
-  module_scope: ModuleScope,
-  problems: List[Problem],
+  pub world: World,
+  pub core: CoreKeys,
+  pub module_scope: ModuleScope,
+  pub problems: List[Problem],
   // false while the interfaces are read a first time, for their types alone
   expressions: Bool,
   // true while a type is elaborated only for its meaning: no name or comment is recorded
   scratch: Bool,
-  next_id: Int,
-  names: Dict[Id, String],
-  local_names: Dict[NodeKey, String],
-  docs: Dict[NodeKey, List[String]],
-  comments: Dict[NodeKey, List[String]],
-  definition: Id,
-  next_node: Int,
-  slots: List[Type],
-  slot_positions: List[Int],
-  solver: Solver,
-  generics: List[GenericBinder],
-  self_generic: Bool,
-  self_type: Option[Type],
-  in_trait: Option[Key],
-  locals: List[LocalBinding],
-  lambda_depth: Int,
-  loops: Int,
-  result: Option[Type],
-  it_type: Option[Type],
-  result_names: List[String],
-  literals: List[PendingLiteral],
-  deferred: List[DeferredOperator],
-  exit_facts: List[Fact],
+  pub next_id: Int,
+  pub names: Dict[Id, String],
+  pub local_names: Dict[NodeKey, String],
+  pub docs: Dict[NodeKey, List[String]],
+  pub comments: Dict[NodeKey, List[String]],
+  pub definition: Id,
+  pub next_node: Int,
+  pub slots: List[Type],
+  pub slot_positions: List[Int],
+  pub solver: Solver,
+  pub generics: List[GenericBinder],
+  pub self_generic: Bool,
+  pub self_type: Option[Type],
+  pub in_trait: Option[Key],
+  pub locals: List[LocalBinding],
+  pub lambda_depth: Int,
+  pub loops: Int,
+  pub result: Option[Type],
+  pub it_type: Option[Type],
+  pub result_names: List[String],
+  pub literals: List[PendingLiteral],
+  pub deferred: List[DeferredOperator],
+  pub exit_facts: List[Fact],
   // true while a `cap` parameter's type is read: a trait may be named there
   capability_type: Bool,
-  targets: List[Option[SettledTarget]],
-  slots_checked: Int,
-  member_owner: Dict[Id, Id],
+  pub targets: List[Option[SettledTarget]],
+  pub slots_checked: Int,
+  pub member_owner: Dict[Id, Id],
 }
 
 /// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.
 pub type ModuleScope = {
-  path: ModulePath,
-  own: Dict[String, Entry],
-  imported: Dict[String, ImportedEntry],
-  aliases: Dict[String, ModuleAlias],
-  prelude: Dict[String, Entry],
-  _law: List[Int],
+  pub path: ModulePath,
+  pub own: Dict[String, Entry],
+  pub imported: Dict[String, ImportedEntry],
+  pub aliases: Dict[String, ModuleAlias],
+  pub prelude: Dict[String, Entry],
+  pub _law: List[Int],
 }
 
 /// A name an import brings in, and the import it came from.
-pub type ImportedEntry = { entry: Entry, source: Int }
+pub type ImportedEntry = { pub entry: Entry, pub source: Int }
 
 /// A module an import names, and the import it came from; `source` is -1 for
 /// a module of core, which needs no import.
-pub type ModuleAlias = { module: ModulePath, source: Int }
+pub type ModuleAlias = { pub module: ModulePath, pub source: Int }
 
 /// A type parameter in scope, at its index among the definition's.
-pub type GenericBinder = { name: String, binder: Int }
+pub type GenericBinder = { pub name: String, pub binder: Int }
 
 /// A local variable in scope. `declared` is its type here, narrowed or not;
 /// `original` the type it was bound with. A `narrowing` entry repeats an
 /// earlier binder with a narrower type.
 pub type LocalBinding = {
-  name: String,
-  binder: Int,
-  _type: Type,
-  original: Type,
-  mutable: Bool,
-  capability: Bool,
-  depth: Int,
-  narrowing: Bool,
+  pub name: String,
+  pub binder: Int,
+  pub _type: Type,
+  pub original: Type,
+  pub mutable: Bool,
+  pub capability: Bool,
+  pub depth: Int,
+  pub narrowing: Bool,
 }
 
 /// An integer literal whose type was not known where it stood: checked once
 /// it is.
 pub type PendingLiteral = {
-  position: Int,
-  _type: Type,
-  value: tree.LiteralNumber,
-  negative: Bool,
+  pub position: Int,
+  pub _type: Type,
+  pub value: tree.LiteralNumber,
+  pub negative: Bool,
 }
 
 /// An operator whose operands were all integer literals of a type not known
 /// yet: its impl is found once it is.
 pub type DeferredOperator = {
-  position: Int,
-  method: builtin_keys.OperatorMethod,
-  operand: Type,
-  operands: Int,
+  pub position: Int,
+  pub method: builtin_keys.OperatorMethod,
+  pub operand: Type,
+  pub operands: Int,
 }
 
 /// What a test tells of a variable: its narrower type.
-pub type Fact = { binder: Int, narrowed: Type }
+pub type Fact = { pub binder: Int, pub narrowed: Type }
 
 /// What an operator left for later turned out to call.
-pub type SettledTarget = { definition: Key, parameters: List[Key] }
+pub type SettledTarget = { pub definition: Key, pub parameters: List[Key] }
 
 /// A pattern node and its index.
-pub type MadePattern = { pattern: Pattern, index: Int }
+pub type MadePattern = { pub pattern: Pattern, pub index: Int }
 
 pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> State {
   State {

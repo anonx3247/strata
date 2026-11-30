@@ -9,110 +9,110 @@ use tree.{
 }
 
 pub type WrittenModule = {
-  doc: List[String],
-  imports: List[WrittenImport],
-  definitions: List[WrittenDefinition],
+  pub doc: List[String],
+  pub imports: List[WrittenImport],
+  pub definitions: List[WrittenDefinition],
 }
 
 /// `use a.b` (names: None; the last part may be a module or a name of `a`),
 /// `use a.b as c`, or `use a.b.{x, y as z}`.
 pub type WrittenImport = {
-  position: Int,
-  path: List[String],
-  alias: Option[String],
-  names: Option[List[WrittenImportedName]],
+  pub position: Int,
+  pub path: List[String],
+  pub alias: Option[String],
+  pub names: Option[List[WrittenImportedName]],
 }
 
 pub type WrittenImportedName = {
-  position: Int,
-  name: String,
-  alias: Option[String],
+  pub position: Int,
+  pub name: String,
+  pub alias: Option[String],
 }
 
 /// A definition as written. An impl's `name` is empty.
 pub type WrittenDefinition = {
-  position: Int,
-  name: String,
-  public: Bool,
-  doc: List[String],
-  comments: List[String],
-  derives: List[WrittenExpression],
-  form: WrittenDefinitionForm,
+  pub position: Int,
+  pub name: String,
+  pub public: Bool,
+  pub doc: List[String],
+  pub comments: List[String],
+  pub derives: List[WrittenExpression],
+  pub form: WrittenDefinitionForm,
 }
 
 /// An expression as written, at its byte offset. `annotation` is the type
 /// written for it, `(e: T)`.
 pub type WrittenExpression = {
-  position: Int,
-  annotation: Option[WrittenExpression],
-  form: WrittenExpressionForm,
+  pub position: Int,
+  pub annotation: Option[WrittenExpression],
+  pub form: WrittenExpressionForm,
 }
 
 pub type WrittenExpressionForm =
-  | WrittenInteger { value: LiteralNumber }
-  | WrittenDecimal { digits: LiteralNumber, exponent: Int }
-  | WrittenText { value: String }
+  | WrittenInteger { pub value: LiteralNumber }
+  | WrittenDecimal { pub digits: LiteralNumber, pub exponent: Int }
+  | WrittenText { pub value: String }
   // an identifier, `self` included: a local, a definition, a module, a type
-  | WrittenName { name: String }
+  | WrittenName { pub name: String }
   | WrittenSelfType
   | WrittenIt
   // `base.name`: a field, a method, a module's name
-  | WrittenMember { base: WrittenExpression, name: String }
+  | WrittenMember { pub base: WrittenExpression, pub name: String }
   // `function(arguments)`: a call, a method call, a constructor, a conversion
-  | WrittenApply { function: WrittenExpression, arguments: List[WrittenArgument] }
+  | WrittenApply { pub function: WrittenExpression, pub arguments: List[WrittenArgument] }
   // `base[items]`: an index or a type application
-  | WrittenBracket { base: WrittenExpression, items: List[WrittenExpression] }
+  | WrittenBracket { pub base: WrittenExpression, pub items: List[WrittenExpression] }
   // an operator that is a call of one of core's traits or range functions
-  | WrittenOperator { operator: Operator, operands: List[WrittenExpression] }
+  | WrittenOperator { pub operator: Operator, pub operands: List[WrittenExpression] }
   // a definition of core that a sugar's core form names
-  | WrittenCore { item: CoreItem }
+  | WrittenCore { pub item: CoreItem }
   // prefix `mut e` or `move e`
-  | WrittenMarked { mark: ArgumentMark, value: WrittenExpression }
-  | WrittenLambda { parameters: List[WrittenParameter], body: WrittenExpression }
-  | WrittenRecord { named: Option[WrittenExpression], fields: List[WrittenFieldValue] }
-  | WrittenTuple { elements: List[WrittenExpression] }
-  | WrittenList { elements: List[WrittenExpression] }
-  | WrittenTupleElement { tuple: WrittenExpression, index: Int }
-  | WrittenBlock { statements: List[WrittenStatement], result: Option[WrittenExpression] }
-  | WrittenIf { condition: WrittenExpression, then: WrittenExpression, otherwise: Option[WrittenExpression] }
-  | WrittenMatch { subject: WrittenExpression, name: Option[String], arms: List[WrittenArm] }
-  | WrittenReturn { value: Option[WrittenExpression] }
-  | WrittenBreak { loops: Int }
+  | WrittenMarked { pub mark: ArgumentMark, pub value: WrittenExpression }
+  | WrittenLambda { pub parameters: List[WrittenParameter], pub body: WrittenExpression }
+  | WrittenRecord { pub named: Option[WrittenExpression], pub fields: List[WrittenFieldValue] }
+  | WrittenTuple { pub elements: List[WrittenExpression] }
+  | WrittenList { pub elements: List[WrittenExpression] }
+  | WrittenTupleElement { pub tuple: WrittenExpression, pub index: Int }
+  | WrittenBlock { pub statements: List[WrittenStatement], pub result: Option[WrittenExpression] }
+  | WrittenIf { pub condition: WrittenExpression, pub then: WrittenExpression, pub otherwise: Option[WrittenExpression] }
+  | WrittenMatch { pub subject: WrittenExpression, pub name: Option[String], pub arms: List[WrittenArm] }
+  | WrittenReturn { pub value: Option[WrittenExpression] }
+  | WrittenBreak { pub loops: Int }
   | WrittenContinue
-  | WrittenAnd { left: WrittenExpression, right: WrittenExpression }
-  | WrittenOr { left: WrittenExpression, right: WrittenExpression }
-  | WrittenImplies { left: WrittenExpression, right: WrittenExpression }
-  | WrittenIff { left: WrittenExpression, right: WrittenExpression }
-  | WrittenNot { value: WrittenExpression }
-  | WrittenIs { subject: WrittenExpression, pattern: WrittenPattern }
-  | WrittenScope { body: WrittenExpression }
-  | WrittenSpawn { _supervised: Bool, stack: Option[WrittenExpression], on: Option[WrittenExpression], task: WrittenExpression }
-  | WrittenAwait { tasks: WrittenExpression }
-  | WrittenSelect { arms: List[WrittenSelectArm] }
-  | WrittenRace { arms: List[WrittenRaceArm] }
-  | WrittenArena { body: WrittenExpression }
-  | WrittenFrozen { value: WrittenExpression, name: String, body: WrittenExpression }
-  | WrittenMock { mocked: WrittenExpression, behaviour: MockBehaviour }
-  | WrittenOld { value: WrittenExpression }
-  | WrittenComptime { value: WrittenExpression }
-  | WrittenRecordType { fields: List[WrittenField], open: Bool }
-  | WrittenTupleType { elements: List[WrittenExpression] }
+  | WrittenAnd { pub left: WrittenExpression, pub right: WrittenExpression }
+  | WrittenOr { pub left: WrittenExpression, pub right: WrittenExpression }
+  | WrittenImplies { pub left: WrittenExpression, pub right: WrittenExpression }
+  | WrittenIff { pub left: WrittenExpression, pub right: WrittenExpression }
+  | WrittenNot { pub value: WrittenExpression }
+  | WrittenIs { pub subject: WrittenExpression, pub pattern: WrittenPattern }
+  | WrittenScope { pub body: WrittenExpression }
+  | WrittenSpawn { pub _supervised: Bool, pub stack: Option[WrittenExpression], pub on: Option[WrittenExpression], pub task: WrittenExpression }
+  | WrittenAwait { pub tasks: WrittenExpression }
+  | WrittenSelect { pub arms: List[WrittenSelectArm] }
+  | WrittenRace { pub arms: List[WrittenRaceArm] }
+  | WrittenArena { pub body: WrittenExpression }
+  | WrittenFrozen { pub value: WrittenExpression, pub name: String, pub body: WrittenExpression }
+  | WrittenMock { pub mocked: WrittenExpression, pub behaviour: MockBehaviour }
+  | WrittenOld { pub value: WrittenExpression }
+  | WrittenComptime { pub value: WrittenExpression }
+  | WrittenRecordType { pub fields: List[WrittenField], pub open: Bool }
+  | WrittenTupleType { pub elements: List[WrittenExpression] }
   // `| A { … } | B(T) | C with { … }`, or `A | B`: each member a type, or a `WrittenDeclared`
-  | WrittenSumType { members: List[WrittenExpression], shared: List[WrittenField] }
+  | WrittenSumType { pub members: List[WrittenExpression], pub shared: List[WrittenField] }
   // a member a sum declares: a record, a tuple or one type under a name, or with no payload an atom (or a type in scope: `elaborate` decides)
-  | WrittenDeclared { name: String, doc: List[String], comments: List[String], payload: Option[WrittenExpression] }
-  | WrittenFunctionType { parameters: List[WrittenParameter], result: WrittenExpression }
-  | WrittenRefinement { base: WrittenExpression, predicate: WrittenExpression }
-  | WrittenHole { name: String }
+  | WrittenDeclared { pub name: String, pub doc: List[String], pub comments: List[String], pub payload: Option[WrittenExpression] }
+  | WrittenFunctionType { pub parameters: List[WrittenParameter], pub result: WrittenExpression }
+  | WrittenRefinement { pub base: WrittenExpression, pub predicate: WrittenExpression }
+  | WrittenHole { pub name: String }
 
 /// One argument: `value`, `name: value`, with a mark (`mut`, `cap`, `move`),
 /// or `...value`.
 pub type WrittenArgument = {
-  position: Int,
-  name: Option[String],
-  mark: ArgumentMark,
-  spread: Bool,
-  value: WrittenExpression,
+  pub position: Int,
+  pub name: Option[String],
+  pub mark: ArgumentMark,
+  pub spread: Bool,
+  pub value: WrittenExpression,
 }
 
 pub type ArgumentMark =
@@ -163,154 +163,154 @@ pub type CoreItem =
 /// A parameter; `declared` is None for `self` and for a lambda's parameter
 /// with no type.
 pub type WrittenParameter = {
-  position: Int,
-  name: String,
-  doc: List[String],
-  comments: List[String],
-  _type: Option[WrittenExpression],
-  mode: ParameterMode,
-  default: Option[WrittenExpression],
+  pub position: Int,
+  pub name: String,
+  pub doc: List[String],
+  pub comments: List[String],
+  pub _type: Option[WrittenExpression],
+  pub mode: ParameterMode,
+  pub default: Option[WrittenExpression],
 }
 
 pub type WrittenFieldValue =
   // `name: value`, or the pun `name`
-  | WrittenFieldGiven { position: Int, name: String, value: Option[WrittenExpression] }
+  | WrittenFieldGiven { pub position: Int, pub name: String, pub value: Option[WrittenExpression] }
   // `...value`
-  | WrittenFieldSpread { position: Int, value: WrittenExpression }
+  | WrittenFieldSpread { pub position: Int, pub value: WrittenExpression }
 
 pub type WrittenStatement = {
-  position: Int,
-  comments: List[String],
-  form: WrittenStatementForm,
+  pub position: Int,
+  pub comments: List[String],
+  pub form: WrittenStatementForm,
 }
 
 pub type WrittenStatementForm =
-  | WrittenBind { pattern: WrittenPattern, value: WrittenExpression }
+  | WrittenBind { pub pattern: WrittenPattern, pub value: WrittenExpression }
   // `place = value`; `marked` when written with `mut` (a part of a value changes)
-  | WrittenAssign { marked: Bool, place: WrittenExpression, value: WrittenExpression }
-  | WrittenWhile { condition: WrittenExpression, invariants: List[WrittenExpression], _decreases: List[WrittenExpression], body: WrittenExpression }
-  | WrittenFor { pattern: WrittenPattern, iterable: WrittenExpression, invariants: List[WrittenExpression], _decreases: List[WrittenExpression], unrolled: Bool, body: WrittenExpression }
-  | WrittenAssert { condition: WrittenExpression, proof: Option[WrittenExpression] }
-  | WrittenDebug { value: WrittenExpression }
-  | WrittenEvaluate { value: WrittenExpression }
-  | WrittenSimplify { laws: List[WrittenExpression], _once: Bool }
-  | WrittenFact { _law: WrittenExpression }
-  | WrittenUnfold { functions: List[WrittenExpression] }
-  | WrittenWitness { value: WrittenExpression }
-  | WrittenAssume { condition: WrittenExpression }
-  | WrittenLemma { name: String, condition: WrittenExpression, proof: WrittenExpression }
-  | WrittenCalc { first: WrittenExpression, steps: List[WrittenCalcStep] }
-  | WrittenDecide { procedure: Procedure }
+  | WrittenAssign { pub marked: Bool, pub place: WrittenExpression, pub value: WrittenExpression }
+  | WrittenWhile { pub condition: WrittenExpression, pub invariants: List[WrittenExpression], pub _decreases: List[WrittenExpression], pub body: WrittenExpression }
+  | WrittenFor { pub pattern: WrittenPattern, pub iterable: WrittenExpression, pub invariants: List[WrittenExpression], pub _decreases: List[WrittenExpression], pub unrolled: Bool, pub body: WrittenExpression }
+  | WrittenAssert { pub condition: WrittenExpression, pub proof: Option[WrittenExpression] }
+  | WrittenDebug { pub value: WrittenExpression }
+  | WrittenEvaluate { pub value: WrittenExpression }
+  | WrittenSimplify { pub laws: List[WrittenExpression], pub _once: Bool }
+  | WrittenFact { pub _law: WrittenExpression }
+  | WrittenUnfold { pub functions: List[WrittenExpression] }
+  | WrittenWitness { pub value: WrittenExpression }
+  | WrittenAssume { pub condition: WrittenExpression }
+  | WrittenLemma { pub name: String, pub condition: WrittenExpression, pub proof: WrittenExpression }
+  | WrittenCalc { pub first: WrittenExpression, pub steps: List[WrittenCalcStep] }
+  | WrittenDecide { pub procedure: Procedure }
 
 pub type WrittenPattern = {
-  position: Int,
-  annotation: Option[WrittenExpression],
-  form: WrittenPatternForm,
+  pub position: Int,
+  pub annotation: Option[WrittenExpression],
+  pub form: WrittenPatternForm,
 }
 
 pub type WrittenPatternForm =
   | WrittenWildcard
   // a bare name: a new binding, or a constant when the name refers to an atom or a value in scope
-  | WrittenBinding { name: String, mutable: Bool }
-  | WrittenLiteralPattern { value: WrittenExpression }
+  | WrittenBinding { pub name: String, pub mutable: Bool }
+  | WrittenLiteralPattern { pub value: WrittenExpression }
   // `Some(x)`, `Pair(a, b)`
-  | WrittenNamedPattern { named: WrittenExpression, arguments: List[WrittenPattern] }
+  | WrittenNamedPattern { pub named: WrittenExpression, pub arguments: List[WrittenPattern] }
   // `Circle { r }`, `{ x, y: p, .. }`
-  | WrittenRecordPattern { named: Option[WrittenExpression], fields: List[WrittenFieldPattern], rest: Bool }
-  | WrittenListPattern { elements: List[WrittenPattern], rest: Option[WrittenPattern] }
-  | WrittenTuplePattern { elements: List[WrittenPattern] }
+  | WrittenRecordPattern { pub named: Option[WrittenExpression], pub fields: List[WrittenFieldPattern], pub rest: Bool }
+  | WrittenListPattern { pub elements: List[WrittenPattern], pub rest: Option[WrittenPattern] }
+  | WrittenTuplePattern { pub elements: List[WrittenPattern] }
   // `e: NotFound`
-  | WrittenTypeTest { name: String, tested: WrittenExpression }
-  | WrittenAlternatives { patterns: List[WrittenPattern] }
+  | WrittenTypeTest { pub name: String, pub tested: WrittenExpression }
+  | WrittenAlternatives { pub patterns: List[WrittenPattern] }
 
 pub type WrittenFieldPattern = {
-  position: Int,
-  name: String,
-  pattern: Option[WrittenPattern],
+  pub position: Int,
+  pub name: String,
+  pub pattern: Option[WrittenPattern],
 }
 
 pub type WrittenCalcStep = {
-  relation: Operator,
-  value: WrittenExpression,
-  proof: Option[WrittenExpression],
+  pub relation: Operator,
+  pub value: WrittenExpression,
+  pub proof: Option[WrittenExpression],
 }
 
 /// A match arm; with no pattern it is a `where` arm.
 pub type WrittenArm = {
-  position: Int,
-  comments: List[String],
-  pattern: Option[WrittenPattern],
-  condition: Option[WrittenExpression],
-  body: WrittenExpression,
+  pub position: Int,
+  pub comments: List[String],
+  pub pattern: Option[WrittenPattern],
+  pub condition: Option[WrittenExpression],
+  pub body: WrittenExpression,
 }
 
 pub type WrittenSelectArm = {
-  position: Int,
-  operation: WrittenExpression,
-  binding: Option[WrittenPattern],
-  body: WrittenExpression,
+  pub position: Int,
+  pub operation: WrittenExpression,
+  pub binding: Option[WrittenPattern],
+  pub body: WrittenExpression,
 }
 
 pub type WrittenRaceArm = {
-  position: Int,
-  _supervised: Bool,
-  task: WrittenExpression,
-  binding: Option[WrittenPattern],
-  body: WrittenExpression,
+  pub position: Int,
+  pub _supervised: Bool,
+  pub task: WrittenExpression,
+  pub binding: Option[WrittenPattern],
+  pub body: WrittenExpression,
 }
 
 pub type WrittenField = {
-  position: Int,
-  name: String,
-  doc: List[String],
-  comments: List[String],
-  public: Bool,
-  _type: WrittenExpression,
-  default: Option[WrittenExpression],
+  pub position: Int,
+  pub name: String,
+  pub doc: List[String],
+  pub comments: List[String],
+  pub public: Bool,
+  pub _type: WrittenExpression,
+  pub default: Option[WrittenExpression],
 }
 
 pub type WrittenDefinitionForm =
-  | WrittenFunction { type_parameters: List[WrittenTypeParameter], parameters: List[WrittenParameter], result: WrittenExpression, result_names: List[String], contracts: List[WrittenContract], body: Option[WrittenExpression] }
-  | WrittenExtern { language: ForeignLanguage, _blocking: Bool, _pure: Bool, parameters: List[WrittenParameter], result: WrittenExpression, contracts: List[WrittenContract] }
-  | WrittenTypeDefinition { is_distinct: Bool, type_parameters: List[WrittenTypeParameter], value: WrittenExpression }
-  | WrittenTrait { type_parameters: List[WrittenTypeParameter], supertraits: List[WrittenExpression], models: List[WrittenModelDeclaration], contracts: List[WrittenContract], laws: List[WrittenDefinition], methods: List[WrittenDefinition] }
-  | WrittenImpl { type_parameters: List[WrittenTypeParameter], _trait: Option[WrittenExpression], target: WrittenExpression, models: List[WrittenModelValue], laws: List[WrittenLawProof], methods: List[WrittenDefinition] }
-  | WrittenTest { parameters: List[WrittenParameter], body: WrittenExpression }
-  | WrittenConstant { _type: WrittenExpression, value: WrittenExpression }
-  | WrittenLaw { type_parameters: List[WrittenTypeParameter], parameters: List[WrittenParameter], _requires: Option[WrittenExpression], _holds: WrittenExpression, proof: Option[WrittenExpression] }
+  | WrittenFunction { pub type_parameters: List[WrittenTypeParameter], pub parameters: List[WrittenParameter], pub result: WrittenExpression, pub result_names: List[String], pub contracts: List[WrittenContract], pub body: Option[WrittenExpression] }
+  | WrittenExtern { pub language: ForeignLanguage, pub _blocking: Bool, pub _pure: Bool, pub parameters: List[WrittenParameter], pub result: WrittenExpression, pub contracts: List[WrittenContract] }
+  | WrittenTypeDefinition { pub is_distinct: Bool, pub type_parameters: List[WrittenTypeParameter], pub value: WrittenExpression }
+  | WrittenTrait { pub type_parameters: List[WrittenTypeParameter], pub supertraits: List[WrittenExpression], pub models: List[WrittenModelDeclaration], pub contracts: List[WrittenContract], pub laws: List[WrittenDefinition], pub methods: List[WrittenDefinition] }
+  | WrittenImpl { pub type_parameters: List[WrittenTypeParameter], pub _trait: Option[WrittenExpression], pub target: WrittenExpression, pub models: List[WrittenModelValue], pub laws: List[WrittenLawProof], pub methods: List[WrittenDefinition] }
+  | WrittenTest { pub parameters: List[WrittenParameter], pub body: WrittenExpression }
+  | WrittenConstant { pub _type: WrittenExpression, pub value: WrittenExpression }
+  | WrittenLaw { pub type_parameters: List[WrittenTypeParameter], pub parameters: List[WrittenParameter], pub _requires: Option[WrittenExpression], pub _holds: WrittenExpression, pub proof: Option[WrittenExpression] }
 
 pub type WrittenTypeParameter = {
-  position: Int,
-  name: String,
-  bounds: List[WrittenExpression],
-  default: Option[WrittenExpression],
+  pub position: Int,
+  pub name: String,
+  pub bounds: List[WrittenExpression],
+  pub default: Option[WrittenExpression],
 }
 
 pub type WrittenContract = {
-  position: Int,
-  _assumed: Bool,
-  form: WrittenContractForm,
+  pub position: Int,
+  pub _assumed: Bool,
+  pub form: WrittenContractForm,
 }
 
 pub type WrittenContractForm =
-  | WrittenRequires { condition: WrittenExpression }
-  | WrittenEnsures { condition: WrittenExpression }
-  | WrittenDecreases { measures: List[WrittenExpression] }
+  | WrittenRequires { pub condition: WrittenExpression }
+  | WrittenEnsures { pub condition: WrittenExpression }
+  | WrittenDecreases { pub measures: List[WrittenExpression] }
 
 pub type WrittenModelDeclaration = {
-  position: Int,
-  name: String,
-  doc: List[String],
-  _type: WrittenExpression,
+  pub position: Int,
+  pub name: String,
+  pub doc: List[String],
+  pub _type: WrittenExpression,
 }
 
 pub type WrittenModelValue = {
-  position: Int,
-  name: String,
-  value: WrittenExpression,
+  pub position: Int,
+  pub name: String,
+  pub value: WrittenExpression,
 }
 
-pub type WrittenLawProof = { position: Int, name: String, proof: WrittenExpression }
+pub type WrittenLawProof = { pub position: Int, pub name: String, pub proof: WrittenExpression }
 
 /// The first error in a token list, at its byte offset.
-pub type ParseError = { position: Int, message: String }
+pub type ParseError = { pub position: Int, pub message: String }

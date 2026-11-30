@@ -30,61 +30,68 @@ use written.{
 use world.{World, no_key}
 
 pub type CoreKeys = {
-  type_of_types: Key,
-  never: Key,
-  bool: Key,
-  true_atom: Key,
-  false_atom: Key,
-  option: Key,
-  some: Key,
-  none: Key,
-  result: Key,
-  ok: Key,
-  err: Key,
-  string: Key,
-  list: Key,
-  dict: Key,
-  set: Key,
-  range_type: Key,
-  integers: List[IntegerType],
-  add: OperatorMethod,
-  subtract: OperatorMethod,
-  multiply: OperatorMethod,
-  divide: OperatorMethod,
-  remainder: OperatorMethod,
-  power: OperatorMethod,
-  negate: OperatorMethod,
-  equal: OperatorMethod,
-  less: OperatorMethod,
-  less_or_equal: OperatorMethod,
-  greater: OperatorMethod,
-  greater_or_equal: OperatorMethod,
-  bit_and: OperatorMethod,
-  bit_or: OperatorMethod,
-  bit_xor: OperatorMethod,
-  shift_left: OperatorMethod,
-  shift_right: OperatorMethod,
-  index_at: OperatorMethod,
-  index_set: OperatorMethod,
-  display_text: OperatorMethod,
-  convert: OperatorMethod,
-  range: Key,
-  range_inclusive: Key,
-  range_to: Key,
-  range_from: Key,
-  concat: Key,
-  dict_function: Key,
-  set_function: Key,
-  panic: Key,
-  out_of_range: Key,
-  missing: List[String],
+  pub type_of_types: Key,
+  pub never: Key,
+  pub bool: Key,
+  pub true_atom: Key,
+  pub false_atom: Key,
+  pub option: Key,
+  pub some: Key,
+  pub none: Key,
+  pub result: Key,
+  pub ok: Key,
+  pub err: Key,
+  pub string: Key,
+  pub list: Key,
+  pub dict: Key,
+  pub set: Key,
+  pub range_type: Key,
+  pub integers: List[IntegerType],
+  // `Int`: an integer of any size
+  int: Key,
+  // `Real`: an exact rational
+  real: Key,
+  pub floats: List[Key],
+  pub range_inclusive_type: Key,
+  pub debug_text: OperatorMethod,
+  pub add: OperatorMethod,
+  pub subtract: OperatorMethod,
+  pub multiply: OperatorMethod,
+  pub divide: OperatorMethod,
+  pub remainder: OperatorMethod,
+  pub power: OperatorMethod,
+  pub negate: OperatorMethod,
+  pub equal: OperatorMethod,
+  pub less: OperatorMethod,
+  pub less_or_equal: OperatorMethod,
+  pub greater: OperatorMethod,
+  pub greater_or_equal: OperatorMethod,
+  pub bit_and: OperatorMethod,
+  pub bit_or: OperatorMethod,
+  pub bit_xor: OperatorMethod,
+  pub shift_left: OperatorMethod,
+  pub shift_right: OperatorMethod,
+  pub index_at: OperatorMethod,
+  pub index_set: OperatorMethod,
+  pub display_text: OperatorMethod,
+  pub convert: OperatorMethod,
+  pub range: Key,
+  pub range_inclusive: Key,
+  pub range_to: Key,
+  pub range_from: Key,
+  pub concat: Key,
+  pub dict_function: Key,
+  pub set_function: Key,
+  pub panic: Key,
+  pub out_of_range: Key,
+  pub missing: List[String],
 }
 
 /// A machine integer type: `bits` wide, signed or not.
-pub type IntegerType = { key: Key, signed: Bool, width: Int }
+pub type IntegerType = { pub key: Key, pub signed: Bool, pub width: Int }
 
 /// A trait of core and the method an operator is a call of.
-pub type OperatorMethod = { _trait: Key, method: Key }
+pub type OperatorMethod = { pub _trait: Key, pub method: Key }
 
 /// The keys of core, read from a world that holds core's modules. `missing`
 /// lists what core lacks.
@@ -107,6 +114,14 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
       },
     )
   }
+  int := lookup(_world, "numbers", "Int", mut missing)
+  real := lookup(_world, "numbers", "Real", mut missing)
+  floats := [
+    lookup(_world, "numbers", "f32", mut missing),
+    lookup(_world, "numbers", "f64", mut missing),
+  ]
+  range_inclusive_type := lookup(_world, "collections", "RangeInclusive", mut missing)
+  debug_text := find_method(_world, "text", "Debug", "debug", mut missing)
   type_of_types := lookup(_world, "types", "Type", mut missing)
   never := lookup(_world, "types", "Never", mut missing)
   bool := lookup(_world, "types", "Bool", mut missing)
@@ -177,6 +192,11 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     set,
     range_type,
     integers,
+    int,
+    real,
+    floats,
+    range_inclusive_type,
+    debug_text,
     add,
     subtract,
     multiply,
@@ -318,6 +338,15 @@ pub fn range_function(_core: CoreKeys, _operator: Operator) -> Option[Key] {
     OperatorShiftLeft => None,
     OperatorShiftRight => None,
   }
+}
+
+/// Whether a key is one of core's number types: a machine integer, `Int`, a
+/// float or `Real`.
+pub fn is_number(_core: CoreKeys, _key: Key) -> Bool {
+  integer_type(_core, _key) is Some
+    || _key == _core.int
+    || _key == _core.real
+    || contains(_core.floats, _key)
 }
 
 /// The machine integer type with this key, if it is one.
