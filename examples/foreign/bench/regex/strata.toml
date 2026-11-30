@@ -1,0 +1,4 @@
+name = "regex_bench"
+
+[foreign]
+regex = { rust = "regex@1" }

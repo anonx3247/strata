@@ -1,0 +1,7 @@
+name = "python_bench"
+
+[python]
+executable = "/Users/neosapien/dev/strata-lab-venv/bin/python"
+
+[foreign]
+numpy = { python = "numpy" }
