@@ -66,6 +66,8 @@ The prover's values hold SMT-LIB text. A merged value is written out in full whe
 
 Direction: terms as a hash-consed datatype, printed once at the end.
 
+Status (2026-11-30): lab PR #736 ported part of it (facts and conversions by node id, validity definitions, conjunctions, implications and `define-fun` as nodes). On `memory.skip_step`, text parsed back fell from 1.42 MB to 0.20 MB. Instructions fell 0.7% over 8 sample functions, because the encoder is no longer most of a verify. Parked there: about 400 text-building calls remain in `compiler/smt` (`builtin`, `map_op`, the float and list functions, about 190 small ones), and the text fields of values (`VData.t`, `VList.len`, `VSum.tag`). Node text and `by_text` can go only after all of them. The static step (rung 1) on the same branch is where the gain is: 112 of 129 obligations proven without Z3, and per-definition SMT time cut 51%.
+
 ### 7. Termination is the weak link
 
 Contracts see through functions that termination accepted. A wrong "terminates" makes the unfolded definition contradictory (`f(x) = f(x) + 1`), and every check that can reach it becomes "proven". Own-method calls are missing from the call graph, recursion through function values and inside `spawn`/`scope`/`comptime` is not seen, and `self.field.m()` is assumed to descend. `smt` and `termination` decide separately, with different rules, which functions contracts may see through.
@@ -89,6 +91,10 @@ Direction: keys from the definition's interface and its callees' interfaces, a b
 Nothing flags a `requires` that can never hold (everything proven) or an `ensures` that follows from the types alone (nothing proven). Agents weaken specs to make proofs pass.
 
 Direction: vacuity checks in `verify`; spec changes shown apart from code in tours.
+
+### Verify's dependency graph costs more than its solving
+
+Measured 2026-11-30, after #749, #762 and #775. For one std function, the phase `verify: cache keys: graph` takes about 1.4 s on every run, warm or cold. That's more than symbolic execution, batch building and Z3 together (0.5 to 1 s). It builds the program's dependency graph that verify keys are computed from, and #762's cache rebuilds it whenever any module file changes. Direction: keep the graph per file or per definition and update only what changed, so a warm verify costs about the work of what changed.
 
 ## Runtime and memory
 

@@ -275,6 +275,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A private std function hides a compiler function of the same name, under the 0.5.1 seed.** With a private `is_digit` in std.json, building compiler/ with the 0.5.1 release fails: "error in diff.name_prefix: `is_digit` is private to module `std.json`", though diff has its own `is_digit`. std's helpers were renamed around it (`json_digit`, `json_number_end`, `loose_char`, `ordered_cond`).
   Where: the seed's name lookup (lazy std, private names); check whether current compiler/ still does it. Source: std-correctness. Confidence: sure (seen with the seed).
 
+- **Memory peaks of 2 to 3 GB in build and verify** (found 2026-11-30 while running under the memory guard): `strata build -o out` in `cli-verify_keeps_verdicts_in_a_package_certificate` peaks at 2.28 GB (main's binary too); a cold `verify` of examples/tasks on main went over 3 GB; compiler builds go past 4 GB with the default `STRATA_JOBS` and fit with 1 to 4; a cold `--file compiler edit main` went past 3 GB. Several of these at once crashed the 18 GB Mac (no swap). Not yet measured what holds the memory.
+
 ## Tools
 
 - [ ] **Editors don't know `blocking`.** The tree-sitter grammar and the Helix and VS Code highlighting don't know the `blocking` clause of an `extern c` function (#714); VS Code's grammar lists `noalloc` but not `blocking`.
