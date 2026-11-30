@@ -21,18 +21,27 @@ strata = ["--file", "bad.strata", "check"]
 fails = true
 has = ["does not satisfy `std.web.AttrName`"]
 
-# nor can `Html` be built around the functions that check names
+# a `Node` built in another module, around the functions that check names,
+# is checked again by `render`: a bad tag or attribute name renders as
+# nothing, and a URL that could run code becomes `#`
 [[step]]
 save = "sneak.strata"
 text = '''
-from std.web use Html, render
-fn b() -> String { render(Html { node: Element { tag: "x y", attrs: [], children: [] } }) }
+from std.web use Html, Attr, Node, AttrKind, Element, Attribute, render, div, text
+fn main() {
+  print(render(Html { node: Element { tag: "x y", attrs: [], children: [] } }))
+  print(render(div([Attr { kind: Attribute { name: "onclick", value: "evil()" } }, Attr { kind: Attribute { name: "href", value: "javascript:x" } }], [text("ok")])))
+  print(render(Html { node: Element { tag: "script", attrs: [], children: [text("alert(1)")] } }))
+}
 '''
 
 [[step]]
-strata = ["--file", "sneak.strata", "check"]
-fails = true
-has = ["`Element` is private to module `std.web`"]
+strata = ["run", "sneak.strata"]
+stdout = """
+
+<div  href="#">ok</div>
+
+"""
 
 # names are checked where elements are made; `Html` itself has nothing to check;
 # the router's handlers too
