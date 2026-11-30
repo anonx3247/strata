@@ -1,38 +1,46 @@
 // the subscriber
-events := hub.ask(Subscribe) or return
-for event in events { show(event) }
+fn subscriber(hub: Hub) {
+  events := hub.ask(Subscribe) or return
+  for event in events { show(event) }
+}
 
 // in the hub
-Subscribe(reply) => {
-  (tx, rx) := channel()
-  mut subscribers.push(tx)
-  reply.send(rx)
-}
-?rest
-mut kept: List[Sender[Event]] = []
-for s in subscribers {
-  match s.send(event) {
-    Ok(()) => mut kept.push(s),
-    Err(NoReceiver) => s.close(),
-  }
-}
-subscribers = kept
-
-scope {
-  (counter, server) := actor(
-    initial: 0,
-    update: (count, request) -> match request {
-      Add(n) => count + n,
-      Get(reply) => {
-        reply.send(count)
-        count
-      },
+fn hub_step(mut subscribers: List[Sender[Event]], message: Message, event: Event) {
+  match message {
+    Subscribe(reply) => {
+      (tx, rx) := channel()
+      mut subscribers.push(tx)
+      reply.send(rx)
     },
-  )
-  spawn server.run()
-  counter.send(Add(3))
-  total := counter.ask(Get) or 0
-  counter.close()
+  }
+  ?rest
+  mut kept: List[Sender[Event]] = []
+  for s in subscribers {
+    match s.send(event) {
+      Ok(()) => mut kept.push(s),
+      Err(NoReceiver) => s.close(),
+    }
+  }
+  subscribers = kept
+}
+
+fn counter() {
+  scope {
+    (counter, server) := actor(
+      initial: 0,
+      update: (count, request) -> match request {
+        Add(n) => count + n,
+        Get(reply) => {
+          reply.send(count)
+          count
+        },
+      },
+    )
+    spawn server.run()
+    counter.send(Add(3))
+    total := counter.ask(Get) or 0
+    counter.close()
+  }
 }
 
 // checked: a task's handle never leaves its scope

@@ -40,7 +40,7 @@ law binder_in_scope(d: Definition, usage: NodeIndex)
 law map_identity(n: Node)
   holds map_children(n, x -> x) == n
 
-law map_children_maps(n: Node, f: Node -> Node)
+law map_children_maps(n: Node, f: (Node) -> Node)
   holds children(map_children(n, f)) == children(n).map(f)
 
 // what termination proofs over trees rest on
