@@ -9,12 +9,12 @@ fn by_key[T](key: (T) -> Int) -> Box[T] {
 }
 
 fn main() {
-  b := amount((x: Int) -> x * 2)
+  b := by_key((x: Int) -> x * 2)
   match b.order {
     Some(f) => print(f(5, 3)),
     None => print(0),
   }
-  s := amount((x: String) -> byte_len(x))
+  s := by_key((x: String) -> byte_len(x))
   match s.order {
     Some(f) => print(f("abc", "a")),
     None => print(0),
