@@ -37,7 +37,7 @@ fn main() {
   print(f"total: {Money { cents: 99 }} / {Money { cents: 7 }:>8}|")
   print(Secret { key: "k" })
   print(Some(Secret { key: "k" }))
-  print(debug("x"))
+  print("x".debug())
   print(Money { cents: 1 }.debug())
   print(to_string(Money { cents: 100 }))
   print(show_all([1, 2]))

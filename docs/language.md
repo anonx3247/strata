@@ -790,7 +790,7 @@ All values are immutable: `insert` returns a new dict. `+` adds numbers and conc
 
 **f-strings** interpolate any expression, with Python's format specs: `f"{name} has {len(xs)} items"`, `{price:.2}`, `{n:>5}`.
 
-Every value can be printed. `debug(x)` writes it as code. `to_string(x)`, which `print` and f-strings use, returns a string's text unchanged and anything else's `debug` form. A type overrides either with an `impl` of `Debug` or `Display`. `strata builtins` lists every builtin function with its signature.
+Every value can be printed. `x.debug()` (the `Debug` trait's method) writes it as code. `to_string(x)`, which `print` and f-strings use, returns a string's text unchanged and anything else's `debug` form. A type overrides either with an `impl` of `Debug` or `Display`. `strata builtins` lists every builtin function with its signature.
 
 **Iterators.** A `for` loop runs over lists, sets and dicts, and over any value whose type implements the prelude's `Iterator`. `next` returns the elements one at a time, then `None`.
 

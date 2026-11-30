@@ -45,7 +45,7 @@ STORED_FORMS = {
     "range_inclusive": r'Var\("\$core:range_inclusive"\)', "range_from": r'Var\("\$core:range_from"\)',
     "bit traits": r'Var\("(BitAnd\.and|BitOr\.or|BitXor\.xor|Shl\.shl|Shr\.shr)"\)',
     "concat of Display.text": r'Var\("\$core:concat"\)', "flat_map": r'Var\("\$core:flat_map"\)',
-    "chain middles bound": r'Bind\("\$middle_', "debug": r'Var\("\$core:debug"\)',
+    "chain middles bound": r'Bind\("\$middle_', "dbg": r'Var\("\$core:dbg"\)',
 }
 
 CHAIN = re.compile(r"(<=?|>=?) [^&|]*? (<=?|>=?) ")

@@ -19,6 +19,10 @@ fn checked(s: String) -> Result[Int, String] {
   Ok(parse_int(s) or { return Err("not a number") })
 }
 
+fn tight(xs: List[Int]) -> Bool {
+  get(xs, 0) or 0 + 1 == 1 && false || true
+}
+
 fn within(lo: Int, x: Int, hi: Int) -> Bool {
   lo <= x < hi
 }
@@ -38,7 +42,7 @@ fn halve(n: Int) -> Int
 
 fn main() {
   xs := [1, 2, 3, 4]
-  debug len(xs)
+  dbg len(xs)
   ys := [x * x for x in xs where x > 1]
   pairs := [(a, b) for a in xs for b in ys where b > a]
   mut zs := xs
@@ -61,7 +65,9 @@ has = [
   "lo <= x < hi",
   "a & b | (a ^ b) << 1",
   "fn halve(n: Int where it > 0) -> Int",
-  "debug len(xs)",
+  "dbg len(xs)",
+  "parse_int(s) or { return Err(\"not a number\") }",
+  "get(xs, 0) or 0 + 1 == 1 && false || true",
   "[x * x for x in xs where x > 1]",
   "[(a, b) for a in xs for b in ys where b > a]",
   "zs[0] = 9",
@@ -107,3 +113,19 @@ strata = ["parse", "mixed.st"]
 env = { STRATA_SYNTAX_2 = "1" }
 fails = true
 has = ["a chain of comparisons goes one way"]
+
+[[step]]
+write = "jump.st"
+text = "fn f(x: Option[Int]) -> Int { x or return 1 + 2 }\n"
+
+[[step]]
+strata = ["parse", "jump.st"]
+env = { STRATA_SYNTAX_2 = "1" }
+fails = true
+has = ["a jump with a value goes in a block"]
+
+[[step]]
+strata = ["--file", "free.strata", "edit"]
+text = "fn main() {\n  print(debug(1))\n}\n"
+fails = true
+has = ["`debug(x)` is gone: call the `Debug` trait's method, `x.debug()`"]
