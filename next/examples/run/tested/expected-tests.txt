@@ -1,0 +1,7 @@
+ok      main.doubling: Doubling adds a number to itself.
+failed  main.wrong_doubling: This one fails.
+          fault (Assert): assertion failed: main__double(3) == 7 (left: 6, right: 7)
+              stack: main -> main__test_4
+ok      main.no_description
+2 passed, 1 failed
+exit 1

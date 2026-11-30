@@ -2,7 +2,8 @@
 # Builds `next` once (next/compiler/target/next0), then builds and runs each
 # program of next/examples/run (or those named), and compares what it prints
 # with its expected.txt. A program's arguments are the lines of its
-# arguments.txt. GUARD is the memory guard heavy commands run under, when
+# arguments.txt, its exit code is its exit-code.txt when it has one, and what
+# `next test` prints for it is its expected-tests.txt. GUARD is the memory guard heavy commands run under, when
 # there is one.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -37,12 +38,27 @@ for folder in ${@:-*}; do
     continue
   fi
   (cd "$folder" && perl -e 'alarm 60; exec @ARGV' ./.next/program ${arguments[@]+"${arguments[@]}"}) > "$folder/.next/output.txt" 2>&1
-  if diff -u "$folder/expected.txt" "$folder/.next/output.txt" > "$folder/.next/diff.txt"; then
-    echo "ok   $folder"
-  else
+  code=$?
+  if ! diff -u "$folder/expected.txt" "$folder/.next/output.txt" > "$folder/.next/diff.txt"; then
     echo "FAIL $folder: its output differs"
     head -30 "$folder/.next/diff.txt"
     failed=1
+  elif [ -f "$folder/exit-code.txt" ] && [ "$code" != "$(cat "$folder/exit-code.txt")" ]; then
+    echo "FAIL $folder: it exits with $code, not $(cat "$folder/exit-code.txt")"
+    failed=1
+  else
+    echo "ok   $folder"
+  fi
+  if [ -f "$folder/expected-tests.txt" ]; then
+    STRATA_JOBS=4 run 4000 600 "$next" test "$folder" > "$folder/.next/tests.txt" 2>&1
+    echo "exit $?" >> "$folder/.next/tests.txt"
+    if diff -u "$folder/expected-tests.txt" "$folder/.next/tests.txt" > "$folder/.next/tests-diff.txt"; then
+      echo "ok   $folder (tests)"
+    else
+      echo "FAIL $folder: its tests' output differs"
+      head -30 "$folder/.next/tests-diff.txt"
+      failed=1
+    fi
   fi
 done
 exit $failed
