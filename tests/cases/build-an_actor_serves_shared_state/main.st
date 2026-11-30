@@ -9,7 +9,7 @@ fn counted(count: Int, request: Request) -> Int {
   match request {
     Add(n) => count + n,
     Get(reply) => {
-      _ := reply.send(count)
+      reply.send(count) except { () }
       count
     },
   }
@@ -25,7 +25,7 @@ fn counter() -> (Option[Int], Int) {
     (counter, server) := actor(0, counted)
     last := spawn server.run()
     counter.send(Add(3)) except { () }
-    total := counter.ask(Get)
+    total := counter.ask(reply -> Get(reply))
     counter.close()
     (total, await last)
   }

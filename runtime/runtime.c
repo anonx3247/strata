@@ -777,8 +777,9 @@ __asm__(".text\n"
 #endif
 
 // The program's `task_stack` (`[run]` in strata.toml), in bytes, when it
-// sets one: a definition `strata build` adds to the program.
-extern int64_t strata_task_stack_default __attribute__((weak));
+// sets one: `strata build` adds a definition to the program, in place of
+// this one.
+__attribute__((weak)) int64_t strata_task_stack_default = 0;
 
 // The stack a task gets: STRATA_TASK_STACK_KB, else the program's
 // `task_stack`, else 8 MB, reserved; only the pages it touches take memory.
@@ -786,7 +787,7 @@ static size_t task_stack_size(void) {
   static size_t size;
   if (!size) {
     const char *e = getenv("STRATA_TASK_STACK_KB");
-    int64_t program = &strata_task_stack_default ? strata_task_stack_default : 0;
+    int64_t program = strata_task_stack_default;
     size_t s = e && atol(e) > 0 ? (size_t)atol(e) * 1024 : program > 0 ? (size_t)program : (size_t)8 << 20;
     size_t page = (size_t)getpagesize();
     size = (s + page - 1) / page * page;
