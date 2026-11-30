@@ -96,6 +96,8 @@ use tree.{
 }
 
 use written.{
+  WrittenSelectArm,
+  WrittenRaceArm,
   WrittenExpression,
   WrittenExpressionForm,
   WrittenInteger,
@@ -272,6 +274,7 @@ use patterns.{
 }
 
 use state.{
+  FrozenName,
   State,
   LocalBinding,
   Fact,
@@ -1919,6 +1922,13 @@ fn infer_form(
         )
         never(_state)
       }
+      if _state.arenas >= 2 {
+        not_built(mut _state, position, "a `return` that crosses two arenas at once")
+      }
+      match value {
+        Some(given) => frozen_stays(mut _state, given, "be returned"),
+        None => (),
+      }
       returned := match value {
         Some(given) => check(mut _state, given, wanted),
         None => {
@@ -1997,13 +2007,13 @@ fn infer_form(
       name_node(mut _state, index, name)
       Typed { expression: hole, _type: declared }
     },
-    WrittenScope { .. } => unbuilt(mut _state, position, "tasks (`scope`)"),
-    WrittenSpawn { .. } => unbuilt(mut _state, position, "tasks (`spawn`)"),
-    WrittenAwait { .. } => unbuilt(mut _state, position, "tasks (`await`)"),
-    WrittenSelect { .. } => unbuilt(mut _state, position, "tasks (`select`)"),
-    WrittenRace { .. } => unbuilt(mut _state, position, "tasks (`race`)"),
-    WrittenArena { .. } => unbuilt(mut _state, position, "arenas"),
-    WrittenFrozen { .. } => unbuilt(mut _state, position, "`frozen`"),
+    WrittenScope { body } => scope_block(mut _state, position, body, _expected),
+    WrittenSpawn { _supervised, stack, on, task } => spawned(mut _state, position, _supervised, stack, on, task),
+    WrittenAwait { tasks } => awaited(mut _state, position, tasks),
+    WrittenSelect { arms } => selected(mut _state, position, arms, _expected),
+    WrittenRace { arms } => raced(mut _state, position, arms, _expected),
+    WrittenArena { body } => arena_block(mut _state, position, body, _expected),
+    WrittenFrozen { value, name, body } => frozen_block(mut _state, position, value, name, body, _expected),
     WrittenMock { mocked, behaviour } => {
       if !_state.in_test {
         report(mut _state, position, "`mock` is written in a test")
@@ -2095,6 +2105,9 @@ fn local_value(
       _position,
       f"a lambda can't capture the capability `{_binding.name}`: give the lambda a `cap` parameter",
     )
+  }
+  if _binding.task < _state.task_depth {
+    captured_by_task(mut _state, _position, _binding)
   }
   form := if _binding.binder >= 0 && _binding.binder < 4294967296 {
     Local { binder: _binding.binder }
@@ -5342,7 +5355,8 @@ fn element_type(mut _state: State, _position: Int, _iterable: Type) -> Type {
     },
     _ => (),
   }
-  for place in _state.world.impls_of.get(_state.core.iterable) or [] {
+  places := (_state.world.impls_of.get(_state.core.iterable) or []) + (_state.world.impls_of.get(_state.core.iterator) or [])
+  for place in places {
     match get(_state.world.impls, place) {
       Some(implementation) => {
         mut trial := _state.solver
@@ -6935,7 +6949,12 @@ fn logic(mut _state: State, _written: WrittenExpression) -> Typed {
 }
 
 fn require_unit(mut _state: State, _position: Int, _typed: Typed, _what: String) {
+  is_task := match top(_state, _typed._type) {
+    TypeNamed { key, .. } => key == _state.core.task,
+    _ => false,
+  }
   if !is_never(_state, _typed._type)
+    && !is_task
     && !fits(mut _state, _typed._type, unit()) {
     message := f"{_what} gives a `{show(_state, _typed._type)}` that is thrown away: write `_ := …`"
     report(
@@ -7272,4 +7291,351 @@ fn matching(
     name: stored_name,
     arms: stored,
   }), _type: whole }
+}
+
+
+/// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.
+fn holds_key(_state: State, _declared: Type, _key: Key, _seen: List[Key]) -> Bool {
+  match top(_state, _declared) {
+    TypeNamed { key, arguments } => {
+      if key == _key {
+        return true
+      }
+      if any(arguments, argument -> holds_key(_state, argument, _key, _seen)) {
+        return true
+      }
+      if contains(_seen, key) {
+        return false
+      }
+      inside := _seen + [key]
+      whole := top(_state, _declared)
+      for field in fields_of(_state.world, whole) or [] {
+        if holds_key(_state, field._type, _key, inside) {
+          return true
+        }
+      }
+      for element in tuple_types(_state, whole) or [] {
+        if holds_key(_state, element, _key, inside) {
+          return true
+        }
+      }
+      match _state.world.members.get(key) {
+        Some(member) => match member.payload {
+          WrapperPayload { inner } => holds_key(_state, substitute(inner, arguments), _key, inside),
+          _ => false,
+        },
+        None => match flattened_members(_state.world, whole) {
+          Some(members) => any(members, member -> holds_key(_state, member, _key, inside)),
+          None => false,
+        },
+      }
+    },
+    TypeRecord { fields, .. } => any(fields, field -> holds_key(_state, field._type, _key, _seen)),
+    TypeTuple { elements } => any(elements, element -> holds_key(_state, element, _key, _seen)),
+    TypeSum { members } => any(members, member -> holds_key(_state, member, _key, _seen)),
+    TypeFunction { .. } => false,
+    TypeRefined { base, .. } => holds_key(_state, base, _key, _seen),
+    TypeGeneric { .. } => false,
+    TypeVariable { .. } => false,
+  }
+}
+
+/// `scope { body }` (SPEC.md 9.1): the body's value, once every task spawned in it has ended. A task's handle can't leave it.
+fn scope_block(mut _state: State, _position: Int, _body: WrittenExpression, _expected: Option[Type]) -> Typed {
+  mut _state.scopes += 1
+  typed := infer(mut _state, _body, _expected)
+  value := match _expected {
+    Some(wanted) => coerce(mut _state, typed, wanted, _body.position),
+    None => typed.expression,
+  }
+  declared := _expected or typed._type
+  mut _state.scopes -= 1
+  if holds_key(_state, declared, _state.core.task, []) {
+    report(mut _state, _position, "a task's handle can't leave its scope: this scope's value holds a `Task`")
+  }
+  Typed { expression: make(mut _state, _position, declared, tree.Scope { body: value }), _type: declared }
+}
+
+/// The body of a task (SPEC.md 9.1): a body of its own, which `return`, `!` and `?` end with a value and no `break` leaves.
+fn task_body(mut _state: State, _task: WrittenExpression) -> Typed {
+  saved_result := _state.result
+  saved_loops := _state.loops
+  saved_arenas := _state.arenas
+  returned := variable(mut _state)
+  mut _state.result = Some(returned)
+  mut _state.loops = 0
+  mut _state.arenas = 0
+  mut _state.task_depth += 1
+  given := infer(mut _state, _task, None)
+  typed := if unify(mut _state, returned, given._type) {
+    given
+  } else {
+    Typed { expression: coerce(mut _state, given, returned, _task.position), _type: returned }
+  }
+  mut _state.task_depth -= 1
+  mut _state.result = saved_result
+  mut _state.loops = saved_loops
+  mut _state.arenas = saved_arenas
+  typed
+}
+
+/// A variable a task's body uses from outside it (SPEC.md 9.1, 9.6, 10.4): never a `mut` one, never a task's handle, and a frozen name only when the task ends inside the name's block.
+fn captured_by_task(mut _state: State, _position: Int, _binding: LocalBinding) {
+  if _binding.mutable {
+    report(mut _state, _position, f"a task can't capture `{_binding.name}`, which is `mut`: bind its value to a name first")
+  }
+  if holds_key(_state, _binding._type, _state.core.task, []) {
+    report(mut _state, _position, f"a task's handle can't be captured by another task: `{_binding.name}` holds a `Task`")
+  }
+  for name in _state.frozen_names {
+    if name.binder == _binding.binder && name.scopes >= _state.scopes {
+      report(mut _state, _position, f"`{_binding.name}` is frozen: a task that uses it is spawned in a `scope` inside the `frozen` block, so that it ends before the block does")
+    }
+  }
+}
+
+/// `spawn e`, `supervised spawn(stack: s, on: p) e` (SPEC.md 9.1, 9.2): the task's handle, a `Task[T]`, or a `Task[Result[T, Panic]]` for a supervised one.
+fn spawned(mut _state: State, _position: Int, _is_supervised: Bool, _stack: Option[WrittenExpression], _on: Option[WrittenExpression], _task: WrittenExpression) -> Typed {
+  if _state.scopes == 0 {
+    report(mut _state, _position, "`spawn` is written inside a `scope` block of the same function, so that the task ends before the call does")
+  }
+  size_type := named(_state.core.int)
+  place_type := named(_state.core.placement)
+  stack := match _stack {
+    Some(size) => Some(check(mut _state, size, size_type)),
+    None => None,
+  }
+  on := match _on {
+    Some(place) => Some(check(mut _state, place, place_type)),
+    None => None,
+  }
+  body := task_body(mut _state, _task)
+  result := if _is_supervised {
+    TypeNamed { key: _state.core.result, arguments: [body._type, named(_state.core.panic_type)] }
+  } else {
+    body._type
+  }
+  declared := TypeNamed { key: _state.core.task, arguments: [result] }
+  Typed {
+    expression: make(mut _state, _position, declared, tree.Spawn { _supervised: _is_supervised, stack, on, task: body.expression }),
+    _type: declared,
+  }
+}
+
+/// What `await` gives for a value of a type: a task's value, and for a tuple or a list of handles the tuple or list of theirs.
+fn await_type(_state: State, _declared: Type) -> Option[Type] {
+  match top(_state, _declared) {
+    TypeNamed { key, arguments } => {
+      if key == _state.core.task {
+        return get(arguments, 0)
+      }
+      if key == _state.core.list {
+        inner := await_type(_state, get(arguments, 0)?)?
+        return Some(TypeNamed { key, arguments: [inner] })
+      }
+      None
+    },
+    TypeTuple { elements } => {
+      mut values: List[Type] = []
+      for element in elements {
+        mut values.push(await_type(_state, element)?)
+      }
+      if len(values) == 0 {
+        None
+      } else {
+        Some(TypeTuple { elements: values })
+      }
+    },
+    _ => None,
+  }
+}
+
+/// `await h` (SPEC.md 9.1).
+fn awaited(mut _state: State, _position: Int, _tasks: WrittenExpression) -> Typed {
+  typed := infer(mut _state, _tasks, None)
+  if is_never(_state, typed._type) {
+    return failed(mut _state, _position)
+  }
+  shown := show(_state, typed._type)
+  declared := await_type(_state, typed._type) or {
+    return refuse(mut _state, _position, f"`await` waits for a task, or a tuple or a list of tasks, and this is a `{shown}`")
+  }
+  Typed { expression: make(mut _state, _position, declared, tree.Await { tasks: typed.expression }), _type: declared }
+}
+
+/// The value an arm's body gives, checked against the type expected or joined with the arms before.
+fn arm_value(mut _state: State, _body: WrittenExpression, _expected: Option[Type], _so_far: Option[Type]) -> Typed {
+  body := infer(mut _state, _body, _expected)
+  match _expected {
+    Some(wanted) => Typed { expression: coerce(mut _state, body, wanted, _body.position), _type: wanted },
+    None => match _so_far {
+      Some(earlier) => Typed { expression: body.expression, _type: branch_type(mut _state, _body.position, earlier, body._type) },
+      None => body,
+    },
+  }
+}
+
+/// `select { operation as binding => body, … }` (SPEC.md 9.4): a `recv` arm binds the `Option[T]`, a `send` arm must bind its `Result[(), NoReceiver]`, a clock's `after` arm binds nothing.
+fn selected(mut _state: State, _position: Int, _arms: List[WrittenSelectArm], _expected: Option[Type]) -> Typed {
+  mut stored: List[tree.SelectArm] = []
+  mut declared: Option[Type] = _expected
+  for arm in _arms {
+    mark := len(_state.locals)
+    operation := infer(mut _state, arm.operation, None)
+    is_deadline := match top(_state, operation._type) {
+      TypeNamed { key, .. } => key == _state.core.deadline,
+      _ => false,
+    }
+    is_send := match top(_state, operation._type) {
+      TypeNamed { key, arguments } => key == _state.core.result && match get(arguments, 1) {
+        Some(error) => match top(_state, error) {
+          TypeNamed { key: error_key, .. } => error_key == _state.core.no_receiver,
+          _ => false,
+        },
+        None => false,
+      },
+      _ => false,
+    }
+    is_receive := match top(_state, operation._type) {
+      TypeNamed { key, .. } => key == _state.core.option,
+      _ => false,
+    }
+    if !is_deadline && !is_send && !is_receive && !is_never(_state, operation._type) {
+      shown := show(_state, operation._type)
+      report(mut _state, arm.position, f"a `select` arm is a `recv`, a `send` or a clock's `after`, and this gives a `{shown}`")
+    }
+    if is_deadline && arm.binding is Some(_) {
+      report(mut _state, arm.position, "a clock's `after` binds nothing")
+    }
+    if is_send && arm.binding is None {
+      report(mut _state, arm.position, "a `send` arm binds what the send gave: `… as sent => …`")
+    }
+    binding := match arm.binding {
+      Some(pattern) => Some(pattern_node(mut _state, pattern, operation._type, true).pattern),
+      None => None,
+    }
+    body := arm_value(mut _state, arm.body, _expected, declared)
+    declared = Some(body._type)
+    mut stored.push(tree.SelectArm { operation: operation.expression, binding, body: body.expression })
+    _ := count_node(mut _state)
+    leave_scope(mut _state, mark)
+  }
+  whole := declared or never(_state)
+  Typed { expression: make(mut _state, _position, whole, tree.Select { arms: stored }), _type: whole }
+}
+
+/// `race { task as binding => body, … }` (SPEC.md 9.5): each arm's operation runs as a task; a supervised arm binds a `Result[T, Panic]`, a clock's `after` arm binds nothing.
+fn raced(mut _state: State, _position: Int, _arms: List[WrittenRaceArm], _expected: Option[Type]) -> Typed {
+  mut stored: List[tree.RaceArm] = []
+  mut declared: Option[Type] = _expected
+  for arm in _arms {
+    mark := len(_state.locals)
+    task := task_body(mut _state, arm.task)
+    is_deadline := match top(_state, task._type) {
+      TypeNamed { key, .. } => key == _state.core.deadline,
+      _ => false,
+    }
+    if is_deadline && arm.binding is Some(_) {
+      report(mut _state, arm.position, "a clock's `after` binds nothing")
+    }
+    bound := if arm._supervised {
+      TypeNamed { key: _state.core.result, arguments: [task._type, named(_state.core.panic_type)] }
+    } else {
+      task._type
+    }
+    binding := match arm.binding {
+      Some(pattern) => Some(pattern_node(mut _state, pattern, bound, true).pattern),
+      None => None,
+    }
+    body := arm_value(mut _state, arm.body, _expected, declared)
+    declared = Some(body._type)
+    mut stored.push(tree.RaceArm { _supervised: arm._supervised, task: task.expression, binding, body: body.expression })
+    _ := count_node(mut _state)
+    leave_scope(mut _state, mark)
+  }
+  whole := declared or never(_state)
+  Typed { expression: make(mut _state, _position, whole, tree.Race { arms: stored }), _type: whole }
+}
+
+/// `arena { body }` (SPEC.md 10.3): the body's value, which leaves by copy.
+fn arena_block(mut _state: State, _position: Int, _body: WrittenExpression, _expected: Option[Type]) -> Typed {
+  mut _state.arenas += 1
+  typed := infer(mut _state, _body, _expected)
+  value := match _expected {
+    Some(wanted) => coerce(mut _state, typed, wanted, _body.position),
+    None => typed.expression,
+  }
+  declared := _expected or typed._type
+  mut _state.arenas -= 1
+  Typed { expression: make(mut _state, _position, declared, tree.Arena { body: value }), _type: declared }
+}
+
+/// Whether an expression may give the value a name holds, or a value that holds it: the name, a part of it, a value built around it, or a block, an `if` or a `match` that gives one.
+fn carries(_written: WrittenExpression, _name: String) -> Bool {
+  match _written.form {
+    WrittenName { name } => name == _name,
+    WrittenMember { base, .. } => carries(base, _name),
+    WrittenBracket { base, .. } => carries(base, _name),
+    WrittenTupleElement { tuple, .. } => carries(tuple, _name),
+    WrittenTuple { elements } => any(elements, element -> carries(element, _name)),
+    WrittenList { elements } => any(elements, element -> carries(element, _name)),
+    WrittenRecord { fields, .. } => any(fields, field -> match field {
+      WrittenFieldGiven { name, value, .. } => match value {
+        Some(given) => carries(given, _name),
+        None => name == _name,
+      },
+      WrittenFieldSpread { value, .. } => carries(value, _name),
+    }),
+    WrittenApply { function, arguments } => match function.form {
+      WrittenCore { .. } => any(arguments, argument -> carries(argument.value, _name)),
+      _ => false,
+    },
+    WrittenMarked { value, .. } => carries(value, _name),
+    WrittenBlock { result, .. } => match result {
+      Some(value) => carries(value, _name),
+      None => false,
+    },
+    WrittenIf { then, otherwise, .. } => carries(then, _name) || match otherwise {
+      Some(other) => carries(other, _name),
+      None => false,
+    },
+    WrittenMatch { arms, .. } => any(arms, arm -> carries(arm.body, _name)),
+    _ => false,
+  }
+}
+
+/// Reports a frozen name that an expression would take out of its block (SPEC.md 10.4).
+fn frozen_stays(mut _state: State, _written: WrittenExpression, _how: String) {
+  for name in _state.frozen_names {
+    for binding in _state.locals {
+      if binding.binder == name.binder && !binding.narrowing && carries(_written, binding.name) {
+        report(mut _state, _written.position, f"`{binding.name}` is frozen: it can't leave its `frozen` block, and here it would {_how}")
+      }
+    }
+  }
+}
+
+/// `frozen e as name { body }` (SPEC.md 10.4): the body with `name` bound to a frozen copy of `e`'s value, which any task may read and nothing takes out of the block. The node that binds `name` is the value's.
+fn frozen_block(mut _state: State, _position: Int, _value: WrittenExpression, _name: String, _body: WrittenExpression, _expected: Option[Type]) -> Typed {
+  value := infer(mut _state, _value, None)
+  if holds_key(_state, value._type, _state.core.sender, []) || holds_key(_state, value._type, _state.core.receiver, []) || holds_key(_state, value._type, _state.core.task, []) {
+    report(mut _state, _value.position, "a value that holds a channel's end or a task's handle can't be frozen")
+  }
+  binder := _state.next_node - 1
+  mark := len(_state.locals)
+  bind_local(mut _state, _position, _name, binder, value._type, false, false)
+  name_node(mut _state, binder, _name)
+  mut _state.frozen_names.push(FrozenName { binder, scopes: _state.scopes })
+  typed := infer(mut _state, _body, _expected)
+  body := match _expected {
+    Some(wanted) => coerce(mut _state, typed, wanted, _body.position),
+    None => typed.expression,
+  }
+  declared := _expected or typed._type
+  if carries(_body, _name) {
+    report(mut _state, _body.position, f"`{_name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value")
+  }
+  leave_scope(mut _state, mark)
+  mut _state.frozen_names = take(_state.frozen_names, len(_state.frozen_names) - 1)
+  Typed { expression: make(mut _state, _position, declared, tree.Frozen { value: value.expression, body }), _type: declared }
 }

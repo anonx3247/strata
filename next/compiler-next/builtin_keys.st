@@ -60,6 +60,19 @@ pub type CoreKeys = {
   pub iterable: Key,
   pub iterator: Key,
   pub hash: OperatorMethod,
+  // tasks and channels (SPEC.md 12.8)
+  pub task: Key,
+  pub panic_type: Key,
+  pub placement: Key,
+  pub sender: Key,
+  pub receiver: Key,
+  pub reply: Key,
+  pub deadline: Key,
+  pub no_receiver: Key,
+  // `Resource.close`: what a value with a duty is closed by
+  pub resource_close: OperatorMethod,
+  // `Owned`: a value moved, never copied
+  pub owned: Key,
   pub add: OperatorMethod,
   pub subtract: OperatorMethod,
   pub multiply: OperatorMethod,
@@ -132,6 +145,16 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   iterable := lookup(_world, "iter", "Iterable", mut missing)
   iterator := lookup(_world, "iter", "Iterator", mut missing)
   hash := find_method(_world, "numbers", "Hash", "hash", mut missing)
+  task := lookup(_world, "task", "Task", mut missing)
+  panic_type := lookup(_world, "task", "Panic", mut missing)
+  placement := lookup(_world, "task", "Placement", mut missing)
+  sender := lookup(_world, "channel", "Sender", mut missing)
+  receiver := lookup(_world, "channel", "Receiver", mut missing)
+  reply := lookup(_world, "channel", "Reply", mut missing)
+  deadline := lookup(_world, "channel", "Deadline", mut missing)
+  no_receiver := lookup(_world, "channel", "NoReceiver", mut missing)
+  resource_close := find_method(_world, "resource", "Resource", "close", mut missing)
+  owned := lookup(_world, "memory", "Owned", mut missing)
   type_of_types := lookup(_world, "types", "Type", mut missing)
   never := lookup(_world, "types", "Never", mut missing)
   bool := lookup(_world, "types", "Bool", mut missing)
@@ -211,6 +234,16 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     iterable,
     iterator,
     hash,
+    task,
+    panic_type,
+    placement,
+    sender,
+    receiver,
+    reply,
+    deadline,
+    no_receiver,
+    resource_close,
+    owned,
     add,
     subtract,
     multiply,
