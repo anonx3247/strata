@@ -433,6 +433,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 
 - **Grouped parameters.** `x, lo, hi: s64` is three parameters of type `s64`. ⇒ each `Parameter` with its type.
 - A parameter whose name starts with `_` is passed without its name (section 2.6). Every such parameter comes before the others.
+- A parameter is always a name, never a pattern: a tuple is taken whole and taken apart in the body (`(p1, q1) := a`), so every parameter has a name to be passed and documented by.
 - A parameter with `= e` has a default. ⇒ `Parameter.default`.
 - A function with no `->` returns `()`.
 - **Named results** need two or more elements, so `-> (a: s64) -> s64` is a function type. `-> (quotient: s64, remainder: s64)` ⇒ a `TupleType` result whose elements are named in `local_names`. Contracts read them by name; they are stored as `it.0`, `it.1`.
@@ -499,7 +500,7 @@ iff          = implies [ "<=>" implies ] ;
 implies      = disjunction [ "==>" implies ] ;
 disjunction  = conjunction { "||" conjunction } ;
 conjunction  = comparison { "&&" comparison } ;
-comparison   = piped [ ( "==" | "!=" ) piped
+comparison   = piped [ "==" piped { "==" piped } | "!=" piped
                      | less piped { less piped } | greater piped { greater piped }
                      | "is" pattern ] ;
 less         = "<" | "<=" ;
@@ -599,7 +600,7 @@ From tightest to loosest (17 levels):
 - **Handlers bind tight.** `except` and `or` sit with the postfix forms, read left to right. Without braces, their operand is one tight operand: a level 1 or 2 form with no handler of its own, or a negative number literal. So `x or d.f` is `x or (d.f)`, `-x or d` is `-(x or d)`, and a handler used as a receiver or a field's base is parenthesized: `(x or d).f`. The prefixes `comptime` and `mut` take the whole handler: `comptime m.name or ""` is `comptime (m.name or "")`, and `mut q.pop() except ()` marks the call inside the handler.
 - **Ranges** sit at level 11, tighter than comparisons and pipes. The lab has them looser than comparisons; which reads better is to measure in the lab, on the repository.
 - **Comparisons don't associate.** A comparison can't be the operand of another without parentheses: `a != 0 == b` is an error, written `(a != 0) == b`, and the printer writes the parentheses. Chained `<`/`<=` and `>`/`>=` are the one form that reads several (below).
-- **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, or `>` and `>=` only; `a < b > c`, and any chain with `==`, `!=` or `is`, is an error. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
+- **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, `>` and `>=` only, or `==` only: `gcd(p1, q1) == gcd(p2, q2) == 1` means each pair is equal. `a < b > c`, `a == b < c`, and any chain with `!=` or `is`, are errors. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
 - `(e: T)` checks `e` against `T`. It is no node: it sets `e`'s type.
 - A call's `(` and an index's `[` must touch what comes before them (section 1.10), and so must a postfix `!` or `?`.
 - `x[a, b]` is one form whatever `x` is. `elaborate` makes it a `TypeApplication` when `x` names a type or a type function (`Matrix[3, 4]`), and a call of `Index` when `x` is a value. Several indices are one tuple key: `m[3, 4]` is `Index.at(m, (3, 4))`, and `grid[r, 1..]` passes a tuple of an integer and a range, as NumPy's arrays take them. That is name resolution, not typing: what a name refers to is known before any type is. The naming conventions (section 5.6) show it to a reader too: types are capitalised, and the lowercase machine types take no arguments.
@@ -1391,6 +1392,20 @@ law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
 - Two branches that drew the same id for different definitions: the incoming side's (theirs) is drawn again, and its references to it rewritten, so the merge gives the same result on every machine.
 - Two definitions given the same name on the two sides: one `Conflict` definition holding both, until it is resolved.
 - `check` and `holes` list every conflict, `build` refuses a program holding one, and an `edit` resolves it.
+- **In text**, a conflict is printed by the reader's setting `conflicts`:
+  - `markers`, the default: git's markers around each side's code, at the conflict's place, so editors show and resolve it as any git conflict:
+
+```text
+<<<<<<< ours
+  total + tax
+=======
+  total + tax(rate)
+>>>>>>> theirs
+```
+
+  - `block`: a Strata form, `?conflict { ours: total + tax, theirs: total + tax(rate) }`.
+
+  `edit` reads either back as the same conflict, and text with one side chosen resolves it.
 - A definition deleted on one side and changed on the other keeps the changed one, and the merge says so.
 - The constants, tables and header are rebuilt from the merged definitions, never merged as bytes.
 
@@ -2579,7 +2594,7 @@ How values are held in memory. None of it changes what a program computes (secti
 - No block is counted by two threads (section 9): counts are plain, never atomic.
 - A parameter is borrowed by default: a function that only reads it doesn't change its count. The compiler infers which parameters a function keeps.
 - A block held in one place only is changed in place by an update (`mut xs.push(x)`, `p.x = 1`), not copied. The compiler proves "held once" where it can, and tests the count where it can't.
-- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. `Shared[T]` keeps this by a type rule: a cycle of strong `Shared` links is a type error, and a link back is a `Weak[T]` (section 10.6). A `Shared`'s block is freed like any other when its count reaches zero, and first cuts its `Weak` links.
+- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. `Shared[T]` keeps this at the writes that could break it: a `mutate` may store a strong `Shared` link only where it doesn't make a block reach itself, and a link that would close a loop must be a `Weak[T]` (section 10.6). A `Shared`'s block is freed like any other when its count reaches zero, and first cuts its `Weak` links.
 
 ### 10.2 Layout
 
@@ -2644,7 +2659,7 @@ Tried in the lab (#752) and kept, to be built late: nothing in std or the compil
 - `s.weak()` gives a `Weak[T]`, which doesn't keep the value alive; `w.shared()` gives `Option[Shared[T]]`, `None` once the value is gone.
 - Both are invariant in `T`. A type holding a `Shared` or a `Weak` has no `==` and no hash; `same(a, b)` says whether two handles share one value.
 - A type holding a `Shared` or a `Weak` can't cross tasks: it can't be captured by a `spawn`, sent, or be a task's result. The check goes by type. State shared between tasks is an actor's; read-only state is `frozen`.
-- A cycle through strong `Shared` links is a type error naming the cycle and suggesting the `Weak` field; a link to many is preferred.
+- **Forward and back links** aren't told apart by type: a tree's `Node { children: List[Shared[Node]], parent: Option[Weak[Node]] }` is allowed, though `Node` reaches `Node` through a strong link. What matters is each write. A `mutate` that stores a strong link from block `a` to block `b` holds the obligation that `b` doesn't reach `a`, so a link down a tree is fine and a link back up must be the `Weak` one. `verify` proves it where it can (a fresh child reaches nothing); elsewhere the write checks it, walking from `b`, and panics on a cycle, naming the link to make `Weak`.
 - **What verification knows.** A snapshot is a valid value of `T`, refinement included, and the same until the next write. A write is a `mutate`, or a call that may reach one: "may write a `Shared[T]`" is inferred from bodies, since a handle copies and a `mut` mark on it doesn't cover every write. `mutate` must put back a valid `T`.
 
 ### 10.7 `Owned[T]` (to try in the lab)
@@ -3159,7 +3174,7 @@ Every command behaves in one of two ways, decided when it starts:
 
 **Exit codes.** 0 when there is nothing to report; 1 for findings (an error, a refuted or unproven obligation under `--require proven`, a failing test, a certificate that doesn't replay); 2 for a mistake in the command itself; 130 when a picker or the editor is given up.
 
-**Reader settings** live in `~/.config/strata/settings.toml`, never in a package: the notations of section 2.4, the indentation and the line width, `types` and `core` (section 2.10), colours, the pager. A command's flags override them for that command.
+**Reader settings** live in `~/.config/strata/settings.toml`, never in a package: the notations of section 2.4, the indentation and the line width, `types` and `core` (section 2.10), how conflicts are shown (`conflicts`: `markers` or `block`, section 4.9), colours, the pager. A command's flags override them for that command.
 
 ### 14.2 Reading code
 
