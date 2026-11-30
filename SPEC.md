@@ -66,7 +66,7 @@ The groups are only for reading; every keyword is reserved alike, `arena` and `f
 
 The proof steps are section 8.4's.
 
-The names of built-in types (`Int`, `Natural`, `Real`, `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these.
+The names of built-in types and core's collections (`Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`, `Option`, `Result`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these. So `Set { a, b }` and `Dict { k: v }` are always the collections' literals, never a record of a type of that name.
 
 ### 1.4 Holes
 
@@ -698,7 +698,7 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 | `x?` | `match x { Some(v) => v, None => return None }` |
 | `x except { b }` | `match x { Ok(v) => v, Err(_) => b }` |
 | `x except e { b }` | `match x { Ok(v) => v, Err(e) => b }` |
-| `x except { P => b, … }` | `match x { Ok(v) => v, Err(e) => match e { P => b, … } }`, with an arm returning `Err(r)` for each member of `e`'s type no pattern covers |
+| `x except { P => b, … }` | `match x { Ok(v) => v, Err(e) => match e { P => b, … } }` when the arms cover every member of the error; otherwise a `Result` of the members left: `match x { Ok(v) => Ok(v), Err(e) => match e { P => Ok(b), …, r => Err(r) } }`, which `!` after it passes on |
 | `x or { b }` | `match x { Some(v) => v, None => b }` |
 | `x except d`, `x or d` | as `x except { d }`, `x or { d }`, for a tight `d` |
 
@@ -1035,7 +1035,7 @@ Control and logic:
 
 Types:
 - There are no variants. A sum is a sum of types: `SumType { members }`. Each member is a type declared elsewhere (`Global`), or a `Named` type or an `Atom` declared in the sum.
-- `Named { id, _type }` is a type with a name of its own, over a record (`Circle { r: f64 }`) or a tuple of one or more elements (`Set(T)`).
+- `Named { id, _type }` is a type with a name of its own, over a record (`Circle { r: f64 }`) or a tuple of one or more elements (`Replace(T)`).
 - `Atom { id }` is a type with a name and exactly one value, written by its name: `None`, `True`, `False`.
 - `Never`, the type with no value, is core's empty sum.
 - An open `RecordType` (`{ x: s64, .. }`) stands for any record with at least these fields (section 6.2).
@@ -1364,7 +1364,7 @@ The hashes are taken over a definition's **hashed form**: its interface and bodi
 - No hash holds a name of another definition. So a rename changes the `text_hash` of the renamed definition only. Every cache keyed by `interface_hash` or `code_hash` (checks, proofs, compiled code) stays valid. Compiled code names its symbols by key.
 - `stamp` is the hash of the definition's `dependencies`' hashes, written one after another, in their order, as they were when the definition was last checked. A dependency on a whole definition contributes its `interface_hash`. One on a part (a member, a field, a method) contributes the hash of that part's hashed form alone, computed from the interface when stamps are recomputed. So a change to one field re-checks only the definitions that used that field: after a pull, the trial re-checked 0 to 497 of about 6,000 definitions (#785).
 - Per definition the header holds 48 bytes of hashes (two hashes and the stamp), against 128 with three 32-byte hashes and a 32-byte stamp, which were 13% of the compiler's file and 29% of core's (#792).
-- A reader recomputes each stamp from the current headers of the modules it reads. A definition whose stamp differs is checked again before it is used (after a pull, a merge, a checkout or a fetched dependency). `strata check --full` checks every definition whatever its stamp.
+- A reader recomputes each stamp from the current headers of the modules it reads. A definition whose stamp differs is checked again before it is used (after a pull, a merge, a checkout or a fetched dependency). The result goes into the local cache (`~/.cache/strata`), keyed by the definition's code hash and its dependencies' interface hashes, so the next read doesn't check it again; files change only through `edit`, which writes the new stamp. `strata check --full` checks every definition whatever its stamp.
 
 ```strata
 law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
@@ -1504,6 +1504,8 @@ No two of the first three may have the same name at any point, and no rule picks
 
 An error says which two things have the name, and where each comes from.
 
+A module's name is used only in a `use` and before a `.`: `channel()` calls core's function `channel`, while `channel.Sender` names the module's type. So a module and a definition may share a name (core's `channel` module and its `channel` function).
+
 What follows a `.` is resolved by section 6 when it is a field or a method of a value (`order.total`, `xs.len()`). After a module name it is a definition of that module (`orders.ship`). After a type, a trait or `Self` it is a method of that type or trait (`Money.zero()`, `Add.add`).
 
 ```strata
@@ -1628,7 +1630,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
   - R1d. A sum doesn't list another module's atom by itself (`None | Bar`: `None` is core's). It may list that module's whole sum or generic sum (`s64 | Option[s64] | MyAtom`, `std.io.IoError | ParseFailed`).
 - R4. A member of a sum that is never used is a warning in `check` and in a build, and an error in `build --release`.
 - A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
-- **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Set(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
+- **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Replace(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
 - `T?` is `Option[T]`, `[]T` is `List[T]` and `A ! E` is `Result[A, E]`: notations section 2 gives, chosen per reader. They never change the tree.
 - There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
 
@@ -1663,7 +1665,7 @@ Each type parameter of a type definition gets a variance, computed when the type
 - Signatures are written: every parameter's type, and every function's result type but `()`, which a function with no `->` returns (section 2.3). Inference only fills the types inside a definition, with unification. A type variable that would contain itself is an error (the occurs check). At the end, every node's type is known, or the definition is refused with "write the type here".
 - **Literals.** An integer literal checked against a number type must fit it (`300` against `u8` is an error at edit). With no expected type it is an `Int`. A decimal literal against `Real` is exact; against a float type it is the nearest float, ties to even. With no expected type it is a `Real`. A text literal is a `String`. A binding without a written type gets its value's type without any refinement: after `x := 5`, `x` is an `Int`, and `u8(x)` gives a `Result`; `u8(5)` and `x: u8 = 5` don't.
 - **Constructors the types decide.** The stored tree holds every constructor. `view` leaves out those R2 and R3 would put back, wherever they were written, and `edit` puts back every one the text leaves out before storing. Both read the type each place expects and its value's type there.
-  - R2. At a place whose expected type is a generic sum, a value that isn't one of the sum's values is wrapped in the member whose single field is a type parameter, when exactly one such member accepts it. Otherwise the constructor is written. No type is special: `Option[T]` is `Some(T) | None` and `Result[T, E]` is `Ok(T) | Err(E)`, so `f(3)` for an `Option[s64]` parameter is `f(Some(3))`, and in `div` returning `Result[s64, DivideByZero]`, `DivideByZero` and `a / b` are `Err(DivideByZero)` and `Ok(a / b)`. `p.patched(name: "Bob")` is `Set("Bob")`. A `Result[String, String]` needs its constructor written.
+  - R2. At a place whose expected type is a generic sum, a value that isn't one of the sum's values is wrapped in the member whose single field is a type parameter, when exactly one such member accepts it. Otherwise the constructor is written. No type is special: `Option[T]` is `Some(T) | None` and `Result[T, E]` is `Ok(T) | Err(E)`, so `f(3)` for an `Option[s64]` parameter is `f(Some(3))`, and in `div` returning `Result[s64, DivideByZero]`, `DivideByZero` and `a / b` are `Err(DivideByZero)` and `Ok(a / b)`. `p.patched(name: "Bob")` is `Replace("Bob")`. A `Result[String, String]` needs its constructor written.
   - R3. At a place whose expected type is `distinct D`, a value of one of `D`'s members, or of its underlying type, becomes a `D`. Two `distinct` types never convert into each other.
   - R2 and R3 apply at most once each at a place, R3 inside R2: `3` where `Option[KeyValue]` is expected is `Some(KeyValue(3))`.
   - The places are results and returns, arguments (a generic built-in's when the arguments before it settle its type), fields, typed bindings and assignments to them, list and tuple elements and lambda bodies, and each branch of an `if` or a `match` (and a block's last value) at one of them. A binding without a declared type (`x := Set(5)`) is not a place: leaving its constructor out would change `x`'s type. A typed binding (`x: Change[s64] = 5`) is one.
@@ -1742,10 +1744,12 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, _type: Change[f.
 ### 6.9 Capabilities
 
 - A **capability** is a value whose type implements core's trait `Capability`, which has no methods: `trait Files: Capability { … }`.
-- Capabilities come from three places only: the runtime gives them to `main`'s and a test's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a `mock` of a capability trait makes one, in tests only. No other code makes one.
+- Capabilities come from four places only: the runtime gives them to `main`'s and a test's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a foreign library's calls return handles (section 11.2); a `mock` of a capability trait makes one, in tests only. No other code makes one. A capability may come inside an `Option` or a `Result`, held as the capability is.
 - A capability is held only in parameters and locals. A named record can't hold one in a field. Several travel together only as a structural record holding nothing but capabilities: `cap io: { files: Files, net: Net }`.
 - A lambda can't capture a capability. A lambda that needs one takes it as a `cap` parameter. So a function value reaches the outside world only through the capabilities its caller passes it, and a function type with no `cap` parameter reaches none (it may still `spawn` into an enclosing scope, section 9.1, and call `pure` externs).
-- A `spawn` may use the capabilities in scope, each passed with its mark, as in any call.
+- **Capabilities and tasks.** A `spawn` may use the capabilities in scope, each passed with its mark. It isn't a `mut` capture: the task gets the capability as a capture shared by the scope (section 10.5), which the spawned task never counts, so no count is ever changed from two threads.
+  - A capability whose methods change no Strata state of its own (std's: their state is the operating system's or the runtime's, and each call is one request to it) may be given to several tasks at once.
+  - A capability whose methods change state of its own (a `mock … with model`, a program's own capability with fields it writes) is lent to one task at a time: while a task of the scope holds it, no other task and not the spawner may use it, until that task is awaited. `edit` checks it.
 - **Marks.** A capability parameter is declared `cap name: T`, and is passed in place, as a `mut` parameter is (`cap` implies `mut`). A call passing one writes `cap x`; a call passing a `mut` parameter writes `mut x`. The marks are not stored: they are the callee's parameter modes. The printer always writes them, and `edit` refuses text that leaves one out or writes a wrong one. This holds for every call, through a bound or a trait value too: `mut x.push(v)` where `x: T` and `T: Stack` asks the mark, since `Stack.push` takes `mut self`.
 - **Capability code** is the methods of an impl of a capability trait for a concrete type (std's `Console`, a binding's library): the one place a program meets the outside world, and the only place `assumed` may be written (section 8.1).
 - **A capability passed must be used.** A function given a capability it never uses, itself or through a callee, is an error naming the parameter; `strata fix --dead` removes it. Each field of a record of capabilities counts on its own.
@@ -2264,6 +2268,7 @@ scope {
   - **Parameters are borrowed.** A function given a value with a duty doesn't take the duty: its caller keeps it. A function that closes what it is given takes it by `move` (section 10.7, to try).
   - **Early exits.** A path that leaves the block by `!` or `?` closes what the block holds with a duty, as a task's end does. On every other path the close stays written.
   - A task's copies close when the task ends, on any path: its end, `return`, a panic, or cancellation. Inside a task, `tx.close()` only closes a copy sooner.
+  - Every other `Resource` a task holds is closed the same way when it ends, on any path: a panic or a cancellation closes its files and connections as its end would.
   - Using a copy after its `close`, in the same task or block, is an error at edit.
   - So a program usually writes one `tx.close()`, in the block that made the channel or that holds the handle, as in the example above. A task writes one only to stop sending before it ends.
 - A copy of the receiver lasts until the task or block holding it ends. Receivers have no `close`.
@@ -2784,7 +2789,7 @@ fn spread(cap np: Numpy, xs: List[f64]) -> f64 {
   - A call that raises an exception, or a result that isn't of its declared type, gives `Err` of the library's error type.
   - Typed Python results need type hints or `.pyi` stubs: NumPy's functions carry no hints at run time, so without its stubs every result is a `PyObject`. An attribute that appears only after a call (`coef_` after `fit`) is read from the class's documented attributes.
 - `isolated = true` in a Python dependency's entry runs it in a worker process instead, with values as JSON: a crash in a Python extension then ends the worker, not the program.
-- **Notes.** A library's declarations don't say which calls block, which are pure, which function frees a handle, or what a function promises. The binding's defaults are the safe ones: not `pure` (never fuzzed), not `blocking` (in place, reported by `--stalls`), handles never freed. A package states what the library doesn't in its module `foreign.NAME` (`foreign/sqlite.strata`), in Strata:
+- **Notes.** A library's declarations don't say which calls block, which are pure, which function frees a handle, or what a function promises. The binding's defaults are the safe ones: not `pure` (never fuzzed), not `blocking` (in place, reported by `--stalls`), handles never freed. A package states what the library doesn't in its module `notes.NAME` (`notes/sqlite.strata`), in Strata:
 
 ```strata
 //! What sqlite3's header doesn't say.
