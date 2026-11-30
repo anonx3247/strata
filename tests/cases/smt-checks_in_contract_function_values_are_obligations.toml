@@ -54,7 +54,7 @@ fn halves
   proven ensures it == xs.map((x: Int) -> 10 / x)
 fn passed
   refuted index in range
-fn holds
+fn holds_for
 fn nested
   unknown index in range
 '''
