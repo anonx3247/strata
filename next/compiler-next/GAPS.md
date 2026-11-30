@@ -74,3 +74,7 @@ What `next check next/compiler-next` still refuses (43 problems, in `lex`, `walk
 - `byte_at` is wrapped in `Int(…)`; `chr(c)` is `String.from_code_point(c) or ""`; `to_string(x)` is `Display.text(x)`; `byte_slice` is `slice`; `Dict[K, V] {}` is `Dict {}`.
 - `AtComptime` keeps its name: `tree` already has the member `Comptime { value }`, and elaborate takes `Comptime` as that one.
 - `files` and `main` are written by hand over `core.interim`; the test modules (`*_tests`, `print_round_trip`, `binary_corpus`, `binary_laws`, `samples`, `lab_backend_samples`) and the tests that take a capability are left out.
+
+## The build, tried on a copy with each gap worked round by hand
+
+With the ten gaps patched in a scratch copy (and `sha256`, `hashes`, `evidence`, `encode`, `decode` left out), `next check` passes and `next emit` writes the compiler's lab text in 55 s: 33,985 lines, 1.1 MB. `next build` then did not finish: the lab's `strata edit --as-given` of that one text was still running when the guard's 600 s ended (67 s of user time, 16 % of a CPU). The fixed point needs the lab text taken in faster: several modules' texts, or the stored form written directly.
