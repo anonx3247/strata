@@ -52,7 +52,7 @@ def modules():
     return out
 
 NEW_KEYWORDS = set("""fn type distinct trait impl test law lemma extern pub use from as mock derive with
-blocking pure model mut cap comptime if else match while for in loop return break continue assert debug
+blocking pure model mut cap comptime if else match while for in loop return break continue assert dbg
 except or true false is self Self it old spawn scope await select race supervised arena frozen requires
 ensures holds invariant decreases where assumed by assume calc simplify once unfold witness arithmetic
 nonlinear bits compute auto""".split())
