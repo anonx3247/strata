@@ -686,6 +686,7 @@ typedef struct Carrier {
   _Bool own;                   // an `OwnThread` task's: runs that task only
   int32_t busy;                // running a context, not waiting for one
   CallStack *calls;            // its thread's call stack, for `--stalls`
+  Context *running;            // the context it runs, for `--stalls`
   int64_t stall_since;         // when the ticker's yield request still pending began (0: none)
   int32_t stall_looks;         // looks since then with no switch
   char stall_where[512];       // the call stack seen during the stall
@@ -1210,6 +1211,7 @@ static void run_next(Carrier *k, Context *c) {
     if (n) {
       n->state = CTX_RUNNING;
       __atomic_store_n(&k->busy, !(k->worker && n == &k->root), __ATOMIC_RELAXED);
+      __atomic_store_n(&k->running, n, __ATOMIC_RELEASE);
       if (n == c) return;
       __atomic_add_fetch(&k->switches, 1, __ATOMIC_RELAXED);
       load_state(n);
@@ -1595,10 +1597,18 @@ static void stall_place(Carrier *k, char *out, size_t size) {
     if (w < 0 || (size_t)w >= size - at) break;
     at += (size_t)w;
   }
+  // a task's own frames start at its spawn: where that was
+  Context *c = __atomic_load_n(&k->running, __ATOMIC_ACQUIRE);
+  const char *origin = c ? c->t_task_origin : NULL;
+  if (origin && *origin && at < size) snprintf(out + at, size - at, ", in a task spawned in %s", origin);
 }
 
+// (by the ticker, the code that yields at last, or the program's end:
+// whichever takes `stall_since` first)
 static void stall_ended(Carrier *k, int64_t now) {
-  int64_t took = now - k->stall_since;
+  int64_t since = __atomic_exchange_n(&k->stall_since, 0, __ATOMIC_ACQ_REL);
+  if (!since) return;
+  int64_t took = now - since;
   pthread_mutex_lock(&stalls_lock);
   Stall *found = NULL;
   for (int64_t i = 0; i < nstalls; i++)
@@ -1613,7 +1623,6 @@ static void stall_ended(Carrier *k, int64_t now) {
   found->total_ns += took;
   if (took > found->most_ns) found->most_ns = took;
   pthread_mutex_unlock(&stalls_lock);
-  k->stall_since = 0;
   k->stall_looks = 0;
 }
 
@@ -1623,6 +1632,10 @@ static int stall_order(const void *a, const void *b) {
 }
 
 static void report_stalls(void) {
+  int64_t now = mono_ns();
+  pthread_mutex_lock(&carriers_lock);
+  for (Carrier *k = all_carriers; k; k = k->next_all) stall_ended(k, now);
+  pthread_mutex_unlock(&carriers_lock);
   pthread_mutex_lock(&stalls_lock);
   qsort(stalls, (size_t)nstalls, sizeof *stalls, stall_order);
   fprintf(stderr, "stalls: %lld place%s held a carrier past a time slice\n", (long long)nstalls, nstalls == 1 ? "" : "s");
@@ -1643,10 +1656,10 @@ static void *ticker_main(void *arg) {
       _Bool due = __atomic_load_n(&k->next_deadline, __ATOMIC_RELAXED) <= now;
       if (stalls_on()) {
         _Bool asked = __atomic_load_n(&k->slice, __ATOMIC_RELAXED);
-        if (k->stall_since && (!asked || s != k->seen)) stall_ended(k, now);
-        else if (asked && s == k->seen && !k->stall_since) {
+        if (__atomic_load_n(&k->stall_since, __ATOMIC_ACQUIRE) && (!asked || s != k->seen)) stall_ended(k, now);
+        else if (asked && s == k->seen && !__atomic_load_n(&k->stall_since, __ATOMIC_ACQUIRE)) {
           if (++k->stall_looks == 1) stall_place(k, k->stall_where, sizeof k->stall_where);
-          k->stall_since = now - 10000000;
+          __atomic_store_n(&k->stall_since, now - 10000000, __ATOMIC_RELEASE);
         }
       }
       if (((s == k->seen && others) || due) && !k->seeded && !__atomic_load_n(&k->sleeping, __ATOMIC_RELAXED) && !__atomic_load_n(&k->slice, __ATOMIC_RELAXED)) {
@@ -1675,6 +1688,7 @@ static void yield_slice(Context *c) {
   Carrier *k = c->carrier;
   if (!__atomic_exchange_n(&k->slice, 0, __ATOMIC_RELAXED)) return;
   __atomic_sub_fetch(&strata_cancel_any, 1, __ATOMIC_RELAXED);
+  if (__atomic_load_n(&k->stall_since, __ATOMIC_ACQUIRE)) stall_ended(k, mono_ns());
   pthread_mutex_lock(&k->lock);
   poll_carrier(k, 0);
   if (k->nready) {

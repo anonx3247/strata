@@ -27,7 +27,7 @@ has = ["extern c pure fn magnitude(x: I64) -> I64\n  ensures it >= 0.to_i64()", 
 [[step]]
 strata = ["verify", "--no-cache"]
 any_code = true
-has = ["✗ c.magnitude", "x = 0", "✓ c.count_of"]
+has = ["✗ c.magnitude              Ensures violation (found by the fuzzer)\n    input:   0", "✓ c.count_of"]
 lacks = ["not run: reaches `extern c` `magnitude`"]
 
 [[step]]

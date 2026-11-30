@@ -1,5 +1,6 @@
 use c
+from std.time use SystemClock
 
-fn main() {
-  print(c.stall())
+fn main(clock: SystemClock) {
+  print(c.stall(clock))
 }

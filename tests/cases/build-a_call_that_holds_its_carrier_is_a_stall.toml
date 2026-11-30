@@ -1,5 +1,5 @@
 # `strata run --stalls` (SPEC.md section 9.13): a call that holds its
-# carrier past a time slice, while another task there is ready, is
+# carrier past a time slice, while another task there waits to run, is
 # reported when the program ends, with where it was and for how long.
 # Without the flag nothing is reported.
 [[step]]
@@ -21,7 +21,7 @@ from = "main.st"
 
 [[step]]
 strata = ["run", ".", "--stalls"]
-has = ["3\n", "stalls: 1 place held a carrier past a time slice", "c.hold_carrier <- c.stall"]
+has = ["3\n", "stalls: 1 place held a carrier past a time slice", "c.hold_carrier, in a task spawned in main -> c.stall"]
 
 [[step]]
 strata = ["run", "."]
@@ -34,4 +34,4 @@ strata = ["build", "-o", "prog"]
 [[step]]
 run = ["./prog"]
 env = { STRATA_STALLS = "1" }
-has = ["3\n", "stalls: 1 place held a carrier past a time slice", "c.hold_carrier <- c.stall"]
+has = ["3\n", "stalls: 1 place held a carrier past a time slice", "c.hold_carrier, in a task spawned in main -> c.stall"]

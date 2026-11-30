@@ -2,7 +2,8 @@
 # real. `make` calls libc's `mkdir`, `outer` reaches it through `make`;
 # neither is fuzzed nor is the solver's counterexample replayed, and the
 # verdict names the extern. Proofs still stand: `proven_caller` calls C and
-# is proven from `make`'s contract. No folder appears in the working
+# is proven from `make`'s contract. `mkdir` takes a `CString`: the call in
+# `make` proves no NUL, which a `name` of "\0" breaks. No folder appears in the working
 # directory or in strata's home (which `strata` runs in).
 
 [[step]]
@@ -33,7 +34,7 @@ fn proven_caller(name: String) -> Int where it == 1 {
 run = ["sh", "-c", "cd \"$TMP\" && STRATA_CACHE=\"$TMP/cache\" \"$STRATA\" verify --no-cache \"$TMP/c.strata\""]
 any_code = true
 has = [
-  "- make                     skipped: not run: reaches `extern c` `mkdir`; not proven: ensures byte_len(name) < 1000",
+  "- make                     skipped: not run: reaches `extern c` `mkdir`; not proven: argument `path` of `mkdir`: CString: the solver found a possible counterexample",
   "- outer                    skipped: not run: reaches `extern c` `mkdir` (via make); not proven: ensures byte_len(name) < 10: the solver found a possible counterexample",
   "✓ proven_caller            proven",
 ]
