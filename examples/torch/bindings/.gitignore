@@ -1,0 +1,5 @@
+lib/
+*.strata
+.strata/
+c/bindings.cpp
+torch.st
