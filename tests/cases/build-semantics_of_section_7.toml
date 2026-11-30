@@ -1,0 +1,15 @@
+# SPEC.md section 7 (lab trial 22): shifts never fault (a negative count
+# shifts the other way, a count of the width or more gives 0 or the sign
+# bits), rotations, conversions giving Result[_, OutOfRange], and
+# `panic(message)` stopping the program
+
+[[step]]
+save = "program.strata"
+from = "program.st"
+
+[[step]]
+strata = ["build", "program.strata", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+golden = "tests/data/build/expected/semantics_of_section_7.out"
