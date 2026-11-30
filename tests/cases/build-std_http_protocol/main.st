@@ -12,9 +12,9 @@ fn cookies(_: Request) -> Response {
 
 fn routes() -> Router {
   mut r := Router.new()
-  mut r.get("/files/:name", req -> ok_text(f"file {req.param("name") ?? "?"}"))
+  mut r.get("/files/:name", req -> ok_text(f"file {req.param("name") or "?"}"))
   mut r.get("/cookies", cookies)
-  mut r.get("/accept", req -> ok_text(f"{header_values(req.headers, "accept")} {header(req.headers, "accept") ?? ""}"))
+  mut r.get("/accept", req -> ok_text(f"{header_values(req.headers, "accept")} {header(req.headers, "accept") or ""}"))
   r
 }
 
@@ -60,7 +60,7 @@ fn rest(mut s: Stream) -> String {
 
 fn shown(r: Result[Response, HttpError]) -> String {
   match r {
-    Ok(resp) => f"{resp.status} {header(resp.headers, "content-length") ?? "-"} [{resp.body}]",
+    Ok(resp) => f"{resp.status} {header(resp.headers, "content-length") or "-"} [{resp.body}]",
     Err(e) => match e {
       BadUrl { url: _, message } => f"bad url: {message}",
       _ => f"error {e}",

@@ -62,7 +62,7 @@ type P = { name: String, tags: List[String] }
 derive Json for P
 
 fn send[T: Json](x: T) -> String {
-  stringify(x.to_json() !! std.json.Null)
+  stringify(x.to_json() except std.json.Null)
 }
 
 fn read[T: Json](text: String) -> Result[T, String] {
@@ -244,8 +244,8 @@ type Box = { p: Pair[Int] }
 derive Json for Box
 
 fn main() {
-  print(stringify(Box { p: Pair { a: 1, b: 2 } }.to_json() !! std.json.Null))
-  print(Box.from_json(parse("{\"p\": {\"a\": 3, \"b\": 4}}") !! std.json.Null))
+  print(stringify(Box { p: Pair { a: 1, b: 2 } }.to_json() except std.json.Null))
+  print(Box.from_json(parse("{\"p\": {\"a\": 3, \"b\": 4}}") except std.json.Null))
 }
 '''
 

@@ -6,7 +6,7 @@ fn slow(c: VirtualClock, n: Int) -> Int {
 }
 
 fn answer(questions: Receiver[Int]) -> Int {
-  questions.recv() ?? 0
+  questions.recv() or 0
 }
 
 fn risky(n: Int) -> Int {

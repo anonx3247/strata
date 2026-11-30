@@ -84,7 +84,7 @@ fn swap[A, B](p: (A, B)) -> (B, A) {
 fn sum_halves(xs: List[Int]) -> Result[Int, String] {
   mut s := 0
   for x in xs {
-    h := half(x) ?? 0
+    h := half(x) or 0
     v := check(h)!
     s += v
   }
@@ -135,7 +135,7 @@ fn main() {
   let a: Area = P { x: 3, y: 4 }
   print(a.area())
   got := half(6)
-  f := (k: Int) -> k + (got ?? 0)
+  f := (k: Int) -> k + (got or 0)
   print(f(1))
   kept := named(9)
   g := () -> kept.name

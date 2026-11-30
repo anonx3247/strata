@@ -5,7 +5,7 @@ type P = { name: String, tags: List[String] }
 derive Json for P
 
 fn send[T: Json](x: T) -> String {
-  stringify(x.to_json() !! std.json.Null)
+  stringify(x.to_json() except std.json.Null)
 }
 
 fn read[T: Json](text: String) -> Result[T, String] {

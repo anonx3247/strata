@@ -140,12 +140,12 @@ extern c fn st_sum_dim_int_list(input: Tensor, dim: Packed[I64], dim_count: I64,
 
 /// `sum.dim_IntList(Tensor self, int[1]? dim, bool keepdim=False, *, ScalarType? dtype=None) -> Tensor`
 pub fn sum_dim_int_list(input: Tensor, dim: Option[Dimensions]) -> Result[Tensor, ForeignError] {
-  st_sum_dim_int_list(input, to_packed(dim ?? []), optional_count(dim), false, -1)
+  st_sum_dim_int_list(input, to_packed(dim or []), optional_count(dim), false, -1)
 }
 
 /// `sum_dim_int_list` with every argument.
 pub fn sum_dim_int_list_with(input: Tensor, dim: Option[Dimensions], keepdim: Bool, dtype: Option[ScalarType]) -> Result[Tensor, ForeignError] {
-  st_sum_dim_int_list(input, to_packed(dim ?? []), optional_count(dim), keepdim, scalar_type_code(dtype))
+  st_sum_dim_int_list(input, to_packed(dim or []), optional_count(dim), keepdim, scalar_type_code(dtype))
 }
 
 extern c fn st_reshape(input: Tensor, shape: Packed[I64], shape_count: I64) -> Result[Tensor, ForeignError]

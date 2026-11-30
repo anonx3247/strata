@@ -33,14 +33,14 @@ fn show(x: Real) -> String {
 fn main() {
   print(show(0.1))
   print(show(1.0 / 3.0))
-  print(show(Real.parse("1.00000000000000001") ?? 0.0))
+  print(show(Real.parse("1.00000000000000001") or 0.0))
   print(show(Real.from(1 << 60)))
   print(show(Real.from(1 << 53) + 0.5))
-  print(show(Real.parse("1e400") ?? 0.0))
+  print(show(Real.parse("1e400") or 0.0))
   print(show(2.5))
-  print(P.from_json(parse("{\"x\": 0.30000000000000000001}") !! std.json.Null))
+  print(P.from_json(parse("{\"x\": 0.30000000000000000001}") except std.json.Null))
   print((P { x: 1.0 / 3.0 }).to_toml() is Ok)
-  print(Q.from_json(parse("{\"v\": 0.5}") !! std.json.Null))
+  print(Q.from_json(parse("{\"v\": 0.5}") except std.json.Null))
 }
 '''
 

@@ -75,5 +75,5 @@ pub fn outside(x: Int, y: Int) -> Int {
 
 fn main() {
   z := zeroed(Dict[Int, Int] { 1: 5, 2: 6 }, [1])
-  print(f"{get(z, 1) ?? -1} {get(z, 2) ?? -1}")
+  print(f"{get(z, 1) or -1} {get(z, 2) or -1}")
 }

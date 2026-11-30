@@ -1,5 +1,5 @@
 fn f(o: Option[Positive]) -> Int {
-  o ?? 0
+  o or 0
 }
 
 fn main() {

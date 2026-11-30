@@ -15,7 +15,7 @@ fn unchecked_first(xs: List[Int]) -> Int {
 }
 
 fn second_or(xs: List[Int], d: Int) -> Int {
-  get(xs, 1) ?? d
+  get(xs, 1) or d
 }
 
 fn total(xs: List[Pos]) -> Natural {
@@ -137,7 +137,7 @@ fn starts(s: String) -> Bool
 }
 
 fn digits(s: String) -> Int {
-  parse_int(s) ?? 0
+  parse_int(s) or 0
 }
 
 fn same_lists(xs: List[Int]) -> Bool

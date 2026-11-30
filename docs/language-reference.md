@@ -349,7 +349,7 @@ The statements of a proof:
 
 ## Errors
 
-- Each operator works only on its own type. `except` and `!!` on an `Option`, or `or` and `??` on a `Result`, is an error. A `Result[Option[T], E]` therefore reads one way: `(load(k) !! None) ?? default` handles the error, then the missing value.
+- Each operator works only on its own type. `except` on an `Option`, or `or` on a `Result`, is an error. A `Result[Option[T], E]` therefore reads one way: `load(k) except None or default` handles the error, then the missing value.
 
 ## Tasks
 

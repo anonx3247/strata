@@ -128,7 +128,7 @@ fn copied_kept(o: Option[Int]) -> Int {
     Some(_) => {
       mut y := o
       y = Some(3)
-      y ?? 0
+      y or 0
     },
     None => 0,
   }

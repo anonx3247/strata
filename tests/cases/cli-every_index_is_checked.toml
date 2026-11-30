@@ -1,14 +1,14 @@
 # cli.rs: every_index_is_checked: an index into a list the prover doesn't
-# model as one (`??`'s result, a closure's) is checked too
+# model as one (`or`'s result, a closure's) is checked too
 [[step]]
 save = "i.strata"
 text = '''
 fn first(d: Dict[String, List[Int]]) -> Int {
-  (d.get("a") ?? [])[0]
+  (d.get("a") or [])[0]
 }
 
 fn safe(d: Dict[String, List[Int]]) -> Int {
-  xs := d.get("a") ?? [7]
+  xs := d.get("a") or [7]
   if len(xs) > 0 {
     xs[0]
   } else {

@@ -83,7 +83,7 @@ fn main() {
       Ok(v) => f"won with {v}",
       Err(p) => f"lost: {p.kind}",
     },
-    wait.recv() ?? "never" as x => x,
+    wait.recv() or "never" as x => x,
   }
   hold.close()
   print(w)

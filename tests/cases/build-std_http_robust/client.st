@@ -6,7 +6,7 @@ from std.http use HttpError, Response, fetch
 fn port(clock: SystemClock, disk: Disk) -> Int {
   for _ in 0..500 {
     match disk.read("port") {
-      Ok(text) => return parse_int(text) ?? 0,
+      Ok(text) => return parse_int(text) or 0,
       Err(_) => clock.sleep(ms(10)),
     }
   }

@@ -15,7 +15,7 @@ type Opts = { depth: Option[Int] }
 
 fn handled(o: Opts) -> Int {
   if o.depth is Some {
-    o.depth ?? 0
+    o.depth or 0
   } else {
     1
   }

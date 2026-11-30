@@ -10,5 +10,5 @@ fn main() {
 }
 
 fn read_odd() -> Int {
-    parse_int("3") ?? 0
+    parse_int("3") or 0
 }

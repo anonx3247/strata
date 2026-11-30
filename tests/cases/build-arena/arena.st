@@ -45,14 +45,14 @@ fn main() {
   b := arena(() -> work(50))
   print(b.label)
   print(len(b.items))
-  print(get(b.items, 49) ?? "")
+  print(get(b.items, 49) or "")
   print(b.big)
   match get(b.kids, 1) {
     Some(Rect { name, .. }) => print(name),
     _ => (),
   }
   d := arena(() -> table(10))
-  print(get(d, "k7") ?? [])
+  print(get(d, "k7") or [])
   t := arena(() -> ("a" + to_string(len(b.items)), [1, 2, 3]))
   print(t.0)
   print(t.1)

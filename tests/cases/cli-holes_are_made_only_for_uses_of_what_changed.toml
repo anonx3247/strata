@@ -16,7 +16,7 @@ use shop
 
 pub fn total(xs: List[Int]) -> Int {
   get := 3
-  shop.get(1) + (std.list.get(xs, 0) ?? 0) + get
+  shop.get(1) + (std.list.get(xs, 0) or 0) + get
 }
 '''
 
@@ -28,4 +28,4 @@ lacks = ["pending_2"]
 
 [[step]]
 strata = ["view", "main"]
-has = ["?pending_1 + (std.list.get(xs, 0) ?? 0) + get"]
+has = ["?pending_1 + std.list.get(xs, 0) or 0 + get"]

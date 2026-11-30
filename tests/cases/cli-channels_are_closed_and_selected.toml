@@ -75,8 +75,8 @@ fn fine(rx: Receiver[Int]) -> Int {
   }
   tx.close()
   select {
-    rx.recv() as x => x ?? 0,
-    out.recv() as y => y ?? 1,
+    rx.recv() as x => x or 0,
+    out.recv() as y => y or 1,
   }
 }
 '''

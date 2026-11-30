@@ -14,7 +14,7 @@ fn both(x: Option[Int] | Option[Float]) -> Int {
 fn narrowed(x: Option[Int] | Option[Float]) -> Int {
   match x {
     Option[Float] => 0,
-    Option[Int] => x ?? 5,
+    Option[Int] => x or 5,
   }
 }
 

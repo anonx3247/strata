@@ -6,7 +6,7 @@ from std.process use Process
 fn first(e: safetensors.Elements) -> String {
   match e {
     safetensors.Float64s(p) => to_string(take(to_list(p), 3)),
-    safetensors.Float32s(p) => to_string(take(to_list(p), 3).map(b -> safetensors.float32_value(b) ?? 0.0)),
+    safetensors.Float32s(p) => to_string(take(to_list(p), 3).map(b -> safetensors.float32_value(b) or 0.0)),
     safetensors.Float16s(p) => "bits " + to_string(take(to_list(p), 3)),
     safetensors.BFloat16s(p) => "bits " + to_string(take(to_list(p), 3)),
     safetensors.Int64s(p) => to_string(take(to_list(p), 3)),
@@ -57,7 +57,7 @@ fn made() -> List[safetensors.Tensor] {
   mut ramp := []
   mut i := 0
   while i < 12 {
-    mut ramp.push(safetensors.float32_bits(float(i) * 0.25 - 1.0) ?? 0)
+    mut ramp.push(safetensors.float32_bits(float(i) * 0.25 - 1.0) or 0)
     i += 1
   }
   let zero: Float = 0.0

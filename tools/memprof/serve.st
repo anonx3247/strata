@@ -8,11 +8,11 @@ fn request(i: Int) -> String = f"GET /items/{i % 5000}?q={i % 17}"
 
 fn parse_request(line: String) -> Request {
   parts := split(line, " ")
-  path := get(parts, 1) ?? "/"
+  path := get(parts, 1) or "/"
   segs := split(path, "/")
-  last := get(segs, 2) ?? "0"
-  id := parse_int(get(split(last, "?"), 0) ?? "0") ?? 0
-  Request { method: get(parts, 0) ?? "GET", path: path, id: id }
+  last := get(segs, 2) or "0"
+  id := parse_int(get(split(last, "?"), 0) or "0") or 0
+  Request { method: get(parts, 0) or "GET", path: path, id: id }
 }
 
 fn answer(r: Request, cache: Dict[Int, String]) -> String {

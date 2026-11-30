@@ -62,7 +62,7 @@ fn added(n: Int) -> Result[List[Float], ForeignError] {
 fn main(process: Process) {
   match process.var("TORCH_ADDS") {
     Some(text) => {
-      n := parse_int(text) ?? 0
+      n := parse_int(text) or 0
       print(shown(added(n)))
       print(torch.live_tensors())
       return

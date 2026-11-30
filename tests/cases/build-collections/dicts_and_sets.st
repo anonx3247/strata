@@ -10,7 +10,7 @@ type Point = { x: Int, y: Int }
 fn tally(words: List[String]) -> Dict[String, Int] {
   mut d: Dict[String, Int] = Dict {}
   for w in words {
-    mut d.insert(w, (get(d, w) ?? 0) + 1)
+    mut d.insert(w, (get(d, w) or 0) + 1)
   }
   d
 }

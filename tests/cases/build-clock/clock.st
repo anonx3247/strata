@@ -2,7 +2,7 @@ from std.time use SystemClock, Clock, ms, seconds, elapsed
 
 fn never(rx: Receiver[Int]) -> Int {
   xs := ["held", "too"]
-  (rx.recv() ?? 0) + len(xs)
+  (rx.recv() or 0) + len(xs)
 }
 
 fn work(n: Int) -> Int {

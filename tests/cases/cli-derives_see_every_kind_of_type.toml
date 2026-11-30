@@ -52,7 +52,7 @@ derivable(Record) trait Docs {
   derived fn docs(self) -> List[String] {
     comptime Self.fields.map(
       f -> join(f.type.members.map(
-        m -> (m.name ?? "") + ": " + join(m.doc, " "),
+        m -> (m.name or "") + ": " + join(m.doc, " "),
       ), "; "),
     )
   }

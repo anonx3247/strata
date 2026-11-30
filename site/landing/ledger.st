@@ -15,7 +15,7 @@ trait Ledger {
 
   /// What an account holds (0 for one never used).
   fn balance(self, id: Account) -> Cents
-    ensures it == (self.balances.get(id) ?? 0)
+    ensures it == (self.balances.get(id) or 0)
 
   /// Moves money from one account to another, if there is enough.
   fn transfer(mut self, from: Account, to: Account, amount: Cents) -> Result[(), Insufficient]
@@ -39,7 +39,7 @@ impl Ledger for MemLedger {
   model balances = self.accounts
 
   fn balance(self, id: Account) -> Cents {
-    self.accounts.get(id) ?? 0
+    self.accounts.get(id) or 0
   }
 
   fn transfer(mut self, from: Account, to: Account, amount: Cents) -> Result[(), Insufficient] {

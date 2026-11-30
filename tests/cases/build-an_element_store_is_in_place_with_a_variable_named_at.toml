@@ -2,7 +2,7 @@
 # when `xs` is held once. It used to leave that out whenever a variable or
 # function named `at` was in scope, since a nested store reads its inner
 # lists with `at`; a single store calls no `at`. So with `at := mut
-# open.pop() ?? -1`, each `ends[at] = k + 1` copied the list: 20,000 stores
+# open.pop() or -1`, each `ends[at] = k + 1` copied the list: 20,000 stores
 # into a list of 40,000 took 2.5 s (27.0G instructions) instead of 0.10G.
 # The stores whose value or index reads another list are in place too.
 

@@ -162,10 +162,10 @@ fn tensor_description(name: String, value: JsonValue) -> Result[(String, List[In
     Some(Text(t)) => t,
     _ => return Err(f"`{name}` has no dtype"),
   }
-  shape := integers(field(fields, "shape") ?? Null) or {
+  shape := integers(field(fields, "shape") or Null) or {
     return Err(f"`{name}` has no shape")
   }
-  (begin, end) := match integers(field(fields, "data_offsets") ?? Null) {
+  (begin, end) := match integers(field(fields, "data_offsets") or Null) {
     Some([b, e]) => (b, e),
     _ => return Err(f"`{name}` has no data offsets"),
   }
@@ -312,7 +312,7 @@ pub fn float32_value(bits: U32) -> Option[Float] {
   if exponent == 255 {
     None
   } else if exponent == 0 {
-    magnitude := float(fraction) * (float_from_bits((1023 - 149) << 52) ?? 0.0)
+    magnitude := float(fraction) * (float_from_bits((1023 - 149) << 52) or 0.0)
     Some(if sign == 1 { -magnitude } else { magnitude })
   } else {
     float_from_bits((sign << 63) | ((exponent - 127 + 1023) << 52) | (fraction << 29))
