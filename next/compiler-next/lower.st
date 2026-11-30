@@ -1586,6 +1586,8 @@ fn lower_call(mut _l: Lowering, mut _f: Frame, _expression: Expression, _target:
           values := lower_arguments(mut _l, mut _f, _arguments)
           if name == "hash_of" {
             hash_value(mut _l, mut _f, subject, values.get(0) or 0)
+          } else if name == "same_value" {
+            equal_values(mut _l, mut _f, subject, values.get(0) or 0, values.get(1) or 0)
           } else if name == ".List.sorted" {
             element := type_arguments(subject)
             less := request_generated(mut _l, "strata$less", element.get(0) or unknown_type(), LessInstance { subject: element.get(0) or unknown_type() })

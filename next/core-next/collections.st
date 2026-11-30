@@ -3,7 +3,7 @@
 //! A dict and a set keep their keys in a list, in the order they were added, and find one through a table of the keys' places, by the key's hash. The table is shared by the copies of a dict as a list's buffer is: a slot is only ever filled, and a place past a copy's own keys, or whose key differs, is not that copy's.
 //! Interim: the hash is the backend's structural one (`hash_of`), until `Hash` bounds are built; setting an item or a value copies its list (in place needs counting, at L2).
 
-use runtime.{word_of, value_of, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words, hash_of, int_word, int_of}
+use runtime.{word_of, value_of, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words, hash_of, int_word, int_of, same_value}
 
 /// A list of values of one type.
 pub type List[T] = { buffer: s64, length: s64 }
@@ -118,7 +118,7 @@ fn place_of[T](_keys: List[T], _table: s64, _key: T) -> s64 {
   while held != 0 {
     if held <= _keys.length {
       other: T = value_of(runtime_load(_keys.buffer, held + 1))
-      if other == _key {
+      if same_value(other, _key) {
         return held - 1
       }
     }
@@ -362,7 +362,7 @@ impl[T] List[T] {
   }
   pub fn contains(self, _item: T) -> Bool {
     for other in self {
-      if other == _item {
+      if same_value(other, _item) {
         return true
       }
     }
@@ -582,7 +582,7 @@ impl[T] Set[T] {
     }
   }
   pub fn remove(mut self, _item: T) {
-    self = set(self.items.filter(other -> !(other == _item)))
+    self = set(self.items.filter(other -> !same_value(other, _item)))
   }
   /// The values of either set.
   pub fn union(self, _other: Set[T]) -> Set[T] {
@@ -612,7 +612,7 @@ impl[T] Eq for List[T] {
     }
     mut at: Int = 0
     for item in self {
-      if !(item == other.item(at)) {
+      if !same_value(item, other.item(at)) {
         return false
       }
       at += 1
@@ -629,7 +629,7 @@ impl[K, V] Eq for Dict[K, V] {
     mut at: Int = 0
     for key in self.held_keys {
       place := other.place(key)
-      if place < 0 || !(self.held_values.item(at) == other.held_values.item(place)) {
+      if place < 0 || !same_value(self.held_values.item(at), other.held_values.item(place)) {
         return false
       }
       at += 1

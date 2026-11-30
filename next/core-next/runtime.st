@@ -7,6 +7,9 @@ pub fn word_of[T](_value: T) -> s64 { ?primitive }
 /// The value a word holds.
 pub fn value_of[T](_word: s64) -> T { ?primitive }
 
+/// Whether two values of a type are equal: the type's `==`, which the backend finds for the type the code is compiled for.
+pub fn same_value[T](_left: T, _right: T) -> Bool { ?primitive }
+
 /// A hash of a value, never negative: equal values have the same. The backend makes it from the value's type.
 pub fn hash_of[T](_value: T) -> s64 { ?primitive }
 

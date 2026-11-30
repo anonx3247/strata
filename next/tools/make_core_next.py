@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Writes next/core-next/numbers.st, types.st and ops.st from next/core's: the
-same declarations, and an `Eq` for each integer type. The integer operations
+"""Writes next/core-next/numbers.st, types.st, ops.st, iter.st and resource.st
+from next/core's: the same declarations, and an `Eq` for each integer type. The integer operations
 stay `?primitive`: the backend lowers each to a call of the C runtime
 (compiler-next/lower_numbers.st)."""
 import os
@@ -27,5 +27,5 @@ impl Eq for {kind} {{
 """
 os.makedirs(target, exist_ok=True)
 open(os.path.join(target, "numbers.st"), "w").write(text)
-for name in ("types.st", "ops.st"):
+for name in ("types.st", "ops.st", "iter.st", "resource.st"):
     shutil.copy(os.path.join(core, name), os.path.join(target, name))
