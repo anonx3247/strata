@@ -481,6 +481,84 @@ function_type = "(" [ param_group { "," param_group } ] ")" "->" type ;
 
 ### 2.5 Expressions and precedence
 
+The whole expression grammar, from the loosest form to the tightest. Section 2.4 gives `type`, section 2.6 `argument`, section 2.8 `block` and `statement`, section 2.9 the handlers' forms, section 8.4 `proof`.
+
+```ebnf
+expression   = iff ;
+iff          = implies [ "<=>" implies ] ;
+implies      = disjunction [ "==>" implies ] ;
+disjunction  = conjunction { "||" conjunction } ;
+conjunction  = comparison { "&&" comparison } ;
+comparison   = piped [ ( "==" | "!=" ) piped
+                     | less piped { less piped } | greater piped { greater piped }
+                     | "is" pattern ] ;
+less         = "<" | "<=" ;
+greater      = ">" | ">=" ;
+piped        = range { "|>" range } ;
+range        = bit_or [ ( ".." | "..=" ) bit_or ] | ".." bit_or | bit_or ".." ;
+bit_or       = bit_xor { "|" bit_xor } ;
+bit_xor      = bit_and { "^" bit_and } ;
+bit_and      = shift { "&" shift } ;
+shift        = additive { ( "<<" | ">>" ) additive } ;
+additive     = multiplicative { ( "+" | "-" ) multiplicative } ;
+multiplicative = prefix { ( "*" | "/" | "%" ) prefix } ;
+prefix       = ( "-" | "!" | "mut" ) prefix | power ;
+power        = postfix [ "**" prefix ] ;
+postfix      = primary { "(" [ argument { "," argument } [ "," ] ] ")"
+                       | "[" expression { "," expression } "]"
+                       | "." identifier | "." digits
+                       | "!" | "?"
+                       | ( "except" | "or" ) handler } ;
+handler      = block | "{" { pattern "=>" expression "," } "}" | identifier block
+             | tight | "break" | "continue" | "return" ;
+tight        = primary { "(" [ argument { "," argument } ] ")" | "[" expression "]"
+                       | "." identifier | "." digits } | "-" number ;
+primary      = literal | identifier | "self" | "Self" | "it" | "?" identifier
+             | "(" expression ")" | "(" expression ":" type ")" | tuple
+             | list | comprehension | record | collection
+             | block | if | match | lambda
+             | "return" [ expression ] | "break" [ expression ] | "continue"
+             | "comptime" postfix | "old" postfix | "await" postfix
+             | spawn | "scope" block | select | race
+             | "arena" block | "frozen" expression "as" identifier block
+             | "mock" type [ "with" ( "model" | "random" ) ] ;
+literal      = number | string | raw_string | f_string | "true" | "false" ;
+tuple        = "(" ")" | "(" expression "," [ expression { "," expression } [ "," ] ] ")" ;
+list         = "[" [ expression { "," expression } [ "," ] ] "]" ;
+comprehension = "[" expression for_clause { for_clause } [ "where" expression ] "]" ;
+for_clause   = "for" pattern "in" expression ;
+record       = [ named_type ] "{" [ field_value { "," field_value } [ "," ] ] "}" ;
+field_value  = identifier [ ":" expression ] | "..." expression ;
+collection   = "Dict" "{" [ entry { "," entry } [ "," ] ] "}"
+             | "Dict" "{" entry for_clause { for_clause } [ "where" expression ] "}"
+             | "Set" "{" [ expression { "," expression } [ "," ] ] "}" ;
+entry        = expression ":" expression ;
+if           = "if" expression block { "else" "if" expression block } [ "else" block ] ;
+match        = "match" expression "{" { arm "," } "}" ;
+arm          = pattern [ "if" expression ] "=>" expression ;
+lambda       = lambda_params "->" expression ;
+lambda_params = identifier | "(" [ lambda_param { "," lambda_param } ] ")" ;
+lambda_param = [ "mut" | "cap" ] identifier [ ":" type ] ;
+spawn        = [ "supervised" ] "spawn" [ "(" identifier ":" expression { "," identifier ":" expression } ")" ] expression ;
+select       = "select" "{" { expression [ "as" pattern ] "=>" expression "," } "}" ;
+race         = "race" "{" { [ "supervised" ] expression [ "as" pattern ] "=>" expression "," } "}" ;
+pattern      = alternative { "|" alternative } ;
+alternative  = "_" | [ "mut" ] identifier | literal | "-" number
+             | identifier ":" type
+             | named_type [ "(" [ pattern { "," pattern } ] ")" | "{" field_patterns "}" ]
+             | "(" [ pattern { "," pattern } ] ")"
+             | "[" [ pattern { "," pattern } ] [ "," ".." [ identifier ] ] "]"
+             | "{" field_patterns "}" ;
+field_patterns = [ identifier [ ":" pattern ] { "," identifier [ ":" pattern ] } ] [ "," ".." ] ;
+place        = identifier { "." identifier | "[" expression { "," expression } "]" } ;
+```
+
+- A comparison's operands are `piped`, so a comparison is never an operand of another without parentheses; `less` chains and `greater` chains are the one form that reads several.
+- In the head of `if`, `while`, `match` and `for` (between the keyword and its block), `record` and the `named_type { … }` pattern are not read: `{` starts the block (below).
+- `identifier ":" type` in a pattern tests the value's type and binds it narrowed (`e: NotFound`). In a `record`, `identifier ":"` is a field.
+- A handler's `identifier block` is the binding form only for a lowercase identifier; an uppercase one is a `tight` value followed by a block (section 2.9).
+- `return`, `break` and `continue` with a value are `primary` here, but as a handler's operand only the bare jumps are allowed.
+
 From tightest to loosest (17 levels):
 
 | level | forms | associativity |
