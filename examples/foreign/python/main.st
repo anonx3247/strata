@@ -6,7 +6,7 @@ from numpy use Numpy
 
 from sklearn use Sklearn
 
-from python use PythonError, Python, ToPython
+from python use PythonError, Python, rows
 
 fn main(np: Numpy, sk: Sklearn, py: Python) {
   match arrays(np) {
@@ -37,9 +37,9 @@ fn arrays(np: Numpy) -> Result[(), PythonError] {
 
 fn fitted(sk: Sklearn) -> Result[(), PythonError] {
   model := sk.linear_regression()!
-  _ := model.fit([[1.0], [2.0], [3.0], [4.0]], [3.0, 5.0, 7.0, 9.0])!
+  _ := model.fit(rows([[1.0], [2.0], [3.0], [4.0]]), [3.0, 5.0, 7.0, 9.0])!
   print(f"slope {model.coef_()!}, intercept {model.intercept_()!.float()!}")
-  print(f"predicted at 10: {model.predict([[10.0]])!.floats()!}")
+  print(f"predicted at 10: {model.predict(rows([[10.0]]))!.floats()!}")
   match model.predict("not rows") {
     Ok(p) => print(f"predicted {p}"),
     Err(e) => print(f"predict raised {first_line(e.message)}"),

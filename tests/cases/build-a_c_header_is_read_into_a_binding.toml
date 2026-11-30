@@ -1,0 +1,52 @@
+# `[foreign]` C: the header read by clang into a binding package
+# (`.strata/foreign/lab`): its functions as the `Lab` capability's methods,
+# its handles, its simple `#define`s as functions. The notes module
+# (`foreign/lab.strata`) adds an `impl Release` (each counter freed by its
+# last holder) and replaces an extern with a contract; a note that crosses
+# other C types than the header's is refused.
+[[step]]
+write = "strata.toml"
+text = "name = \"app\"\n\n[native]\nsources = [\"lab.c\"]\n\n[foreign]\nlab = { c = \"lab.h\", link = \"c\" }\n"
+
+[[step]]
+write = "lab.h"
+from = "lab.h"
+
+[[step]]
+write = "lab.c"
+from = "lab.c"
+
+[[step]]
+strata = ["--file", "foreign/lab.strata", "edit", "--as-given"]
+from = "notes.st"
+any_code = true
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["run"]
+stdout = "a lab: lab 100 356\n42\nlive 0\n"
+
+[[step]]
+run = ["grep", "-c", "lab_call: parameter `f`: a function pointer", ".strata/foreign/lab/skipped.txt"]
+stdout = "1\n"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "a lab: lab 100 356\n42\nlive 0\n"
+
+[[step]]
+strata = ["--file", "foreign/lab.strata", "edit", "--as-given"]
+from = "bad_notes.st"
+any_code = true
+
+[[step]]
+strata = ["check"]
+fails = true
+has = "foreign/lab.strata: `lab_counter_add`: parameter 2 is `Float`; the header's crosses as `I64`"
