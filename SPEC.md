@@ -1377,7 +1377,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 
 - A definition marked `pub` can be used by any module that imports it. Any other definition can be used only in its own module.
 - A field marked `pub` can be read, written and given in a record literal outside its module. Other fields can't. Outside its module, a record can be built only when all its fields are `pub`, and a `pub` type with no `pub` field is opaque: other modules hold and pass its values and use its functions.
-- The types and atoms declared in a sum are as visible as the sum.
+- The types and atoms declared in a sum are as visible as the sum. A `pub` sum makes its atoms, records and wrappers `pub`: other modules build them and name them in matches.
 - A `pub` definition's interface may name only `pub` types. A `pub` function that takes or returns a type private to its module is an error.
 - A trait's methods are as visible as the trait. An impl's methods can be called wherever both its trait and its target type are visible (section 6 gives which impl a call takes).
 - An `Extern` can't be `pub`. Its module wraps it in a function, whose contracts say what the foreign code promises.
