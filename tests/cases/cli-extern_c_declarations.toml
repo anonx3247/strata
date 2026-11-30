@@ -9,7 +9,7 @@ extern c type Sqlite3
 
 extern c fn sqlite3_open(path: CString, mut db: Sqlite3) -> I32
 
-pub fn length(s: String) -> U64 {
+pub fn length(s: CString) -> U64 {
   strlen(s)
 }
 
@@ -31,7 +31,7 @@ extern c type Sqlite3
 
 extern c fn sqlite3_open(path: CString, mut db: Sqlite3) -> I32
 
-pub fn length(s: String) -> U64 {
+pub fn length(s: CString) -> U64 {
   strlen(s)
 }
 
@@ -112,7 +112,7 @@ dir = "pkg"
 text = '''
 extern c fn strlen(s: CString) -> U64
 
-pub fn length(s: String) -> U64 { strlen(s) }
+pub fn length(s: CString) -> U64 { strlen(s) }
 '''
 
 [[step]]

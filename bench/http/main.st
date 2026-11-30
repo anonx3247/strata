@@ -8,6 +8,7 @@ fn hello(request: Request) -> Response {
 fn main(net: Net) -> Result[(), NetError] {
   listener := net.listen("127.0.0.1", 18624)!
   stopped := serve(listener, hello)
+  listener.close()
   print(f"stopped: {stopped}")
   Ok(())
 }

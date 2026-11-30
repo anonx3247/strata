@@ -1463,6 +1463,12 @@ static void report_placements(void) {
           (long long)(placed_counts[1][0] + placed_counts[1][1]), (long long)placed_counts[1][1]);
 }
 
+static void report_placements_and_end(int sig) {
+  (void)sig;
+  report_placements();
+  _exit(0);
+}
+
 static Carrier *choose_carrier(void);
 
 static Carrier *place_task(void) {
@@ -1470,7 +1476,10 @@ static Carrier *place_task(void) {
   if (stats < 0) {
     const char *e = getenv("STRATA_PLACEMENT_STATS");
     stats = e && *e && strcmp(e, "0");
-    if (stats) atexit(report_placements);
+    if (stats) {
+      atexit(report_placements);
+      signal(SIGTERM, report_placements_and_end);
+    }
   }
   Carrier *from = CUR->carrier;
   _Bool in_task = CUR->t_self_task != NULL;
