@@ -1,7 +1,17 @@
 //! The base library, as kernel declarations: the logical connectives, equality's lemmas, natural numbers and lists. Each is checked by `kernel_core` as it is added.
 use names.{
-  Named, Name, Number, Call, ForAll, Function, Exactly, Library, ProofError, call, for_all, function_of, implies,
-  equals, empty_library, with_definition, with_inductive,
+  Named,
+  Name,
+  Library,
+  ProofError,
+  call,
+  for_all,
+  function_of,
+  implies,
+  equals,
+  empty_library,
+  with_definition,
+  with_inductive,
 }
 
 fn type_of_types() -> Named {

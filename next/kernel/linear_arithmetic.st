@@ -1,8 +1,28 @@
 //! Linear integer arithmetic: our own procedure, which decides the easy cases and builds the kernel term from the integer axioms. An equality is proven by bringing both sides to one normal form; an inequality by a combination of the hypotheses with whole coefficients, found by eliminating the variables one at a time. Untrusted: `kernel_core` checks the term.
 use kernel_core.{
-  Term, Variable, Apply, Reflexive, Integer, IntegerLiteral, IntegerAdd, IntegerMultiply, LessEqual,
-  LiteralLessEqual, LiteralNotLessEqual, Axiom, AddAssociative, MultiplyCommutative, LessEqualAntisymmetric,
-  LessEqualAdd, LessEqualMultiply, LessEqualCancel, spine, apply, lift, add, multiply, less_equal,
+  Term,
+  Variable,
+  Reflexive,
+  Integer,
+  IntegerLiteral,
+  IntegerAdd,
+  IntegerMultiply,
+  LessEqual,
+  LiteralLessEqual,
+  LiteralNotLessEqual,
+  Axiom,
+  AddAssociative,
+  MultiplyCommutative,
+  LessEqualAntisymmetric,
+  LessEqualAdd,
+  LessEqualMultiply,
+  LessEqualCancel,
+  spine,
+  apply,
+  lift,
+  add,
+  multiply,
+  less_equal,
 }
 use names.{Library, ProofError, Goal, failed, refused_goal}
 use rewrite.{normalize, equality_sides}

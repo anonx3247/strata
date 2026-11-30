@@ -1,7 +1,25 @@
 //! Rewriting a goal with equalities: full reduction, matching a law's left side inside a statement, and the proof term of each rewrite, built on the equality recursor. Untrusted: `kernel_core` checks the terms it builds.
 use kernel_core.{
-  Term, Sort, Variable, Pi, Lambda, Apply, Constant, Equal, Reflexive, EqualRecursor, KernelError, OutOfFuel,
-  Environment, weak_head, convertible, infer, sort_of, spine, apply, lift, instantiate, equal, default_fuel,
+  Term,
+  Variable,
+  Pi,
+  Lambda,
+  Apply,
+  Equal,
+  EqualRecursor,
+  KernelError,
+  OutOfFuel,
+  Environment,
+  weak_head,
+  convertible,
+  infer,
+  sort_of,
+  spine,
+  apply,
+  lift,
+  instantiate,
+  equal,
+  default_fuel,
 }
 use names.{Library, ProofError, Goal, failed, refused_goal}
 

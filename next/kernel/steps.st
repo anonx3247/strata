@@ -1,12 +1,51 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
 use kernel_core.{
-  Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Constructor, Recursor, Equal, Reflexive,
-  EqualRecursor, Integer, LessEqual, Axiom, LessEqualTransitive, KernelError, Environment, Theorem, weak_head,
-  infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, instantiate, equal, less_equal, prove,
-  constructor_count, constant_value, default_fuel, statement_of, proof_of,
+  Term,
+  Variable,
+  Pi,
+  Lambda,
+  Apply,
+  Constant,
+  Inductive,
+  Recursor,
+  Reflexive,
+  EqualRecursor,
+  Integer,
+  Axiom,
+  LessEqualTransitive,
+  Theorem,
+  weak_head,
+  infer,
+  check,
+  convertible,
+  sort_of,
+  spine,
+  apply,
+  pis,
+  lambdas,
+  lift,
+  equal,
+  less_equal,
+  prove,
+  constructor_count,
+  constant_value,
+  default_fuel,
+  statement_of,
+  proof_of,
 }
-use names.{Named, Name, ForAll, Library, ProofError, Goal, resolve, show, failed, refused_goal, with_constant}
-use rewrite.{Rewrite, simplified, rewritten, equality_sides}
+use names.{
+  Named,
+  ForAll,
+  Library,
+  ProofError,
+  Goal,
+  resolve,
+  show,
+  failed,
+  refused_goal,
+  with_constant,
+}
+use rewrite.{simplified, rewritten, equality_sides}
 use linear_arithmetic.{linear}
 
 /// One line of a proof.
