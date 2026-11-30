@@ -197,3 +197,29 @@ fn fail() -> Never {
 law clamp_twice(x: s64, low: s64, high: s64)
   requires low <= high
   holds clamp(clamp(x, low, high), low, high) == clamp(x, low, high)
+
+fn entry_name(entry: Entry) -> String {
+  entry.name
+}
+
+type Job =
+  | Queued
+  | Running { worker: s64 }
+  with { id: s64 }
+
+fn queued() -> Job {
+  Queued { id: 1 }
+}
+
+fn worker(job: Job) -> s64 {
+  match job {
+    Queued => job.id,
+    Running { worker, .. } => worker,
+  }
+}
+
+/// A queued job keeps its id.
+test queued_id {
+  job := queued()
+  assert job.id == 1
+}
