@@ -153,6 +153,9 @@ Proposed (user asked, 2026-11-28; spec section 8; tried by lab-trials.md trial 1
 - **Proofs are Strata code**: laws and their proofs are definitions in modules, stored in the tree and checked by `verify`; no separate proof file format. The lab's `.kp` files are a trial convenience only.
 - **Full names in the kernel** (user, 2026-11-28): `TypeVariable`, `TypeApplication { name, arguments }` (generic types and functions are both applications: `List[Int]` is `TypeApplication { name: "List", arguments: [Int] }`, `Int -> Bool` is `TypeApplication { name: "Function", arguments: [Int, Bool] }`); terms `Variable`, `Constant`, `Application`, `Lambda`, `LambdaParameter`; a theorem's parts `assumptions`, `conclusion`, `depends_on`; rules by what they do (`equal_to_itself`, `chain_equalities`, `for_all_from_arbitrary`, …), never `refl`, `mk`, `dest_eq`.
 
+### Atoms from another module's type in your own unions (user, 2026-11-30)
+Variants are atoms, so any union can list another type's variant: `X | None | Keep`. Proposal: forbid listing an atom that is a variant of another module's type (`None`, `Some`, `Ok`, `Keep`) in your own types; a module declares its own atom instead (std.sqlite's `type Null`). The reason: nested in `Option` or `Patch`, the borrowed atom means two things (`Option[Int | None]`: no value, or a value that is `None`), and with unwrapped options (`T?`, lab trial #648) the two can't be told apart. Undecided: whether standalone atoms another module declares for sharing stay allowed.
+
 ## Memory and speed
 
 ### Axioms as definitions (user, 2026-11-28)
