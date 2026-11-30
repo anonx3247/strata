@@ -4,6 +4,14 @@ use tree.{Module, ModulePath, Key, Id, Expression, Parameter, Field, TypeDefinit
 use lower_index.{Index, TypeEntry, MemberEntry, AtomEntry, key_text, module_text, entry_of, head_key}
 use lower_layout.{type_definition_parameters}
 
+/// A type without the refinements around it.
+pub fn unrefined(_type: Expression) -> Expression {
+  match _type.form {
+    Refinement { base, .. } => unrefined(base),
+    _ => _type,
+  }
+}
+
 /// The type of what lowering could not find the type of.
 pub fn unknown_type() -> Expression {
   Expression { _type: None, form: Hole { choices: [] } }
@@ -154,7 +162,7 @@ pub fn record_fields(_index: Index, _source: Module, _type: Expression) -> List[
             TypeDefinition { value, .. } => {
               bindings := bindings_of(type_definition_parameters(definition), type_arguments(_type))
               names := names_of(_index, module)
-              match value.form {
+              match unrefined(value).form {
                 RecordType { fields, .. } => Some(fields_of(names, bindings, fields)),
                 SumType { members } => {
                   for member in members {
@@ -240,7 +248,11 @@ pub fn tags_of(_index: Index, _type: Expression) -> List[Int] {
               match value.form {
                 RecordType { .. } => [tag],
                 TupleType { .. } => [tag],
-                Refinement { base, .. } => tags_of(_index, base),
+                Refinement { base, .. } => match base.form {
+                  RecordType { .. } => [tag],
+                  TupleType { .. } => [tag],
+                  _ => tags_of(_index, base),
+                },
                 SumType { members } => {
                   mut tags: List[Int] = []
                   for member in members {
@@ -325,5 +337,34 @@ pub fn bind_type_parameters(_nodes: List[Int], _declared: Expression, _actual: E
       _ => {},
     },
     _ => {},
+  }
+}
+
+/// A type with the names of refinements at its top replaced by what they refine: `Int` for `Natural`, `List[T]` for a `NonEmpty[T]`. A record or a tuple declared with a `where` is a type of its own and stays.
+pub fn without_names(_index: Index, _type: Expression) -> Expression {
+  plain := unrefined(_type)
+  match head_key(plain) {
+    Some(key) => match entry_of(_index, key) {
+      Some(entry) => match entry {
+        TypeEntry { definition, .. } => match definition.form {
+          TypeDefinition { is_distinct, value, .. } => {
+            if is_distinct || !(value.form is Refinement) {
+              return plain
+            }
+            base := unrefined(value)
+            match base.form {
+              RecordType { .. } => plain,
+              TupleType { .. } => plain,
+              SumType { .. } => plain,
+              _ => without_names(_index, substituted(bindings_of(type_definition_parameters(definition), type_arguments(plain)), base)),
+            }
+          },
+          _ => plain,
+        },
+        _ => plain,
+      },
+      None => plain,
+    },
+    None => plain,
   }
 }

@@ -26,6 +26,8 @@ use elaborate.{elaborate_package}
 
 use lab_backend.{emit, emit_tests}
 
+use backend.{build_llvm}
+
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
 type Options = {
@@ -34,6 +36,10 @@ type Options = {
   output: Option[String],
   core: Option[String],
   std: Option[String],
+  /// `llvm` builds through the mid-level IR, LLVM and the C runtime; anything else through the lab backend.
+  backend: String,
+  /// The C runtime's source, for the LLVM backend.
+  runtime: Option[String],
   filter: String,
   rest: List[String],
 }
@@ -54,6 +60,9 @@ fn main() -> Int {
   }
   if options.command == "test" {
     return run_tests(options, loaded)
+  }
+  if options.backend == "llvm" && options.command != "test" && options.command != "dump" && options.command != "emit" {
+    return build_through_llvm(options, loaded)
   }
   if options.command == "dump" {
     return match write_file(options.output or "stored.txt", debug(loaded.packages)) {
@@ -94,6 +103,36 @@ fn main() -> Int {
     return 0
   }
   match run_program(program_path(output), options.rest, "") {
+    Ok(finished) => {
+      print_lines(finished.1)
+      print_error_lines(finished.2)
+      exit_code(Int(finished.0))
+    },
+    Err(problem) => failed([program_path(output) + ": " + problem]),
+  }
+}
+
+/// `build` and `run` through the LLVM backend: the executable `output`, beside its LLVM IR `output.ll`.
+fn build_through_llvm(_options: Options, _loaded: Loaded) -> Int {
+  if _options.command != "build" && _options.command != "run" {
+    return failed(["next: no command `" + _options.command + "` with the LLVM backend", usage()])
+  }
+  output := _options.output or {
+    match make_folder(_options.folder + "/.next") {
+      Ok(_) => (),
+      Err(problem) => return failed([problem]),
+    }
+    _options.folder + "/.next/program"
+  }
+  runtime := _options.runtime or { environment_variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
+  match build_llvm(_loaded.packages, runtime, output) {
+    Ok(_) => (),
+    Err(messages) => return failed(messages),
+  }
+  if _options.command == "build" {
+    return 0
+  }
+  match run_program(program_path(output), _options.rest, "") {
     Ok(finished) => {
       print_lines(finished.1)
       print_error_lines(finished.2)
@@ -152,6 +191,8 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   mut output: Option[String] = None
   mut core: Option[String] = None
   mut std: Option[String] = None
+  mut backend := "lab"
+  mut runtime: Option[String] = None
   mut filter := ""
   mut filtered := false
   mut rest: List[String] = []
@@ -169,9 +210,19 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
     } else if expecting == "--std" {
       std = Some(argument)
       expecting = ""
+    } else if expecting == "--backend" {
+      backend = argument
+      expecting = ""
+    } else if expecting == "--runtime" {
+      runtime = Some(argument)
+      expecting = ""
     } else if argument == "--" {
       after_dashes = true
-    } else if argument == "-o" || argument == "--core" || argument == "--std" {
+    } else if argument == "-o"
+      || argument == "--core"
+      || argument == "--std"
+      || argument == "--backend"
+      || argument == "--runtime" {
       expecting = argument
     } else if command == "" {
       command = argument
@@ -190,7 +241,7 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   if command == "" || folder == "" {
     return Err("a command and a folder are needed")
   }
-  Ok(Options { command, folder, output, core, std, filter, rest })
+  Ok(Options { command, folder, output, core, std, backend, runtime, filter, rest })
 }
 
 /// Prints the messages on standard error; the exit code of a failure.
@@ -204,7 +255,7 @@ fn failed(_messages: List[String]) -> Int {
 fn usage() -> String {
   join(
     [
-      "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [-- ARGUMENTS]",
+      "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--std FOLDER] [--backend llvm] [-- ARGUMENTS]",
       "",
       "  check FOLDER            read the package in FOLDER (every .st file is a module, strata.toml names it),",
       "                          and print its problems as path:line:column: message",
@@ -217,6 +268,8 @@ fn usage() -> String {
       "",
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
       "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
+      "  --backend llvm          build through the mid-level IR, LLVM and the C runtime (with the core next/core-next)",
+      "  --runtime FILE          the C runtime's source (default: $NEXT_RUNTIME, else next/runtime/runtime.c)",
       "  The lab's strata is $NEXT_LAB_STRATA, else `strata`.",
     ],
     "\n",
