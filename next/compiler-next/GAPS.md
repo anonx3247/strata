@@ -1,6 +1,6 @@
 # Open in the compiler's own tests
 
-`next/tools/check.sh tests` runs `next test` on this package: 112 tests, the laws as tests among them (the lexer's laws over `next/examples`, the parser's shapes, elaborate's accepted and refused samples and the laws of section 3, the printer's round trips over core, std, the samples, the kernel, the prover and this package, the binary format's round trips over generated modules, core and the samples). These fail, each for a reason outside the test:
+`next/tools/check.sh tests` runs `next test` on this package: 113 tests, the laws as tests among them (the lexer's laws over `next/examples`, the parser's shapes, elaborate's accepted and refused samples and the laws of section 3, the printer's round trips over core, std, the samples, the kernel, the prover and this package, the binary format's round trips over generated modules, core and the samples). These fail, each for a reason outside the test:
 
 1. `parse_tests.statements` and `parse_tests.definitions` compare a `debug` text. The lab backend, which builds the tests, prints an atom with the lab name it gave it (`Tree__Arithmetic` for `Arithmetic`).
 2. `print_round_trip`: the round trip of the new compiler's elaboration modules. The printed text of `declare` is refused: it names `world.ModelInfo` where a variable `world` is in scope.
