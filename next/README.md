@@ -19,7 +19,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
   - `lab_backend`: a throwaway backend, a program of stored packages printed as one lab source text (`emit`); `lab_primitives` holds the lab code of each core primitive; `lab_backend_samples` are stored programs built by hand, for its tests.
   - `files`: a package folder read as modules' texts.
   - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`.
-- `core/`: the interim core library in the new language (section 12.1's modules). A built-in the language can't express yet is declared `?primitive`. `interim.st` reaches the outside world until std's capabilities exist.
+- `core/`: the interim core library in the new language (section 12.1's modules): `Int`, `Real`, the machine integers and two floats with their operators and conversions, the refinements of 12.2, the collections and strings. A built-in the language can't express yet is declared `?primitive`.
 - `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
   - The binary format of section 4:
