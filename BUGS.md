@@ -122,8 +122,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **Capabilities and std.python's error type are still known by short name.** `capabilities.not_capability` takes a test parameter for `Console` or `RunMode` when `short(name)` is one, and `python_errors` takes a result `Result[T, E]` when `short(E)` is the language's error (`PythonError`): a program's own `Console`, `RunMode` or `PythonError` passes as std's.
   Where: compiler.capabilities (not_capability, python_errors). Source: full-names-2 PR. Confidence: likely (read).
-- [ ] **A call through a trait's name doesn't compile.** `Add.add(a, b)`, `Adds.add(a, b)` for any trait: `run` and `build` say "not compiled yet: the constructor `Adds`"; `a.add(b)` works.
-  Where: compiler.codegen (a `MethodCall` on a trait's name). Source: core-types-by-path PR. Confidence: sure (reproduced on main).
 - [ ] **`view` rewraps a long doc line, so its first round trip changes the definition.** A stored `///` line past the width is written as two; edited back it is stored as two (std.json, std.http, std.agent and 13 compiler modules were re-stored so in the core-types-by-path PR); the second round trip changes nothing.
   Where: compiler.text (doc wrapping), edit. Source: core-types-by-path PR. Confidence: sure.
 - [ ] **A bound with type arguments met through a supertrait or a blanket `impl` is unknown.** `bound_args_met` reads the arguments from the type's own `impl` of the trait or a type parameter's bound on that trait; reached any other way, the call is "could not work out whether `X` implements `Tr[A]`".
@@ -141,17 +139,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: checker / codegen. Source: ledger C16 (#563, #565 partial). Confidence: likely.
 - [ ] **The lint rewrite renames `it` by substitution.** A refinement conjunct that holds a lambda with its own `it`, or that names a variable called like the parameter, would be captured or renamed wrongly when it is moved into a `requires`.
   Where: compiler.lint.fn_shapes (`renamed(c, "it", p.name)`). Source: review checker. Confidence: possible.
-- [ ] **`check` of a `--file` program doesn't type `s.graphemes()`.** std's impl is not in the tables there.
-  Where: checker (file mode). Source: ledger C17 (#453). Confidence: likely.
 - [ ] **A match the syntax check can't type is found only by `verify`.** `match p.op` errors surface only in `verify`.
   Where: checker. Source: ledger C21 (#416). Confidence: likely.
-- [ ] **`build --no-verify` prints no warnings.** Warnings are lost when verification is skipped.
-  Where: build. Source: ledger C24 (#459). Confidence: possible.
 
-- [ ] **Methods of an inherent `impl` that are never called aren't reported.** `impl Shelf { fn never_called(self) -> Int { 3 } }` in a script gives no warning, while an unused function does (`` `takes` is never used``).
-  Where: unused (methods of inherent impls). Source: old IDEAS.md, "Unused definitions"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
-- [ ] **An integer literal in a `Set {}` or `Dict {}` literal given to a typed parameter stays an `Int`.** `takes(Set { 1 })` with `fn takes(s: Set[U8])`: "call to `takes`, argument 1: expected `Set[U8]`, found `Set[Int]`".
-  Where: check (expected types into collection literals). Source: old IDEAS.md, "Integers and floats"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **Narrowing by a proven `ensures`: a field read of a variable bound from an undecided call is an error, and a trait's default method isn't narrowed.** (A match on a method the checker doesn't type is the "Known:" entry above.)
   Where: check (narrowing of results). Source: old IDEAS.md, "Proven ensures narrow the result". Confidence: not rechecked.
 - [ ] **An operator call of two literals is an `Int` where a builtin wants an `I64`.** In the runtime's own check (`main.core_rt_text`), `raw_alloc(1024 * 24)` is refused; a plain function's argument is fine. core.rt writes `raw_alloc(24576)`.
