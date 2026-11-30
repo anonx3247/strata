@@ -4073,6 +4073,8 @@ _Noreturn void strata_overflow(void) {
 // which a C library may change with `setlocale`): only their digits are
 // read, and `strtod` is given no point.
 
+static int split_digits(const char *buf, char digits[32], int *kk);
+
 // The shortest decimal digits that read back as x (x is not 0): x is
 // 0.DIGITS * 10^kk. Returns whether x is negative.
 static int shortest(double x, char digits[32], int *kk) {
@@ -4090,8 +4092,14 @@ static int shortest(double x, char digits[32], int *kk) {
     snprintf(buf, sizeof buf, "%.15e", x);
     if (strtod(buf, NULL) != x) snprintf(buf, sizeof buf, "%.16e", x);
   }
-  // buf is [-]d[.ddd]e[+-]XX: split into its digits and exponent
-  char *p = buf, *out = digits;
+  return split_digits(buf, digits, kk);
+}
+
+// buf is [-]d[.ddd]e[+-]XX: its digits, without trailing zeros, and kk, for
+// 0.DIGITS * 10^kk. Returns whether it is negative.
+static int split_digits(const char *buf, char digits[32], int *kk) {
+  const char *p = buf;
+  char *out = digits;
   int neg = *p == '-';
   if (neg) p++;
   while (*p != 'e') {
@@ -4107,11 +4115,45 @@ static int shortest(double x, char digits[32], int *kk) {
 
 // The shortest digits that read back the same, laid out as JSON writers
 // do: 1.0, 0.1, 1e+21, 1.5e-7.
+static Str *show_digits(int neg, const char *digits, int kk);
+
 Str *strata_show_float(double x) {
   char digits[32];
   if (x == 0) return str_c(signbit(x) ? "-0.0" : "0.0");
   int kk;
   int neg = shortest(x, digits, &kk);
+  return show_digits(neg, digits, kk);
+}
+
+// x rounded to the float format of `precision` significant bits (24: F32,
+// 11: F16, 8: BF16), ties to even.
+static double round_to_format(double x, int64_t precision) {
+  if (precision == 24) return (float)x;
+  if (precision == 11) return (double)(_Float16)x;
+  float f = (float)x;
+  uint32_t b;
+  memcpy(&b, &f, 4);
+  b = (b + 0x7FFFu + ((b >> 16) & 1u)) & 0xFFFF0000u;
+  memcpy(&f, &b, 4);
+  return f;
+}
+
+// An F32, F16 or BF16 (x, of `precision` significant bits) as
+// `strata_show_float` shows a Float: the shortest digits that read back as
+// x in its format.
+Str *strata_show_narrow(double x, int64_t precision) {
+  if (x == 0) return str_c(signbit(x) ? "-0.0" : "0.0");
+  char buf[64], digits[32];
+  for (int prec = 0; prec < 17; prec++) {
+    snprintf(buf, sizeof buf, "%.*e", prec, x);
+    if (round_to_format(strtod(buf, NULL), precision) == x) break;
+  }
+  int kk;
+  int neg = split_digits(buf, digits, &kk);
+  return show_digits(neg, digits, kk);
+}
+
+static Str *show_digits(int neg, const char *digits, int kk) {
   int len = (int)strlen(digits);
   int k = kk - len;
   char res[128], *r = res;
