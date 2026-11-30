@@ -15,6 +15,8 @@ pub type UnknownReason =
   | SolverFailed { pub message: String }
   | NoRungAsked
   | KeptUnknown
+  | NotEncoded { pub reason: String }
+  | NeedsKernel
 
 /// What `verify` found for one obligation.
 pub type Verdict =
@@ -89,6 +91,8 @@ pub fn verdict_text(_verdict: Verdict) -> String {
       SolverFailed { message } => f"unknown: the solver failed ({message})",
       NoRungAsked => "unknown: no rung was asked",
       KeptUnknown => "unknown, as before",
+      NotEncoded { reason: why } => f"unknown: not encoded ({why})",
+      NeedsKernel => "unknown: its written proof goes to the kernel",
     },
     FailedProof { step, goal } => f"failed proof at `{step}`, goal {goal}",
   }

@@ -1,8 +1,8 @@
 //! The `verify` command's own part (SPEC.md 8.2): its options, each obligation up the ladder, a line for each verdict with its rung, the count for each verdict, and what `--require proven` accepts.
 
-use terms.{Terms, well_formed}
+use smt_terms.{Terms}
 
-use verdict.{Verdict, Proven, ProvenIfItEnds, Refuted, Fuzzed, Unknown, FailedProof, Rung, Static, Solver, Kernel, SolverFailed, verdict_text, is_proven}
+use verdict.{Proven, ProvenIfItEnds, Refuted, Fuzzed, Unknown, FailedProof, Rung, Static, Solver, Kernel, SolverFailed, NotEncoded, verdict_text, is_proven}
 
 use proof_cache.{ProofCache}
 
@@ -59,10 +59,14 @@ pub fn read_options(_arguments: List[String]) -> Result[Options, String] {
 
 /// Each obligation up the ladder, in order. An `ensures` proven in a definition whose termination obligation is not proven is proven if it ends. An obligation whose terms the store lacks is unknown, with that reason.
 pub fn verify_stated(_settings: Settings, mut _terms: Terms, mut _cache: ProofCache, _stated: List[Stated]) -> List[Line]
-  requires well_formed(_terms) && _settings.budget > 0 {
+  requires _settings.budget > 0 {
   mut decided: List[Line] = []
   for stated in _stated {
-    outcome := match decide(_settings, mut _terms, mut _cache, stated.obligation) {
+    outcome := match stated.blocked {
+      Some(reason) => Ok(Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: NotAsked }),
+      None => decide(_settings, mut _terms, mut _cache, stated.obligation),
+    }
+    settled := match outcome {
       Ok(reached) => reached,
       Err(_) => Outcome {
         verdict: Unknown { reason: SolverFailed { message: "the obligation names a term its store lacks" } },
@@ -73,8 +77,8 @@ pub fn verify_stated(_settings: Settings, mut _terms: Terms, mut _cache: ProofCa
       definition: stated.obligation.definition,
       node: stated.obligation.node,
       kind: stated.kind,
-      outcome,
-      finding: vacuity_finding(stated.kind, outcome.verdict),
+      outcome: settled,
+      finding: vacuity_finding(stated.kind, settled.verdict),
     }
     mut decided.push(line)
   }

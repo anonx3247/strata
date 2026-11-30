@@ -1,8 +1,8 @@
 //! The ladder for one obligation (SPEC.md 8.2, 8.7): the kept verdict when its code hash and stamp stand, else rung 1, else rung 2, by the kept core first when one stamp changed.
 
-use terms.{Terms, TermError, NoSuchTerm, has_term, well_formed}
+use smt_terms.{Terms, TermError, NoSuchTerm, has_term}
 
-use facts.{Fact, Obligation, assertions_of, fact_name, goal_name, origin_stamps, stamped_origin}
+use facts.{Obligation, assertions_of, fact_name, goal_name, origin_stamps, stamped_origin}
 
 use solver.{ModelValue, ask}
 
@@ -13,7 +13,7 @@ use verdict.{
 
 use proof_cache.{
   ProofCache, CachedVerdict, CachedKind, CachedProven, CachedProvenIfItEnds, CachedRefuted, CachedFuzzed, CachedUnknown, CachedFailedProof,
-  Lookup, Reuse, Replay, Fresh, look_up, record, entry_for,
+  Lookup, Reuse, Replay, look_up, record, entry_for,
 }
 
 use static_rung.{World, StaticProven, StaticRefuted, PassedUp, static_answer}
@@ -89,6 +89,7 @@ fn keep(mut _cache: ProofCache, _obligation: Obligation, _verdict: Verdict) {
     code_hash: _obligation.code_hash,
     stamp: _obligation.stamp,
     node: _obligation.node,
+    part: _obligation.part,
     kind,
     rung,
     core,
@@ -139,6 +140,7 @@ pub fn kept_for(_settings: Settings, _cache: ProofCache, _obligation: Obligation
     code_hash: _obligation.code_hash,
     stamp: _obligation.stamp,
     node: _obligation.node,
+    part: _obligation.part,
     origins: origin_stamps(_obligation.facts),
   )
   match found {
@@ -161,7 +163,7 @@ pub fn kept_for(_settings: Settings, _cache: ProofCache, _obligation: Obligation
 
 /// One obligation up the ladder. A verdict is kept in the cache whenever a rung gave it.
 pub fn decide(_settings: Settings, mut _terms: Terms, mut _cache: ProofCache, _obligation: Obligation) -> Result[Outcome, TermError]
-  requires well_formed(_terms) && _settings.budget > 0 {
+  requires _settings.budget > 0 {
   if !has_term(_terms, _obligation.goal) {
     return Err(NoSuchTerm { id: _obligation.goal })
   }
@@ -238,7 +240,7 @@ law only_the_named_rung_stands(settings: Settings, cache: ProofCache, obligation
 /// A verdict from the cache is the one kept for this code hash and stamp (SPEC.md 8.11, `cache_exact`).
 law kept_verdicts_are_for_this_code(settings: Settings, cache: ProofCache, obligation: Obligation)
   holds match kept_for(settings, cache, obligation).0 {
-    Some(_) => match entry_for(cache, definition: obligation.definition, node: obligation.node) {
+    Some(_) => match entry_for(cache, definition: obligation.definition, node: obligation.node, part: obligation.part) {
       Some(entry) => entry.code_hash == obligation.code_hash && entry.stamp == obligation.stamp && cache.prover == settings.prover,
       None => false,
     },

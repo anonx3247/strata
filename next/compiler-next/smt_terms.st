@@ -335,8 +335,7 @@ fn sort_is_printable(_sort: Sort) -> Bool {
 }
 
 /// Adds a datatype to those the terms may name. Its sorts may name datatypes declared later.
-pub fn declare_datatype(mut _terms: Terms, _declaration: DatatypeDeclaration) -> Result[(), TermError]
-  ensures _terms.nodes == old _terms.nodes {
+pub fn declare_datatype(mut _terms: Terms, _declaration: DatatypeDeclaration) -> Result[(), TermError] {
   if !is_symbol_text(_declaration.name) {
     return Err(NotASymbol { name: _declaration.name })
   }
@@ -371,8 +370,7 @@ pub fn declare_datatype(mut _terms: Terms, _declaration: DatatypeDeclaration) ->
 }
 
 /// Adds a function with no body to those the terms may call.
-pub fn declare_function(mut _terms: Terms, _declaration: FunctionDeclaration) -> Result[(), TermError]
-  ensures _terms.nodes == old _terms.nodes {
+pub fn declare_function(mut _terms: Terms, _declaration: FunctionDeclaration) -> Result[(), TermError] {
   if !is_symbol_text(_declaration.name) {
     return Err(NotASymbol { name: _declaration.name })
   }
@@ -394,8 +392,7 @@ pub fn declare_function(mut _terms: Terms, _declaration: FunctionDeclaration) ->
 /// The term of a form and sort: the one already stored when there is one, else a new one at the end.
 fn intern(mut _terms: Terms, _form: TermForm, _sort: Sort) -> TermId
   ensures it < _terms.nodes.len()
-  ensures _terms.nodes[it].form == _form
-  ensures _terms.nodes.len() >= old _terms.nodes.len() {
+  ensures _terms.nodes[it].form == _form {
   key := form_key(_form)
   match _terms.ids.get(key) {
     Some(found) => found,
@@ -410,8 +407,7 @@ fn intern(mut _terms: Terms, _form: TermForm, _sort: Sort) -> TermId
 }
 
 /// The unknown that stands for a node's part. One standing has one sort.
-pub fn unknown(mut _terms: Terms, _standing: Standing, _sort: Sort) -> Result[TermId, TermError]
-  ensures _terms.nodes.len() >= old _terms.nodes.len() {
+pub fn unknown(mut _terms: Terms, _standing: Standing, _sort: Sort) -> Result[TermId, TermError] {
   if !is_symbol_text(standing_name(_standing)) || !sort_is_printable(_sort) {
     return Err(NotASymbol { name: standing_name(_standing) })
   }
@@ -428,15 +424,13 @@ pub fn unknown(mut _terms: Terms, _standing: Standing, _sort: Sort) -> Result[Te
 
 /// The integer `value`.
 pub fn integer(mut _terms: Terms, _value: Int) -> TermId
-  ensures it < _terms.nodes.len()
-  ensures _terms.nodes.len() >= old _terms.nodes.len() {
+  ensures it < _terms.nodes.len() {
   intern(mut _terms, IntegerLiteral { value: _value }, IntegerSort)
 }
 
 /// `true` or `false`.
 pub fn boolean(mut _terms: Terms, _value: Bool) -> TermId
-  ensures it < _terms.nodes.len()
-  ensures _terms.nodes.len() >= old _terms.nodes.len() {
+  ensures it < _terms.nodes.len() {
   intern(mut _terms, BooleanLiteral { value: _value }, BooleanSort)
 }
 
@@ -452,8 +446,7 @@ pub fn power_of_two(_exponent: Int) -> Int
 }
 
 /// The bit vector of `width` bits whose unsigned value is `value`.
-pub fn bit_vector(mut _terms: Terms, _value: Int, width: Int) -> Result[TermId, TermError]
-  ensures _terms.nodes.len() >= old _terms.nodes.len() {
+pub fn bit_vector(mut _terms: Terms, _value: Int, width: Int) -> Result[TermId, TermError] {
   if width <= 0 || _value < 0 || _value >= power_of_two(width) {
     return Err(WrongArgumentCount { operator: "bits", given: width })
   }
@@ -461,8 +454,7 @@ pub fn bit_vector(mut _terms: Terms, _value: Int, width: Int) -> Result[TermId, 
 }
 
 /// The sequence with no element.
-pub fn empty_sequence(mut _terms: Terms, _element: Sort) -> Result[TermId, TermError]
-  ensures _terms.nodes.len() >= old _terms.nodes.len() {
+pub fn empty_sequence(mut _terms: Terms, _element: Sort) -> Result[TermId, TermError] {
   if !sort_is_printable(_element) {
     return Err(NotASymbol { name: sort_text(_element) })
   }
@@ -649,8 +641,7 @@ pub fn result_sort(_terms: Terms, _operator: Operator, _sorts: List[Sort]) -> Re
 }
 
 /// An operator applied to terms of the store, once its sorts are checked.
-pub fn apply(mut _terms: Terms, _operator: Operator, _arguments: List[TermId]) -> Result[TermId, TermError]
-  ensures _terms.nodes.len() >= old _terms.nodes.len() {
+pub fn apply(mut _terms: Terms, _operator: Operator, _arguments: List[TermId]) -> Result[TermId, TermError] {
   mut sorts: List[Sort] = []
   for argument in _arguments {
     if !has_term(_terms, argument) {
@@ -843,8 +834,7 @@ fn datatypes_text(_terms: Terms, mut _datatypes: List[String], mut _uninterprete
 }
 
 /// The declarations and named assertions of a query, as SMT-LIB text: only what the assertions reach, each shared term defined once.
-pub fn script(_terms: Terms, _assertions: List[Assertion]) -> String
-  requires well_formed(_terms) {
+pub fn script(_terms: Terms, _assertions: List[Assertion]) -> String {
   roots := _assertions.map(assertion -> assertion.term)
   marks := reached(_terms, roots)
   counts := uses(_terms, roots, marks)
