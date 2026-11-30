@@ -27,10 +27,10 @@ if [ "$from" -le 1 ]; then
 fi
 if [ "$from" -le 2 ]; then
   echo "next2: next1 builds compiler-next through LLVM"
-  run "${CAP:-6000}" 900 "$out/next1" build "$source" --core "$core" --backend llvm --runtime "$runtime" -o "$out/next2" > "$out/next2.log" 2>&1 || { head -30 "$out/next2.log"; exit 1; }
+  run "${CAP:-4500}" 900 "$out/next1" build "$source" --core "$core" --backend llvm --runtime "$runtime" -o "$out/next2" > "$out/next2.log" 2>&1 || { head -30 "$out/next2.log"; exit 1; }
 fi
 echo "next3: next2 builds compiler-next through LLVM"
-run "${CAP:-6000}" 900 "$out/next2" build "$source" --core "$core" --backend llvm --runtime "$runtime" -o "$out/next3" > "$out/next3.log" 2>&1 || { head -30 "$out/next3.log"; exit 1; }
+run "${CAP:-4500}" 900 "$out/next2" build "$source" --core "$core" --backend llvm --runtime "$runtime" -o "$out/next3" > "$out/next3.log" 2>&1 || { head -30 "$out/next3.log"; exit 1; }
 if cmp -s "$out/next2.ll" "$out/next3.ll"; then
   echo "fixed point: next2.ll and next3.ll are the same ($(wc -c < "$out/next2.ll") bytes)"
 else
