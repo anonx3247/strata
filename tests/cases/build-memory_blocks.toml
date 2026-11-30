@@ -1,0 +1,38 @@
+# `arena { … }` and `frozen e as name { … }` as blocks (SPEC.md 10.3,
+# 10.4): continue, break and return out of them, outer mut variables
+# assigned and changed in place inside, an arena awaiting a task and
+# nesting, tasks reading a frozen value, a value reached twice frozen once;
+# captures shared by their scope (STRATA_SHARE_CAPTURES=on); in check mode
+# (every arena's objects marked freed when it ends, so a later use stops the
+# program), with arenas off, and on the JIT
+
+[[step]]
+save = "blocks.strata"
+from = "blocks.st"
+
+[[step]]
+strata = ["build", "blocks.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+stdout = "(2, [\"a!\", \"b!\"], \"bbb\")\nbcbc\n10340\n(1482, [\"t0\", \"t1\", \"t2\"], \"t0\")\n6\nsite!\n1526\n3506\n292\n"
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "(2, [\"a!\", \"b!\"], \"bbb\")\nbcbc\n10340\n(1482, [\"t0\", \"t1\", \"t2\"], \"t0\")\n6\nsite!\n1526\n3506\n292\n"
+
+[[step]]
+run = ["./prog"]
+env = { STRATA_SHARE_CAPTURES = "on" }
+memory = true
+stdout = "(2, [\"a!\", \"b!\"], \"bbb\")\nbcbc\n10340\n(1482, [\"t0\", \"t1\", \"t2\"], \"t0\")\n6\nsite!\n1526\n3506\n292\n"
+
+[[step]]
+run = ["./prog"]
+env = { STRATA_ARENAS = "off" }
+stdout = "(2, [\"a!\", \"b!\"], \"bbb\")\nbcbc\n10340\n(1482, [\"t0\", \"t1\", \"t2\"], \"t0\")\n6\nsite!\n1526\n3506\n292\n"
+
+[[step]]
+strata = ["run", "blocks.strata"]
+stdout = "(2, [\"a!\", \"b!\"], \"bbb\")\nbcbc\n10340\n(1482, [\"t0\", \"t1\", \"t2\"], \"t0\")\n6\nsite!\n1526\n3506\n292\n"
