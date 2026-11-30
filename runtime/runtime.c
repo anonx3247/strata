@@ -40,6 +40,28 @@
 #include <unistd.h>
 #endif  // STRATA_WASM
 
+#ifndef STRATA_WASM
+// How many of the runtime's locks this thread holds. A fault or crash while
+// it holds one is the runtime's own: containing it (a test's trap, a fuzz
+// case) would take a lock again and wait on itself, so it ends the process
+// (`crash_under_lock`).
+static _Thread_local int locks_held;
+
+static inline int counted_lock(pthread_mutex_t *m) {
+  int e = pthread_mutex_lock(m);
+  if (e == 0) locks_held++;
+  return e;
+}
+
+static inline int counted_unlock(pthread_mutex_t *m) {
+  locks_held--;
+  return pthread_mutex_unlock(m);
+}
+
+#define pthread_mutex_lock counted_lock
+#define pthread_mutex_unlock counted_unlock
+#endif
+
 // A string: its length in bytes, then its UTF-8 bytes (not NUL-terminated).
 // String literals are laid out the same way as constants in the IR.
 typedef struct {
@@ -1842,7 +1864,20 @@ static char *panic_stack(void);
 // file descriptor, the end of the process, a thread that only waits.
 char *strata_task_origin(void) { return task_origin; }
 
+static void print_stack(void);
+
+// A fault or crash in the runtime while this thread holds one of its locks:
+// said, with the stack, and the process ends.
+static void crash_under_lock(const char *what) {
+  if (locks_held <= 0) return;
+  fflush(stdout);
+  fprintf(stderr, "crash in strata's runtime (%s) while it holds %d of its locks:\n", what, locks_held);
+  print_stack();
+  abort();
+}
+
 void strata_contain_fault(int64_t kind, Str *msg) {
+  crash_under_lock("a fault");
   // (a test's tasks stop, rather than wait for what won't come; a
   // supervised task's panic is kept for its result)
   if (contained && contained->supervised) record_panic(contained, (int32_t)kind & 255, msg, (kind & 256) ? strdup("") : panic_stack());
@@ -1890,6 +1925,7 @@ static _Noreturn void fault_at(int32_t kind, Str *msg, char *task_stack) {
   }
   free(task_stack);
   if (RS->trap) {
+    crash_under_lock("a fault");
     // (a test's tasks stop, rather than wait for what won't come; a
     // supervised task's panic is kept for its result)
     if (contained && contained->supervised) record_panic(contained, kind & 255, msg, (kind & 256) ? strdup("") : panic_stack());
@@ -5399,6 +5435,10 @@ static char **prog_argv;
 void strata_init(int32_t argc, char **argv);
 static void on_segv(int sig, siginfo_t *info, void *ctx) {
   char *at = info->si_addr;
+  if (locks_held > 0) {
+    signal(SIGABRT, SIG_DFL);
+    crash_under_lock(sig == SIGBUS ? "signal SIGBUS" : "signal SIGSEGV");
+  }
   if (stack_hi && at < stack_hi && at >= stack_lo - 65536) strata_fault(6, str_c("stack overflow (recursion too deep)"));
   // a crash in a fuzz case (`verify` running a function in the compiler's
   // own process): the case ends, not the compiler, which reads "crash" as
