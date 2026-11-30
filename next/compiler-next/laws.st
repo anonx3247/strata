@@ -504,6 +504,10 @@ fn type_problem(_known: Known, _declared: Expression) -> String {
 
 fn is_binder(_node: Node) -> Bool {
   match _node {
+    StatementNode(statement) => match statement {
+      tree.Lemma { .. } => true,
+      _ => false,
+    },
     PatternNode(pattern) => match pattern.form {
       tree.Binding { .. } => true,
       _ => false,

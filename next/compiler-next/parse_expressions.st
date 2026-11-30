@@ -1556,9 +1556,9 @@ pub fn parse_type_parameters(
     given := expect_identifier(mut _p, "a type parameter's name")!
     mut bounds: List[WrittenExpression] = []
     if accept_punctuation(mut _p, ":") {
-      mut bounds.push(parse_named_type(mut _p)!)
+      mut bounds.push(parse_bound(mut _p)!)
       while accept_punctuation(mut _p, "+") {
-        mut bounds.push(parse_named_type(mut _p)!)
+        mut bounds.push(parse_bound(mut _p)!)
       }
     }
     mut default: Option[WrittenExpression] = None
@@ -1582,53 +1582,14 @@ pub fn parse_type_parameters(
   parameters
 }
 
-/// `Name`, `module.Name`, each with type arguments in brackets that touch it.
-pub fn parse_named_type(mut _p: Parser) -> Result[WrittenExpression, ParseError] {
-  position := here(_p)
-  first := expect_identifier(mut _p, "a type's name")!
-  mut value := name(position, first)
-  while at_punctuation(_p, ".") && identifier_ahead(_p, 1) {
-    advance(mut _p)
-    member := expect_identifier(mut _p, "a name")!
-    value = expression(
-      position,
-      WrittenMember { base: value, name: member },
-    )
+/// A type parameter's bound: a trait with its type arguments, or an open
+/// record, `{ total: Cents, .. }` (SPEC.md 6.7).
+fn parse_bound(mut _p: Parser) -> Result[WrittenExpression, ParseError] {
+  if at_punctuation(_p, "{") {
+    parse_type(mut _p)
+  } else {
+    parse_named_type(mut _p)
   }
-  if at_punctuation(_p, "[") && touching(_p) {
-    advance(mut _p)
-    items := parse_type_arguments(mut _p)!
-    value = expression(position, WrittenBracket { base: value, items })
-  }
-  value
-}
-
-/// The arguments of a type application, after its `[` and through its `]`:
-/// each a type, or a value where its tokens are no whole type.
-pub fn parse_type_arguments(
-  mut _p: Parser,
-) -> Result[List[WrittenExpression], ParseError] {
-  was := enter(mut _p)
-  mut items: List[WrittenExpression] = []
-  while !at_punctuation(_p, "]") {
-    mut attempt := _p
-    read := parse_type(mut attempt)
-    match read {
-      Ok(item) => if at_punctuation(attempt, ",") || at_punctuation(attempt, "]") {
-        _p = attempt
-        mut items.push(item)
-      } else {
-        mut items.push(parse_expression_here(mut _p)!)
-      },
-      Err(_) => mut items.push(parse_expression_here(mut _p)!),
-    }
-    if !accept_punctuation(mut _p, ",") {
-      break
-    }
-  }
-  pass_punctuation(mut _p, "]")!
-  mut _p.head = was
-  items
 }
 
 /// A type: sums, with `A ! E` splitting the whole at most once.
@@ -1712,6 +1673,55 @@ fn parse_type_atom(mut _p: Parser) -> Result[WrittenExpression, ParseError] {
     },
     _ => unexpected(_p, "a type"),
   }
+}
+
+/// `Name`, `module.Name`, each with type arguments in brackets that touch it.
+pub fn parse_named_type(mut _p: Parser) -> Result[WrittenExpression, ParseError] {
+  position := here(_p)
+  first := expect_identifier(mut _p, "a type's name")!
+  mut value := name(position, first)
+  while at_punctuation(_p, ".") && identifier_ahead(_p, 1) {
+    advance(mut _p)
+    member := expect_identifier(mut _p, "a name")!
+    value = expression(
+      position,
+      WrittenMember { base: value, name: member },
+    )
+  }
+  if at_punctuation(_p, "[") && touching(_p) {
+    advance(mut _p)
+    items := parse_type_arguments(mut _p)!
+    value = expression(position, WrittenBracket { base: value, items })
+  }
+  value
+}
+
+/// The arguments of a type application, after its `[` and through its `]`:
+/// each a type, or a value where its tokens are no whole type.
+pub fn parse_type_arguments(
+  mut _p: Parser,
+) -> Result[List[WrittenExpression], ParseError] {
+  was := enter(mut _p)
+  mut items: List[WrittenExpression] = []
+  while !at_punctuation(_p, "]") {
+    mut attempt := _p
+    read := parse_type(mut attempt)
+    match read {
+      Ok(item) => if at_punctuation(attempt, ",") || at_punctuation(attempt, "]") {
+        _p = attempt
+        mut items.push(item)
+      } else {
+        mut items.push(parse_expression_here(mut _p)!)
+      },
+      Err(_) => mut items.push(parse_expression_here(mut _p)!),
+    }
+    if !accept_punctuation(mut _p, ",") {
+      break
+    }
+  }
+  pass_punctuation(mut _p, "]")!
+  mut _p.head = was
+  items
 }
 
 /// `(mut a: A, B) -> C`: an unnamed parameter is named by its place, `_0`,
@@ -2526,6 +2536,14 @@ fn parse_proof_form(
     return WrittenEvaluate {
       value: expression(position, WrittenIf { condition, then, otherwise }),
     }
+  }
+  if accept_keyword(mut _p, "assert") {
+    condition := parse_expression_here(mut _p)!
+    mut proof: Option[WrittenExpression] = None
+    if accept_keyword(mut _p, "by") {
+      proof = Some(parse_proof(mut _p, _in_calc)!)
+    }
+    return WrittenAssert { condition, proof }
   }
   if accept_keyword(mut _p, "simplify") {
     once_ := accept_keyword(mut _p, "once")

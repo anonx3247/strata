@@ -21,7 +21,7 @@ MODULES = [
     "tree", "token", "written", "program", "lex",
     "parse_cursor", "sugar", "parse_expressions", "parse",
     "walk", "number", "world", "read", "builtin_keys", "types", "patterns",
-    "state", "infer", "declare", "settle", "elaborate", "laws", "dump",
+    "state", "purity", "infer", "declare", "settle", "elaborate", "laws", "dump",
     "print_scope", "sugar_readers", "layout", "print_expressions", "print",
     "bytes", "sha256", "nodes", "node_writer", "file_layout", "encode",
     "decode", "hashes", "evidence",
@@ -654,7 +654,19 @@ def port_function(item, head, report, module, state):
         elif token.kind == "mark" and token.text in CLOSE:
             depth -= 1
     kinds = contexts(item, body_open)
-    tokens = rename_names(item, set(parameters), kinds, range(open_index, close), report, module)
+    declared = set(range(open_index, close))
+    parameters = set(parameters)
+    # a lambda's typed parameters are named ones too: `(text: String) -> …`
+    for index in range(close + 1, len(item)):
+        if item[index].text == "(" and item[index].kind == "mark":
+            end = matching(item, index)
+            if end + 1 < len(item) and item[end + 1].text == "->":
+                names, _ = parameter_names(item, index)
+                if names and body_open is not None and index > body_open \
+                        and item[index - 1].text in ("=", ":=", "(", ",", "=>", "{"):
+                    parameters |= set(names)
+                    declared |= set(range(index, end))
+    tokens = rename_names(item, parameters, kinds, declared, report, module)
     kept = []
     for index, token in enumerate(tokens):
         if token.text == "let" and token.kind == "name" and index > close \
@@ -795,6 +807,15 @@ def settle_shapes(tokens, state, report):
             continue
         before = tokens[index - 1].text if index else ""
         after = tokens[index + 1] if index + 1 < len(tokens) else Token("end", "", "")
+        if before == "." and index >= 3 and tokens[index - 2].text in MODULES \
+                and tokens[index - 3].text == "is" and after.text not in ("(", "{"):
+            shape = tables.members.get(token.text, {}).get(tokens[index - 2].text)
+            if isinstance(shape, int):
+                token.text += "(" + ", ".join(["_"] * shape) + ")"
+            elif isinstance(shape, list):
+                tokens[index - 2].text = "(" + tokens[index - 2].text
+                token.text += " { .. })"
+            continue
         if before == "." or after.text in ("(", "{", "[", ".") and not (after.text == "{" and after.space and before == "is"):
             if not (after.text == "{" and before == "is"):
                 continue

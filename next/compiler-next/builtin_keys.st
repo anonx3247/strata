@@ -54,6 +54,12 @@ pub type CoreKeys = {
   pub floats: List[Key],
   pub range_inclusive_type: Key,
   pub debug_text: OperatorMethod,
+  // the trait every capability trait is under
+  pub capability: Key,
+  // `Iterable` and `Iterator`: what `for` goes through
+  pub iterable: Key,
+  pub iterator: Key,
+  pub hash: OperatorMethod,
   pub add: OperatorMethod,
   pub subtract: OperatorMethod,
   pub multiply: OperatorMethod,
@@ -122,6 +128,10 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
   ]
   range_inclusive_type := lookup(_world, "collections", "RangeInclusive", mut missing)
   debug_text := find_method(_world, "text", "Debug", "debug", mut missing)
+  capability := lookup(_world, "resource", "Capability", mut missing)
+  iterable := lookup(_world, "iter", "Iterable", mut missing)
+  iterator := lookup(_world, "iter", "Iterator", mut missing)
+  hash := find_method(_world, "numbers", "Hash", "hash", mut missing)
   type_of_types := lookup(_world, "types", "Type", mut missing)
   never := lookup(_world, "types", "Never", mut missing)
   bool := lookup(_world, "types", "Bool", mut missing)
@@ -197,6 +207,10 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     floats,
     range_inclusive_type,
     debug_text,
+    capability,
+    iterable,
+    iterator,
+    hash,
     add,
     subtract,
     multiply,

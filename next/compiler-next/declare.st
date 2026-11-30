@@ -45,6 +45,7 @@ use tree.{
 }
 
 use written.{
+  WrittenBlock,
   WrittenDefinition,
   WrittenFunction,
   WrittenExtern,
@@ -83,6 +84,7 @@ use world.{
   TraitEntry,
   substitute,
   AtomPayload,
+  generic_arguments,
   TypeRecord,
   TypeSum,
   TypeFunction,
@@ -91,6 +93,9 @@ use world.{
   structural_id,
   DistinctShape,
   RecordShape,
+  Bound,
+  TraitBound,
+  RecordBound,
 }
 
 use types.{empty_solver}
@@ -121,7 +126,16 @@ use state.{
   variable,
 }
 
-use infer.{Typed, type_node, check, infer, finish_types, unit, close_unknowns}
+use infer.{
+  Typed,
+  type_node,
+  check,
+  infer,
+  finish_types,
+  unit,
+  is_capability,
+  close_unknowns,
+}
 
 use settle.{SettleContext, settle_node, settle_type}
 
@@ -143,6 +157,9 @@ pub type BodyJob = {
   pub result: Type,
   // a law's proof: its steps are stored, and it gives no value
   pub is_proof: Bool,
+  pub position: Int,
+  // a trait's or an impl's method, whose signature is fixed: a capability it never uses is no problem
+  pub fixed_signature: Bool,
 }
 
 /// A function's interface: its type parameters, parameters, result and
@@ -318,6 +335,19 @@ fn function_interface(
       )
       stored_type_parameters := type_parameters(mut _state, written_type_parameters, false)
       stored_parameters := parameters(mut _state, written_parameters)
+      if _written.name == "main"
+        && _method < 0
+        && _state.module_scope.path.path == ["main"] {
+        for parameter in written_parameters {
+          if parameter.mode != Capability {
+            report(
+              mut _state,
+              parameter.position,
+              f"`main` takes capabilities, which the runtime gives it: `{parameter.name}` is none",
+            )
+          }
+        }
+      }
       typed_result := type_node(mut _state, result)
       if len(result_names) > 0 {
         match typed_result.expression.form {
@@ -398,6 +428,8 @@ fn function_interface(
             locals,
             result: settle_type(context, typed_result._type),
             is_proof: false,
+            position: _written.position,
+            fixed_signature: _method >= 0,
           })
         },
         None => None,
@@ -432,8 +464,8 @@ fn function_interface(
   }
 }
 
-/// A definition's type parameters. Bounds are not built; a default is read
-/// only where `defaults` allows one (a trait's).
+/// A definition's type parameters, each with its bounds: traits, or an open
+/// record. A default is read only where `defaults` allows one (a trait's).
 fn type_parameters(
   mut _state: State,
   _written: List[WrittenTypeParameter],
@@ -454,21 +486,44 @@ fn type_parameters(
         f"`{parameter.name}` is already a type parameter here",
       )
     }
-    if len(parameter.bounds) > 0 {
-      not_built(
-        mut _state,
-        parameter.position,
-        "bounds on a type parameter",
-      )
-    }
     declared_value := kind_type(_state)
-    form := Global { key: _state.core.type_of_types }
+    form_2 := Global { key: _state.core.type_of_types }
     declared := make(
       mut _state,
       parameter.position,
       declared_value,
-      form,
+      form_2,
     )
+    mut stored_bounds: List[Expression] = []
+    mut bounds: List[Bound] = []
+    for bound in parameter.bounds {
+      match bound.form {
+        WrittenRecordType { open, .. } => {
+          typed := type_node(mut _state, bound)
+          if !open {
+            report(
+              mut _state,
+              bound.position,
+              "a record bound is open: write `..` after its fields",
+            )
+          }
+          mut stored_bounds.push(typed.expression)
+          mut bounds.push(RecordBound { _type: typed._type })
+        },
+        _ => match trait_use(mut _state, bound) {
+          Some(used) => {
+            mut stored_bounds.push(used.node)
+            mut bounds.push(
+              TraitBound {
+                _trait: used.key,
+                arguments: used.arguments,
+              },
+            )
+          },
+          None => (),
+        },
+      }
+    }
     default := match parameter.default {
       Some(written_default) => if _defaults {
         Some(type_node(mut _state, written_default).expression)
@@ -484,13 +539,13 @@ fn type_parameters(
     }
     index := count_node(mut _state)
     mut _state.generics.push(
-      GenericBinder { name: parameter.name, binder: index },
+      GenericBinder { name: parameter.name, binder: index, bounds },
     )
     name_node(mut _state, index, parameter.name)
     mut stored.push(
       TypeParameter {
         _type: declared,
-        bounds: [],
+        bounds: stored_bounds,
         variance: Invariant,
         default,
       },
@@ -501,6 +556,66 @@ fn type_parameters(
 
 fn kind_type(_state: State) -> Type {
   TypeNamed { key: _state.core.type_of_types, arguments: [] }
+}
+
+fn trait_use(mut _state: State, _written: WrittenExpression) -> Option[TraitUse] {
+  base := match _written.form {
+    WrittenBracket { base: applied, .. } => applied,
+    _ => _written,
+  }
+  entry: Option[Entry] = match base.form {
+    WrittenName { name } => find_global(mut _state, name),
+    WrittenMember { base: module_written, name } => match module_written.form {
+      WrittenName { name: module_name } => match find_module(mut _state, module_name) {
+        Some(module) => find_in_module(mut _state, _written.position, module, name),
+        None => None,
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+  match entry {
+    Some(found) => {
+      if found.kind != TraitEntry {
+        report(mut _state, _written.position, "this names no trait")
+        return None
+      }
+      declared_value := kind_type(_state)
+      generic := make(
+        mut _state,
+        base.position,
+        declared_value,
+        Global { key: found.key },
+      )
+      match _written.form {
+        WrittenBracket { items, .. } => {
+          mut nodes: List[Expression] = []
+          mut arguments: List[Type] = []
+          for item in items {
+            typed := type_node(mut _state, item)
+            mut nodes.push(typed.expression)
+            mut arguments.push(typed._type)
+          }
+          declared_value_2 := kind_type(_state)
+          TraitUse { key: found.key, node: make(
+            mut _state,
+            _written.position,
+            declared_value_2,
+            TypeApplication { generic, arguments: nodes },
+          ), arguments }
+        },
+        _ => TraitUse { key: found.key, node: generic, arguments: [] },
+      }
+    },
+    None => {
+      report(
+        mut _state,
+        _written.position,
+        "no such trait is in scope",
+      )
+      None
+    },
+  }
 }
 
 /// A function's, test's or law's parameters, each brought into scope as it is
@@ -579,6 +694,23 @@ fn parameters(
         "a `comptime` parameter",
       )
     }
+    if _state.expressions && !is_self {
+      holds_ := is_capability(_state, typed._type)
+      if parameter.mode == Capability && !holds_ {
+        message := f"`cap` marks a capability, and `{show(_state, typed._type)}` is none: its type implements no trait under `Capability`"
+        report(
+          mut _state,
+          parameter.position,
+          message,
+        )
+      } else if parameter.mode != Capability && holds_ {
+        report(
+          mut _state,
+          parameter.position,
+          f"`{parameter.name}` is a capability: declare it `cap {parameter.name}`",
+        )
+      }
+    }
     default := match parameter.default {
       Some(written_default) => if _state.expressions {
         Some(check(mut _state, written_default, typed._type))
@@ -627,6 +759,7 @@ fn contracts(
   if !_state.expressions {
     return stored
   }
+  mut _state.in_contract = true
   for contract in _written {
     mark := len(_state.locals)
     form := match contract.form {
@@ -659,6 +792,7 @@ fn contracts(
     _ := count_node(mut _state)
     mut stored.push(Contract { _assumed: contract._assumed, form })
   }
+  mut _state.in_contract = false
   stored
 }
 
@@ -906,6 +1040,13 @@ fn field_node(mut _state: State, _field: WrittenField, _id: Id) -> Field {
     _field.name,
   )
   typed := type_node(mut _state, _field._type)
+  if _state.expressions && is_capability(_state, typed._type) {
+    report(
+      mut _state,
+      _field.position,
+      f"`{_field.name}` is a capability: a named record can't hold one (capabilities are held in parameters and variables)",
+    )
+  }
   default := match _field.default {
     Some(written_default) => if _state.expressions {
       Some(check(mut _state, written_default, typed._type))
@@ -1177,7 +1318,11 @@ fn trait_definition(
       )
       self_index := count_node(mut _state)
       mut _state.generics.push(
-        GenericBinder { name: "Self", binder: self_index },
+        GenericBinder {
+          name: "Self",
+          binder: self_index,
+          bounds: [],
+        },
       )
       mut stored_type_parameters: List[TypeParameter] = [TypeParameter {
         _type: self_declared,
@@ -1188,6 +1333,20 @@ fn trait_definition(
       for parameter in type_parameters(mut _state, written_type_parameters, true) {
         mut stored_type_parameters.push(parameter)
       }
+      mut with_self: List[GenericBinder] = []
+      for generic in _state.generics {
+        if len(with_self) == 0 {
+          mut with_self.push(
+            GenericBinder { ...generic, bounds: [TraitBound {
+              _trait: key,
+              arguments: drop(generic_arguments(len(_state.generics)), 1),
+            }] },
+          )
+        } else {
+          mut with_self.push(generic)
+        }
+      }
+      mut _state.generics = with_self
       mut stored_supertraits: List[Expression] = []
       for supertrait in supertraits {
         match trait_use(mut _state, supertrait) {
@@ -1195,20 +1354,40 @@ fn trait_definition(
           None => (),
         }
       }
-      if len(models) > 0 {
-        not_built(
+      mut stored_models: List[tree.ModelDeclaration] = []
+      for model in models {
+        require_snake_case(
           mut _state,
-          _written.position,
-          "a trait's ghost state",
+          model.position,
+          "ghost state",
+          model.name,
+        )
+        model_id := draw_id(mut _state, model.name)
+        mut stored_models.push(
+          tree.ModelDeclaration {
+            id: model_id,
+            _type: type_node(mut _state, model._type).expression,
+          },
         )
       }
-      if len(written_contracts) > 0 {
-        not_built(
-          mut _state,
-          _written.position,
-          "a trait's own `ensures`",
-        )
+      mut _state.self_as_it = true
+      for contract in written_contracts {
+        match contract.form {
+          WrittenEnsures { .. } => (),
+          _ => report(
+            mut _state,
+            contract.position,
+            "a trait's own rule is an `ensures`: what every `mut` method keeps",
+          ),
+        }
       }
+      stored_trait_contracts := contracts(
+        mut _state,
+        written_contracts,
+        TypeGeneric { index: 0 },
+        [],
+      )
+      mut _state.self_as_it = false
       mut stored_laws: List[Definition] = []
       for stated in laws {
         law_id := draw_id(mut _state, stated.name)
@@ -1248,8 +1427,8 @@ fn trait_definition(
       definition := Definition { id: _id, public: _written.public, form: Trait {
         type_parameters: stored_type_parameters,
         supertraits: stored_supertraits,
-        models: [],
-        contracts: [],
+        models: stored_models,
+        contracts: stored_trait_contracts,
         laws: stored_laws,
         methods: stored_methods,
       } }
@@ -1260,66 +1439,6 @@ fn trait_definition(
       }
     },
     _ => type_definition(mut _state, _written, _id),
-  }
-}
-
-fn trait_use(mut _state: State, _written: WrittenExpression) -> Option[TraitUse] {
-  base := match _written.form {
-    WrittenBracket { base: applied, .. } => applied,
-    _ => _written,
-  }
-  entry: Option[Entry] = match base.form {
-    WrittenName { name } => find_global(mut _state, name),
-    WrittenMember { base: module_written, name } => match module_written.form {
-      WrittenName { name: module_name } => match find_module(mut _state, module_name) {
-        Some(module) => find_in_module(mut _state, _written.position, module, name),
-        None => None,
-      },
-      _ => None,
-    },
-    _ => None,
-  }
-  match entry {
-    Some(found) => {
-      if found.kind != TraitEntry {
-        report(mut _state, _written.position, "this names no trait")
-        return None
-      }
-      declared_value := kind_type(_state)
-      generic := make(
-        mut _state,
-        base.position,
-        declared_value,
-        Global { key: found.key },
-      )
-      match _written.form {
-        WrittenBracket { items, .. } => {
-          mut nodes: List[Expression] = []
-          mut arguments: List[Type] = []
-          for item in items {
-            typed := type_node(mut _state, item)
-            mut nodes.push(typed.expression)
-            mut arguments.push(typed._type)
-          }
-          declared_value_2 := kind_type(_state)
-          TraitUse { key: found.key, node: make(
-            mut _state,
-            _written.position,
-            declared_value_2,
-            TypeApplication { generic, arguments: nodes },
-          ), arguments }
-        },
-        _ => TraitUse { key: found.key, node: generic, arguments: [] },
-      }
-    },
-    None => {
-      report(
-        mut _state,
-        _written.position,
-        "no such trait is in scope",
-      )
-      None
-    },
   }
 }
 
@@ -1347,6 +1466,7 @@ fn law_interface(
       stored_type_parameters := type_parameters(mut _state, written_type_parameters, false)
       stored_parameters := parameters(mut _state, written_parameters)
       returned := variable(mut _state)
+      mut _state.in_contract = true
       mut _state.result = Some(returned)
       stored_required := match required {
         Some(condition) => if _state.expressions {
@@ -1370,6 +1490,7 @@ fn law_interface(
         )
       }
       mut _state.result = None
+      mut _state.in_contract = false
       close_unknowns(mut _state, returned)
       if proof is Some(_) && _in_trait && _state.expressions {
         not_built(
@@ -1417,6 +1538,8 @@ fn law_interface(
             locals,
             result: unit(),
             is_proof: true,
+            position: _written.position,
+            fixed_signature: true,
           })
         },
         None => None,
@@ -1486,7 +1609,13 @@ fn impl_definition(
             )
           }
           match typed_target._type {
-            TypeGeneric { .. } => not_built(mut _state, _written.position, "a blanket impl"),
+            TypeGeneric { .. } => if trait_key.module.package != here.package {
+              report(
+                mut _state,
+                _written.position,
+                "a blanket impl is written in its trait's package",
+              )
+            },
             _ => (),
           }
         },
@@ -1498,12 +1627,62 @@ fn impl_definition(
           )
         },
       }
-      if len(models) > 0 {
-        not_built(
-          mut _state,
-          _written.position,
-          "an impl's ghost state",
-        )
+      mut stored_models: List[tree.ModelValue] = []
+      if _state.expressions {
+        declared_models := match used {
+          Some(used_trait) => match _state.world.traits.get(used_trait.key) {
+            Some(trait_info) => trait_info.models,
+            None => [],
+          },
+          None => [],
+        }
+        for declared_model in declared_models {
+          if !any(models, model -> model.name == declared_model.name) {
+            report(
+              mut _state,
+              _written.position,
+              f"the impl gives no `ghost {declared_model.name} = …`",
+            )
+          }
+        }
+        for model in models {
+          mut found := false
+          for declared_model in declared_models {
+            if declared_model.name == model.name && !found {
+              found = true
+              mut _state.self_as_it = true
+              mut _state.it_type = Some(typed_target._type)
+              mut _state.in_contract = true
+              mut arguments: List[Type] = [typed_target._type]
+              match used {
+                Some(used_trait) => {
+                  for argument in used_trait.arguments {
+                    mut arguments.push(argument)
+                  }
+                },
+                None => (),
+              }
+              value := check(
+                mut _state,
+                model.value,
+                substitute(declared_model._type, arguments),
+              )
+              mut _state.self_as_it = false
+              mut _state.it_type = None
+              mut _state.in_contract = false
+              mut stored_models.push(
+                tree.ModelValue { model: declared_model.key, value },
+              )
+            }
+          }
+          if !found {
+            report(
+              mut _state,
+              model.position,
+              f"the trait declares no ghost state `{model.name}`",
+            )
+          }
+        }
       }
       if len(laws) > 0 {
         not_built(
@@ -1568,7 +1747,7 @@ fn impl_definition(
         type_parameters: stored_type_parameters,
         _trait: stored_implemented,
         target: typed_target.expression,
-        models: [],
+        models: stored_models,
         laws: [],
         derived: None,
         methods: stored_methods,
@@ -1813,6 +1992,7 @@ pub fn whole(
       document(mut _state, index, _written.doc)
       comment(mut _state, index, _written.comments)
       mut _state.result = Some(unit())
+      mut _state.in_test = true
       stored_body := check(mut _state, body, unit())
       settled_definition(mut _state, Definition {
         id: _id,
@@ -1840,10 +2020,49 @@ pub fn bodies(mut _state: State, _declared: Declared) -> Definition {
     mut _state.result = Some(job.result)
     mut _state.lambda_depth = 0
     mut _state.loops = 0
+    mut _state.used_capabilities = []
+    mut _state.used_fields = []
+    mut _state.in_contract = job.is_proof
     body := if job.is_proof {
       infer(mut _state, job.body, unit()).expression
     } else {
       check(mut _state, job.body, job.result)
+    }
+    is_hole := match job.body.form {
+      WrittenBlock { statements, result } => len(statements) == 0
+        && match result {
+          Some(value) => value.form is (WrittenHole { .. }),
+          None => false,
+        },
+      _ => false,
+    }
+    if !job.fixed_signature && !is_hole {
+      for binding in job.locals {
+        if binding.capability
+          && !contains(_state.used_capabilities, binding.binder) {
+          match binding._type {
+            TypeRecord { fields, .. } => {
+              for field in fields {
+                if !contains(
+                  _state.used_fields,
+                  f"{binding.binder}.{field.name}",
+                ) {
+                  report(
+                    mut _state,
+                    job.position,
+                    f"the capability `{binding.name}.{field.name}` is passed and never used: take it out of the record",
+                  )
+                }
+              }
+            },
+            _ => report(
+              mut _state,
+              job.position,
+              f"the capability `{binding.name}` is passed and never used: remove the parameter",
+            ),
+          }
+        }
+      }
     }
     context := settle_context(mut _state)
     settled := match settle_node(context, walk.ExpressionNode(body)) {
