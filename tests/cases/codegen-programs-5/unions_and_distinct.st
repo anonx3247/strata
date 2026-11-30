@@ -2,7 +2,7 @@ type Circle = { r: Float }
 
 type Shape = Circle | Square { side: Float } | Dot
 
-type Id = Int | String
+type Id = Int | String | NoId
 
 distinct type UserId = Int
 
@@ -20,6 +20,7 @@ fn describe(id: Id) -> String {
     match id {
         Int => f"number {id + 1}",
         String => f"text {id}",
+        NoId => "none",
     }
 }
 
