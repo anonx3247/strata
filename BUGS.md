@@ -236,6 +236,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: check (literal types in operator calls given to builtins). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: not rechecked.
 - [ ] **`select` and `race` bodies aren't checked, nor `close` on every path, and `Task` isn't in written types.** `compiler/check` doesn't look inside `select`/`race`.
   Where: check (concurrency forms). Source: old IDEAS.md, "Concurrency". Confidence: not rechecked.
+- [ ] **In a package, a call of another module's `T: Json` function with a record of the caller's is "could not work out which type must implement".** Module `a`: `from std.json use Json` and `pub fn h[T: Json](x: T) -> Int`; module `main`: `type Plain = { n: Int }` and `a.h(Plain { n: 1 })` is "calling `a.h`: could not work out which type must implement `std.json.Json`; add a type annotation", where a script says "`Plain` does not implement `std.json.Json`". `a.h(1)` passes, and `a.ident(Plain { n: 1 })` binds `T` to `Plain`.
+  Where: check (bounds of another module's function, std.json read in part). Source: checker-holes-3. Confidence: sure (reproduced on main).
 
 ## Front end
 
