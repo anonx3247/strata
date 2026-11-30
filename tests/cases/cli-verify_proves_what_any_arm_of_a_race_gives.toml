@@ -1,0 +1,20 @@
+# verify takes a `race`'s value to be any arm's: what holds of every arm
+# holds of the race, and what holds of one arm only isn't proven. Before,
+# a race's value was unknown.
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "picked"]
+has = ["✓ picked"]
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "at_least"]
+has = ["✓ at_least"]
+
+[[step]]
+strata = ["--file", "main.strata", "verify", "either"]
+any_code = true
+lacks = ["✓ either"]

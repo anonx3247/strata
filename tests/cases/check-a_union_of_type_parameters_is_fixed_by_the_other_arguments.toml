@@ -1,0 +1,24 @@
+# A parameter whose type is a union of type parameters (`v: T | E`) is
+# checked after the other arguments, which fix `T` and `E`, whatever its
+# position.
+
+[[step]]
+save = "main.strata"
+text = '''
+fn first[T, E](_v: T | E, _t: T, _e: E) -> Int {
+  1
+}
+
+fn main() {
+  let x: Int | String = 3
+  print(first(x, 0, ""))
+  let y: Int | String = "a"
+  print(first(y, true, ""))
+}
+'''
+
+[[step]]
+strata = ["--file", "main.strata", "check"]
+fails = true
+counts = { "error in main: call to `first`, argument 1: expected `Bool | String`, found `Int | String`" = 1 }
+lacks = ["fits more than one member", "error in first"]
