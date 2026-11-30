@@ -6,7 +6,7 @@ from numpy use Numpy
 
 from sklearn use Sklearn
 
-from python use PythonError, Python, rows
+from python use PythonError, Python, rows, floats
 
 fn main(np: Numpy, sk: Sklearn, py: Python) {
   match arrays(np) {
@@ -21,14 +21,14 @@ fn main(np: Numpy, sk: Sklearn, py: Python) {
 }
 
 fn arrays(np: Numpy) -> Result[(), PythonError] {
-  a := np.array([1.0, 2.0, 3.0])!
-  b := np.array([10.0, 20.0, 30.0])!
+  a := np.array(floats([1.0, 2.0, 3.0]))!
+  b := np.array(floats([10.0, 20.0, 30.0]))!
   c := a + b * a
   print(f"a + b * a = {c}")
   print(f"mean {np.mean(c)!}, std {np.std(c)!.float()!}")
   print(f"as Strata floats: {(c - a).floats()!}")
   print(f"a @ b = {np.dot(a, b)!}")
-  match np.reshape(a, [2.0, 2.0]) {
+  match np.reshape(a, floats([2.0, 2.0])) {
     Ok(r) => print(f"reshaped? {r}"),
     Err(e) => print(f"np.reshape raised {first_line(e.message)}"),
   }
@@ -37,7 +37,7 @@ fn arrays(np: Numpy) -> Result[(), PythonError] {
 
 fn fitted(sk: Sklearn) -> Result[(), PythonError] {
   model := sk.linear_regression()!
-  _ := model.fit(rows([[1.0], [2.0], [3.0], [4.0]]), [3.0, 5.0, 7.0, 9.0])!
+  _ := model.fit(rows([[1.0], [2.0], [3.0], [4.0]]), floats([3.0, 5.0, 7.0, 9.0]))!
   print(f"slope {model.coef_()!}, intercept {model.intercept_()!.float()!}")
   print(f"predicted at 10: {model.predict(rows([[10.0]]))!.floats()!}")
   match model.predict("not rows") {
