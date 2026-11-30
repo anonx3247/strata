@@ -1,6 +1,6 @@
 # a package's verdicts are kept in its certificate, `strata.proofs`: a
-# check whose key (its code, all it depends on, the settings, the release
-# and the prover's version) matches isn't run again, with no cache;
+# check whose key (its code, its callees' contracts, the settings, the
+# release and the prover's version) matches isn't run again, with no cache;
 # `--recheck` ignores it; `build` leaves out the checks it proves; each line
 # says what proved its checks: the static step (no query) or z3
 
@@ -21,7 +21,7 @@ has = ["✓ f ", "✓ g ", "✓ h ", "✓ main ", "✓ r "]
 lacks = ["(cached)"]
 
 [[step]]
-run = ["cut", "-f", "1,3", "p/strata.proofs"]
+run = ["cut", "-f", "1,4", "p/strata.proofs"]
 out = "f\tz3 1\ng\tz3 2\nh\tz3 1\nmain\tz3 1\nr\tstatic 1\n"
 
 # a fresh clone: no cache, the certificate proves all
@@ -31,7 +31,8 @@ dir = "p"
 env = { STRATA_CACHE = "$TMP/cache2" }
 counts = { "(cached)" = 5 }
 
-# `f`'s body changes: `f` and what sees its code are checked again
+# `f`'s body changes: only `f` is checked again; its callers, which see it
+# by its contract, keep their proofs (their cross-checks run again)
 [[step]]
 module = "main"
 into = "p"
@@ -41,8 +42,24 @@ text = "fn f(x: Small) -> Int\n  ensures it >= 0\n{\n  x * 3\n}\n"
 strata = ["verify"]
 dir = "p"
 env = { STRATA_CACHE = "$TMP/cache3" }
-has = ["✓ h                        proven (1 check) (cached)"]
-counts = { "(cached)" = 2 }
+has = ["✓ g                        proven (2 checks) (cached)"]
+lacks = ["✓ f                        proven (1 check) (cached)"]
+counts = { "(cached)" = 4 }
+
+# `f`'s contract changes: `f` and `g`, which uses it, are checked again;
+# `main` uses only `g`'s contract
+[[step]]
+module = "main"
+into = "p"
+text = "fn f(x: Small) -> Int\n  ensures it >= 0 && it <= 30\n{\n  x * 3\n}\n"
+
+[[step]]
+strata = ["verify"]
+dir = "p"
+env = { STRATA_CACHE = "$TMP/cache7" }
+has = ["✓ main                     proven (1 check) (cached)"]
+lacks = ["✓ g                        proven (2 checks) (cached)"]
+counts = { "(cached)" = 3 }
 
 [[step]]
 strata = ["verify"]
@@ -64,7 +81,7 @@ env = { STRATA_CACHE = "$TMP/cache6" }
 counts = { "(cached)" = 1 }
 
 [[step]]
-run = ["cut", "-f", "1,3", "p/strata.proofs"]
+run = ["cut", "-f", "1,4", "p/strata.proofs"]
 out = "f\tz3 1\ng\tz3 2\nh\tz3 1\nmain\tz3 1\nr\tstatic 1\n"
 
 # a build with no cache verifies nothing and leaves out what the certificate proves
