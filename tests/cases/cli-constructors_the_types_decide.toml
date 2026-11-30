@@ -156,3 +156,34 @@ dir = "s"
 strata = ["build", "--release", "-o", "prog"]
 fails = true
 has = ["variant `Sad` of `Mood` is never used"]
+
+# a handler's fallback is a place, and so is a `return` written in it
+[[step]]
+write = "h/strata.toml"
+text = 'name = "h"'
+
+[[step]]
+module = "a"
+into = "$TMP/h/"
+text = '''
+pub distinct type Key = Int | String
+
+pub fn first_or_three(keys: List[Key]) -> Key {
+  get(keys, 0) or 3
+}
+
+pub fn parsed(s: String) -> Result[Int, String] {
+  n := parse_int(s) or { return "not a number" }
+  n + 1
+}
+'''
+
+[[step]]
+strata = ["--file", "h", "view", "a"]
+capture = "handlers.st"
+has = ["  get(keys, 0) or 3\n", "  n := parse_int(s) or { return \"not a number\" }\n  n + 1\n"]
+
+[[step]]
+strata = ["--file", "h", "edit", "a"]
+from_tmp = "handlers.st"
+has = ["no changes: every definition given is as stored"]
