@@ -1,14 +1,15 @@
 from std.io use Console
 
-pub type Expr =
-  | Sum
-  | Lit { value: Int }
+pub type Expr = Sum | Lit
 
 /// A sum's two sides.
 pub type Sum = { left: Int, right: Int, at: Span }
 
 /// Where a sum is in its text.
 pub type Span = { from: Int, to: Int }
+
+/// A number written out.
+pub type Lit = { value: Int }
 
 fn main(console: Console) {
   match parse("1+2") {
@@ -27,11 +28,11 @@ pub fn parse(s: String) -> Option[Expr] {
 
 fn sum(s: String) -> Option[Expr] {
   match split(s, "+") {
-    [a, b] => Some(Sum {
+    [a, b] => Sum {
       left: number(a)?,
       right: number(b)?,
       at: Span { from: 0, to: byte_len(s) },
-    }),
+    },
     _ => None,
   }
 }
@@ -44,12 +45,12 @@ fn digits(s: String) -> Option[Int] {
   if s == "" {
     None
   } else {
-    Some(byte_len(s))
+    byte_len(s)
   }
 }
 
 fn literal(s: String) -> Option[Expr] {
-  Some(Lit { value: number(s)? })
+  Lit { value: number(s)? }
 }
 
 fn shown(e: Expr) -> String {

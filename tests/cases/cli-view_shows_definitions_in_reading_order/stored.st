@@ -31,6 +31,7 @@ fn sum(s: String) -> Option[Expr] {
 
 pub type Expr = Sum | Lit
 
+/// A number written out.
 pub type Lit = { value: Int }
 
 fn value_of(l: Lit) -> Int {

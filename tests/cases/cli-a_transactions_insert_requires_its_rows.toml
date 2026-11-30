@@ -51,7 +51,7 @@ fn main(sqlite: Sqlite) -> Result[(), SqlError] {
 strata = ["run", "main.strata"]
 stdout = '''
 true
-2
+KeyValue(2)
 '''
 
 [[step]]
