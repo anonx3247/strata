@@ -33,12 +33,12 @@ pub fn seen(clock: SystemClock, marked: Bool) -> Bool {
   scope {
     outer := spawn {
       scope {
-        waiter := spawn if marked {
+        waiter := spawn(on: Here) if marked {
           wait_flag_marked(2000.to_i64())
         } else {
           wait_flag_unmarked(300.to_i64())
         }
-        spawn {
+        spawn(on: Here) {
           clock.sleep(ms(20))
           set_flag()
         }

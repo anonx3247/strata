@@ -1,0 +1,54 @@
+# `spawn(on: p) e` places a task (SPEC.md section 9.9): `Here` on the
+# spawner's carrier, `Carrier(i)` on carrier `i` modulo `carriers()`,
+# `OwnThread` on a thread of its own that runs nothing else (its own `Here`
+# spawn goes elsewhere). An actor spawned `OwnThread` serves a C library
+# that waits (`blocking`, run in place there) and keeps state per thread:
+# every call on the one thread, which keeps the library's count.
+[[step]]
+write = "strata.toml"
+text = "name = \"place\"\n\n[native]\nsources = [\"place.c\"]\n"
+
+[[step]]
+write = "place.c"
+from = "place.c"
+
+[[step]]
+module = "c"
+into = "."
+from = "c.st"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = '''
+carriers: true
+Here: on the spawner's thread true, its own Here spawn too true
+OwnThread: a new thread true, its Here spawn elsewhere true
+Carrier(0): the program's thread true
+Carrier(carriers()): carrier 0 true
+served 3 on one thread: true
+its count: [1, 2, 3]
+'''
+
+[[step]]
+strata = ["run", "."]
+stdout = '''
+carriers: true
+Here: on the spawner's thread true, its own Here spawn too true
+OwnThread: a new thread true, its Here spawn elsewhere true
+Carrier(0): the program's thread true
+Carrier(carriers()): carrier 0 true
+served 3 on one thread: true
+its count: [1, 2, 3]
+'''
+
+[[step]]
+strata = ["view", "c"]
+has = ["t := spawn(on: place) {", "await spawn(on: Here) thread_number()", "last := spawn(on: OwnThread) server.run()"]

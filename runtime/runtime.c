@@ -608,6 +608,9 @@ static void catch_overflow(void);
 #include <sys/ucontext.h>
 #ifdef __APPLE__
 #include <sys/event.h>
+#elif defined(__linux__)
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 #endif
 
 struct Channel;
@@ -675,7 +678,8 @@ typedef struct Carrier {
   Context *dead;               // a context that ended, freed once the carrier is off its stack
   Context **timers;            // a heap by `timer_at`
   int64_t ntimers, captimers;
-  int kq;
+  int kq;                      // its kqueue, or its epoll descriptor on Linux
+  int wake_fd;                 // Linux: the eventfd another thread writes to wake it
   int32_t sleeping;            // waiting in kqueue with nothing to run
   int32_t slice;               // the ticker asked the running context to yield
   _Bool worker;                // a thread of the scheduler's own
@@ -778,8 +782,47 @@ __asm__(".text\n"
         "  mov x29, #0\n"
         "  bl " CTX_SYM(strata_context_entry) "\n"
         "  brk #1\n");
+#elif defined(__x86_64__)
+#ifdef __APPLE__
+#define CTX_SYM(x) "_" #x
 #else
-#error "green tasks need an arm64 context switch"
+#define CTX_SYM(x) #x
+#endif
+// The callee-saved registers of the System V convention: rbx, rbp, r12-r15
+// (and the return address the call pushed). The frame a new context starts
+// from (`new_context`) holds them in the same order, rbx being the context.
+__asm__(".text\n"
+        ".p2align 4\n"
+        ".globl " CTX_SYM(strata_context_swap) "\n" CTX_SYM(strata_context_swap) ":\n"
+        "  pushq %rbp\n"
+        "  pushq %rbx\n"
+        "  pushq %r12\n"
+        "  pushq %r13\n"
+        "  pushq %r14\n"
+        "  pushq %r15\n"
+        "  subq $8, %rsp\n"
+        "  stmxcsr (%rsp)\n"
+        "  fnstcw 4(%rsp)\n"
+        "  movq %rsp, (%rdi)\n"
+        "  movq %rsi, %rsp\n"
+        "  ldmxcsr (%rsp)\n"
+        "  fldcw 4(%rsp)\n"
+        "  addq $8, %rsp\n"
+        "  popq %r15\n"
+        "  popq %r14\n"
+        "  popq %r13\n"
+        "  popq %r12\n"
+        "  popq %rbx\n"
+        "  popq %rbp\n"
+        "  ret\n"
+        ".p2align 4\n"
+        ".globl " CTX_SYM(strata_context_start) "\n" CTX_SYM(strata_context_start) ":\n"
+        "  movq %rbx, %rdi\n"
+        "  xorl %ebp, %ebp\n"
+        "  pushq $0\n"
+        "  jmp " CTX_SYM(strata_context_entry) "\n");
+#else
+#error "green tasks need an arm64 or x86-64 context switch"
 #endif
 
 // The program's `task_stack` (`[run]` in strata.toml), in bytes, when it
@@ -832,8 +875,15 @@ static Context *new_context(Carrier *k, void (*entry)(void *), void *arg) {
   c->t_stack_hi = c->map + c->map_size;
   uint64_t *frame = (uint64_t *)(void *)(c->t_stack_hi - 160);
   memset(frame, 0, 160);
+#if defined(__x86_64__)
+  // (the control words, r15-r12, rbx: the context, rbp, the return address)
+  frame[0] = 0x1F80 | ((uint64_t)0x037F << 32);
+  frame[5] = (uint64_t)(uintptr_t)c;
+  frame[7] = (uint64_t)(uintptr_t)strata_context_start;
+#else
   frame[0] = (uint64_t)(uintptr_t)c;
   frame[11] = (uint64_t)(uintptr_t)strata_context_start;
+#endif
   c->sp = frame;
   c->carrier = k;
   c->entry = entry;
@@ -903,6 +953,10 @@ static void wake_carrier(Carrier *k) {
   struct kevent e;
   EV_SET(&e, 1, EVFILT_USER, 0, NOTE_TRIGGER, 0, NULL);
   kevent(k->kq, &e, 1, NULL, 0, NULL);
+#elif defined(__linux__)
+  uint64_t one = 1;
+  ssize_t w = write(k->wake_fd, &one, sizeof one);
+  (void)w;
 #endif
 }
 
@@ -917,6 +971,11 @@ static void init_carrier(Carrier *k) {
   struct kevent e;
   EV_SET(&e, 1, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
   kevent(k->kq, &e, 1, NULL, 0, NULL);
+#elif defined(__linux__)
+  k->kq = epoll_create1(EPOLL_CLOEXEC);
+  k->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  struct epoll_event e = {.events = EPOLLIN, .data.ptr = NULL};
+  epoll_ctl(k->kq, EPOLL_CTL_ADD, k->wake_fd, &e);
 #endif
   pthread_mutex_lock(&carriers_lock);
   k->next_all = all_carriers;
@@ -1107,6 +1166,34 @@ static void poll_carrier(Carrier *k, _Bool block) {
       w->io_ready = 1;
       unpark_held(w);
     }
+#elif defined(__linux__)
+  int timeout = 0;
+  if (block) {
+    if (k->ntimers) {
+      int64_t d = k->timers[0]->timer_at - mono_ns();
+      timeout = d <= 0 ? 0 : (int)((d + 999999) / 1000000);
+    } else {
+      timeout = -1;
+    }
+    __atomic_store_n(&k->sleeping, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&k->busy, 0, __ATOMIC_RELAXED);
+  }
+  pthread_mutex_unlock(&k->lock);
+  struct epoll_event ev[64];
+  int n = epoll_wait(k->kq, ev, 64, timeout);
+  pthread_mutex_lock(&k->lock);
+  __atomic_store_n(&k->sleeping, 0, __ATOMIC_RELAXED);
+  for (int i = 0; i < n; i++) {
+    Context *w = ev[i].data.ptr;
+    if (!w) {
+      uint64_t count;
+      ssize_t r = read(k->wake_fd, &count, sizeof count);
+      (void)r;
+      continue;
+    }
+    w->io_ready = 1;
+    unpark_held(w);
+  }
 #endif
   fire_timers(k, mono_ns());
 }
@@ -1264,7 +1351,12 @@ static Carrier *first_carrier;  // carrier 0: the first thread's own that placed
 enum { PLACE_ANYWHERE = -1, PLACE_HERE = -2, PLACE_OWN_THREAD = -3, PLACE_DEFAULT = -100 };
 static _Thread_local int64_t next_task_place = PLACE_DEFAULT;
 
-void strata_next_task_place(int64_t code) { next_task_place = code; }
+// A `Placement` value (its tag, then `Carrier`'s index), given the tags of
+// `Here`, `OwnThread` and `Carrier`; any other is `Anywhere`.
+void strata_next_task_placement(const int64_t *place, int64_t here, int64_t own, int64_t carrier) {
+  int64_t tag = place[0];
+  next_task_place = tag == here ? PLACE_HERE : tag == own ? PLACE_OWN_THREAD : tag == carrier ? (int64_t)(uint32_t)place[1] : PLACE_ANYWHERE;
+}
 
 // The default placement: STRATA_PLACEMENT=spread is trial 8's rule (a
 // thread's own spawns spread over the carriers in turn, a task's stay on
@@ -1557,6 +1649,23 @@ static _Bool park_fd(int fd, short events) {
     if (ready) return 1;
     e.flags = EV_DELETE;
     kevent(k->kq, &e, 1, NULL, 0, NULL);
+#elif defined(__linux__)
+    // (one shot: a descriptor is armed for one wait, then disarmed)
+    struct epoll_event e = {.events = (events & POLLOUT ? EPOLLOUT : EPOLLIN) | EPOLLONESHOT, .data.ptr = c};
+    if (epoll_ctl(k->kq, EPOLL_CTL_MOD, fd, &e) != 0 && epoll_ctl(k->kq, EPOLL_CTL_ADD, fd, &e) != 0) return 1;
+    pthread_mutex_lock(&k->lock);
+    c->io_ready = 0;
+    k->io_waits++;
+    pthread_mutex_unlock(&k->lock);
+    timed_begin("a wait for input or output");
+    park(NULL, 0, 0);
+    wait_end();
+    pthread_mutex_lock(&k->lock);
+    k->io_waits--;
+    _Bool ready = c->io_ready;
+    pthread_mutex_unlock(&k->lock);
+    if (ready) return 1;
+    epoll_ctl(k->kq, EPOLL_CTL_DEL, fd, NULL);
 #else
     return 1;
 #endif
@@ -1798,8 +1907,16 @@ typedef struct Run {
 
 
 static void run_init(Run *r) {
+#if defined(PTHREAD_RECURSIVE_MUTEX_INITIALIZER)
   pthread_mutex_t recursive = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
   r->lock = recursive;
+#else
+  pthread_mutexattr_t a;
+  pthread_mutexattr_init(&a);
+  pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init(&r->lock, &a);
+  pthread_mutexattr_destroy(&a);
+#endif
 }
 
 // (holding the run's lock, but for a new run)
@@ -2956,7 +3073,11 @@ _Bool strata_task_shared(void *h) {
 // crossed: more than one thread may await the same task, and one may be
 // replacing the result (`strata_task_share`) while another copies it.
 // Recursive: a result may hold a handle whose result is copied in turn.
+#if defined(PTHREAD_RECURSIVE_MUTEX_INITIALIZER)
 static pthread_mutex_t results_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
+#else
+static pthread_mutex_t results_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
+#endif
 void strata_results_lock(void) { pthread_mutex_lock(&results_lock); }
 void strata_results_unlock(void) { pthread_mutex_unlock(&results_lock); }
 
@@ -4165,6 +4286,19 @@ char *strata_cstr(Str *s, Str *callee) {
     if (e) *e = 0;
     return e;
   }
+  char *c = malloc((size_t)s->len + 1);
+  if (!c) {
+    fputs("fault (Limit): out of memory\n", stderr);
+    exit(101);
+  }
+  memcpy(c, s->bytes, (size_t)s->len);
+  c[s->len] = 0;
+  return c;
+}
+
+// A `CString` for C: a copy with a NUL added. The caller proved it holds
+// none (or checked it, where the proof is missing).
+char *strata_cstr_copy(Str *s) {
   char *c = malloc((size_t)s->len + 1);
   if (!c) {
     fputs("fault (Limit): out of memory\n", stderr);
@@ -5657,7 +5791,12 @@ static void on_segv(int sig, siginfo_t *info, void *ctx) {
   fprintf(stderr, "crash (signal %d) in:\n", sig);
   if (getenv("STRATA_CRASH_PC")) {
     ucontext_t *uc = ctx;
+#ifdef __APPLE__
     fprintf(stderr, "  at %p, pc %p lr %p sp %p (strata_init at %p)\n", info->si_addr, (void *)uc->uc_mcontext->__ss.__pc, (void *)uc->uc_mcontext->__ss.__lr, (void *)uc->uc_mcontext->__ss.__sp, (void *)strata_init);
+#else
+    (void)uc;
+    fprintf(stderr, "  at %p (strata_init at %p)\n", info->si_addr, (void *)strata_init);
+#endif
   }
   print_stack();
   signal(sig, SIG_DFL);
@@ -6407,11 +6546,15 @@ List *strata_host_run(Str *program, List *args, Str *dir, Str *input, List *env,
   // ending.
   posix_spawnattr_t at;
   posix_spawnattr_init(&at);
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
   posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+#endif
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   if (inherit) {
+#ifdef __APPLE__
     for (int k = 0; k <= 2; k++) posix_spawn_file_actions_addinherit_np(&fa, k);
+#endif
   } else {
     if (feed) {
       posix_spawn_file_actions_adddup2(&fa, in[0], 0);
@@ -6476,7 +6619,9 @@ List *strata_host_run(Str *program, List *args, Str *dir, Str *input, List *env,
     // whole process's and raced between tasks)
     if (feed) {
       fcntl(in[1], F_SETFL, fcntl(in[1], F_GETFL) | O_NONBLOCK);
+#ifdef F_SETNOSIGPIPE
       fcntl(in[1], F_SETNOSIGPIPE, 1);
+#endif
     }
     struct pollfd fds[3] = {{out[0], POLLIN, 0}, {err[0], POLLIN, 0}, {feed ? in[1] : -1, POLLOUT, 0}};
     int open_fds = 2;
@@ -7136,12 +7281,16 @@ static int worker_start(Worker *w, char *const argv[], char *why, size_t n) {
   // (only its standard input, output and error: see `strata_host_run`)
   posix_spawnattr_t at;
   posix_spawnattr_init(&at);
+#ifdef POSIX_SPAWN_CLOEXEC_DEFAULT
   posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+#endif
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   posix_spawn_file_actions_adddup2(&fa, in[0], 0);
   posix_spawn_file_actions_adddup2(&fa, out[1], 1);
+#ifdef __APPLE__
   posix_spawn_file_actions_addinherit_np(&fa, 2);
+#endif
   extern char **environ;
   pid_t pid;
   int e = posix_spawnp(&pid, argv[0], &fa, &at, argv, environ);

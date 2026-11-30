@@ -1,6 +1,6 @@
 # An `extern c` function marked `blocking` runs on a helper thread while its
 # task is parked: another task on the same carrier goes on meanwhile. An
-# unmarked one holds the carrier. The arguments (integers of each size,
+# unmarked one holds the carrier (both tasks are spawned `Here`, on one carrier). The arguments (integers of each size,
 # floats, strings, out-pointers) and results go through the helper's call.
 [[step]]
 write = "strata.toml"
