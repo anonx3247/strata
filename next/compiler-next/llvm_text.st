@@ -1,0 +1,224 @@
+//! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i1` or nothing.
+
+use mir.{
+  Program, Routine, BasicBlock, Instruction, Operation, Terminator, ValueType, ForeignFunction, Signature, signature_of,
+  ArithmeticOperator, Comparison, Word, Bit, Nothing,
+  WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned,
+  Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned,
+  WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress, Dup, Drop,
+  Jump, Branch, ReturnValue, ReturnNothing, Unreachable,
+}
+
+fn type_text(_type: ValueType) -> String {
+  match _type {
+    Word => "i64",
+    Bit => "i1",
+    Nothing => "void",
+  }
+}
+
+/// A function's or an extern's name as LLVM writes it. The names lowering makes hold no `"` and no `\`.
+fn global_name(_name: String) -> String {
+  "@\"" + _name + "\""
+}
+
+fn value_name(_index: Int) -> String {
+  f"%v{_index}"
+}
+
+fn hex_digit(_value: Int) -> String {
+  "0123456789ABCDEF".slice(_value, _value + 1)
+}
+
+/// A text as the bytes of an LLVM `c"…"` constant: every byte as `\XX`.
+fn escaped_bytes(_text: String) -> String {
+  mut parts: List[String] = []
+  for byte in _text.bytes() {
+    value := Int(byte)
+    mut parts.push("\\" + hex_digit(value / 16) + hex_digit(value % 16))
+  }
+  concat(parts)
+}
+
+/// The constant of the text at `index`: a header word, the length in bytes, and the bytes.
+fn text_constant(_index: Int, _text: String) -> String {
+  length := _text.byte_len()
+  f"@text.{_index} = private unnamed_addr constant \{ i64, i64, [{length} x i8] \} \{ i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(_text)}\" \}, align 8"
+}
+
+fn operator_text(_operator: ArithmeticOperator) -> String {
+  match _operator {
+    WrappingAdd => "add",
+    WrappingSubtract => "sub",
+    WrappingMultiply => "mul",
+    AndBits => "and",
+    OrBits => "or",
+    XorBits => "xor",
+    ShiftLeft => "shl",
+    ShiftRightSigned => "ashr",
+    ShiftRightUnsigned => "lshr",
+  }
+}
+
+fn comparison_text(_comparison: Comparison) -> String {
+  match _comparison {
+    Equal => "eq",
+    NotEqual => "ne",
+    LessSigned => "slt",
+    LessOrEqualSigned => "sle",
+    LessUnsigned => "ult",
+    LessOrEqualUnsigned => "ule",
+  }
+}
+
+/// The arguments of a call as LLVM writes them, each with the type the callee takes.
+fn arguments_text(_arguments: List[Int], _types: List[ValueType]) -> String {
+  mut parts: List[String] = []
+  mut position := 0
+  for argument in _arguments {
+    taken := _types.get(position) or Word
+    mut parts.push(type_text(taken) + " " + value_name(argument))
+    position += 1
+  }
+  join(parts, ", ")
+}
+
+/// The LLVM lines of one instruction.
+fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: List[String]) {
+  name := value_name(_instruction.defines)
+  match _instruction.operation {
+    WordConstant { value } => {
+      mut lines.push(f"  {name} = add i64 0, {value}")
+    },
+    TextAddress { text } => {
+      mut lines.push(f"  {name} = ptrtoint ptr @text.{text} to i64")
+    },
+    FunctionAddress { function } => {
+      mut lines.push(f"  {name} = ptrtoint ptr {global_name(function)} to i64")
+    },
+    WordArithmetic { operator, left, right } => {
+      mut lines.push(f"  {name} = {operator_text(operator)} i64 {value_name(left)}, {value_name(right)}")
+    },
+    Compare { comparison, left, right } => {
+      mut lines.push(f"  {name} = icmp {comparison_text(comparison)} i64 {value_name(left)}, {value_name(right)}")
+    },
+    BitWord { bit } => {
+      mut lines.push(f"  {name} = zext i1 {value_name(bit)} to i64")
+    },
+    Load { address, offset } => {
+      mut lines.push(f"  {name}.a = inttoptr i64 {value_name(address)} to ptr")
+      mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
+      mut lines.push(f"  {name} = load i64, ptr {name}.p")
+    },
+    Store { address, offset, value } => {
+      mut lines.push(f"  {name}.a = inttoptr i64 {value_name(address)} to ptr")
+      mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
+      mut lines.push(f"  store i64 {value_name(value)}, ptr {name}.p")
+    },
+    ReadSlot { slot } => {
+      mut lines.push(f"  {name} = load i64, ptr %s{slot}")
+    },
+    WriteSlot { slot, value } => {
+      mut lines.push(f"  store i64 {value_name(value)}, ptr %s{slot}")
+    },
+    SlotAddress { slot } => {
+      mut lines.push(f"  {name} = ptrtoint ptr %s{slot} to i64")
+    },
+    CallNamed { function, arguments } => {
+      taken := match signature_of(_program, name: function) {
+        Some(signature) => signature.parameters,
+        None => [],
+      }
+      call := f"call {type_text(_instruction.gives)} {global_name(function)}({arguments_text(arguments, taken)})"
+      if _instruction.gives == Nothing {
+        mut lines.push("  " + call)
+      } else {
+        mut lines.push(f"  {name} = {call}")
+      }
+    },
+    CallAddress { address, arguments } => {
+      mut lines.push(f"  {name}.f = inttoptr i64 {value_name(address)} to ptr")
+      mut lines.push(f"  {name} = call i64 {name}.f({arguments_text(arguments, [])})")
+    },
+    Dup { value } => {
+      mut lines.push(f"  call void @strata_dup(i64 {value_name(value)})")
+    },
+    Drop { value } => {
+      mut lines.push(f"  call void @strata_drop(i64 {value_name(value)})")
+    },
+  }
+}
+
+fn end_line(_end: Terminator, _result: ValueType) -> String {
+  match _end {
+    Jump { block } => f"  br label %b{block}",
+    Branch { condition, then, otherwise } => f"  br i1 {value_name(condition)}, label %b{then}, label %b{otherwise}",
+    ReturnValue { value } => f"  ret {type_text(_result)} {value_name(value)}",
+    ReturnNothing => "  ret void",
+    Unreachable => "  unreachable",
+  }
+}
+
+/// The LLVM lines of a function: its slots, then each block.
+fn function_lines(_program: Program, _function: Routine, mut lines: List[String]) {
+  mut parameters: List[String] = []
+  mut own := 0
+  for parameter in _function.parameters {
+    mut parameters.push(type_text(parameter) + " " + value_name(own))
+    own += 1
+  }
+  mut lines.push(f"define {type_text(_function.result)} {global_name(_function.name)}({join(parameters, ", ")}) \{")
+  mut lines.push("entry:")
+  for slot in 0.._function.slots {
+    mut lines.push(f"  %s{slot} = alloca i64, align 8")
+  }
+  mut lines.push("  br label %b0")
+  mut index := 0
+  for block in _function.blocks {
+    mut lines.push(f"b{index}:")
+    for instruction in block.instructions {
+      instruction_lines(_program, instruction, mut lines)
+    }
+    mut lines.push(end_line(block.end, _function.result))
+    index += 1
+  }
+  mut lines.push("}")
+  mut lines.push("")
+}
+
+fn extern_line(_extern: ForeignFunction) -> String {
+  mut parameters: List[String] = []
+  for parameter in _extern.parameters {
+    mut parameters.push(type_text(parameter))
+  }
+  f"declare {type_text(_extern.result)} {global_name(_extern.name)}({join(parameters, ", ")})"
+}
+
+/// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry.
+pub fn llvm_text(_program: Program) -> String {
+  mut lines: List[String] = []
+  mut index := 0
+  for text in _program.texts {
+    mut lines.push(text_constant(index, text))
+    index += 1
+  }
+  mut lines.push("")
+  mut lines.push("declare void @strata_start(i32, ptr)")
+  mut lines.push("declare void @strata_dup(i64)")
+  mut lines.push("declare void @strata_drop(i64)")
+  for declared in _program.externs {
+    mut lines.push(extern_line(declared))
+  }
+  mut lines.push("")
+  for function in _program.functions {
+    function_lines(_program, function, mut lines)
+  }
+  mut lines.push("define i32 @main(i32 %argc, ptr %argv) {")
+  mut lines.push("  call void @strata_start(i32 %argc, ptr %argv)")
+  mut lines.push(f"  %code = call i64 {global_name(_program.entry)}()")
+  mut lines.push("  %status = trunc i64 %code to i32")
+  mut lines.push("  ret i32 %status")
+  mut lines.push("}")
+  mut lines.push("")
+  join(lines, "\n")
+}

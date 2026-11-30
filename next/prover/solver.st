@@ -1,0 +1,340 @@
+//! Asks Z3: one process for each query, under a budget of resource units, with named assertions so an unsat core names the facts used.
+
+use terms.{Terms, Assertion, Unknown, script, reached, standing_name, well_formed}
+
+/// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
+pub fn default_budget() -> Int
+  ensures it > 0 {
+  2000000
+}
+
+/// The seconds one solver process may run, whatever its budget.
+fn time_limit() -> Int {
+  60
+}
+
+/// The value a model gives a name, as SMT-LIB text.
+pub type ModelValue = { pub name: String, pub value: String }
+
+/// What the solver answered a query.
+pub type SolverAnswer =
+  | Unsatisfiable { pub core: List[String], pub units: Int }
+  | Satisfiable { pub model: List[ModelValue], pub units: Int }
+  | Undecided { pub reason: String, pub units: Int }
+  | Failed { pub message: String }
+
+/// A piece of the solver's output: a word, or a parenthesized group.
+pub type Listed =
+  | Word { pub text: String }
+  | Group { pub items: List[Listed] }
+
+/// The solver's path: after `--z3` in the arguments, else `$STRATA_Z3`, else the lab's own, else one on the PATH.
+pub fn find_solver(_arguments: List[String]) -> Result[String, String] {
+  mut expecting := false
+  for argument in _arguments {
+    if expecting {
+      return Ok(argument)
+    }
+    expecting = argument == "--z3"
+  }
+  search := "for candidate in \"$STRATA_Z3\" \"$HOME/.strata/bin/z3\" \"$HOME/.strata/lib/strata/z3\" \"$(dirname \"$(command -v strata)\")/z3\" \"$(command -v z3)\"; do if [ -n \"$candidate\" ] && [ -x \"$candidate\" ]; then printf %s \"$candidate\"; exit 0; fi; done; exit 1"
+  match run_program("/bin/sh", ["-c", search], "") {
+    Ok(finished) => {
+      (code, output, _) := finished
+      if code == 0 && output != "" {
+        Ok(output)
+      } else {
+        Err("no z3 was found: give its path after `--z3` or in `STRATA_Z3`")
+      }
+    },
+    Err(problem) => Err(problem),
+  }
+}
+
+/// The whole text sent for a query: options, the script of its assertions, and the questions asked after `check-sat`.
+pub fn query_text(_terms: Terms, _assertions: List[Assertion]) -> String
+  requires well_formed(_terms) {
+  "(set-option :produce-unsat-cores true)\n(set-option :produce-models true)\n"
+    + script(_terms, _assertions)
+    + "(check-sat)\n(get-info :reason-unknown)\n(get-unsat-core)\n(get-model)\n(get-info :rlimit)\n"
+}
+
+/// Whether a byte ends a word.
+fn ends_word(_byte: u8) -> Bool {
+  _byte == 40 || _byte == 41 || _byte == 32 || _byte == 10 || _byte == 9 || _byte == 13
+}
+
+/// The offset after the word that starts at `start`: a quoted symbol up to its closing bar, a string up to its closing quote, any other word up to a space or a parenthesis.
+fn word_end(_text: String, start: Int) -> Int
+  requires 0 <= start && start < _text.byte_len()
+  ensures start < it && it <= _text.byte_len() {
+  length := _text.byte_len()
+  first := _text.byte_at(start)
+  mut at := start + 1
+  if first == 124 || first == 34 {
+    while at < length
+      decreases length - at {
+      if _text.byte_at(at) == first {
+        if first == 34 && at + 1 < length && _text.byte_at(at + 1) == 34 {
+          at += 2
+          continue
+        }
+        return at + 1
+      }
+      at += 1
+    }
+    return length
+  }
+  while at < length && !ends_word(_text.byte_at(at))
+    decreases length - at {
+    at += 1
+  }
+  at
+}
+
+/// The solver's output as its top-level pieces, or nothing when its parentheses don't match.
+pub fn read_listed(_text: String) -> Option[List[Listed]] {
+  length := _text.byte_len()
+  mut open: List[List[Listed]] = []
+  mut current: List[Listed] = []
+  mut at := 0
+  while at < length
+    decreases length - at {
+    byte := _text.byte_at(at)
+    if byte == 40 {
+      mut open.push(current)
+      current = []
+      at += 1
+    } else if byte == 41 {
+      mut outer := mut open.pop()?
+      mut outer.push(Group { items: current })
+      current = outer
+      at += 1
+    } else if ends_word(byte) {
+      at += 1
+    } else {
+      end := word_end(_text, start: at)
+      mut current.push(Word { text: _text.slice(at, end) })
+      at = end
+    }
+  }
+  if open.len() != 0 {
+    return None
+  }
+  Some(current)
+}
+
+/// A piece of output as text again.
+pub fn listed_text(_listed: Listed) -> String {
+  match _listed {
+    Word { text } => text,
+    Group { items } => "(" + join(items.map(item -> listed_text(item)), " ") + ")",
+  }
+}
+
+/// A word without the bars or quotes around it.
+fn bare(_word: String) -> String {
+  length := _word.byte_len()
+  if length >= 2 && (_word.byte_at(0) == 124 || _word.byte_at(0) == 34) {
+    _word.slice(1, length - 1)
+  } else {
+    _word
+  }
+}
+
+/// The first word of a group, or the word itself.
+fn head(_listed: Listed) -> String {
+  match _listed {
+    Word { text } => text,
+    Group { items } => match items.first() {
+      Some(Word { text }) => text,
+      _ => "",
+    },
+  }
+}
+
+/// The piece after a group's head.
+fn second(_listed: Listed) -> Option[Listed] {
+  match _listed {
+    Word { .. } => None,
+    Group { items } => items.get(1),
+  }
+}
+
+/// The names of a core: the words of the first group that is neither an answer to `get-info` nor an error.
+fn core_of(_pieces: List[Listed]) -> Option[List[String]] {
+  for piece in _pieces {
+    match piece {
+      Group { items } => {
+        name := head(piece)
+        if name != "error" && !name.starts_with(":") {
+          mut names: List[String] = []
+          for item in items {
+            match item {
+              Word { text } => mut names.push(bare(text)),
+              Group { .. } => return None,
+            }
+          }
+          return Some(names)
+        }
+      },
+      Word { .. } => (),
+    }
+  }
+  None
+}
+
+/// The values of a model: each `define-fun` of the first group that holds one, a constant's as its value, a function's as its whole definition.
+fn model_of(_pieces: List[Listed]) -> Option[List[ModelValue]] {
+  for piece in _pieces {
+    match piece {
+      Group { items } => {
+        name := head(piece)
+        is_model := items.len() == 0 || items.all(item -> head(item) == "define-fun" || head(item) == "declare-fun" || head(item) == "forall")
+        if name != "error" && !name.starts_with(":") && is_model {
+          mut values: List[ModelValue] = []
+          for item in items {
+            match item {
+              Group { items: parts } => if parts.len() == 5 && head(item) == "define-fun" {
+                value := if listed_text(parts[2]) == "()" {
+                  listed_text(parts[4])
+                } else {
+                  f"{listed_text(parts[2])} {listed_text(parts[4])}"
+                }
+                mut values.push(ModelValue { name: bare(listed_text(parts[1])), value })
+              },
+              Word { .. } => (),
+            }
+          }
+          return Some(values)
+        }
+      },
+      Word { .. } => (),
+    }
+  }
+  None
+}
+
+/// The value of an answer to `get-info`: the piece after its keyword.
+fn info(_pieces: List[Listed], _keyword: String) -> Option[String] {
+  for piece in _pieces {
+    if head(piece) == _keyword {
+      match piece {
+        Group { .. } => {
+          value := second(piece)?
+          return Some(bare(listed_text(value)))
+        },
+        Word { .. } => (),
+      }
+    }
+  }
+  None
+}
+
+/// The first error among the pieces.
+fn first_error(_pieces: List[Listed]) -> Option[String] {
+  for piece in _pieces {
+    if head(piece) == "error" {
+      match piece {
+        Group { .. } => {
+          value := second(piece)?
+          return Some(bare(listed_text(value)))
+        },
+        Word { .. } => (),
+      }
+    }
+  }
+  None
+}
+
+/// What a solver's output says. Anything but a whole, well-formed answer is `Failed`: an answer is never guessed.
+pub fn read_answer(_output: String) -> SolverAnswer {
+  pieces := read_listed(_output) or {
+    return Failed { message: "the solver's output is cut: " + _output }
+  }
+  first := pieces.first() or {
+    return Failed { message: "the solver gave no answer" }
+  }
+  units := (info(pieces, ":rlimit") or "").parse_int() or 0
+  match first {
+    Word { text } => {
+      if text == "unsat" {
+        return match core_of(pieces) {
+          Some(core) => Unsatisfiable { core, units },
+          None => Failed { message: "the solver gave `unsat` with no core" },
+        }
+      }
+      if text == "sat" {
+        return match model_of(pieces) {
+          Some(model) => Satisfiable { model, units },
+          None => Failed { message: "the solver gave `sat` with no model" },
+        }
+      }
+      if text == "unknown" {
+        return Undecided { reason: info(pieces, ":reason-unknown") or "no reason given", units }
+      }
+      if text == "timeout" {
+        return Undecided { reason: "time limit", units }
+      }
+      Failed { message: "the solver answered `" + text + "`" }
+    },
+    Group { .. } => Failed { message: first_error(pieces) or "the solver's answer starts with no verdict" },
+  }
+}
+
+/// The names of the unknowns the assertions reach.
+pub fn unknown_names(_terms: Terms, _assertions: List[Assertion]) -> List[String] {
+  marks := reached(_terms, _assertions.map(assertion -> assertion.term))
+  mut names: List[String] = []
+  for id in 0.._terms.nodes.len() {
+    if marks[id] {
+      match _terms.nodes[id].form {
+        Unknown { standing } => mut names.push(standing_name(standing)),
+        _ => (),
+      }
+    }
+  }
+  names
+}
+
+/// Asks the solver at `solver` whether the assertions can all hold, in a process of its own, within `budget` resource units. A model keeps the values of the unknowns only.
+pub fn ask(_solver: String, _terms: Terms, _assertions: List[Assertion], budget: Int) -> SolverAnswer
+  requires well_formed(_terms) && budget > 0 {
+  text := query_text(_terms, _assertions)
+  match run_program(_solver, ["-in", "-smt2", f"rlimit={budget}", f"-T:{time_limit()}"], text) {
+    Ok(finished) => {
+      (_, output, errors) := finished
+      if output.trimmed() == "" {
+        return Failed { message: "the solver printed nothing: " + errors }
+      }
+      match read_answer(output) {
+        Satisfiable { model, units } => {
+          names := unknown_names(_terms, _assertions)
+          Satisfiable { model: model.filter(value -> names.contains(value.name)), units }
+        },
+        other => other,
+      }
+    },
+    Err(problem) => Failed { message: problem },
+  }
+}
+
+/// An answer is `unsat` only when the output's first word is.
+law unsatisfiable_only_when_said(output: String)
+  requires read_answer(output) is Unsatisfiable { .. }
+  holds match read_listed(output) {
+    Some(pieces) => pieces.first() == Some(Word { text: "unsat" }),
+    None => false,
+  }
+
+/// An answer is `sat` only when the output's first word is.
+law satisfiable_only_when_said(output: String)
+  requires read_answer(output) is Satisfiable { .. }
+  holds match read_listed(output) {
+    Some(pieces) => pieces.first() == Some(Word { text: "sat" }),
+    None => false,
+  }
+
+/// Reading a printed piece gives the piece back.
+law listed_round_trip(listed: Listed where it is Group { .. })
+  holds read_listed(listed_text(listed)) == Some([listed])

@@ -1,0 +1,656 @@
+//! What the printer knows where it prints: the reader's settings, the module and the packages it reads, the names of ids and binders, the index of each node, and a callee's parameters.
+
+use tree.{
+  Module,
+  ModulePath,
+  Key,
+  Id,
+  NodeKey,
+  Import,
+  WholeModule,
+  Names,
+  ImportedName,
+  Definition,
+  DefinitionForm,
+  Function,
+  Extern,
+  TypeDefinition,
+  Trait,
+  Impl,
+  Test,
+  Conflict,
+  Constant,
+  Law,
+  Expression,
+  ExpressionForm,
+  Parameter,
+  ParameterMode,
+  Plain,
+  Mutable,
+  TypeParameter,
+  Global,
+  SumType,
+  Named,
+  Atom,
+  TypeApplication,
+}
+
+use program.{Package, PackageModule}
+
+use walk.{
+  Node,
+  DefinitionNode,
+  ExpressionNode,
+  ParameterNode,
+  TypeParameterNode,
+  ContractNode,
+  children,
+  size,
+}
+
+/// Where a definition is printed.
+pub type Site = {
+  pub module: PackageModule,
+  pub program: List[Package],
+  pub settings: Settings,
+  // the top-level definition whose nodes are printed
+  pub definition: Id,
+  // the name of each parameter that has an id, by its node's index
+  pub parameters: Dict[Int, String],
+  // the names of the results, while a contract of their function is printed
+  pub results: List[String],
+}
+
+/// How a reader wants code written (SPEC.md section 2.10).
+pub type Settings = {
+  // `T?` for `Option[T]`
+  pub short_option: Bool,
+  // `[]T` for `List[T]`
+  pub short_list: Bool,
+  // `A ! E` for `Result[A, E]`
+  pub short_result: Bool,
+  // every expression's type written, as `(e: T)`
+  pub types: Bool,
+  // a string written raw where it can be and holds a backslash
+  pub raw_strings: Bool,
+  // every sugar written as its core form
+  pub core: Bool,
+  // a conflict written as `?conflict { … }` rather than between markers
+  pub conflict_blocks: Bool,
+  pub indentation: Int where it >= 0,
+  pub width: Int where it >= 1,
+}
+
+/// What a call's printed form needs of its callee.
+pub type Signature = {
+  pub name: String,
+  // the trait or the impl's trait the callee is a method of
+  pub owner: Option[String],
+  pub parameters: List[SignatureParameter],
+  pub generic: Bool,
+  // a method of a trait or an impl
+  pub method: Bool,
+  // the type an impl's method is for
+  pub target: Option[String],
+}
+
+/// A parameter of a callee.
+pub type SignatureParameter = {
+  pub key: Key,
+  pub name: String,
+  pub mode: ParameterMode,
+  pub has_default: Bool,
+}
+
+/// The settings of a reader who chose none.
+pub fn default_settings() -> Settings
+  ensures !it.core && !it.types && it.indentation == 2 && it.width == 80 {
+  Settings {
+    short_option: false,
+    short_list: false,
+    short_result: false,
+    types: false,
+    raw_strings: false,
+    core: false,
+    conflict_blocks: false,
+    indentation: 2,
+    width: 80,
+  }
+}
+
+/// The site of a module before any definition is entered.
+pub fn module_scope(
+  _module: PackageModule,
+  _program: List[Package],
+  _settings: Settings,
+) -> Site {
+  Site {
+    module: _module,
+    program: _program,
+    settings: _settings,
+    definition: 1,
+    parameters: Dict {},
+    results: [],
+  }
+}
+
+/// The site of one top-level definition of the module.
+pub fn definition_scope(_site: Site, _definition: Definition) -> Site {
+  mut parameters: Dict[Int, String] = Dict {}
+  mut index := 0
+  for node in nodes_in_order(_definition) {
+    match node {
+      ParameterNode(parameter) => match parameter.id {
+        Some(id) => mut parameters.insert(index, name_of_id(_site, id)),
+        None => (),
+      },
+      _ => (),
+    }
+    index += 1
+  }
+  Site {
+    ..._site,
+    definition: _definition.id,
+    parameters,
+    results: [],
+  }
+}
+
+/// Every node of a top-level definition, each at its index: the interface in
+/// postorder, then each body in postorder (SPEC.md section 3.1).
+pub fn nodes_in_order(_definition: Definition) -> List[Node] {
+  mut nodes: List[Node] = []
+  add_interface(DefinitionNode(_definition), mut nodes)
+  for body in bodies_of(_definition) {
+    add_postorder(ExpressionNode(body), mut nodes)
+  }
+  nodes
+}
+
+/// A node's interface nodes added in postorder.
+fn add_interface(_node: Node, mut _nodes: List[Node]) {
+  match _node {
+    DefinitionNode(definition) => {
+      for child in interface_children(definition) {
+        add_interface(child, mut _nodes)
+      }
+    },
+    _ => {
+      for child in children(_node) {
+        add_interface(child, mut _nodes)
+      }
+    },
+  }
+  mut _nodes.push(_node)
+}
+
+/// A definition's children without its bodies (SPEC.md section 4.4): a
+/// function's or a test's `body`, a law's proof, an impl's proofs of laws.
+pub fn interface_children(_definition: Definition) -> List[Node] {
+  all := children(DefinitionNode(_definition))
+  match _definition.form {
+    Function { body, .. } => match body {
+      Some(_) => without_last(all),
+      None => all,
+    },
+    Test { .. } => without_last(all),
+    Law { proof, .. } => match proof {
+      Some(_) => without_last(all),
+      None => all,
+    },
+    Impl { type_parameters, _trait: implemented, target, models, methods, .. } => {
+      mut nodes: List[Node] = []
+      for type_parameter in type_parameters {
+        mut nodes.push(TypeParameterNode(type_parameter))
+      }
+      match implemented {
+        Some(implemented_trait) => mut nodes.push(ExpressionNode(implemented_trait)),
+        None => (),
+      }
+      mut nodes.push(ExpressionNode(target))
+      for model_value in models {
+        mut nodes.push(ExpressionNode(model_value.value))
+      }
+      for method in methods {
+        mut nodes.push(DefinitionNode(method))
+      }
+      nodes
+    },
+    _ => all,
+  }
+}
+
+/// A list without its last item.
+fn without_last(_nodes: List[Node]) -> List[Node] {
+  mut kept: List[Node] = []
+  mut index := 0
+  for node in _nodes {
+    if index + 1 < len(_nodes) {
+      mut kept.push(node)
+    }
+    index += 1
+  }
+  kept
+}
+
+/// A definition's bodies, in the order they are numbered: its own, then
+/// those of the definitions inside it.
+pub fn bodies_of(_definition: Definition) -> List[Expression] {
+  match _definition.form {
+    Function { body, .. } => match body {
+      Some(written) => [written],
+      None => [],
+    },
+    Test { body, .. } => [body],
+    Law { proof, .. } => match proof {
+      Some(written) => [written],
+      None => [],
+    },
+    Trait { laws, methods, .. } => {
+      mut bodies: List[Expression] = []
+      for stated in laws {
+        bodies += bodies_of(stated)
+      }
+      for method in methods {
+        bodies += bodies_of(method)
+      }
+      bodies
+    },
+    Impl { laws, methods, .. } => {
+      mut bodies: List[Expression] = []
+      for law_proof in laws {
+        match law_proof.proof {
+          Some(written) => mut bodies.push(written),
+          None => (),
+        }
+      }
+      for method in methods {
+        bodies += bodies_of(method)
+      }
+      bodies
+    },
+    Conflict { ours, theirs } => bodies_of(ours) + bodies_of(theirs),
+    _ => [],
+  }
+}
+
+/// A node's nodes added in postorder.
+fn add_postorder(_node: Node, mut _nodes: List[Node]) {
+  for child in children(_node) {
+    add_postorder(child, mut _nodes)
+  }
+  mut _nodes.push(_node)
+}
+
+/// The name of an id of the module printed.
+pub fn name_of_id(_site: Site, _id: Id) -> String {
+  get(_site.module.module.names, _id) or f"unnamed_{_id}"
+}
+
+/// The site with a function's results named.
+pub fn with_results(_site: Site, _results: List[String]) -> Site {
+  Site { ..._site, results: _results }
+}
+
+/// Whether an expression is a use of core's definition of that name.
+pub fn is_core_global(_site: Site, _written: Expression, _name: String) -> Bool {
+  match _written.form {
+    Global { key } => is_core(_site, key, _name),
+    _ => false,
+  }
+}
+
+/// Whether a key names core's definition of that name.
+pub fn is_core(_site: Site, _key: Key, _name: String) -> Bool {
+  _key.module.package == "core" && name_of_key(_site, _key) == _name
+}
+
+/// The name of what a key names, as its own module writes it. A structural
+/// field's or parameter's name is in the module that uses it.
+pub fn name_of_key(_site: Site, _key: Key) -> String {
+  match find_module(_site, _key.module) {
+    Some(module) => match get(module.names, _key.id) {
+      Some(name) => return name,
+      None => (),
+    },
+    None => (),
+  }
+  name_of_id(_site, _key.id)
+}
+
+/// The module at a path, in the packages read.
+pub fn find_module(_site: Site, _path: ModulePath) -> Option[Module] {
+  if _path == _site.module.path {
+    return _site.module.module
+  }
+  for package in _site.program {
+    if package.name == _path.package {
+      for candidate in package.modules {
+        if candidate.path == _path {
+          return candidate.module
+        }
+      }
+    }
+  }
+  None
+}
+
+/// The name a binder is written by; one a sugar made gets a name from its
+/// index.
+pub fn binder_name(_site: Site, _index: Int) -> String {
+  local_name(_site, _index) or f"binder_{_index}"
+}
+
+/// The name of the binder at a node index: a parameter's, or a local's. None
+/// for a binder a sugar's core form made.
+pub fn local_name(_site: Site, _index: Int) -> Option[String] {
+  match get(_site.parameters, _index) {
+    Some(name) => Some(name),
+    None => match get(_site.module.module.local_names, node_key(_site, _index)) {
+      Some(name) => if is_written_name(name) {
+        Some(name)
+      } else {
+        None
+      },
+      None => None,
+    },
+  }
+}
+
+/// The key of a node of the definition printed.
+pub fn node_key(_site: Site, _index: Int) -> NodeKey {
+  NodeKey {
+    definition: _site.definition,
+    node: clamped_index(_index),
+  }
+}
+
+/// An index within the range of node indices.
+fn clamped_index(_index: Int) -> Int where it >= 0 && it < 4294967296 {
+  if _index < 0 {
+    0
+  } else if _index >= 4294967296 {
+    4294967295
+  } else {
+    _index
+  }
+}
+
+/// Whether a program can write this name: it starts with no digit.
+fn is_written_name(_name: String) -> Bool {
+  if byte_len(_name) == 0 {
+    return false
+  }
+  first := Int(byte_at(_name, 0))
+  first < 48 || first > 57
+}
+
+/// The `///` lines of a node.
+pub fn docs_of(_site: Site, _index: Int) -> List[String] {
+  get(_site.module.module.docs, node_key(_site, _index)) or []
+}
+
+/// The `//` lines of a node.
+pub fn comments_of(_site: Site, _index: Int) -> List[String] {
+  get(_site.module.module.comments, node_key(_site, _index)) or []
+}
+
+/// The index of the first node of each body of a definition, in order.
+pub fn body_starts(_definition: Definition) -> List[Int] {
+  mut starts: List[Int] = []
+  mut next := span(DefinitionNode(_definition))
+  for body in bodies_of(_definition) {
+    mut starts.push(next)
+    next += expression_size(body)
+  }
+  starts
+}
+
+/// The number of nodes below and at `node` in its definition's interface: a
+/// definition's bodies are left out.
+pub fn span(_node: Node) -> Int {
+  match _node {
+    DefinitionNode(definition) => {
+      mut total := 1
+      for child in interface_children(definition) {
+        total += span(child)
+      }
+      total
+    },
+    _ => size(_node),
+  }
+}
+
+/// The nodes of an expression.
+pub fn expression_size(_written: Expression) -> Int {
+  size(ExpressionNode(_written))
+}
+
+/// Whether a callee takes `self`.
+pub fn takes_self(_signature: Signature) -> Bool {
+  match get(_signature.parameters, 0) {
+    Some(first) => first.name == "self",
+    None => false,
+  }
+}
+
+/// The trait a key's method belongs to and the method's name, for a method
+/// declared in a trait; a top-level definition has no owner.
+pub fn owner_and_name(_site: Site, _key: Key) -> Option[Signature] {
+  signature_of(_site, _key)
+}
+
+/// The callee a key names, in any module read: a function, an extern, or a
+/// method of a trait or an impl.
+pub fn signature_of(_site: Site, _key: Key) -> Option[Signature] {
+  module := find_module(_site, _key.module)?
+  for definition in module.definitions {
+    if definition.id == _key.id {
+      return signature_from(_site, _key, definition, None, false, None)
+    }
+    match definition.form {
+      Trait { methods, .. } => {
+        for method in methods {
+          if method.id == _key.id {
+            return signature_from(_site, _key, method, name_of_key(
+              _site,
+              Key { module: _key.module, id: definition.id },
+            ), true, None)
+          }
+        }
+      },
+      Impl { methods, _trait: implemented, target, .. } => {
+        for method in methods {
+          if method.id == _key.id {
+            owner := match implemented {
+              Some(implemented_trait) => global_name(_site, implemented_trait),
+              None => None,
+            }
+            return signature_from(
+              _site,
+              _key,
+              method,
+              owner,
+              true,
+              written_global(_site, target),
+            )
+          }
+        }
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
+/// The signature of a function or an extern.
+fn signature_from(
+  _site: Site,
+  _key: Key,
+  _definition: Definition,
+  _owner: Option[String],
+  _method: Bool,
+  _target: Option[String],
+) -> Option[Signature] {
+  match _definition.form {
+    Function { type_parameters, parameters, .. } => Signature {
+      name: name_of_key(_site, _key),
+      owner: _owner,
+      parameters: signature_parameters(_site, _key.module, parameters),
+      generic: len(type_parameters) > 0,
+      method: _method,
+      target: _target,
+    },
+    Extern { parameters, .. } => Signature {
+      name: name_of_key(_site, _key),
+      owner: _owner,
+      parameters: signature_parameters(_site, _key.module, parameters),
+      generic: false,
+      method: _method,
+      target: _target,
+    },
+    _ => None,
+  }
+}
+
+/// The parameters of a callee declared in `module`.
+pub fn signature_parameters(
+  _site: Site,
+  _module: ModulePath,
+  _parameters: List[Parameter],
+) -> List[SignatureParameter] {
+  mut listed: List[SignatureParameter] = []
+  for parameter in _parameters {
+    match parameter.id {
+      Some(id) => {
+        key := Key { module: _module, id }
+        mut listed.push(
+          SignatureParameter {
+            key,
+            name: name_of_key(_site, key),
+            mode: parameter.mode,
+            has_default: parameter.default != None,
+          },
+        )
+      },
+      None => (),
+    }
+  }
+  listed
+}
+
+/// The name of the definition an expression names, through a type
+/// application.
+fn global_name(_site: Site, _written: Expression) -> Option[String] {
+  match _written.form {
+    Global { key } => name_of_key(_site, key),
+    TypeApplication { generic, .. } => global_name(_site, generic),
+    _ => None,
+  }
+}
+
+/// The name of the definition an expression names as the module printed
+/// writes it, through a type application.
+fn written_global(_site: Site, _written: Expression) -> Option[String] {
+  match _written.form {
+    Global { key } => written_name(_site, key),
+    TypeApplication { generic, .. } => written_global(_site, generic),
+    _ => None,
+  }
+}
+
+/// The name of what a key names, as the module printed writes it: bare for
+/// its own names, core's and those it imports by name, after the module's
+/// name otherwise.
+pub fn written_name(_site: Site, _key: Key) -> String {
+  name := name_of_key(_site, _key)
+  if _key.module == _site.module.path || _key.module.package == "core" {
+    return name
+  }
+  for imported in _site.module.module.imports {
+    match imported {
+      Names { names, .. } => {
+        for entry in names {
+          if entry.key == _key {
+            return entry.alias or name
+          }
+        }
+      },
+      WholeModule { .. } => (),
+    }
+  }
+  for imported in _site.module.module.imports {
+    match imported {
+      WholeModule { module, alias } => if module == _key.module {
+        return (alias or last_part(module)) + "." + name
+      },
+      Names { .. } => (),
+    }
+  }
+  path_text(_site, _key.module) + "." + name
+}
+
+/// The name a module is used by: the last part of its path.
+fn last_part(_path: ModulePath) -> String {
+  if len(_path.path) == 0 {
+    _path.package
+  } else {
+    get(_path.path, len(_path.path) - 1) or _path.package
+  }
+}
+
+/// A module's path as an import writes it: without the package's name for a
+/// module of the package printed.
+pub fn path_text(_site: Site, _path: ModulePath) -> String {
+  mut parts: List[String] = []
+  if _path.package != _site.module.path.package || len(_path.path) == 0 {
+    mut parts.push(_path.package)
+  }
+  for part in _path.path {
+    mut parts.push(part)
+  }
+  join(parts, ".")
+}
+
+/// Whether a named type or an atom with this id is declared in a sum with no
+/// type parameter, in the module printed or any module read.
+pub fn declared_without_parameters(_site: Site, _key: Key) -> Bool {
+  module := find_module(_site, _key.module) or { return false }
+  for definition in module.definitions {
+    match definition.form {
+      TypeDefinition { type_parameters, value, .. } => if definition.id == _key.id || declares(value, _key.id) {
+        return len(type_parameters) == 0
+      },
+      _ => (),
+    }
+  }
+  false
+}
+
+/// Whether a type's value declares a named type or an atom with this id.
+fn declares(_value: Expression, _id: Id) -> Bool {
+  match _value.form {
+    Named { id: declared, .. } => declared == _id,
+    Atom { id: declared } => declared == _id,
+    SumType { members } => {
+      for member in members {
+        if declares(member, _id) {
+          return true
+        }
+      }
+      false
+    },
+    _ => false,
+  }
+}
+
+/// Whether a key has a name, in its module or in the module printed.
+pub fn has_name(_site: Site, _key: Key) -> Bool {
+  match find_module(_site, _key.module) {
+    Some(module) => if get(module.names, _key.id) != None {
+      return true
+    },
+    None => (),
+  }
+  get(_site.module.module.names, _key.id) != None
+}

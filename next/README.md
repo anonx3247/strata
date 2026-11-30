@@ -19,6 +19,19 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
   - `lab_backend`: a throwaway backend, a program of stored packages printed as one lab source text (`emit`); `lab_primitives` holds the lab code of each core primitive; `lab_backend_samples` are stored programs built by hand, for its tests.
   - `files`: a package folder read as modules' texts.
   - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`.
+- `prover/`: verification's rungs 1 and 2 (SPEC.md section 8), in the new language, a package of its own until it joins the compiler. `next0 run next/prover` runs each part on sample terms beside z3. `GAPS.md` lists what the new compiler refused on the way.
+  - `terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
+  - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
+  - `verdict`: the verdicts, and the one function from a solver's answer to a verdict.
+  - `facts`: facts named by origin and term hash, with the origin's stamp; obligations.
+  - `proof_cache`: `strata.proofs`, its layout, and what it gives for an obligation: the kept verdict, a core to ask again, or nothing.
+  - `static_rung`: rung 1, one pass over formulas (ranges, nonzero, differences, lengths, Booleans, variants, one or two linear facts); `static_terms` reads terms as its formulas.
+  - `ladder`: one obligation through the cache, rung 1 and rung 2.
+  - `obligations`: the kinds of section 8.1, when a callee's body may be read, the vacuity checks; `verify`: the command's options, lines and counts.
+- `kernel/`: rung 3 of the verification ladder (SPEC.md section 8.5), written in the new language; its own package until it joins the compiler. `next0 run next/kernel` proves its goals and prints `expected.txt`.
+  - `kernel_core`: the trusted part. Terms, `infer`, `check`, `weak_head`, `convertible`, inductive types with recursors, the built-in equality, integers and integer axioms, and `define`, `declare`, `add_inductives`, `prove`.
+  - Untrusted, checked by it: `names` (terms written with names, the library's name table), `library` (connectives, equality's lemmas, natural numbers, lists), `rewrite` (normal forms and rewriting), `steps` (the proof steps of section 8.4 and `proven`), `linear_arithmetic` (the `arithmetic` procedure), `integers` (its lemmas), `main` (the tests).
+  - `GAPS.md`: what the new compiler refused or got wrong on the way.
 - `core/`: the interim core library in the new language (section 12.1's modules): `Int`, `Real`, the machine integers and two floats with their operators and conversions, the refinements of 12.2, the collections and strings. A built-in the language can't express yet is declared `?primitive`.
 - `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
@@ -34,4 +47,11 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
     - `evidence`: the proof cache and the certificate (4.8), their layout.
     - `samples`: stored modules made from a seed, of every node form.
     - `binary_laws`: the laws of 4.11, stated, and run over generated modules, changed bytes and cut files; `binary_corpus` runs them over the interim core and the accepted samples, elaborated.
+- `compiler-next/`: the compiler in the new language. Beside the port of the front end, the L0 backend:
+  - `mir`: the mid-level IR (routines of blocks of typed values; `well_formed`, its laws); `mir_builder`: one routine built a block at a time.
+  - `lower`: the stored tree to the IR, with `lower_index` (what keys name, tags, impls), `lower_layout` (node indices of interfaces and bodies), `lower_types` (types put in, record fields, tags, type arguments) and `lower_numbers` (the integers' primitives as runtime calls).
+  - `llvm_text`: LLVM IR as text from the IR; `link`: `clang` with the C runtime; `backend`: `build_llvm`, all of it end to end.
+- `runtime/runtime.c`: the C runtime of L0: one region, no counting.
+- `core-next/`: the real core, over the runtime's declarations (`machine.st`): lists, dicts, sets and text written in the new language; the integers lowered to runtime calls. `numbers.st`, `types.st` and `ops.st` are written by `tools/make_core_next.py`.
+- `backend-trial/`: the backend run as a program of its own until the front end runs in the new language: it reads the stored packages `next dump` writes (the lab's `debug` text) and builds them. `tools/run-backend-trial.sh` runs `examples/run` through it.
 - `examples/`: sample texts in the new language (`.st`), from SPEC.md's own examples, each a module that parses; `grammar.st` holds one of each form. The tests of `lex` and `parse_tests` read them.
