@@ -76,7 +76,7 @@ bool tree_sitter_strata_external_scanner_scan(void *payload, TSLexer *lexer, con
       if (!valid[TRY_QUESTION] || space) return false;
       lexer->advance(lexer, false);
       lexer->mark_end(lexer);
-      // `??` is an operator, `?name` a hole
+      // `??` is one token in Strata (a parse error), `?name` a hole
       if (lexer->lookahead == '?' || is_word_start(lexer->lookahead)) return false;
       lexer->result_symbol = TRY_QUESTION;
       return true;

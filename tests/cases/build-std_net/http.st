@@ -4,7 +4,7 @@ from std.http use Request, Response, Router, HttpError, ok_text, ok_json, send, 
 
 fn routes() -> Router {
   mut r := Router.new()
-  mut r.get("/hello/:name", req -> ok_text(f"hello {req.param("name") ?? "?"}"))
+  mut r.get("/hello/:name", req -> ok_text(f"hello {req.param("name") or "?"}"))
   mut r.post("/echo", req -> ok_text(f"{req.body} ({req.query})"))
   mut r.get("/list", _ -> ok_json([1, 2, 3]))
   r
@@ -47,7 +47,7 @@ fn connect_failed(r: Result[Response, HttpError]) -> Bool {
 
 fn shown(r: Result[Response, HttpError]) -> String {
   match r {
-    Ok(resp) => f"{resp.status} {header(resp.headers, "content-type") ?? ""} {resp.body}",
+    Ok(resp) => f"{resp.status} {header(resp.headers, "content-type") or ""} {resp.body}",
     Err(e) => f"error {e}",
   }
 }

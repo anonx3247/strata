@@ -58,6 +58,6 @@ fn pool() -> Int {
 
 fn main() {
   (asked, last) := counter()
-  print(f"asked {asked ?? -1}, final {last}")
+  print(f"asked {asked or -1}, final {last}")
   print(f"total {pool()}")
 }

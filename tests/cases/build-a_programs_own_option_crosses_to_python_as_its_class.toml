@@ -16,7 +16,7 @@ derive Json for Option
 
 /// The label, then the number or 0.
 pub fn pick(o: Option, fallback: types.Option[Int]) -> String {
-  o.label + to_string(fallback ?? 0)
+  o.label + to_string(fallback or 0)
 }
 
 derive Python for pick

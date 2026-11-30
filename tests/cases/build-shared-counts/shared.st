@@ -77,7 +77,7 @@ fn produce(tx: Sender[Note], teams: List[Team], id: Int) {
 /// Churns, then waits on `rx` (nothing ever comes): a race cancels it there.
 fn churn_and_wait(teams: List[Team], rx: Receiver[String]) -> String {
   kept := churn(teams, 1, 2)
-  got := rx.recv() ?? "ended"
+  got := rx.recv() or "ended"
   got + kept[0].name
 }
 

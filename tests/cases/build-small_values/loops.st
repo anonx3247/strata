@@ -57,7 +57,7 @@ fn main() {
     it := item(i)
     s += it.weight
     s += item(i).id
-    s += halves(i) ?? 0
+    s += halves(i) or 0
   }
   // a variable assigned the call's result: its block reused
   mut p := Item { id: 0, weight: 0 }

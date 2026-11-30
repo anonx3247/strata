@@ -32,7 +32,7 @@ fn grow(d: Dict[Int, Int], k: Int) -> Dict[Int, Int]
 fn put_back(d: Dict[Int, Int], k: Int) -> Dict[Int, Int]
   requires contains(d, k)
   ensures it == d {
-  v := get(d, k) ?? 0
+  v := get(d, k) or 0
   mut out := d
   mut out.insert(k, v)
   out
@@ -107,7 +107,7 @@ fn keeps_size(d: Dict[Int, Int], k: Int) -> Dict[Int, Int]
 fn no_zero(d: Dict[String, Int], k: String) -> Int
   requires contains(d, k)
   ensures it != 0 {
-  get(d, k) ?? 1
+  get(d, k) or 1
 }
 
 /// Says a set with two items never holds "x".

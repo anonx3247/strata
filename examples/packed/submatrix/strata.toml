@@ -1,0 +1,7 @@
+# A sub-matrix handed to Accelerate's BLAS as a view: no copy. The lib_dirs
+# entry is the SDK's vecLib (`xcrun --show-sdk-path`).
+name = "submatrix"
+
+[native]
+lib_dirs = ["/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A"]
+libs = ["BLAS"]

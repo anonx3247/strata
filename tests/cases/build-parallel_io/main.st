@@ -14,7 +14,7 @@ fn worker(id: Int, base: String, rounds: Int, mut disk: Disk, mut launcher: Laun
     path := dir + "/f" + f"{i}"
     text := f"task {id} round {i}\n"
     _ := mut disk.write(path, text)
-    if (disk.read(path) !! "") != text {
+    if (disk.read(path) except "") != text {
       wrong = wrong + f"read {path} wrong; "
     }
     match mut launcher.run_with("cat", [], "", RunOptions { input: text }) {

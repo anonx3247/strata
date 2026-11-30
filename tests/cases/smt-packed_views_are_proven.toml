@@ -1,0 +1,12 @@
+# A packed array's view `a[i..j]` requires `0 <= i <= j <= len(a)` (not
+# clamped as a list's slice is), and so does a `mut a[i..j]` argument:
+# proven in range, a counterexample past the end; an index into a view is
+# checked against the view's length.
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["--file", "main.strata", "verify"]
+any_code = true
+has = ["✗ past_the_end ", "range 0..1 out of range (length 0)", "✓ inside ", "✗ outside ", "index 3 out of range (length 3)", "✗ lend_past_the_end ", "✓ lend_inside "]

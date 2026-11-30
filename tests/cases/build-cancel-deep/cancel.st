@@ -7,7 +7,7 @@ type Line = { rx: Receiver[String], name: String }
 impl Source for Line {
   fn take(self) -> String {
     held := [self.name, "held"]
-    (self.rx.recv() ?? "ended") + held[1]
+    (self.rx.recv() or "ended") + held[1]
   }
 }
 
@@ -21,7 +21,7 @@ impl Source for Fixed {
 
 fn bottom(rx: Receiver[String]) -> String {
   xs := ["bottom", "held"]
-  (rx.recv() ?? "ended") + xs[0]
+  (rx.recv() or "ended") + xs[0]
 }
 
 fn level(rx: Receiver[String], depth: Int) -> String {
@@ -57,7 +57,7 @@ fn by_bound[T: Source](s: T) -> String {
 }
 
 fn each(rx: Receiver[String]) -> String {
-  parts := [1, 2, 3].map(i -> f"{i}" + (rx.recv() ?? "ended"))
+  parts := [1, 2, 3].map(i -> f"{i}" + (rx.recv() or "ended"))
   parts[0]
 }
 
@@ -87,6 +87,6 @@ fn main() {
   print(f"won {wins} of 50")
   // the losers left their waits: a value sent now is still there
   tx.send("late") except { () }
-  print(rx.recv() ?? "none")
+  print(rx.recv() or "none")
   tx.close()
 }

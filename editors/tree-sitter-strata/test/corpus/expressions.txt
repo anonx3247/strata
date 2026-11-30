@@ -72,7 +72,7 @@ fn f(xs: List[Int]) {
 Precedence
 ============================================================
 
-fn f() = a || b && c == d + e * -f ?? g ==> h
+fn f() = a || b && c == d + e * -f or g ==> h
 fn r() = 0..n + 1
 fn i() = x is Some && y & 255 == y
 
@@ -90,13 +90,13 @@ fn i() = x is Some && y & 255 == y
           (binary_expression
             (identifier)
             (binary_expression
+              (identifier)
               (binary_expression
                 (identifier)
-                (binary_expression
-                  (identifier)
-                  (unary_expression
-                    (identifier))))
-              (identifier)))))
+                (unary_expression
+                  (or_expression
+                    (identifier)
+                    (identifier))))))))
       (identifier)))
   (function_declaration
     (identifier)
@@ -126,7 +126,9 @@ Handlers and tasks
 fn f() {
   a := read(p) except e { 0 }
   b := get(xs, 0) or { 1 }
-  c := get(xs, 0)? ?? 2
+  c := get(xs, 0)? or 2
+  d := read(p) except return
+  w := (get(xs, 0) or -1).abs() + 1
   t := spawn work(1)
   u := supervised spawn work(2)
   v := await t except { 3 }
@@ -166,13 +168,37 @@ fn f() {
             (integer))))
       (binding
         (identifier)
-        (binary_expression
+        (or_expression
           (try_expression
             (call_expression
               (identifier)
               (arguments
                 (identifier)
                 (integer))))
+          (integer)))
+      (binding
+        (identifier)
+        (except_expression
+          (call_expression
+            (identifier)
+            (arguments
+              (identifier)))))
+      (binding
+        (identifier)
+        (binary_expression
+          (call_expression
+            (field_expression
+              (parenthesized_expression
+                (or_expression
+                  (call_expression
+                    (identifier)
+                    (arguments
+                      (identifier)
+                      (integer)))
+                  (unary_expression
+                    (integer))))
+              (field_identifier))
+            (arguments))
           (integer)))
       (binding
         (identifier)

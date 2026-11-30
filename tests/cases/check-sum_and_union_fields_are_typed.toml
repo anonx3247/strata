@@ -39,7 +39,7 @@ fn fine(o: Order, t: Tagged, p: (Int, Option[Int]), s: Shape) -> Int {
     Int => 1,
     String => 2,
   }
-  (o.status ?? 0) + (p.1 ?? 0) + k + if (s.label ?? "") == "" { 0 } else { 1 }
+  (o.status or 0) + (p.1 or 0) + k + if (s.label or "") == "" { 0 } else { 1 }
 }'''
 
 [[step]]

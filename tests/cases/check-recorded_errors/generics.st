@@ -9,7 +9,7 @@ fn e(b: Box[String]) -> Int { b.item }
 fn f() -> Option[Int] { Some("x") }
 fn g() -> Result[Int, String] { Err(3) }
 fn mk() -> Option[Int] { None }
-fn h() -> Int { mk() ?? "d" }
+fn h() -> Int { mk() or "d" }
 fn k() -> Option[String] { Some(id(2)) }
 fn m() -> Option[Int] { 3 }
 fn main() { print(1) }

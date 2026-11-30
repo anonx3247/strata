@@ -217,7 +217,6 @@ error in Name: `type Name = String` adds nothing: constrain it (`type Name = Str
 error in abs: `extern c fn abs`, parameter `x`: `Int` has no fixed size: use a sized integer (`I32`, `I64`, `U8`, ...)
 error in abs: `extern c fn abs`, result: `List[Int]` doesn't cross to C: use a sized integer, `Float`, `Bool`, `String`, `()`, an `extern c type` or an `Option` of one
 error in builtin: `mut xs`: `len` has no `mut` parameters
-error in fill: `extern c fn fill`, parameter `s`: a `String` can't be `mut` (an out-pointer): return it instead
 error in forge: unknown constructor `Handle`
 error in impl Line: `tick` changes its receiver (`mut self`): write `mut self.tick(…)` to show that `self` may change
 error in impl Line: `tick` changes its receiver (`mut self`): write `mut self.tick(…)` to show that `self` may change
@@ -330,8 +329,8 @@ from = "misuse.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file misuse.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in a: `except` / `!!` handle a Result, found `Int`
-error in b: `except` / `!!` handle a Result; an Option is handled with `or { … }` / `??`
+error in a: `except` handles a Result, found `Int`
+error in b: `except` handles a Result; an Option is handled with `or`
 error in c: `!` needs a Result, found `Int` (use `?` on an Option)
 error in d: `?` needs an Option, found `Result[Int, String]` (use `!` on a Result)
 error in e: `for` needs a List, Set, Dict or an `Iterator`, found `Int`
@@ -429,6 +428,8 @@ run = ["sh", "-c", "\"$STRATA\" --file results.strata check 2>&1 | grep -E \"^(e
 stdout = '''
   at(List[A], I64) -> A
   at(List[A], Int) -> A
+  at(Packed[A], I64) -> A
+  at(Packed[A], Int) -> A
 error in a: argument of `Ok`: expected `String`, found `Int`
 error in b: `except` fallback: expected `Int`, found `String`
 error in b: function body: expected `String`, found `Int`
@@ -527,7 +528,7 @@ from = "trait_values.st"
 [[step]]
 run = ["sh", "-c", "\"$STRATA\" --file trait_values.strata check 2>&1 | grep -E \"^(error in |  )\" | LC_ALL=C sort; true"]
 stdout = '''
-error in a: `or` / `??` handle an Option, found `Shape`
+error in a: `or` handles an Option, found `Shape`
 error in a: function body: expected `String`, found `Int`
 error in b: using it as a `Shape`: `Pt` does not implement `Shape`
 error in c: function body: expected `String`, found `Int`

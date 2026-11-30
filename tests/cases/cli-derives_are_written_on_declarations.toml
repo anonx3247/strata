@@ -33,9 +33,13 @@ derive C for module
 
 fn main(mut console: Console) {
   console.print(
-    stringify(Options { count: 2, loud: false }.to_json() !! Null),
+    stringify(
+      Options { count: 2, loud: false }.to_json() except Null,
+    ),
   )
-  console.print(stringify(Point { x: 1, y: 2 }.to_json() !! Null))
+  console.print(
+    stringify(Point { x: 1, y: 2 }.to_json() except Null),
+  )
   console.print(greet("you"))
 }
 '''
@@ -76,9 +80,13 @@ type Point = { x: Int, y: Int }
 
 fn main(mut console: Console) {
   console.print(
-    stringify(Options { count: 2, loud: false }.to_json() !! Null),
+    stringify(
+      Options { count: 2, loud: false }.to_json() except Null,
+    ),
   )
-  console.print(stringify(Point { x: 1, y: 2 }.to_json() !! Null))
+  console.print(
+    stringify(Point { x: 1, y: 2 }.to_json() except Null),
+  )
   console.print(greet("you"))
 }
 

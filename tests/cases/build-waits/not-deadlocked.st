@@ -18,7 +18,7 @@ fn main(clock: SystemClock) {
       tx.close()
     }
     tx.close()
-    print(rx.recv() ?? 0)
+    print(rx.recv() or 0)
   }
   // a long computation while the main thread waits: not a deadlock
   r := scope {

@@ -53,7 +53,7 @@ fn fold_in(acc: Int, x: Int) -> Int {
 fn step(mut s: State, t: Int, scorer: (Int) -> Int) {
   s.count += bump()
   k := key_of(t)
-  mut s.table.insert(k, (get(s.table, k) ?? 0) + add_of(t))
+  mut s.table.insert(k, (get(s.table, k) or 0) + add_of(t))
   mut s.recs.push(Rec { id: t, name: name_of(t), score: 0 })
   for i in 0..len(s.recs) {
     s.recs[i] = Rec { ..s.recs[i], score: score_of(s.recs[i], t) }
@@ -95,7 +95,7 @@ fn tick(
 ) -> String {
   step(mut s, t, scorer)
   tx.send(t) except { () }
-  s.acc = accs.recv() ?? -1
+  s.acc = accs.recv() or -1
   show(s)
 }
 

@@ -12,7 +12,7 @@ fn frequencies(ws: List[NonEmptyString]) -> Dict[NonEmptyString, Int]
   ensures all(ws, w -> contains(it, w)) {
   mut counts := Dict[NonEmptyString, Int] {}
   for w in ws {
-    mut counts.insert(w, (get(counts, w) ?? 0) + 1)
+    mut counts.insert(w, (get(counts, w) or 0) + 1)
   }
   counts
 }

@@ -54,7 +54,7 @@ fn sum_until_empty(xs: List[String]) -> Int {
   mut t := 0
   mut i := 0
   while i < len(xs) {
-    s := get(xs, i) ?? ""
+    s := get(xs, i) or ""
     i += 1
     n := parse(s) except { break }
     t += n

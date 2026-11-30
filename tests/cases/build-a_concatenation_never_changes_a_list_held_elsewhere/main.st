@@ -9,10 +9,10 @@ fn main() {
   vs := ys + [7]
   mut d := Dict[Int, List[Int]] {}
   mut d.insert(0, [10] + [11])
-  kept := get(d, 0) ?? []
-  mut d.insert(0, (get(d, 0) ?? []) + [12])
-  mut d.insert(0, (get(d, 0) ?? []) + [13])
-  also := (get(d, 0) ?? []) + [14]
+  kept := get(d, 0) or []
+  mut d.insert(0, (get(d, 0) or []) + [12])
+  mut d.insert(0, (get(d, 0) or []) + [13])
+  also := (get(d, 0) or []) + [14]
   mut grown: List[Int] = []
   mut snapshots: List[List[Int]] = []
   for i in 0..5 {
@@ -26,7 +26,7 @@ fn main() {
   print(ws)
   print(vs)
   print(kept)
-  print(get(d, 0) ?? [])
+  print(get(d, 0) or [])
   print(also)
   print(snapshots)
 }

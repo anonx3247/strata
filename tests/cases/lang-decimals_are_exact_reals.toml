@@ -174,9 +174,9 @@ fn main() {
   print([n / 2, n % 2])
   print(r * Real.from(n))
   p := Price { amount: 0.1 + 0.2, rate: 0.5 }
-  print(stringify(p.to_json() !! std.json.Null))
-  print(Price.from_json(parse("{\"amount\": 12345678901234567890.123456789, \"rate\": 0.25}") !! std.json.Null))
-  print(stringify(parse("[0.1, 1e-30, 1e300, 3]") !! std.json.Null))
+  print(stringify(p.to_json() except std.json.Null))
+  print(Price.from_json(parse("{\"amount\": 12345678901234567890.123456789, \"rate\": 0.25}") except std.json.Null))
+  print(stringify(parse("[0.1, 1e-30, 1e300, 3]") except std.json.Null))
   print(1.0 / (r - 3))
 }
 '''

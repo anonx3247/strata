@@ -32,5 +32,5 @@ fn main() {
   mut dict: Dict[(String, K), (Int, K)] = Dict[(String, K), (Int, K)] {}
   mut dict.insert(("e", 5), (1, "x" + "y"))
   mut dict.insert(("e", 5), (2, 6))
-  print(get(dict, ("e", 5)) ?? (0, 0))
+  print(get(dict, ("e", 5)) or (0, 0))
 }

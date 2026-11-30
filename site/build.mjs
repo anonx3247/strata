@@ -461,7 +461,7 @@ mock MemDisk = { files: Dict[String, String] = Dict[String, String] {} }
 
 impl Files for MemDisk {
   fn read(self, path: String) -> Result[String, FsError] {
-    Ok(get(self.files, path) ?? "")
+    Ok(get(self.files, path) or "")
   }
 
   fn write(mut self, path: String, text: String) -> Result[(), FsError] {
@@ -836,7 +836,7 @@ fn percent(text: String) -> Result[Percent, String] {
 
 fn main() {
   print([area(s) for s in [Circle { radius: 2 }, Rect { w: 3, h: 4 }, Point]])
-  print(grade(percent("93") !! 0))
+  print(grade(percent("93") except 0))
   print(percent("150"))
   print(percent("ten"))
 }
@@ -980,7 +980,7 @@ fn with_progress(n: Int) -> (Int, List[Int]) {
         },
       }
     }
-    (primes ?? 0, reports)
+    (primes or 0, reports)
   }
 }
 

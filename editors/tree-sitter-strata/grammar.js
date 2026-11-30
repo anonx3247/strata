@@ -24,7 +24,6 @@ const PREC = {
   or: 3,
   and: 4,
   compare: 5,
-  fallback: 6,
   bitor: 7,
   bitxor: 8,
   bitand: 9,
@@ -728,15 +727,6 @@ module.exports = grammar({
             ),
           ),
         ),
-        // `a ?? b`, `a !! b`
-        prec.right(
-          PREC.fallback,
-          seq(
-            field('left', $._expression),
-            field('operator', choice('??', '!!')),
-            field('right', $._expression),
-          ),
-        ),
         // `a ==> b`
         prec.right(
           PREC.implies,
@@ -827,23 +817,34 @@ module.exports = grammar({
         ),
       ),
 
-    // `read(path) except e { … }`
+    // `read(path) except e { … }`, `read(path) except { … }`,
+    // `read(path) except 0`, `read(path) except return`
     except_expression: ($) =>
-      prec(
+      prec.left(
         PREC.handler,
         seq(
           field('value', $._expression),
           'except',
-          optional(field('error', $.identifier)),
-          field('handler', $.block),
+          choice(
+            seq(field('error', $.identifier), field('handler', $.block)),
+            field('jump', choice('break', 'continue', 'return')),
+            field('handler', $._expression),
+          ),
         ),
       ),
 
-    // `get(xs, 0) or { 0 }`
+    // `get(xs, 0) or { 0 }`, `get(xs, 0) or 0`, `get(xs, 0) or continue`
     or_expression: ($) =>
-      prec(
+      prec.left(
         PREC.handler,
-        seq(field('value', $._expression), 'or', field('handler', $.block)),
+        seq(
+          field('value', $._expression),
+          'or',
+          choice(
+            field('jump', choice('break', 'continue', 'return')),
+            field('handler', $._expression),
+          ),
+        ),
       ),
 
     call_expression: ($) =>

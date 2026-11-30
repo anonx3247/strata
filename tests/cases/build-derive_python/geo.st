@@ -48,7 +48,7 @@ pub fn area(s: Shape) -> Float {
 
 /// `n` times `x`, or `x` once.
 pub fn repeat(x: String, n: Option[Count]) -> List[String] {
-  [x for _ in 0..(n ?? 1)]
+  [x for _ in 0..(n or 1)]
 }
 
 /// `a / b`.

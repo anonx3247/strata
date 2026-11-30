@@ -59,7 +59,7 @@ fn main() {
     print(e)
     -1
   }
-  print(f"{shown(o)} {graded(r)} {both([4]) ?? 0} {both([]) ?? 9} {q} {bad} {get([1, 2], 5) ?? 3}")
+  print(f"{shown(o)} {graded(r)} {both([4]) or 0} {both([]) or 9} {q} {bad} {get([1, 2], 5) or 3}")
 }
 '''
 

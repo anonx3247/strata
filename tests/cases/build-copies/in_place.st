@@ -58,7 +58,7 @@ fn set_local(n: Int) -> Int {
 
 fn add_to(mut s: St, i: Int) {
   mut s.xs.push(i)
-  v := get(s.d, i / 2) ?? 0
+  v := get(s.d, i / 2) or 0
   mut s.d.insert(i / 2, v + 1)
 }
 
@@ -131,10 +131,10 @@ fn containers(n: Int) -> Int {
   mut accs := Dict[Int, Acc] {}
   mut dicts := Dict[Int, Dict[Int, Int]] {}
   for i in 0..n {
-    mut lists.insert(i % 10, (get(lists, i % 10) ?? []) + [i])
-    a := get(accs, i % 100) ?? Acc { n: 0, total: 0 }
+    mut lists.insert(i % 10, (get(lists, i % 10) or []) + [i])
+    a := get(accs, i % 100) or Acc { n: 0, total: 0 }
     mut accs.insert(i % 100, Acc { n: a.n + 1, total: a.total + i })
-    mut inner := get(dicts, i % 10) ?? Dict[Int, Int] {}
+    mut inner := get(dicts, i % 10) or Dict[Int, Int] {}
     mut dicts.remove(i % 10)
     mut inner.insert(i, i)
     mut dicts.insert(i % 10, inner)
@@ -170,7 +170,7 @@ fn all(n: Int) -> List[Int] {
 
 fn main(process: Process) {
   match get(process.args(), 0) {
-    Some(a) => print(all(parse_int(a) ?? 0)),
+    Some(a) => print(all(parse_int(a) or 0)),
     None => {
       print(all(1000))
       print(all(4000))

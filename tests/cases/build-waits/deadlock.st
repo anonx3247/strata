@@ -3,12 +3,12 @@ fn main() {
   (btx, brx) := channel()
   scope {
     spawn {
-      x := brx.recv() ?? 0
+      x := brx.recv() or 0
       atx.send(x) except { () }
       atx.close()
     }
     spawn {
-      y := arx.recv() ?? 0
+      y := arx.recv() or 0
       btx.send(y) except { () }
       btx.close()
     }

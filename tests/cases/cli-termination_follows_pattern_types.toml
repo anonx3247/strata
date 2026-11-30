@@ -1,5 +1,5 @@
 # termination follows the type of a value a pattern binds (a `match` arm, a
-# `let` pattern, a `for` over a list), of a builtin's result (`get(d, k) ??
+# `let` pattern, a `for` over a list), of a builtin's result (`get(d, k) or
 # []`), and of each binding of a name in its own scope, so a `for` over an
 # adapter of it is judged by that type; and a function that passes itself
 # to `any`, `map`, … of a list that is a piece of its parameter recurses on
@@ -104,7 +104,7 @@ fn wrapped(t: Tree) -> Bool {
 }
 
 fn from_lookup(d: Dict[String, List[Int]], k: String) -> Int {
-  xs := get(d, k) ?? []
+  xs := get(d, k) or []
   mut s := 0
   for (i, _) in enumerate(xs) {
     s += i

@@ -4439,6 +4439,206 @@ static List *append(List *l, int64_t x) {
   return l;
 }
 
+// ---- packed arrays (core's `Packed[T]`) ----
+//
+// One counted block: the length, the offset of the elements from the
+// block's start, the block whose elements these are (`parent`), the bytes
+// of a file mapping (`mapped`), and the view lent for writing (`lent`). The
+// generated code reads the length and the elements directly, so codegen
+// depends on this layout.
+// - An array that owns its elements: `parent` NULL. Elements taking 64
+//   bytes or more start at an address aligned to 64 bytes.
+// - A view (`a[i..j]`): its elements are its parent's, which it holds once.
+//   A view of a view holds that view, so writing to either copies it first.
+// - A file mapping: `mapped` bytes mapped read-only at its elements,
+//   unmapped when the last holder lets go.
+// - `f(mut a[i..j])` lends a view of `a` to `f`: `a->lent` is that view,
+//   the one view written in place, until the call returns.
+
+typedef struct Packed {
+  int64_t len;
+  int64_t offset;
+  struct Packed *parent;
+  int64_t mapped;
+  struct Packed *lent;
+} Packed;
+
+static Packed *packed_new(int64_t n, int64_t width) {
+  if (n < 0) n = 0;
+  int64_t bytes = n * width;
+  int64_t slack = bytes >= 64 ? 63 : 0;
+  Packed *a = strata_alloc((int64_t)sizeof(Packed) + bytes + slack);
+  uintptr_t start = (uintptr_t)(a + 1);
+  if (slack) start = (start + 63) & ~(uintptr_t)63;
+  a->len = n;
+  a->offset = (int64_t)(start - (uintptr_t)a);
+  a->parent = NULL;
+  a->mapped = 0;
+  a->lent = NULL;
+  return a;
+}
+
+static char *packed_data(Packed *a) { return (char *)a + a->offset; }
+
+// Frees `a`, whose last holder let go of it: a view lets go of its parent, a
+// mapping is unmapped.
+void strata_packed_free(Packed *a) {
+  Packed *p = a->parent;
+  if (p) {
+    if (strata_release(p)) strata_packed_free(p);
+  } else if (a->mapped > 0) {
+#ifndef STRATA_WASM
+    munmap(packed_data(a), (size_t)a->mapped);
+#endif
+  }
+  strata_free(a);
+}
+
+static void packed_drop(Packed *a) {
+  if (strata_release(a)) strata_packed_free(a);
+}
+
+// Whether `a` may be written in place: held once, and its elements its own
+// (not a mapping's, not lent), or it is the view its parent lent.
+_Bool strata_packed_owned(Packed *a) {
+  if (!strata_unique(a)) return 0;
+  if (a->parent) return a->parent->lent == a;
+  return a->mapped == 0 && a->lent == NULL;
+}
+
+static Packed *packed_view_at(Packed *a, char *start, int64_t n) {
+  strata_dup(a);
+  Packed *v = strata_alloc((int64_t)sizeof(Packed));
+  v->len = n;
+  v->offset = (int64_t)((uintptr_t)start - (uintptr_t)v);
+  v->parent = a;
+  v->mapped = 0;
+  v->lent = NULL;
+  return v;
+}
+
+// `a[i..j]`: elements `i` to `j` (excluded) of `a`, not copied.
+void *strata_packed_view(Packed *a, int64_t i, int64_t j, int64_t width) {
+  return packed_view_at(a, packed_data(a) + i * width, j - i);
+}
+
+// `mut a[i..j]` given to a call: the view of `a` (held once, by `a` alone,
+// and not lent) written in place by the callee.
+void *strata_packed_lend(Packed *a, int64_t i, int64_t j, int64_t width) {
+  Packed *v = packed_view_at(a, packed_data(a) + i * width, j - i);
+  a->lent = v;
+  return v;
+}
+
+// After a call given `mut a[i..j]`: `left` is what the callee left in its
+// parameter. Unless it is the lent view (or the same elements), its
+// elements are copied into `a`'s, which must then be held by nothing else
+// (a copy of `a` first otherwise). The array that `a`'s variable holds after.
+void *strata_packed_lend_done(Packed *a, Packed *left, int64_t i, int64_t j, int64_t width) {
+  a->lent = NULL;
+  char *at = packed_data(a) + i * width;
+  if (packed_data(left) == at && left->len == j - i) {
+    packed_drop(left);
+    return a;
+  }
+  if (left->len != j - i)
+    strata_fault(4, str_c("a `mut` slice's parameter was given an array of another length"));
+  if (!strata_unique(a)) {
+    Packed *b = packed_new(a->len, width);
+    memcpy(packed_data(b), packed_data(a), (size_t)(a->len * width));
+    packed_drop(a);
+    a = b;
+    at = packed_data(a) + i * width;
+  }
+  memmove(at, packed_data(left), (size_t)(left->len * width));
+  packed_drop(left);
+  return a;
+}
+
+// The bytes `i` to `j` (excluded) of `bytes` as elements of `width` bytes,
+// not copied: NULL when they don't start at an address aligned to `width`
+// or don't divide into whole elements.
+void *strata_packed_view_as(Packed *bytes, int64_t i, int64_t j, int64_t width) {
+  char *start = packed_data(bytes) + i;
+  if ((uintptr_t)start % (uintptr_t)width != 0 || (j - i) % width != 0) return NULL;
+  return packed_view_at(bytes, start, (j - i) / width);
+}
+
+// The file open at `fd`, mapped read-only as bytes: NULL when it can't be.
+void *strata_packed_mapped(int32_t fd) {
+#ifdef STRATA_WASM
+  (void)fd;
+  return NULL;
+#else
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) return NULL;
+  if (st.st_size == 0) return packed_new(0, 1);
+  void *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (m == MAP_FAILED) return NULL;
+  Packed *a = strata_alloc((int64_t)sizeof(Packed));
+  a->len = (int64_t)st.st_size;
+  a->offset = (int64_t)((uintptr_t)m - (uintptr_t)a);
+  a->parent = NULL;
+  a->mapped = (int64_t)st.st_size;
+  a->lent = NULL;
+  return a;
+#endif
+}
+
+void *strata_packed_filled(int64_t n, int64_t width, int64_t bits) {
+  Packed *a = packed_new(n, width);
+  char *d = packed_data(a);
+  if (bits == 0) {
+    memset(d, 0, (size_t)(a->len * width));
+  } else {
+    for (int64_t i = 0; i < a->len; i++) memcpy(d + i * width, &bits, (size_t)width);
+  }
+  return a;
+}
+
+void *strata_packed_copy(Packed *a, int64_t width) {
+  Packed *b = packed_new(a->len, width);
+  memcpy(packed_data(b), packed_data(a), (size_t)(a->len * width));
+  return b;
+}
+
+void *strata_packed_of_list(List *xs, int64_t width) {
+  Packed *a = packed_new(xs->len, width);
+  char *d = packed_data(a);
+  int64_t *slots = xs->buf->data + xs->off;
+  if (width == 8) {
+    memcpy(d, slots, (size_t)(xs->len * 8));
+  } else {
+    for (int64_t i = 0; i < xs->len; i++) memcpy(d + i * width, &slots[i], (size_t)width);
+  }
+  return a;
+}
+
+// A counted handle (an `extern c type` that implements core's `Release`):
+// one counted word holding C's pointer.
+void *strata_handle_box(void *c) {
+  void **box = strata_alloc(8);
+  *box = c;
+  return box;
+}
+
+List *strata_packed_to_list(Packed *a, int64_t width, int64_t is_signed) {
+  List *l = strata_list_new(a->len);
+  char *d = packed_data(a);
+  int64_t *slots = l->buf->data;
+  for (int64_t i = 0; i < a->len; i++) {
+    int64_t x = 0;
+    if (width == 8) memcpy(&x, d + i * 8, 8);
+    else if (width == 4) x = is_signed ? (int64_t)*(int32_t *)(d + i * 4) : (int64_t)*(uint32_t *)(d + i * 4);
+    else if (width == 2) x = is_signed ? (int64_t)*(int16_t *)(d + i * 2) : (int64_t)*(uint16_t *)(d + i * 2);
+    else x = is_signed ? (int64_t)*(int8_t *)(d + i) : (int64_t)*(uint8_t *)(d + i);
+    slots[i] = x;
+  }
+  l->buf->used = a->len;
+  l->len = a->len;
+  return l;
+}
+
 // ---- dictionaries and sets ----
 //
 // A `Dict[K, V]` or a `Set[A]` is a hash table: a block { tag 0, entries,

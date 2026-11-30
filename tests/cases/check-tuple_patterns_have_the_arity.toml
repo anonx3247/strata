@@ -32,7 +32,7 @@ fn short_for(xs: List[(String, Int, Int)]) -> Int {
 type Gen = { proofs: Dict[String, List[(String, String, String)]], at: String }
 
 fn short_lookup(g: Gen, what: String) -> Bool {
-  for (kind, e) in get(g.proofs, g.at) ?? [] {
+  for (kind, e) in get(g.proofs, g.at) or [] {
     if kind == "entry" && e == what {
       return true
     }
