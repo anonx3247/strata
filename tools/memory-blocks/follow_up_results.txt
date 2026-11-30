@@ -1,0 +1,44 @@
+handler-arena ok 2000 of 2000 | instr 9108999959 | cycles 3188415940 | peak-footprint 25887296 | 
+handler-arena ok 2000 of 2000 | instr 9098632821 | cycles 3012219536 | peak-footprint 23921192 | 
+handler-arena ok 2000 of 2000 | instr 9235906042 | cycles 3421094892 | peak-footprint 23970344 | 
+handler-arena counts memory: 14266147 allocated, 14266147 freed, 0 live
+off ok 2000 of 2000 | instr 9344500623 | cycles 3111738266 | peak-footprint 25870936 | 
+off ok 2000 of 2000 | instr 9298560367 | cycles 2855789927 | peak-footprint 25870888 | 
+off ok 1992 of 2000 | instr 9255781251 | cycles 3059313615 | peak-footprint 23888424 | 
+off counts memory: 15814083 allocated, 15814083 freed, 0 live
+frozen+handler-arena ok 2000 of 2000 | instr 1184551620 | cycles 448479943 | peak-footprint 8192528 | 
+frozen+handler-arena ok 1992 of 2000 | instr 1192710360 | cycles 447430865 | peak-footprint 8143376 | 
+frozen+handler-arena ok 1992 of 2000 | instr 1219795568 | cycles 607224440 | peak-footprint 8126968 | 
+frozen+handler-arena counts memory: 573009 allocated, 573009 freed, 0 live
+frozen,off ok 1996 of 2000 | instr 1331428529 | cycles 601683400 | peak-footprint 8143376 | 
+frozen,off ok 2000 of 2000 | instr 1341495851 | cycles 630346821 | peak-footprint 8143376 | 
+frozen,off ok 1986 of 2000 | instr 1368309148 | cycles 605622935 | peak-footprint 8143376 | 
+frozen,off counts memory: 2234995 allocated, 2234995 freed, 0 live
+example-arena ok 1986 of 2000 | instr 9129823449 | cycles 3211816412 | peak-footprint 24068648 | 
+example-arena ok 2000 of 2000 | instr 9152937888 | cycles 2960865747 | peak-footprint 24085056 | 
+example-arena ok 2000 of 2000 | instr 9166719554 | cycles 3684439164 | peak-footprint 24035904 | 
+example-arena counts memory: 14156459 allocated, 14156459 freed, 0 live
+big,handler-arena ok 1993 of 2000 | instr 9305876869 | cycles 3015529851 | peak-footprint 26853928 | 
+big,handler-arena ok 1999 of 2000 | instr 9367255240 | cycles 3987555835 | peak-footprint 27034176 | 
+big,handler-arena ok 1985 of 2000 | instr 9339584060 | cycles 4505750291 | peak-footprint 29622848 | 
+big,handler-arena counts memory: 14267389 allocated, 14267389 freed, 0 live
+big,off ok 2000 of 2000 | instr 9514512315 | cycles 3578183700 | peak-footprint 27443776 | 
+big,off ok 1985 of 2000 | instr 9518921519 | cycles 4690383971 | peak-footprint 25952832 | 
+big,off ok 1993 of 2000 | instr 9503243687 | cycles 4548994864 | peak-footprint 27017792 | 
+big,off counts memory: 15986203 allocated, 15986203 freed, 0 live
+frozen,big,handler-arena ok 1992 of 2000 | instr 1397674693 | cycles 720135759 | peak-footprint 10732048 | 
+frozen,big,handler-arena ok 1992 of 2000 | instr 1371556304 | cycles 523313955 | peak-footprint 11305512 | 
+frozen,big,handler-arena ok 1993 of 2000 | instr 1372847411 | cycles 587693880 | peak-footprint 11240000 | 
+frozen,big,handler-arena counts memory: 576229 allocated, 576229 freed, 0 live
+frozen,big,off ok 1992 of 2000 | instr 1537751657 | cycles 574162777 | peak-footprint 10945064 | 
+frozen,big,off ok 1993 of 2000 | instr 1540148380 | cycles 574383615 | peak-footprint 10469952 | 
+frozen,big,off ok 1997 of 2000 | instr 1559441083 | cycles 612635170 | peak-footprint 10289704 | 
+frozen,big,off counts memory: 2287425 allocated, 2287425 freed, 0 live
+frozen,off,slow-counts ok 2000 of 2000 | instr 1496327203 | cycles 571037348 | peak-footprint 8159760 | 
+frozen,off,slow-counts ok 1992 of 2000 | instr 1477882405 | cycles 515081503 | peak-footprint 8110584 | 
+frozen,off,slow-counts ok 1988 of 2000 | instr 1526529101 | cycles 574788788 | peak-footprint 8126992 | 
+frozen,off,slow-counts counts memory: 2226610 allocated, 2226610 freed, 0 live
+check server 
+check server_frozen ok 1993 of 2000 memory: 574268 allocated, 574268 freed, 0 live 
+check server_handler_arena 
+finished
