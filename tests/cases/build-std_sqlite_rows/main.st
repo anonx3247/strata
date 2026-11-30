@@ -19,7 +19,7 @@ fn add(mut db: Database, text: String) -> Result[KeyValue, SqlError]
     Ok(k) => contains(db.rows(), ("note", k)),
     Err(_) => db.rows() == old db.rows(),
   } {
-  mut db.insert_row(notes(), [0, text])
+  mut db.insert_row(notes(), [Some(0), Some(text)])
 }
 
 /// Removes a note: its key is then none of the rows.
@@ -34,7 +34,7 @@ fn forget(mut db: Database, k: Int) -> Result[Bool, SqlError]
 /// Rewrites a note: the rows are as before.
 fn rewrite(mut db: Database, k: Int, text: String) -> Result[Bool, SqlError]
   ensures db.rows() == old db.rows() {
-  mut db.update_row(notes(), [k, text])
+  mut db.update_row(notes(), [Some(k), Some(text)])
 }
 
 fn main(sqlite: Sqlite) -> Result[(), SqlError] {
