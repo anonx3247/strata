@@ -1,0 +1,29 @@
+# core.shared's boxes (lab trial 10): one document seen and typed into from
+# two panes, a snapshot that never changes, a value given back by
+# `mutate`; a graph as a store of boxes with weak edges, an edge reading
+# `None` once its node's box is freed. Everything made is freed
+# (STRATA_MEMORY=check), optimized and on the JIT.
+
+[[step]]
+save = "boxes.strata"
+from = "boxes.st"
+
+[[step]]
+strata = ["build", "boxes.strata", "-o", "prog", "--no-verify"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+stdout = "[\"one\", \"two\"]\n[\"two\", \"three\"]\ntrue\n([], 3)\n(\"draft\", \"notes\")\n(3, \"notes!\")\n[\"a\", \"b\", \"c\"]\n[\"a\", \"b\", \"c\"]\n[\"a\"]\n3\ntrue\n"
+
+[[step]]
+strata = ["build", "boxes.strata", "-o", "fast", "--no-verify", "--release"]
+
+[[step]]
+run = ["./fast"]
+memory = true
+stdout = "[\"one\", \"two\"]\n[\"two\", \"three\"]\ntrue\n([], 3)\n(\"draft\", \"notes\")\n(3, \"notes!\")\n[\"a\", \"b\", \"c\"]\n[\"a\", \"b\", \"c\"]\n[\"a\"]\n3\ntrue\n"
+
+[[step]]
+strata = ["run", "boxes.strata"]
+stdout = "[\"one\", \"two\"]\n[\"two\", \"three\"]\ntrue\n([], 3)\n(\"draft\", \"notes\")\n(3, \"notes!\")\n[\"a\", \"b\", \"c\"]\n[\"a\", \"b\", \"c\"]\n[\"a\"]\n3\ntrue\n"

@@ -1,0 +1,59 @@
+# core.shared's rules (lab trial 10): a cycle of strong `Shared` links is a
+# type error naming the cycle and the link to make `Weak`; boxes have no
+# `==`; a task can't capture one nor return one; `mutate` needs `mut` on the
+# handle; mutability reaches everything a variable holds, and an element
+# is lent with `mut xs[i]`.
+
+[[step]]
+save = "cycles.strata"
+text = '''
+type Doc = { text: String, panes: List[Shared[Pane]] }
+type Pane = { doc: Shared[Doc], scroll: Int }
+type Node = { value: Int, next: Option[Shared[Node]] }
+type Ok = { value: Int, next: Option[Weak[Ok]] }
+fn main() { print(1) }
+'''
+
+[[step]]
+strata = ["--file", "cycles.strata", "check"]
+fails = true
+has = [
+  "error in Doc: `Doc` reaches `Pane` and `Pane` reaches `Doc` through `Shared`: they would keep each other alive. Make one of the links `Weak`, usually the one back to the owner: `panes: List[Weak[Pane]]`",
+  "error in Node: `Node` reaches itself through `Shared` (`next`): it would keep itself alive. Make the link `Weak`: `next: Option[Weak[Node]]`",
+]
+lacks = ["error in Ok"]
+
+[[step]]
+save = "uses.strata"
+text = '''
+type Doc = { text: String }
+type Pane = { doc: Shared[Doc], scroll: Int }
+type Account = { name: String, age: Int }
+fn bump(mut a: Account) { a.age += 1 }
+fn main() {
+  a := shared(Doc { text: "a" })
+  print(a == a)
+  p := Pane { doc: a, scroll: 0 }
+  print(p != p)
+  h := scope { spawn p.scroll }
+  h2 := scope { spawn shared(1) }
+  a.mutate(mut d -> { d.text = "b" })
+  xs := [Account { name: "x", age: 1 }]
+  xs[0].age = 2
+  bump(mut xs[0])
+  print((h, h2))
+}
+'''
+
+[[step]]
+strata = ["--file", "uses.strata", "check"]
+fails = true
+has = [
+  "error in main: `==` on `Shared[Doc]`: a `Shared` box's contents change, so it has no `==`",
+  "error in main: `!=` on `Pane`",
+  "error in main: a task can't capture `p`: it holds a `Shared` box (`Pane`)",
+  "error in main: a task's result can't hold a `Shared` box (it is `Shared[Int]`): return a snapshot",
+  "error in main: `mutate` changes the box `a` holds: write `mut a.mutate(…)`",
+  "error in main: cannot assign to `xs`: it is not mutable",
+]
+lacks = ["shared_take", "shared_put", "cannot assign to `d`"]
