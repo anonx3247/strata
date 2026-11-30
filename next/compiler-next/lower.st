@@ -988,10 +988,13 @@ fn refinement_holds(mut _l: Lowering, mut _f: Frame, _declared: Expression, _sta
       } else {
         mut _l.next = _start + size(ExpressionNode(base))
       }
+      kind_before := _f.it_kind
       mut _f.it_slot = _slot
+      mut _f.it_kind = kind_read(mut _l, Some(base))
       value := lower_expression(mut _l, mut _f, predicate)
       mut _l.next = next
       mut _f.it_slot = it_before
+      mut _f.it_kind = kind_before
       before := read_slot(mut _f, result)
       Some(word(mut _f.builder, WordArithmetic { operator: AndBits, left: before, right: value }))
     },
@@ -1090,33 +1093,6 @@ fn lower_operands(mut _l: Lowering, mut _f: Frame, _expressions: List[Expression
     mut values.push(read_slot(mut _f, slot))
   }
   values
-}
-
-/// The value of a place, read again without walking its nodes: a variable, or a field or an element of a place.
-fn read_place(mut _l: Lowering, mut _f: Frame, _place: Expression) -> Int {
-  match _place.form {
-    Local { binder } => match _f.variables.get(binder) {
-      Some(variable) => read_variable(mut _f, variable),
-      None => {
-        report(mut _l, "a place names a variable with no slot")
-        constant(mut _f.builder, 0)
-      },
-    },
-    FieldAccess { record, field } => {
-      base := read_place(mut _l, mut _f, record)
-      loaded := word(mut _f.builder, Load { address: base, offset: field_place(mut _l, record, field) })
-      typed_read(mut _l, mut _f, loaded, _place._type)
-    },
-    TupleElement { tuple, index } => {
-      base := read_place(mut _l, mut _f, tuple)
-      loaded := word(mut _f.builder, Load { address: base, offset: index + 1 })
-      typed_read(mut _l, mut _f, loaded, _place._type)
-    },
-    _ => {
-      report(mut _l, "a place that is not a variable, a field or an element")
-      constant(mut _f.builder, 0)
-    },
-  }
 }
 
 /// The word of a record's block that holds a field.
@@ -1651,14 +1627,20 @@ fn lower_lambda(mut _l: Lowering, mut _f: Frame, _parameters: List[Parameter], _
   for binder in captured {
     match _f.variables.get(binder) {
       Some(variable) => {
-        mut values.push(read_variable(mut _f, variable))
+        value := read_variable(mut _f, variable)
+        kind := _f.kinds.get(binder) or Plain
+        set_kind(mut _f.builder, value, kind)
+        mut values.push(value)
       },
       None => {},
     }
   }
   if _f.it_slot >= 0 {
     slot := _f.it_slot
-    mut values.push(read_slot(mut _f, slot))
+    value := read_slot(mut _f, slot)
+    kind := _f.it_kind
+    set_kind(mut _f.builder, value, kind)
+    mut values.push(value)
   }
   make_block(mut _l, mut _f, 0, values)
 }

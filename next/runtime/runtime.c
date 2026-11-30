@@ -282,7 +282,15 @@ word strata_allocate(word words) {
 
 static int is_block(word value) { return !(value & 1) && (uint64_t)value >= BLOCK_LIMIT; }
 
-static void freed_block_used(void) { fail("a block is used after it was freed"); }
+// Under STRATA_POISON a freed block's size word is the address of the calls that freed it.
+#define FREED_FRAMES 8
+static void freed_block_used(word value) {
+  void **frames = (void **)((word *)value)[-2];
+  fflush(stdout);
+  fprintf(stderr, "a block is used after it was freed by:\n");
+  if (poisoning && frames) backtrace_symbols_fd(frames, FREED_FRAMES, 2);
+  fail("a block is used after it was freed");
+}
 
 // Gives a block's memory back. Nothing holds it.
 word strata_free(word value) {
@@ -292,6 +300,9 @@ word strata_free(word value) {
   live_words -= size + 2;
   if (listing_leaks) leak_forget(value);
   if (poisoning) {
+    void **frames = calloc(FREED_FRAMES, sizeof *frames);
+    backtrace(frames, FREED_FRAMES);
+    block[-2] = (word)frames;
     block[-1] = FREED;
     for (size_t at = 0; at < size; at++) block[at] = POISON;
     return 0;
@@ -310,7 +321,7 @@ void strata_dup(word value) {
   if (!is_block(value)) return;
   word *count = (word *)value - 1;
   if (*count > 0) ++*count;
-  else if (*count != IMMORTAL) freed_block_used();
+  else if (*count != IMMORTAL) freed_block_used(value);
 }
 
 // One place fewer holds a value: 1 when none is left, and the caller lets go of what the block holds and frees it.
@@ -322,7 +333,7 @@ word strata_release(word value) {
     return 0;
   }
   if (*count == 1) return 1;
-  if (*count != IMMORTAL) freed_block_used();
+  if (*count != IMMORTAL) freed_block_used(value);
   return 0;
 }
 
@@ -350,7 +361,11 @@ word strata_copy_block(word value) {
 }
 
 // 1 when one place holds a block, so that it can be changed where it is.
-word strata_held_once(word value) { return is_block(value) && ((word *)value)[-1] == 1; }
+word strata_held_once(word value) {
+  if (!is_block(value)) return 0;
+  if (((word *)value)[-1] == FREED) freed_block_used(value);
+  return ((word *)value)[-1] == 1;
+}
 
 // A value the caller now holds once more.
 static word held(word value) {
