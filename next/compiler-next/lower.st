@@ -299,8 +299,21 @@ fn core_routine(mut _l: Lowering, _module: String, _name: String, _arguments: Li
   "strata$tag"
 }
 
-/// The routine of a trait's method for the type `subject`: an impl's method, or the generated structural `==`.
-fn method_routine(mut _l: Lowering, _implemented: Key, _name: String, _subject: Expression) -> String {
+/// What a call of a trait's method runs: a routine, or a primitive of core by its name.
+type MethodTarget =
+  | RoutineTarget { name: String }
+  | PrimitiveTarget { name: String }
+
+/// A call of a trait's method for the type `subject`, with the arguments' values.
+fn call_method(mut _l: Lowering, mut _f: Frame, _implemented: Key, _name: String, _subject: Expression, _values: List[Int]) -> Int {
+  match method_target(mut _l, _implemented, _name, _subject) {
+    RoutineTarget { name } => word(mut _f.builder, CallNamed { function: name, arguments: _values }),
+    PrimitiveTarget { name } => lower_primitive(mut _l, mut _f, name, _values),
+  }
+}
+
+/// What a trait's method is for the type `subject`: an impl's method, or the generated structural `==`.
+fn method_target(mut _l: Lowering, _implemented: Key, _name: String, _subject: Expression) -> MethodTarget {
   for candidate in _l.index.impls.get(key_text(_implemented)) or [] {
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[Int, Expression] = Dict {}
@@ -319,7 +332,10 @@ fn method_routine(mut _l: Lowering, _implemented: Key, _name: String, _subject: 
                 },
                 None => {},
               }
-              return request_function(mut _l, method, home, arguments)
+              return RoutineTarget { name: request_function(mut _l, method, home, arguments) }
+            },
+            PrimitiveEntry { name } => {
+              return PrimitiveTarget { name }
             },
             _ => {},
           },
@@ -331,24 +347,23 @@ fn method_routine(mut _l: Lowering, _implemented: Key, _name: String, _subject: 
   }
   if _name == "eq" && !(_subject.form is Hole) {
     module := _l.module
-    return request(mut _l, Instance {
+    return RoutineTarget { name: request(mut _l, Instance {
       name: "strata$equal<" + type_key(_subject) + ">",
       home: Home { module, top: Definition { id: 1, public: false, form: Constant { _type: _subject, value: _subject } }, method: 0 },
       arguments: [],
       kind: EqualInstance { subject: _subject },
-    })
+    }) }
   }
   trait_name := name_of(_l.index, _implemented)
   report(mut _l, f"no impl of `{trait_name}` gives `{_name}` for the type {type_key(_subject)}")
-  "strata$tag"
+  RoutineTarget { name: "strata$tag" }
 }
 
 /// Whether two values of a type are equal, as a truth word.
 fn equal_values(mut _l: Lowering, mut _f: Frame, _type: Expression, _left: Int, _right: Int) -> Int {
   match core_key(_l.index, "ops", "Eq") {
     Some(key) => {
-      routine := method_routine(mut _l, key, "eq", _type)
-      word(mut _f.builder, CallNamed { function: routine, arguments: [_left, _right] })
+      call_method(mut _l, mut _f, key, "eq", _type, [_left, _right])
     },
     None => {
       report(mut _l, "core declares no trait `ops.Eq`")
@@ -1007,8 +1022,7 @@ fn lower_call(mut _l: Lowering, mut _f: Frame, _expression: Expression, _target:
             None => {},
           }
           values := lower_arguments(mut _l, mut _f, _arguments)
-          routine := method_routine(mut _l, implemented, name, subject)
-          word(mut _f.builder, CallNamed { function: routine, arguments: values })
+          call_method(mut _l, mut _f, implemented, name, subject, values)
         },
         _ => {
           name := name_of(_l.index, definition)
@@ -1850,6 +1864,12 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
       return Err([Problem { module: key.module, position: 0, message: "backend: `main` is not a function with a body" }])
     },
   }
+  source := match index.modules.get(module_text(key.module)) {
+    Some(found) => found,
+    None => {
+      return Err([Problem { module: key.module, position: 0, message: "backend: the module of `main` was not found" }])
+    },
+  }
   mut l := Lowering {
     index,
     routines: [tag_routine()],
@@ -1859,7 +1879,7 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
     pending: [],
     problems: [],
     module: key.module,
-    source: index.modules.get(module_text(key.module)) or Module { doc: [], imports: [], definitions: [], names: Dict {}, local_names: Dict {}, docs: Dict {}, comments: Dict {} },
+    source,
     definition: key.id,
     next: 0,
     bindings: Dict {},
