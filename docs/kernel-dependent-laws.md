@@ -32,18 +32,19 @@ How the replay works:
 
 Cost: about 10× the HOL kernel's time, because the terms are large (300 to 800k nodes).
 
-### Proofs built natively: `--native`
+### Proofs built natively: `--native-only`
 
 ```
-strata kernel check --native tests/kernel/laws/lists.strata
+strata kernel check --native-only tests/kernel/laws/lists.strata
 ```
 
-The same file, the same proof text, but each law's steps build a dependent term directly, with no HOL theorem in between (compiler/kernel_dependent_native, untrusted). The HOL kernel still proves the law first, and only a law it proves is tried. The first lines say how many of core's lemmas (core/int.kp, core/ord.kp) proved natively; a file's laws use those native proofs. Then, after each law:
+The same file, the same proof text, but each law's steps build a dependent term directly, with no HOL kernel at all (compiler/kernel_dependent_native, untrusted). The statements and the program's definitions are translated straight into the dependent kernel's terms (compiler/kernel_dependent_translate): Int, Bool, lists, functions, the program's records and sums, trait bounds as dictionary arguments, and structural recursion through a type's recursor. The base theory is the same: core's models (core/models.strata), the collections (compiler/kernel_collections) and core/int.kp's and core/ord.kp's lemmas, each proven natively. The first line says how many of core's lemmas proved; then, after each law:
 
 ```
 native: append_nil proven (0.6 ms, a term of 327 nodes, kernel 0.2 ms)
-native: leaves_pos failed: laws proven together aren't native yet
 ```
+
+`verify` proves a law's written proof this way. `--native` instead proves each law in the HOL kernel first, then natively (compiler/kernel_hol_cli).
 
 How the steps are built:
 - Unfolding and literal arithmetic are computation. A rewrite works in the goal as written, else in the goal unfolded only where it computes (a function applied to a constructor, its recursive calls folded back to its name), else in its normal form. The proof transports along the equation by `J`.
