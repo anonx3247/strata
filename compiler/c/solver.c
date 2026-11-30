@@ -672,8 +672,9 @@ static void *worker(void *arg) {
 // `queue_lock`; the number of the first, the others after it.
 static long queue_jobs(const char *solver, const char *text, int async) {
   if (!workers_started) {
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    int threads = cores > 0 ? (int)cores : 4;
+    // (STRATA_JOBS, else the cores: also how many solver processes live at once)
+    int64_t driver_jobs(void);
+    int threads = (int)driver_jobs();
     if (threads > POOL_MAX) threads = POOL_MAX;
     // (a script written to a solver that has exited must not end this process)
     signal(SIGPIPE, SIG_IGN);
