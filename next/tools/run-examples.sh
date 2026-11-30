@@ -20,6 +20,7 @@ if ! STRATA_JOBS=4 run 4000 600 strata build --no-verify -o target/next0 > targe
 fi
 next="$root/next/compiler/target/next0"
 export NEXT_CORE="$root/next/core"
+export NEXT_STD="$root/next/std"
 
 failed=0
 cd "$root/next/examples/run" || exit 1

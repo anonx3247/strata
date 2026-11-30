@@ -1,4 +1,4 @@
-//! Forms the lab backend prints with more than one lab form: a match on a tuple of known members, a refined type in a dict, an `is` that binds before `&&`, text from bytes, a `break` out of two loops, a default that reads a parameter, a pattern of a structural record.
+//! Forms the lab backend prints with more than one lab form: a match on a tuple of known members, a refined type in a dict, an `is` that binds before `&&`, text from bytes, a `break` out of two loops, a default that reads a parameter, a pattern of a structural record, an alternative that binds, a refined record, a range's `len`, `contains`, `all` and `any`.
 
 type Term =
   | Sort(Int)
@@ -69,6 +69,36 @@ fn norm(_point: { x: Int, y: Int }) -> Int {
   }
 }
 
+type Scan = { pub starts: List[Int], pub ends: List[Int] }
+  where len(it.starts) == len(it.ends)
+
+fn scanned(_count: Int) -> Scan {
+  mut starts: List[Int] = []
+  mut ends: List[Int] = []
+  mut position := 0
+  while position < _count
+    invariant len(starts) == len(ends)
+    invariant all(0..len(starts), i -> starts[i] <= ends[i]) {
+    mut starts.push(position)
+    mut ends.push(position + 1)
+    position += 1
+  }
+  Scan { starts, ends }
+}
+
+fn width(_scan: Scan) -> Int {
+  match _scan {
+    Scan { starts, ends } => ends.len() + starts.len(),
+  }
+}
+
+fn number_of(_term: Term) -> Int {
+  match _term {
+    Sort(n) | Variable(n) => n,
+    Pair(a, b) => a + b,
+  }
+}
+
 fn main() {
   print_line(f"{sum_of_sorts()}")
   print_line(f"{stored().ids.len()}")
@@ -80,6 +110,11 @@ fn main() {
   print_line(f"{countdown([3, 2, 0, 5])}")
   print_line(f"{boxed(width: 3)} {boxed(width: 3, height: 1)}")
   print_line(f"{norm({ x: 3, y: 4 })}")
+  print_line(f"{scanned(3).ends[2]} {width(scanned(2))}")
+  print_line(f"{(2..5).len()} {(2..5).contains(4)} {(2..5).contains(5)} {(0..4).all(i -> i < 4)} {(0..4).any(i -> i > 4)}")
+  print_line(f"{number_of(Sort(3))} {number_of(Variable(4))} {number_of(Pair(5, 6))}")
+  print_line("ab".repeat(3))
+  print_line(f"{12 & 10} {12 | 3} {12 ^ 10} {3 << 2} {12 >> 2}")
   match text_of_bytes([104, 105, 32, 195, 169]) {
     Ok(text) => print_line(text),
     Err(problem) => print_line(f"not UTF-8 at {problem.at}"),
