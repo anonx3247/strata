@@ -1,6 +1,22 @@
 # Rebuilding Strata
 
-The plan for a Strata rebuilt in small layers, each read and understood before the next, with the lab (this repository's current compiler, core and std) as its template and testing ground. ISSUES.md lists the design problems the rebuild solves; BUGS.md the lab's bugs; IDEAS.md possible future changes.
+The plan for a Strata rebuilt in small layers, each read and understood before the next. **SPEC.md is the language**: what it says binds, and where this file and SPEC.md differ, SPEC.md is right. This file says what the rebuild covers, how it is built (its rules and layers), and how the decisions were reached (the history at the end). The lab (this repository's current compiler, core and std) is the template and the source of code to port. ISSUES.md lists the design problems the rebuild solves; BUGS.md the lab's bugs; IDEAS.md possible future changes.
+
+## Scope
+
+The rebuild is a new implementation of everything SPEC.md specifies (sections 0 to 14), which replaces the lab entirely:
+
+- **The language** (sections 1–7): the lexer, the parser and printer with every sugar and the round-trip law, the typed stored tree with stable ids, the binary format with its hashes and stamps, names and modules, the type checker (traits, generics, variance, refinements, capabilities, mocks, mutability, sums with R1–R4), and the semantics, compiled through a mid-level IR to LLVM.
+- **Verification** (section 8): obligations, the ladder (the static rung, Z3, the dependent kernel with `kernel_core` trusted), laws and written proofs, termination, vacuity, fuzzing, the proof cache `strata.proofs` and certificates.
+- **The runtime** (sections 9 and 10): green tasks on one carrier per core, channels with the duty to close, `select`, `race`, supervision, counting per thread, arenas, frozen values, `Shared`/`Weak`, `Owned`.
+- **Foreign code** (section 11): `extern c` and the importers for C headers, Rust crates, Python modules and TypeScript packages, with notes modules.
+- **core and std** (sections 12 and 13), ported from the lab's and regrouped as the spec says.
+- **The `strata` command** (section 14): every command, at a terminal and elsewhere.
+- Around it: the tests (`tools/check` and its cases), the editor grammars, the skill, `docs/`, `docs-site/` and the site's examples, rewritten for the new language; releases from the rebuild once it replaces the lab.
+
+Not in scope: what SPEC.md marks *open* (it binds nothing until decided), and IDEAS.md's entries (GPUs, a PyTorch front end, a WebAssembly build of web apps, and the rest) until they go into the spec.
+
+What SPEC.md marks *to try in the lab* or *to measure in the lab* is tried in the rebuild instead, in the layer it belongs to (listed below, "Tried in the rebuild"): built, measured, then kept, with SPEC.md updated, or dropped. *Built late* comes after the rest of its layer.
 
 ## Where it lives
 
@@ -10,23 +26,136 @@ The plan for a Strata rebuilt in small layers, each read and understood before t
 
 ## Rules
 
-1. **Same language, smaller.** The rebuild implements a subset of the lab's syntax and meaning. A difference from the lab is a decision written here.
+1. **SPEC.md is the language.** The rebuild implements what it says, nothing more. A change to the language is a change to SPEC.md first, in its own PR.
 2. **Written in the layers before.** The compiler's own code uses only features of earlier layers, so it compiles itself at the end of L2. Sugar doesn't count: its stored form is the core.
 3. **One layer at a time, each complete**: its tests (proofs from L1 on) pass and the user has read its tours.
 4. **One module per concern.** A new command or feature is a new module.
 5. **Small PRs, each with a tour** (`strata tour`, `.tours/BRANCH.md`).
 6. **Simple before fast.** No optimization before the layer for it.
 7. **The stored tree is the core language.** Sugar exists only in the parser (sugar to core) and the printer (core to sugar), one builder/reader pair per form, tied by the law `parse(print(t)) == t`. Operators are trait methods: `a + b` is stored as `Add.add(a, b)`.
-8. **One way to call C.** The runtime is reached only through `extern c` declarations in core, each with `assumed` contracts: the trusted base under every proof.
-9. **Lab first.** Anything the lab doesn't have is tried there before the rebuild builds it.
+8. **One way to call C.** The runtime is reached only through `extern c` declarations in `core.runtime`, each with contracts: the trusted base under every proof (SPEC.md 8.6).
+9. **Trials happen in the rebuild.** What SPEC.md marks to try or to measure is built in its layer behind no flag, measured, and kept or dropped, with SPEC.md updated in the same PR. Anything new goes to IDEAS.md, then the spec, before it is built.
 10. **No catch-all yes.** A pass that doesn't know answers "unknown" or reports an error where the unknown arises. No `TAny`, no fuel that answers true, no `_ => true`, no limit that answers "exhaustive" or "finite". (ISSUES 2)
 11. **Facts as code, not comments.** A property of the code is written as a contract, invariant, law or lemma, where it is checked. Comments never claim what code does. Doc comments: one line or a few for each module, type and function; a comment elsewhere only to name or sketch an algorithm. A lint enforces it.
-12. **No names in the compiler.** Built-in types and functions are declared once in core; the compiler finds them by id, never by spelling. (ISSUES 4)
+12. **No names in the compiler.** Built-in types and functions are declared once in core; the compiler finds them by key, never by spelling. (ISSUES 4)
 13. **Specification first.** Shapes and contracts come before code: types, signatures with `requires`/`ensures`, laws and invariants, with `?hole` bodies. `check` and the vacuity checks confirm they fit and say something; then each hole is filled on its own (by a smaller model, given its signature, contract and the types in scope), and `verify` judges it.
-14. **Proofs, not tests, for the compiler's own laws.** Sugar pairs: `desugar(sugar(t)) == t` and back, proven on trees. Printing and parsing: `parse_tokens(tokens_of(t)) == t` by structural induction, then `lex(render(ts)) == ts` at the string boundary. The validator: it accepts a tree only when each node's type follows from its children's. Compiler data is shaped to be provable: no floats in trees (literals stored as bits), postorder arrays with index refinements, small functions. Tests remain for what touches the outside world.
+14. **Proofs, not tests, for the compiler's own laws.** The laws SPEC.md states for each section are proven on the compiler's code: the round-trip laws by structural induction, the format's `encode_decode`, the checker's and the runtime's laws. Compiler data is shaped to be provable: no floats in trees (literals stored as bits), postorder arrays with index refinements, small functions. Tests remain for what touches the outside world.
 15. **Everything recorded structurally.** No line-based diff anywhere: diffs, tours, merges and history compare trees node by node.
+16. **One walker.** One tree interface and one family of traversals (fold, rewrite, find, walk with scope) for every read or change of a tree; a second walker only for a stated reason, named for it. Every pass reads call targets from the tree, never operation names.
 
-## Decisions in force
+## Layers
+
+Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
+
+### L0: a compiler that runs programs
+
+- **Text and tree** (sections 1–4): the full lexer (section 1); the parser and printer for the core forms and the sugar the compiler's code needs, under the round-trip law (section 2); the typed stored tree with ids, names, docs and comments in module tables, `with` sums, `It`, `Index` (section 3); the binary format, version 2, with its hashes over keys, stamps per member, and the evidence file (section 4). `edit` keeps ids by matching names in their own scopes.
+- **Names** (section 5): resolution, `use m.{x, y as z}`, no shadowing, no cycles, the naming conventions, fields private unless `pub`, packages with `strata.toml` and path dependencies.
+- **Types** (section 6, without traits): machine integers `s1`…`s128` and `u1`…`u128`, `Bool`, `String` (UTF-8, checked at the boundary), `List[T]`, records, sums of types and atoms with R1–R4, `Option`, `Result`, generics without bounds, narrowing in branches and after an exit, `distinct` types; `elaborate` settling constructors, call targets, puns and conversions.
+- **Semantics** (section 7): evaluation order, `!`, `?`, `except`, `or`, panics, total shifts, conversions returning `Result` unless the type proves they fit.
+- **The compiler**: lex, parse, elaborate, check at edit with stamps, print, binary read and write, the mid-level IR (blocks, typed values), LLVM IR text, linking.
+- **Runtime**: `core.runtime` declarations over one region for the whole run, no counting.
+- **Commands** (section 14.1–14.3, first part): `view` (with `--level`, `--kind`), `edit`, `check`, `build`, `run`; terminal and elsewhere, `--json`, exit codes.
+- **core** (section 12): the modules by topic, as far as the layer's types need.
+
+### L1: verification
+
+- **Obligations** (section 8.1): refinements, `requires` and `ensures` (a part about one value stored as its refinement), `old`, named results, the implicit checks (overflow, division by zero, index range, `panic`) as obligations; total correctness.
+- **The ladder** (section 8.2): rung 1, the static pass (its laws proven by the kernel alone); rung 2, Z3 under a budget on hash-consed terms, with an encoder making facts per origin and instantiating its own quantifiers; rung 3, the dependent kernel (section 8.5): `kernel_core` trusted, the proof checker, the translation and the steps untrusted with proven agreement; fuzzing, reported as fuzzed.
+- **Laws and proofs** (section 8.4): `law name(…) requires … holds … by …`, `lemma`, `assert … by`, the proof steps (`assume`, `calc`, `simplify`, `unfold`, `witness`, `arithmetic`, `nonlinear`, `bits`, `compute`, `auto`).
+- **Termination** before transparency (ISSUES 7); loop invariants found, then written (`fix`); vacuity; proven checks left out by node.
+- **The proof cache** (section 8.7): `strata.proofs`, verdicts keyed by code hash, stamp and prover version, with unsat cores replayed after an edit.
+- **Commands**: `verify` (`--rung`, `--require proven`, `--assumed`), `holes`, `fix` for invariants.
+
+### L2: enough to compile itself
+
+- **Traits** (section 6.6–6.7): impls, methods, bounds, one impl per trait and type, the orphan rule, variance inferred, structural record bounds, ghost fields, laws in traits; generics verified once for every type meeting the bounds, compiled per type.
+- **Capabilities and mocks** (sections 6.9–6.10): `Capability`, `cap` marks derived from the callee, a capability passed must be used, pure functions, `mock T` with `Ghost` and `Generated`; std's `Console`, `Files`, `Process`.
+- **Values** (section 6.11, section 12): mutability belonging to the variable, `mut` marks, `Dict`, `Set`, lambdas and closures, iterators, comprehensions, `Display`/`Debug`, `dbg`.
+- **Counting** (sections 10.1–10.2): counts per thread on the mid-level IR, parameters borrowed, updates in place when held once.
+- **Commands**: `test` (seeded, mocks), `doc`.
+- **Milestone**: the compiler builds itself, a fixed-point bootstrap.
+
+### L3: tasks
+
+- **Tasks** (section 9.1–9.2, 9.7–9.14): `scope`, `spawn`, `await` on green tasks, one carrier per core, `spawn(on: Placement)`, stacks with a guard page, time slices, park and unpark, kqueue and epoll, helper threads and `extern c blocking fn`, supervised tasks, the deadlock report, the seeded scheduler, `VirtualClock`; macOS arm64, Linux x86-64 and arm64.
+- **Channels** (sections 9.3–9.5): closed per copy, `Resource` and the duty to close checked at edit, `select` with send arms, `race` and cancellation, `Reply[T]`; std's `actor`.
+- **Values across tasks** (section 9.6, sections 10.3–10.5): copies, `frozen` blocks, captures shared by the scope (capabilities included), `arena` blocks (std.http's request work); `run --copies`, `--stalls`.
+- **std**: `Clock`, `Net`, `http` with supervised connections, limits and deadlines.
+
+### L4: numbers and layout
+
+- **Numbers** (section 7.3, section 12.4): `Int`, `Real`, `Natural`, `Positive` and the other refinements, floats `f16`, `f32`, `f64`, `bf16`, finite only, with each format's limits and rounding.
+- **Layout** (section 10.2, section 12.11): fields and elements at their own size, machine integers packed in records, `Packed[T: Machine]` with views, `Option` of a pointer as a nullable pointer.
+
+### L5: tools
+
+- **The rest of section 14**: pickers, the pager and colour, `edit` in the editor, `find`, `refs`, `history`, `diff`, `tour`, `rename`, `move`, `new`, `revert`, `fix --dead`; `setup-git`, `merge-file` and conflicts as holes, `update`, the edit journal; reader settings.
+- **Certificates** (section 8.8): `build --release --certify`, `check-certificate`, reproducible builds.
+- **Foreign code** (section 11): `extern c` in full (`Result[T, ForeignError]`, `CString`, strings as (pointer, length), `pure`), then the importers in order: C headers, Rust crates, Python modules (an actor on `OwnThread`), TypeScript packages; notes modules; foreign objects as capabilities.
+- Threading a value up the call graph, and its reverse through `fix --dead`; semantic versioning from interfaces and contracts; memory docs and `run --memory` with its advice; an LSP later.
+
+### L6: compile time
+
+- **Types as values** (section 6): type functions, `comptime` parameters and expressions, `comptime for`, `x.(e)`, value type parameters; derives as generic impls verified once.
+- **Keys and hashes while compiling** (section 12.10): `key_of`, `interface_hash`, `code_hash`, `text_hash`.
+- `derive Tree` generating the one walker; `std.typing` over trees.
+
+### L7: built late, speed and memory
+
+- **Built late** (sections 10.6, 13.3): `Shared[T]` and `Weak[T]`; `Random` and `SeededRandom`; streaming HTTP bodies; std's `lemmas` moved into core.
+- Flat and interned trees; LLVM, lld and Z3 in process; parallel passes; content-addressed caches.
+
+## Tried in the rebuild
+
+The items SPEC.md marks to try or to measure, each in its layer:
+
+- **L0**: ranges at level 11 against the lab's looser place (section 2.5), measured on the rebuild's code.
+- **L1**: a loop changing several variables as a fold over a tuple (section 8.3); the proof cache's keys and the rung recorded (section 8.10).
+- **L3**: `Owned[T]` (section 10.7): the count operations left in hot paths after in-place updates, and a large buffer handed between tasks as `Owned`, `frozen` and a copy. `move` is reserved from L0.
+- **L5**: certificates on a release of the compiler, and reproducible builds checked from a second machine (section 8.10); section 11.3's importer items (TypeScript on zod, `.pyi` stubs, `Send`, borrowing Rust structs, tuples and lists of tensors across C, notes modules, foreign objects as capabilities); foreign memory as `Owned`.
+
+## Work streams beside the layers
+
+- **Sugar** (section 2): each form a parser rule and a printer rule with the round-trip law, added as the compiler's code needs it, all by the end of L2: handlers, defaults and spreads, ranges and indexing, comprehensions, pipes, chained comparisons, notations as reader settings.
+- **std** (section 13): ported from the lab's module by module, as the layers allow: io, fs, process with L0; collections, json, toml, regex, unicode, cli (`derive CommandLine` with short options) after L2; net, http, web (live pages through `serve_app`), actor after L3; array over `Packed` with BLAS after L4; sqlite, orm, agent after L5.
+- **Porting the lab's code**: compiler, core and std move to the new syntax by script where the change is mechanical (keyword clashes, `..r` to `...r`, `??`/`!!`, test names), checked by the round-trip law.
+
+## Solutions to the issues
+
+| Issue (ISSUES.md) | Solution | Layer |
+|---|---|---|
+| 1. Facts by name and text | Node ids: (definition id, postorder index). Every pass returns side tables keyed by node id: types, verdicts, roots. Checks are removed by node id. | L0 |
+| 2. Default to yes | Rule 10. Unification with an occurs check; bidirectional checking (expected types down, inferred types up); exhaustiveness in one place, on every `match`. | L0 |
+| 3. Walks that drift | Rule 16: one traversal interface and one family of traversals, written once; generated by `derive Tree` at L6. | L0, L6 |
+| 4. String-keyed tables | Stable ids and keys for definitions, members, fields, parameters and methods; rule 12. | L0 |
+| 5. Modules with many jobs | A small mid-level IR between the typed tree and LLVM: blocks, typed values, explicit `dup`/`drop`. Lowering, counting and memory passes are separate modules over it. | L0, counts at L2 |
+| 6. Terms as strings | SMT terms as a hash-consed datatype, printed once. | L1 |
+| 7. Termination | A body is used in a proof only once its termination is proven: structural recursion on sums first, then inferred measures, then `decreases`. One transparency decision. | L1 |
+| 8. Three verdict paths | One function from solver answers to verdicts. | L1 |
+| 9. Cache keys | Verdicts keyed by code hash, stamp and prover version (SPEC.md 8.7); hashes over keys, never names; `check --full` and merges recompute them. | L0, L1 |
+| 10. Specs not checked | Vacuity checks: a `requires` that never holds, an `ensures` implied by types alone. Spec changes shown apart in tours. | L1 |
+| 11. One thread per task | Green tasks on one carrier per core, placed once; every wait through park and unpark. | L3 |
+| 12. One global flag | The runtime's invariants as contracts on `core.runtime`; carrier, channel and run locks in one order, no global lock. | L0, L3 |
+| 13. A word per field | Fields and elements at their own size; `Packed[T]` with views; `Option` of a pointer as a nullable pointer; flat trees with interned names. | L4, L7 |
+| 14. Invisible copies | Frozen values, captures shared by the scope and `Owned` moves; copies reported by `run --copies`. | L3 |
+| 15. Strings trust bytes | One boundary from bytes to text returning a `Result`; `Bytes` beside `String`. | L0 |
+| 16. Write before check | Every command that changes code: merge in memory, check, write the change atomically through the edit journal. | L0, L5 |
+| 17. Edits reach outside | An edit touches only its definitions; dependencies fetched on request only; merges on trees. | L5 |
+| 18–20. std | The std work stream, ordered by the layers each module needs. | std |
+
+## Status
+
+- **The spec is complete** (2026-11-30): sections 0 to 14 on main, after sections written and reviewed six times without context (#808–#816).
+- **Phase 0 is done**: `view` in reading order (#547), fast `diff` with `--json` (#544), PR tours (#546, #550), the format trials (stable ids #559 and the stored core #562), `strata new` (#625, #641), `diff` and tours node by node (#630), the claim lint (#622), the checker's default-yes answers replaced (#628, #632, #645, #652), and the lab bugs that lose code or prove false facts. The lab's remaining bugs stay in BUGS.md; they don't block the rebuild.
+- **The lab trials are done**: trials 1–8 (2026-11-28) and 9–28 (2026-11-30), with what each kept or changed below.
+- **Next**: L0. A first test of the spec, if wanted: an agent builds the language from SPEC.md alone, and what it can't settle is a gap in the spec.
+
+# History
+
+How the decisions were reached. SPEC.md states the outcome; where anything below differs from it, SPEC.md is right.
+
+## Decisions as they were recorded (2026-11-27 to 2026-11-30)
 
 - **Storage**: a module file is its syntax tree in the binary format (header first, interface before bodies, self-contained definitions, canonical). References by stable id: every definition, variant, method and impl has a 32-bit id per module, kept through edits, renames and moves; the header maps ids to names. Hashes are of the named encoding. No `strata.log`: git is the history, one commit per change by default. The format (user, 2026-11-28; SPEC.md section 4): version 2; four offsets, then the header (a table of contents), every interface, every body, the constants (a file-wide pool of strings and large numbers, then local names, docs and comments) and the proof evidence. Nodes in postorder, each a tag, one `flags` value for its yes-or-no fields, then its fields. Hashes are over ids and full keys, never names of other definitions (replaces the lab's hashes of the named encoding): `interface_hash`, `code_hash`, and `text_hash` (adds the definition's own names, docs and comments), so a rename invalidates no cache. A stamp is the SHA-256 of the dependencies' interface hashes. Proof evidence is the file's last section, outside every hash, ignored when its stamp is stale. After trial 28 (user, 2026-11-30): hashes of 16 bytes; the header stores the interface and code hashes and the stamp (48 bytes, not 128), the text hash computed when needed; a stamp's dependencies sorted by key and able to name a member, field or method; types once per module; constants only the texts use last, from `texts_start`; evidence in its own file `NAME.evidence` (26–40% of the module file); hashes trusted on read, `encode_decode` stated for right hashes, `check --full` and merges recompute them.
 - **Bindings**: `x := value` (type inferred) or `x: Type = value` (type written). No `let`. `mut x := value`, `mut x: Type = value`.
@@ -70,121 +199,7 @@ The plan for a Strata rebuilt in small layers, each read and understood before t
 - **Memory**: reference counting, with scoped allocation from roots layered on it where proven (designed and measured in the lab first).
 - **std** lives in this repository and is its own work stream.
 
-## Solutions to the issues
-
-| Issue (ISSUES.md) | Solution | Layer |
-|---|---|---|
-| 1. Facts by name and text | Node ids: (definition id, postorder index). Every pass returns side tables keyed by node id: types, verdicts, roots. Checks are removed by node id. | L0 |
-| 2. Default to yes | Rule 10. Unification with an occurs check; bidirectional checking (expected types down, inferred types up); exhaustiveness in one place, on every `match`. | L0 |
-| 3. Walks that drift | One traversal interface per tree type (named slots, rebuild from children), generated; folds and rewrites over it written once; dependencies computed through it. | L0 (written by the lab's `strata`), generated at L6 |
-| 4. String-keyed tables | Stable ids for definitions, variants, methods, impls; rule 12. | L0 |
-| 5. Modules with many jobs | A small mid-level IR between the typed tree and LLVM: blocks, typed values, explicit `dup`/`drop`. Lowering, counting and memory passes are separate modules over it. | L0, counts at L2 |
-| 6. Terms as strings | SMT terms as a hash-consed datatype, printed once. | L1 |
-| 7. Termination | A body is used in a proof only once its termination is proven: structural recursion on sums first, then inferred measures, then `decreases`. One transparency decision. | L1 |
-| 8. Three verdict paths | One function from solver answers to verdicts. | L1 |
-| 9. Cache keys | Proofs keyed by the definition's interface and its callees' interfaces; a body only when it is seen through. Headers checked on read. | L1 |
-| 10. Specs not checked | Vacuity checks: a `requires` that never holds, an `ensures` implied by types alone. Spec changes shown apart in tours. | L1 |
-| 11. One thread per task | A green-task scheduler, single-threaded first; every wait through one park interface; a finished task freed when its handle is dropped. | L3 |
-| 12. One global flag | The runtime's invariants as contracts on core.runtime; one owner per allocator. | L0, L3 |
-| 13. A word per field | Fields and elements at their own size; `Array[T]` with records inline; `Option` of a pointer as a nullable pointer; flat trees with interned names. | L4, L7 |
-| 14. Invisible copies | Frozen values (immutable, never counted) readable by any task; copies reported per `spawn` and `send`. | L3 |
-| 15. Strings trust bytes | One boundary from bytes to text returning a `Result`; a byte buffer type. | L0 |
-| 16. Write before check | Every command that changes code: merge in memory, check, write the change atomically. | L5 |
-| 17. Edits reach outside | An edit touches only its definitions; dependencies fetched on request only; merges on trees. | L5 |
-| 18–20. std | The std work stream, ordered by the layers each module needs. | std |
-
-## Layers
-
-Each layer lists what it adds; nothing else exists yet.
-
-### L0: a compiler that runs programs
-
-- Types: sized integers, `Bool`, `String` (UTF-8 bytes, checked at the boundary), `List[T]`, records, sums, `Option`, `Result`, generics without bounds.
-- Code: `fn`, `:=`, `mut`, `if`, `match` (exhaustive), `while`, `for x in list`, `return`, `break`, `continue`, calls, string interpolation. Operators as calls of core's operations on built-in types.
-- Modules, `use`, `pub`, a package with `strata.toml`, path dependencies.
-- Capabilities `Console`, `Files`, `Process` as concrete types; `extern c` with contracts.
-- The compiler: lex, parse (with the sugar pairs that exist), resolve (ids), check (bidirectional, side tables), print, binary read and write, the mid-level IR, LLVM IR text, link with `clang`.
-- Node ids and the generated traversal interface (generated by the lab's `strata` until L6).
-- Runtime: one region for the whole run, no counting, about 550 lines of C.
-- Commands: `view`, `edit`, `check`, `build`, `run`. `view` takes a selector, a `--level`/`-l` (0 a map, 1 interfaces, 2 full source) and `--kind`/`-k fn|type|trait|impl|law|test|extern` (user, 2026-11-29; `view shop -k law -l 1`), so `view shop --kind law` lists a module's laws with their docs and statements, and `view --kind trait,type --level 1` the package's interfaces.
-
-### L1: verification
-
-- Refinement types, `requires`, `ensures`, `old`, named results; the implicit checks (overflow, division by zero, index range, exhaustiveness) as obligations.
-- The fast tier at edit time (facts per node, difference constraints, linear integer arithmetic); measure which tier closes each obligation on core and std.
-- Z3 under a budget for what static analysis leaves, with the facts used stored as evidence; the kernel for written proofs (quantifiers, induction, laws over generics): `lemma`, `assert … by`, `calc` elaborate to its terms.
-- Termination before transparency (Issue 7). Loop invariants derived, then written.
-- Written proofs: `lemma`, `assert … by`, `calc`; deterministic steps `reveal f`, `by compute`, `by nonlinear`, `by bits` (every `*` on sized integers is a nonlinear obligation).
-- Proven checks removed by node id; the rest stay run-time checks.
-- Vacuity checks; proof stability checks (shuffled and renamed queries) on core and std.
-- Evidence beside the tree, keyed by hash: verdict, solver version, resource use, unsat core (facts used), so a re-proof sends those first.
-- Fuzzing for what the solver can't decide, reported as fuzzed, never as proven.
-
-### L2: enough to compile itself
-
-- Traits, impls, methods, bounds; one impl per trait and type, orphan rule. Generics verified once (user, 2026-11-27): a generic function is proven over any `T` meeting its bounds, using only the bounds' operations, contracts and laws (parametricity), so the proof holds for types written later; compiled per type.
-- `Console`, `Files`, `Process` as traits; `mock`.
-- `Dict`, `Set` as hash tables; lambdas and closures; `Display`/`Debug`.
-- Reference counting on the mid-level IR, parameters borrowed by default (inferred per function).
-- Milestone: the compiler builds itself, fixed-point bootstrap.
-
-### L3: tasks
-
-- `scope`, `spawn`, `await` on green tasks (lab trial 8, #709; user, 2026-11-29): one carrier thread per core, a task never moves between carriers, so counts stay plain; time slices checked at function entries and loop back edges; stacks reserved with a guard page (size per program, or per `spawn`); every wait and I/O wait through one park interface; an `extern c` call in place on its carrier, and one declared `blocking` on a helper thread while its task waits (user, 2026-11-29, after #714: a helper call costs 5.5–50 µs; an unmarked call that blocks stalls its carrier's other tasks); a finished task freed when its handle is dropped.
-- Channels (a lock per channel, closed per copy as SPEC.md §9.3 says), `select`, `race` and cancellation, supervised tasks; deadlines that nested calls inherit; a CPU loop cancellable at its back edge.
-- Values crossing tasks are copied, or frozen and shared; copies reported.
-- Shared mutable state is an actor: one task owns the state, others hold a handle (a sender) whose methods send requests with reply channels; the actor ends when the last handle is dropped. A shared capability (a database pool, a cache) is such a handle implementing the capability's trait. Read-mostly state is published as frozen snapshots on a watch channel (latest value only). Sketch in IDEAS.md "Shared state across tasks".
-- `Clock`, `VirtualClock`; a seeded scheduler for `strata test`, std mocks of network and files that inject faults.
-
-### L4: numbers and layout
-
-- `Int` (arbitrary size), `Real` (exact rationals), `Float` (opaque in the solver, interval facts).
-- Fields and list elements at their own size; `Array[T]` with records inline; `Option` of a pointer as a nullable pointer.
-
-### L5: tools
-
-- `diff` and `merge-file` on trees, node by node; `find`, `refs`, `rename`, `move`, holes and pending changes; `--json` on every command.
-- One write path for every command that changes code (Issue 16).
-- Threading a value up the call graph (user, 2026-11-27): an edit-level refactor that adds a parameter (a capability, a config, a logger, an allocator, a deadline) to a function and every caller up the chain, until one already has a value of that type or `main` is reached; and the reverse comes from dead-code removal: an unused parameter is a warning naming the fix, and `strata fix --dead` removes it and repeats until nothing more is unused, so a whole chain of parameters that only passed a value on goes in one pending change. Signatures stay explicit (no implicit context). A recursive group gets it at once; a function used as a value, a trait method or a `pub` function crossing makes it a pending change (holes, or the trait and its impls changed, with its version bump).
-- Semantic versioning computed from interfaces and contracts: a stronger `requires` or a weaker `ensures` is a breaking change.
-- `strata new MODULE`: an empty buffer whose definitions are added to the module.
-- `doc`, `docgen`, `skill`, `tour`; an LSP later.
-- Memory made discoverable (user, 2026-11-29): long-form docs for arenas, frozen values, sharing between tasks, `Shared`/`Weak` and counting (when to use each, good and bad cases, cost); `strata run --memory` measuring allocations, counts and copies per place; an advice pass suggesting an `arena`, a share, or a change that avoids a copy, from measurements and the compiler's analysis.
-
-### L6: compile time
-
-- `comptime`, `derive` (derivable traits in Strata, each derive proven once), `std.typing` with trees, not source text.
-- The traversal interface generated by `derive Tree`.
-- `derive Tree` first over the plain layout (user, 2026-11-27). Later, at L7: a sum type written and matched as usual but stored flat (nodes in arrays, children as indices) or interned (each distinct value once, equality by index), as a second backend of the derive (IDEAS.md "Flat and interned representations by derive").
-
-### L7: speed and memory
-
-- The memory model as settled in the lab: scoped allocation from roots, loop bodies as regions, static uniqueness, in-place updates, small values in registers, borrowing from the parent scope across tasks.
-- Flat trees with interned names; LLVM, lld and Z3 in process; content-addressed caches; parallel passes; more cores for the scheduler.
-
-## Work streams beside the layers
-
-- **Sugar**: each form a parser rule and a printer rule with the round-trip law. Handlers (`!`, `?`, `except`, `or`) first, then defaults and `..r` updates, ranges and indexing, comprehensions, `loop`, spreads.
-- **std**: `derive CommandLine` gives every option a short form (user, 2026-11-29): its first letter in lowercase if no earlier option has it, else that letter in uppercase, else none, the options taken in the order the record declares them; `-h` is always `--help`'s. `derive Json` on a sum writes its variant as `"type": "snake_case_name"` beside the shared (`with`) and the variant's fields (user, 2026-11-27; `type` is a keyword, so no field can collide with it; positional variants as `"value"`; key and names overridable on the derive; a variant rename that changes the JSON is reported). io, fs, process with L0; collections, json, toml after L2; regex (search, captures, replace, compiled once) after L2; http with supervised connections, deadlines and a connection cap after L3; web with the Elm architecture's commands after L3; byte buffers, paths, dates, terminal input; Linux releases.
-
-## Before L0: the spec, then phase 0
-
-**The spec comes first** (user, 2026-11-27): one document, as short as it can be while explicit about everything, that a person can read end to end and an agent can build the language from. Written section by section with the user, working through problems as they come:
-
-1. Lexical structure: tokens, literals, comments, layout.
-2. Syntax: the core grammar, and every sugar with exactly the core form it is stored as.
-3. The tree: every node, its fields, how definitions are stored.
-4. The binary format and hashing: files, headers, ids, the three hashes.
-5. Names and modules: resolution, imports, visibility, packages.
-6. Types: the type language, checking rules, generics, traits and coherence, unions and narrowing, refinements.
-7. Semantics: evaluation, values, mutation, errors and panics.
-8. Verification: obligations, contracts, termination, written proofs, what "proven" means.
-9. Concurrency: tasks, channels, `select`, `race`, cancellation, supervision.
-10. Memory: values in memory, counting, regions, what crosses tasks.
-11. The runtime interface and `extern c`.
-12. The core library: built-in types and operations, with contracts.
-
-A test of the spec: an agent (Fable) builds the language from it in one go, with the lab's `strata`. How far it gets says what the spec leaves out.
+## Phase 0 and the lab trials, as recorded
 
 Phase 0, done: `view` in reading order (#547), fast `diff` with `--json` (#544), PR tours (#546, #550), the format trials (stable ids #559 and the stored core #562, released in v0.5.1), `strata new` (#625, #641), `diff` and tours node by node (#630), the claim lint (#622, off by default), the checker's default-yes answers replaced and measured (#628, #632, #645, #652), and the lab bugs that lose code or prove false facts (#621, #626, #627, #629, #633, #635, #636, #647, #649, #650, #654, #656, #660, #662, #663, #667, #668, #670, #675). Left:
 - The claim lint on by default (the user's call).
@@ -216,7 +231,7 @@ Tried in the lab, 2026-11-30 (trials 9–28, `.claude/handoffs/lab-trials-2.md`;
 
 ## Appendix: decisions recorded in the lab, to review
 
-The decisions the old IDEAS.md recorded as in force (origin/main 1799da47). The ones above take precedence; each of these is kept, changed or dropped as the spec is written.
+The decisions the old IDEAS.md recorded as in force (origin/main 1799da47). SPEC.md takes precedence over each of them.
 
 
 ## Values, errors and mutation
