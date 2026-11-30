@@ -76,6 +76,15 @@ pub type Site = {
   pub core: CoreKeys,
   // the type a `return` gives, inside a function whose result type is closed
   pub returns: Option[Type],
+  // imported names the text must use: no type, constructor or receiver
+  // form that leaves one of them unwritten is chosen
+  pub kept: List[Key],
+  // `it` is the receiver, written `self`: in a trait's own contracts and an
+  // impl's ghost values
+  pub it_is_self: Bool,
+  // binders written as a place: the nameless copy of an element passed to a
+  // `mut` parameter
+  pub written_as: Dict[Int, String],
 }
 
 /// How a reader wants code written (SPEC.md section 2.10).
@@ -172,6 +181,9 @@ pub fn module_scope(
     world,
     core: find_builtin_keys(world),
     returns: None,
+    kept: [],
+    it_is_self: false,
+    written_as: Dict {},
   }
 }
 
@@ -379,7 +391,9 @@ pub fn find_module(_site: Site, _path: ModulePath) -> Option[Module] {
 /// The name a binder is written by; one a sugar made gets a name from its
 /// index.
 pub fn binder_name(_site: Site, _index: Int) -> String {
-  local_name(_site, _index) or f"binder_{_index}"
+  get(_site.written_as, _index) or {
+    local_name(_site, _index) or f"binder_{_index}"
+  }
 }
 
 /// The name of the binder at a node index: a parameter's, or a local's. None
@@ -786,4 +800,42 @@ pub fn is_closed(_declared: Type) -> Bool {
 /// The site inside a function that returns `returns`.
 pub fn with_returns(_site: Site, _returns: Option[Type]) -> Site {
   Site { ..._site, returns: _returns }
+}
+
+/// The site with imported names its text must use.
+pub fn keeping(_site: Site, _kept: List[Key]) -> Site {
+  Site { ..._site, kept: _kept }
+}
+
+/// Whether an expression names one of the keys the text must use.
+pub fn mentions_kept(_site: Site, _written: Expression) -> Bool {
+  if len(_site.kept) == 0 {
+    return false
+  }
+  match _written.form {
+    Global { key } => contains(_site.kept, key),
+    _ => {
+      for child in children(ExpressionNode(_written)) {
+        match child {
+          ExpressionNode(inner) => if mentions_kept(_site, inner) {
+            return true
+          },
+          _ => (),
+        }
+      }
+      false
+    },
+  }
+}
+
+/// The site where `it` is written `self`.
+pub fn with_self(_site: Site) -> Site {
+  Site { ..._site, it_is_self: true }
+}
+
+/// The site where a binder is written as a place's text.
+pub fn writing_as(_site: Site, _binder: Int, _text: String) -> Site {
+  mut written_as := _site.written_as
+  mut written_as.insert(_binder, _text)
+  Site { ..._site, written_as }
 }
