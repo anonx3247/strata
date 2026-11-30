@@ -1,0 +1,49 @@
+# The solver sees a recursive function through two levels of calls; past
+# them its results are any numbers. A model that sets them is no
+# counterexample, so a law over it with no proof (`size_natural`, true by
+# induction) is open, "depends on what `size` gives past the calls
+# unfolded", not refuted. Its written proof is the kernel's.
+
+[[step]]
+strata = ["--file", "main.strata", "edit", "--no-search"]
+text = '''
+pub type Tree =
+  | Leaf
+  | Node { left: Tree, value: Int, right: Tree }
+
+pub fn size(t: Tree) -> Int {
+  match t {
+    Leaf => 0,
+    Node { left, right, .. } => size(left) + 1 + size(right),
+  }
+}
+
+/// No proof: the solver can't do induction.
+law size_natural(t: Tree)
+  ensures size(t) >= 0
+
+/// By induction on the tree: the kernel's.
+law size_natural_proven(t: Tree)
+  ensures size(t) >= 0 {
+  match t {
+    Leaf => simplify(),
+    Node { left, right, .. } => {
+      assert size(left) >= 0 by size_natural_proven(left)
+      assert size(right) >= 0 by size_natural_proven(right)
+      auto()
+    },
+  }
+}
+'''
+any_code = true
+
+[[step]]
+run = ["sh", "-c", "STRATA_CACHE=$TMP/cache $STRATA --file main.strata verify --no-race 2>&1"]
+any_code = true
+has = [
+  "○ size_natural             incomplete: a law is proven or not, never run: not proven: ensures size(t) >= 0",
+  "(depends on what `size` gives past the calls unfolded)  [unknown]",
+  "✓ size_natural_proven      proven (1 check)  [kernel]",
+  "obligations: 1 kernel, 0 static, 0 z3, 0 fuzzed, 0 refuted, 0 failed proofs, 1 unknown",
+]
+lacks = ["✗", "[refuted]"]

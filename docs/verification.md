@@ -553,7 +553,7 @@ law size_natural(t: Tree)
 
 The kernel doesn't yet assume a field's refinement (`value: Int where it >= 0`), so a proof that needs one fails there.
 
-`assert e by law(args)` and `assert e by { steps }` use a proof inside a function or a law. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be law calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), `lemma` steps, nested `assert … by`, and `if` and `match` case splits. Inside a function, `assert … by` is still the solver's. A loop that adds up the sizes of trees needs the law: plain `verify` sees through `size` only two levels deep.
+`assert e by law(args)` and `assert e by { steps }` use a proof inside a function or a law. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be law calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), `lemma` steps, nested `assert … by`, and `if` and `match` case splits. Inside a function, `assert … by` is still the solver's. A loop that adds up the sizes of trees needs the law: plain `verify` sees through `size` only two levels deep. Past those levels `size`'s results are any numbers to the solver, so a model it finds there is no counterexample: a law over `size` with no proof is open ("depends on what `size` gives past the calls unfolded"), not refuted.
 
 ```rust
 fn total(ts: List[Tree]) -> Int where it >= 0 {
