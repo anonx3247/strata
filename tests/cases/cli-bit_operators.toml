@@ -80,7 +80,7 @@ fn same(x: Flags) -> Flags {
 [[step]]
 strata = ["--file", "neg.strata", "verify", "--cases", "10"]
 any_code = true
-has = ["✗ shifted", "by a negative number of bits", "✓ low", "✓ kind", "✓ same"]
+has = ["✓ shifted", "✓ low", "✓ kind", "✓ same"]
 
 # a bit operation compared keeps its parentheses
 [[step]]

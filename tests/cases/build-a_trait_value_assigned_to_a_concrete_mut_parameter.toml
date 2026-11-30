@@ -1,0 +1,99 @@
+# A concrete variable given as a `mut` trait parameter: the callee is
+# compiled for the variable's type. Assigning the parameter a value of
+# its own type runs; assigning it a trait value is refused while
+# compiling (ISSUES.md 31), where it once crashed or grew past 2 GB. A
+# caller's variable of the trait's type runs.
+
+[[step]]
+save = "c.strata"
+text = '''
+trait Box {
+  fn name(self) -> String
+  fn grow(mut self)
+}
+
+type Named = { n: String }
+
+impl Box for Named {
+  fn name(self) -> String { self.n }
+  fn grow(mut self) { self.n = self.n + "!" }
+}
+
+fn grown(b: Box) -> (Int, Box) {
+  mut c := b
+  mut c.grow()
+  (1, c)
+}
+
+fn looped(mut b: Box) -> Int {
+  mut n := 0
+  while n < 3 {
+    (k, after) := grown(b)
+    b = after
+    n += k
+  }
+  n
+}
+
+fn twice(mut b: Box) {
+  mut c := b
+  mut c.grow()
+  mut c.grow()
+  b = c
+}
+
+fn main() {
+  mut d := Named { n: "d" }
+  twice(mut d)
+  print(d.name())
+  mut t: Box = Named { n: "t" }
+  print(looped(mut t))
+  print(t.name())
+}
+'''
+
+[[step]]
+strata = ["--file", "c.strata", "run"]
+stdout = "d!!\n3\nt!!!\n"
+
+[[step]]
+save = "concrete.strata"
+text = '''
+trait Box {
+  fn name(self) -> String
+  fn grow(mut self)
+}
+
+type Named = { n: String }
+
+impl Box for Named {
+  fn name(self) -> String { self.n }
+  fn grow(mut self) { self.n = self.n + "!" }
+}
+
+fn grown(b: Box) -> (Int, Box) {
+  mut c := b
+  mut c.grow()
+  (1, c)
+}
+
+fn looped(mut b: Box) -> Int {
+  mut n := 0
+  while n < 3 {
+    (k, after) := grown(b)
+    b = after
+    n += k
+  }
+  n
+}
+
+fn main() {
+  mut c := Named { n: "a" }
+  print(looped(mut c))
+}
+'''
+
+[[step]]
+strata = ["--file", "concrete.strata", "run"]
+fails = true
+has = ["assigning a trait value to `b`, a `mut` trait parameter given a concrete variable (ISSUES.md 31)"]

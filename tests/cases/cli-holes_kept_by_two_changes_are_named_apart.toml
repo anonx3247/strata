@@ -1,0 +1,43 @@
+# Two changes done with `--keep-holes`: the second change's holes are
+# numbered after the first's (both were `?todo_1`).
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+save = "main.strata"
+text = '''
+fn tax(amount: Int) -> Int {
+  amount / 10
+}
+
+fn fee(amount: Int) -> Int {
+  amount / 20
+}
+
+fn total(amount: Int) -> Int {
+  amount + tax(amount)
+}
+
+fn charge(amount: Int) -> Int {
+  amount + fee(amount)
+}
+'''
+
+[[step]]
+strata = ["edit"]
+text = "fn tax(amount: Int, rate: Int) -> Int { amount * rate / 100 }"
+
+[[step]]
+strata = ["done", "--keep-holes", "-m", "rates"]
+
+[[step]]
+strata = ["edit"]
+text = "fn fee(amount: Int, rate: Int) -> Int { amount * rate / 100 }"
+
+[[step]]
+strata = ["done", "--keep-holes", "-m", "fees"]
+
+[[step]]
+strata = ["view", "main"]
+has = ["amount + ?todo_1", "amount + ?todo_2"]

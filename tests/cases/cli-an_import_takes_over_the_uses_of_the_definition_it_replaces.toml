@@ -1,0 +1,45 @@
+# `from util use f` piped to `edit --rm f`: main's calls of the removed `f`
+# become calls of `util.f` (they were left pointing at the removed one, and
+# turned into holes).
+
+[[step]]
+write = "p/strata.toml"
+text = "name = \"p\"\n"
+
+[[step]]
+module = "util"
+into = "$TMP/p/"
+text = '''
+pub fn f() -> Int {
+  1
+}
+
+pub fn g() -> Int {
+  2
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/p/"
+text = '''
+fn f() -> Int {
+  7
+}
+
+fn main() {
+  print(f())
+}
+'''
+
+[[step]]
+run = ["sh", "-c", "printf 'from util use f, g\\n' | \"$STRATA\" --file p edit main --rm f"]
+lacks = ["pending", "hole"]
+
+[[step]]
+strata = ["--file", "p", "view", "main"]
+out = "from util use f, g\n\nfn main() {\n  print(f())\n}\n"
+
+[[step]]
+strata = ["--file", "p", "run"]
+has = ["1\n"]

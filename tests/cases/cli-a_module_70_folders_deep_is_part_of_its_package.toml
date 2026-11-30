@@ -1,0 +1,30 @@
+# Module files are found however deep their folders (they stopped at 64
+# levels, silently).
+
+[[step]]
+write = "p/strata.toml"
+text = "name = \"p\"\n"
+
+[[step]]
+module = "deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.leaf"
+into = "$TMP/p/"
+text = '''
+pub fn answer() -> Int {
+  42
+}
+'''
+
+[[step]]
+module = "main"
+into = "$TMP/p/"
+text = '''
+use deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.deep.leaf
+
+fn main() {
+  print(leaf.answer())
+}
+'''
+
+[[step]]
+strata = ["--file", "p", "run"]
+has = ["42\n"]
