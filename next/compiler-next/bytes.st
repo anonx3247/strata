@@ -60,6 +60,7 @@ pub law unsigned_written_holds(
     len(_before),
     _value,
   )
+  by ?proof_of_unsigned_written_holds
 
 /// Whether a buffer holds a value's `uint` encoding from `at`.
 pub fn holds_unsigned(_bytes: List[Int], _at: Int, _value: Unsigned) -> Bool
@@ -79,6 +80,7 @@ pub law unsigned_round_trip(
   _after: List[Int],
 )
   holds read_unsigned(_before + unsigned_bytes(_value) + _after, len(_before)) == Ok(Read { value: _value, next: len(_before) + len(unsigned_bytes(_value)) })
+  by ?proof_of_unsigned_round_trip
 
 /// Reads a `uint` at `at`: shortest form only, at most 64 bits.
 pub fn read_unsigned(
@@ -312,6 +314,7 @@ pub law fixed_written_holds(
     _value,
     _width,
   )
+  by ?proof_of_fixed_written_holds
 
 /// 256 to the power `width`.
 pub fn fixed_limit(_width: Int where it >= 0) -> Int where it >= 1
@@ -447,6 +450,7 @@ pub law fixed_read_back(
 /// `part`.
 pub law write_all_appends(_buffer: List[Int], _part: List[Int])
   holds with_all(_buffer, _part) == _buffer + _part
+  by ?proof_of_write_all_appends
 
 /// A buffer with `part` added, as `write_all` leaves it.
 pub fn with_all(_buffer: List[Int], _part: List[Int]) -> List[Int] {
@@ -473,6 +477,7 @@ pub law bytes_round_trip(
     value: _content,
     next: len(_before) + len(length_prefixed(_content)),
   })
+  by ?proof_of_bytes_round_trip
 
 /// Reads `bytes` at `at`: the length is checked against the end of the file.
 pub fn read_bytes(
@@ -541,6 +546,7 @@ pub law text_round_trip(_before: List[Int], _text: String, _after: List[Int])
     value: _text,
     next: len(_before) + len(length_prefixed(text_bytes(_text))),
   })
+  by ?proof_of_text_round_trip
 
 /// Reads a `text` at `at`: `bytes` that are valid UTF-8.
 pub fn read_text(_bytes: List[Int], _at: Int) -> Result[Read[String], DecodeError] {

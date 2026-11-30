@@ -1,9 +1,9 @@
 //! The hashes and stamps of SPEC.md section 4.7: SHA-256 kept to 16 bytes,
 //! over a definition's hashed form, which holds ids and keys and no name.
 
-use tree.{Module, ModulePath, Definition, DefinitionForm, Trait, Id, Expression}
+use tree.{Module, ModulePath, Definition, Trait, Id}
 
-use bytes.{Byte, write_unsigned, write_bool, write_text, write_id}
+use bytes.{Byte, write_unsigned, write_bool, write_text}
 
 use sha256.{sha256_of, hexadecimal}
 
@@ -11,7 +11,7 @@ use walk.{Node, DefinitionNode, ExpressionNode}
 
 use nodes.{interface_children, bodies, declared_ids}
 
-use node_writer.{Writer, hashed_writer, write_nodes, definition_tag}
+use node_writer.{hashed_writer, write_nodes, definition_tag}
 
 use file_layout.{
   Hash,

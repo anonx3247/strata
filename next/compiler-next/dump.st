@@ -6,10 +6,8 @@ use tree.{
   Module,
   ModulePath,
   Key,
-  Id,
   NodeKey,
   Definition,
-  DefinitionForm,
   Function,
   Extern,
   TypeDefinition,
@@ -22,7 +20,6 @@ use tree.{
   Expression,
   Pattern,
   Statement,
-  Target,
   Static,
   Bound,
   Dynamic,
@@ -42,7 +39,6 @@ use tree.{
 use program.{Package}
 
 use walk.{
-  Node,
   DefinitionNode,
   ExpressionNode,
   PatternNode,

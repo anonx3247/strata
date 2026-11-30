@@ -2,7 +2,6 @@
 
 use tree.{
   Key,
-  ModulePath,
   Expression,
   ExpressionForm,
   Global,
@@ -16,7 +15,6 @@ use tree.{
   Hole,
   Field,
   Parameter,
-  ParameterMode,
   Plain,
   Mutable,
   Capability,
@@ -41,10 +39,6 @@ use world.{
   declaring_sum,
   fields_of,
   structural_id,
-  substitute,
-  FieldInfo,
-  RecordShape,
-  RecordPayload,
 }
 
 use builtin_keys.{CoreKeys, integer_type}

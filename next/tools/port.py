@@ -576,7 +576,7 @@ def port_law(item, head, report, module, state):
                 (requires if token.text == "requires" else ensures).append(current)
             continue
         if depth == 0 and token.text == "=" and tokens[index + 1].kind == "hole":
-            report.note(f"{module}: the law `{tokens[head + 1].text}` loses its proof hole {tokens[index + 1].text}")
+            proof = tokens[index + 1].text
             break
         if depth == 0 and token.text == "{" and "\n" not in token.space \
                 and tokens[index - 1].text != "match" and current is not None \
@@ -1166,6 +1166,7 @@ def port_module(module, text, report, tables):
     used = sorted(name for name in INTERIM if re.search(r"\b" + name + r"\(", out))
     if used:
         out = add_import(out, f"use core.interim.{{{', '.join(used)}}}")
+    out = without_unused_imports(out)
     for old, new in FIXES.get(module, []):
         if old not in out:
             raise SystemExit(f"port: {module}: the fix-up for {old!r} finds nothing")
@@ -1254,6 +1255,26 @@ def import_line(path, names):
     return line
 
 
+def without_unused_imports(text):
+    """The text without the imported names it never uses: the new language
+    refuses an import used nowhere."""
+    tokens = flat(tokenize(text))
+    counts = {}
+    for index, token in enumerate(tokens):
+        if token.kind == "name":
+            counts[token.text] = counts.get(token.text, 0) + 1
+    pattern = re.compile(r"^use ([a-z_.]+)\.\{([^}]*)\}\n", re.M)
+
+    def kept(match):
+        names = [name.strip() for name in match.group(2).split(",") if name.strip()]
+        names = [name for name in names if counts.get(name, 0) > 1]
+        if not names:
+            return ""
+        return import_line(match.group(1), names) + "\n"
+    text = pattern.sub(kept, text)
+    return re.sub(r"\n{3,}", "\n\n", text)
+
+
 def add_import(text, line):
     lines = text.split("\n")
     at = 0
@@ -1264,10 +1285,7 @@ def add_import(text, line):
 
 
 # Per-module fix-ups, applied to the ported text: (old, new).
-FIXES = {
-    # `max(0, n)`: a literal receiver has several `max` to choose from.
-    "lab_backend": [("max(0, byte_len(trait_name) - 1)", "max(byte_len(trait_name) - 1, 0)")],
-}
+FIXES = {}
 
 
 class Tables:

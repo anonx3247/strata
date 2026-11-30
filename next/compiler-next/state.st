@@ -18,13 +18,12 @@ use tree.{
   Atom,
   Pattern,
   PatternForm,
-  Hole,
   Global,
 }
 
 use program.{Problem}
 
-use world.{World, Type, TypeNamed, Entry, EntryKind}
+use world.{World, Type, Entry}
 
 use builtin_keys.{CoreKeys}
 
@@ -79,6 +78,8 @@ pub type ModuleScope = {
   pub aliases: Dict[String, ModuleAlias],
   pub prelude: Dict[String, Entry],
   pub _law: List[Int],
+  // the names brought in by imports that were used
+  pub used_names: List[String] = [],
 }
 
 /// A name an import brings in, and the import it came from.
@@ -567,6 +568,9 @@ pub fn find_global(mut _state: State, _name: String) -> Option[Entry] {
   match _state.module_scope.imported.get(_name) {
     Some(imported) => {
       mut _state.module_scope._law.push(imported.source)
+      if !contains(_state.module_scope.used_names, _name) {
+        mut _state.module_scope.used_names.push(_name)
+      }
       return imported.entry
     },
     None => (),

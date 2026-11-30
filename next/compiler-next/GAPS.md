@@ -1,6 +1,6 @@
 # Gaps the port found
 
-What `next check next/compiler-next` still refuses (43 problems, in `lex`, `walk`, `layout`, `infer`, `types`, `parse_expressions`, `sha256`, `lab_backend`), with a minimal example each. Each is elaborate's or core's to settle; `next/tools/port.py` works around none of them.
+What `next check next/compiler-next` still refuses (42 problems, in `lex`, `walk`, `layout`, `infer`, `types`, `parse_expressions`, `sha256`, `lab_backend`), with a minimal example each. Each is elaborate's or core's to settle; `next/tools/port.py` works around none of them.
 
 ## Elaborate
 
@@ -61,7 +61,7 @@ What `next check next/compiler-next` still refuses (43 problems, in `lex`, `walk
 7. **`all` over a range**: `all(0..len(xs), i -> xs[i] >= 0)` (`lex`: four invariants and refinements). `Range[Int]` has no `all`.
 8. **`repeat`**: `repeat("0", count)` (`lab_backend`: two calls). `String` has no `repeat`.
 9. **Bit operations on `Int`**: `&`, `^`, `<<`, `>>` (`sha256`: 14 problems; its words are `Int where it >= 0 && it < 4294967296`). `Int` has no `BitAnd`, `BitXor`, `Shl`, `Shr`.
-10. **The outside world** (`core.interim`): a program has no exit code, no error output, no environment variable, no working folder for `run_program`, and can't remove a file or make a folder. `main.st` prints its problems on standard output and has no `run` command.
+10. ~~The outside world~~: settled on `next-lab-gaps` (`core.interim` has error output, the environment, folders, a working folder for `run_program_in`; `main` gives the exit code). `main.st` uses them; it has no `test` and no `dump` command yet.
 
 ## What the lab code needed, and the script does
 
@@ -73,4 +73,9 @@ What `next check next/compiler-next` still refuses (43 problems, in `lex`, `walk
 - `xs[..n]` is `xs[0..n]` and `xs[a..]` is `xs[a..len(xs)]`: `List` has `Index` for `Range[Int]` only.
 - `byte_at` is wrapped in `Int(…)`; `chr(c)` is `String.from_code_point(c) or ""`; `to_string(x)` is `Display.text(x)`; `byte_slice` is `slice`; `Dict[K, V] {}` is `Dict {}`.
 - `AtComptime` keeps its name: `tree` already has the member `Comptime { value }`, and elaborate takes `Comptime` as that one.
+- Two binders that shadowed are renamed in the lab modules (`arms` in `sugar_readers.read_handled`, `read` in `print_expressions.nested_place_form`), and `parse_types.parse_member` is `parse_type_member`.
 - `files` and `main` are written by hand over `core.interim`; the test modules (`*_tests`, `print_round_trip`, `binary_corpus`, `binary_laws`, `samples`, `lab_backend_samples`) and the tests that take a capability are left out.
+
+## The build, tried on a copy with each gap worked round by hand
+
+With the ten gaps patched in a scratch copy (and `sha256`, `hashes`, `evidence`, `encode`, `decode` left out), `next check` passes and `next emit` writes the compiler's lab text in 55 s: 33,985 lines, 1.1 MB. `next build` then did not finish: the lab's `strata edit --as-given` of that one text was still running when the guard's 600 s ended (67 s of user time, 16 % of a CPU). The fixed point needs the lab text taken in faster: several modules' texts, or the stored form written directly.

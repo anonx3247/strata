@@ -11,7 +11,6 @@ use tree.{
   ModulePath,
   Id,
   Definition,
-  DefinitionForm,
   Function,
   TypeDefinition,
   Trait,
@@ -20,7 +19,6 @@ use tree.{
   Constant,
   Law,
   Expression,
-  ExpressionForm,
   Global,
   SelfType,
   RecordType,
@@ -32,8 +30,6 @@ use tree.{
   Hole,
   Tuple,
   Parameter,
-  ParameterMode,
-  Plain,
   Mutable,
   Capability,
   AtComptime,
@@ -45,11 +41,11 @@ use tree.{
   Ensures,
   Decreases,
   Extern,
+  Refinement,
 }
 
 use written.{
   WrittenDefinition,
-  WrittenDefinitionForm,
   WrittenFunction,
   WrittenExtern,
   WrittenTypeDefinition,
@@ -59,7 +55,6 @@ use written.{
   WrittenConstant,
   WrittenLaw,
   WrittenExpression,
-  WrittenExpressionForm,
   WrittenName,
   WrittenMember,
   WrittenBracket,
@@ -79,21 +74,15 @@ use written.{
 }
 
 use world.{
-  World,
   Type,
   TypeNamed,
   TypeTuple,
   TypeGeneric,
   Entry,
-  TypeEntry,
   MemberEntry,
   TraitEntry,
-  FunctionInfo,
-  TraitInfo,
   substitute,
   AtomPayload,
-  generic_arguments,
-  no_key,
   TypeRecord,
   TypeSum,
   TypeFunction,
@@ -129,10 +118,10 @@ use state.{
   show,
   require_snake_case,
   require_upper_camel,
-  is_written_name,
+  variable,
 }
 
-use infer.{Typed, type_node, check, infer, finish_types, unit}
+use infer.{Typed, type_node, check, infer, finish_types, unit, close_unknowns}
 
 use settle.{SettleContext, settle_node, settle_type}
 
@@ -774,7 +763,46 @@ fn type_definition(
           open,
         ),
         WrittenSumType { members, shared } => sum_value(mut _state, value.position, _id, members, shared),
-        WrittenRefinement { .. } => type_node(mut _state, value).expression,
+        WrittenRefinement { base, predicate } => match base.form {
+          WrittenRecordType { fields, open } => {
+            record := nominal_record(
+              mut _state,
+              base.position,
+              [],
+              [],
+              fields,
+              open,
+            )
+            if _state.expressions {
+              mut arguments: List[Type] = []
+              for generic in _state.generics {
+                value_2 := TypeGeneric { index: len(arguments) }
+                mut arguments.push(
+                  value_2,
+                )
+              }
+              mut _state.it_type = Some(TypeNamed {
+                key: Key { module: _state.module_scope.path, id: _id },
+                arguments,
+              })
+              mark := len(_state.locals)
+              expected := boolean(_state)
+              condition := check(mut _state, predicate, expected)
+              leave_scope(mut _state, mark)
+              mut _state.it_type = None
+              declared_value_2 := kind_type(_state)
+              make(
+                mut _state,
+                value.position,
+                declared_value_2,
+                Refinement { base: record, predicate: condition },
+              )
+            } else {
+              record
+            }
+          },
+          _ => type_node(mut _state, value).expression,
+        },
         WrittenTupleType { .. } => type_node(mut _state, value).expression,
         _ => {
           if !is_distinct {
@@ -1318,6 +1346,8 @@ fn law_interface(
       )
       stored_type_parameters := type_parameters(mut _state, written_type_parameters, false)
       stored_parameters := parameters(mut _state, written_parameters)
+      returned := variable(mut _state)
+      mut _state.result = Some(returned)
       stored_required := match required {
         Some(condition) => if _state.expressions {
           expected := boolean(_state)
@@ -1339,6 +1369,8 @@ fn law_interface(
           Hole { choices: [] },
         )
       }
+      mut _state.result = None
+      close_unknowns(mut _state, returned)
       if proof is Some(_) && _in_trait && _state.expressions {
         not_built(
           mut _state,
@@ -1809,7 +1841,7 @@ pub fn bodies(mut _state: State, _declared: Declared) -> Definition {
     mut _state.lambda_depth = 0
     mut _state.loops = 0
     body := if job.is_proof {
-      infer(mut _state, job.body, None).expression
+      infer(mut _state, job.body, unit()).expression
     } else {
       check(mut _state, job.body, job.result)
     }
