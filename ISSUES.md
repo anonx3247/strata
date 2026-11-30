@@ -141,6 +141,18 @@ An `extern c` result can't be refined (`-> I32 where it >= 0` "doesn't cross to 
 
 Direction: open (not decided).
 
+### 28. What `Taken` and `Filtered` promise
+
+`Taken` is a `FiniteIterator` over any iterator, but its `next` need not end: `Filtered.next` loops over an inner iterator that may not end, while `take`'s doc says "Finite even when this iterator is not" and `FiniteIterator`'s says `verify` proves a `for` over one ends. `len` on `Taken` and `Filtered` counts by running a copy (`for _ in self { n += 1 }`), with the side effects of a real run: on a `Receiver` the copy shares the channel, so `rx.take(3).len()` consumes up to 3 messages, and a `Mapped` or `Filtered` closure runs twice (also `FiniteIterator.get` and `at`). Making `Taken` finite only over a `FiniteIterator` (`len` the smaller of `left` and the inner `len`) takes `to_list`, `fold` and `for`'s termination away from `gen.take(n)`.
+
+Direction: a language question, not decided. (From BUGS.md, review core-runtime and the codegen-runtime-2 PR; moved by the codegen-runtime-3 PR.)
+
+### 29. Text from the outside that isn't UTF-8
+
+A line of input, a variable, an argument and the current folder read bytes that aren't UTF-8 as U+FFFD (`str_lossy` in runtime.c's `strata_host_read_line`, `strata_host_env_var`, `strata_host_args`, `strata_host_current_dir`), since `Console.read_line` and std.process's `Environment` give no `Result` for it. `read_line` also gives `None` on a read error, as at the end of the input. Giving them a `Result` (or bytes) changes std's API for every program that reads input.
+
+Direction: not decided. (From BUGS.md, PR runtime-concurrency-strings; moved by the codegen-runtime-3 PR.)
+
 ## Tools
 
 ### 16. Writing before checking
@@ -159,7 +171,7 @@ Direction: an edit touches only its definitions; dependencies are fetched only o
 
 ### 18. The web server isn't safe to expose
 
-No timeouts, no connection limit, the path is decoded before it is split.
+The path is decoded before it is split. (A connection limit and read and write timeouts came with the codegen-runtime-3 PR: `ServerLimits`.)
 
 Direction: supervised tasks per connection, deadlines from the clock, a connection cap, and a request parser written against the RFCs.
 
@@ -174,6 +186,12 @@ Direction: each std module owns one format fully, with its spec's edge cases as 
 No terminal input beyond `read_line` (no text UI or game loop), no byte buffer, no path type or file handles, no dates or time zones, no deque, no Linux release. A release can't target WebAssembly. `strata run`'s subprocesses get no standard input, no environment changes, no streaming output and no timeout.
 
 Direction: the std work stream, in the order the rebuild's layers make each possible.
+
+### 30. A query on a `Real` column is refused only when it runs
+
+`Item.price.lt(v)` and `order_by(Item.price)` give `NotRepresentable` from `all`, `first`, `count` and `delete`, not an error at check time: `match comptime T` isn't compiled in a generic function, and a bound can't say "not `Real`". A trait for SQL-ordered types would need user `distinct` types to implement it.
+
+Direction: needs a language feature (a negative bound, or `comptime` matches in generic code), not decided. (From BUGS.md, std-correctness; moved by the codegen-runtime-3 PR.)
 
 ## Language
 
@@ -213,3 +231,9 @@ Moved from BUGS.md's "Type checker" section in wave 4 (checker-holes-3): entries
   Where: check.closed_fields, check.Types.private. Source: PR #649. Confidence: sure.
 - **List length conditions in unions are only "empty" or "not empty".**
   Where: check (variants as types). Source: old IDEAS.md, "Unions, variants as types". Confidence: not rechecked.
+
+### 31. A concrete variable given as a `mut` trait parameter
+
+`f(mut c)` with `c: Named` and `fn f(mut b: Box)` is accepted, and codegen compiles `f` for `Named` so `c` stays a `Named`. But `f` may assign `b` a value of another type that implements `Box`, which `c` can't hold (BUGS.md, "A concrete value passed as a `mut` trait parameter that the callee assigns crashes"). Either the checker refuses such an argument when the callee assigns the parameter, or the caller's variable must be a trait value.
+
+Direction: a language question, not decided. (Found by the codegen-runtime-3 PR.)

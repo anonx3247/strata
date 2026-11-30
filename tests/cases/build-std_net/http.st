@@ -1,3 +1,4 @@
+from std.time use SystemClock
 from std.net use Net, NetError, Listener
 from std.http use Request, Response, Router, HttpError, ok_text, ok_json, send, fetch, serve, header
 
@@ -31,11 +32,11 @@ fn shown(r: Result[Response, HttpError]) -> String {
   }
 }
 
-fn main(net: Net) -> Result[(), NetError] {
+fn main(clock: SystemClock, net: Net) -> Result[(), NetError] {
   listener := net.listen("127.0.0.1", 0)!
   port := listener.port()!
   out := race {
-    serve(listener, handle) as e => [f"server stopped: {e}"],
+    serve(listener, handle, clock) as e => [f"server stopped: {e}"],
     calls(net, port) as xs => xs,
   }
   for line in out {

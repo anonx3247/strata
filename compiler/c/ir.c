@@ -11,6 +11,7 @@
 // the same either way. STRATA_IR_CHECK=1 builds both and compares them
 // printed, with the values named as LLParser names them.
 
+#include <llvm-c/Analysis.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/IRReader.h>
 #include <stdint.h>
@@ -436,6 +437,10 @@ static LLVMValueRef value(R *r, LLVMTypeRef t) {
     if (!name(r, &s, &n)) return NULL;
     LLVMValueRef v = table_get(&r->locals, s, n);
     if (!v) snprintf(r->err, sizeof r->err, "%%%.*s used before it is defined", (int)n, s);
+    if (v && t && LLVMTypeOf(v) != t) {
+      snprintf(r->err, sizeof r->err, "%%%.*s used as a value of another type", (int)n, s);
+      return NULL;
+    }
     return v;
   }
   return constant(r, t);
@@ -1236,6 +1241,10 @@ int32_t ir_module(const char *ir, size_t len, LLVMContextRef *ctx, LLVMModuleRef
   if (!check) LLVMContextSetDiscardValueNames(c, 1);
   LLVMModuleRef m = getenv("STRATA_IR_LLPARSER") ? NULL : read_module(c, ir, len, check, why, sizeof why);
   if (m && check) {
+    char *invalid = NULL;
+    if (LLVMVerifyModule(m, LLVMReturnStatusAction, &invalid))
+      fprintf(stderr, "STRATA_IR_CHECK: the module read is not valid LLVM IR: %s\n", invalid ? invalid : "?");
+    LLVMDisposeMessage(invalid);
     LLVMContextRef c2 = LLVMContextCreate();
     char *msg2 = NULL;
     LLVMModuleRef m2 = parsed_module(c2, ir, len, &msg2);
