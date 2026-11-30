@@ -1,0 +1,46 @@
+# `strata lex` counts columns in characters, also after a string: an escape
+# is as many characters as written, a non-ASCII character is one, and a
+# newline inside a string starts the next line at column 1. `else` and
+# `spawn` are followed by an operand, so a `<p/>` after them is markup.
+
+[[step]]
+write = "l.st"
+text = '''
+x := "éé" + y
+z := "a
+b" + w
+q := "\u{e9}\t" + v
+r := spawn <p/>
+s := else <p/>
+'''
+
+[[step]]
+strata = ["lex", "l.st"]
+out = '''
+1:1 nl sp Ident(x)
+1:3 sp Sym(:=)
+1:6 sp Str("éé")
+1:11 sp Sym(+)
+1:13 sp Ident(y)
+2:1 nl sp Ident(z)
+2:3 sp Sym(:=)
+2:6 sp Str("a\nb")
+3:4 sp Sym(+)
+3:6 sp Ident(w)
+4:1 nl sp Ident(q)
+4:3 sp Sym(:=)
+4:6 sp Str("é\t")
+4:17 sp Sym(+)
+4:19 sp Ident(v)
+5:1 nl sp Ident(r)
+5:3 sp Sym(:=)
+5:6 sp Ident(spawn)
+5:12 sp MarkupOpen(p)
+5:14 MarkupSelfClose
+6:1 nl sp Ident(s)
+6:3 sp Sym(:=)
+6:6 sp Ident(else)
+6:11 sp MarkupOpen(p)
+6:13 MarkupSelfClose
+7:1 nl sp Eof
+'''

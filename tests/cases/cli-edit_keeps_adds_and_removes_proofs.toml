@@ -1,0 +1,199 @@
+# A default `strata edit` (text without the proof material the view hid)
+# keeps the hidden material on the node it belongs to, wherever that node
+# moved, and adds what the text writes; it never changes a hidden part: a
+# different one written on the same node is not used, with a warning.
+# `edit --proofs` takes the text as complete. Whenever an edit removes
+# proof material, a warning says exactly what went, by definition.
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+strata = ["edit", "--no-search", "--proofs"]
+from = "p.st"
+
+# the code changed, the hidden invariants and `assert … by` kept
+[[step]]
+strata = ["edit", "--no-search", "-m", "keep"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  mut i := 0
+  mut s := 0
+  while i < n {
+    s += i * 2
+    i += 1
+  }
+  s
+}
+'''
+lacks = ["removed"]
+
+[[step]]
+strata = ["view", "sum_to", "--level", "2", "--proofs"]
+has = ["  while i < n\n    invariant i <= n\n    invariant s >= 0 {\n    s += i * 2", "  }\n  assert s + s >= 0 + 0 by double_le(0, s)\n  s\n"]
+
+# a default edit adding a `decreases` and keeping the rest
+[[step]]
+strata = ["edit", "--no-search", "-m", "add"]
+text = '''
+fn count(n: Int) -> Int
+  requires n >= 0
+  decreases n {
+  if n == 0 {
+    0
+  } else {
+    count(n - 1) + 1
+  }
+}
+'''
+lacks = ["removed"]
+
+[[step]]
+strata = ["view", "count", "--level", "2"]
+has = ["  // ⋯ decreases\n"]
+
+# a different proof written for the same `assert` is not used: the hidden
+# one stays, and a warning says so
+[[step]]
+strata = ["edit", "--no-search", "-m", "other proof"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  mut i := 0
+  mut s := 0
+  while i < n {
+    s += i * 2
+    i += 1
+  }
+  assert s + s >= 0 + 0 by double_le(s, s)
+  s
+}
+'''
+has = ["warning: not used in `sum_to`: the proof `assert s + s >= 0 + 0 by double_le(s, s)`"]
+lacks = ["removed"]
+
+[[step]]
+strata = ["view", "sum_to", "--level", "2", "--proofs"]
+has = ["    invariant s >= 0 {", "by double_le(0, s)"]
+lacks = ["by double_le(s, s)"]
+
+# the plain `assert` of a hidden `assert … by`, written elsewhere: the
+# proof follows it; an invariant written on the loop is added
+[[step]]
+strata = ["edit", "--no-search", "-m", "moved"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  mut i := 0
+  mut s := 0
+  assert s + s >= 0 + 0
+  while i < n
+    invariant s >= 0
+    invariant i >= 0 {
+    s += i * 2
+    i += 1
+  }
+  s
+}
+'''
+lacks = ["removed", "not used"]
+
+[[step]]
+strata = ["view", "sum_to", "--level", "2", "--proofs"]
+has = ["  mut s := 0\n  assert s + s >= 0 + 0 by double_le(0, s)\n  while i < n\n    invariant i <= n\n    invariant s >= 0\n    invariant i >= 0 {"]
+
+# two statements swapped: the hidden proof follows the one it was after
+[[step]]
+strata = ["edit", "--no-search", "-m", "swap"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  mut s := 0
+  mut i := 0
+  while i < n {
+    s += i * 2
+    i += 1
+  }
+  s
+}
+'''
+lacks = ["removed", "not used"]
+
+[[step]]
+strata = ["view", "sum_to", "--level", "2", "--proofs"]
+has = ["  mut s := 0\n  assert s + s >= 0 + 0 by double_le(0, s)\n  mut i := 0\n  while i < n\n    invariant i <= n\n"]
+
+# `--proofs`: what the text leaves out is removed, and the warning says what
+[[step]]
+strata = ["edit", "--no-search", "--proofs", "-m", "remove"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  mut i := 0
+  mut s := 0
+  while i < n
+    invariant i <= n {
+    s += i * 2
+    i += 1
+  }
+  s
+}
+'''
+has = ["warning: removed from `sum_to`: the loop invariant `s >= 0`; the loop invariant `i >= 0`; the proof `assert s + s >= 0 + 0 by double_le(0, s)`\n"]
+
+# the loop a hidden invariant was on is gone: the invariant goes with it
+[[step]]
+strata = ["edit", "--no-search", "-m", "gone"]
+text = '''
+fn sum_to(n: Int) -> Int
+  requires n >= 0
+  ensures it >= 0 {
+  n * n
+}
+'''
+has = ["warning: removed from `sum_to`: the loop invariant `i <= n` (hidden in the view"]
+
+[[step]]
+strata = ["view", "sum_to", "--level", "2", "--proofs"]
+lacks = ["invariant"]
+
+# a proof alone in its block goes back with the statement around it
+[[step]]
+strata = ["edit", "--no-search", "-m", "lone"]
+text = '''
+fn pick(n: Int) -> Int
+  requires n >= 0 {
+  mut m := n
+  if n > 0 {
+  }
+  m
+}
+'''
+lacks = ["removed", "not used"]
+
+[[step]]
+strata = ["view", "pick", "--level", "2", "--proofs"]
+has = ["  if n > 0 {\n    assert n + n >= 0 + 0 by double_le(0, n)\n  }\n"]
+
+# that statement gone, a default edit is refused rather than remove the
+# proof
+[[step]]
+strata = ["edit", "--no-search", "-m", "lone gone"]
+text = '''
+fn pick(n: Int) -> Int
+  requires n >= 0 {
+  n
+}
+'''
+code = 1
+has = ["the edit would remove from `pick`: the proof `assert n + n >= 0 + 0 by double_le(0, n)`", "strata edit --proofs"]
+
+[[step]]
+strata = ["view", "pick", "--level", "2", "--proofs"]
+has = ["by double_le(0, n)"]

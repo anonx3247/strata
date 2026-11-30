@@ -1,0 +1,30 @@
+# A function, an impl's method and a capability's function need a body; only
+# a trait's method may leave it out.
+
+[[step]]
+strata = ["--file", "f.strata", "edit"]
+text = '''
+fn f() -> Int
+'''
+fails = true
+has = ["`f` needs a body (use `= ?todo` for a hole)"]
+
+[[step]]
+strata = ["--file", "f.strata", "edit"]
+text = '''
+impl Show for Int {
+  fn show(self) -> String
+}
+'''
+fails = true
+has = ["`show` in an impl needs a body"]
+
+[[step]]
+strata = ["--file", "f.strata", "edit"]
+text = '''
+capability Clock {
+  fn now() -> Int
+}
+'''
+fails = true
+has = ["`now` in a capability needs a body"]

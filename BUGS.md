@@ -169,59 +169,23 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 - [ ] **Refinements written as type arguments are hoisted to root-level aliases keyed by their printed text.** `text := type_text(a); if !contains(all, text) { … made.push((base, pred)) }`.
   Where: desugar.inline_refinements (compiler.desugar.st:1431), desugar.unrefined_type. Source: review front-end. Confidence: likely.
-- [ ] **Markup is recognised by call shape, so user code is shown as markup.** `MethodCall { recv: Var("web"), name, args } => Some((name, args))`, and likewise `Call { callee: Var("web.…") }`. Any value named `web` with methods `element`/`children`/`attr` (a local, a parameter, a record) prints as `<…>`, which reparses as `std.web.element(…)`.
-  Where: text.web_fn (compiler.text.st:504), text.expr_text → markup_view. Source: review front-end. Confidence: likely.
-- [ ] **Script `edit` accepts a `comptime` that `check` refuses.** `strata --file F edit` of a script stores a `comptime` that `check` then refuses.
-  Where: edit. Source: ledger F8. Confidence: likely.
-- [ ] **Columns are in characters, except after a string, where they move by bytes; multi-line strings don't reset the column.** `lx.col += 2 + byte_len(s)`. The module doc says columns count characters. Inside a string `\n` bumps `lx.line` but never resets `lx.col`, and an escape counts as one character instead of two.
-  Where: lex.string (compiler.lex.st:530). Source: review front-end. Confidence: sure.
-- [ ] **The markup heuristic misreads keyword-led operands.** Only `return`, `in` and `assert` are excluded: `Ident(s) => !(s == "return" || s == "in" || s == "assert")`. So `else <p/>`, `await <x/>`, `spawn <p/>`, `=> … else <b>` all lex `<` as a comparison.
-  Where: lex.ends_operand (compiler.lex.st:737). Source: review front-end. Confidence: likely.
-- [ ] **Doc lines are trimmed, so indented doc examples lose their indentation.** Recorded in IDEAS.md:404 ("a `///` doc's indented example loses its indentation when `edit` reads it (doc lines are trimmed)").
-  Where: lex.lex: `DocTok(trim(byte_slice(t, 3, …)))`. Source: review front-end; ledger T3. Confidence: sure.
 - [ ] **Pattern parameters become `$pN` with `let`s at the top of the body, so `decreases` is refused.** `"a function with a parameter written as a pattern can't have a decreases clause yet"`. Recorded in IDEAS.md:1051. The `$p{len(out)}` rename is information passed by naming, and `text.fn_view` and `text.lambda_view` have to reverse it by matching `Let { value: Var(v) }` shapes.
   Where: parse.fn_rest (compiler.parse.st:3159), parse.params_bound. Source: review front-end. Confidence: sure.
-- [ ] **Huge format widths silently become 0, and the overflow check is dead.** `width := … parse_int(w) ?? 0`, then `if w != "" && width > 18446744073709551615`. When `parse_int` fails the width is already 0, so the error is never given. The same applies to precision.
-  Where: parse.parse_spec (compiler.parse.st:2130–2150). Source: review front-end. Confidence: likely.
-- [ ] **The capability and impl "needs a body" checks are dead.** Both call `fn_rest(mut p, false)`, which sets `has_body := !optional_body || …`, so `has_body` is always true. Their `if !has_body` messages never fire: a missing body fails earlier with "expected `{`".
-  Where: parse.capability_decl (3503), parse.impl_rest (3471). Source: review front-end. Confidence: sure.
-- [ ] **Type parameters are not locals in expressions.** `T.empty()` is `MethodCall { recv: Var("T") }`. `module_path` returns None, then `expr(Var("T"))` runs `name(r, "T")`, which consults `r.visible` but not `r.tparams` (only `ty()` checks tparams).
-  Where: resolve.expr, the `Var(x)` case (compiler.resolve.st:735). Source: review front-end. Confidence: possible.
-- [ ] **Any global (non-local) name equal to a module path is read as that module.** `if contains(r.modules, path) { Some(path) }`. `r.modules` holds every module of the program and std, not only the imported ones. A root-level value or function sharing a module's name turns `x.f` into a call of `x.f`, which then fails with "module doesn't use". (No program reaching it was found: a global in an expression is a function or a capitalised type, neither written `x.f` with a module of its name.)
-  Where: resolve.module_path (compiler.resolve.st:1366). Source: review front-end. Confidence: possible.
-- [ ] **Use before import is accepted by `edit`.** In a package, a module naming a type of another module without importing it (`fn width(x: Widget)` with `Widget` in `m`, no `from m use Widget`) is accepted by `edit` and `check`; `run` then fails with "not compiled yet: the type `Widget`". `declarations.names_of` registers each type's, constructor's and trait's short name for the whole program (`names_in(d.module, t.name)`), so a short name defined in any module is known in all; it needs the short names per module (what the module defines and imports).
-  Where: declarations.names_of, declarations.type_errors_in (`get(sc.types, name)`). Source: review front-end; review checker; ledger C6; reproduced 2026-11-28. Confidence: sure.
-- [ ] **Mock types may be generated twice across incremental desugars.** `used` is collected from `decls` (the new batch) only. `mock_of` makes `$mock_T` and its impl every time a batch uses `mock T`. Nothing checks `context` for an existing `$mock_T`, unlike `anon_types`, which checks `have`.
-  Where: desugar.with_models (compiler.desugar.st:107–149). Source: review front-end. Confidence: possible.
-- [ ] **`comptime` outside functions, tests and impl methods is never folded.** Only `FnDef`, `TestDef` and non-derived `ImplDef` method bodies are checked. A `comptime e` in a field default, a type refinement, a trait's default method or a contract stays a `Comptime` node, which `eval` and the other passes treat as plain evaluation.
-  Where: derive.holds_comptime (compiler.derive.st:2933). Source: review front-end. Confidence: possible.
-- [ ] **`entry_strings` swallows errors.** `match strings(mut r) { _ => () }`. A corrupt table gives a partial list with no error.
-  Where: binary.entry_strings (compiler.binary.st:2862–2868). Source: review front-end. Confidence: sure.
-- [ ] **The 10000-level depth limit may still overflow the native stack.** Decoding recurses `expr → exprs → expr`, several frames per level. Whether 10000 levels fit on the stack isn't established; it is a guard, not a proof.
-  Where: binary.max_depth (10000), binary.deeper. Source: review front-end. Confidence: possible.
-- [ ] **`without_notes` keeps comments inside `assert … by` proofs, `calc` steps and derive clauses.** `AssertBy { cond, proof }` and `Calc(xs)` are not walked, so `Comment` statements inside a proof block stay. Editing a comment there, or on a derive clause, changes `code_hash`/`interface_hash`, which invalidates verify results and recompiles.
-  Where: ast.bare_stmt (`_ => s`), ast.without_notes (`ImplDef(ImplDecl { ..i, … })` keeps `clauses` with their comments; `DeriveFnDef(x) => DeriveFnDef(x)`). Source: review front-end. Confidence: sure.
-- [ ] **`calc_steps` leaves the first step's `_` as a variable.** `(Binary { op, left: Var("_"), right }, Some(p))` only matches after a step. A first step `_ <= c`, or a step after a non-binary step, keeps `Var("_")`, which later reads as an unknown variable instead of an error.
-  Where: ast.calc_steps (compiler.ast.st:770-ish). Source: review front-end. Confidence: sure.
-- [ ] **`tests_it` ignores shadowing of `it`.** `IsExpr { value: Var("it"), .. } => true`, even inside a lambda whose parameter is named `it`. `check.narrowed_result` would then narrow on the wrong fact.
-  Where: walk.tests_it. Source: review front-end. Confidence: possible.
-- [ ] **`let`/`for` patterns naming a removed variant still reject the edit.** Patterns outside `match` keep a removed variant and block the edit.
-  Where: edit. Source: ledger F7. Confidence: likely.
-- [ ] **The tree-sitter grammar doesn't know `decreases`.** Editors mis-highlight or mis-parse a `decreases` clause.
-  Where: tree-sitter grammar. Source: ledger F10 (#461). Confidence: possible.
-- [ ] **A private std name imported while std is read as headers is "unknown variable".** With std read as precompiled headers (`edit` without `--as-given`), `from std.json use hex_digit` gives "unknown variable `hex_digit`": the header lacks the name, and `use_errors_from` drops "module `std.…` has no …". `strata check` names it as private.
-  Where: resolve.use_errors_from, std headers. Source: PR #651. Confidence: sure.
+- [ ] **A root-module type named like a module of the package is read as that module.** In a package with a module `Point` (`pub fn origin() -> Int`) and, in the root module, `type Point = { x: Int }` with `impl Point { fn origin() -> Point }`, `main`'s `Point.origin().x` checks, then `run` fails: "not compiled yet: the field `x` of a `Int`". The stored name `Point.origin` means both the type's method and the module's function, and codegen takes the module's. `resolve.module_path` also reads any module of the program, imported or not (`contains(r.modules, path)`); refusing a module that isn't imported there doesn't help, since the stored name is the same.
+  Where: resolve.module_path, the stored names of methods (`Type.method`) and module functions (`module.f`), codegen. Source: review front-end; reproduced by front-end-3. Confidence: sure.
+- [ ] **A `comptime` in a trait's default method is never folded.** Contracts, refinements, field defaults and impl methods are; a trait isn't (`derive.holds_comptime`), since its default methods are templates written out in each impl (`comptime Self.name` in std.cli, std.agent). Written out in an impl, `comptime bad()` in a default stays a `Comptime` node, which `check` accepts and codegen refuses ("in `Int.d`: not compiled yet: `comptime bad()`") for `trait T { fn d(self) -> Int { comptime bad() } }` with `impl T for Int {}`.
+  Where: derive.holds_comptime, where defaults are written out in impls. Source: review front-end; narrowed by front-end-3. Confidence: sure.
+- [ ] **Deep code faults with a stack overflow before the binary reader's 10000-level limit matters.** No limit stops deep code where it is written, so the passes' recursion runs out of stack first, as a fault (`fault (Limit): stack overflow (recursion too deep)`) rather than an error: a list nested 3000 deep in `parse.expr` (2000 parses), a 9000-term `x + 1 + 1 + …` (the parser's loop builds it) in `walk.rewrite_decl` under `views.proofs_kept`. A file nested 2000 deep decodes and checks (260 MB). The fix is a depth limit where code is parsed, an error, measured without recursion; the reader's `max_depth` then follows it.
+  Where: parse (no depth limit), walk, binary.max_depth (10000), binary.deeper. Source: review front-end; measured by front-end-3. Confidence: sure.
+- [ ] **`view` of deeply nested code takes gigabytes.** A list nested 150 deep prints in 46 MB, 200 deep in 670 MB, 300 deep in 2 GB, 600 deep past 3 GB (killed); `check` of 2000 deep takes 260 MB. The printer's cost grows much faster than the text once the nesting passes the line width.
+  Where: text.expr_text (the broken forms, `expr_memo`). Source: front-end-3 PR (`[[[…1…]]]` in `fn f`). Confidence: sure.
 - [ ] **A bare record pattern `{ x, y }` is not a pattern anywhere.** `for` and `:=` now refuse a pattern that may not match (`check.unmatched_by`); a record pattern without its type's name is still not read as a pattern.
   Where: parse (patterns). Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Naming `from m use …` apart changes every stored file's header names, which the 0.5.1 seed then reads as corrupt ("doesn't match its header entry"), so it waits for a release that reads both.
+- [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Step 1 is done: `binary.entry_with` reads a `from m use …` entry named `from m use` too (`binary.header_names`). Left, once a release has step 1: name `from m use …` that way in `decl_name` (and `codebase.edit_key`, `main.given_twice`), and re-encode the repository's files.
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
-
-
-- [ ] **The refinement lint ignores shadowing.** For `ensures [1, 2].all(back -> back > 0)` with a named result `back`, it says the `ensures` "only constrains the result `back`" and suggests `back: List[Int] where [1, 2].all(back -> it > 0)`: the lambda's own `back` is taken for the result.
-  Where: lint (results named in `ensures`, `renamed`). Source: desugar-hygiene-2 PR. Confidence: sure.
-- [ ] **A type inlined into a union keeps its doc out.** `render`'s inlining of a member type leaves its `///` doc separate.
-  Where: render (union members). Source: old IDEAS.md, "Doc comments on union members". Confidence: not rechecked.
-- [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported; `setting(..)` reads no strata.toml.**
+- [ ] **A parameter used only in another parameter's refinement is reported as never used.** `fn below(n: Int, xs: List[Int where it < n]) -> Int { len(xs) }` warns "`n` is never used", though the refinement reads it (and its run-time check works: "5 does not satisfy `$where_0` (where it < n)").
+  Where: the unused-variable warning (unused, or check's), which doesn't read parameters' types. Source: front-end-3 PR. Confidence: sure.
+- [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported.** (`setting(..)` reads strata.toml now, for the keys `deps.package_settings` lists: checked by front-end-3.)
   Where: derive, comptime. Source: old IDEAS.md, "Derived traits, comptime". Confidence: not rechecked.
 - [ ] **Desugared code names `take`, `len`, `to_list` and `real_of` plainly.** compiler/smt's loop rewriting (beside its `$for_xs{n}` names) and check's and codegen's internal `to_list`/`real_of` aren't hygienic, so a program's own function of that name may be taken.
   Where: smt (loop rewriting), check, codegen. Source: old IDEAS.md, "Desugared code calls the built-ins". Confidence: not rechecked.
@@ -492,6 +456,12 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main repl. Source: old IDEAS.md, "strata repl". Confidence: not rechecked.
 
 ## Test cases failing on main
+
+- [ ] **`build-code_points_agree_on_text_that_isnt_utf8` and `build-string_functions_stay_inside_invalid_utf8` fail.** Step 5's program faults: "`not_utf8` returned text that isn't UTF-8 for a `String`" (an `extern c` function giving bytes that aren't UTF-8). Fails the same with the main build before front-end-3's changes.
+  Where: the check of a C function's `String` result, tests/cases/build-code_points_agree_on_text_that_isnt_utf8, build-string_functions_stay_inside_invalid_utf8. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
+
+- [ ] **`cli-mocks_for_tests` fails: a mock's method is reported as "may not terminate".** Step 4 (`verify` of `m.strata`) prints `may not terminate: it calls `write`, which may not terminate` for a function over the mock `MemDisk`, whose methods are assumed. Fails the same with the main build before front-end-3's changes.
+  Where: termination (calls of a mock's methods), tests/cases/cli-mocks_for_tests. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
 
 - [ ] **Nothing checks that a WebAssembly module starts again after a fault.** `build-wasm_ts` checked it with `clamp`'s broken `requires`, which is an `arguments` answer since #721 (`Self.try_call` checks the `requires`); examples/wasm has no other function that can fault, so the loader's restart after `strata_wasm_fault` is untested.
   Where: tests/cases/build-wasm_ts, examples/wasm, the TypeScript loader (derive TypeScript). Source: main-cases-green-5 PR. Confidence: sure.

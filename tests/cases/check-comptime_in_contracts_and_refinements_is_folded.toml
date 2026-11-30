@@ -1,0 +1,36 @@
+# `comptime e` in a contract or a type's refinement is run while compiling,
+# as in a body: one that fails is an error of `edit`, not code `run` can't
+# compile.
+
+[[step]]
+strata = ["--file", "r.strata", "edit"]
+text = '''
+fn bad() -> Int {
+  xs := [1]
+  xs[5]
+}
+
+fn f(x: Int) -> Int
+  requires x > comptime bad() {
+  x
+}
+'''
+fails = true
+has = ["error in f: `comptime bad()` failed: index 5 out of range (length 1)"]
+
+[[step]]
+strata = ["--file", "s.strata", "edit"]
+text = '''
+fn bad() -> Int {
+  xs := [1]
+  xs[5]
+}
+
+type Small = Int where it < comptime bad()
+
+fn g(x: Small) -> Int {
+  x
+}
+'''
+fails = true
+has = ["error in Small: `comptime bad()` failed: index 5 out of range (length 1)"]
