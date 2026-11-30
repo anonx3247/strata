@@ -17,14 +17,16 @@
 typedef int64_t word;
 typedef __int128 wide;
 
-static int count_sites;
+static int count_sites, collecting = 1;
 static void list_sites(void);
+static void report_memory(void);
+static char *stack_top;
 static int started_argc;
 static char **started_argv;
 
 // A fault of the machine is a panic too: a stack too deep (an address near
 // the stack's own), or an address that is no value's.
-static char *stack_top;
+
 
 static void on_fault(int signal_number, siginfo_t *info, void *context) {
   (void)signal_number;
@@ -49,6 +51,8 @@ void strata_start(int argc, char **argv) {
   started_argv = argv;
   stack_t alternate = {.ss_sp = fault_stack, .ss_size = sizeof fault_stack, .ss_flags = 0};
   sigaltstack(&alternate, NULL);
+  if (getenv("STRATA_COLLECT") && getenv("STRATA_COLLECT")[0] == '0') collecting = 0;
+  if (getenv("STRATA_MEMORY")) atexit(report_memory);
   if (getenv("STRATA_ALLOCATIONS")) {
     count_sites = 1;
     atexit(list_sites);
@@ -79,8 +83,6 @@ static void fail(const char *message) {
   exit(3);
 }
 
-static char *region;
-static size_t region_left;
 
 // With STRATA_ALLOCATIONS set, the bytes allocated by each calling routine are
 // counted and the largest are listed on standard error when the program ends.
@@ -127,19 +129,170 @@ static void list_sites(void) {
   }
 }
 
-// `words` zeroed words, never freed.
-word strata_allocate(word words) {
-  size_t bytes = (size_t)(words < 1 ? 1 : words) * 8;
-  if (count_sites) note_site(__builtin_return_address(0), bytes);
-  if (bytes > region_left) {
-    size_t chunk = bytes > ((size_t)1 << 26) ? bytes : ((size_t)1 << 26);
-    region = calloc(1, chunk);
-    if (!region) fail("out of memory");
-    region_left = chunk;
+// Memory, interim (until counting, at L2): blocks live in chunks; when as much
+// has been allocated as was live after the last collection, the blocks no
+// word of the stack, of the registers, of the runtime's own roots or of a
+// live block points to (to their start or inside them) are freed for reuse.
+// The collector reads every such word as a possible address, so it needs
+// nothing from compiled code; an integer that happens to be a block's address
+// keeps that block. STRATA_COLLECT=0 turns it off (nothing is freed);
+// STRATA_MEMORY=1 lists what it did when the program ends.
+// A block is a word holding its size in words, then its words. A free block
+// keeps its size and links to the next free one of its size in its first word.
+#include <setjmp.h>
+#define CHUNK_WORDS ((size_t)1 << 22)
+#define SIZE_CLASSES 64
+typedef struct {
+  word *base;
+  size_t words, top;
+  uint64_t *starts, *marks;
+} chunk;
+static chunk *chunks;
+static size_t chunk_count, chunk_room;
+static word *free_lists[SIZE_CLASSES];
+static word *large_free;
+static size_t allocated_since, live_after = (size_t)1 << 26, collections, heap_words;
+static word last_error, run_output, run_errors;
+
+static chunk *chunk_of(word address) {
+  size_t low = 0, high = chunk_count;
+  while (low < high) {
+    size_t middle = (low + high) / 2;
+    if ((word *)address < chunks[middle].base) high = middle;
+    else if ((word *)address >= chunks[middle].base + chunks[middle].top) low = middle + 1;
+    else return &chunks[middle];
   }
-  char *block = region;
-  region += bytes;
-  region_left -= bytes;
+  return NULL;
+}
+
+static chunk *new_chunk(size_t words) {
+  size_t size = words > CHUNK_WORDS ? words : CHUNK_WORDS;
+  word *base = calloc(size, 8);
+  if (!base) fail("out of memory");
+  if (chunk_count == chunk_room) {
+    chunk_room = chunk_room ? chunk_room * 2 : 64;
+    chunks = realloc(chunks, chunk_room * sizeof *chunks);
+  }
+  size_t at = chunk_count++;
+  while (at > 0 && chunks[at - 1].base > base) {
+    chunks[at] = chunks[at - 1];
+    at--;
+  }
+  chunks[at] = (chunk){base, size, 0, calloc((size + 63) / 64, 8), calloc((size + 63) / 64, 8)};
+  heap_words += size;
+  return &chunks[at];
+}
+
+static word **mark_stack;
+static size_t mark_count, mark_room;
+
+// Marks the block an address is the start of or inside, if it is one.
+static void mark_word(word address) {
+  if (address & 7) return;
+  chunk *home = chunk_of(address);
+  if (!home) return;
+  size_t at = (size_t)((word *)address - home->base);
+  size_t start = at;
+  while (!((home->starts[start / 64] >> (start % 64)) & 1)) {
+    if (start == 0 || at - start > ((size_t)1 << 26)) return;
+    start--;
+  }
+  if (at >= start + (size_t)home->base[start - 1] && at != start) return;
+  if ((home->marks[start / 64] >> (start % 64)) & 1) return;
+  home->marks[start / 64] |= (uint64_t)1 << (start % 64);
+  if (mark_count == mark_room) {
+    mark_room = mark_room ? mark_room * 2 : 4096;
+    mark_stack = realloc(mark_stack, mark_room * sizeof *mark_stack);
+  }
+  mark_stack[mark_count++] = home->base + start;
+}
+
+static void mark_range(word *from, word *to) {
+  for (word *at = from; at < to; at++) mark_word(*at);
+}
+
+static void collect(void) {
+  jmp_buf registers;
+  setjmp(registers);
+  for (size_t at = 0; at < chunk_count; at++) memset(chunks[at].marks, 0, (chunks[at].words + 63) / 64 * 8);
+  mark_range((word *)&registers, (word *)(&registers + 1));
+  word *here = (word *)__builtin_frame_address(0);
+  mark_range(here, (word *)stack_top + 64);
+  mark_word(last_error);
+  mark_word(run_output);
+  mark_word(run_errors);
+  while (mark_count > 0) {
+    word *block = mark_stack[--mark_count];
+    mark_range(block, block + block[-1]);
+  }
+  size_t live = 0;
+  for (size_t class = 0; class < SIZE_CLASSES; class++) free_lists[class] = NULL;
+  large_free = NULL;
+  for (size_t at = 0; at < chunk_count; at++) {
+    chunk *home = &chunks[at];
+    for (size_t index = 1; index < home->top + 1 && index <= home->top; index += (size_t)home->base[index - 1] + 1) {
+      size_t size = (size_t)home->base[index - 1];
+      int marked = (home->marks[index / 64] >> (index % 64)) & 1;
+      if (marked) {
+        live += size + 1;
+        continue;
+      }
+      home->starts[index / 64] &= ~((uint64_t)1 << (index % 64));
+      word *block = home->base + index;
+      if (size < SIZE_CLASSES) {
+        block[0] = (word)free_lists[size];
+        free_lists[size] = block;
+      } else {
+        block[0] = (word)large_free;
+        large_free = block;
+      }
+    }
+  }
+  live_after = live * 8;
+  allocated_since = 0;
+  collections++;
+}
+
+static void report_memory(void) {
+  fprintf(stderr, "memory: %zu collections, %zu MB of chunks, %zu MB live after the last collection\n", collections, heap_words >> 17, live_after >> 20);
+}
+
+static void set_start(chunk *home, size_t index) { home->starts[index / 64] |= (uint64_t)1 << (index % 64); }
+
+// `words` zeroed words.
+word strata_allocate(word words) {
+  size_t size = (size_t)(words < 1 ? 1 : words);
+  if (count_sites) note_site(__builtin_return_address(0), size * 8);
+  allocated_since += (size + 1) * 8;
+  if (collecting && allocated_since > live_after && allocated_since > ((size_t)1 << 26)) collect();
+  word *block = NULL;
+  if (size < SIZE_CLASSES) {
+    block = free_lists[size];
+    if (block) free_lists[size] = (word *)block[0];
+  } else {
+    for (word **link = &large_free; *link; link = (word **)*link) {
+      if ((size_t)(*link)[-1] >= size && (size_t)(*link)[-1] <= size + size / 4) {
+        block = *link;
+        *link = (word *)block[0];
+        break;
+      }
+    }
+  }
+  if (block) {
+    memset(block, 0, (size_t)block[-1] * 8);
+    chunk *home = chunk_of((word)block);
+    set_start(home, (size_t)(block - home->base));
+    return (word)block;
+  }
+  chunk *home = chunk_count ? &chunks[0] : NULL;
+  for (size_t at = 0; at < chunk_count; at++) {
+    if (chunks[at].top + size + 1 <= chunks[at].words) home = &chunks[at];
+  }
+  if (!home || home->top + size + 1 > home->words) home = new_chunk(size + 1);
+  home->base[home->top] = (word)size;
+  block = home->base + home->top + 1;
+  set_start(home, home->top + 1);
+  home->top += size + 1;
   return (word)block;
 }
 
@@ -319,7 +472,6 @@ word strata_text_find(word text, word part, word from) {
 }
 
 // The outside world.
-static word last_error;
 
 word strata_last_error(void) { return last_error ? last_error : text_of("", 0); }
 
@@ -438,7 +590,7 @@ word strata_text_hash(word text) {
 extern char **environ;
 static char **run_arguments;
 static size_t run_count, run_room;
-static word run_output, run_errors;
+
 static char *run_folder;
 
 // The folder the next program runs in; an empty text is the current one.
