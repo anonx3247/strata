@@ -273,6 +273,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **Making std's library writes `std/strata.proofs` into the home.** `std_proofs` runs `verify --silent --proofs FILE` on the home's `std/`, and that run also writes the package's certificate there: a 470 KB untracked `std/strata.proofs` appears in a repository checkout after the library is made (seen in this branch's worktree and in strata-release-0.5.6's), and in an installed home that isn't the release's std (its sources changed) it would write into the install.
+  Where: main.std_proofs, main.verify_program (certificate written with `--silent`). Source: main-green-7 PR. Confidence: confirmed (the file appears; whether `--silent` is meant to write it is not known).
+
 - [ ] **A module's comment before its first definition can be stored on another definition, and `edit` of its view moves it.** core/channel.strata held `// core.channel: channels between tasks.` on `Sender`, while `view` shows it first, above `Receiver`; reading the view back put it on `Receiver` (2 definitions changed, the view the same). core/builtins.strata's `i64` read back with one byte changed the same way. Both files are now stored as `edit` reads their views; what wrote them so (a merge or an upgrade) wasn't found.
   Where: merge-file or upgrade (the comment's owner), cli-core_modules_round_trip_through_view_and_edit. Source: main-cases-green-6 PR. Confidence: likely (the effect seen; the writer not).
 - [ ] **cli-tasks_port_checks_tests_and_verifies writes examples/tasks/strata.proofs into the repository.** Its `verify --file $ROOT/examples/tasks` keeps the package's certificate there, an untracked file after every suite run.
