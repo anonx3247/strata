@@ -25,7 +25,7 @@ fn add(mut db: Database, text: String) -> Result[KeyValue, SqlError]
 /// Removes a note: its key is then none of the rows.
 fn forget(mut db: Database, k: Int) -> Result[Bool, SqlError]
   ensures match it {
-    Ok(_) => !contains(db.rows(), ("note", k)),
+    Ok(_) => !contains(db.rows(), ("note", KeyValue(k))),
     Err(_) => db.rows() == old db.rows(),
   } {
   mut db.delete_row(notes(), [k])
