@@ -1,4 +1,4 @@
-//! Node indices (SPEC.md 3.1): a definition's nodes in postorder, bodies last, found through `walk.children`.
+//! Node indices (SPEC.md 3.1): a definition's nodes in postorder, bodies last, found through `children`.
 
 use tree.{Definition, Function, Test, Law, Impl, LawProof, Expression, Id}
 

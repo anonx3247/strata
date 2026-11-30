@@ -1,13 +1,21 @@
 # next
 
-The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
+The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everything here is written in the new language, as `.st` text files; the compiler builds itself.
 
-- `compiler/`: the new `strata` command. Until it builds itself it is a lab package, built by the lab's `strata`.
+## Build and check
+
+- `tools/bootstrap.sh` builds the compiler with itself, to `next/target/next`. A seed `next` binary (`$NEXT_SEED`, else `~/.cache/strata-next/seed`) builds `compiler-next` through LLVM (stage 1), stage 1 builds it again (stage 2, `next/target/next`), and the two LLVM texts must be the same bytes; when the seed is an older compiler and they differ, stage 3 must give stage 2's text. The built compiler then becomes the seed. With no seed, one is built once from the tag `next-lab-front-end`, the last commit that had the front end in the lab's language: the lab's `strata` builds that front end, which builds that commit's `compiler-next` through the lab backend.
+- `tools/check.sh` is what to run before a pull request: it builds the compiler if it isn't built (`BUILD=1` builds it again), then runs `next check` on `compiler-next` and `prover` with `core-next` and `std-next`, builds each program of `examples/run` through LLVM and compares its output and exit code, runs `tools/kernel-check.sh` (the kernel's goals and the laws of `examples/laws`), and runs `next test` on the example `tested` and on `compiler-next`. `tools/check.sh check`, `examples`, `kernel` or `tests` runs one part.
+- `next check|build|run|test|emit|dump FOLDER`: `--core FOLDER` (`$NEXT_CORE`, else `next/core`), `--std FOLDER` (`$NEXT_STD`, else `std` beside core), `--backend llvm` with `--runtime FILE` (`$NEXT_RUNTIME`, else `next/runtime/runtime.c`). Without `--backend llvm`, `build`, `run` and `test` go through the lab backend and the lab's `strata`, with `next/core`. A build's `-o` goes outside the package folder, or under its `.next`.
+
+## Layout
+
+- `compiler-next/`: the compiler, the `next` command. Its modules:
   - `tree`: the stored tree of SPEC.md section 3.
   - `token`: the lexer's tokens (section 1).
   - `written`: the tree as written, which `parse` gives and `elaborate` turns into the stored tree.
   - `lex`: the lexer of section 1 (`lex`, `render`, `line_column`), its laws and their tests.
-  - `parse`: the parser of section 2 (`parse_module`, `parse_expression`), with `parse_cursor` (the place in the tokens, comments set aside), `parse_types`, `parse_patterns`, `parse_expressions` and `parse_statements`.
+  - `parse`: the parser of section 2 (`parse_module`, `parse_expression`), with `parse_cursor` (the place in the tokens, comments set aside) and `parse_expressions` (expressions, types, patterns and statements: they call each other, so they are one module).
   - `sugar`: one builder per sugar form, giving its core form, and the readers that are their inverses.
   - `parse_tests`: the parser's tests.
   - `elaborate`: names and types, from the written tree to the stored tree (sections 5 and 6): `elaborate_package(written, dependencies)`, and `elaborate_with_core`. Its parts:
@@ -17,28 +25,9 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
     - `state`: a module's names (section 5.3), the tables it fills, node making; `infer`: expressions, statements, patterns and types; `declare`: definitions, interfaces first and bodies after; `settle`: types and deferred targets put into the tree.
     - `laws`: the laws of section 3 as checks of a stored package; `purity`: the pure functions, over the stored calls; `dump`: a stored definition as lines; `elaborate_tests`: the tests.
   - `lab_backend`: a throwaway backend, a program of stored packages printed as one lab source text (`emit`); `lab_primitives` holds the lab code of each core primitive; `lab_backend_samples` are stored programs built by hand, for its tests.
-  - `files`: a package folder read as modules' texts.
-  - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`, `next test DIR [FILTER]` (each test of the package run in a program of its own run: its name, the first line of its description, `ok` or `failed`; exit 1 when one failed). It reads core (`--core`, `$NEXT_CORE`, else `next/core`), then std when its folder is there (`--std`, `$NEXT_STD`, else `std` beside core), then the package.
-- `prover/`: verification's rungs 1 and 2 (SPEC.md section 8), in the new language, a package of its own until it joins the compiler. `next0 run next/prover` runs each part on sample terms beside z3. `GAPS.md` lists what the new compiler refused on the way.
-  - `terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
-  - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
-  - `verdict`: the verdicts, and the one function from a solver's answer to a verdict.
-  - `facts`: facts named by origin and term hash, with the origin's stamp; obligations.
-  - `proof_cache`: `strata.proofs`, its layout, and what it gives for an obligation: the kept verdict, a core to ask again, or nothing.
-  - `static_rung`: rung 1, one pass over formulas (ranges, nonzero, differences, lengths, Booleans, variants, one or two linear facts); `static_terms` reads terms as its formulas.
-  - `ladder`: one obligation through the cache, rung 1 and rung 2.
-  - `obligations`: the kinds of section 8.1, when a callee's body may be read, the vacuity checks; `verify`: the command's options, lines and counts.
-- The kernel, rung 3 of the verification ladder (SPEC.md section 8.5), is in `compiler-next/`:
-  - `kernel_core`: the trusted part. Terms, `infer`, `check`, `weak_head`, `convertible`, inductive types with recursors, the built-in equality, integers and integer axioms, `define`, `declare`, `add_inductives`, `admit` (a constant on an oracle's word) and `prove`, whose theorem names the oracles it rests on.
-  - Untrusted, checked by it: `kernel_names` (terms written with names, the library's name table), `kernel_library` (connectives, equality's lemmas, natural numbers, lists, `Bool`), `kernel_rewrite` (normal forms and rewriting), `kernel_steps` (the proof steps of section 8.4 and `proven`), `linear_arithmetic` (the `arithmetic` procedure), `kernel_integers` (its lemmas), `kernel_goals` (the kernel's own goals, as a function a `test` asserts).
-  - `kernel_translate`: the translation from the stored tree. Type definitions become inductive types, functions definitions through recursors, laws statements, written proofs steps; a bound becomes one binder per method of its trait and one hypothesis per law. `prove_by_kernel(packages, key)` and `prove_with(translator, key)` give a `KernelVerdict`.
-- `kernel-check/`: the kernel as a program until `next` has `verify`: links to `compiler-next`'s modules and a `main` of its own. `kernel-check goals`, `kernel-check prove FOLDER` (one line a law of the package), `kernel-check dump FOLDER NAME`. `GAPS.md` lists what the new compiler refused on the way.
-- `tools/kernel-check.sh`: builds it with the self-built compiler, runs the kernel's goals, proves `examples/laws` from text and checks that no law of `examples/laws-refused` is proven.
-- `core/`: the interim core library in the new language (section 12.1's modules): `Int`, `Real`, the machine integers and two floats with their operators and conversions, the refinements of 12.2, the collections and strings. A built-in the language can't express yet is declared `?primitive`.
-- `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`.
-- `std/`: std's first modules in the new language (package `std`): `io` (`Console`, `IoError`), `fs` (`Files`), `process` (`Process`), each capability with the type the runtime gives `main`, its methods `?primitive`.
-- `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`, its exit code with its `exit-code.txt`, and what `next test` prints for it with its `expected-tests.txt`.
-- `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
+  - `files`: a package folder read as modules' texts, through `core.interim`.
+  - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`, `next dump DIR -o OUT`, `next test DIR [FILTER]` (each test of the package run in a program of its own run: its name, the first line of its description, `ok` or `failed`; exit 1 when one failed). It reads core (`--core`, `$NEXT_CORE`, else `next/core`), then std when its folder is there (`--std`, `$NEXT_STD`, else `std` beside core), then the package.
+  - The printer of section 2.10: `print_scope` (settings, the names in scope), `sugar_readers` (each sugar read back from its core form), `layout` (documents and line breaking), `print_expressions`, `print` (`print_module`, `print_definition`); `print_tests`, and `print_round_trip` (the round-trip laws over core, std, the samples, the kernel, the prover and the compiler).
   - The binary format of section 4:
     - `bytes`: the primitives of 4.1, a writer and a reader each, with the laws that reading gives back what a buffer holds.
     - `sha256`: SHA-256 in whole-number arithmetic.
@@ -51,13 +40,31 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
     - `evidence`: the proof cache and the certificate (4.8), their layout.
     - `samples`: stored modules made from a seed, of every node form.
     - `binary_laws`: the laws of 4.11, stated, and run over generated modules, changed bytes and cut files; `binary_corpus` runs them over the interim core and the accepted samples, elaborated.
-- `compiler-next/`: the compiler in the new language. Beside the port of the front end, the L0 backend:
-  - `mir`: the mid-level IR (routines of blocks of typed values; `well_formed`, its laws); `mir_builder`: one routine built a block at a time.
-  - `lower`: the stored tree to the IR, with `lower_index` (what keys name, tags, impls), `lower_layout` (node indices of interfaces and bodies), `lower_types` (types put in, record fields, tags, type arguments) and `lower_numbers` (the integers' primitives as runtime calls).
-  - `llvm_text`: LLVM IR as text from the IR; `link`: `clang` with the C runtime; `backend`: `build_llvm`, all of it end to end.
+  - The L0 backend:
+    - `mir`: the mid-level IR (routines of blocks of typed values; `well_formed`, its laws); `mir_builder`: one routine built a block at a time.
+    - `lower`: the stored tree to the IR, with `lower_index` (what keys name, tags, impls), `lower_layout` (node indices of interfaces and bodies), `lower_types` (types put in, record fields, tags, type arguments) and `lower_numbers` (the integers' primitives as runtime calls).
+    - `llvm_text`: LLVM IR as text from the IR; `link`: `clang` with the C runtime; `backend`: `build_llvm`, all of it end to end.
+  - `GAPS.md`: the tests that fail and why; `known-failures.txt` names them for `check.sh`.
+- `prover/`: verification's rungs 1 and 2 (SPEC.md section 8), in the new language, a package of its own until it joins the compiler. `next run next/prover` runs each part on sample terms beside z3. `GAPS.md` lists what the new compiler refused on the way.
+  - `terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
+  - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
+  - `verdict`: the verdicts, and the one function from a solver's answer to a verdict.
+  - `facts`: facts named by origin and term hash, with the origin's stamp; obligations.
+  - `proof_cache`: `strata.proofs`, its layout, and what it gives for an obligation: the kept verdict, a core to ask again, or nothing.
+  - `static_rung`: rung 1, one pass over formulas (ranges, nonzero, differences, lengths, Booleans, variants, one or two linear facts); `static_terms` reads terms as its formulas.
+  - `ladder`: one obligation through the cache, rung 1 and rung 2.
+  - `obligations`: the kinds of section 8.1, when a callee's body may be read, the vacuity checks; `verify`: the command's options, lines and counts.
+- The kernel, rung 3 of the verification ladder (SPEC.md section 8.5), is in `compiler-next/`:
+  - `kernel_core`: the trusted part. Terms, `infer`, `check`, `weak_head`, `convertible`, inductive types with recursors, the built-in equality, integers and integer axioms, `define`, `declare`, `add_inductives`, `admit` (a constant on an oracle's word) and `prove`, whose theorem names the oracles it rests on.
+  - Untrusted, checked by it: `kernel_names` (terms written with names, the library's name table), `kernel_library` (connectives, equality's lemmas, natural numbers, lists, `Bool`), `kernel_rewrite` (normal forms and rewriting), `kernel_steps` (the proof steps of section 8.4 and `proven`), `linear_arithmetic` (the `arithmetic` procedure), `kernel_integers` (its lemmas), `kernel_goals` (the kernel's own goals, as a function a `test` asserts).
+  - `kernel_translate`: the translation from the stored tree. Type definitions become inductive types, functions definitions through recursors, laws statements, written proofs steps; a bound becomes one binder per method of its trait and one hypothesis per law. Types that hold each other are made as one group, a `List` or `Option` of one of them as a member of the group; a loop that pushes one value an item is read as a map; a record update as a match on the record. `prove_by_kernel(packages, key)` and `prove_with(translator, key)` give a `KernelVerdict`.
+- `kernel-check/`: the kernel as a program until `next` has `verify`: links to `compiler-next`'s modules and a `main` of its own. `kernel-check goals`, `kernel-check prove FOLDER` (one line a law of the package), `kernel-check dump FOLDER NAME`. `GAPS.md` lists what the new compiler refused on the way.
+- `tools/kernel-check.sh`: builds it with `next/target/next`, runs the kernel's goals, proves `examples/laws` from text and checks that no law of `examples/laws-refused` is proven.
+- `core/`: the core the lab backend builds with, the interim core library in the new language (section 12.1's modules): `Int`, `Real`, the machine integers and two floats with their operators and conversions, the refinements of 12.2, the collections and strings. A built-in the language can't express yet is declared `?primitive`.
+- `std/`: std's first modules in the new language (package `std`): `io` (`Console`, `IoError`), `fs` (`Files`), `process` (`Process`), each capability with the type the runtime gives `main`, its methods `?primitive`.
+- `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
 - `runtime/runtime.c`: the C runtime. **Its memory is interim, until counting (SPEC.md 10.1): a conservative mark-and-sweep collector** stands where counting will, behind one switch (`STRATA_COLLECT=0`: nothing is freed). It reads every aligned word of the C stack, of the registers and of live blocks as a possible address of a block. Nothing observes it: no finalizers, and a freed block is only reused. It goes when `dup`/`drop` are emitted. `STRATA_MEMORY=1` reports what it did; `STRATA_ALLOCATIONS=1` lists the routines that allocated most.
 - `std-next/`: std's `Console`, `Files` and `Process` over `core.runtime`: what the LLVM backend gives `main`'s `cap` parameters.
 - `core-next/`: the real core. `runtime.st` is `core.runtime`: the C runtime as `extern c` declarations with contracts. Lists, dicts (a hash table of the keys' places), sets and text are written in the new language over it; the integers' operations are lowered to runtime calls, and `Int` has any size. `numbers.st`, `types.st` and `ops.st` are written by `tools/make_core_next.py`.
-- `tools/self-build.sh`: the ported compiler built by itself through LLVM (next0, next1, next2, next3), the fixed point `next2.ll == next3.ll` checked, and `examples/run` built and run by next2.
-- `backend-trial/`: the backend alone as a program, fed stored packages by the lab-built `next dump` (the lab's `debug` text, which loses a `\\` in a text). `tools/run-backend-trial.sh` runs `examples/run` through it and `tools/backend-fixed-point.sh` builds it with itself.
+- `examples/run/`: programs with the output each must print (`expected.txt`), its arguments, exit code and tests' output; `check.sh` runs them.
 - `examples/`: sample texts in the new language (`.st`), from SPEC.md's own examples, each a module that parses; `grammar.st` holds one of each form. The tests of `lex` and `parse_tests` read them.

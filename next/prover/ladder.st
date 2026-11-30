@@ -2,7 +2,7 @@
 
 use terms.{Terms, TermError, NoSuchTerm, has_term, well_formed}
 
-use facts.{Fact, Obligation, assertions_of, fact_name, goal_name, origin_stamps, stamped_origin}
+use facts.{Obligation, assertions_of, fact_name, goal_name, origin_stamps, stamped_origin}
 
 use solver.{ModelValue, ask}
 
@@ -12,8 +12,21 @@ use verdict.{
 }
 
 use proof_cache.{
-  ProofCache, CachedVerdict, CachedKind, CachedProven, CachedProvenIfItEnds, CachedRefuted, CachedFuzzed, CachedUnknown, CachedFailedProof,
-  Lookup, Reuse, Replay, Fresh, look_up, record, entry_for,
+  ProofCache,
+  CachedVerdict,
+  CachedKind,
+  CachedProven,
+  CachedProvenIfItEnds,
+  CachedRefuted,
+  CachedFuzzed,
+  CachedUnknown,
+  CachedFailedProof,
+  Lookup,
+  Reuse,
+  Replay,
+  look_up,
+  record,
+  entry_for,
 }
 
 use static_rung.{World, StaticProven, StaticRefuted, PassedUp, static_answer}

@@ -4,6 +4,7 @@ use tree
 
 use tree.{
   Module,
+  Key,
   Id,
   Import,
   WholeModule,
@@ -56,6 +57,8 @@ use layout.{
 }
 
 use print_scope.{
+  keeping,
+  with_self,
   Site,
   Settings,
   closed_type,
@@ -113,34 +116,47 @@ pub fn print_module(
   _settings: Settings,
 ) -> String {
   site := module_scope(_module, _program, _settings)
+  first := module_text(site)
+  unused := unwritten_imports(site, first)
+  if len(unused) == 0 {
+    first
+  } else {
+    module_text(keeping(site, unused))
+  }
+}
+
+/// A module's text at a site.
+fn module_text(_site: Site) -> String {
+  module := _site.module
+  settings := _site.settings
   mut parts: List[Document] = []
-  for line in _module.module.doc {
+  for line in module.module.doc {
     parts += [Words(marked_line("//!", line)), Forced]
   }
-  if len(_module.module.doc) > 0
-    && (len(_module.module.imports) > 0
-      || len(_module.module.definitions) > 0) {
+  if len(module.module.doc) > 0
+    && (len(module.module.imports) > 0
+      || len(module.module.definitions) > 0) {
     mut parts.push(Blank)
   }
-  for imported in _module.module.imports {
-    parts += [Words(import_text(site, imported)), Forced]
+  for imported in module.module.imports {
+    parts += [Words(import_text(_site, imported)), Forced]
   }
-  if len(_module.module.imports) > 0
-    && len(_module.module.definitions) > 0 {
+  if len(module.module.imports) > 0
+    && len(module.module.definitions) > 0 {
     mut parts.push(Blank)
   }
   mut written := 0
-  for definition in _module.module.definitions {
-    if !is_shown_as_derive(_module.module, definition) {
+  for definition in module.module.definitions {
+    if !is_shown_as_derive(module.module, definition) {
       if written > 0 {
         mut parts.push(Blank)
       }
-      mut parts.push(top_level_form(site, definition))
+      mut parts.push(top_level_form(_site, definition))
       mut parts.push(Forced)
       written += 1
     }
   }
-  text := render(Sequence(parts), _settings.width, _settings.indentation)
+  text := render(Sequence(parts), settings.width, settings.indentation)
   if text == "" {
     ""
   } else {
@@ -415,7 +431,7 @@ fn definition_form(
         next += expression_size(model_declaration._type)
       }
       for contract in contracts {
-        mut lines.push(contract_form(_site, contract, next))
+        mut lines.push(contract_form(with_self(_site), contract, next))
         next += size(ContractNode(contract))
       }
       mut body_ordinal := _ordinal
@@ -480,7 +496,7 @@ fn definition_form(
           Sequence([Words(
             "ghost " + name_of_key(_site, model_value.model) + " = ",
           ), expression(
-            _site,
+            with_self(_site),
             placed(model_value.value, next),
             anywhere(),
           )]),
@@ -734,7 +750,7 @@ fn parameters_form(_site: Site, _parameters: List[PlacedParameter]) -> Document 
   mut items: List[Document] = []
   mut lined := false
   mut names: List[String] = []
-  mut trailing: List[String] = []
+  mut trailing: List[Document] = []
   mut index := 0
   for item in _parameters {
     mut names.push(parameter_name(_site, item))
@@ -777,13 +793,13 @@ fn parameters_form(_site: Site, _parameters: List[PlacedParameter]) -> Document 
         },
         None => (),
       }
-      mut after_comma := ""
+      mut after_comma: List[Document] = [Words(",")]
       for comment in comments_of(_site, own_index) {
         lined = true
-        after_comma += " " + marked_line("//", comment)
+        after_comma += [Forced, Words(marked_line("//", comment))]
       }
       mut items.push(Sequence(parts))
-      mut trailing.push(after_comma)
+      mut trailing.push(Sequence(after_comma))
       names = []
     }
     index += 1
@@ -792,7 +808,7 @@ fn parameters_form(_site: Site, _parameters: List[PlacedParameter]) -> Document 
     mut lines: List[Document] = []
     mut position := 0
     for item in items {
-      lines += [Forced, item, Words("," + get(trailing, position) or "")]
+      lines += [Forced, item, get(trailing, position) or Words(",")]
       position += 1
     }
     Sequence(
@@ -944,6 +960,61 @@ fn derived_for(_site: Site, _id: Id) -> List[String] {
     }
   }
   traits
+}
+
+/// The imported names a module's text never writes after its imports. A
+/// type, a constructor or a function's name left out may be the one use of
+/// an import, and an import used nowhere is refused (SPEC.md section 5.2).
+fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
+  mut unused: List[Key] = []
+  mut body := ""
+  for line in split(_text, "\n") {
+    if !starts_with(line, "use ") {
+      body += line + "\n"
+    }
+  }
+  for imported in _site.module.module.imports {
+    match imported {
+      Names { names, .. } => {
+        for entry in names {
+          name := entry.alias or name_of_key(_site, entry.key)
+          if !has_word(body, name) {
+            mut unused.push(entry.key)
+          }
+        }
+      },
+      WholeModule { .. } => (),
+    }
+  }
+  unused
+}
+
+/// Whether a text holds a word: the name with no letter, digit or `_`
+/// against it.
+fn has_word(_text: String, _word: String) -> Bool {
+  parts := split(_text, _word)
+  mut index := 0
+  for part in parts {
+    if index + 1 < len(parts) {
+      following := get(parts, index + 1) or ""
+      before_ok := byte_len(part) == 0
+        || !is_word_byte(Int(byte_at(part, byte_len(part) - 1)))
+      after_ok := byte_len(following) == 0
+        || !is_word_byte(Int(byte_at(following, 0)))
+      if before_ok && after_ok {
+        return true
+      }
+    }
+    index += 1
+  }
+  false
+}
+
+fn is_word_byte(_byte: Int) -> Bool {
+  _byte >= 48 && _byte <= 57
+    || _byte >= 65 && _byte <= 90
+    || _byte >= 97 && _byte <= 122
+    || _byte == 95
 }
 
 /// One definition of a module as text.

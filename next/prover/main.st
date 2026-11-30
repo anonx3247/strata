@@ -9,15 +9,25 @@ use terms.{
   empty_terms, unknown, integer, boolean, apply, declare_datatype, script, print_term, well_formed,
 }
 
-use solver.{find_solver, ask, default_budget, read_answer, Unsatisfiable, Satisfiable, Failed}
+use solver.{find_solver, default_budget, read_answer, Unsatisfiable, Failed}
 
-use verdict.{Verdict, Proven, Refuted, Unknown, BudgetSpent, Static, Solver, verdict_of, verdict_text, is_proven}
+use verdict.{
+  Proven,
+  Refuted,
+  Unknown,
+  BudgetSpent,
+  Static,
+  Solver,
+  verdict_of,
+  verdict_text,
+  is_proven,
+}
 
-use facts.{Fact, Obligation, CalleeContract, TypeRefinement, OwnCode, PathNode, assertions_of, goal_name, fact_name}
+use facts.{Fact, Obligation, CalleeContract, TypeRefinement, OwnCode, PathNode, goal_name}
 
 use proof_cache.{ProofCache, empty_cache, prover_version, encode, decode, hex_text, bytes_of_hex, load, save}
 
-use ladder.{Settings, Outcome, FromCache, ByStaticPass, ByCore, ByFullQuery, decide, how_text, static_verdict}
+use ladder.{Settings, Outcome, FromCache, ByCore, ByFullQuery, decide, how_text, static_verdict}
 
 use obligations.{Stated, DivisorNotZero, IndexInRange, EnsuresAtReturn, Terminates, RequiresCanBeMet}
 

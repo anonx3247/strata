@@ -2,7 +2,21 @@
 
 use terms.{Terms, well_formed}
 
-use verdict.{Verdict, Proven, ProvenIfItEnds, Refuted, Fuzzed, Unknown, FailedProof, Rung, Static, Solver, Kernel, SolverFailed, verdict_text, is_proven}
+use verdict.{
+  Proven,
+  ProvenIfItEnds,
+  Refuted,
+  Fuzzed,
+  Unknown,
+  FailedProof,
+  Rung,
+  Static,
+  Solver,
+  Kernel,
+  SolverFailed,
+  verdict_text,
+  is_proven,
+}
 
 use proof_cache.{ProofCache}
 

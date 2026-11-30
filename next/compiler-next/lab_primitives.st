@@ -79,6 +79,67 @@ pub fn primitives() -> List[Primitive] {
     pure_primitive("debug", "debug($0)"),
     pure_primitive("concat", "join($0, \"\")"),
     pure_primitive("panic", "panic($0)"),
+    pure_primitive(
+      "Range.len",
+      "(match $0 { ranged => max(0, (ranged.end - ranged.start)) })",
+    ),
+    pure_primitive(
+      "Range.contains",
+      "(match $0 { ranged => ((ranged.start <= $1) && ($1 < ranged.end)) })",
+    ),
+    pure_primitive(
+      "Range.all",
+      "(match $0 { ranged => all(range(ranged.start, ranged.end), $1) })",
+    ),
+    pure_primitive(
+      "Range.any",
+      "(match $0 { ranged => any(range(ranged.start, ranged.end), $1) })",
+    ),
+    pure_primitive("Console.SystemConsole.print", "print($1)"),
+    pure_primitive(
+      "Console.SystemConsole.print_error",
+      "interim__print_error_line($0, $1)",
+    ),
+    pure_primitive(
+      "Console.SystemConsole.read_line",
+      "interim__read_line($0)",
+    ),
+    pure_primitive(
+      "Files.Disk.read",
+      "(match interim__read_file($0, $1) { Ok(given) => Ok(given), Err(problem) => Err(Std_io__IoError { code: 1, message: problem }) })",
+    ),
+    pure_primitive(
+      "Files.Disk.write",
+      "(match interim__write_file($0, $1, $2) { Ok(given) => Ok(given), Err(problem) => Err(Std_io__IoError { code: 1, message: problem }) })",
+    ),
+    pure_primitive(
+      "Files.Disk.list",
+      "(match interim__list_folder($0, $1) { Ok(given) => Ok(given), Err(problem) => Err(Std_io__IoError { code: 1, message: problem }) })",
+    ),
+    pure_primitive(
+      "Files.Disk.is_folder",
+      "interim__is_folder($0, $1)",
+    ),
+    pure_primitive(
+      "Files.Disk.exists",
+      "interim__file_exists($0, $1)",
+    ),
+    pure_primitive(
+      "Process.SystemProcess.arguments",
+      "interim__arguments($0)",
+    ),
+    pure_primitive(
+      "Process.SystemProcess.variable",
+      "interim__environment_variable($0, $1)",
+    ),
+    pure_primitive(
+      "Process.SystemProcess.exit",
+      "panic((\"exit \" + to_string($1)))",
+    ),
+    pure_primitive(
+      "Process.SystemProcess.run",
+      "(match interim__run_program($0, $1, $2, $3, \"\") { Ok(finished) => Ok(Std_process__Finished { code: finished.0, output: finished.1, errors: finished.2 }), Err(problem) => Err(Std_io__IoError { code: 1, message: problem }) })",
+    ),
     pure_primitive("len", "len($0)"),
     pure_primitive("push", "mut $0.push($1)"),
     pure_primitive("pop", "(mut $0.pop())"),
@@ -214,7 +275,7 @@ pub fn native_names() -> List[NativeName] {
     NativeName { key: "f64", lab: "Float" },
     NativeName { key: "bf16", lab: "Float" },
     NativeName { key: "Real", lab: "Float" },
-    NativeName { key: "Never", lab: "Never" },
+    NativeName { key: "Never", lab: "()" },
   ]
 }
 
@@ -305,6 +366,11 @@ pub fn lab_prelude(_start: String) -> String {
       "fn interim__print_error_line(world: Interim__World, text: String) {",
       "  mut console := world.console;",
       "  mut console.eprint(text)",
+      "}",
+      "",
+      "fn interim__read_line(world: Interim__World) -> Option[String] {",
+      "  mut console := world.console;",
+      "  mut console.read_line()",
       "}",
       "",
       "fn interim__environment_variable(world: Interim__World, name: String) -> Option[String] {",

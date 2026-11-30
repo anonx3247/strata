@@ -60,3 +60,13 @@ mut declared.push((f"item{len(declared)}", element))
 ```
 
 "a `mut` argument can't overlap another argument of the call: bind the other value first". The rule is SPEC.md's; the message could name the value (`len(declared)`) it means. Worked around with `place := len(declared)`.
+
+### 6. A proof step with a list of laws can't be a match arm's body
+
+```strata
+match _form {
+  _ => simplify by through_all_identity, through_statements_identity,
+}
+```
+
+"expected an expression, found `}`": the arm's `,` is read as one more law. SPEC.md 8.4's grammar has the same two commas. Written as a block: `_ => { simplify by a, b },`.

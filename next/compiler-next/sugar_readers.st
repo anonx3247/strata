@@ -404,7 +404,9 @@ pub fn read_call(_site: Site, _part: Placed) -> Option[Reading] {
         _ => {
           key := named_key(target)?
           match (signature_of(_site, key), get(named, 0)) {
-            (Some(signature), Some(first)) => if takes_self(signature) && first.name == "self" {
+            (Some(signature), Some(first)) => if takes_self(signature)
+              && first.name == "self"
+              && !contains(_site.kept, key) {
               return Called {
                 callee: NamedCallee(signature.name),
                 receiver: first.value,
