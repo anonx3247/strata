@@ -173,14 +173,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: resolve.module_path, the stored names of methods (`Type.method`) and module functions (`module.f`), codegen. Source: review front-end; reproduced by front-end-3. Confidence: sure.
 - [ ] **A `comptime` in a trait's default method is never folded.** Contracts, refinements, field defaults and impl methods are; a trait isn't (`derive.holds_comptime`), since its default methods are templates written out in each impl (`comptime Self.name` in std.cli, std.agent). Written out in an impl, `comptime bad()` in a default stays a `Comptime` node, which `check` accepts and codegen refuses ("in `Int.d`: not compiled yet: `comptime bad()`") for `trait T { fn d(self) -> Int { comptime bad() } }` with `impl T for Int {}`.
   Where: derive.holds_comptime, where defaults are written out in impls. Source: review front-end; narrowed by front-end-3. Confidence: sure.
-- [ ] **Deep code faults with a stack overflow before the binary reader's 10000-level limit matters.** No limit stops deep code where it is written, so the passes' recursion runs out of stack first, as a fault (`fault (Limit): stack overflow (recursion too deep)`) rather than an error: a list nested 3000 deep in `parse.expr` (2000 parses), a 9000-term `x + 1 + 1 + …` (the parser's loop builds it) in `walk.rewrite_decl` under `views.proofs_kept`. A file nested 2000 deep decodes and checks (260 MB). The fix is a depth limit where code is parsed, an error, measured without recursion; the reader's `max_depth` then follows it.
-  Where: parse (no depth limit), walk, binary.max_depth (10000), binary.deeper. Source: review front-end; measured by front-end-3. Confidence: sure.
 - [ ] **A bare record pattern `{ x, y }` is not a pattern anywhere.** `for` and `:=` now refuse a pattern that may not match (`check.unmatched_by`); a record pattern without its type's name is still not read as a pattern.
   Where: parse (patterns). Source: front-end-roundtrip PR. Confidence: sure.
 - [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Step 1 is done: `binary.entry_with` reads a `from m use …` entry named `from m use` too (`binary.header_names`). Left, once a release has step 1: name `from m use …` that way in `decl_name` (and `codebase.edit_key`, `main.given_twice`), and re-encode the repository's files.
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **A parameter used only in another parameter's refinement is reported as never used.** `fn below(n: Int, xs: List[Int where it < n]) -> Int { len(xs) }` warns "`n` is never used", though the refinement reads it (and its run-time check works: "5 does not satisfy `$where_0` (where it < n)").
-  Where: the unused-variable warning (unused, or check's), which doesn't read parameters' types. Source: front-end-3 PR. Confidence: sure.
 - [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported.** (`setting(..)` reads strata.toml now, for the keys `deps.package_settings` lists: checked by front-end-3.)
   Where: derive, comptime. Source: old IDEAS.md, "Derived traits, comptime". Confidence: not rechecked.
 - [ ] **Desugared code names `take`, `len`, `to_list` and `real_of` plainly.** compiler/smt's loop rewriting (beside its `$for_xs{n}` names) and check's and codegen's internal `to_list`/`real_of` aren't hygienic, so a program's own function of that name may be taken.
@@ -191,6 +187,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: sugar (spreads shown again). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: not rechecked.
 
 ## Code generation
+
+- [ ] **Building, running and verifying deeply nested code takes much more memory than checking it.** A list nested 600 deep (`len([[[…1…]]])`): `check` 63 MB, `build --no-verify` 560 MB, `run` 580 MB, `verify` 720 MB (uncached); 1000 deep: `run` 2.2 GB, `verify` past 2.3 GB (killed). A 990-term sum: `build` 98 MB, `verify` 244 MB.
+  Where: codegen (lowering of nested literals), the JIT, verify (where it goes not measured). Source: front-end-tools-leftovers PR (measured with /usr/bin/time). Confidence: sure (the numbers); unknown (the cause).
 
 - [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 25) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
   In codegen the scrutinee's type is `Outcome$own | _`: the member `Ok[Int]` lowers to `TAny`, and the pattern keeps the short name `Ok`, which `types.ctors` doesn't hold (it holds `core.types.Ok`), so `binds` binds nothing (seen with a debug build in the codegen-runtime-3 PR). Which reading of `Ok(Int)` holds is ISSUES.md 25.
@@ -409,6 +408,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: main repl. Source: old IDEAS.md, "strata repl". Confidence: not rechecked.
 
 ## Test cases failing on main
+
+- [ ] **`cli-core_modules_round_trip_through_view_and_edit` fails on main: `channel` reads back with 2 definitions changed.** Same with main's build (e6918ace) as with this branch's.
+  Where: core/channel (after #771), view or edit of it. Source: front-end-tools-leftovers PR. Confidence: confirmed.
 
 - [ ] **`build-code_points_agree_on_text_that_isnt_utf8` and `build-string_functions_stay_inside_invalid_utf8` fail.** Step 5's program faults: "`not_utf8` returned text that isn't UTF-8 for a `String`" (an `extern c` function giving bytes that aren't UTF-8). Fails the same with the main build before front-end-3's changes.
   Where: the check of a C function's `String` result, tests/cases/build-code_points_agree_on_text_that_isnt_utf8, build-string_functions_stay_inside_invalid_utf8. Source: front-end-3 PR. Confidence: sure (reproduced on main's build).
