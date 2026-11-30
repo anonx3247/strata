@@ -1,0 +1,4 @@
+name = "binding"
+
+[foreign]
+sqlite = { c = "sqlite3.h", link = "sqlite3" }

@@ -23,5 +23,8 @@ fn main(rx: RegexLibrary) {
 }
 
 fn first_line(s: String) -> String {
-  lines(s)[0] ?? s
+  match lines(s) {
+    [first, ..] => first,
+    [] => s,
+  }
 }

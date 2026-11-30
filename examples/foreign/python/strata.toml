@@ -1,0 +1,12 @@
+name = "python_binding"
+
+# The Python whose modules are read and embedded (the lab's venv: numpy
+# 2.5.5, scikit-learn 1.9.1)
+[python]
+executable = "/Users/neosapien/dev/strata-lab-venv/bin/python"
+
+# each module read by Python into a binding package (.strata/foreign/NAME),
+# called in the embedded interpreter
+[foreign]
+numpy = { python = "numpy" }
+sklearn = { python = "sklearn.linear_model" }
