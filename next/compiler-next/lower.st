@@ -9,7 +9,7 @@ use tree.{
   RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole, Refinement, TypeApplication,
   Static, Value, Small, Mutable,
   Bind, Assign, While, For, Assert, Evaluate,
-  Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives,
+  Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives, ListPattern,
   Requires, Ensures,
 }
 use program.{Package, PackageModule, Problem}
@@ -17,7 +17,7 @@ use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode}
 use mir.{
   Program, Routine, ForeignFunction, ValueType, Word, Bit, well_formed,
   WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress,
-  WrappingAdd, AndBits, Equal, LessSigned, LessUnsigned,
+  WrappingAdd, AndBits, Equal, LessSigned, LessOrEqualSigned, LessUnsigned,
   Jump, Branch, ReturnValue, Unreachable,
 }
 use mir_builder.{Builder, new_builder, emit, word, effect, constant, truth, new_block, new_slot, end_block, finish}
@@ -910,7 +910,7 @@ fn lower_form(mut _l: Lowering, mut _f: Frame, _expression: Expression) -> Int {
         },
         None => report(mut _l, "a record literal whose type is not a record"),
       }
-      lower_record(mut _l, mut _f, 0, declared, base, fields)
+      lower_record(mut _l, mut _f, 0, declared, base, fields, None)
     },
     Tuple { elements } => {
       if elements.len() == 0 {
@@ -1223,8 +1223,26 @@ fn lower_lambda(mut _l: Lowering, mut _f: Frame, _parameters: List[Parameter], _
   make_block(mut _l, mut _f, 0, values)
 }
 
-/// A record's block: `tag`, then a word for each field of `declared`, from the fields given, else from `base`.
-fn lower_record(mut _l: Lowering, mut _f: Frame, _tag: Int, _declared: List[Id], _base: Expression?, _given: List[FieldValue]) -> Int {
+/// The default of the field `id` of the type defined at `owner`, lowered in that definition.
+fn lower_field_default(mut _l: Lowering, mut _f: Frame, _owner: Home?, _id: Id) -> Int {
+  match _owner {
+    Some(home) => match field_types(home.top).get(_id) {
+      Some(placed) => match placed.default {
+        Some(default) => {
+          return lower_default(mut _l, mut _f, home, placed.start + size(ExpressionNode(placed.declared)), default)
+        },
+        None => {},
+      },
+      None => {},
+    },
+    None => {},
+  }
+  report(mut _l, "a record literal leaves out a field with no default")
+  constant(mut _f.builder, 0)
+}
+
+/// A record's block: `tag`, then a word for each field of `declared`, from the fields given, else from `base`, else the field's default.
+fn lower_record(mut _l: Lowering, mut _f: Frame, _tag: Int, _declared: List[Id], _base: Expression?, _given: List[FieldValue], _owner: Home?) -> Int {
   mut expressions: List[Expression] = []
   mut first := 0
   match _base {
@@ -1253,8 +1271,7 @@ fn lower_record(mut _l: Lowering, mut _f: Frame, _tag: Int, _declared: List[Id],
       if first == 1 {
         found = word(mut _f.builder, Load { address: operands.get(0) or 0, offset })
       } else {
-        report(mut _l, "a record literal that leaves a field to its default")
-        found = constant(mut _f.builder, 0)
+        found = lower_field_default(mut _l, mut _f, _owner, id)
       }
     }
     mut values.push(found)
@@ -1344,7 +1361,20 @@ fn build_construct(mut _l: Lowering, mut _f: Frame, _expression: Expression, _na
         for field in fields {
           mut declared.push(field.id)
         }
-        block := lower_record(mut _l, mut _f, tag, declared, base, given)
+        mut owner: Home? = None
+        match entry_of(_l.index, _named) {
+          Some(entry) => match entry {
+            MemberEntry { module, owner: definition, .. } => {
+              owner = Some(Home { module, top: definition, method: 0 })
+            },
+            TypeEntry { module, definition, .. } => {
+              owner = Some(Home { module, top: definition, method: 0 })
+            },
+            _ => {},
+          },
+          None => {},
+        }
+        block := lower_record(mut _l, mut _f, tag, declared, base, given, owner)
         _ := take(mut _l)
         block
       },
@@ -1839,9 +1869,41 @@ fn lower_pattern(mut _l: Lowering, mut _f: Frame, _slot: Int, _pattern: Pattern,
       end_block(mut _f.builder, Jump { block: _fail }, ok)
       _ := take(mut _l)
     },
-    _ => {
-      report(mut _l, "a list pattern, which the backend does not lower yet")
-      skip(mut _l, PatternNode(_pattern))
+    ListPattern { elements, rest } => {
+      element := type_arguments(concrete(_l, _pattern._type))
+      length := core_routine(mut _l, "collections", "List.len", element)
+      item := core_routine(mut _l, "collections", "List.item", element)
+      subject := read_slot(mut _f, _slot)
+      count := word(mut _f.builder, CallNamed { function: length, arguments: [subject] })
+      wanted := constant(mut _f.builder, elements.len())
+      fits := if rest is Some {
+        emit(mut _f.builder, Bit, Compare { comparison: LessOrEqualSigned, left: wanted, right: count })
+      } else {
+        emit(mut _f.builder, Bit, Compare { comparison: Equal, left: wanted, right: count })
+      }
+      branch_or_fail(mut _f, fits, _fail)
+      mut position := 0
+      for inner in elements {
+        whole := read_slot(mut _f, _slot)
+        at := constant(mut _f.builder, position)
+        held := word(mut _f.builder, CallNamed { function: item, arguments: [whole, at] })
+        part := kept(mut _f, held)
+        lower_pattern(mut _l, mut _f, part, inner, _fail)
+        position += 1
+      }
+      match rest {
+        Some(inner) => {
+          slice := core_routine(mut _l, "collections", "List.slice", element)
+          whole := read_slot(mut _f, _slot)
+          from := constant(mut _f.builder, elements.len())
+          to := word(mut _f.builder, CallNamed { function: length, arguments: [whole] })
+          held := word(mut _f.builder, CallNamed { function: slice, arguments: [whole, from, to] })
+          part := kept(mut _f, held)
+          lower_pattern(mut _l, mut _f, part, inner, _fail)
+        },
+        None => {},
+      }
+      _ := take(mut _l)
     },
   }
 }
@@ -2001,16 +2063,29 @@ fn lower_for(mut _l: Lowering, mut _f: Frame, _pattern: Pattern, _iterable: Expr
     } else {
       effect(mut _f.builder, WriteSlot { slot: limit, value: last })
     }
-  } else if same_key(head_of, core_key(_l.index, "collections", "List")) {
+  } else if same_key(head_of, core_key(_l.index, "collections", "List")) || same_key(head_of, core_key(_l.index, "collections", "Set")) || same_key(head_of, core_key(_l.index, "collections", "Dict")) {
     list = true
-    length = core_routine(mut _l, "collections", "List.len", type_arguments(subject))
-    item = core_routine(mut _l, "collections", "List.item", type_arguments(subject))
+    mut element := type_arguments(subject)
+    mut items := whole
+    if same_key(head_of, core_key(_l.index, "collections", "Set")) {
+      listed := core_routine(mut _l, "collections", "Set.to_list", element)
+      items = word(mut _f.builder, CallNamed { function: listed, arguments: [whole] })
+      effect(mut _f.builder, WriteSlot { slot: source, value: items })
+    }
+    if same_key(head_of, core_key(_l.index, "collections", "Dict")) {
+      listed := core_routine(mut _l, "collections", "Dict.items", element)
+      items = word(mut _f.builder, CallNamed { function: listed, arguments: [whole] })
+      effect(mut _f.builder, WriteSlot { slot: source, value: items })
+      element = [Expression { _type: None, form: TupleType { elements: element } }]
+    }
+    length = core_routine(mut _l, "collections", "List.len", element)
+    item = core_routine(mut _l, "collections", "List.item", element)
     zero := constant(mut _f.builder, 0)
     effect(mut _f.builder, WriteSlot { slot: counter, value: zero })
-    count := word(mut _f.builder, CallNamed { function: length, arguments: [whole] })
+    count := word(mut _f.builder, CallNamed { function: length, arguments: [items] })
     effect(mut _f.builder, WriteSlot { slot: limit, value: count })
   } else {
-    report(mut _l, f"a `for` over the type {type_key(subject)}: only a list and a range are lowered yet")
+    report(mut _l, f"a `for` over the type {type_key(subject)}: only a list, a set, a dict and a range are lowered yet")
   }
   head := new_block(mut _f.builder)
   inside := new_block(mut _f.builder)

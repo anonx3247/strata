@@ -177,8 +177,8 @@ pub fn impl_type_parameters(_top: Definition) -> List[Int] {
   nodes
 }
 
-/// A type written in a definition: the type, and its first node.
-pub type PlacedType = { pub declared: Expression, pub start: Int }
+/// A field's type as written in a definition: the type, its first node, and the field's default, whose nodes follow the type's.
+pub type PlacedType = { pub declared: Expression, pub start: Int, pub default: Expression? }
 
 /// The first node of a type definition's value.
 pub fn type_value_start(_top: Definition) -> Int {
@@ -194,7 +194,7 @@ fn place_fields(_type: Expression, _start: Int, mut _found: Dict[Int, PlacedType
     RecordType { fields, .. } => {
       mut next := _start
       for field in fields {
-        mut _found.insert(field.id, PlacedType { declared: field._type, start: next })
+        mut _found.insert(field.id, PlacedType { declared: field._type, start: next, default: field.default })
         next += size(FieldNode(field))
       }
     },
