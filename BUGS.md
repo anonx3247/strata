@@ -148,8 +148,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **`build --no-verify` prints no warnings.** Warnings are lost when verification is skipped.
   Where: build. Source: ledger C24 (#459). Confidence: possible.
 
-- [ ] **A lambda given to `map`, `filter` or `fold` inside a `scope` may spawn.** The `scope` rule treats those calls' lambdas as run before the call returns (comprehensions are made of them), which holds for a list. On an iterator, `map` is lazy: `scope { it.map(x -> spawn f(x)) }` returned from the scope would start tasks later. A user function named `map` gets the same pass. The pass can't tell a comprehension from a written call: `desugar.core_refs_kept` gives a comprehension's `$core:map` back its own name, `map`, before `capabilities` runs, so keeping only `$core:` calls refuses every `[spawn f(x) for x in xs]` (tried in checker-holes-3). A fix needs the first argument's type (the typed pass), or the comprehension marked in the tree.
-  Where: compiler.capabilities.walk (the `Call` arm); desugar.core_refs_kept. Source: checker-holes-2; checker-holes-3. Confidence: sure.
 - [ ] **Methods of an inherent `impl` that are never called aren't reported.** `impl Shelf { fn never_called(self) -> Int { 3 } }` in a script gives no warning, while an unused function does (`` `takes` is never used``).
   Where: unused (methods of inherent impls). Source: old IDEAS.md, "Unused definitions"; rechecked 2026-11-30 with v0.5.5. Confidence: confirmed.
 - [ ] **An integer literal in a `Set {}` or `Dict {}` literal given to a typed parameter stays an `Int`.** `takes(Set { 1 })` with `fn takes(s: Set[U8])`: "call to `takes`, argument 1: expected `Set[U8]`, found `Set[Int]`".
@@ -197,34 +195,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A `match` on a sum holding core's `Ok[Int]` beside an atom doesn't compile.** `type Outcome = Ok(Int) | Fail` (a union of core's `Ok[Int]` and `Fail`, ISSUES.md 25) checks, but `match o { Ok(n) => f"ok {n}", Fail => "fail" }` fails in `run` with "not compiled yet: `n` as a value, in `n`" at the pattern's `n`.
   In codegen the scrutinee's type is `Outcome$own | _`: the member `Ok[Int]` lowers to `TAny`, and the pattern keeps the short name `Ok`, which `types.ctors` doesn't hold (it holds `core.types.Ok`), so `binds` binds nothing (seen with a debug build in the codegen-runtime-3 PR). Which reading of `Ok(Int)` holds is ISSUES.md 25.
   Where: compiler.codegen (patterns on a union member that is one of core's variants). Source: full-names-2 PR. Confidence: sure (reproduced).
-- [ ] **A trait's default method leaks the elements of an unannotated `[]` on an early return.** In a default method generic over `R`, `mut out := []` filled by `mut out.push(R.parse(x)!)` frees the list but not its elements when `!` returns early: 2 objects live in the program below. The same body in a plain generic function frees everything, and `mut out: List[R] = []` in the default method frees everything (so the list's element type is lost in the default method's drop). `Database.select` in std.sqlite has the annotation for this reason.
-  ```
-  trait Parse { fn parse(s: List[String]) -> Result[Self, String] }
-  type P = { name: String }
-  impl Parse for P {
-    fn parse(s: List[String]) -> Result[P, String] {
-      if s[0] == "bad" { Err("no") } else { Ok(P { name: s[0] + "!" }) }
-    }
-  }
-  trait Store {
-    fn rows(self) -> Result[List[List[String]], String]
-    fn all[R: Parse](self) -> Result[List[R], String] {
-      rows := self.rows()!
-      mut out := []
-      for r in rows { mut out.push(R.parse(r)!) }
-      Ok(out)
-    }
-  }
-  type S = { n: Int }
-  impl Store for S {
-    fn rows(self) -> Result[List[List[String]], String] { Ok([["a" + "b"], ["bad"]]) }
-  }
-  fn get(s: S) -> Result[List[P], String] { s.all() }
-  fn main() { print(get(S { n: 1 })) }
-  ```
-  `strata build` then `STRATA_MEMORY=check ./prog`: `15 allocated, 13 freed, 2 live`.
-  Cause (codegen-runtime-3 PR): `check.typed_one` writes the inferred types of `x := e` into `FnDef` and `ImplDef` bodies only, not into a trait's default methods, so codegen types `out` as `List[_]` until the first `push`, and the drop at the `!` before it is `drop:List[_]`. Annotating default methods there (as `mark_method_calls`' `in_trait` infers them, `Self` bounded by the trait) is the fix; left for the type checker's group, which changes `check.typed` in the same wave.
-  Where: check.typed_one; codegen (drops in default methods' instances). Source: orm-through-capability PR #737. Confidence: confirmed.
 
 - [ ] **A proven check at an expression written twice in a function stays.** A site is its expression's text (`text.check_site`), so `codegen.proven` leaves a check out only where its text occurs once in the function: `xs[i] + xs[i]` keeps both index checks though both are proven. An integer literal's check is decided while compiling (`codegen.literal_satisfies`), so two `mut i: Natural = 0` lose theirs; any other value keeps it. Node ids for sites would let it leave them out.
   Where: text.check_site, codegen.proven, smt (`Vc.here`). Source: verify-soundness-2 PR. Confidence: sure. Not done in the codegen-runtime-2 PR: smt and codegen would have to number the occurrences of a text the same way (both see only the expression, no position), so it is one change across smt and codegen.
