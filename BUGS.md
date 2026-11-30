@@ -237,8 +237,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: resolve.names_of (the `TraitDef` arm). Source: review front-end. Confidence: likely.
 - [ ] **Refinements written as type arguments are hoisted to root-level aliases keyed by their printed text.** `text := type_text(a); if !contains(all, text) { … made.push((base, pred)) }`.
   Where: desugar.inline_refinements (compiler.desugar.st:1431), desugar.unrefined_type. Source: review front-end. Confidence: likely.
-- [ ] **Markup is recognised by call shape, so user code is shown as markup.** `MethodCall { recv: Var("web"), name, args } => Some((name, args))`, and likewise `Call { callee: Var("web.…") }`. Any value named `web` with methods `element`/`children`/`attr` (a local, a parameter, a record) prints as `<…>`, which reparses as `std.web.element(…)`.
-  Where: text.web_fn (compiler.text.st:504), text.expr_text → markup_view. Source: review front-end. Confidence: likely.
 - [ ] **Script `edit` accepts a `comptime` that `check` refuses.** `strata --file F edit` of a script stores a `comptime` that `check` then refuses.
   Where: edit. Source: ledger F8. Confidence: likely.
 - [ ] **Pattern parameters become `$pN` with `let`s at the top of the body, so `decreases` is refused.** `"a function with a parameter written as a pattern can't have a decreases clause yet"`. Recorded in IDEAS.md:1051. The `$p{len(out)}` rename is information passed by naming, and `text.fn_view` and `text.lambda_view` have to reverse it by matching `Let { value: Var(v) }` shapes.
@@ -251,8 +249,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: desugar.with_models (compiler.desugar.st:107–149). Source: review front-end. Confidence: possible.
 - [ ] **`comptime` outside functions, tests and impl methods is never folded.** Only `FnDef`, `TestDef` and non-derived `ImplDef` method bodies are checked. A `comptime e` in a field default, a type refinement, a trait's default method or a contract stays a `Comptime` node, which `eval` and the other passes treat as plain evaluation.
   Where: derive.holds_comptime (compiler.derive.st:2933). Source: review front-end. Confidence: possible.
-- [ ] **`entry_strings` swallows errors.** `match strings(mut r) { _ => () }`. A corrupt table gives a partial list with no error.
-  Where: binary.entry_strings (compiler.binary.st:2862–2868). Source: review front-end. Confidence: sure.
 - [ ] **The 10000-level depth limit may still overflow the native stack.** Decoding recurses `expr → exprs → expr`, several frames per level. Whether 10000 levels fit on the stack isn't established; it is a guard, not a proof.
   Where: binary.max_depth (10000), binary.deeper. Source: review front-end. Confidence: possible.
 - [ ] **`without_notes` keeps comments inside `assert … by` proofs, `calc` steps and derive clauses.** `AssertBy { cond, proof }` and `Calc(xs)` are not walked, so `Comment` statements inside a proof block stay. Editing a comment there, or on a derive clause, changes `code_hash`/`interface_hash`, which invalidates verify results and recompiles.
@@ -261,16 +257,10 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: walk.tests_it. Source: review front-end. Confidence: possible.
 - [ ] **The tree-sitter grammar doesn't know `decreases`.** Editors mis-highlight or mis-parse a `decreases` clause.
   Where: tree-sitter grammar. Source: ledger F10 (#461). Confidence: possible.
-- [ ] **A private std name imported while std is read as headers is "unknown variable".** With std read as precompiled headers (`edit` without `--as-given`), `from std.json use hex_digit` gives "unknown variable `hex_digit`": the header lacks the name, and `use_errors_from` drops "module `std.…` has no …". `strata check` names it as private.
-  Where: resolve.use_errors_from, std headers. Source: PR #651. Confidence: sure.
 - [ ] **A bare record pattern `{ x, y }` is not a pattern anywhere.** `for` and `:=` now refuse a pattern that may not match (`check.unmatched_by`); a record pattern without its type's name is still not read as a pattern.
   Where: parse (patterns). Source: front-end-roundtrip PR. Confidence: sure.
-- [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Naming `from m use …` apart changes every stored file's header names, which the 0.5.1 seed then reads as corrupt ("doesn't match its header entry"), so it waits for a release that reads both.
+- [ ] **A module has one import line per module.** Stored definitions are named by `desugar.decl_name`, and `use m`, `use m as x` and `from m use …` are all named `use m`, so `edit` refuses two of them for one module ("`m` is imported twice"). Step 1 is done: `binary.entry_with` reads a `from m use …` entry named `from m use` too (`binary.header_names`). Left, once a release has step 1: name `from m use …` that way in `decl_name` (and `codebase.edit_key`, `main.given_twice`), and re-encode the repository's files.
   Where: desugar.decl_name, binary (header entry names), main.given_twice. Source: front-end-roundtrip PR. Confidence: sure.
-
-
-- [ ] **A type inlined into a union keeps its doc out.** `render`'s inlining of a member type leaves its `///` doc separate.
-  Where: render (union members). Source: old IDEAS.md, "Doc comments on union members". Confidence: not rechecked.
 - [ ] **Derives and `comptime`: an element at an index known only at compile time can't be read; "more than one `List` field" isn't reported; `setting(..)` reads no strata.toml.**
   Where: derive, comptime. Source: old IDEAS.md, "Derived traits, comptime". Confidence: not rechecked.
 - [ ] **Desugared code names `take`, `len`, `to_list` and `real_of` plainly.** compiler/smt's loop rewriting (beside its `$for_xs{n}` names) and check's and codegen's internal `to_list`/`real_of` aren't hygienic, so a program's own function of that name may be taken.
