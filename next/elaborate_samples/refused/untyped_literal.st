@@ -1,4 +1,5 @@
-// expect: an integer literal with no expected type is an `Int`
-fn f() {
+// expect: `s64` is expected, found `Int`
+fn f() -> s64 {
   x := 5
+  x
 }
