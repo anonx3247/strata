@@ -1,0 +1,37 @@
+# Gaps found in the new compiler while writing the prover
+
+Each is valid code by SPEC.md that `next0` refuses or the lab backend does not build, with the smallest example and what the prover does instead.
+
+1. **A refined type as a dict's value.** `next0 run` fails in the lab: "not compiled yet: `>=` on this type, in `it >= 0`".
+
+   ```strata
+   type Place = Int where it >= 0
+   type Store = { ids: Dict[String, Place] }
+   fn empty() -> Store {
+     Store { ids: Dict {} }
+   }
+   fn main() {
+     print_line(f"{empty().ids.len()}")
+   }
+   ```
+
+   Instead: `terms.Terms.ids` is a `Dict[String, Int]`.
+
+2. **A binding made by `is`, read after `&&`.** `next0 run` fails in the lab: "unknown variable `pieces_9`".
+
+   ```strata
+   law first_word(output: String)
+     holds read_listed(output) is Some(pieces) && pieces.len() > 0
+   ```
+
+   Instead: a `match` with both arms.
+
+3. **Assigning through a nested place.** `next0 check` refuses `mut store.marks[id] = true` ("assigning through a nested place: not built yet"). SPEC.md 2.8 gives its core form.
+
+   Instead: the list is bound, changed and assigned back.
+
+4. **A law takes one `requires`.** SPEC.md 2.3's grammar says so (`[ "requires" expression ]`), while a function takes several. Not a compiler gap: a difference to settle. The laws here join their conditions with `&&`.
+
+5. **The interim world has no environment variable and no file of bytes.** `core.interim` gives `read_file` and `write_file` on text only, and nothing reads `$STRATA_Z3`.
+
+   Instead: `solver.find_solver` asks `/bin/sh` for the variable, and `proof_cache` writes `strata.proofs` as the hex text of its bytes.
