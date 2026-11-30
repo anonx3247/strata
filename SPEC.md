@@ -1875,7 +1875,7 @@ Each obligation climbs until a rung proves or refutes it. A rung that can't deci
 - **Measured** (#736, #644): rung 1 proved 63% of the obligations of its sample, with no disagreement with Z3. A Z3 proof's unsat core is a median of 2 of 27 facts.
 - **Quantifiers.** A quantifier the encoder adds (an `all` over a list, every key of a dict) is instantiated by the encoder at the positions the code reads, so the solver gets ground facts only. Where that doesn't prove it, the obligation is reported as needing a lemma (rung 3), never sent again with the quantifier. A quantifier a person writes (a law's parameters, `holds` over a generic) goes to the kernel.
 - **Arithmetic** in the kernel is our own procedure for linear integer arithmetic, which produces kernel steps. Other theories (nonlinear arithmetic, bit vectors) reach Z3 as named oracles, recorded in the theorem's basis (section 8.6).
-- **Verdicts.** Each obligation gets one: proven (by which rung), refuted (with a counterexample), fuzzed, unknown, or a failed proof. `verify` prints each with its rung (`[static]`, `[z3]`, `[kernel]`), and ends with the count per verdict. `--require proven` fails on any verdict but proven.
+- **Verdicts.** Each obligation gets one: proven (by which rung), refuted (with a counterexample), fuzzed, unknown, or a failed proof. `verify` prints each with its rung (`[static]`, `[z3]`, `[kernel]`), and ends with the count per verdict. `--require proven` fails on any verdict but proven. `--rung static`, `--rung z3` or `--rung kernel` lets only that rung decide, and leaves the rest unknown.
 - **Vacuity.** `verify` also reports a `requires` that no value meets, and an `ensures` that the types alone imply: both say nothing.
 
 ### 8.3 What the logic means
@@ -1989,7 +1989,7 @@ A verdict "proven" rests on:
 - the `assumed` contracts of capability code (section 8.1);
 - the compiler, for compiling what was proven.
 
-Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges' join, the soundness of each operation on them) are proven by `verify`.
+Rung 1 is not trusted on its own word: it is Strata code whose laws (its ranges' join, the soundness of each operation on them) are proven by the kernel alone, `verify --rung kernel`, with written proofs. So its soundness rests on `kernel_core`, never on itself or on Z3.
 
 ### 8.7 The proof cache
 
@@ -2066,7 +2066,7 @@ law proven_holds(run: Run, o: Obligation where verdict(it) is Proven)
   requires reaches(run, o.node)
   holds condition_holds(run, o)
 
-// checked: rung 1 never proves what is false
+// checked, by the kernel alone: rung 1 never proves what is false
 law static_sound(o: Obligation where static_answer(it) is Proven)
   holds valid(o)
 
