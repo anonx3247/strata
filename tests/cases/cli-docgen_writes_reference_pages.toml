@@ -180,6 +180,18 @@ Half of `n`, rounded down.
 - `impl Priced for Order`
 '''
 
+# a page the last index listed whose module no longer makes one is removed; other files stay
+[[step]]
+run = ["sh", "-c", "touch out/notes.md && cp out/orders.md out/gone.md && printf '\\n| [shop.gone](gone.md) | |\\n' >> out/README.md"]
+
+[[step]]
+strata = ["--file", "shop/", "docgen", "-o", "out"]
+has = ["removed out/gone.md: no module makes it", "wrote 2 pages to out"]
+
+[[step]]
+run = ["sh", "-c", "ls out"]
+stdout = "README.md\nnotes.md\norders.md\n"
+
 # man pages: `man -M man shop.orders`
 [[step]]
 strata = ["--file", "shop/", "docgen", "--man", "-o", "man"]
