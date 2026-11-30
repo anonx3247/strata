@@ -6,5 +6,6 @@
 ✓ print: demo: job #3 fails once, then everything is done
 
 6 passed, 0 failed
+warning: in `model.Task`: `Task` shadows core's `core.task.Task`; core's is now written by its path
 
 --- exit 0

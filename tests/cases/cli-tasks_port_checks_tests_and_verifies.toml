@@ -19,7 +19,9 @@ has = [
   "✓ print.PrintProducer.discover",
   "✓ print.demo",
 ]
-lacks = ["✗", "~ ", "skipped", "warning"]
+# (a warning is about its own code: `model.Task` shadows core's, said unless
+# every verdict is cached; none is about std's or core's)
+lacks = ["✗", "~ ", "skipped", "in `std.", "in `core."]
 
 [[step]]
 strata = ["--file", "$ROOT/examples/tasks", "run", "print.demo"]
