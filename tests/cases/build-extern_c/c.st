@@ -14,7 +14,7 @@ extern c fn even(x: I32) -> Bool
 
 extern c fn scale(x: Float, twice: Bool) -> Float
 
-extern c fn shout(s: String) -> String
+extern c fn shout(s: CString) -> String
 
 extern c fn counter_open(start: I32, mut c: Option[Counter]) -> I32
 

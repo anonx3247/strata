@@ -8,7 +8,7 @@
 [[step]]
 save = "c.strata"
 text = '''
-extern c fn mkdir(path: String, mode: I32) -> I32
+extern c fn mkdir(path: CString, mode: I32) -> I32
 
 /// Makes a folder, through C.
 fn make(name: String) -> I32

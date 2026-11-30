@@ -1,0 +1,37 @@
+# `strata run --stalls` (SPEC.md section 9.13): a call that holds its
+# carrier past a time slice, while another task there is ready, is
+# reported when the program ends, with where it was and for how long.
+# Without the flag nothing is reported.
+[[step]]
+write = "strata.toml"
+text = "name = \"stall\"\n\n[native]\nsources = [\"c.c\"]\n"
+
+[[step]]
+write = "c.c"
+from = "c.c"
+
+[[step]]
+module = "c"
+into = "."
+from = "c.st"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["run", ".", "--stalls"]
+has = ["3\n", "stalls: 1 place held a carrier past a time slice", "c.hold_carrier <- c.stall"]
+
+[[step]]
+strata = ["run", "."]
+stdout = "3\n"
+lacks = ["stalls"]
+
+[[step]]
+strata = ["build", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+env = { STRATA_STALLS = "1" }
+has = ["3\n", "stalls: 1 place held a carrier past a time slice", "c.hold_carrier <- c.stall"]

@@ -1351,6 +1351,10 @@ static Carrier *first_carrier;  // carrier 0: the first thread's own that placed
 enum { PLACE_ANYWHERE = -1, PLACE_HERE = -2, PLACE_OWN_THREAD = -3, PLACE_DEFAULT = -100 };
 static _Thread_local int64_t next_task_place = PLACE_DEFAULT;
 
+// Where the next task this thread starts runs, as a code: `Carrier(i)` is
+// `i`, `Anywhere` -1, `Here` -2, `OwnThread` -3 (for C code).
+void strata_next_task_place(int64_t code) { next_task_place = code; }
+
 // A `Placement` value (its tag, then `Carrier`'s index), given the tags of
 // `Here`, `OwnThread` and `Carrier`; any other is `Anywhere`.
 void strata_next_task_placement(const int64_t *place, int64_t here, int64_t own, int64_t carrier) {
@@ -1448,9 +1452,36 @@ static Carrier *least_loaded(Carrier *k, int n) {
   return best;
 }
 
+// STRATA_PLACEMENT_STATS=1: how tasks were placed, shown at the end:
+// spawned by a thread's own code or by a task, and whether each went to
+// the spawner's carrier.
+static int64_t placed_counts[2][2];
+
+static void report_placements(void) {
+  fprintf(stderr, "placements: from a thread's code %lld (%lld on its carrier), from a task %lld (%lld on its carrier)\n",
+          (long long)(placed_counts[0][0] + placed_counts[0][1]), (long long)placed_counts[0][1],
+          (long long)(placed_counts[1][0] + placed_counts[1][1]), (long long)placed_counts[1][1]);
+}
+
+static Carrier *choose_carrier(void);
+
+static Carrier *place_task(void) {
+  static int stats = -1;
+  if (stats < 0) {
+    const char *e = getenv("STRATA_PLACEMENT_STATS");
+    stats = e && *e && strcmp(e, "0");
+    if (stats) atexit(report_placements);
+  }
+  Carrier *from = CUR->carrier;
+  _Bool in_task = CUR->t_self_task != NULL;
+  Carrier *to = choose_carrier();
+  if (stats) __atomic_add_fetch(&placed_counts[in_task][to == from], 1, __ATOMIC_RELAXED);
+  return to;
+}
+
 // The carrier a new task runs on, by the placement asked for (section 9.9
 // of SPEC.md). In a test, every task runs on the test's one carrier.
-static Carrier *place_task(void) {
+static Carrier *choose_carrier(void) {
   Context *c = CUR;
   Carrier *k = c->carrier;
   int64_t place = next_task_place;
@@ -8147,10 +8178,10 @@ static _Bool net_send(NetSlot *s, const char *p, size_t n) {
   return 1;
 }
 
-// Sends `text` whole: 1, or 0 with the status set.
-_Bool std_net_write(uint64_t h, const char *text) {
+// Sends `text` (`n` bytes, borrowed) whole: 1, or 0 with the status set.
+_Bool std_net_write(uint64_t h, const char *text, size_t n) {
   NetSlot *s = net_get(h);
-  return s && net_send(s, text, strlen(text));
+  return s && net_send(s, text, n);
 }
 
 // Sends the thread's byte buffer whole, and empties it.

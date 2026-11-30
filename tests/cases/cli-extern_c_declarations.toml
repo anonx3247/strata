@@ -7,13 +7,13 @@ text = '''
 /// An open database.
 extern c type Sqlite3
 
-extern c fn sqlite3_open(path: String, mut db: Sqlite3) -> I32
+extern c fn sqlite3_open(path: CString, mut db: Sqlite3) -> I32
 
 pub fn length(s: String) -> U64 {
   strlen(s)
 }
 
-extern c fn strlen(s: String) -> U64
+extern c fn strlen(s: CString) -> U64
   ensures it >= 0
 '''
 
@@ -29,13 +29,13 @@ stdout = '''
 /// An open database.
 extern c type Sqlite3
 
-extern c fn sqlite3_open(path: String, mut db: Sqlite3) -> I32
+extern c fn sqlite3_open(path: CString, mut db: Sqlite3) -> I32
 
 pub fn length(s: String) -> U64 {
   strlen(s)
 }
 
-extern c fn strlen(s: String) -> U64
+extern c fn strlen(s: CString) -> U64
   ensures it >= 0
 '''
 
@@ -110,7 +110,7 @@ dir = "pkg"
 strata = ["edit", "db", "--no-commit"]
 dir = "pkg"
 text = '''
-extern c fn strlen(s: String) -> U64
+extern c fn strlen(s: CString) -> U64
 
 pub fn length(s: String) -> U64 { strlen(s) }
 '''

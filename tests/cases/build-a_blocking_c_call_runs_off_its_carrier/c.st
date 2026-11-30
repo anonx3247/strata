@@ -11,7 +11,7 @@ extern c fn wait_flag_unmarked(ms: I64) -> Bool
 extern c fn wait_flag_marked(ms: I64) -> Bool
   blocking
 
-extern c fn mix(a: I64, b: Float, c: I32, s: String, u: U8) -> I64
+extern c fn mix(a: I64, b: Float, c: I32, s: CString, u: U8) -> I64
   blocking
 
 extern c fn half(x: Float) -> Float
@@ -20,7 +20,7 @@ extern c fn half(x: Float) -> Float
 extern c fn negate(x: I32) -> I32
   blocking
 
-extern c fn shout(s: String) -> String
+extern c fn shout(s: CString) -> String
   blocking
 
 extern c fn out_seven(mut x: I64)

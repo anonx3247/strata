@@ -1,0 +1,36 @@
+# `verify` runs an `extern c pure fn` (SPEC.md section 11.1): it fuzzes the
+# extern's `ensures` and the functions that reach only pure externs, and
+# finds `magnitude`'s overflow at the smallest I64. A non-pure extern is never
+# run by `verify`; its `ensures` is checked after each call when the
+# program runs, so `counted(7)` faults there.
+[[step]]
+write = "strata.toml"
+text = "name = \"pure\"\n\n[native]\nsources = [\"c.c\"]\n"
+
+[[step]]
+write = "c.c"
+from = "c.c"
+
+[[step]]
+module = "c"
+into = "."
+from = "c.st"
+
+[[step]]
+save = "main.strata"
+from = "main.st"
+
+[[step]]
+strata = ["view", "c"]
+has = ["extern c pure fn magnitude(x: I64) -> I64\n  ensures it >= 0.to_i64()", "extern c fn counted(x: I64) -> I64"]
+
+[[step]]
+strata = ["verify", "--no-cache"]
+any_code = true
+has = ["c.magnitude", "c.size_of", "not run: reaches `extern c` `counted`"]
+lacks = ["not run: reaches `extern c` `magnitude`"]
+
+[[step]]
+strata = ["run", ".", "--all-checks"]
+any_code = true
+has = ["5\n3\n", "counted"]

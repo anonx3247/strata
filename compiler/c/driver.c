@@ -366,10 +366,11 @@ int64_t driver_jobs(void) {
   return n < 1 ? 1 : n;
 }
 
-// A 60-bit FNV-1a hash of a string (codegen names string constants by it).
-int64_t text_hash(const char *s) {
+// A 60-bit FNV-1a hash of a string's `n` bytes (codegen names string
+// constants by it).
+int64_t text_hash(const char *s, size_t n) {
   uint64_t h = 14695981039346656037ull;
-  for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull;
+  for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 1099511628211ull;
   return (int64_t)(h >> 4);
 }
 
