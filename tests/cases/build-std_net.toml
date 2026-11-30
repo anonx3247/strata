@@ -88,4 +88,4 @@ fn main() {
 [[step]]
 strata = ["--file", "unbound.strata", "check"]
 fails = true
-has = ["`shift` needs `base`: write `shift.inserted(base)`"]
+has = ["`shift` needs `base`: write `shift.given(base)`"]
