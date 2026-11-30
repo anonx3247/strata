@@ -534,8 +534,9 @@ collection   = "Dict" "{" [ entry { "," entry } [ "," ] ] "}"
              | "Set" "{" [ expression { "," expression } [ "," ] ] "}" ;
 entry        = expression ":" expression ;
 if           = "if" expression block { "else" "if" expression block } [ "else" block ] ;
-match        = "match" expression "{" { arm "," } "}" ;
-arm          = pattern [ "if" expression ] "=>" expression ;
+match        = "match" expression [ "as" identifier ] "{" { arm "," } "}" ;
+arm          = pattern [ "where" expression ] "=>" expression
+             | "where" expression "=>" expression ;
 lambda       = lambda_params "->" expression ;
 lambda_params = identifier | "(" [ lambda_param { "," lambda_param } ] ")" ;
 lambda_param = [ "mut" | "cap" ] identifier [ ":" type ] ;
@@ -556,6 +557,7 @@ place        = identifier { "." identifier | "[" expression { "," expression } "
 - A comparison's operands are `piped`, so a comparison is never an operand of another without parentheses; `less` chains and `greater` chains are the one form that reads several.
 - In the head of `if`, `while`, `match` and `for` (between the keyword and its block), `record` and the `named_type { … }` pattern are not read: `{` starts the block (below).
 - `identifier ":" type` in a pattern tests the value's type and binds it narrowed (`e: NotFound`). In a `record`, `identifier ":"` is a field.
+- A `where` arm is a pattern, not a guard: it narrows like one (section 6.5). `match e as name { … }` names the matched value, which `where` conditions and bodies read.
 - A handler's `identifier block` is the binding form only for a lowercase identifier; an uppercase one is a `tight` value followed by a block (section 2.9).
 - `return`, `break` and `continue` with a value are `primary` here, but as a handler's operand only the bare jumps are allowed.
 
@@ -588,7 +590,7 @@ From tightest to loosest (17 levels):
 - **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, or `>` and `>=` only; `a < b > c`, and any chain with `==`, `!=` or `is`, is an error. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
 - `(e: T)` checks `e` against `T`. It is no node: it sets `e`'s type.
 - A call's `(` and an index's `[` must touch what comes before them (section 1.10), and so must a postfix `!` or `?`.
-- `x[a, b]` is one form whatever `x` is. `elaborate` makes it a `TypeApplication` when `x` names a type or a type function (`Matrix[3, 4]`), and a call of `Index` when `x` is a value (`m[3, 4]`). That is name resolution, not typing: what a name refers to is known before any type is. The naming conventions (section 5.6) show it to a reader too: types are capitalised, and the lowercase machine types take no arguments.
+- `x[a, b]` is one form whatever `x` is. `elaborate` makes it a `TypeApplication` when `x` names a type or a type function (`Matrix[3, 4]`), and a call of `Index` when `x` is a value. Several indices are one tuple key: `m[3, 4]` is `Index.at(m, (3, 4))`, and `grid[r, 1..]` passes a tuple of an integer and a range, as NumPy's arrays take them. That is name resolution, not typing: what a name refers to is known before any type is. The naming conventions (section 5.6) show it to a reader too: types are capitalised, and the lowercase machine types take no arguments.
 - `old e` and `comptime e` take a whole level-2 expression, handlers included: `old len(x)` is `old (len(x))`, and `comptime m.name or ""` is `comptime (m.name or "")`.
 
 **Operators are calls** of core's traits (section 12):
@@ -1087,7 +1089,7 @@ with {
 
 type FieldPattern = { field: Key, pattern: Pattern }
 
-type Arm = { pattern: Pattern, guard: Option[Expression], body: Expression }
+type Arm = { pattern: Pattern, condition: Option[Expression], body: Expression }
 ```
 
 Examples:
@@ -1507,7 +1509,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | a function's `Parameter` | its contracts and its body |
 | a `Lambda`'s `Parameter` | the lambda's body |
 | a `Binding` in a `Bind` | the statements after the `Bind` in its block, and the block's result |
-| a `Binding` in an `Arm`'s pattern | the arm's guard and body |
+| a `Binding` in an `Arm`'s pattern | the arm's `where` condition and body |
 | a `Binding` in a `For`'s pattern | the loop's invariants and body |
 | a `Binding` in an `Is` pattern | the right side of an `And` or `Implies` whose left side is the `Is`, and the `then` of an `If` whose condition it is |
 | `it` in a `Refinement` | the refinement's predicate |
@@ -1662,7 +1664,7 @@ Each type parameter of a type definition gets a variance, computed when the type
 - After an `if` one of whose branches always leaves the block (`return`, `break`, `continue`, a panic), the variable keeps the type the other branch narrowed it to, for the rest of the block: after `if !(s is Circle) { return }`, `s` is a `Circle`.
 - `!(x is V)` narrows the other way: in its true part, `x` has its type without `V`.
 - Narrowing ends at the first assignment to the variable, wherever it is narrowed: in a branch or after an exit, it holds up to that assignment and not after.
-- Every `match` covers every value of its subject's type: each member of a sum, each atom, each value of a refinement's base the patterns leave. A `match` that doesn't is an error listing what is missing. An arm with a guard covers nothing for this count. An arm no value can reach is an error.
+- Every `match` covers every value of its subject's type: each member of a sum, each atom, each value of a refinement's base the patterns leave. A `match` that doesn't is an error listing what is missing. An arm's `where` condition is a refinement of what its pattern matches (`Some(x) where x > 0`, or `where 3 <= it <= 5` alone, on the subject `it`): a condition comparing `it`, its length or a bound name with constants is counted exactly, and any other is left to `verify`, which proves some arm matches or reports a value none does. An arm no value can reach is an error.
 
 ### 6.6 Traits and impls
 
@@ -1828,7 +1830,7 @@ Evaluation is strict, and goes left to right in the order the text is written:
 - A chained comparison `a < b <= c` evaluates `a`, `b` and `c` once each, in that order, and stops at the first comparison that fails.
 - A record literal evaluates its `...r` base first, then its fields in the order they are written, which is the order the type declares them (section 2.7). A list, tuple or dict literal evaluates its elements in order.
 - A block runs its statements in order, then gives its last expression.
-- `if` evaluates its condition, then one branch. `match` evaluates its subject once, then tries the arms from the first: the first whose pattern matches and whose guard holds runs.
+- `if` evaluates its condition, then one branch. `match` evaluates its subject once, then tries the arms from the first: the first whose pattern matches and whose `where` condition holds runs.
 - A pipe evaluates its first call, then each step in turn.
 
 ### 7.2 Values and bindings
@@ -2965,7 +2967,7 @@ trait Hash: Eq {
 ```
 
 - **The operators:** `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Pow`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, written as section 2.5's table says. A binary one is declared `trait Add[Right = Self, Output = Self]`, so its `Right` and `Output` are `Self` unless an impl names them: `impl Mul[s64, Money] for Money` is `Money * s64` giving `Money`. A type has at most one impl of an operator trait per `Right`: `Output` is decided by `Self` and `Right`, so `x + 1` always has one meaning. `Neg` has one method, `neg(self) -> Self`.
-- `Index` is `[ ]` (section 2.5). A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
+- `Index` is `[ ]` (section 2.5). Its key may be any type: an integer, a string, a range, or a tuple of them, which several indices give (`m[i, j]`, `a[0, 1..3]`); a type implements `Index` once per key type it takes. A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
 - `Ord`'s `gt` and `ge` are written from `lt` and `le` the same way. `Eq`, `Hash`, `Debug` and `Display` have a structural impl for every type (section 6.6); `Ord` has none, and is written or derived.
 - A float's `Eq` and `Ord` are IEEE's, which with finite values only are an equivalence and a total order (section 7.3).
 
