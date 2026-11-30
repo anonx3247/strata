@@ -1,0 +1,9 @@
+starting
+true
+true
+true false
+true
+3 bytes, the last 255
+0 bytes
+false
+the end

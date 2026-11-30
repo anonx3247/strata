@@ -18,7 +18,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
     - `laws`: the laws of section 3 as checks of a stored package; `dump`: a stored definition as lines; `elaborate_tests`: the tests.
   - `lab_backend`: a throwaway backend, a program of stored packages printed as one lab source text (`emit`); `lab_primitives` holds the lab code of each core primitive; `lab_backend_samples` are stored programs built by hand, for its tests.
   - `files`: a package folder read as modules' texts.
-  - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`.
+  - `main`: the `next` command: `next check DIR`, `next emit DIR -o OUT.st`, `next build DIR -o EXE`, `next run DIR -- ARGS`, `next test DIR [FILTER]` (each test of the package run in a program of its own run: its name, the first line of its description, `ok` or `failed`; exit 1 when one failed).
 - `prover/`: verification's rungs 1 and 2 (SPEC.md section 8), in the new language, a package of its own until it joins the compiler. `next0 run next/prover` runs each part on sample terms beside z3. `GAPS.md` lists what the new compiler refused on the way.
   - `terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
   - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
@@ -33,7 +33,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
   - Untrusted, checked by it: `names` (terms written with names, the library's name table), `library` (connectives, equality's lemmas, natural numbers, lists), `rewrite` (normal forms and rewriting), `steps` (the proof steps of section 8.4 and `proven`), `linear_arithmetic` (the `arithmetic` procedure), `integers` (its lemmas), `main` (the tests).
   - `GAPS.md`: what the new compiler refused or got wrong on the way.
 - `core/`: the interim core library in the new language (section 12.1's modules): `Int`, `Real`, the machine integers and two floats with their operators and conversions, the refinements of 12.2, the collections and strings. A built-in the language can't express yet is declared `?primitive`.
-- `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`.
+- `tools/run-examples.sh`: builds `next`, then builds and runs each program of `examples/run` and compares its output with its `expected.txt`, its exit code with its `exit-code.txt`, and what `next test` prints for it with its `expected-tests.txt`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line).
   - The binary format of section 4:
     - `bytes`: the primitives of 4.1, a writer and a reader each, with the laws that reading gives back what a buffer holds.
