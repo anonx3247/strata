@@ -1,7 +1,7 @@
 Point { x: 1, y: 2 }
 Point { x: 4, y: 2 }
 6
-Line { from: Point { x: 1, y: 2 }, to: Point { x: 4, y: 2 }, label: "line" }
+Line { source: Point { x: 1, y: 2 }, to: Point { x: 4, y: 2 }, label: "line" }
 9
 line: Point { x: 1, y: 2 } -> Point { x: 4, y: 2 }
 true

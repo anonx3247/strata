@@ -8,7 +8,7 @@ type Expr =
 type Sum = { left: Int, right: Int, at: Span }
 
 /// Where a sum is in its text.
-type Span = { from: Int, to: Int }
+type Span = { source: Int, to: Int }
 
 fn main(console: Console) {
   match parse("1+2") {
@@ -30,7 +30,7 @@ fn sum(s: String) -> Option[Expr] {
     [a, b] => Some(Sum {
       left: number(a)?,
       right: number(b)?,
-      at: Span { from: 0, to: byte_len(s) },
+      at: Span { source: 0, to: byte_len(s) },
     }),
     _ => None,
   }
@@ -82,7 +82,7 @@ fn value_of(l: Lit) -> Int {
 }
 
 test "a sum parses" {
-  assert parse("1+2") == Some(Sum { left: 1, right: 2, at: Span { from: 0, to: 3 } })
+  assert parse("1+2") == Some(Sum { left: 1, right: 2, at: Span { source: 0, to: 3 } })
 }
 
 --- exit 0
