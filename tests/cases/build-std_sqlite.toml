@@ -20,7 +20,7 @@ golden = "tests/data/build/expected/std_sqlite.out"
 
 [[step]]
 strata = ["run", "main.strata"]
-golden = "tests/data/build/expected/std_sqlite.out"
+golden = "tests/data/build/expected/std_sqlite-run.out"
 
 [[step]]
 strata = ["--file", "main.strata", "test"]

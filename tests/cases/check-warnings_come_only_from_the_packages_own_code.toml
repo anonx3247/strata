@@ -1,0 +1,47 @@
+# Warnings are about the code being checked: a package that uses std gets
+# none of std's or core's (std's own definitions shadow core names, and
+# `build` verifies std for its library), only its own. Its `Task` shadows
+# core's, and `check`, `verify` and `build` each say so. (A fresh cache:
+# `build` makes std's library, verifying std.)
+
+[[step]]
+strata = ["init"]
+
+[[step]]
+save = "main.strata"
+text = '''
+use std.json
+use std.collections
+
+/// A unit of work in a queue.
+pub type Task = { item: Int }
+
+fn main() {
+  t := Task { item: 3 }
+  _s := collections.sorted_set([2, 1])
+  print(json.quote("hi"))
+  print(t.item)
+}
+'''
+
+[[step]]
+strata = ["check"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["warning: in `Task`: `Task` shadows core's `core.task.Task`; core's is now written by its path"]
+lacks = ["in `std.", "in `core."]
+
+[[step]]
+strata = ["verify"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["warning: in `Task`: `Task` shadows core's `core.task.Task`; core's is now written by its path"]
+lacks = ["in `std.", "in `core."]
+
+[[step]]
+strata = ["build", "-o", "prog"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["warning: in `Task`: `Task` shadows core's `core.task.Task`; core's is now written by its path"]
+lacks = ["in `std.", "in `core."]
+
+[[step]]
+run = ["./prog"]
+stdout = "\"hi\"\n3\n"

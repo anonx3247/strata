@@ -22,7 +22,7 @@ golden = "tests/data/build/expected/task-copies.out"
 
 [[step]]
 strata = ["run", "copies.strata"]
-golden = "tests/data/build/expected/task-copies.out"
+golden = "tests/data/build/expected/task-copies-run.out"
 
 [[step]]
 save = "lend.strata"
