@@ -62,7 +62,12 @@ pub type NonEmptyString = String where byte_len(it) > 0
 
 /// Two texts, one after the other: what the backend builds a value's structural text with.
 pub fn joined_pair(_first: String, _second: String) -> String {
-  join([_first, _second], "")
+  first := length_of(_first)
+  second := length_of(_second)
+  joined := runtime_text_new(first + second)
+  _ := runtime_copy_bytes(runtime_text_address(joined), bytes_of(_first), first)
+  _ := runtime_copy_bytes(runtime_text_address(joined) + first, bytes_of(_second), second)
+  value_of(joined)
 }
 
 /// Every part, one after the other.
@@ -283,7 +288,7 @@ fn shifted(_text: String, _low: s64, _high: s64, _shift: s64) -> String {
 
 impl Add for String {
   fn add(self, other: String) -> String {
-    join([self, other], "")
+    joined_pair(self, other)
   }
 }
 

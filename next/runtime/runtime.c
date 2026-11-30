@@ -17,6 +17,8 @@
 typedef int64_t word;
 typedef __int128 wide;
 
+static int count_sites;
+static void list_sites(void);
 static int started_argc;
 static char **started_argv;
 
@@ -47,6 +49,10 @@ void strata_start(int argc, char **argv) {
   started_argv = argv;
   stack_t alternate = {.ss_sp = fault_stack, .ss_size = sizeof fault_stack, .ss_flags = 0};
   sigaltstack(&alternate, NULL);
+  if (getenv("STRATA_ALLOCATIONS")) {
+    count_sites = 1;
+    atexit(list_sites);
+  }
   stack_top = (char *)&argc;
   struct sigaction action = {0};
   action.sa_sigaction = on_fault;
@@ -76,9 +82,55 @@ static void fail(const char *message) {
 static char *region;
 static size_t region_left;
 
+// With STRATA_ALLOCATIONS set, the bytes allocated by each calling routine are
+// counted and the largest are listed on standard error when the program ends.
+#include <dlfcn.h>
+#define SITES 65536
+static void *site_address[SITES];
+static uint64_t site_bytes[SITES], site_count[SITES];
+
+static void note_site(void *address, size_t bytes) {
+  void *key = address;
+  size_t at = ((uintptr_t)key >> 2) % SITES;
+  while (site_address[at] && site_address[at] != key) at = (at + 1) % SITES;
+  site_address[at] = key;
+  site_bytes[at] += bytes;
+  site_count[at]++;
+}
+
+static void list_sites(void) {
+  uint64_t total = 0;
+  for (size_t at = 0; at < SITES; at++) total += site_bytes[at];
+  // the call sites of one routine are added up at its first site
+  for (size_t at = 0; at < SITES; at++) {
+    Dl_info info;
+    if (!site_bytes[at] || !dladdr(site_address[at], &info) || !info.dli_saddr) continue;
+    for (size_t other = 0; other < at; other++) {
+      Dl_info first;
+      if (site_bytes[other] && dladdr(site_address[other], &first) && first.dli_saddr == info.dli_saddr) {
+        site_bytes[other] += site_bytes[at];
+        site_count[other] += site_count[at];
+        site_bytes[at] = 0;
+        break;
+      }
+    }
+  }
+  fprintf(stderr, "allocated %llu MB in all; the routines that allocated most:\n", (unsigned long long)(total >> 20));
+  for (int rank = 0; rank < 30; rank++) {
+    size_t best = 0;
+    for (size_t at = 0; at < SITES; at++) if (site_bytes[at] > site_bytes[best]) best = at;
+    if (!site_bytes[best]) break;
+    Dl_info info;
+    const char *name = dladdr(site_address[best], &info) && info.dli_sname ? info.dli_sname : "?";
+    fprintf(stderr, "%8llu MB %10llu blocks  %s\n", (unsigned long long)(site_bytes[best] >> 20), (unsigned long long)site_count[best], name);
+    site_bytes[best] = 0;
+  }
+}
+
 // `words` zeroed words, never freed.
 word strata_allocate(word words) {
   size_t bytes = (size_t)(words < 1 ? 1 : words) * 8;
+  if (count_sites) note_site(__builtin_return_address(0), bytes);
   if (bytes > region_left) {
     size_t chunk = bytes > ((size_t)1 << 26) ? bytes : ((size_t)1 << 26);
     region = calloc(1, chunk);
@@ -878,4 +930,19 @@ word strata_utf8_fault(word text) {
     at += more + 1;
   }
   return -1;
+}
+
+// The next line of standard input without its end, or 0 at the end.
+word strata_read_line(void) {
+  char *line = NULL;
+  size_t room = 0;
+  ssize_t length = getline(&line, &room, stdin);
+  if (length < 0) {
+    free(line);
+    return 0;
+  }
+  if (length > 0 && line[length - 1] == '\n') length--;
+  word text = text_of(line, (size_t)length);
+  free(line);
+  return text;
 }
