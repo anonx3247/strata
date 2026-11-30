@@ -548,7 +548,6 @@ stdout = '''
     input:   Item { name: "", qty: 0 }, -1
     constructing `Item`: Item.qty: -1 does not satisfy `Natural` (where it >= 0) (stack: Item.restock)
 ✓ Color.to_json            proven (nothing to check)
-    may not terminate: it calls `to_json_at`, which may not terminate
 ✓ Color.to_json_at         proven (nothing to check)
 ✓ Color.from_json_at       proven (nothing to check)
     may not terminate: it calls `std.json.tag_of`, which may not terminate

@@ -37,6 +37,5 @@ true
 Ok([Row { values: ["kept"] }])
 true
 Err(CantOpen { path: "no/such/folder/items.db", message: "unable to open database file" })
-warning: in `count`: `count` shadows core's `core.builtins.count`; core's is now written by its path
 
 --- exit 0

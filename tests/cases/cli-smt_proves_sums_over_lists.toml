@@ -76,8 +76,8 @@ has = [
   "✓ halves                   proven (1 check)",
   "✓ bounded                  proven (1 check)",
   "✓ counted                  proven (1 check)",
-  "✓ total                    proven (1 check)",
-  "✓ add_line                 proven (2 checks)",
+  "✓ total                    proven (3 checks)",
+  "✓ add_line                 proven (4 checks)",
   "✗ wrong_cut                Ensures violation",
   "postcondition of `wrong_cut` violated: ensures it <= sum(xs)",
 ]
