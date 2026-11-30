@@ -1,0 +1,105 @@
+# Lab trial 21's follow-up (SPEC.md section 6.4): under STRATA_TYPES_6=roles
+# `view` leaves a constructor out where the type expected there decides it,
+# except for a name also used in its own role in the function (`IntLit(n)`
+# in `int_expr`, where `n` is compared as an `Int`), and `edit` puts the
+# constructors back, so the text reads back as the stored tree. A clash
+# (`Var` and `StrLit` both take a `String`) keeps the constructor at that
+# place only. `=branches` shows a sum's constructor in every branch when one
+# branch shows it. Without the flag, the text doesn't check.
+
+[[step]]
+write = "q/strata.toml"
+text = 'name = "q"'
+
+[[step]]
+module = "a"
+into = "$TMP/q/"
+text = '''
+pub type Expr = | IntLit(Int) | BigIntLit(String) | StrLit(String) | Var(String) | Neg(Expr) | Call { callee: Expr, args: List[Expr] }
+
+pub fn int_expr(n: Int) -> Expr {
+  if -(1 << 62) <= n && n < 1 << 62 {
+    IntLit(n)
+  } else {
+    BigIntLit(to_string(n))
+  }
+}
+
+pub fn sign(n: Int) -> Expr {
+  if n < 0 {
+    Neg(IntLit(0 - n))
+  } else {
+    IntLit(n * 2)
+  }
+}
+
+pub fn my_call(e: Expr) -> Expr {
+  Call { callee: Var("f"), args: [e, IntLit(3), Neg(IntLit(4))] }
+}
+
+pub fn uses() -> Expr {
+  x := 55
+  let y: Expr = IntLit(56)
+  my_call(IntLit(x))
+}
+
+pub fn real(e: Expr) -> Expr {
+  match e {
+    IntLit(n) => Call { callee: Var("real"), args: [IntLit(n), IntLit(1)] },
+    _ => e,
+  }
+}
+
+pub fn opt(n: Int) -> Option[Expr] {
+  Some(IntLit(n + 1))
+}
+'''
+
+[[step]]
+env = { STRATA_TYPES_6 = "roles" }
+strata = ["--file", "q", "view", "a"]
+capture = "roles.st"
+has = [
+  "    IntLit(n)\n  } else {\n    BigIntLit(to_string(n))",
+  "    Neg(0 - n)\n  } else {\n    n * 2\n",
+  "Call { callee: Var(\"f\"), args: [e, 3, Neg(4)] }",
+  "  let y: Expr = 56\n  my_call(x)",
+  "IntLit(n) => Call { callee: Var(\"real\"), args: [n, 1] }",
+  "  Some(n + 1)",
+]
+
+[[step]]
+env = { STRATA_TYPES_6 = "roles" }
+strata = ["--file", "q", "edit", "a"]
+from_tmp = "roles.st"
+has = ["no changes: every definition given is as stored"]
+
+[[step]]
+env = { STRATA_TYPES_6 = "branches" }
+strata = ["--file", "q", "view", "a"]
+capture = "branches.st"
+has = ["    Neg(0 - n)\n  } else {\n    IntLit(n * 2)\n"]
+
+[[step]]
+env = { STRATA_TYPES_6 = "branches" }
+strata = ["--file", "q", "edit", "a"]
+from_tmp = "branches.st"
+has = ["no changes: every definition given is as stored"]
+
+[[step]]
+strata = ["--file", "q", "edit", "a"]
+from_tmp = "roles.st"
+fails = true
+has = ["error in a.uses: call to `a.my_call`, argument 1: expected `a.Expr`, found `Int`"]
+
+[[step]]
+env = { STRATA_TYPES_6 = "roles" }
+dir = "q"
+strata = ["check"]
+has = [
+  "left-out role-kept a.int_expr/0.1",
+  "left-out site a.int_expr/0.2: ambiguous a.BigIntLit a.Expr clash",
+  "left-out site a.opt/0: drop Some Option distinct",
+  "left-out read back role: 7 of 7 definitions as stored",
+  "left-out read back branches: 7 of 7 definitions as stored",
+]
