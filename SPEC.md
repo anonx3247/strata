@@ -481,6 +481,86 @@ function_type = "(" [ param_group { "," param_group } ] ")" "->" type ;
 
 ### 2.5 Expressions and precedence
 
+The whole expression grammar, from the loosest form to the tightest. Section 2.4 gives `type`, section 2.6 `argument`, section 2.8 `block` and `statement`, section 2.9 the handlers' forms, section 8.4 `proof`.
+
+```ebnf
+expression   = iff ;
+iff          = implies [ "<=>" implies ] ;
+implies      = disjunction [ "==>" implies ] ;
+disjunction  = conjunction { "||" conjunction } ;
+conjunction  = comparison { "&&" comparison } ;
+comparison   = piped [ ( "==" | "!=" ) piped
+                     | less piped { less piped } | greater piped { greater piped }
+                     | "is" pattern ] ;
+less         = "<" | "<=" ;
+greater      = ">" | ">=" ;
+piped        = range { "|>" range } ;
+range        = bit_or [ ( ".." | "..=" ) bit_or ] | ".." bit_or | bit_or ".." ;
+bit_or       = bit_xor { "|" bit_xor } ;
+bit_xor      = bit_and { "^" bit_and } ;
+bit_and      = shift { "&" shift } ;
+shift        = additive { ( "<<" | ">>" ) additive } ;
+additive     = multiplicative { ( "+" | "-" ) multiplicative } ;
+multiplicative = prefix { ( "*" | "/" | "%" ) prefix } ;
+prefix       = ( "-" | "!" | "mut" ) prefix | power ;
+power        = postfix [ "**" prefix ] ;
+postfix      = primary { "(" [ argument { "," argument } [ "," ] ] ")"
+                       | "[" expression { "," expression } "]"
+                       | "." identifier | "." digits
+                       | "!" | "?"
+                       | ( "except" | "or" ) handler } ;
+handler      = block | "{" { pattern "=>" expression "," } "}" | identifier block
+             | tight | "break" | "continue" | "return" ;
+tight        = primary { "(" [ argument { "," argument } ] ")" | "[" expression "]"
+                       | "." identifier | "." digits } | "-" number ;
+primary      = literal | identifier | "self" | "Self" | "it" | "?" identifier
+             | "(" expression ")" | "(" expression ":" type ")" | tuple
+             | list | comprehension | record | collection
+             | block | if | match | lambda
+             | "return" [ expression ] | "break" [ expression ] | "continue"
+             | "comptime" postfix | "old" postfix | "await" postfix
+             | spawn | "scope" block | select | race
+             | "arena" block | "frozen" expression "as" identifier block
+             | "mock" type [ "with" ( "model" | "random" ) ] ;
+literal      = number | string | raw_string | f_string | "true" | "false" ;
+tuple        = "(" ")" | "(" expression "," [ expression { "," expression } [ "," ] ] ")" ;
+list         = "[" [ expression { "," expression } [ "," ] ] "]" ;
+comprehension = "[" expression for_clause { for_clause } [ "where" expression ] "]" ;
+for_clause   = "for" pattern "in" expression ;
+record       = [ named_type ] "{" [ field_value { "," field_value } [ "," ] ] "}" ;
+field_value  = identifier [ ":" expression ] | "..." expression ;
+collection   = "Dict" "{" [ entry { "," entry } [ "," ] ] "}"
+             | "Dict" "{" entry for_clause { for_clause } [ "where" expression ] "}"
+             | "Set" "{" [ expression { "," expression } [ "," ] ] "}" ;
+entry        = expression ":" expression ;
+if           = "if" expression block { "else" "if" expression block } [ "else" block ] ;
+match        = "match" expression [ "as" identifier ] "{" { arm "," } "}" ;
+arm          = pattern [ "where" expression ] "=>" expression
+             | "where" expression "=>" expression ;
+lambda       = lambda_params "->" expression ;
+lambda_params = identifier | "(" [ lambda_param { "," lambda_param } ] ")" ;
+lambda_param = [ "mut" | "cap" ] identifier [ ":" type ] ;
+spawn        = [ "supervised" ] "spawn" [ "(" identifier ":" expression { "," identifier ":" expression } ")" ] expression ;
+select       = "select" "{" { expression [ "as" pattern ] "=>" expression "," } "}" ;
+race         = "race" "{" { [ "supervised" ] expression [ "as" pattern ] "=>" expression "," } "}" ;
+pattern      = alternative { "|" alternative } ;
+alternative  = "_" | [ "mut" ] identifier | literal | "-" number
+             | identifier ":" type
+             | named_type [ "(" [ pattern { "," pattern } ] ")" | "{" field_patterns "}" ]
+             | "(" [ pattern { "," pattern } ] ")"
+             | "[" [ pattern { "," pattern } ] [ "," ".." [ identifier ] ] "]"
+             | "{" field_patterns "}" ;
+field_patterns = [ identifier [ ":" pattern ] { "," identifier [ ":" pattern ] } ] [ "," ".." ] ;
+place        = identifier { "." identifier | "[" expression { "," expression } "]" } ;
+```
+
+- A comparison's operands are `piped`, so a comparison is never an operand of another without parentheses; `less` chains and `greater` chains are the one form that reads several.
+- In the head of `if`, `while`, `match` and `for` (between the keyword and its block), `record` and the `named_type { … }` pattern are not read: `{` starts the block (below).
+- `identifier ":" type` in a pattern tests the value's type and binds it narrowed (`e: NotFound`). In a `record`, `identifier ":"` is a field.
+- A `where` arm is a pattern, not a guard: it narrows like one (section 6.5). `match e as name { … }` names the matched value, which `where` conditions and bodies read.
+- A handler's `identifier block` is the binding form only for a lowercase identifier; an uppercase one is a `tight` value followed by a block (section 2.9).
+- `return`, `break` and `continue` with a value are `primary` here, but as a handler's operand only the bare jumps are allowed.
+
 From tightest to loosest (17 levels):
 
 | level | forms | associativity |
@@ -510,7 +590,7 @@ From tightest to loosest (17 levels):
 - **Chained comparisons.** `a < b <= c` means `a < b && b <= c`, with `b` evaluated once. A chain uses `<` and `<=` only, or `>` and `>=` only; `a < b > c`, and any chain with `==`, `!=` or `is`, is an error. ⇒ `And` of the comparisons, with the middle operand bound first when it isn't a name or a literal.
 - `(e: T)` checks `e` against `T`. It is no node: it sets `e`'s type.
 - A call's `(` and an index's `[` must touch what comes before them (section 1.10), and so must a postfix `!` or `?`.
-- `x[a, b]` is one form whatever `x` is. `elaborate` makes it a `TypeApplication` when `x` names a type or a type function (`Matrix[3, 4]`), and a call of `Index` when `x` is a value (`m[3, 4]`). That is name resolution, not typing: what a name refers to is known before any type is. The naming conventions (section 5.6) show it to a reader too: types are capitalised, and the lowercase machine types take no arguments.
+- `x[a, b]` is one form whatever `x` is. `elaborate` makes it a `TypeApplication` when `x` names a type or a type function (`Matrix[3, 4]`), and a call of `Index` when `x` is a value. Several indices are one tuple key: `m[3, 4]` is `Index.at(m, (3, 4))`, and `grid[r, 1..]` passes a tuple of an integer and a range, as NumPy's arrays take them. That is name resolution, not typing: what a name refers to is known before any type is. The naming conventions (section 5.6) show it to a reader too: types are capitalised, and the lowercase machine types take no arguments.
 - `old e` and `comptime e` take a whole level-2 expression, handlers included: `old len(x)` is `old (len(x))`, and `comptime m.name or ""` is `comptime (m.name or "")`.
 
 **Operators are calls** of core's traits (section 12):
@@ -1009,7 +1089,7 @@ with {
 
 type FieldPattern = { field: Key, pattern: Pattern }
 
-type Arm = { pattern: Pattern, guard: Option[Expression], body: Expression }
+type Arm = { pattern: Pattern, condition: Option[Expression], body: Expression }
 ```
 
 Examples:
@@ -1429,7 +1509,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | a function's `Parameter` | its contracts and its body |
 | a `Lambda`'s `Parameter` | the lambda's body |
 | a `Binding` in a `Bind` | the statements after the `Bind` in its block, and the block's result |
-| a `Binding` in an `Arm`'s pattern | the arm's guard and body |
+| a `Binding` in an `Arm`'s pattern | the arm's `where` condition and body |
 | a `Binding` in a `For`'s pattern | the loop's invariants and body |
 | a `Binding` in an `Is` pattern | the right side of an `And` or `Implies` whose left side is the `Is`, and the `then` of an `If` whose condition it is |
 | `it` in a `Refinement` | the refinement's predicate |
@@ -1584,7 +1664,7 @@ Each type parameter of a type definition gets a variance, computed when the type
 - After an `if` one of whose branches always leaves the block (`return`, `break`, `continue`, a panic), the variable keeps the type the other branch narrowed it to, for the rest of the block: after `if !(s is Circle) { return }`, `s` is a `Circle`.
 - `!(x is V)` narrows the other way: in its true part, `x` has its type without `V`.
 - Narrowing ends at the first assignment to the variable, wherever it is narrowed: in a branch or after an exit, it holds up to that assignment and not after.
-- Every `match` covers every value of its subject's type: each member of a sum, each atom, each value of a refinement's base the patterns leave. A `match` that doesn't is an error listing what is missing. An arm with a guard covers nothing for this count. An arm no value can reach is an error.
+- Every `match` covers every value of its subject's type: each member of a sum, each atom, each value of a refinement's base the patterns leave. A `match` that doesn't is an error listing what is missing. An arm's `where` condition is a refinement of what its pattern matches (`Some(x) where x > 0`, or `where 3 <= it <= 5` alone, on the subject `it`): a condition comparing `it`, its length or a bound name with constants is counted exactly, and any other is left to `verify`, which proves some arm matches or reports a value none does. An arm no value can reach is an error.
 
 ### 6.6 Traits and impls
 
@@ -1750,7 +1830,7 @@ Evaluation is strict, and goes left to right in the order the text is written:
 - A chained comparison `a < b <= c` evaluates `a`, `b` and `c` once each, in that order, and stops at the first comparison that fails.
 - A record literal evaluates its `...r` base first, then its fields in the order they are written, which is the order the type declares them (section 2.7). A list, tuple or dict literal evaluates its elements in order.
 - A block runs its statements in order, then gives its last expression.
-- `if` evaluates its condition, then one branch. `match` evaluates its subject once, then tries the arms from the first: the first whose pattern matches and whose guard holds runs.
+- `if` evaluates its condition, then one branch. `match` evaluates its subject once, then tries the arms from the first: the first whose pattern matches and whose `where` condition holds runs.
 - A pipe evaluates its first call, then each step in turn.
 
 ### 7.2 Values and bindings
@@ -2887,7 +2967,7 @@ trait Hash: Eq {
 ```
 
 - **The operators:** `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Pow`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, written as section 2.5's table says. A binary one is declared `trait Add[Right = Self, Output = Self]`, so its `Right` and `Output` are `Self` unless an impl names them: `impl Mul[s64, Money] for Money` is `Money * s64` giving `Money`. A type has at most one impl of an operator trait per `Right`: `Output` is decided by `Self` and `Right`, so `x + 1` always has one meaning. `Neg` has one method, `neg(self) -> Self`.
-- `Index` is `[ ]` (section 2.5). A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
+- `Index` is `[ ]` (section 2.5). Its key may be any type: an integer, a string, a range, or a tuple of them, which several indices give (`m[i, j]`, `a[0, 1..3]`); a type implements `Index` once per key type it takes. A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
 - `Ord`'s `gt` and `ge` are written from `lt` and `le` the same way. `Eq`, `Hash`, `Debug` and `Display` have a structural impl for every type (section 6.6); `Ord` has none, and is written or derived.
 - A float's `Eq` and `Ord` are IEEE's, which with finite values only are an equivalence and a total order (section 7.3).
 
@@ -3014,3 +3094,126 @@ std is the package above core that programs import by `use std.…`. It is writt
 - `Random` and `SeededRandom` (std has no random source: session ids are the clock and a counter today).
 - Streaming HTTP responses: a response's body is `Bytes | Stream(Receiver[Bytes])`.
 - std's `lemmas` moves to core, next to the functions (section 12.6).
+
+## 14. Commands
+
+The `strata` command reads, changes, checks, proves, builds and runs code. This section says what each command does, and how it looks to a person at a terminal and to a program or an agent reading its output.
+
+### 14.1 At a terminal, and elsewhere
+
+Every command behaves in one of two ways, decided when it starts:
+
+- **At a terminal**: standard output is a terminal (and, for pickers and the editor, standard input too). Output is coloured and highlighted, long output goes through the pager, and a command missing its target opens a picker.
+- **Elsewhere**: a pipe, a redirect, an agent's shell. Output is plain text, never paged, and a missing target is an error saying what to give. Everything a command does at a terminal it also does elsewhere, with the same result: only the presentation differs.
+- `--json` on every command writes its result as JSON instead, for editors and agents.
+
+**Colour and highlighting.**
+- Code is syntax-highlighted wherever it is shown: `view`, `find`, `doc`, a counterexample's input, a hole's goal and context, a failed assertion, a diff. Capabilities, and the traits they implement, have a colour of their own.
+- Verdicts are coloured: proven green, refuted and failed red, fuzzed or unknown orange, a counterexample's input amber. Hashes are dim, holes yellow, removals in a diff red and additions green.
+- Colour is on at a terminal when `NO_COLOR` is unset and `TERM` isn't `dumb`. `FORCE_COLOR` turns it on anywhere.
+
+**The pager.**
+- Output meant for reading (`view`, `find`, `refs`, `doc`, `history`, `diff`, `holes`, the help) goes through the pager when it is taller than the terminal: taller than the terminal's whole height, not the space left below the prompt. Shorter output is printed as it is.
+- The pager is `$STRATA_PAGER`, else `$PAGER`, else `less -FRX`, which keeps colours. `--no-pager`, or `STRATA_PAGER=cat`, turns it off.
+- `check`, `verify`, `test`, `build` and `run` stream their results as they come and never page. `edit` never pages.
+
+**Pickers.**
+- `view`, `edit`, `find`, `refs`, `doc`, `history` and `tour`, given no target at a terminal, open a fuzzy picker over what they could act on. Typing narrows the list; Enter runs the command on the choice; Escape gives up (exit 130).
+- The picker is `fzf` with a preview pane when it is on the `PATH`, else a numbered list narrowed by typing. `STRATA_PICKER=off` turns pickers off, `=list` forces the list.
+- Each line holds what is matched: a name, its kind, its signature with its contracts, and its doc's first line, so typing any of them finds it.
+- The preview is the command's own output for that line, made by `strata pick-preview`, so any front end (fzf, an editor, the viewer) shows the same thing. Keys switch the preview where a command has several (below).
+- The pager starts after the pick, never before.
+
+**Exit codes.** 0 when there is nothing to report; 1 for findings (an error, a refuted or unproven obligation under `--require proven`, a failing test, a certificate that doesn't replay); 2 for a mistake in the command itself; 130 when a picker or the editor is given up.
+
+**Reader settings** live in `~/.config/strata/settings.toml`, never in a package: the notations of section 2.4, the indentation and the line width, `types` and `core` (section 2.10), colours, the pager. A command's flags override them for that command.
+
+### 14.2 Reading code
+
+**`view [SELECTOR]`** prints code as section 2.10 says.
+- The selector is a package (nothing), a module (`shop`), a definition (`shop.total`), a member or method (`Shape.Circle`, `Money.add`), or a binding (`sqlite`, section 11.2).
+- `-l`, `--level`: 0 a map of names and kinds, 1 interfaces (signatures, contracts, docs, laws' statements), 2 everything (the default for one definition). `-k`, `--kind`: `fn`, `type`, `trait`, `impl`, `law`, `test`, `extern`, comma-separated (`view shop -k law -l 1` lists a module's laws).
+- `--types`, `--core`, `--proofs` (loop clauses, `assert … by` and proofs, hidden otherwise), and each notation, as one-off settings.
+- With no selector at a terminal, the picker lists every definition. Its preview is the definition, then what it calls and what calls it; `ctrl-r` shows its uses, each inside the definition that makes it; `ctrl-t` the tests and laws that name it; `ctrl-v` the definition again. Enter prints the choice, through the pager.
+
+**`find [TEXT]`** finds names: definitions, members, fields and methods, in the package and its dependencies, bindings included. Each result is one line: name, kind, signature, doc's first line, and its place. With no text at a terminal it opens the picker over every name; the preview is the place shown as code with six lines around it.
+
+**`refs [NAME]`** lists every use of what `NAME` refers to, each shown inside the definition that makes it. `--used-by` lists the definitions instead. With no name at a terminal, a picker over every name, whose preview is its uses. At a terminal its results open in a picker too, one line per use, whose preview is the definition around that use, highlighted, with the use marked; Enter shows it through the pager.
+
+**`doc [SELECTOR]`** shows docs as a reader of the API wants them: a module's doc and its `pub` definitions' signatures and docs, then one definition's with its laws and examples. With no selector at a terminal, the picker lists every documented name; the preview is its doc.
+
+**`history [NAME]`** lists a definition's changes from git, newest first: an uncommitted change first, then each commit that changed it, with its hash, date, author, subject and structural diff. A commit that only re-encoded the file is skipped. `-n N` shows the last N; `--no-patch` one line per change, saying what changed in words (`body changed`, `doc changed`, `added`). With no name at a terminal, a picker over the definitions, then a second over that definition's changes, whose preview is the change's diff.
+
+**`diff [FROM] [TO]`** shows structural changes, definition by definition: what was added, removed, renamed, and each body's change as code. Renames are shown as renames, since ids say what they are.
+
+**`tour [FILE]`** walks through a change (the branch's, by default) page by page, in reading order, each page a definition's change with its context and verdicts. With no file at a terminal, a picker over the pages.
+
+### 14.3 Changing code
+
+**`edit [SELECTOR]`** is the one way code is written.
+- **Text piped in** (`strata edit shop < defs.st`): the definitions given replace those of the same names in the module, or are added, names matched in their own scopes (section 3.1). An import line given replaces that import.
+- **At a terminal, with nothing piped in**: the selected definitions open in `$VISUAL`, else `$EDITOR`, as text printed under the reader's settings. What is saved is the edit.
+  - With no selector, a picker lists the package, each module and each definition (preview: its text); Enter opens the editor on the choice.
+  - If the saved text doesn't check, the editor opens again on that text with the errors at the top as comments, each with its line. Saving the text unchanged, or quitting the editor without saving, gives up: nothing is written (exit 130).
+- Elsewhere with nothing piped in, `edit` is an error saying to pipe the definitions in, or to pass `--editor`.
+- **Writing.** `edit` parses, desugars and elaborates the whole change in memory, checks it with the module and everything that depends on it, and writes only if it checks, each file at once (a new file renamed over the old). Every command that changes code goes through this path.
+- **What it says.** Each warning shows the text as stored where `edit` stored something other than what was written: a `requires` made a refinement (section 2.3), a constructor left out, a reordered field refused with the order to write. Each definition, field or member removed is listed.
+- `--rm NAME` removes a definition; `edit` never removes one otherwise.
+
+**`rename OLD NEW`** changes one entry of a module's `names` (section 3.2). No code changes, and no other definition's hash. `rename` refuses a name taken in the scope, and a name that breaks section 5.6's conventions.
+
+**`move NAME MODULE`** gives a definition a new key in another module and rewrites every reference to it in the package.
+
+**`fix`** writes what the tools can find: loop invariants (section 8.3), contracts made refinements, unused capabilities removed (`--dead`), each shown as a diff and written through `edit`'s path.
+
+**`new NAME`** makes a package: its `strata.toml` and a `main` module.
+
+**`revert NAME [COMMIT]`** puts one definition back as it was before a commit changed it, through `edit`'s path, and shows the diff.
+
+### 14.4 Checking and proving
+
+**`check`** checks the package, or a selector: names, types, mutability, capabilities, the duty to close. It reports each error with its place, the code around it highlighted, and what to write instead where there is one.
+
+**`verify [SELECTOR]`** proves obligations (section 8) and streams one line per obligation as it is decided: its place, the condition, the verdict in its colour with the rung that gave it, and for a refuted one its counterexample as code. A law's line shows its `///` doc. It ends with the count per verdict.
+- `--rung static|z3|kernel`, `--require proven`, `--assumed` (lists every trusted contract), `--no-cache`, `--jobs N`.
+
+**`test [NAME]`** runs tests, each with its capabilities mocked (section 6.10) and its tasks on a seeded scheduler. It streams one line per test with its `///` doc. A failure shows the assertion, the values in it, the trace, and the seed; `--seed N` replays a failing order.
+
+**`holes`** lists the holes left in the package, each with its goal, the types in scope, and its place.
+
+### 14.5 Building and running
+
+**`build`** compiles the program to an executable. It verifies what changed first and leaves proven checks out (section 8). `--release` optimizes; `--certify` writes the certificate beside it (section 8.8).
+
+**`run [NAME] [ARGUMENTS]`** builds what is needed and runs `main`, or a function given its arguments as code, checked against its parameters' types. `--trace` shows each call and result. `--debug` turns `dbg` on (section 2.8). `--copies`, `--stalls` and `--memory` report copies made between tasks (section 9.6), calls that held a carrier (section 9.13), and memory per place.
+
+**`main`** is `fn main(…)`, taking the capabilities it needs (section 13.1) as `cap` parameters, and returning `()` or `Result[(), E]` with `E` an `Error`. The program exits with 0 when `main` returns, 1 when it returns an `Err` (its message and trace on standard error), and 2 on a panic or a deadlock (the report on standard error).
+
+### 14.6 Packages and git
+
+- **`setup-git`** makes git merge module files through **`merge-file`** (section 4.9) and show their diffs as `diff` does.
+- **`update`** moves git dependencies to their newest allowed commits and writes `strata.lock`; nothing else changes it (section 5.1).
+- **`check-certificate FILE`** rebuilds the program from its source, compares the executable's hash, and replays each proof (section 8.8), reporting each that doesn't.
+
+### 14.7 Laws
+
+Sketched, proven on the command's code.
+
+```strata
+// a command gives the same result at a terminal and elsewhere: only colour, paging and pickers differ
+law presentation_only(command: Command, input: Input)
+  holds strip_presentation(run_at_terminal(command, input)) == run_elsewhere(command, input)
+
+// edit writes only code that checks, and writes all of a change or none of it
+law edit_all_or_nothing(before: Package, text: String)
+  holds edit(before, text) is Err ==> files_after(before, text) == files(before)
+
+// a rename changes one name and no hash but the renamed definition's text hash
+law rename_one_entry(p: Package, old, new: Name, d: Definition)
+  holds code_hash(rename(p, old, new), d) == code_hash(p, d)
+
+// a picker, given up, changes nothing
+law picker_given_up(command: Command, p: Package)
+  requires picker_cancelled(command)
+  holds files_after_command(command, p) == files(p)
+```

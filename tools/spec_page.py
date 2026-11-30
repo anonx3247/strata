@@ -18,6 +18,7 @@ SECTIONS = [
     ("Foreign code", "draft"),
     ("Core library", "draft"),
     ("Standard library", "draft"),
+    ("Commands", "draft"),
 ]
 
 KEYWORDS = set("""fn type trait impl test law lemma extern pub use from as mock derive with
@@ -174,7 +175,7 @@ def strip(md):
 STYLE = """
 /* VOICE a reference document: calm, exact, built to be read end to end
    IDEA a standards document, numbered sections and ruled tables
-   PICTURE the thirteen sections as a strip, each marked drafted, next or waiting
+   PICTURE the fourteen sections as a strip, each marked drafted, next or waiting
    COLOUR white ground, near-black ink, one blue for links and drafted sections
    TYPE Figtree for text and headings, JetBrains Mono for code
    LAYOUT title and status across the top, the strip beneath, then one text column */
