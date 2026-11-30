@@ -1,0 +1,44 @@
+# smt: a type parameter with a structural bound (`[T: { id: Int, .. }]`) is
+# a record with the bound's fields and others no code names: two values
+# with the same `id` need not be equal
+[[step]]
+save = "d.strata"
+text = '''
+fn same[T: { id: Int, .. }](a: T, b: T) -> Bool
+  requires a.id == b.id
+  ensures it
+{
+  a == b
+}
+
+fn pick[T: { id: Int, .. }](a: T, b: T) -> T
+  requires a.id == b.id
+  ensures it == b
+{
+  a
+}
+
+fn id_of[T: { id: Int, .. }](a: T) -> Int
+  requires a.id > 0
+  ensures it > 0
+{
+  a.id
+}
+
+fn same_self[T: { id: Int, .. }](a: T) -> Bool ensures it {
+  a == a
+}
+'''
+
+[[step]]
+strata = ["--file", "d.strata", "verify", "--no-cache", "--no-race", "--obligations"]
+out = '''
+fn same
+  refuted ensures it
+fn pick
+  refuted ensures it == b
+fn id_of
+  proven ensures it > 0
+fn same_self
+  proven ensures it
+'''

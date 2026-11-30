@@ -5,7 +5,7 @@
 # back; verify proves each impl against the trait's contracts through its
 # abstraction (a faithful one proven, one keeping the last order refuted)
 # and code over the trait through the model alone; contracts naming a model
-# are assumed (checked with `--check-assumed`); `mock Db` runs the model; the
+# are checked at run time unless proven, like any other; `mock Db` runs the model; the
 # errors (an impl without a model, an unknown one, a model in a body)
 [[step]]
 strata = ["--file", "m.strata", "edit"]
@@ -109,7 +109,7 @@ has = [
   "✗ OneOrder.save            Ensures violation (found by the solver)",
   "postcondition of `OneOrder.save` violated: ensures self.orders() == old self.orders().with(id, o)",
   "✓ ship",
-  "None => it is Err && db.Db::orders() == old db.Db::orders(),\n} (assumed: not checked when the program runs)",
+  "None => it is Err && db.Db::orders() == old db.Db::orders(),\n}\n",
 ]
 
 [[step]]
@@ -121,10 +121,10 @@ Some(Order { item: "tea", shipped: true })
 '''
 
 [[step]]
-strata = ["--file", "m.strata", "test", "--check-assumed"]
+strata = ["--file", "m.strata", "test"]
 has = ["✓ the mock runs the model", "1 passed, 0 failed"]
 
-# an assumed contract naming a model is checked with `--check-assumed`
+# a contract naming a model that verify refutes is checked when the program runs
 [[step]]
 strata = ["--file", "m.strata", "edit"]
 text = '''
@@ -138,10 +138,6 @@ fn main() {
 
 [[step]]
 strata = ["--file", "m.strata", "run"]
-stdout = "None\n"
-
-[[step]]
-strata = ["--file", "m.strata", "run", "--check-assumed"]
 fails = true
 has = ["postcondition of `OneOrder.save` violated: ensures self.orders() == old self.orders().with(id, o)"]
 
@@ -240,7 +236,7 @@ has = [
   "postcondition of `Leaky.take` violated: ensures self.count() >= 0",
   "✓ Shelf.empty              proven (1 check)",
   "postcondition of `Leaky.empty` violated: ensures it.count() >= 0 (it = Leaky { n: -1 })",
-  "✓ take_two                 proven (1 check)",
+  "✓ take_two                 proven (5 checks)",
   "✓ never_negative           proven (1 check)",
 ]
 

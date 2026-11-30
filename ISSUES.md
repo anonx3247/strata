@@ -46,6 +46,7 @@ Direction: one traversal interface per tree type, generated; folds and rewrites 
 - `lower` in the checker and again in codegen recognises `Natural`, `Positive`, `Probability`, `NonEmpty` and others by spelling, before the program's own types.
 - Escape analysis and `unique` find callees by short name, so a local closure takes the summary of a global function with the same name.
 - Renaming a trait method renames every method of that name.
+- verify's `extern_reach` is over-approximate by method name: `std.orm.read_column.for.Todo` is "not run" because `Row.value` is taken for `Statement.value`; typed method calls in std's code would remove it.
 
 Direction: stable ids for every definition, variant, method and impl. Built-in types declared once in core, never named in the compiler.
 
@@ -90,6 +91,18 @@ Nothing flags a `requires` that can never hold (everything proven) or an `ensure
 
 Direction: vacuity checks in `verify`; spec changes shown apart from code in tours.
 
+### 21. Proofs need proof-shaped code
+
+examples/tasks needed proof-shaped code: an opaque predicate over a value merged at a branch join compares arrays (timeouts); an `assert` with no `by` sees a helper only by its contract; a call made only by its contract is a new value at each use; refinement validity is stated per term, not once per type; encode time dominates. The prover's coverage is partial: positions are lost through `filter` and `sort`, and floats, dicts and sets are partly modelled (BUGS.md lists the single gaps).
+
+Direction: open (not decided).
+
+### 22. Verification is slow and little is cached
+
+A loop's queries carry the whole function's context (2-4 MB, no cone across a pass), so loop proofs over dict models time out. The encode path still does per-line work: `piece`'s key lookups per line (index terms by key), `cone_in`, `keys_in`, `word_spans`, `command_heads`. cvc5 still runs as a process per script. Little of a run is cached (nothing of `--termination`, BUGS.md).
+
+Direction: open (not decided).
+
 ## Runtime and memory
 
 ### 11. One OS thread per task
@@ -100,13 +113,13 @@ Direction: a green-task scheduler, single-threaded first; every wait through one
 
 ### 12. Thread safety rests on one global flag
 
-Allocator safety depends on a flag only the task API sets; code running on other threads (`--lib` exports, C callbacks) uses the shared free lists unlocked. Arenas open when a task starts are never freed, and which arena receives allocations depends on that flag at call time. Senders are tracked per thread, not per value.
+Allocator safety depends on a flag only the task API sets; code running on other threads (`--lib` exports, C callbacks) uses the shared free lists unlocked. Arenas open when a task starts are never freed, and which arena receives allocations depends on that flag at call time. Senders are tracked per thread, not per value. The call stack and fault raising are still in C, not in core.rt (an open question).
 
 Direction: the runtime's invariants written as contracts on core.runtime's declarations, and one owner per allocator.
 
 ### 13. Values cost a word per field and a block per element
 
-Every field and every list slot takes 8 bytes: a `Bool` field is a word, a `List[U8]` uses 8 times its bytes, a `List` of records is a list of pointers to separate blocks. Trees are one block per node, and a name is a separate string block each time it appears.
+Every field and every list slot takes 8 bytes: a `Bool` field is a word, a `List[U8]` uses 8 times its bytes, a `List` of records is a list of pointers to separate blocks. Trees are one block per node, and a name is a separate string block each time it appears. A `mut` argument is decided to be passed by reference without overlap, but each goes through its own slot, copied in and out.
 
 Direction: fields and elements at their own size, `Array[T]` with records inline, an `Option` of a pointer as a nullable pointer, flat trees with interned names.
 
@@ -122,6 +135,12 @@ Strings from files, stdin, the environment, arguments and child processes are ne
 
 Direction: one boundary where bytes become text, returning a `Result`; a byte buffer type for everything else.
 
+### 23. Little crosses `extern c`
+
+An `extern c` result can't be refined (`-> I32 where it >= 0` "doesn't cross to C"; an `ensures it >= 0` is the way round it), and blobs don't cross `extern c`.
+
+Direction: open (not decided).
+
 ## Tools
 
 ### 16. Writing before checking
@@ -132,7 +151,7 @@ Direction: every command that changes code goes through one path: merge in memor
 
 ### 17. Edits reach outside the change
 
-Each edit runs `git add -A` on the package folder, may fetch git dependencies and rewrite `strata.lock`, and commits all of it. A pending change is blind to writes made outside `edit`, and `abort` reverts them silently. merge-file merges printed text and parses it back.
+Each edit runs `git add -A` on the package folder, may fetch git dependencies and rewrite `strata.lock`, and commits all of it. A pending change is blind to writes made outside `edit`, and `abort` reverts them silently. There is one pending change per package. Dependencies by git URL were planned with fetching, `strata.lock` and `strata update`; what compiler/deps builds differs from that plan (`strata update` is a test-internal command, BUGS.md). merge-file merges printed text and parses it back.
 
 Direction: an edit touches only its definitions; dependencies are fetched only on request; merges work on trees.
 
@@ -152,6 +171,22 @@ Direction: each std module owns one format fully, with its spec's edge cases as 
 
 ### 20. Missing pieces for real programs
 
-No terminal input beyond `read_line` (no text UI or game loop), no byte buffer, no path type or file handles, no dates or time zones, no deque, no Linux release.
+No terminal input beyond `read_line` (no text UI or game loop), no byte buffer, no path type or file handles, no dates or time zones, no deque, no Linux release. A release can't target WebAssembly. `strata run`'s subprocesses get no standard input, no environment changes, no streaming output and no timeout.
 
 Direction: the std work stream, in the order the rebuild's layers make each possible.
+
+## Language
+
+### 24. Reads and spreads the reference leaves out
+
+A dict can't be read as `d[k]` (docs/language-reference.md: "a dict key (`d[k]`, which can't be read either) can't be assigned"; `at` is declared for `List` only), and a record can't be spread into a builtin or a function stored in a variable.
+
+Direction: a language question, not decided.
+
+### 25. A sum's positional variant named like one of core's
+
+`type Outcome = Ok(Int) | Fail` makes `Ok(Int)` a member that is core's `Ok[Int]` (`resolve`, around `core.types_and_variants`), as the language reference documents for `type Answer = Some(Int) | None` ("is `Option[Int]`"). SPEC.md's "Core gives way" says a module may define a name core also has, and its sums declare named types in place (`Named` in a `SumType`), which would make `Ok(Int)` the program's own variant. Which reading holds is undecided; a program can't have a positional variant `Ok` or `Some` of its own until it is. (From BUGS.md, core-types-by-path-2 PR; moved by the full-names-2 PR.)
+
+### 26. A trait's methods as names of its module
+
+A trait's methods are names of the module that declares the trait (`resolve.names_of`, the `TraitDef` arm): `describe(p)` calls `Describe.describe`, `from m use describe` imports it, and `from m use Describe` imports the trait's methods with it. SPEC.md names a method only after a value (`p.describe()`) or its trait (`Describe.describe(p)`), and the language reference says `handle(app, req)` calls a function, not a method. Whether trait methods stay callable and importable as functions is undecided; making them not would need every such call in std, the compiler and the examples rewritten. (From BUGS.md, review front-end; moved by the full-names-2 PR.)
