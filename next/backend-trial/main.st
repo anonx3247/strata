@@ -1,9 +1,9 @@
 //! A trial of the backend's lower half: a program built by hand in the mid-level IR, printed as LLVM IR to the file named by the first argument.
 
 use mir.{
-  Program, Extern, well_formed, Word, Bit,
-  TextAddress, Arithmetic, Compare, ReadSlot, WriteSlot, Call, Load,
-  WrappingAdd, LessOrEqualSigned, Jump, Branch, Return,
+  Program, ForeignFunction, well_formed, Word, Bit,
+  TextAddress, WordArithmetic, Compare, ReadSlot, WriteSlot, CallNamed, Load,
+  WrappingAdd, LessOrEqualSigned, Jump, Branch, ReturnValue,
 }
 use mir_builder.{Builder, new_builder, emit, word, effect, constant, new_block, new_slot, end_block, finish}
 use llvm_text.llvm_text
@@ -27,24 +27,24 @@ fn sample() -> Program {
   end_block(mut b, Branch { condition: more, then: body, otherwise: after }, body)
   so_far := word(mut b, ReadSlot { slot: sum })
   now := word(mut b, ReadSlot { slot: counter })
-  added := word(mut b, Arithmetic { operator: WrappingAdd, left: so_far, right: now })
+  added := word(mut b, WordArithmetic { operator: WrappingAdd, left: so_far, right: now })
   effect(mut b, WriteSlot { slot: sum, value: added })
   step := constant(mut b, 1)
-  next := word(mut b, Arithmetic { operator: WrappingAdd, left: now, right: step })
+  next := word(mut b, WordArithmetic { operator: WrappingAdd, left: now, right: step })
   effect(mut b, WriteSlot { slot: counter, value: next })
   end_block(mut b, Jump { block: head }, after)
   text := word(mut b, TextAddress { text: 0 })
   sixteen := constant(mut b, 16)
-  bytes := word(mut b, Arithmetic { operator: WrappingAdd, left: text, right: sixteen })
+  bytes := word(mut b, WordArithmetic { operator: WrappingAdd, left: text, right: sixteen })
   length := word(mut b, Load { address: text, offset: 1 })
   output := constant(mut b, 1)
-  _ := word(mut b, Call { function: "strata_write", arguments: [output, bytes, length] })
+  _ := word(mut b, CallNamed { function: "strata_write", arguments: [output, bytes, length] })
   total := word(mut b, ReadSlot { slot: sum })
   dead := new_block(mut b)
-  end_block(mut b, Return { value: total }, dead)
+  end_block(mut b, ReturnValue { value: total }, dead)
   Program {
     functions: [finish(b)],
-    externs: [Extern { name: "strata_write", parameters: [Word, Word, Word], result: Word }],
+    externs: [ForeignFunction { name: "strata_write", parameters: [Word, Word, Word], result: Word }],
     texts: ["summed \"1\" to 10\n"],
     entry: "start",
   }

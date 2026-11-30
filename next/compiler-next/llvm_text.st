@@ -1,12 +1,12 @@
 //! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i1` or nothing.
 
 use mir.{
-  Program, Function, Block, Instruction, Operation, Terminator, ValueType, Extern, Signature, signature_of,
+  Program, Routine, BasicBlock, Instruction, Operation, Terminator, ValueType, ForeignFunction, Signature, signature_of,
   ArithmeticOperator, Comparison, Word, Bit, Nothing,
   WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned,
   Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned,
-  Constant, TextAddress, FunctionAddress, Arithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, Call, CallAddress, Dup, Drop,
-  Jump, Branch, Return, ReturnNothing, Unreachable,
+  WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress, Dup, Drop,
+  Jump, Branch, ReturnValue, ReturnNothing, Unreachable,
 }
 
 fn type_text(_type: ValueType) -> String {
@@ -87,7 +87,7 @@ fn arguments_text(_arguments: List[Int], _types: List[ValueType]) -> String {
 fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: List[String]) {
   name := value_name(_instruction.defines)
   match _instruction.operation {
-    Constant { value } => {
+    WordConstant { value } => {
       mut lines.push(f"  {name} = add i64 0, {value}")
     },
     TextAddress { text } => {
@@ -96,7 +96,7 @@ fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: Li
     FunctionAddress { function } => {
       mut lines.push(f"  {name} = ptrtoint ptr {global_name(function)} to i64")
     },
-    Arithmetic { operator, left, right } => {
+    WordArithmetic { operator, left, right } => {
       mut lines.push(f"  {name} = {operator_text(operator)} i64 {value_name(left)}, {value_name(right)}")
     },
     Compare { comparison, left, right } => {
@@ -124,7 +124,7 @@ fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: Li
     SlotAddress { slot } => {
       mut lines.push(f"  {name} = ptrtoint ptr %s{slot} to i64")
     },
-    Call { function, arguments } => {
+    CallNamed { function, arguments } => {
       taken := match signature_of(_program, name: function) {
         Some(signature) => signature.parameters,
         None => [],
@@ -153,14 +153,14 @@ fn end_line(_end: Terminator, _result: ValueType) -> String {
   match _end {
     Jump { block } => f"  br label %b{block}",
     Branch { condition, then, otherwise } => f"  br i1 {value_name(condition)}, label %b{then}, label %b{otherwise}",
-    Return { value } => f"  ret {type_text(_result)} {value_name(value)}",
+    ReturnValue { value } => f"  ret {type_text(_result)} {value_name(value)}",
     ReturnNothing => "  ret void",
     Unreachable => "  unreachable",
   }
 }
 
 /// The LLVM lines of a function: its slots, then each block.
-fn function_lines(_program: Program, _function: Function, mut lines: List[String]) {
+fn function_lines(_program: Program, _function: Routine, mut lines: List[String]) {
   mut parameters: List[String] = []
   mut own := 0
   for parameter in _function.parameters {
@@ -186,7 +186,7 @@ fn function_lines(_program: Program, _function: Function, mut lines: List[String
   mut lines.push("")
 }
 
-fn extern_line(_extern: Extern) -> String {
+fn extern_line(_extern: ForeignFunction) -> String {
   mut parameters: List[String] = []
   for parameter in _extern.parameters {
     mut parameters.push(type_text(parameter))

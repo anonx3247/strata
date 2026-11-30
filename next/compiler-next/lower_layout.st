@@ -1,0 +1,160 @@
+//! Where the parts of a definition sit among its nodes (SPEC.md sections 3.1 and 4.4): the indices lowering needs before it walks a body.
+
+use tree.{
+  Definition, Expression, Parameter, TypeParameter, Contract,
+  Function, Impl, TypeDefinition, Constant, Test, Law,
+}
+use walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ContractNode}
+
+/// A function among its definition's nodes: the node of each type parameter (an impl's first, then its own) and of each parameter, the first node of each parameter's default (-1 with none) and of each contract, and the first node of its body.
+pub type FunctionLayout = {
+  pub type_parameters: List[Int],
+  pub parameters: List[Int],
+  pub defaults: List[Int],
+  pub contracts: List[Int],
+  pub body: Int,
+}
+
+/// The parts of a function's interface.
+pub type Interface = {
+  pub type_parameters: List[TypeParameter],
+  pub parameters: List[Parameter],
+  pub result: Expression,
+  pub contracts: List[Contract],
+  pub body: Expression?,
+}
+
+/// The node of each type parameter that starts at `start`, and the index after them.
+fn type_parameter_nodes(_type_parameters: List[TypeParameter], _start: Int, mut _nodes: List[Int]) -> Int {
+  mut next := _start
+  for type_parameter in _type_parameters {
+    next += size(TypeParameterNode(type_parameter))
+    mut _nodes.push(next - 1)
+  }
+  next
+}
+
+/// A function's interface laid out from `start`, its body left at -1; the index after the function's own node.
+fn lay_interface(_interface: Interface, _outer: List[Int], _start: Int, mut _layouts: List[FunctionLayout]) -> Int {
+  mut type_parameters := _outer
+  mut next := type_parameter_nodes(_interface.type_parameters, _start, mut type_parameters)
+  mut parameters: List[Int] = []
+  mut defaults: List[Int] = []
+  for parameter in _interface.parameters {
+    if parameter.default is Some {
+      mut defaults.push(next + size(ExpressionNode(parameter._type)))
+    } else {
+      mut defaults.push(-1)
+    }
+    next += size(ParameterNode(parameter))
+    mut parameters.push(next - 1)
+  }
+  next += size(ExpressionNode(_interface.result))
+  mut contracts: List[Int] = []
+  for contract in _interface.contracts {
+    mut contracts.push(next)
+    next += size(ContractNode(contract))
+  }
+  mut _layouts.push(FunctionLayout { type_parameters, parameters, defaults, contracts, body: -1 })
+  next + 1
+}
+
+fn body_size(_body: Expression?) -> Int {
+  match _body {
+    Some(expression) => size(ExpressionNode(expression)),
+    None => 0,
+  }
+}
+
+/// The interfaces of the functions a definition holds: a function's own, or each method's of an impl.
+pub fn interfaces(_top: Definition) -> List[Interface] {
+  match _top.form {
+    Function { type_parameters, parameters, result, contracts, body } => [Interface { type_parameters, parameters, result, contracts, body }],
+    Impl { methods, .. } => {
+      mut found: List[Interface] = []
+      for method in methods {
+        match method.form {
+          Function { type_parameters, parameters, result, contracts, body } => {
+            mut found.push(Interface { type_parameters, parameters, result, contracts, body })
+          },
+          _ => {},
+        }
+      }
+      found
+    },
+    _ => [],
+  }
+}
+
+/// The layout of each function a definition holds, in the order of `interfaces`.
+pub fn function_layouts(_top: Definition) -> List[FunctionLayout] {
+  mut drafts: List[FunctionLayout] = []
+  mut next := 0
+  mut proofs := 0
+  mut outer: List[Int] = []
+  match _top.form {
+    Impl { type_parameters, _trait, target, models, laws, .. } => {
+      next = type_parameter_nodes(type_parameters, 0, mut outer)
+      match _trait {
+        Some(implemented) => {
+          next += size(ExpressionNode(implemented))
+        },
+        None => {},
+      }
+      next += size(ExpressionNode(target))
+      for given in models {
+        next += size(ExpressionNode(given.value))
+      }
+      for proven in laws {
+        proofs += body_size(proven.proof)
+      }
+    },
+    _ => {},
+  }
+  found := interfaces(_top)
+  for interface in found {
+    next = lay_interface(interface, outer, next, mut drafts)
+  }
+  match _top.form {
+    Impl { .. } => {
+      next += 1
+    },
+    _ => {},
+  }
+  next += proofs
+  mut layouts: List[FunctionLayout] = []
+  mut position := 0
+  for draft in drafts {
+    mut placed := draft
+    mut placed.body = next
+    mut layouts.push(placed)
+    match found.get(position) {
+      Some(interface) => {
+        next += body_size(interface.body)
+      },
+      None => {},
+    }
+    position += 1
+  }
+  layouts
+}
+
+/// The node of each type parameter of a type definition.
+pub fn type_definition_parameters(_top: Definition) -> List[Int] {
+  mut nodes: List[Int] = []
+  match _top.form {
+    TypeDefinition { type_parameters, .. } => {
+      _ := type_parameter_nodes(type_parameters, 0, mut nodes)
+    },
+    _ => {},
+  }
+  nodes
+}
+
+/// The first node of a constant's value.
+pub fn constant_value_start(_top: Definition) -> Int {
+  match _top.form {
+    Constant { _type, .. } => size(ExpressionNode(_type)),
+    _ => 0,
+  }
+}
