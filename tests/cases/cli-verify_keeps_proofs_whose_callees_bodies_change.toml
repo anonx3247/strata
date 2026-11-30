@@ -2,12 +2,15 @@
 # body changed, its contract not, its callers' proofs are kept (and only
 # cross-checked again); a helper the prover sees through (`transparent`) is
 # part of the proof, so its callers are proven again
+# (its own cache: verify's keys hold no path since #775, so a verdict of an
+# earlier run of the same text would be read back)
 [[step]]
 save = "p.strata"
 text = "fn double(x: Int) -> Int\n  requires x >= 0\n  ensures it >= x\n{\n  x + x\n}\nfn caller(n: Int) -> Int\n  requires n >= 0\n  ensures it >= 0\n{\n  double(n)\n}\nfn twice(x: Int) -> Int {\n  x + x\n}\nfn user(n: Int) -> Int\n  requires n >= 0\n  ensures it == twice(n)\n{\n  n * 2\n}\n"
 
 [[step]]
 strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
 has = ["✓ double ", "✓ caller ", "✓ twice ", "✓ user "]
 lacks = ["(cached)"]
 
@@ -19,6 +22,7 @@ text = "fn double(x: Int) -> Int\n  requires x >= 0\n  ensures it >= x\n{\n  x *
 
 [[step]]
 strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
 has = ["✓ caller                   proven (2 checks) (cached)"]
 counts = { "(cached)" = 1 }
 
@@ -29,5 +33,6 @@ text = "fn double(x: Int) -> Int\n  requires x >= 0\n  ensures it >= x && it >= 
 
 [[step]]
 strata = ["--file", "p.strata", "verify", "--cases", "20"]
+env = { STRATA_CACHE = "$TMP/cache" }
 has = ["✓ twice                    proven (nothing to check) (cached)", "✓ user                     proven (1 check) (cached)"]
 counts = { "(cached)" = 2 }
