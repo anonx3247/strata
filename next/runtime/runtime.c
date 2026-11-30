@@ -941,12 +941,30 @@ word strata_int_mul(word left, word right) {
   return multiply_numbers(number_of(left, a), number_of(right, b));
 }
 
+// Two small numbers divided as `divide_numbers` divides: the remainder is
+// never negative.
+static int small_division(word left, word right, word *quotient, word *remainder) {
+  if (!(left & right & 1) || (right >> 1) == 0) return 0;
+  word a = left >> 1, b = right >> 1;
+  word q = a / b, r = a % b;
+  if (r < 0) {
+    if (b > 0) { q -= 1; r += b; } else { q += 1; r -= b; }
+  }
+  *quotient = q;
+  *remainder = r;
+  return 1;
+}
+
 word strata_int_div(word left, word right) {
+  word q, r;
+  if (small_division(left, right, &q, &r)) return int_of_wide((wide)q);
   uint32_t a[2], b[2];
   return divide_numbers(number_of(left, a), number_of(right, b), 0);
 }
 
 word strata_int_rem(word left, word right) {
+  word q, r;
+  if (small_division(left, right, &q, &r)) return int_of_wide((wide)r);
   uint32_t a[2], b[2];
   return divide_numbers(number_of(left, a), number_of(right, b), 1);
 }
@@ -1000,6 +1018,12 @@ word strata_int_shl(word value, word count) {
 
 word strata_int_shr(word value, word count) {
   word places = strata_int_word(count);
+  if (value & 1) {
+    // a small number: the machine's shift rounds down too
+    if (places <= 0) return value;
+    if (places >= 63) return int_of_wide((value >> 1) < 0 ? -1 : 0);
+    return int_of_wide((wide)((value >> 1) >> places));
+  }
   word result = value;
   for (word at = 0; at < places && result != 1; at++) {
     uint32_t a[2], two_limb = 2;

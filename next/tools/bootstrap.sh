@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds the compiler with itself: next/compiler-next through LLVM, to
 # next/target/next.
-#   seed    a `next` binary: $NEXT_SEED, else ~/.cache/strata-next/seed. When
+#   seed    a `next` binary: $NEXT_SEED, else this checkout's last build
+#           (next/target/seed), else the shared ~/.cache/strata-next/seed. When
 #           there is none, it is built once from the tag `next-lab-front-end`
 #           (the last commit with the lab-language front end) in a temporary
 #           worktree: the lab's strata builds that front end, which builds
@@ -11,7 +12,9 @@
 #   The LLVM texts of the two stages must be the same bytes. When the seed is
 #   an older compiler they may differ; then stage 3 (stage 2 builds it) must
 #   give stage 2's text.
-# Then the built compiler is copied over the seed. Heavy commands run under
+# Then the built compiler becomes this checkout's seed (and $NEXT_SEED when
+# given, and the shared seed when there is none): a checkout never replaces
+# the shared seed, since another branch's compiler may not build this source. Heavy commands run under
 # GUARD when there is one (NEXT_BUILD_MB is its cap for a build of the
 # compiler). Each step prints its time; its output is in next/target/logs.
 set -u
@@ -20,7 +23,12 @@ guard=${GUARD:-$root/.claude/guard.sh}
 [ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
 run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 
-seed=${NEXT_SEED:-$HOME/.cache/strata-next/seed}
+shared="$HOME/.cache/strata-next/seed"
+own="$root/next/target/seed"
+if [ -n "${NEXT_SEED:-}" ]; then seed=$NEXT_SEED
+elif [ -x "$own" ]; then seed=$own
+else seed=$shared
+fi
 cap=${NEXT_BUILD_MB:-4000}
 source="$root/next/compiler-next"
 target="$root/next/target"
@@ -80,5 +88,7 @@ else
     exit 1
   fi
 fi
-mkdir -p "$(dirname "$seed")" && cp "$target/next" "$seed"
-echo "built $target/next, now the seed too ($seed)"
+cp "$target/next" "$own"
+[ -n "${NEXT_SEED:-}" ] && mkdir -p "$(dirname "$NEXT_SEED")" && cp "$target/next" "$NEXT_SEED"
+[ -x "$shared" ] || { mkdir -p "$(dirname "$shared")" && cp "$target/next" "$shared"; }
+echo "built $target/next, now this checkout's seed too ($own)"
