@@ -544,7 +544,7 @@ lemma sum_natural(t: Tree)
 
 The `match` splits the proof into cases, one for each branch. In the `Node` case, the two recursive calls give `sum(left) >= 0` and `sum(right) >= 0`, and the value's refinement gives the rest.
 
-`assert e by lemma(args)` and `assert e by { steps }` use a proof inside a function or a lemma. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be lemma calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), nested `assert … by`, `if` and `match` case splits, and `calc` chains. A loop that adds up the sums of trees needs the lemma: plain `verify` sees through `sum` only two levels deep.
+`assert e by lemma(args)` and `assert e by { steps }` use a proof inside a function or a lemma. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be lemma calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), nested `assert … by`, `if` and `match` case splits, and `calc` chains. A loop that adds up the sums of trees needs the lemma: plain `verify` sees through `sum` only two levels deep. Past those levels `sum`'s results are any numbers to the solver, so a model it finds there may be no counterexample: a lemma over `sum` with no proof is open ("depends on what `sum` gives past the calls unfolded"), not refuted.
 
 ```rust
 fn total(ts: List[Tree]) -> Int where it >= 0 {
@@ -609,7 +609,7 @@ fn zeroed(d: Dict[Int, Int], ks: List[Int]) -> Dict[Int, Int]
 }
 ```
 
-Proofs are part of the stored code, but `strata view` hides them by default (see [Tools](tools-reference.md#proofs-in-views)). `assert … by`, `calc` and lemmas compile to nothing. A step that fails to prove is reported like any check (`not proven: assert sum(t) >= 0 by …`). A lemma is proven or it isn't: it is never fuzzed. A counterexample the solver finds is the lemma's verdict, unless the counterexample depends on something the solver doesn't model; then the lemma stays open.
+Proofs are part of the stored code, but `strata view` hides them by default (see [Tools](tools-reference.md#proofs-in-views)). `assert … by`, `calc` and lemmas compile to nothing. A step that fails to prove is reported like any check (`not proven: assert sum(t) >= 0 by …`). A lemma is proven or it isn't: it is never fuzzed. A counterexample the solver finds is the lemma's verdict, unless the counterexample depends on something the solver doesn't model (a recursive function's calls past those unfolded among them). Then the lemma's contract is evaluated on it: the counterexample stands if the contract fails, and otherwise the lemma stays open.
 
 ## Bugs the solver finds
 
