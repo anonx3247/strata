@@ -26,6 +26,8 @@ MODULES = [
     "bytes", "sha256", "nodes", "node_writer", "file_layout", "encode",
     "decode", "hashes", "evidence",
     "lab_primitives", "lab_backend",
+    "parse_tests", "elaborate_tests", "print_tests", "print_round_trip",
+    "samples", "binary_laws", "binary_corpus", "lab_backend_samples",
 ]
 
 # Lab modules that import each other in a cycle, which the new language
@@ -40,9 +42,7 @@ HAND_WRITTEN = ["files", "main"]
 
 # Lab modules left out: tests and their samples (they read files through
 # std.fs.Disk), and the two written by hand.
-LEFT_OUT = ["parse_tests", "elaborate_tests", "lab_backend_samples",
-            "print_tests", "print_round_trip", "binary_corpus", "binary_laws",
-            "samples", "files", "main"]
+LEFT_OUT = ["files", "main"]
 
 # The tree's field names put back to the spec's (SPEC.md section 3). Only a
 # name in a field's place is renamed: after `.`, as a label, or as a pun.
@@ -90,7 +90,7 @@ WRAPPED = {"byte_at": "Int"}
 BUILTINS = {"print": "print_line", "chr": "String.from_code_point",
             "to_string": "Display.text", "byte_slice": "slice"}
 
-INTERIM = {"print_line"}
+INTERIM = {"print_line", "read_file", "read_bytes", "list_folder", "is_folder", "file_exists"}
 
 PUNCTUATION = sorted("""
 <=> ==> ... ..= .. |> ** << >> := -> => == != <= >= && || += -= *= /= %=
@@ -558,6 +558,7 @@ def port_law(item, head, report, module, state):
     kinds = contexts(item)
     tokens = rename_names(item, set(parameters), kinds, range(open_index, close), report, module)
     tokens[head] = Token("name", "law", tokens[head].space)
+    tokens = spread_updates(tokens, contexts(tokens))
     state["kinds"] = {id(token): kind for token, kind in zip(tokens, contexts(tokens))}
     tokens = settle_shapes(tokens, state, report)
     requires, ensures, proof = [], [], None
@@ -1116,6 +1117,9 @@ def port_test(item, head, report, module, state):
         name += "_again"
     state["tests"].add(name)
     rest = item[head + 2:]
+    if rest and rest[0].text == "(" and rest[1].text == ")":
+        rest[2].space = rest[0].space
+        rest = rest[2:]
     uses_disk = rest and rest[0].text == "("
     if uses_disk:
         report.note(f"{module}: the test \"{title.text[1:-1]}\" takes a capability and is left out")
@@ -1184,7 +1188,10 @@ def port_module(module, text, report, tables):
     for other in qualifiers(tokens, module):
         if re.search(r"(?<![.\w])" + other + r"\.\w", out):
             out = add_import(out, f"use {other}")
-    used = sorted(name for name in INTERIM if re.search(r"\b" + name + r"\(", out))
+    used = sorted(name for name in INTERIM
+                  if re.search(r"(?<![.\w])" + name + r"\(", out)
+                  and module not in tables.functions.get(name, {})
+                  and not re.search(r"^use [a-z_.]+\.\{[^}]*\b" + name + r"\b", out, re.M | re.S))
     if used:
         out = add_import(out, f"use core.interim.{{{', '.join(used)}}}")
     out = without_unused_imports(out)
@@ -1306,7 +1313,27 @@ def add_import(text, line):
 
 
 # Per-module fix-ups, applied to the ported text: (old, new).
-FIXES = {}
+FIXES = {
+    "parse_tests": [
+        # `Ok(x)` alone has no error type to take.
+        ("  without_positions(debug(Ok(_written)))",
+         "  wrapped: Result[WrittenExpression, ParseError] = Ok(_written)\n"
+         "  without_positions(debug(wrapped))"),
+        # `name` is sugar's function here.
+        ("""  for name in names {
+    if ends_with(name, ".st") {
+      text := read_file("../examples/" + name) except ""
+      problem := problem_of(text)
+      if text == "" || problem != "" {
+        mut problems.push(f"{name}:{problem}")""",
+         """  for sample in names {
+    if ends_with(sample, ".st") {
+      text := read_file("../examples/" + sample) except ""
+      problem := problem_of(text)
+      if text == "" || problem != "" {
+        mut problems.push(f"{sample}:{problem}")"""),
+    ],
+}
 
 
 class Tables:
@@ -1476,7 +1503,34 @@ def merged_view(module):
     return "\n".join(lines) + "\n" + "\n\n".join(bodies) + "\n"
 
 
+def without_disk(text):
+    """The lab's `Disk` capability as core.interim's functions: the tests
+    read the samples through it."""
+    text = re.sub(r"\(disk: Disk\)", "()", text)
+    text = re.sub(r"\bdisk: Disk, ", "", text)
+    text = re.sub(r"\n[ ]*disk: Disk,(?=\n)", "", text)
+    text = re.sub(r"\(disk, ", "(", text)
+    text = re.sub(r"\(disk\)", "()", text)
+    text = re.sub(r"\n[ ]*disk,(?=\n)", "", text)
+    text = re.sub(r"\bdisk\.read_bytes\(([^\n]*)\) except \[\]",
+                  r"map(read_bytes(\1) except [], byte -> Int(byte))", text)
+    for method, function in (("read", "read_file"), ("read_bytes", "read_bytes"), ("list", "list_folder"),
+                             ("is_dir", "is_folder"), ("exists", "file_exists")):
+        text = re.sub(r"\bdisk\." + method + r"\(", function + "(", text)
+    if re.search(r"\bdisk\b", text):
+        raise SystemExit("port: a use of `disk` is not understood: "
+                         + re.search(r".*\bdisk\b.*", text).group(0))
+    return text
+
+
 def view(module):
+    text = lab_view(module)
+    if re.search(r"^from std\.fs use Disk", text, re.M):
+        text = without_disk(text)
+    return text
+
+
+def lab_view(module):
     result = subprocess.run(
         ["strata", "view", module, "--proofs"], cwd=LAB,
         capture_output=True, text=True)

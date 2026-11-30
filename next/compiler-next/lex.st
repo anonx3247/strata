@@ -1,5 +1,7 @@
 //! The lexer of SPEC.md section 1: a text's tokens, and the printer that writes tokens back as text.
 
+use core.interim.{list_folder, read_bytes}
+
 use token.{
   Token,
   TokenKind,
@@ -1874,6 +1876,23 @@ fn no_identifier_is_keyword(_tokens: List[Token]) -> Bool {
     }
   }
   true
+}
+
+/// the laws of section 1.11 hold over the examples
+test the_laws_of_section_1_11_hold_over_the_examples {
+  names := list_folder("../examples") except []
+  assert len(names) >= 6
+  for name in names {
+    if ends_with(name, ".st") {
+      bytes := map(read_bytes("../examples/" + name) except [], byte -> Int(byte))
+      assert len(bytes) > 0
+      assert lex_bytes(bytes) is Ok(_)
+      assert renders_back(bytes)
+      assert in_order(bytes)
+      assert layout_only_drops_newlines(bytes)
+      assert laws_hold(bytes)
+    }
+  }
 }
 
 /// the laws of section 1.11 hold over short texts
