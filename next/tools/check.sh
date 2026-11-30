@@ -8,7 +8,9 @@
 #                exit-code.txt
 #   next test    where there are tests: the example `tested`, and
 #                compiler-next (the laws as tests: lexer, parser, elaborate,
-#                printer and binary round trips over the samples)
+#                printer and binary round trips over the samples). The
+#                tests that fail must be those of the package's
+#                known-failures.txt, no more and no fewer.
 # A name given runs that part only: check, examples, tests. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
@@ -32,7 +34,7 @@ mkdir -p "$logs"
 parts=${*:-check examples tests}
 # Examples the LLVM backend does not build yet: `capabilities` calls through
 # trait values (std's capabilities). Take a name out when its gap is closed.
-not_yet="capabilities"
+not_yet=${NEXT_NOT_YET-capabilities}
 failed=0
 
 # step NAME COMMAND…: runs the command, its output in the logs; prints the
@@ -77,6 +79,12 @@ tests() {
   if [ -n "$expected" ]; then
     echo "exit $code" >> "$folder/.next/tests.txt"
     diff -u "$expected" "$folder/.next/tests.txt"
+  elif [ -f "$folder/known-failures.txt" ]; then
+    # the tests that fail are those the folder lists as failing, no other
+    grep -v '^ok ' "$folder/.next/tests.txt"
+    grep '^failed  ' "$folder/.next/tests.txt" | sed -E 's/^failed  ([^:]*):.*/\1/' | sort > "$folder/.next/failures.txt"
+    grep -q ' passed, ' "$folder/.next/tests.txt" || return 1
+    diff -u <(grep -v '^#' "$folder/known-failures.txt" | sort) "$folder/.next/failures.txt"
   else
     grep -v '^ok ' "$folder/.next/tests.txt"
     return $code

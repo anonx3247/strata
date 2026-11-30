@@ -45,7 +45,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
     - `mir`: the mid-level IR (routines of blocks of typed values; `well_formed`, its laws); `mir_builder`: one routine built a block at a time.
     - `lower`: the stored tree to the IR, with `lower_index` (what keys name, tags, impls), `lower_layout` (node indices of interfaces and bodies), `lower_types` (types put in, record fields, tags, type arguments) and `lower_numbers` (the integers' primitives as runtime calls).
     - `llvm_text`: LLVM IR as text from the IR; `link`: `clang` with the C runtime; `backend`: `build_llvm`, all of it end to end.
-  - `GAPS.md`: the tests that fail and why.
+  - `GAPS.md`: the tests that fail and why; `known-failures.txt` names them for `check.sh`.
 - `prover/`: verification's rungs 1 and 2 (SPEC.md section 8), in the new language, a package of its own until it joins the compiler. `next run next/prover` runs each part on sample terms beside z3. `GAPS.md` lists what the new compiler refused on the way.
   - `terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
   - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
