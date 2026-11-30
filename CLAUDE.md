@@ -3,7 +3,8 @@
 Where things are tracked:
 - [BUGS.md](BUGS.md): bugs to fix. A PR that fixes one removes its entry.
 - [ISSUES.md](ISSUES.md): larger design problems.
-- [REBUILD.md](REBUILD.md): the plan for rebuilding the language, its rules and the decisions in force.
+- [SPEC.md](SPEC.md): the language the rebuild implements.
+- [REBUILD.md](REBUILD.md): the plan for rebuilding it: scope, rules, layers, and how the decisions were reached.
 - [IDEAS.md](IDEAS.md): ideas for possible future changes, nothing else.
 - The README and `docs/` describe what is built.
 
