@@ -182,3 +182,11 @@ Direction: the std work stream, in the order the rebuild's layers make each poss
 A dict can't be read as `d[k]` (docs/language-reference.md: "a dict key (`d[k]`, which can't be read either) can't be assigned"; `at` is declared for `List` only), and a record can't be spread into a builtin or a function stored in a variable.
 
 Direction: a language question, not decided.
+
+### 25. SPEC's "no shadowing" isn't enforced
+
+SPEC.md section 5.3 says a binder may not take a name already in scope: a local's, a definition's, an import's or core's. The compiler accepts `x := 3` inside a function whose parameter is `x`, a local named `len`, and a type parameter `Item` beside a type `Item`. The checker then mixes the two meanings: in a module with `from m use T`, the type parameter `T` of `fn none_like[T: Empty](x: T) -> T { T.empty() }` is read as `m.T` ("function body: expected `T`, found `m.T`"). Enforcing the rule refuses code std and compiler/ hold (`x := x.trimmed()` shapes).
+
+BUGS.md had the expression half as a bug ("Type parameters are not locals in expressions": `resolve.expr` reads `Var("T")` through `r.visible`, not `r.tparams`). Reading type parameters as locals there makes `view` show `m.T.empty()` for the same code, so it waits for this question.
+
+Direction: a language question, not decided (front-end wave 4).
