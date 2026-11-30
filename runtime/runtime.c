@@ -1374,13 +1374,15 @@ static _Bool spread_rule(void) {
   return v;
 }
 
-// `Anywhere`'s load of a carrier: by default its ready tasks plus the one
-// it runs; STRATA_ANYWHERE_BY=tasks counts every task living on it instead.
+// `Anywhere`'s load of a carrier: every task living on it, parked ones
+// included (a connection waiting for its next request still lands on its
+// carrier later); STRATA_ANYWHERE_BY=ready counts its ready tasks and the
+// one it runs instead, as SPEC.md section 9.9 first wrote it.
 static _Bool load_by_tasks(void) {
   static int v = -1;
   if (v < 0) {
     const char *e = getenv("STRATA_ANYWHERE_BY");
-    v = e && !strcmp(e, "tasks");
+    v = !(e && !strcmp(e, "ready"));
   }
   return v;
 }
@@ -1456,11 +1458,30 @@ static Carrier *least_loaded(Carrier *k, int n) {
 // spawned by a thread's own code or by a task, and whether each went to
 // the spawner's carrier.
 static int64_t placed_counts[2][2];
+static Carrier *placed_on[64];
+static int64_t placed_there[64];
 
 static void report_placements(void) {
-  fprintf(stderr, "placements: from a thread's code %lld (%lld on its carrier), from a task %lld (%lld on its carrier)\n",
+  fprintf(stderr, "placements: from a thread's code %lld (%lld on its carrier), from a task %lld (%lld on its carrier); a thread's, by carrier:",
           (long long)(placed_counts[0][0] + placed_counts[0][1]), (long long)placed_counts[0][1],
           (long long)(placed_counts[1][0] + placed_counts[1][1]), (long long)placed_counts[1][1]);
+  for (int i = 0; i < 64 && placed_on[i]; i++) fprintf(stderr, " %lld", (long long)placed_there[i]);
+  fprintf(stderr, "\n");
+}
+
+static void count_placed(Carrier *k) {
+  for (int i = 0; i < 64; i++) {
+    Carrier *was = __atomic_load_n(&placed_on[i], __ATOMIC_ACQUIRE);
+    if (!was) {
+      Carrier *none = NULL;
+      if (!__atomic_compare_exchange_n(&placed_on[i], &none, k, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) was = none;
+      else was = k;
+    }
+    if (was == k) {
+      __atomic_add_fetch(&placed_there[i], 1, __ATOMIC_RELAXED);
+      return;
+    }
+  }
 }
 
 static void report_placements_and_end(int sig) {
@@ -1484,7 +1505,10 @@ static Carrier *place_task(void) {
   Carrier *from = CUR->carrier;
   _Bool in_task = CUR->t_self_task != NULL;
   Carrier *to = choose_carrier();
-  if (stats) __atomic_add_fetch(&placed_counts[in_task][to == from], 1, __ATOMIC_RELAXED);
+  if (stats) {
+    __atomic_add_fetch(&placed_counts[in_task][to == from], 1, __ATOMIC_RELAXED);
+    if (!in_task) count_placed(to);
+  }
   return to;
 }
 
@@ -1542,13 +1566,17 @@ static Stall *stalls;
 static int64_t nstalls, capstalls;
 static pthread_mutex_t stalls_lock = PTHREAD_MUTEX_INITIALIZER;
 
+static void report_stalls(void);
+
+// (read at each look: `strata run --stalls` sets it after the compiler's
+// own tasks started the ticker)
 static _Bool stalls_on(void) {
-  static int v = -1;
-  if (v < 0) {
-    const char *e = getenv("STRATA_STALLS");
-    v = e && *e && strcmp(e, "0");
-  }
-  return v;
+  static int32_t on;
+  if (on) return 1;
+  const char *e = getenv("STRATA_STALLS");
+  if (!(e && *e && strcmp(e, "0"))) return 0;
+  if (!__atomic_exchange_n(&on, 1, __ATOMIC_ACQ_REL)) atexit(report_stalls);
+  return 1;
 }
 
 // What carrier `k` runs, innermost call first, read from its thread's call stack.
@@ -1637,7 +1665,6 @@ static void start_ticker(void) {
   if (__atomic_exchange_n(&started, 1, __ATOMIC_ACQ_REL)) return;
   const char *e = getenv("STRATA_TIME_SLICES");
   if (e && !strcmp(e, "0")) return;
-  if (stalls_on()) atexit(report_stalls);
   pthread_t th;
   if (pthread_create(&th, NULL, ticker_main, NULL) == 0) pthread_detach(th);
 }

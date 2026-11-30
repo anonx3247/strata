@@ -1,0 +1,18 @@
+spread          1000 conns: 29.0k req/s, p50 0.58 ms, p99 54.72 ms, max 142.75 ms
+                placements: from a thread's code 1000 (91 on its carrier), from a task 50000 (50000 on its carrier)
+spread          1000 conns: 53.3k req/s, p50 0.75 ms, p99 15.09 ms, max 56.79 ms
+                placements: from a thread's code 1000 (91 on its carrier), from a task 50000 (50000 on its carrier)
+spread          1000 conns: 39.2k req/s, p50 0.74 ms, p99 37.71 ms, max 80.19 ms
+                placements: from a thread's code 1000 (91 on its carrier), from a task 50000 (50000 on its carrier)
+anywhere        1000 conns: 12.2k req/s, p50 4.84 ms, p99 65.97 ms, max 175.18 ms
+                placements: from a thread's code 1000 (0 on its carrier), from a task 50000 (232 on its carrier)
+anywhere        1000 conns: 17.5k req/s, p50 4.27 ms, p99 27.94 ms, max 98.30 ms
+                placements: from a thread's code 1000 (1 on its carrier), from a task 50000 (226 on its carrier)
+anywhere        1000 conns: 16.6k req/s, p50 4.75 ms, p99 25.78 ms, max 157.08 ms
+                placements: from a thread's code 1000 (3 on its carrier), from a task 50000 (363 on its carrier)
+anywhere-tasks  1000 conns: 45.0k req/s, p50 0.71 ms, p99 23.74 ms, max 74.78 ms
+                placements: from a thread's code 1000 (90 on its carrier), from a task 50000 (41637 on its carrier)
+anywhere-tasks  1000 conns: 49.4k req/s, p50 0.85 ms, p99 13.40 ms, max 50.89 ms
+                placements: from a thread's code 1000 (90 on its carrier), from a task 50000 (40652 on its carrier)
+anywhere-tasks  1000 conns: 36.2k req/s, p50 0.73 ms, p99 28.93 ms, max 76.74 ms
+                placements: from a thread's code 1000 (90 on its carrier), from a task 50000 (43973 on its carrier)

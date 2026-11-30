@@ -4,11 +4,11 @@
 server=$1; conns=$2; repeats=$3
 here=$(dirname "$0")
 ulimit -n 61440
-for rule in spread anywhere anywhere-tasks; do
+for rule in spread anywhere-ready anywhere; do
   case $rule in
     spread) env="STRATA_PLACEMENT=spread" ;;
+    anywhere-ready) env="STRATA_PLACEMENT=anywhere STRATA_ANYWHERE_BY=ready" ;;
     anywhere) env="STRATA_PLACEMENT=anywhere" ;;
-    anywhere-tasks) env="STRATA_PLACEMENT=anywhere STRATA_ANYWHERE_BY=tasks" ;;
   esac
   for i in $(seq 1 $repeats); do
     env $env STRATA_PLACEMENT_STATS=1 "$server" 2> "$here/server.err" &

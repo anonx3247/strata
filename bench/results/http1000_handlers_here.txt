@@ -1,0 +1,18 @@
+spread          1000 conns: 37.7k req/s, p50 0.52 ms, p99 50.21 ms, max 175.93 ms
+                placements: from a thread's code 1000 (91 on its carrier), from a task 50000 (50000 on its carrier)
+spread          1000 conns: 34.1k req/s, p50 0.73 ms, p99 30.39 ms, max 205.42 ms
+                placements: from a thread's code 1000 (91 on its carrier), from a task 50000 (50000 on its carrier)
+spread          1000 conns: 29.8k req/s, p50 0.86 ms, p99 43.23 ms, max 163.89 ms
+                placements: from a thread's code 1000 (91 on its carrier), from a task 50000 (50000 on its carrier)
+anywhere        1000 conns: 18.6k req/s, p50 2.34 ms, p99 46.92 ms, max 102.10 ms
+                placements: from a thread's code 1000 (2 on its carrier), from a task 50000 (50000 on its carrier)
+anywhere        connect: Operation timed out
+                placements: from a thread's code 807 (0 on its carrier), from a task 0 (0 on its carrier)
+anywhere        connect: Operation timed out
+                placements: from a thread's code 8 (0 on its carrier), from a task 0 (0 on its carrier)
+anywhere-tasks  1000 conns: 37.6k req/s, p50 0.80 ms, p99 23.63 ms, max 67.26 ms
+                placements: from a thread's code 1000 (90 on its carrier), from a task 50000 (50000 on its carrier)
+anywhere-tasks  1000 conns: 57.1k req/s, p50 0.83 ms, p99 10.45 ms, max 31.63 ms
+                placements: from a thread's code 1000 (90 on its carrier), from a task 50000 (50000 on its carrier)
+anywhere-tasks  1000 conns: 35.3k req/s, p50 0.78 ms, p99 27.47 ms, max 64.70 ms
+                placements: from a thread's code 1000 (90 on its carrier), from a task 50000 (50000 on its carrier)

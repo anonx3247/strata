@@ -202,6 +202,21 @@ int main(void) {
     printf("OwnThread: %s, on another thread: %s\n", v == 9 ? "right" : "WRONG", t != (int64_t)(uintptr_t)pthread_self() ? "yes" : "NO");
     failures += v != 9;
   }
+  // 6. what a task costs to start and end: on a carrier, and on a thread of its own
+  for (int place = -2; place >= -3; place--) {
+    enum { M = 2000 };
+    static Sleep sl[M];
+    int64_t t0 = now_ns();
+    for (int i = 0; i < M; i++) {
+      void *scope = strata_scope_begin();
+      sl[i] = (Sleep){1 << 40, 0, nothing, 0};
+      strata_next_task_place(place);
+      void *h = strata_task_begin(AS_CLOSURE(sl[i]), sleeper, nothing, NULL, NULL, 0);
+      strata_await(h);
+      strata_scope_end(scope);
+    }
+    printf("start and end a task %s: %.1f us each\n", place == -2 ? "Here" : "on its own thread", (now_ns() - t0) / 1e3 / M);
+  }
   printf("%s\n", failures ? "FAILED" : "all right");
   return failures != 0;
 }

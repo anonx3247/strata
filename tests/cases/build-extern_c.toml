@@ -32,4 +32,4 @@ stdout = "[-5, -128, 255, 18446744073709551615, -9223372036854775808, 9223372036
 [[step]]
 strata = ["test"]
 any_code = true
-has = ["`nothing` gave NULL for a `Counter` (declare it `Option[Counter]` if it can be NULL)", "a string passed to `shout` holds a NUL character"]
+has = ["`nothing` gave NULL for a `Counter` (declare it `Option[Counter]` if it can be NULL)", "Refinement: argument `s` of `c.shout`"]

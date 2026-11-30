@@ -51,4 +51,4 @@ its count: [1, 2, 3]
 
 [[step]]
 strata = ["view", "c"]
-has = ["t := spawn(on: place) {", "await spawn(on: Here) thread_number()", "last := spawn(on: OwnThread) server.run()"]
+has = ["t := spawn(on: place) {", "await (spawn(on: Here) thread_number())", "last := spawn(on: OwnThread) server.run()"]

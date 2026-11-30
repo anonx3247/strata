@@ -1,0 +1,6 @@
+STRATA_PLACEMENT=spread:  104.83 real 61.53 user 1.71 sys  566641519544 instructions retired  placements: from a thread's code 1655 (151 on its carrier), from a task 0 (0 on its carrier) load 42.44 54.18 74.68
+STRATA_PLACEMENT=anywhere:  75.89 real 58.15 user 1.31 sys  559225920650 instructions retired  placements: from a thread's code 1655 (124 on its carrier), from a task 0 (0 on its carrier) load 35.59 50.06 71.42
+STRATA_PLACEMENT=anywhere STRATA_ANYWHERE_BY=tasks:  65.83 real 53.88 user 1.36 sys  561055123134 instructions retired  placements: from a thread's code 1655 (126 on its carrier), from a task 0 (0 on its carrier) load 31.04 45.58 68.14
+STRATA_PLACEMENT=spread:  69.95 real 56.20 user 1.17 sys  560136133903 instructions retired  placements: from a thread's code 1655 (151 on its carrier), from a task 0 (0 on its carrier) load 31.87 42.53 65.19
+STRATA_PLACEMENT=anywhere:  63.46 real 54.01 user 0.88 sys  557536205784 instructions retired  placements: from a thread's code 1655 (129 on its carrier), from a task 0 (0 on its carrier) load 25.54 38.60 62.05
+STRATA_PLACEMENT=anywhere STRATA_ANYWHERE_BY=tasks:  63.56 real 56.05 user 1.05 sys  559450827709 instructions retired  placements: from a thread's code 1655 (126 on its carrier), from a task 0 (0 on its carrier) load 21.83 35.02 58.99
