@@ -6342,19 +6342,19 @@ List *strata_host_run(Str *program, List *args, Str *dir, Str *input, List *env,
     *msg = str_c("a program, argument, folder or variable can't hold a NUL byte");
     return NULL;
   }
-  int64_t argc = args->len;
-  char **argv = calloc((size_t)argc + 2, sizeof(char *));
-  argv[0] = strndup(program->bytes, (size_t)program->len);
-  for (int64_t i = 0; i < argc; i++) {
-    Str *a = (Str *)(intptr_t)args->buf->data[args->off + i];
-    argv[i + 1] = strndup(a->bytes, (size_t)a->len);
-  }
   int out[2] = {-1, -1}, err[2] = {-1, -1}, in[2] = {-1, -1};
   _Bool feed = !inherit && input->len > 0;
   if (!inherit) {
     if (cloexec_pipe(out) != 0) { os_error(kind, msg); return NULL; }
     if (cloexec_pipe(err) != 0) { os_error(kind, msg); close(out[0]); close(out[1]); return NULL; }
     if (feed && cloexec_pipe(in) != 0) { os_error(kind, msg); close(out[0]); close(out[1]); close(err[0]); close(err[1]); return NULL; }
+  }
+  int64_t argc = args->len;
+  char **argv = calloc((size_t)argc + 2, sizeof(char *));
+  argv[0] = strndup(program->bytes, (size_t)program->len);
+  for (int64_t i = 0; i < argc; i++) {
+    Str *a = (Str *)(intptr_t)args->buf->data[args->off + i];
+    argv[i + 1] = strndup(a->bytes, (size_t)a->len);
   }
   // The child gets only the descriptors set up here (0, 1 and 2). Tasks run
   // programs at the same time, and a pipe of one task's run left open in

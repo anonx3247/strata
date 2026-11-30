@@ -1,0 +1,47 @@
+# `mock T` of a trait with models, written in modules other than the trait's
+# (each edited apart): the mock type is the trait's module's, public, and
+# made once.
+
+[[step]]
+write = "p/strata.toml"
+text = "name = \"p\"\n"
+
+[[step]]
+strata = ["--file", "p", "edit", "a"]
+text = '''
+pub trait Counter {
+  model count: Int
+
+  fn bump(mut self)
+    ensures self.count == old self.count + 1
+}
+'''
+
+[[step]]
+strata = ["--file", "p", "edit", "b"]
+text = '''
+from a use Counter
+
+test "one" {
+  mut c := mock Counter
+  mut c.bump()
+  assert c.count == 1
+}
+'''
+
+[[step]]
+strata = ["--file", "p", "edit", "c"]
+text = '''
+from a use Counter
+
+test "two" {
+  mut c := mock Counter
+  mut c.bump()
+  mut c.bump()
+  assert c.count == 2
+}
+'''
+
+[[step]]
+strata = ["--file", "p", "test"]
+has = ["✓ b: one", "✓ c: two", "2 passed, 0 failed"]
