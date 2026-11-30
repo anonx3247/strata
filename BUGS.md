@@ -400,8 +400,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **A key of several columns can't be loaded or deleted through `Key[R]`.** `key_value_of` gives such a key as one `String` (`debug` of its values), and `Key.values` gives back one value, so `db.load(k)` of a `Key[Slot]` (`derive Table for Slot { key (shelf, slot) }`) is `Err(WrongParameters { given: 1, wanted: 2 })`. `build-std_orm` inserts its `Slot`s without loading them back. `KeyValue` needs a variant holding a list of values, or `Key[R]` the values themselves.
   Where: std.sqlite.key_value_of, std.orm.Key.values. Source: orm-through-capability PR #737. Confidence: confirmed.
 
-- [ ] **No timeouts and no connection limit.** `serve` spawns `answer(conn, handler)` for every accepted connection with no bound. The reads (`next_line`, `exact`) wait forever. A client that opens connections and sends nothing (slowloris) holds a task, which is an OS thread (IDEAS, Concurrency step 1), per connection.
-  Where: std.http.serve, serve_connection, read_request. Source: review std. Confidence: sure.
 - [ ] **Bodies are UTF-8 text only, and have no streaming limit.** Recorded in IDEAS.md (std.http, "bodies are UTF-8 text. Not built: streaming bodies…, binary bodies"). So no images, uploads or gzip. `Body.rest()` reads with no `body_limit`.
   Where: std.http (Request.body, Response.body: String), Body.rest. Source: review std. Confidence: sure.
 - [ ] **No byte-order mark.** A leading U+FEFF is read as a key and fails ("expected a key"). Editors on Windows write one.

@@ -1,0 +1,21 @@
+# std.http's server keeps at most `connections` connections open and closes
+# one that sends no request within `read`: two idle connections take both
+# places, a request waits for the server to close them, then is answered.
+
+[[step]]
+save = "server.strata"
+from = "server.st"
+
+[[step]]
+save = "client.strata"
+from = "client.st"
+
+[[step]]
+strata = ["build", "server.strata", "-o", "server", "--no-verify"]
+
+[[step]]
+strata = ["build", "client.strata", "-o", "client", "--no-verify"]
+
+[[step]]
+run = ["sh", "-c", "rm -f port; ./server > server.out 2>&1 & s=$!; trap 'kill $s 2>/dev/null' EXIT; ./client"]
+stdout = "while both places are taken: 200 up\nan idle connection: closed by the server\nan idle connection: closed by the server\n"
