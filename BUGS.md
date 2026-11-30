@@ -329,8 +329,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.kept_by, codegen.escapes, codegen.stack_let, unique.head_of, unique.builtin_head. Source: PR #654, PR #662, PR #669. Confidence: sure.
 - [ ] **`mut_method` trusts `exit` of every short-name candidate for an unresolved receiver.** That is sound while every `impl` method is registered, and only while built-ins and mocks keep a `mut self` held once.
   Where: unique.mut_method. Source: PR #647. Confidence: possible.
-- [ ] **A tuple or set holding a union value crashes at the end of `main`.** `type K = Int | String`, then `let u: (String, K) = ("p", 7); print(u.0)` prints `p`, then `crash (signal 11) in: stack: main`. The same for `Set[K] { 7 }`, `let u: List[(String, K)] = [("p", 7)]`, and `with(t, ("p", 7))` on a `Set[(String, KeyValue)]` (std.sqlite's `KeyValue`), in `run` and in a built executable (exit 139). `let x: K = 7` alone runs.
-  Where: codegen (dropping a union value held in a tuple or a set). Source: old IDEAS.md, "Keys of tables" (the `with` crash in a cross-check); rechecked 2026-11-30 with v0.5.5 and a build of bb25ebe3. Confidence: confirmed.
 - [ ] **Proven checks stay in trait methods' compiled code.** Compiled names differ from verify's labels.
   Where: codegen (removing proven checks). Source: old IDEAS.md, "Proven checks leave the compiled code". Confidence: not rechecked.
 - [ ] **A nested comprehension whose inner source is an iterator needs a lazy `flat_map`.**

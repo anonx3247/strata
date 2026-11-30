@@ -1,0 +1,31 @@
+# A union value inside a tuple, a list, a set or a dict literal, an argument
+# or a pushed or inserted element is the union's value: a tuple holding a
+# union crashed at the end of `main`. Built, every object freed.
+
+[[step]]
+save = "held.strata"
+from = "held.st"
+
+[[step]]
+strata = ["build", "held.strata", "--no-verify", "-o", "prog"]
+
+[[step]]
+run = ["./prog"]
+memory = true
+out = '''
+("p", 7)
+[("q", 8), ("r", "s")]
+Set { 7 }
+Dict { "a": 1 }
+f
+("made", 9)
+Row { key: ("row", 2) }
+[("pushed", 3)]
+true
+Set { ("inserted", 4), ("with", 5) }
+(2, 6)
+'''
+
+[[step]]
+strata = ["--file", "held.strata", "run"]
+has = ["(\"p\", 7)"]
