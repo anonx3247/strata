@@ -114,9 +114,7 @@ law map_form_identity(_form: Form)
   holds map_form(_form, child -> child) == _form
   by {
     match _form {
-      _ => {
-        simplify by through_all_identity, through_statements_identity
-      },
+      _ => simplify by through_all_identity, through_statements_identity,
     }
   }
 
