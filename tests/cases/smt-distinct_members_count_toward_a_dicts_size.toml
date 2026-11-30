@@ -1,0 +1,50 @@
+# smt: keys named in a dict or set that are in it and differ count toward
+# its size (a ground fact per key named, no quantifier), and so do keys
+# stored in the array it was made from
+[[step]]
+save = "d.strata"
+text = '''
+fn two_members(d: Dict[String, Int], a: String, b: String) -> Int
+  requires contains(d, a) && contains(d, b) && a != b
+  ensures len(d) >= 2
+{
+  0
+}
+
+fn three_members(s: Set[Int], a: Int, b: Int, c: Int) -> Int
+  requires contains(s, a) && contains(s, b) && contains(s, c)
+  requires a < b && b < c
+  ensures len(s) >= 3
+{
+  0
+}
+
+fn same_member_twice(s: Set[Int], a: Int, b: Int) -> Int
+  requires contains(s, a) && contains(s, b)
+  ensures len(s) >= 2
+{
+  0
+}
+
+fn after_inserts(d: Dict[Int, Int], a: Int) -> Dict[Int, Int]
+  ensures len(it) >= 2
+{
+  mut out := d
+  mut out.insert(a, 1)
+  mut out.insert(a + 1, 2)
+  out
+}
+'''
+
+[[step]]
+strata = ["--file", "d.strata", "verify", "--no-cache", "--no-race", "--obligations"]
+out = '''
+fn two_members
+  proven ensures len(d) >= 2
+fn three_members
+  proven ensures len(s) >= 3
+fn same_member_twice
+  unknown ensures len(s) >= 2
+fn after_inserts
+  proven ensures len(it) >= 2
+'''

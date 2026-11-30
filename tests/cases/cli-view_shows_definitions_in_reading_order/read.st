@@ -1,14 +1,14 @@
 from std.io use Console
 
-type Expr =
+pub type Expr =
   | Sum
   | Lit { value: Int }
 
 /// A sum's two sides.
-type Sum = { left: Int, right: Int, at: Span }
+pub type Sum = { left: Int, right: Int, at: Span }
 
 /// Where a sum is in its text.
-type Span = { from: Int, to: Int }
+pub type Span = { from: Int, to: Int }
 
 fn main(console: Console) {
   match parse("1+2") {
