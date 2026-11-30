@@ -37,14 +37,47 @@ The spread value is read once. If it isn't a variable or a field of one (`...mak
 
 ## Unions, variants and patterns
 
-**A union's type parameters must be wrapped.** They can appear inside a member the union declares (`type Option[T] = Some(T) | None`, `type OrError[T] = Value(T) | Problem`) or inside a type (`type Many[T] = List[T] | Problem`). A type parameter can't be a member by itself (`T | Problem`), and two members can't differ only in their type arguments (`List[A] | List[B]`), because their values couldn't be told apart. A union of two types is written `A | B` where it is used; there is no `Either[A, B]`. A generic union is therefore identified by its members: `List[Int] | Problem` is `Many[Int]`, renders as `Many[Int]`, and `impl[T] Show for Many[T]` applies to it.
+**A union's type parameters must be wrapped.** They can appear inside a member the union declares (`type Option[T] = Some(T) | None`, `type OrError[T] = Value(T) | Problem`) or inside a type (`type Many[T] = List[T] | Problem`). A type parameter can't be a member by itself (`T | Problem`), and two members can't differ only in their type arguments (`List[A] | List[B]`), because their values couldn't be told apart. A union of two types is written `A | B` where it is used; there is no `Either[A, B]`. A generic union is therefore identified by its members: `List[Int] | Problem` is `Many[Int]`, and `impl[T] Show for Many[T]` applies to it.
 
-**A named union names a set of values.** A member fits the union without wrapping. The same set written out (`x: Circle | Square | Dot`) is the same type, and `strata view` writes it as `x: Shape`. Named subsets are used too: with `type A = B | C`, `B | C | D` is written `A | D`.
+**A named union names a set of values.** A member fits the union without wrapping. The same set written out (`x: Circle | Square | Dot`) is the same type. `strata view` shows a union as it is written, never as another union's name.
 
 - A named union can have `impl`s, methods and `derive`s. A value typed by the union, or by its set, uses the union's own; a value of a member uses the member's.
-- Two modules may name the same set (`geo.Shape`, `ui.Figure`), but they can't both implement the same trait, or define a method with the same name, for it. A value of the set wouldn't know which one applies.
-- A union that adds nothing is rejected, like a bare alias. That covers a union that normalizes to a single type (`type U = Int | Positive`), and a second name for a set already named in the same module, in the root module or in the prelude (`type Answer = Some(Int) | None` is `Option[Int]`).
+- A union that adds nothing is rejected, like a bare alias. That covers a union that normalizes to a single type (`type U = Int | Positive`).
 - `distinct type Answer = Some(Int) | None` is a separate type, built as `Answer(Some(3))` and read with `.value`.
+
+**What a type definition must add (R1).** A definition that is not `distinct` must be a type of its own:
+
+- R1a. A union whose members, once flattened (a member that is itself a union counts as its members), all come from outside its module is another name for them, and an error. Its own members are the atoms, records and wrappers declared in the module, and generics applied to one of them (`List[Item]`, `Option[Order]`). `type MyType = Int | Bar` is allowed when `Bar` is declared in the module.
+- R1b. Two unions whose flattened members are the same set are an error. One that holds a subset of another's is allowed.
+- R1c. A definition whose whole body is another type (`type K = List[Item]`, `type M = Dict[String, Int]`, `type R = Result[T, E]`) hides what it is, and is an error.
+- R1d. A union doesn't list another module's atom by itself (`None | Bar` is an error, since `None` is core's). It may list that module's whole union or generic sum (`Int | Option[Int] | Bar`, `std.io.IoError | ParseFailed`).
+
+Each of these is allowed as `distinct type`, which makes a separate type.
+
+**Constructors the types decide.** The stored program holds every constructor. `strata view` leaves out the ones the rules below would put back, wherever they were written, and `edit` puts back every one the text leaves out before it stores a definition. Both decide from the type each place expects and the value's type there.
+
+- R2. At a place whose expected type is a generic sum, a value that isn't one of the sum's values is wrapped in the member whose single field is a type parameter, when exactly one such member accepts it. Otherwise the constructor is written. `f(3)` for an `Option[Int]` parameter is `f(Some(3))`. In `fn div(a: Int, b: Int) -> Result[Int, DivideByZero]`, the value `DivideByZero { a }` is `Err(DivideByZero { a })` and `a / b` is `Ok(a / b)`. A `Result[String, String]` needs `Ok` or `Err` written, because both accept a `String`.
+- R3. At a place whose expected type is a `distinct` type `D`, a value of one of `D`'s members, or of its underlying type, becomes a `D`. A value of another `distinct` type is never converted.
+- R2 and R3 apply at most once each at a place, R3 inside R2: `3` where an `Option[KeyValue]` is expected is `Some(KeyValue(3))`.
+
+The places are a call's or a constructor's arguments, a record's fields, a list's or a tuple's elements, a function's or a lambda's result and a `return`'s value, and the value of a `let` or `mut` with a written type. An `if`'s or a `match`'s branches, and a block's last value, are places when the whole is one. A binding without a written type (`x := Some(5)`) is not a place: leaving its constructor out would change `x`'s type. A `match` whose arms would read back as `!`, `?` or `except` without their constructors keeps them.
+
+```rust
+distinct type KeyValue = Int | String
+type DivideByZero = { a: Int }
+
+fn div(a: Int, b: Int) -> Result[Int, DivideByZero] {
+  if b == 0 {
+    DivideByZero { a }   // stored as Err(DivideByZero { a })
+  } else {
+    a / b                // stored as Ok(a / b)
+  }
+}
+
+let keys: List[KeyValue] = [3, "x"]   // stored as [KeyValue(3), KeyValue("x")]
+```
+
+**Unused variants (R4).** A variant of a private sum that is never used is a warning in `strata check` and in a build, and an error in `strata build --release`.
 
 `strata view` shows a type inline in the one union that lists it, unless the type has its own doc, `impl` or `derive`, in which case it is shown separately. `--members separate` shows every member separately. Both forms read back as the same program.
 

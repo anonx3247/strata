@@ -84,6 +84,8 @@ has = ["`List[A]` can't be a member of `Two` next to another `List`"]
 [[step]]
 strata = ["--file", "u9.strata", "edit"]
 text = "type Many[T] = List[T] | Int\n\nfn main() { }\n"
+fails = true
+has = ["R1a: `Many` has no member of its own module, so it is another name for `List[T] | Int`"]
 
 [[step]]
 strata = ["--file", "u10.strata", "edit"]

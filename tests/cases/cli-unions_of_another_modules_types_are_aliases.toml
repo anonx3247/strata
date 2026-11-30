@@ -1,0 +1,40 @@
+# A union of another module's types only is another name for them (R1a):
+# refused unless `distinct`, which makes a type of its own.
+
+[[step]]
+strata = ["--file", "./", "edit", "shapes"]
+text = '''
+pub trait Show {
+  fn show(self) -> String
+}
+
+pub type Circle = { r: Int }
+
+pub type Square = { s: Int }
+'''
+
+[[step]]
+strata = ["--file", "./", "edit", "geo"]
+text = '''
+from shapes use Show, Circle, Square
+
+pub type Shape = Circle | Square
+'''
+fails = true
+has = ["R1a: `Shape` has no member of its own module, so it is another name for `shapes.Circle | shapes.Square`"]
+
+[[step]]
+strata = ["--file", "./", "edit", "geo"]
+text = '''
+from shapes use Show, Circle, Square
+
+pub distinct type Shape = Circle | Square
+
+impl Show for Shape {
+  fn show(self) -> String = "geo"
+}
+
+pub fn round() -> Shape {
+  Circle { r: 1 }
+}
+'''
