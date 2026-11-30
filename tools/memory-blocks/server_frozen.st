@@ -63,7 +63,7 @@ fn main(clock: SystemClock, net: Net, disk: Disk) -> Result[(), NetError] {
   r := router(site())
   why := race {
     frozen r as fr {
-      f"{serve(listener, req -> fr.handle(req))}"
+      f"{serve(listener, req -> fr.handle(req), clock)}"
     } as e => e,
     stopped(clock, disk) as e => e,
   }
