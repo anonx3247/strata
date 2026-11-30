@@ -187,8 +187,6 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: compiler.unused.members, check.field_typing / field_reads. Source: review checker. Confidence: sure.
 - [ ] **The lint rewrite renames `it` by substitution.** A refinement conjunct that holds a lambda with its own `it`, or that names a variable called like the parameter, would be captured or renamed wrongly when it is moved into a `requires`.
   Where: compiler.lint.fn_shapes (`renamed(c, "it", p.name)`). Source: review checker. Confidence: possible.
-- [ ] **Some errors are missed once an import fails.** compiler/'s checker misses errors such as `unknown constructor in pattern` after a failed import.
-  Where: checker. Source: ledger C7. Confidence: likely.
 - [ ] **`check` of a `--file` program doesn't type `s.graphemes()`.** std's impl is not in the tables there.
   Where: checker (file mode). Source: ledger C17 (#453). Confidence: likely.
 - [ ] **A match the syntax check can't type is found only by `verify`.** `match p.op` errors surface only in `verify`.
