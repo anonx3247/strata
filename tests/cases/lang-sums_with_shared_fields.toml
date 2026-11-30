@@ -1,0 +1,113 @@
+# Sums with shared fields: `with { … }` puts each shared field in every
+# member's record; a field read and an update work on any value of the sum;
+# the printer writes `with` back; `derive Json` writes "type" in snake_case
+
+[[step]]
+strata = ["--file", "w.strata", "edit"]
+text = '''
+from std.json use Json, parse, stringify
+
+type Definition =
+  | Function { parameters: List[String], body: String }
+  | TypeDefinition { value: String }
+  | Test
+with { id: Int, name: String, public: Bool }
+
+derive Json for Definition
+
+fn renamed(d: Definition, to: String) -> Definition {
+  Definition { ..d, name: to }
+}
+
+fn describe(d: Definition) -> String {
+  match d {
+    Function { parameters, .. } => f"fn {d.name}({len(parameters)})",
+    TypeDefinition { value, .. } => f"type {d.name} = {value}",
+    Test { .. } => f"test {d.name}",
+  }
+}
+
+fn main() {
+  ds := [
+    Function { parameters: ["a"], body: "a", id: 1, name: "f", public: true },
+    TypeDefinition { value: "Int", id: 2, name: "T", public: false },
+    Test { id: 3, name: "t", public: false },
+  ]
+  for d in ds {
+    print(describe(renamed(d, d.name + "2")))
+    print(d.id)
+    match d.to_json() {
+      Ok(j) => print(stringify(j)),
+      Err(e) => print(e),
+    }
+  }
+  text := "{\"type\": \"type_definition\", \"value\": \"Int\", \"id\": 9, \"name\": \"N\", \"public\": true}"
+  match parse(text) {
+    Ok(j) => print(Definition.from_json(j)),
+    Err(e) => print(e),
+  }
+}
+'''
+
+[[step]]
+strata = ["--file", "w.strata", "view", "Definition"]
+stdout = '''
+derive Json for
+type Definition =
+  | Function { parameters: List[String], body: String }
+  | TypeDefinition { value: String }
+  | Test
+with { id: Int, name: String, public: Bool }
+'''
+
+[[step]]
+strata = ["run", "w.strata"]
+stdout = '''
+fn f2(1)
+1
+{"type":"function","parameters":["a"],"body":"a","id":1,"name":"f","public":true}
+type T2 = Int
+2
+{"type":"type_definition","value":"Int","id":2,"name":"T","public":false}
+test t2
+3
+{"type":"test","id":3,"name":"t","public":false}
+Ok(TypeDefinition { value: "Int", id: 9, name: "N", public: true })
+'''
+
+# a sum written without `with` whose members end with the same fields is
+# the same tree, and is shown with `with`
+[[step]]
+strata = ["--file", "plain.strata", "edit"]
+text = '''
+type Event =
+  | Click { x: Int, at: Int }
+  | Key { code: String, at: Int }
+
+fn main() {
+  e := Key { code: "a", at: 3 }
+  print(e.at)
+}
+'''
+
+[[step]]
+strata = ["--file", "plain.strata", "view", "Event"]
+stdout = '''
+type Event =
+  | Click { x: Int }
+  | Key { code: String }
+with { at: Int }
+'''
+
+[[step]]
+strata = ["--file", "bad.strata", "edit"]
+text = '''
+type Click = { x: Int }
+
+type Event =
+  | Click
+  | Key(String)
+with { at: Int }
+'''
+fails = true
+has = ["`Key` has no fields of its own to hold the shared fields"]
