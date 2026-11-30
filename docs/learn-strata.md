@@ -501,7 +501,7 @@ fn ship(
   Ok(o) => o is Shipped,
   Err(_) => true,
 } {
-  order := db.load(id) or { return Err(NotFound) }
+  order := db.load(id) or { return NotFound }
   match order {
     Pending { id, lines } => {
       o := Shipped { id, lines, tracking }
