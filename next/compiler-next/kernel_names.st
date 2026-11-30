@@ -1,24 +1,19 @@
 //! Terms written with names, and the library that knows what each name is: the untrusted name table outside `kernel_core`. Every term made here is checked by the kernel when it is used.
-use kernel_core.{
-  Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Constructor, Recursor, Equal, Reflexive,
-  EqualRecursor, Integer, IntegerLiteral, IntegerAdd, IntegerMultiply, LessEqual, LiteralLessEqual,
-  LiteralNotLessEqual, Axiom, IntegerAxiom, AddAssociative, AddCommutative, AddZero, MultiplyAssociative,
-  MultiplyCommutative, MultiplyOne, MultiplyZero, Distributive, AddNegation, LessEqualReflexive,
-  LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd, LessEqualMultiply,
-  LessEqualCancel, KernelError, UnboundVariable, UnknownConstant, UnknownInductive, UnknownConstructor,
-  NegativeLevel, NotASort, NotAFunction, Mismatch, FalseLiteralFact, NotStrictlyPositive, FieldTooLarge,
-  NotAType, OutOfFuel, Environment, InductiveGroup, InductiveDeclaration, ConstructorDeclaration,
-  empty_environment, define, declare, add_inductives, spine, constant_count,
-}
+use kernel_core.{Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Constructor, Recursor, Equal, Reflexive, EqualRecursor, Integer, IntegerLiteral, IntegerAdd, IntegerMultiply, LessEqual, LiteralLessEqual, LiteralNotLessEqual, Axiom, IntegerAxiom, AddAssociative, AddCommutative, AddZero, MultiplyAssociative, MultiplyCommutative, MultiplyOne, MultiplyZero, Distributive, AddNegation, LessEqualReflexive, LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd, LessEqualMultiply, LessEqualCancel, KernelError, UnboundVariable, UnknownConstant, UnknownInductive, UnknownConstructor, NegativeLevel, NotASort, NotAFunction, Mismatch, FalseLiteralFact, NotStrictlyPositive, FieldTooLarge, NotAType, OutOfFuel, Environment, InductiveGroup, InductiveDeclaration, ConstructorDeclaration, empty_environment, define, declare, add_inductives, spine, constant_count, infer, instantiate, lambdas, default_fuel}
 
 /// A term whose variables and constants are names.
-pub type Named =
+pub type NamedTerm =
   | Name(String)
   | Number(Int)
-  | Call { pub function: Named, pub arguments: List[Named] }
-  | ForAll { pub name: String, pub domain: Named, pub body: Named }
-  | Function { pub name: String, pub domain: Named, pub body: Named }
+  | Applied { pub function: NamedTerm, pub arguments: List[NamedTerm] }
+  | ForAll { pub name: String, pub domain: NamedTerm, pub body: NamedTerm }
+  | FunctionOf { pub name: String, pub domain: NamedTerm, pub body: NamedTerm }
   | Exactly(Term)
+  /// A value of the inductive type `inductive` at `parameters` taken apart by its recursor: one arm per constructor, naming its fields and then its induction hypotheses. `motive` gives the result's type for a value.
+  | MatchOn { pub inductive: String, pub parameters: List[NamedTerm], pub motive: NamedTerm, pub subject: NamedTerm, pub arms: List[NamedArm] }
+
+/// One arm of a `MatchOn`.
+pub type NamedArm = { pub names: List[String], pub body: NamedTerm }
 
 /// The environment, with a name for each of its constants, types and constructors.
 pub type Library = {
@@ -33,12 +28,12 @@ pub type Library = {
 pub type ProofError = { pub step: String, pub goal: String, pub reason: String }
 
 /// The call of the name `function` with `arguments`.
-pub fn call(_function: String, _arguments: List[Named]) -> Named {
-  Call { function: Name(_function), arguments: _arguments }
+pub fn call(_function: String, _arguments: List[NamedTerm]) -> NamedTerm {
+  Applied { function: Name(_function), arguments: _arguments }
 }
 
 /// `body` for every value of each binder, the first outermost.
-pub fn for_all(_binders: List[(String, Named)], _body: Named) -> Named {
+pub fn for_all(_binders: List[(String, NamedTerm)], _body: NamedTerm) -> NamedTerm {
   mut result := _body
   for binder in _binders.reversed() {
     result = ForAll { name: binder.0, domain: binder.1, body: result }
@@ -47,21 +42,21 @@ pub fn for_all(_binders: List[(String, Named)], _body: Named) -> Named {
 }
 
 /// The function taking each binder, the first outermost, to `body`.
-pub fn function_of(_binders: List[(String, Named)], _body: Named) -> Named {
+pub fn function_of(_binders: List[(String, NamedTerm)], _body: NamedTerm) -> NamedTerm {
   mut result := _body
   for binder in _binders.reversed() {
-    result = Function { name: binder.0, domain: binder.1, body: result }
+    result = FunctionOf { name: binder.0, domain: binder.1, body: result }
   }
   result
 }
 
 /// `condition` implies `conclusion`.
-pub fn implies(_condition: Named, _conclusion: Named) -> Named {
+pub fn implies(_condition: NamedTerm, _conclusion: NamedTerm) -> NamedTerm {
   ForAll { name: "_", domain: _condition, body: _conclusion }
 }
 
 /// `left == right` at the type `carrier` of `Sort(0)`.
-pub fn equals(_carrier: Named, _left: Named, _right: Named) -> Named {
+pub fn equals(_carrier: NamedTerm, _left: NamedTerm, _right: NamedTerm) -> NamedTerm {
   call("Equal", [_carrier, _left, _right])
 }
 
@@ -100,7 +95,7 @@ pub fn empty_library() -> Library {
 }
 
 /// The kernel term `named` stands for. `scope` names the variables in scope, the outermost first.
-pub fn resolve(_library: Library, _scope: List[String], _named: Named) -> Result[Term, ProofError] {
+pub fn resolve(_library: Library, _scope: List[String], _named: NamedTerm) -> Result[Term, ProofError] {
   match _named {
     Name(name) => {
       for distance in 0.._scope.len() {
@@ -114,7 +109,7 @@ pub fn resolve(_library: Library, _scope: List[String], _named: Named) -> Result
       }
     },
     Number(value) => Ok(IntegerLiteral(value)),
-    Call { function, arguments } => {
+    Applied { function, arguments } => {
       mut result := resolve(_library, _scope, function)!
       for argument in arguments {
         resolved := resolve(_library, _scope, argument)!
@@ -127,12 +122,71 @@ pub fn resolve(_library: Library, _scope: List[String], _named: Named) -> Result
       resolved_body := resolve(_library, _scope + [name], body)!
       Ok(Pi { domain: resolved_domain, body: resolved_body })
     },
-    Function { name, domain, body } => {
+    FunctionOf { name, domain, body } => {
       resolved_domain := resolve(_library, _scope, domain)!
       resolved_body := resolve(_library, _scope + [name], body)!
       Ok(Lambda { domain: resolved_domain, body: resolved_body })
     },
     Exactly(term) => Ok(term),
+    MatchOn { inductive, parameters, motive, subject, arms } => {
+      id := match _library.table.get(inductive) {
+        Some(Inductive(found)) => found,
+        _ => {
+          return Err(ProofError { step: "resolve", goal: inductive, reason: f"`{inductive}` is no inductive type" })
+        },
+      }
+      mut result := Recursor { inductive: id, level: 0 }
+      mut remaining := infer(_library.environment, [], result, default_fuel) except error {
+        return Err(refused(_library, "resolve", inductive, error))
+      }
+      for given in parameters + [motive] {
+        resolved := resolve(_library, _scope, given)!
+        match remaining {
+          Pi { body, .. } => {
+            remaining = instantiate(body, resolved, 0)
+            result = Apply { function: result, argument: resolved }
+          },
+          _ => {
+            return Err(ProofError { step: "resolve", goal: inductive, reason: "more parameters than the type takes" })
+          },
+        }
+      }
+      for arm in arms {
+        match remaining {
+          Pi { domain, body } => {
+            mut binders: List[Term] = []
+            mut names := _scope
+            mut inner := domain
+            mut going := true
+            while going {
+              match inner {
+                Pi { domain: binder, body: rest } => {
+                  if binders.len() < arm.names.len() {
+                    mut names.push(arm.names[binders.len()])
+                  } else {
+                    mut names.push("_")
+                  }
+                  mut binders.push(binder)
+                  inner = rest
+                },
+                _ => {
+                  going = false
+                },
+              }
+            }
+            resolved := resolve(_library, names, arm.body)!
+            built := lambdas(binders, resolved)
+            remaining = instantiate(body, built, 0)
+            result = Apply { function: result, argument: built }
+          },
+          _ => {
+            return Err(ProofError { step: "resolve", goal: inductive, reason: "more arms than the type has constructors" })
+          },
+        }
+      }
+      resolved_subject := resolve(_library, _scope, subject)!
+      Ok(Apply { function: result, argument: resolved_subject })
+    },
   }
 }
 
@@ -263,7 +317,7 @@ pub fn show(_library: Library, _scope: List[String], _term: Term) -> String {
 }
 
 /// The library with a new constant `name`: its type `statement` and its value, both closed, checked by `define`.
-pub fn with_definition(_library: Library, _name: String, _statement: Named, _value: Named) -> Result[Library, ProofError] {
+pub fn with_definition(_library: Library, _name: String, _statement: NamedTerm, _value: NamedTerm) -> Result[Library, ProofError] {
   statement := resolve(_library, [], _statement)!
   value := resolve(_library, [], _value)!
   with_constant(_library, _name, statement, value)
@@ -282,7 +336,7 @@ pub fn with_constant(_library: Library, _name: String, _statement: Term, _value:
 }
 
 /// The library with a new type, or family of types, `name`, about which nothing is known, checked by `declare`.
-pub fn with_declaration(_library: Library, _name: String, _statement: Named) -> Result[Library, ProofError] {
+pub fn with_declaration(_library: Library, _name: String, _statement: NamedTerm) -> Result[Library, ProofError] {
   statement := resolve(_library, [], _statement)!
   match declare(_library.environment, statement) {
     Ok(declared) => {
@@ -298,9 +352,9 @@ pub fn with_declaration(_library: Library, _name: String, _statement: Named) -> 
 pub fn with_inductive(
   _library: Library,
   _name: String,
-  _parameters: List[(String, Named)],
+  _parameters: List[(String, NamedTerm)],
   _level: Natural,
-  _constructors: List[(String, List[(String, Named)])],
+  _constructors: List[(String, List[(String, NamedTerm)])],
 ) -> Result[Library, ProofError] {
   id := _library.inductive_names.len()
   mut table := _library.table
@@ -361,14 +415,14 @@ law with_constant_agrees(library, larger: Library, name: String, statement, valu
   holds define(library.environment, statement, value) == Ok((larger.environment, constant_count(library.environment)))
 
 /// A definition written with names is added as the terms its names resolve to.
-law with_definition_agrees(library, larger: Library, name: String, statement, value: Named, resolved_statement, resolved_value: Term)
+law with_definition_agrees(library, larger: Library, name: String, statement, value: NamedTerm, resolved_statement, resolved_value: Term)
   requires with_definition(library, name, statement, value) == Ok(larger)
     && resolve(library, [], statement) == Ok(resolved_statement)
     && resolve(library, [], value) == Ok(resolved_value)
   holds with_constant(library, name, resolved_statement, resolved_value) == Ok(larger)
 
 /// A declaration is added by `declare`.
-law with_declaration_agrees(library, larger: Library, name: String, statement: Named, resolved: Term)
+law with_declaration_agrees(library, larger: Library, name: String, statement: NamedTerm, resolved: Term)
   requires with_declaration(library, name, statement) == Ok(larger) && resolve(library, [], statement) == Ok(resolved)
   holds declare(library.environment, resolved) == Ok((larger.environment, constant_count(library.environment)))
 

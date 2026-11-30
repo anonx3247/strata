@@ -1,4 +1,4 @@
-base library: 21 constants, 7 inductive types
+base library: 25 constants, 8 inductive types
 proven   Natural.add_zero
 proven   Natural.add_successor
 proven   Natural.add_commutative
@@ -58,5 +58,7 @@ holds    axioms_are_statements, for each axiom
 holds    inferred_type_checks, for each constant's value
 holds    define_keeps_constants and define_adds_its_constant, for each constant
 holds    steps_agree_with_kernel and theorem_is_well_typed, on a law
+holds    a theorem through an admitted constant names its oracle
+holds    no_oracle_no_basis, on a theorem of the base library
 holds    instantiate_undoes_lift, on a sample
 0 failures

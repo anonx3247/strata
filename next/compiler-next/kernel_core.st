@@ -67,7 +67,8 @@ pub type InductiveDeclaration = { pub constructors: List[ConstructorDeclaration]
 /// Inductive types declared together. They share their parameters (each in the context of those before it) and their level; member `t` is `Inductive(first + t)`, `first` being `inductive_count` before the group is added.
 pub type InductiveGroup = { pub parameters: List[Term], pub level: Natural, pub types: List[InductiveDeclaration] }
 
-type ConstantEntry = { statement: Term, value: Option[Term] }
+/// A constant: its type, its value when defined, the oracle that claimed it when admitted, and the oracle constants its value rests on.
+type ConstantEntry = { statement: Term, value: Option[Term], oracle: Option[String], basis: List[Natural] }
 
 type ConstructorEntry = { statement: Term, fields: List[Term], recursive: List[Int] }
 
@@ -82,8 +83,8 @@ type InductiveEntry = {
 /// The constants and inductive types known so far. Only `define`, `declare` and `add_inductives` make a larger one.
 pub type Environment = { constants: List[ConstantEntry], inductives: List[InductiveEntry] }
 
-/// A statement with a proof the kernel checked. Only `prove` makes one.
-pub type Theorem = { statement: Term, proof: Term }
+/// A statement with a proof the kernel checked, and the names of the oracles the proof rests on. Only `prove` makes one.
+pub type Theorem = { statement: Term, proof: Term, basis: List[String] }
 
 /// The reduction steps one check may take.
 pub let default_fuel: Int = 1000000
@@ -119,6 +120,25 @@ pub fn constant_value(_environment: Environment, _id: Int) -> Result[Option[Term
   Ok(_environment.constants[_id].value)
 }
 
+/// The oracle that claimed the constant `id`, when it was admitted.
+pub fn constant_oracle(_environment: Environment, _id: Int) -> Result[Option[String], KernelError] {
+  if _id < 0 || _id >= _environment.constants.len() {
+    return Err(UnknownConstant { id: _id })
+  }
+  Ok(_environment.constants[_id].oracle)
+}
+
+/// How many constants of `environment` were admitted on an oracle's word.
+pub fn oracle_count(_environment: Environment) -> Natural {
+  mut count := 0
+  for entry in _environment.constants {
+    if entry.oracle is Some {
+      count += 1
+    }
+  }
+  count
+}
+
 /// How many parameters the inductive type `id` takes.
 pub fn parameter_count(_environment: Environment, _id: Int) -> Result[Natural, KernelError] {
   entry := inductive_entry(_environment, _id)!
@@ -140,6 +160,11 @@ pub fn field_count(_environment: Environment, _id: Int, _index: Int) -> Result[N
 /// The statement a theorem proves.
 pub fn statement_of(_theorem: Theorem) -> Term {
   _theorem.statement
+}
+
+/// The oracles a theorem rests on: none when the kernel alone proved it.
+pub fn basis_of(_theorem: Theorem) -> List[String] {
+  _theorem.basis
 }
 
 /// The proof term the kernel checked for a theorem.
@@ -742,7 +767,18 @@ pub fn check(_environment: Environment, _context: List[Term], _term: Term, _expe
 pub fn prove(_environment: Environment, _statement: Term, _proof: Term) -> Result[Theorem, KernelError] {
   _ := sort_of(_environment, [], _statement, default_fuel)!
   check(_environment, [], _proof, _statement, default_fuel)!
-  Ok(Theorem { statement: _statement, proof: _proof })
+  mut basis: List[String] = []
+  for id in term_basis(_environment, _proof) {
+    match _environment.constants[id].oracle {
+      Some(name) => {
+        if !basis.contains(name) {
+          mut basis.push(name)
+        }
+      },
+      None => {},
+    }
+  }
+  Ok(Theorem { statement: _statement, proof: _proof, basis })
 }
 
 /// Adds a constant with the type `statement` and the value `value`, both closed, `value` of type `statement`. Gives the environment and the constant's id.
@@ -752,7 +788,7 @@ pub fn define(_environment: Environment, _statement: Term, _value: Term) -> Resu
   id := _environment.constants.len()
   Ok(
     (
-      Environment { ..._environment, constants: _environment.constants + [ConstantEntry { statement: _statement, value: Some(_value) }] },
+      Environment { ..._environment, constants: _environment.constants + [ConstantEntry { statement: _statement, value: Some(_value), oracle: None, basis: term_basis(_environment, _value) }] },
       id,
     ),
   )
@@ -776,10 +812,55 @@ pub fn declare(_environment: Environment, _statement: Term) -> Result[(Environme
   id := _environment.constants.len()
   Ok(
     (
-      Environment { ..._environment, constants: _environment.constants + [ConstantEntry { statement: _statement, value: None }] },
+      Environment { ..._environment, constants: _environment.constants + [ConstantEntry { statement: _statement, value: None, oracle: None, basis: [] }] },
       id,
     ),
   )
+}
+
+/// Adds a constant of the type `statement` on the word of the oracle `oracle`: a statement an outside prover claims, with no proof. Every theorem whose proof uses it, directly or through a definition, names the oracle in its basis.
+pub fn admit(_environment: Environment, _oracle: String, _statement: Term) -> Result[(Environment, Natural), KernelError] {
+  _ := sort_of(_environment, [], _statement, default_fuel)!
+  id := _environment.constants.len()
+  Ok(
+    (
+      Environment { ..._environment, constants: _environment.constants + [ConstantEntry { statement: _statement, value: None, oracle: Some(_oracle), basis: [id] }] },
+      id,
+    ),
+  )
+}
+
+/// The oracle constants `term` rests on: those it names, and those the constants it names rest on.
+fn term_basis(_environment: Environment, _term: Term) -> List[Natural] {
+  mut found: List[Natural] = []
+  mut waiting: List[Term] = [_term]
+  while waiting.len() > 0 {
+    match (mut waiting.pop()) {
+      Some(Constant(id)) => {
+        if id >= 0 && id < _environment.constants.len() {
+          for oracle in _environment.constants[id].basis {
+            if !found.contains(oracle) {
+              mut found.push(oracle)
+            }
+          }
+        }
+      },
+      Some(Pi { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+      },
+      Some(Lambda { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+      },
+      Some(Apply { function, argument }) => {
+        mut waiting.push(function)
+        mut waiting.push(argument)
+      },
+      _ => {},
+    }
+  }
+  found
 }
 
 /// Whether `term` names an inductive type numbered `first` or above, a constructor of one or a recursor of one.
@@ -943,3 +1024,17 @@ law axioms_are_statements(axiom: IntegerAxiom)
 /// Instantiating a term lifted over the binder gives the term back.
 law instantiate_undoes_lift(term, value: Term)
   holds instantiate(lift(term, 1, 0), value, 0) == term
+
+/// A theorem proven where no oracle was admitted rests on no oracle.
+law no_oracle_no_basis(environment: Environment, statement, proof: Term, theorem: Theorem)
+  requires prove(environment, statement, proof) == Ok(theorem)
+    && oracle_count(environment) == 0
+  holds basis_of(theorem) == []
+
+/// `admit` never changes an earlier constant, and the constant it adds has no value.
+law admit_keeps_constants(environment, larger: Environment, oracle: String, statement: Term, added, id: Natural)
+  requires id < constant_count(environment) && admit(environment, oracle, statement) == Ok((larger, added))
+  holds constant_statement(larger, id) == constant_statement(environment, id)
+    && constant_value(larger, id) == constant_value(environment, id)
+    && constant_value(larger, added) == Ok(None)
+    && constant_oracle(larger, added) == Ok(Some(oracle))

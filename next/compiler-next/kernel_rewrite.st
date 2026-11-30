@@ -1,9 +1,6 @@
 //! Rewriting a goal with equalities: full reduction, matching a law's left side inside a statement, and the proof term of each rewrite, built on the equality recursor. Untrusted: `kernel_core` checks the terms it builds.
-use kernel_core.{
-  Term, Sort, Variable, Pi, Lambda, Apply, Constant, Equal, Reflexive, EqualRecursor, KernelError, OutOfFuel,
-  Environment, weak_head, convertible, infer, sort_of, spine, apply, lift, instantiate, equal, default_fuel,
-}
-use names.{Library, ProofError, Goal, failed, refused_goal}
+use kernel_core.{Term, Variable, Pi, Lambda, Apply, Equal, EqualRecursor, KernelError, OutOfFuel, Environment, weak_head, convertible, infer, sort_of, spine, apply, lift, instantiate, equal, default_fuel}
+use kernel_names.{Library, ProofError, Goal, failed, refused_goal}
 
 /// One rewrite of a statement: `left == right` at `carrier`, proven by `equation`, and the statement with `left` replaced by the variable 0.
 pub type Rewrite = { carrier: Term, left: Term, right: Term, equation: Term, abstracted: Term, level: Natural }
