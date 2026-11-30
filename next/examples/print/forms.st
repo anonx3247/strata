@@ -4,7 +4,7 @@
 pub type Reading =
   /// A value, in millivolts.
   | Value { level: s64 } // the usual case
-  | Missing { reason: String }
+  | Missing
   | Broken { code: s64, detail: String }
   with {
     /// When it was taken.
