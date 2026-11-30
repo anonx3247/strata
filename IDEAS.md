@@ -322,6 +322,11 @@ fn start_cache(s: Scope) -> Cache {
 - Cost: one message hop per access on the green scheduler; batched requests or snapshots where that is too much. (user asked for the sketch, 2026-11-27; REBUILD.md L3)
 ## Tools
 
+### Release proof certificates (user, 2026-11-30)
+A release ships its executable with a proof certificate bound to it: the hash of the code each proof is about, the hash of the executable built from that code, and for each check its evidence, not a "proven" flag: the kernel's proof term, the static step (run again), or Z3's unsat core replayed. Anyone checks a release by recomputing the hashes and checking the evidence again with the trusted kernel, so a certificate edited by hand or by an agent fails, with no signing key to protect. It matters because a proven check has no runtime check in the build: a forged verdict would remove one from shipped code. Undecided: how Z3 verdicts are carried (unsat-core replay, or through the kernel), and that the build is reproducible enough for the executable's hash to be checked.
+
+The local `strata.proofs` (#743) stays a cache for speed: it can be edited or rewritten, and is trusted on the machine that wrote it.
+
 ### Fuzzy pickers for people at a terminal (user, 2026-11-28; for the lab)
 Commands given no target, at a terminal, open a fuzzy picker; with a target, or not at a terminal (agents, scripts), they behave as now.
 - `strata` writes candidates as lines (`module.name  kind  first doc line`) and runs `fzf` with a preview of `strata view` on the highlighted line. fzf isn't shipped: without it on the PATH, a numbered list (or, later, our own matcher in Strata).
