@@ -1,0 +1,11 @@
+# verify fuzzes the functions `derive CommandLine` makes (examples/wc): their copies of std.cli's
+# helpers are named by their keys, alike in verify's expansion and in the compiled one, so each
+# compiles
+
+[[step]]
+run = ["sh", "-c", "cp -R \"$ROOT/examples/wc\" wc"]
+
+[[step]]
+strata = ["--file", "wc", "verify", "--no-cache"]
+has = ["std.cli.value.for.Options."]
+lacks = ["skipped", "no such function"]
