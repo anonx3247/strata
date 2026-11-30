@@ -1,0 +1,1918 @@
+//! Lowering: a program of stored packages to the mid-level IR. Each function is compiled for the types it is used with; every value is a word; a record, a tuple and a member with contents are blocks whose first word is a tag; an atom is its tag.
+
+use tree.{
+  Module, ModulePath, Key, Id, Definition, Expression, ExpressionForm, Parameter, Argument, FieldValue,
+  Statement, Pattern, FieldPattern, Arm, Contract, Target, LiteralNumber,
+  TypeDefinition, Constant,
+  Integer, Text, Local, Global, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral,
+  FieldAccess, TupleElement, Block, If, Match, Return, Break, Continue, And, Or, Implies, Iff, Not, Is, It, Comptime,
+  RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole,
+  Static, Value, Small, Mutable,
+  Bind, Assign, While, For, Assert, Evaluate,
+  Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives,
+  Requires, Ensures,
+}
+use program.{Package, PackageModule, Problem}
+use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode}
+use mir.{
+  Program, Routine, ForeignFunction, ValueType, Word, Bit, well_formed,
+  WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress,
+  WrappingAdd, Equal, LessSigned, LessUnsigned,
+  Jump, Branch, ReturnValue, Unreachable,
+}
+use mir_builder.{Builder, new_builder, emit, word, effect, constant, truth, new_block, new_slot, end_block, finish}
+use lower_index.{
+  Index, Entry, Home, ImplEntry, FunctionEntry, PrimitiveEntry, ForeignEntry, TraitMethodEntry, TypeEntry, MemberEntry, AtomEntry, ConstantEntry,
+  build_index, module_text, key_text, tag_limit, head_key, core_key, entry_of, name_of,
+}
+use lower_layout.{FunctionLayout, Interface, interfaces, function_layouts, constant_value_start, impl_type_parameters}
+use lower_numbers.{IntegerCall, RuntimeCall, SameWord, CheckedConversion, integer_primitive}
+use lower_types.{RecordField, unknown_type, substituted, type_key, type_arguments, record_fields, field_offset, payload_type, tags_of, bind_type_parameters}
+
+/// Where a variable's word is: in a slot of its own, or at the address a slot holds (a `mut` parameter).
+type Variable =
+  | SlotVariable { slot: Int }
+  | AddressVariable { slot: Int }
+
+/// The blocks a `continue` and a `break` of a loop go to.
+type Loop = { continue_to: Int, break_to: Int }
+
+/// A routine being lowered: its builder, its variables by the node that binds each, the loops around the code, the slot `it` reads (-1 with none), and where a `return` leaves its value and goes.
+type Frame = {
+  builder: Builder,
+  variables: Dict[Int, Variable],
+  loops: List[Loop],
+  it_slot: Int,
+  result_slot: Int,
+  exit_block: Int,
+}
+
+type InstanceKind =
+  | FunctionInstance
+  | ConstantInstance
+  /// The structural `==` of the type `subject`.
+  | EqualInstance { subject: Expression }
+
+/// A routine to make: a function for type arguments, a constant, or a generated function.
+type Instance = { name: String, home: Home, arguments: List[Expression], kind: InstanceKind }
+
+/// A place whose new value a call left in a slot.
+type WriteBack = { place: Expression, slot: Int }
+
+/// The state of lowering a program, and of the definition being walked: its module, its id, the next node's index, and what its type parameters are.
+type Lowering = {
+  index: Index,
+  routines: List[Routine],
+  foreign: Dict[String, ForeignFunction],
+  texts: List[String],
+  requested: Set[String],
+  pending: List[Instance],
+  problems: List[Problem],
+  module: ModulePath,
+  source: Module,
+  definition: Int,
+  next: Int,
+  bindings: Dict[Int, Expression],
+  instance: String,
+  lambdas: Int,
+}
+
+fn report(mut _l: Lowering, _message: String) {
+  mut _l.problems.push(Problem { module: _l.module, position: 0, message: "backend: " + _message + ", in " + _l.instance })
+}
+
+fn take(mut _l: Lowering) -> Int {
+  index := _l.next
+  mut _l.next = index + 1
+  index
+}
+
+fn skip(mut _l: Lowering, _node: Node) {
+  mut _l.next = _l.next + size(_node)
+}
+
+/// A type read in the definition being walked, with its type parameters put in.
+fn concrete(_l: Lowering, _type: Expression?) -> Expression {
+  match _type {
+    Some(found) => substituted(_l.bindings, found),
+    None => unknown_type(),
+  }
+}
+
+fn new_frame(_name: String, _parameters: Int) -> Frame {
+  mut builder := new_builder(_name, _parameters)
+  result_slot := new_slot(mut builder)
+  exit_block := new_block(mut builder)
+  Frame { builder, variables: Dict {}, loops: [], it_slot: -1, result_slot, exit_block }
+}
+
+/// Ends a routine whose value is `value`: every `return` and this end meet at the exit block.
+fn finish_frame(mut _l: Lowering, mut _f: Frame, _value: Int) {
+  slot := _f.result_slot
+  exit := _f.exit_block
+  effect(mut _f.builder, WriteSlot { slot, value: _value })
+  end_block(mut _f.builder, Jump { block: exit }, exit)
+}
+
+fn return_frame(mut _l: Lowering, mut _f: Frame) {
+  slot := _f.result_slot
+  result := word(mut _f.builder, ReadSlot { slot })
+  dead := new_block(mut _f.builder)
+  end_block(mut _f.builder, ReturnValue { value: result }, dead)
+  mut _l.routines.push(finish(_f.builder))
+}
+
+/// A call of a C function of the runtime, which takes and gives words.
+fn foreign_call(mut _l: Lowering, mut _f: Frame, _symbol: String, _arguments: List[Int]) -> Int {
+  if !_l.foreign.contains(_symbol) {
+    mut parameters: List[ValueType] = []
+    for _ in _arguments {
+      mut parameters.push(Word)
+    }
+    mut _l.foreign.insert(_symbol, ForeignFunction { name: _symbol, parameters, result: Word })
+  }
+  word(mut _f.builder, CallNamed { function: _symbol, arguments: _arguments })
+}
+
+fn text_address(mut _l: Lowering, mut _f: Frame, _text: String) -> Int {
+  mut _l.texts.push(_text)
+  word(mut _f.builder, TextAddress { text: _l.texts.len() - 1 })
+}
+
+/// Stops the program with a message. The open block goes on, unreachable.
+fn panic(mut _l: Lowering, mut _f: Frame, _message: String) {
+  message := text_address(mut _l, mut _f, _message)
+  _ := foreign_call(mut _l, mut _f, "strata_panic", [message])
+}
+
+/// A new block of `words` words, zeroed.
+fn allocate(mut _l: Lowering, mut _f: Frame, _words: Int) -> Int {
+  count := constant(mut _f.builder, _words)
+  foreign_call(mut _l, mut _f, "strata_allocate", [count])
+}
+
+/// A new block holding `tag`, then `values`.
+fn make_block(mut _l: Lowering, mut _f: Frame, _tag: Int, _values: List[Int]) -> Int {
+  block := allocate(mut _l, mut _f, _values.len() + 1)
+  tag := constant(mut _f.builder, _tag)
+  effect(mut _f.builder, Store { address: block, offset: 0, value: tag })
+  mut offset := 1
+  for value in _values {
+    effect(mut _f.builder, Store { address: block, offset, value })
+    offset += 1
+  }
+  block
+}
+
+/// The tag of a value of a sum: an atom's word, or the first word of a block.
+fn tag_of(mut _f: Frame, _value: Int) -> Int {
+  word(mut _f.builder, CallNamed { function: "strata$tag", arguments: [_value] })
+}
+
+/// The routine `strata$tag`.
+fn tag_routine() -> Routine {
+  mut b := new_builder("strata$tag", 1)
+  limit := constant(mut b, tag_limit())
+  small := emit(mut b, Bit, Compare { comparison: LessUnsigned, left: 0, right: limit })
+  atom := new_block(mut b)
+  block := new_block(mut b)
+  end_block(mut b, Branch { condition: small, then: atom, otherwise: block }, atom)
+  end_block(mut b, ReturnValue { value: 0 }, block)
+  tag := word(mut b, Load { address: 0, offset: 0 })
+  dead := new_block(mut b)
+  end_block(mut b, ReturnValue { value: tag }, dead)
+  finish(b)
+}
+
+fn read_variable(mut _f: Frame, _variable: Variable) -> Int {
+  match _variable {
+    SlotVariable { slot } => word(mut _f.builder, ReadSlot { slot }),
+    AddressVariable { slot } => {
+      address := word(mut _f.builder, ReadSlot { slot })
+      word(mut _f.builder, Load { address, offset: 0 })
+    },
+  }
+}
+
+fn write_variable(mut _f: Frame, _variable: Variable, _value: Int) {
+  match _variable {
+    SlotVariable { slot } => effect(mut _f.builder, WriteSlot { slot, value: _value }),
+    AddressVariable { slot } => {
+      address := word(mut _f.builder, ReadSlot { slot })
+      effect(mut _f.builder, Store { address, offset: 0, value: _value })
+    },
+  }
+}
+
+fn variable_address(mut _f: Frame, _variable: Variable) -> Int {
+  match _variable {
+    SlotVariable { slot } => word(mut _f.builder, SlotAddress { slot }),
+    AddressVariable { slot } => word(mut _f.builder, ReadSlot { slot }),
+  }
+}
+
+/// A value kept in a new slot, for use after the open block has changed.
+fn kept(mut _f: Frame, _value: Int) -> Int {
+  slot := new_slot(mut _f.builder)
+  effect(mut _f.builder, WriteSlot { slot, value: _value })
+  slot
+}
+
+fn read_slot(mut _f: Frame, _slot: Int) -> Int {
+  word(mut _f.builder, ReadSlot { slot: _slot })
+}
+
+/// Goes on in a new block when `bit` holds, and to `fail` otherwise.
+fn branch_or_fail(mut _f: Frame, _bit: Int, _fail: Int) {
+  ok := new_block(mut _f.builder)
+  end_block(mut _f.builder, Branch { condition: _bit, then: ok, otherwise: _fail }, ok)
+}
+
+/// Stops the program with `message` unless the word `value` is true.
+fn check(mut _l: Lowering, mut _f: Frame, _value: Int, _message: String) {
+  bit := truth(mut _f.builder, _value)
+  ok := new_block(mut _f.builder)
+  fail := new_block(mut _f.builder)
+  end_block(mut _f.builder, Branch { condition: bit, then: ok, otherwise: fail }, fail)
+  panic(mut _l, mut _f, _message)
+  end_block(mut _f.builder, Unreachable, ok)
+}
+
+fn routine_name(_l: Lowering, _key: Key, _arguments: List[Expression]) -> String {
+  base := f"{module_text(_key.module)}.{name_of(_l.index, _key)}#{_key.id}"
+  if _arguments.len() == 0 {
+    return base
+  }
+  mut parts: List[String] = []
+  for argument in _arguments {
+    mut parts.push(type_key(argument))
+  }
+  base + "<" + join(parts, ",") + ">"
+}
+
+/// Asks for a routine; its name.
+fn request(mut _l: Lowering, _instance: Instance) -> String {
+  if !_l.requested.contains(_instance.name) {
+    mut _l.requested.insert(_instance.name)
+    mut _l.pending.push(_instance)
+  }
+  _instance.name
+}
+
+fn request_function(mut _l: Lowering, _key: Key, _home: Home, _arguments: List[Expression]) -> String {
+  name := routine_name(_l, _key, _arguments)
+  request(mut _l, Instance { name, home: _home, arguments: _arguments, kind: FunctionInstance })
+}
+
+fn interface_at(_home: Home) -> Interface? {
+  interfaces(_home.top).get(_home.method)
+}
+
+fn layout_at(_home: Home) -> FunctionLayout? {
+  function_layouts(_home.top).get(_home.method)
+}
+
+/// The type arguments in the order of the callee's type parameters: what `found` holds for each, or the unknown type.
+fn arguments_in_order(_nodes: List[Int], _found: Dict[Int, Expression]) -> List[Expression] {
+  mut ordered: List[Expression] = []
+  for node in _nodes {
+    mut ordered.push(_found.get(node) or unknown_type())
+  }
+  ordered
+}
+
+/// The routine of a core function for type arguments, by the name core declares it with.
+fn core_routine(mut _l: Lowering, _module: String, _name: String, _arguments: List[Expression]) -> String {
+  match core_key(_l.index, _module, _name) {
+    Some(key) => match entry_of(_l.index, key) {
+      Some(entry) => match entry {
+        FunctionEntry { home } => {
+          return request_function(mut _l, key, home, _arguments)
+        },
+        _ => {},
+      },
+      None => {},
+    },
+    None => {},
+  }
+  report(mut _l, f"core declares no function `{_module}.{_name}`")
+  "strata$tag"
+}
+
+/// What a call of a trait's method runs: a routine, or a primitive of core by its name.
+type MethodTarget =
+  | RoutineTarget { name: String }
+  | PrimitiveTarget { name: String }
+
+/// A call of a trait's method for the type `subject`, with the arguments' values.
+fn call_method(mut _l: Lowering, mut _f: Frame, _implemented: Key, _name: String, _subject: Expression, _values: List[Int]) -> Int {
+  match method_target(mut _l, _implemented, _name, _subject) {
+    RoutineTarget { name } => word(mut _f.builder, CallNamed { function: name, arguments: _values }),
+    PrimitiveTarget { name } => lower_primitive(mut _l, mut _f, name, _values),
+  }
+}
+
+/// What a trait's method is for the type `subject`: an impl's method, or the generated structural `==`.
+fn method_target(mut _l: Lowering, _implemented: Key, _name: String, _subject: Expression) -> MethodTarget {
+  for candidate in _l.index.impls.get(key_text(_implemented)) or [] {
+    nodes := impl_type_parameters(candidate.home.top)
+    mut found: Dict[Int, Expression] = Dict {}
+    bind_type_parameters(nodes, candidate.target, _subject, mut found)
+    if type_key(substituted(found, candidate.target)) == type_key(_subject) {
+      match candidate.methods.get(_name) {
+        Some(method) => match entry_of(_l.index, method) {
+          Some(entry) => match entry {
+            FunctionEntry { home } => {
+              mut arguments := arguments_in_order(nodes, found)
+              match layout_at(home) {
+                Some(layout) => {
+                  while arguments.len() < layout.type_parameters.len() {
+                    mut arguments.push(unknown_type())
+                  }
+                },
+                None => {},
+              }
+              return RoutineTarget { name: request_function(mut _l, method, home, arguments) }
+            },
+            PrimitiveEntry { name } => {
+              return PrimitiveTarget { name }
+            },
+            _ => {},
+          },
+          None => {},
+        },
+        None => {},
+      }
+    }
+  }
+  if _name == "eq" && !(_subject.form is Hole) {
+    module := _l.module
+    return RoutineTarget { name: request(mut _l, Instance {
+      name: "strata$equal<" + type_key(_subject) + ">",
+      home: Home { module, top: Definition { id: 1, public: false, form: Constant { _type: _subject, value: _subject } }, method: 0 },
+      arguments: [],
+      kind: EqualInstance { subject: _subject },
+    }) }
+  }
+  trait_name := name_of(_l.index, _implemented)
+  report(mut _l, f"no impl of `{trait_name}` gives `{_name}` for the type {type_key(_subject)}")
+  RoutineTarget { name: "strata$tag" }
+}
+
+/// Whether two values of a type are equal, as a truth word.
+fn equal_values(mut _l: Lowering, mut _f: Frame, _type: Expression, _left: Int, _right: Int) -> Int {
+  match core_key(_l.index, "ops", "Eq") {
+    Some(key) => {
+      call_method(mut _l, mut _f, key, "eq", _type, [_left, _right])
+    },
+    None => {
+      report(mut _l, "core declares no trait `ops.Eq`")
+      constant(mut _f.builder, 0)
+    },
+  }
+}
+
+/// Expressions lowered in order; their values, each usable in the block open afterwards.
+fn lower_operands(mut _l: Lowering, mut _f: Frame, _expressions: List[Expression]) -> List[Int] {
+  mut slots: List[Int] = []
+  for expression in _expressions {
+    value := lower_expression(mut _l, mut _f, expression)
+    mut slots.push(kept(mut _f, value))
+  }
+  mut values: List[Int] = []
+  for slot in slots {
+    mut values.push(read_slot(mut _f, slot))
+  }
+  values
+}
+
+/// The value of a place, read again without walking its nodes: a variable, or a field or an element of a place.
+fn read_place(mut _l: Lowering, mut _f: Frame, _place: Expression) -> Int {
+  match _place.form {
+    Local { binder } => match _f.variables.get(binder) {
+      Some(variable) => read_variable(mut _f, variable),
+      None => {
+        report(mut _l, "a place names a variable with no slot")
+        constant(mut _f.builder, 0)
+      },
+    },
+    FieldAccess { record, field } => {
+      base := read_place(mut _l, mut _f, record)
+      word(mut _f.builder, Load { address: base, offset: field_place(mut _l, record, field) })
+    },
+    TupleElement { tuple, index } => {
+      base := read_place(mut _l, mut _f, tuple)
+      word(mut _f.builder, Load { address: base, offset: index + 1 })
+    },
+    _ => {
+      report(mut _l, "a place that is not a variable, a field or an element")
+      constant(mut _f.builder, 0)
+    },
+  }
+}
+
+/// The word of a record's block that holds a field.
+fn field_place(mut _l: Lowering, _record: Expression, _field: Key) -> Int {
+  subject := concrete(_l, _record._type)
+  match field_offset(_l.index, _l.source, subject, _field) {
+    Some(offset) => offset,
+    None => {
+      if is_wrapper(_l, subject) {
+        return 1
+      }
+      report(mut _l, f"no field {key_text(_field)} in the type {type_key(subject)}")
+      1
+    },
+  }
+}
+
+/// Whether a type's values are a tag and one word: a `distinct` type.
+fn is_wrapper(_l: Lowering, _type: Expression) -> Bool {
+  match head_key(_type) {
+    Some(key) => match entry_of(_l.index, key) {
+      Some(entry) => match entry {
+        TypeEntry { definition, .. } => match definition.form {
+          TypeDefinition { is_distinct, .. } => is_distinct,
+          _ => false,
+        },
+        _ => false,
+      },
+      None => false,
+    },
+    None => false,
+  }
+}
+
+/// How many words the block of a value of a type has, when its type says: a record's or a tuple's.
+fn block_words(_l: Lowering, _type: Expression) -> Int {
+  match _type.form {
+    TupleType { elements } => elements.len() + 1,
+    _ => match record_fields(_l.index, _l.source, _type) {
+      Some(fields) => fields.len() + 1,
+      None => 2,
+    },
+  }
+}
+
+/// Gives a place the value in `slot`: a variable is written; a field or an element of a place gives that place a copy of its block with the word changed.
+fn store_place(mut _l: Lowering, mut _f: Frame, _place: Expression, _slot: Int) {
+  match _place.form {
+    Local { binder } => match _f.variables.get(binder) {
+      Some(variable) => {
+        value := read_slot(mut _f, _slot)
+        write_variable(mut _f, variable, value)
+      },
+      None => report(mut _l, "an assignment to a variable with no slot"),
+    },
+    FieldAccess { record, field } => {
+      offset := field_place(mut _l, record, field)
+      store_part(mut _l, mut _f, record, offset, _slot)
+    },
+    TupleElement { tuple, index } => {
+      store_part(mut _l, mut _f, tuple, index + 1, _slot)
+    },
+    _ => report(mut _l, "an assignment to a place that is not a variable, a field or an element"),
+  }
+}
+
+fn store_part(mut _l: Lowering, mut _f: Frame, _whole: Expression, _offset: Int, _slot: Int) {
+  words := block_words(_l, concrete(_l, _whole._type))
+  before := read_place(mut _l, mut _f, _whole)
+  copy := allocate(mut _l, mut _f, words)
+  count := constant(mut _f.builder, words)
+  _ := foreign_call(mut _l, mut _f, "strata_copy_words", [copy, before, count])
+  value := read_slot(mut _f, _slot)
+  effect(mut _f.builder, Store { address: copy, offset: _offset, value })
+  changed := kept(mut _f, copy)
+  store_place(mut _l, mut _f, _whole, changed)
+}
+
+/// An expression's value, a word in the open block. The expression's nodes are walked: `next` ends after its own.
+fn lower_expression(mut _l: Lowering, mut _f: Frame, _expression: Expression) -> Int {
+  value := lower_form(mut _l, mut _f, _expression)
+  _ := take(mut _l)
+  value
+}
+
+fn lower_form(mut _l: Lowering, mut _f: Frame, _expression: Expression) -> Int {
+  match _expression.form {
+    Integer { value } => match value {
+      Small(number) => constant(mut _f.builder, number),
+      _ => {
+        report(mut _l, "an integer literal of more than 64 bits")
+        constant(mut _f.builder, 0)
+      },
+    },
+    Text { value } => text_address(mut _l, mut _f, value),
+    Local { binder } => match _f.variables.get(binder) {
+      Some(variable) => read_variable(mut _f, variable),
+      None => {
+        report(mut _l, f"the variable bound at node {binder} has no slot")
+        constant(mut _f.builder, 0)
+      },
+    },
+    Global { key } => lower_global(mut _l, mut _f, _expression, key),
+    Call { target, arguments } => lower_call(mut _l, mut _f, _expression, target, arguments),
+    Lambda { parameters, body } => lower_lambda(mut _l, mut _f, parameters, body),
+    Construct { named, value } => lower_construct(mut _l, mut _f, _expression, named, value),
+    RecordLiteral { base, fields } => {
+      mut declared: List[Id] = []
+      match record_fields(_l.index, _l.source, concrete(_l, _expression._type)) {
+        Some(found) => {
+          for field in found {
+            mut declared.push(field.id)
+          }
+        },
+        None => report(mut _l, "a record literal whose type is not a record"),
+      }
+      lower_record(mut _l, mut _f, 0, declared, base, fields)
+    },
+    Tuple { elements } => {
+      if elements.len() == 0 {
+        constant(mut _f.builder, 0)
+      } else {
+        values := lower_operands(mut _l, mut _f, elements)
+        make_block(mut _l, mut _f, 0, values)
+      }
+    },
+    ListLiteral { elements } => {
+      element := type_arguments(concrete(_l, _expression._type))
+      values := lower_operands(mut _l, mut _f, elements)
+      empty := core_routine(mut _l, "collections", "empty_list", element)
+      push := core_routine(mut _l, "collections", "List.push", element)
+      list := word(mut _f.builder, CallNamed { function: empty, arguments: [] })
+      slot := kept(mut _f, list)
+      for value in values {
+        address := word(mut _f.builder, SlotAddress { slot })
+        _ := word(mut _f.builder, CallNamed { function: push, arguments: [address, value] })
+      }
+      read_slot(mut _f, slot)
+    },
+    FieldAccess { record, field } => {
+      base := lower_expression(mut _l, mut _f, record)
+      word(mut _f.builder, Load { address: base, offset: field_place(mut _l, record, field) })
+    },
+    TupleElement { tuple, index } => {
+      base := lower_expression(mut _l, mut _f, tuple)
+      word(mut _f.builder, Load { address: base, offset: index + 1 })
+    },
+    Block { statements, result } => {
+      for statement in statements {
+        lower_statement(mut _l, mut _f, statement)
+      }
+      lower_expression(mut _l, mut _f, result)
+    },
+    If { condition, then, otherwise } => {
+      tested := lower_expression(mut _l, mut _f, condition)
+      bit := truth(mut _f.builder, tested)
+      result := new_slot(mut _f.builder)
+      first := new_block(mut _f.builder)
+      second := new_block(mut _f.builder)
+      after := new_block(mut _f.builder)
+      end_block(mut _f.builder, Branch { condition: bit, then: first, otherwise: second }, first)
+      taken := lower_expression(mut _l, mut _f, then)
+      effect(mut _f.builder, WriteSlot { slot: result, value: taken })
+      end_block(mut _f.builder, Jump { block: after }, second)
+      other := lower_expression(mut _l, mut _f, otherwise)
+      effect(mut _f.builder, WriteSlot { slot: result, value: other })
+      end_block(mut _f.builder, Jump { block: after }, after)
+      read_slot(mut _f, result)
+    },
+    Match { subject, name, arms } => lower_match(mut _l, mut _f, subject, name, arms),
+    Return { value } => {
+      result := lower_expression(mut _l, mut _f, value)
+      slot := _f.result_slot
+      exit := _f.exit_block
+      effect(mut _f.builder, WriteSlot { slot, value: result })
+      dead := new_block(mut _f.builder)
+      end_block(mut _f.builder, Jump { block: exit }, dead)
+      constant(mut _f.builder, 0)
+    },
+    Break { loops } => {
+      match _f.loops.get(_f.loops.len() - loops) {
+        Some(around) => {
+          dead := new_block(mut _f.builder)
+          end_block(mut _f.builder, Jump { block: around.break_to }, dead)
+        },
+        None => report(mut _l, "a `break` with too few loops around it"),
+      }
+      constant(mut _f.builder, 0)
+    },
+    Continue => {
+      match _f.loops.get(_f.loops.len() - 1) {
+        Some(around) => {
+          dead := new_block(mut _f.builder)
+          end_block(mut _f.builder, Jump { block: around.continue_to }, dead)
+        },
+        None => report(mut _l, "a `continue` with no loop around it"),
+      }
+      constant(mut _f.builder, 0)
+    },
+    And { left, right } => lower_choice(mut _l, mut _f, left, right, true),
+    Or { left, right } => lower_choice(mut _l, mut _f, left, right, false),
+    Implies { left, right } => {
+      result := new_slot(mut _f.builder)
+      one := constant(mut _f.builder, 1)
+      effect(mut _f.builder, WriteSlot { slot: result, value: one })
+      first := lower_expression(mut _l, mut _f, left)
+      bit := truth(mut _f.builder, first)
+      more := new_block(mut _f.builder)
+      after := new_block(mut _f.builder)
+      end_block(mut _f.builder, Branch { condition: bit, then: more, otherwise: after }, more)
+      second := lower_expression(mut _l, mut _f, right)
+      effect(mut _f.builder, WriteSlot { slot: result, value: second })
+      end_block(mut _f.builder, Jump { block: after }, after)
+      read_slot(mut _f, result)
+    },
+    Iff { left, right } => {
+      values := lower_operands(mut _l, mut _f, [left, right])
+      same := emit(mut _f.builder, Bit, Compare { comparison: Equal, left: values.get(0) or 0, right: values.get(1) or 0 })
+      word(mut _f.builder, BitWord { bit: same })
+    },
+    Not { value } => {
+      inner := lower_expression(mut _l, mut _f, value)
+      zero := constant(mut _f.builder, 0)
+      same := emit(mut _f.builder, Bit, Compare { comparison: Equal, left: inner, right: zero })
+      word(mut _f.builder, BitWord { bit: same })
+    },
+    Is { subject, pattern } => {
+      value := lower_expression(mut _l, mut _f, subject)
+      slot := kept(mut _f, value)
+      result := new_slot(mut _f.builder)
+      zero := constant(mut _f.builder, 0)
+      effect(mut _f.builder, WriteSlot { slot: result, value: zero })
+      after := new_block(mut _f.builder)
+      lower_pattern(mut _l, mut _f, slot, pattern, after)
+      one := constant(mut _f.builder, 1)
+      effect(mut _f.builder, WriteSlot { slot: result, value: one })
+      end_block(mut _f.builder, Jump { block: after }, after)
+      read_slot(mut _f, result)
+    },
+    It => {
+      if _f.it_slot < 0 {
+        report(mut _l, "`it` where nothing gives it a value")
+        constant(mut _f.builder, 0)
+      } else {
+        slot := _f.it_slot
+        read_slot(mut _f, slot)
+      }
+    },
+    Comptime { value } => lower_expression(mut _l, mut _f, value),
+    RecordType { .. } => skip_type(mut _l, mut _f, _expression),
+    TupleType { .. } => skip_type(mut _l, mut _f, _expression),
+    SumType { .. } => skip_type(mut _l, mut _f, _expression),
+    FunctionType { .. } => skip_type(mut _l, mut _f, _expression),
+    Hole { .. } => {
+      report(mut _l, "the code reaches a hole")
+      skip_type(mut _l, mut _f, _expression)
+    },
+    _ => {
+      report(mut _l, "a form the backend does not lower yet")
+      skip_type(mut _l, mut _f, _expression)
+    },
+  }
+}
+
+/// Walks past the nodes below an expression that is not lowered; the word 0.
+fn skip_type(mut _l: Lowering, mut _f: Frame, _expression: Expression) -> Int {
+  mut _l.next = _l.next + size(ExpressionNode(_expression)) - 1
+  constant(mut _f.builder, 0)
+}
+
+/// `left && right` when `both`, else `left || right`: the right side runs only when the left doesn't decide.
+fn lower_choice(mut _l: Lowering, mut _f: Frame, _left: Expression, _right: Expression, _both: Bool) -> Int {
+  result := new_slot(mut _f.builder)
+  first := lower_expression(mut _l, mut _f, _left)
+  effect(mut _f.builder, WriteSlot { slot: result, value: first })
+  bit := truth(mut _f.builder, first)
+  more := new_block(mut _f.builder)
+  after := new_block(mut _f.builder)
+  if _both {
+    end_block(mut _f.builder, Branch { condition: bit, then: more, otherwise: after }, more)
+  } else {
+    end_block(mut _f.builder, Branch { condition: bit, then: after, otherwise: more }, more)
+  }
+  second := lower_expression(mut _l, mut _f, _right)
+  effect(mut _f.builder, WriteSlot { slot: result, value: second })
+  end_block(mut _f.builder, Jump { block: after }, after)
+  read_slot(mut _f, result)
+}
+
+/// A use of a definition as a value: an atom's tag, a constant's value, a function as a closure.
+fn lower_global(mut _l: Lowering, mut _f: Frame, _expression: Expression, _key: Key) -> Int {
+  match entry_of(_l.index, _key) {
+    Some(entry) => match entry {
+      AtomEntry { tag } => constant(mut _f.builder, tag),
+      ConstantEntry { home } => {
+        name := routine_name(_l, _key, [])
+        routine := request(mut _l, Instance { name, home, arguments: [], kind: ConstantInstance })
+        word(mut _f.builder, CallNamed { function: routine, arguments: [] })
+      },
+      FunctionEntry { home } => function_value(mut _l, mut _f, _expression, _key, home),
+      TypeEntry { .. } => constant(mut _f.builder, 0),
+      _ => {
+        name := name_of(_l.index, _key)
+        report(mut _l, f"`{name}` used as a value")
+        constant(mut _f.builder, 0)
+      },
+    },
+    None => {
+      report(mut _l, f"nothing defines {key_text(_key)}")
+      constant(mut _f.builder, 0)
+    },
+  }
+}
+
+/// A named function as a closure: a block holding a routine that takes the block and the arguments, and calls the function.
+fn function_value(mut _l: Lowering, mut _f: Frame, _expression: Expression, _key: Key, _home: Home) -> Int {
+  mut found: Dict[Int, Expression] = Dict {}
+  mut nodes: List[Int] = []
+  mut count := 0
+  match interface_at(_home) {
+    Some(interface) => {
+      count = interface.parameters.len()
+      match layout_at(_home) {
+        Some(layout) => {
+          nodes = layout.type_parameters
+          match concrete(_l, _expression._type).form {
+            FunctionType { parameters, result } => {
+              mut position := 0
+              for parameter in interface.parameters {
+                match parameters.get(position) {
+                  Some(given) => bind_type_parameters(nodes, parameter._type, given._type, mut found),
+                  None => {},
+                }
+                position += 1
+              }
+              bind_type_parameters(nodes, interface.result, result, mut found)
+            },
+            _ => {},
+          }
+        },
+        None => {},
+      }
+    },
+    None => {},
+  }
+  target := request_function(mut _l, _key, _home, arguments_in_order(nodes, found))
+  name := "strata$value:" + target
+  if !_l.requested.contains(name) {
+    mut _l.requested.insert(name)
+    mut b := new_builder(name, count + 1)
+    mut arguments: List[Int] = []
+    for position in 0..count {
+      mut arguments.push(position + 1)
+    }
+    result := word(mut b, CallNamed { function: target, arguments })
+    dead := new_block(mut b)
+    end_block(mut b, ReturnValue { value: result }, dead)
+    mut _l.routines.push(finish(b))
+  }
+  address := word(mut _f.builder, FunctionAddress { function: name })
+  make_block(mut _l, mut _f, 0, [address])
+}
+
+/// The variables an expression reads, by the nodes that bind them.
+fn collect_locals(_node: Node, mut _found: List[Int]) {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => {
+        if !_found.contains(binder) {
+          mut _found.push(binder)
+        }
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(_node) {
+    collect_locals(child, mut _found)
+  }
+}
+
+/// A lambda: a routine that takes the closure's block and the parameters, and a block holding the routine's address and the values of the variables it reads.
+fn lower_lambda(mut _l: Lowering, mut _f: Frame, _parameters: List[Parameter], _body: Expression) -> Int {
+  mut used: List[Int] = []
+  collect_locals(ExpressionNode(_body), mut used)
+  mut captured: List[Int] = []
+  for binder in used {
+    if _f.variables.contains(binder) {
+      mut captured.push(binder)
+    }
+  }
+  mut _l.lambdas = _l.lambdas + 1
+  name := f"{_l.instance}$lambda{_l.lambdas}"
+  mut inner := new_frame(name, _parameters.len() + 1)
+  mut offset := 2
+  for binder in captured {
+    value := word(mut inner.builder, Load { address: 0, offset })
+    slot := kept(mut inner, value)
+    mut inner.variables.insert(binder, SlotVariable { slot })
+    offset += 1
+  }
+  mut position := 1
+  for parameter in _parameters {
+    skip(mut _l, ExpressionNode(parameter._type))
+    match parameter.default {
+      Some(value) => skip(mut _l, ExpressionNode(value)),
+      None => {},
+    }
+    node := take(mut _l)
+    slot := kept(mut inner, position)
+    mut inner.variables.insert(node, SlotVariable { slot })
+    position += 1
+  }
+  result := lower_expression(mut _l, mut inner, _body)
+  finish_frame(mut _l, mut inner, result)
+  return_frame(mut _l, mut inner)
+  address := word(mut _f.builder, FunctionAddress { function: name })
+  mut values: List[Int] = [address]
+  for binder in captured {
+    match _f.variables.get(binder) {
+      Some(variable) => {
+        mut values.push(read_variable(mut _f, variable))
+      },
+      None => {},
+    }
+  }
+  make_block(mut _l, mut _f, 0, values)
+}
+
+/// A record's block: `tag`, then a word for each field of `declared`, from the fields given, else from `base`.
+fn lower_record(mut _l: Lowering, mut _f: Frame, _tag: Int, _declared: List[Id], _base: Expression?, _given: List[FieldValue]) -> Int {
+  mut expressions: List[Expression] = []
+  mut first := 0
+  match _base {
+    Some(expression) => {
+      mut expressions.push(expression)
+      first = 1
+    },
+    None => {},
+  }
+  for field in _given {
+    mut expressions.push(field.value)
+  }
+  operands := lower_operands(mut _l, mut _f, expressions)
+  mut values: List[Int] = []
+  mut offset := 1
+  for id in _declared {
+    mut found := -1
+    mut position := first
+    for field in _given {
+      if field.field.id == id {
+        found = operands.get(position) or 0
+      }
+      position += 1
+    }
+    if found < 0 {
+      if first == 1 {
+        found = word(mut _f.builder, Load { address: operands.get(0) or 0, offset })
+      } else {
+        report(mut _l, "a record literal that leaves a field to its default")
+        found = constant(mut _f.builder, 0)
+      }
+    }
+    mut values.push(found)
+    offset += 1
+  }
+  make_block(mut _l, mut _f, _tag, values)
+}
+
+/// A value of a named type built from its contents.
+fn lower_construct(mut _l: Lowering, mut _f: Frame, _expression: Expression, _named: Key, _value: Expression) -> Int {
+  mut tag := 0
+  match entry_of(_l.index, _named) {
+    Some(entry) => match entry {
+      MemberEntry { tag: found, .. } => {
+        tag = found
+      },
+      TypeEntry { tag: found, .. } => {
+        tag = found
+      },
+      _ => {
+        name := name_of(_l.index, _named)
+        report(mut _l, f"`{name}` is not a type to build a value of")
+      },
+    },
+    None => report(mut _l, f"nothing defines {key_text(_named)}"),
+  }
+  payload := payload_type(_l.index, concrete(_l, _expression._type), _named) or unknown_type()
+  match payload.form {
+    RecordType { fields, .. } => match _value.form {
+      RecordLiteral { base, fields: given } => {
+        mut declared: List[Id] = []
+        for field in fields {
+          mut declared.push(field.id)
+        }
+        block := lower_record(mut _l, mut _f, tag, declared, base, given)
+        _ := take(mut _l)
+        block
+      },
+      _ => {
+        report(mut _l, "a record built from a value that is not a record literal")
+        skip_type(mut _l, mut _f, _value)
+      },
+    },
+    TupleType { elements } => match _value.form {
+      Tuple { elements: given } => {
+        values := lower_operands(mut _l, mut _f, given)
+        _ := take(mut _l)
+        make_block(mut _l, mut _f, tag, values)
+      },
+      _ => {
+        whole := lower_expression(mut _l, mut _f, _value)
+        mut values: List[Int] = []
+        for position in 0..elements.len() {
+          mut values.push(word(mut _f.builder, Load { address: whole, offset: position + 1 }))
+        }
+        make_block(mut _l, mut _f, tag, values)
+      },
+    },
+    _ => {
+      inner := lower_expression(mut _l, mut _f, _value)
+      make_block(mut _l, mut _f, tag, [inner])
+    },
+  }
+}
+
+/// The type arguments a call gives its callee: what the arguments' types and the call's type say of each type parameter.
+fn call_type_arguments(_l: Lowering, _layout: FunctionLayout, _interface: Interface, _arguments: List[Argument], _result: Expression?) -> List[Expression] {
+  mut found: Dict[Int, Expression] = Dict {}
+  for parameter in _interface.parameters {
+    for argument in _arguments {
+      match parameter.id {
+        Some(id) => {
+          if argument.parameter.id == id {
+            bind_type_parameters(_layout.type_parameters, parameter._type, concrete(_l, argument.value._type), mut found)
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  bind_type_parameters(_layout.type_parameters, _interface.result, concrete(_l, _result), mut found)
+  arguments_in_order(_layout.type_parameters, found)
+}
+
+/// An argument for a `mut` parameter: the address of the place. A place that is not a variable is copied to a slot, and written back after the call.
+fn lower_mutable_argument(mut _l: Lowering, mut _f: Frame, _place: Expression, mut _pending: List[WriteBack]) -> Int {
+  match _place.form {
+    Local { binder } => {
+      _ := take(mut _l)
+      match _f.variables.get(binder) {
+        Some(variable) => variable_address(mut _f, variable),
+        None => {
+          report(mut _l, "a `mut` argument names a variable with no slot")
+          constant(mut _f.builder, 0)
+        },
+      }
+    },
+    _ => {
+      value := lower_expression(mut _l, mut _f, _place)
+      slot := kept(mut _f, value)
+      mut _pending.push(WriteBack { place: _place, slot })
+      word(mut _f.builder, SlotAddress { slot })
+    },
+  }
+}
+
+/// A parameter's default, lowered in its function's definition for a call that leaves the parameter out.
+fn lower_default(mut _l: Lowering, mut _f: Frame, _home: Home, _start: Int, _default: Expression) -> Int {
+  module := _l.module
+  source := _l.source
+  definition := _l.definition
+  next := _l.next
+  bindings := _l.bindings
+  variables := _f.variables
+  mut _l.module = _home.module
+  mut _l.source = _l.index.modules.get(module_text(_home.module)) or source
+  mut _l.definition = _home.top.id
+  mut _l.next = _start
+  mut _l.bindings = Dict {}
+  mut _f.variables = Dict {}
+  value := lower_expression(mut _l, mut _f, _default)
+  mut _l.module = module
+  mut _l.source = source
+  mut _l.definition = definition
+  mut _l.next = next
+  mut _l.bindings = bindings
+  mut _f.variables = variables
+  value
+}
+
+fn lower_call(mut _l: Lowering, mut _f: Frame, _expression: Expression, _target: Target, _arguments: List[Argument]) -> Int {
+  match _target {
+    Static { definition, .. } => match entry_of(_l.index, definition) {
+      Some(entry) => match entry {
+        FunctionEntry { home } => lower_function_call(mut _l, mut _f, _expression, definition, home, _arguments),
+        ForeignEntry { symbol, .. } => {
+          values := lower_arguments(mut _l, mut _f, _arguments)
+          foreign_call(mut _l, mut _f, symbol, values)
+        },
+        PrimitiveEntry { name } => {
+          values := lower_arguments(mut _l, mut _f, _arguments)
+          lower_primitive(mut _l, mut _f, name, values)
+        },
+        TraitMethodEntry { implemented, name } => {
+          mut subject := unknown_type()
+          match _arguments.get(0) {
+            Some(first) => {
+              subject = concrete(_l, first.value._type)
+            },
+            None => {},
+          }
+          values := lower_arguments(mut _l, mut _f, _arguments)
+          call_method(mut _l, mut _f, implemented, name, subject, values)
+        },
+        _ => {
+          name := name_of(_l.index, definition)
+          report(mut _l, f"a call of `{name}`, which is not a function")
+          skip_type(mut _l, mut _f, _expression)
+        },
+      },
+      None => {
+        report(mut _l, f"a call of {key_text(definition)}, which nothing defines")
+        skip_type(mut _l, mut _f, _expression)
+      },
+    },
+    Value { function } => {
+      mut expressions: List[Expression] = [function]
+      for argument in _arguments {
+        mut expressions.push(argument.value)
+      }
+      values := lower_operands(mut _l, mut _f, expressions)
+      closure := values.get(0) or 0
+      address := word(mut _f.builder, Load { address: closure, offset: 1 })
+      word(mut _f.builder, CallAddress { address, arguments: values })
+    },
+    _ => {
+      report(mut _l, "a call through a bound or a trait value")
+      skip_type(mut _l, mut _f, _expression)
+    },
+  }
+}
+
+/// The code of a primitive of core: a word seen as another type, or an integer operation as a call of the runtime.
+fn lower_primitive(mut _l: Lowering, mut _f: Frame, _name: String, _values: List[Int]) -> Int {
+  first := _values.get(0) or 0
+  if _name == "word_of" || _name == "value_of" {
+    return first
+  }
+  match integer_primitive(_name) {
+    Some(call) => match call {
+      SameWord => first,
+      RuntimeCall { symbol, swapped, constants } => {
+        mut arguments: List[Int] = []
+        if swapped {
+          mut arguments.push(_values.get(1) or 0)
+          mut arguments.push(first)
+        } else {
+          arguments = _values
+        }
+        for value in constants {
+          mut arguments.push(constant(mut _f.builder, value))
+        }
+        foreign_call(mut _l, mut _f, symbol, arguments)
+      },
+      CheckedConversion { from_signed, width: wide, signed } => {
+        given := kept(mut _f, first)
+        from := constant(mut _f.builder, from_signed)
+        width := constant(mut _f.builder, wide)
+        to := constant(mut _f.builder, signed)
+        fits := foreign_call(mut _l, mut _f, "strata_integer_fits", [first, from, width, to])
+        bit := truth(mut _f.builder, fits)
+        result := new_slot(mut _f.builder)
+        inside := new_block(mut _f.builder)
+        outside := new_block(mut _f.builder)
+        after := new_block(mut _f.builder)
+        end_block(mut _f.builder, Branch { condition: bit, then: inside, otherwise: outside }, inside)
+        value := read_slot(mut _f, given)
+        ok_tag := core_tag(mut _l, "types", "Ok")
+        ok := make_block(mut _l, mut _f, ok_tag, [value])
+        effect(mut _f.builder, WriteSlot { slot: result, value: ok })
+        end_block(mut _f.builder, Jump { block: after }, outside)
+        reason := core_tag(mut _l, "numbers", "OutOfRange")
+        atom := constant(mut _f.builder, reason)
+        err_tag := core_tag(mut _l, "types", "Err")
+        err := make_block(mut _l, mut _f, err_tag, [atom])
+        effect(mut _f.builder, WriteSlot { slot: result, value: err })
+        end_block(mut _f.builder, Jump { block: after }, after)
+        read_slot(mut _f, result)
+      },
+    },
+    None => {
+      report(mut _l, f"the primitive `{_name}` has no code")
+      constant(mut _f.builder, 0)
+    },
+  }
+}
+
+/// The tag of a member or an atom of core, by the name core declares it with.
+fn core_tag(mut _l: Lowering, _module: String, _name: String) -> Int {
+  match core_key(_l.index, _module, _name) {
+    Some(key) => match entry_of(_l.index, key) {
+      Some(entry) => match entry {
+        MemberEntry { tag, .. } => {
+          return tag
+        },
+        AtomEntry { tag } => {
+          return tag
+        },
+        _ => {},
+      },
+      None => {},
+    },
+    None => {},
+  }
+  report(mut _l, f"core declares no member `{_module}.{_name}`")
+  0
+}
+
+fn lower_arguments(mut _l: Lowering, mut _f: Frame, _arguments: List[Argument]) -> List[Int] {
+  mut expressions: List[Expression] = []
+  for argument in _arguments {
+    mut expressions.push(argument.value)
+  }
+  lower_operands(mut _l, mut _f, expressions)
+}
+
+/// A call of a function with a body: its arguments in parameter order, a default for each left out, the address of the place for each `mut` parameter.
+fn lower_function_call(mut _l: Lowering, mut _f: Frame, _expression: Expression, _key: Key, _home: Home, _arguments: List[Argument]) -> Int {
+  interface := match interface_at(_home) {
+    Some(found) => found,
+    None => {
+      report(mut _l, "a call of a function whose definition was not found")
+      return skip_type(mut _l, mut _f, _expression)
+    },
+  }
+  layout := match layout_at(_home) {
+    Some(found) => found,
+    None => {
+      return skip_type(mut _l, mut _f, _expression)
+    },
+  }
+  type_arguments_given := call_type_arguments(_l, layout, interface, _arguments, _expression._type)
+  routine := request_function(mut _l, _key, _home, type_arguments_given)
+  mut slots: List[Int] = []
+  mut pending: List[WriteBack] = []
+  mut position := 0
+  for parameter in interface.parameters {
+    mut given: Expression? = None
+    for argument in _arguments {
+      match parameter.id {
+        Some(id) => {
+          if argument.parameter.id == id {
+            given = Some(argument.value)
+          }
+        },
+        None => {},
+      }
+    }
+    value := match given {
+      Some(expression) => if parameter.mode is Mutable {
+        lower_mutable_argument(mut _l, mut _f, expression, mut pending)
+      } else {
+        lower_expression(mut _l, mut _f, expression)
+      },
+      None => match parameter.default {
+        Some(default) => lower_default(mut _l, mut _f, _home, layout.defaults.get(position) or 0, default),
+        None => {
+          name := name_of(_l.index, _key)
+          report(mut _l, f"a call of `{name}` leaves out a parameter with no default")
+          constant(mut _f.builder, 0)
+        },
+      },
+    }
+    mut slots.push(kept(mut _f, value))
+    position += 1
+  }
+  mut values: List[Int] = []
+  for slot in slots {
+    mut values.push(read_slot(mut _f, slot))
+  }
+  result := word(mut _f.builder, CallNamed { function: routine, arguments: values })
+  if pending.len() == 0 {
+    return result
+  }
+  saved := kept(mut _f, result)
+  for item in pending {
+    store_place(mut _l, mut _f, item.place, item.slot)
+  }
+  read_slot(mut _f, saved)
+}
+
+fn lower_match(mut _l: Lowering, mut _f: Frame, _subject: Expression, _name: Pattern?, _arms: List[Arm]) -> Int {
+  value := lower_expression(mut _l, mut _f, _subject)
+  subject := kept(mut _f, value)
+  match _name {
+    Some(pattern) => {
+      never := new_block(mut _f.builder)
+      lower_pattern(mut _l, mut _f, subject, pattern, never)
+    },
+    None => {},
+  }
+  result := new_slot(mut _f.builder)
+  done := new_block(mut _f.builder)
+  for arm in _arms {
+    next_arm := new_block(mut _f.builder)
+    lower_pattern(mut _l, mut _f, subject, arm.pattern, next_arm)
+    match arm.condition {
+      Some(condition) => {
+        outer := _f.it_slot
+        mut _f.it_slot = subject
+        tested := lower_expression(mut _l, mut _f, condition)
+        mut _f.it_slot = outer
+        bit := truth(mut _f.builder, tested)
+        branch_or_fail(mut _f, bit, next_arm)
+      },
+      None => {},
+    }
+    body := lower_expression(mut _l, mut _f, arm.body)
+    effect(mut _f.builder, WriteSlot { slot: result, value: body })
+    _ := take(mut _l)
+    end_block(mut _f.builder, Jump { block: done }, next_arm)
+  }
+  panic(mut _l, mut _f, "no arm of a match takes the value")
+  end_block(mut _f.builder, Unreachable, done)
+  read_slot(mut _f, result)
+}
+
+/// Tests the value in `slot` against a pattern and binds its variables: goes on in the open block when it matches, and to `fail` when it doesn't.
+fn lower_pattern(mut _l: Lowering, mut _f: Frame, _slot: Int, _pattern: Pattern, _fail: Int) {
+  match _pattern.form {
+    Wildcard => {
+      _ := take(mut _l)
+    },
+    Binding { .. } => {
+      node := take(mut _l)
+      value := read_slot(mut _f, _slot)
+      slot := kept(mut _f, value)
+      mut _f.variables.insert(node, SlotVariable { slot })
+    },
+    LiteralPattern { value } => {
+      mut tag := -1
+      match value.form {
+        Global { key } => match entry_of(_l.index, key) {
+          Some(entry) => match entry {
+            AtomEntry { tag: found } => {
+              tag = found
+            },
+            _ => {},
+          },
+          None => {},
+        },
+        _ => {},
+      }
+      if tag >= 0 {
+        skip(mut _l, ExpressionNode(value))
+        subject := read_slot(mut _f, _slot)
+        wanted := constant(mut _f.builder, tag)
+        bit := emit(mut _f.builder, Bit, Compare { comparison: Equal, left: subject, right: wanted })
+        branch_or_fail(mut _f, bit, _fail)
+      } else {
+        literal := lower_expression(mut _l, mut _f, value)
+        subject := read_slot(mut _f, _slot)
+        literal_type := concrete(_l, value._type)
+        same := equal_values(mut _l, mut _f, literal_type, subject, literal)
+        bit := truth(mut _f.builder, same)
+        branch_or_fail(mut _f, bit, _fail)
+      }
+      _ := take(mut _l)
+    },
+    NamedPattern { named, inner } => {
+      mut tag := 0
+      match entry_of(_l.index, named) {
+        Some(entry) => match entry {
+          MemberEntry { tag: found, .. } => {
+            tag = found
+          },
+          TypeEntry { tag: found, .. } => {
+            tag = found
+          },
+          AtomEntry { tag: found } => {
+            tag = found
+          },
+          _ => report(mut _l, "a pattern names something that is not a type"),
+        },
+        None => report(mut _l, "a pattern names something nothing defines"),
+      }
+      subject := read_slot(mut _f, _slot)
+      held := tag_of(mut _f, subject)
+      wanted := constant(mut _f.builder, tag)
+      bit := emit(mut _f.builder, Bit, Compare { comparison: Equal, left: held, right: wanted })
+      branch_or_fail(mut _f, bit, _fail)
+      payload := payload_type(_l.index, concrete(_l, _pattern._type), named) or unknown_type()
+      match payload.form {
+        RecordType { fields, .. } => match inner.form {
+          RecordPattern { fields: wanted_fields, .. } => {
+            mut declared: List[Id] = []
+            for field in fields {
+              mut declared.push(field.id)
+            }
+            lower_field_patterns(mut _l, mut _f, _slot, declared, wanted_fields, _fail)
+            _ := take(mut _l)
+          },
+          _ => lower_pattern(mut _l, mut _f, _slot, inner, _fail),
+        },
+        TupleType { elements } => match inner.form {
+          TuplePattern { elements: wanted_elements } => {
+            lower_element_patterns(mut _l, mut _f, _slot, wanted_elements, _fail)
+            _ := take(mut _l)
+          },
+          _ => {
+            if elements.len() >= 2 {
+              lower_pattern(mut _l, mut _f, _slot, inner, _fail)
+            } else {
+              lower_inner_pattern(mut _l, mut _f, _slot, inner, _fail)
+            }
+          },
+        },
+        _ => lower_inner_pattern(mut _l, mut _f, _slot, inner, _fail),
+      }
+      _ := take(mut _l)
+    },
+    RecordPattern { fields, .. } => {
+      mut declared: List[Id] = []
+      match record_fields(_l.index, _l.source, concrete(_l, _pattern._type)) {
+        Some(found) => {
+          for field in found {
+            mut declared.push(field.id)
+          }
+        },
+        None => report(mut _l, "a record pattern whose type is not a record"),
+      }
+      lower_field_patterns(mut _l, mut _f, _slot, declared, fields, _fail)
+      _ := take(mut _l)
+    },
+    TuplePattern { elements } => {
+      lower_element_patterns(mut _l, mut _f, _slot, elements, _fail)
+      _ := take(mut _l)
+    },
+    TypeTest { tested, binding } => {
+      tags := tags_of(_l.index, concrete(_l, Some(tested)))
+      if tags.len() == 0 {
+        tested_type := type_key(concrete(_l, Some(tested)))
+        report(mut _l, f"a test for the type {tested_type}, whose values hold no tag")
+      }
+      skip(mut _l, ExpressionNode(tested))
+      ok := new_block(mut _f.builder)
+      for tag in tags {
+        subject := read_slot(mut _f, _slot)
+        held := tag_of(mut _f, subject)
+        wanted := constant(mut _f.builder, tag)
+        bit := emit(mut _f.builder, Bit, Compare { comparison: Equal, left: held, right: wanted })
+        other := new_block(mut _f.builder)
+        end_block(mut _f.builder, Branch { condition: bit, then: ok, otherwise: other }, other)
+      }
+      end_block(mut _f.builder, Jump { block: _fail }, ok)
+      match binding {
+        Some(inner) => lower_pattern(mut _l, mut _f, _slot, inner, _fail),
+        None => {},
+      }
+      _ := take(mut _l)
+    },
+    Alternatives { patterns } => {
+      ok := new_block(mut _f.builder)
+      for alternative in patterns {
+        other := new_block(mut _f.builder)
+        lower_pattern(mut _l, mut _f, _slot, alternative, other)
+        end_block(mut _f.builder, Jump { block: ok }, other)
+      }
+      end_block(mut _f.builder, Jump { block: _fail }, ok)
+      _ := take(mut _l)
+    },
+    _ => {
+      report(mut _l, "a list pattern, which the backend does not lower yet")
+      skip(mut _l, PatternNode(_pattern))
+    },
+  }
+}
+
+/// The one word a wrapper holds, matched against `inner`.
+fn lower_inner_pattern(mut _l: Lowering, mut _f: Frame, _slot: Int, _inner: Pattern, _fail: Int) {
+  subject := read_slot(mut _f, _slot)
+  held := word(mut _f.builder, Load { address: subject, offset: 1 })
+  slot := kept(mut _f, held)
+  lower_pattern(mut _l, mut _f, slot, _inner, _fail)
+}
+
+fn lower_field_patterns(mut _l: Lowering, mut _f: Frame, _slot: Int, _declared: List[Id], _fields: List[FieldPattern], _fail: Int) {
+  for field in _fields {
+    mut offset := 0
+    mut position := 1
+    for id in _declared {
+      if id == field.field.id {
+        offset = position
+      }
+      position += 1
+    }
+    if offset == 0 {
+      report(mut _l, "a record pattern names a field its type does not have")
+    }
+    subject := read_slot(mut _f, _slot)
+    held := word(mut _f.builder, Load { address: subject, offset })
+    slot := kept(mut _f, held)
+    lower_pattern(mut _l, mut _f, slot, field.pattern, _fail)
+  }
+}
+
+fn lower_element_patterns(mut _l: Lowering, mut _f: Frame, _slot: Int, _elements: List[Pattern], _fail: Int) {
+  mut offset := 1
+  for element in _elements {
+    subject := read_slot(mut _f, _slot)
+    held := word(mut _f.builder, Load { address: subject, offset })
+    slot := kept(mut _f, held)
+    lower_pattern(mut _l, mut _f, slot, element, _fail)
+    offset += 1
+  }
+}
+
+/// Binds an irrefutable pattern of a statement to the value in `slot`. The pattern's nodes start at `start`.
+fn bind_pattern(mut _l: Lowering, mut _f: Frame, _slot: Int, _pattern: Pattern, _start: Int) {
+  after := _l.next
+  mut _l.next = _start
+  fail := new_block(mut _f.builder)
+  lower_pattern(mut _l, mut _f, _slot, _pattern, fail)
+  ok := new_block(mut _f.builder)
+  end_block(mut _f.builder, Jump { block: ok }, fail)
+  panic(mut _l, mut _f, "a binding's pattern does not take the value")
+  end_block(mut _f.builder, Unreachable, ok)
+  mut _l.next = after
+}
+
+fn lower_statement(mut _l: Lowering, mut _f: Frame, _statement: Statement) {
+  match _statement {
+    Bind { pattern, value } => {
+      start := _l.next
+      skip(mut _l, PatternNode(pattern))
+      bound := lower_expression(mut _l, mut _f, value)
+      slot := kept(mut _f, bound)
+      bind_pattern(mut _l, mut _f, slot, pattern, start)
+      _ := take(mut _l)
+    },
+    Assign { place, value } => {
+      skip(mut _l, ExpressionNode(place))
+      given := lower_expression(mut _l, mut _f, value)
+      slot := kept(mut _f, given)
+      store_place(mut _l, mut _f, place, slot)
+      _ := take(mut _l)
+    },
+    While { condition, invariants, _decreases, body } => {
+      head := new_block(mut _f.builder)
+      inside := new_block(mut _f.builder)
+      after := new_block(mut _f.builder)
+      end_block(mut _f.builder, Jump { block: head }, head)
+      tested := lower_expression(mut _l, mut _f, condition)
+      bit := truth(mut _f.builder, tested)
+      end_block(mut _f.builder, Branch { condition: bit, then: inside, otherwise: after }, inside)
+      for clause in invariants {
+        skip(mut _l, ExpressionNode(clause))
+      }
+      for measure in _decreases {
+        skip(mut _l, ExpressionNode(measure))
+      }
+      mut _f.loops.push(Loop { continue_to: head, break_to: after })
+      _ := lower_expression(mut _l, mut _f, body)
+      _ := mut _f.loops.pop()
+      end_block(mut _f.builder, Jump { block: head }, after)
+      _ := take(mut _l)
+    },
+    For { pattern, iterable, invariants, _decreases, body, .. } => {
+      lower_for(mut _l, mut _f, pattern, iterable, invariants + _decreases, body)
+      _ := take(mut _l)
+    },
+    Assert { condition, proof } => {
+      tested := lower_expression(mut _l, mut _f, condition)
+      check(mut _l, mut _f, tested, "an assertion is false")
+      match proof {
+        Some(steps) => skip(mut _l, ExpressionNode(steps)),
+        None => {},
+      }
+      _ := take(mut _l)
+    },
+    Evaluate { value } => {
+      _ := lower_expression(mut _l, mut _f, value)
+      _ := take(mut _l)
+    },
+    _ => skip(mut _l, StatementNode(_statement)),
+  }
+}
+
+fn same_key(_left: Key?, _right: Key?) -> Bool {
+  match _left {
+    Some(first) => match _right {
+      Some(second) => key_text(first) == key_text(second),
+      None => false,
+    },
+    None => false,
+  }
+}
+
+/// A `for` over a range of integers or over a list: a counter from the first index to the limit, the pattern bound to each item.
+fn lower_for(mut _l: Lowering, mut _f: Frame, _pattern: Pattern, _iterable: Expression, _clauses: List[Expression], _body: Expression) {
+  start := _l.next
+  skip(mut _l, PatternNode(_pattern))
+  subject := concrete(_l, _iterable._type)
+  whole := lower_expression(mut _l, mut _f, _iterable)
+  source := kept(mut _f, whole)
+  for clause in _clauses {
+    skip(mut _l, ExpressionNode(clause))
+  }
+  head_of := head_key(subject)
+  counter := new_slot(mut _f.builder)
+  limit := new_slot(mut _f.builder)
+  mut list := false
+  mut length := ""
+  mut item := ""
+  if same_key(head_of, core_key(_l.index, "collections", "Range")) || same_key(head_of, core_key(_l.index, "collections", "RangeInclusive")) {
+    first := word(mut _f.builder, Load { address: whole, offset: 1 })
+    effect(mut _f.builder, WriteSlot { slot: counter, value: first })
+    last := word(mut _f.builder, Load { address: whole, offset: 2 })
+    if same_key(head_of, core_key(_l.index, "collections", "RangeInclusive")) {
+      one := constant(mut _f.builder, 1)
+      past := word(mut _f.builder, WordArithmetic { operator: WrappingAdd, left: last, right: one })
+      effect(mut _f.builder, WriteSlot { slot: limit, value: past })
+    } else {
+      effect(mut _f.builder, WriteSlot { slot: limit, value: last })
+    }
+  } else if same_key(head_of, core_key(_l.index, "collections", "List")) {
+    list = true
+    length = core_routine(mut _l, "collections", "List.len", type_arguments(subject))
+    item = core_routine(mut _l, "collections", "List.item", type_arguments(subject))
+    zero := constant(mut _f.builder, 0)
+    effect(mut _f.builder, WriteSlot { slot: counter, value: zero })
+    count := word(mut _f.builder, CallNamed { function: length, arguments: [whole] })
+    effect(mut _f.builder, WriteSlot { slot: limit, value: count })
+  } else {
+    report(mut _l, f"a `for` over the type {type_key(subject)}: only a list and a range are lowered yet")
+  }
+  head := new_block(mut _f.builder)
+  inside := new_block(mut _f.builder)
+  step := new_block(mut _f.builder)
+  after := new_block(mut _f.builder)
+  end_block(mut _f.builder, Jump { block: head }, head)
+  now := read_slot(mut _f, counter)
+  bound := read_slot(mut _f, limit)
+  more := emit(mut _f.builder, Bit, Compare { comparison: LessSigned, left: now, right: bound })
+  end_block(mut _f.builder, Branch { condition: more, then: inside, otherwise: after }, inside)
+  position := read_slot(mut _f, counter)
+  mut current := position
+  if list {
+    held := read_slot(mut _f, source)
+    current = word(mut _f.builder, CallNamed { function: item, arguments: [held, position] })
+  }
+  element := kept(mut _f, current)
+  bind_pattern(mut _l, mut _f, element, _pattern, start)
+  mut _f.loops.push(Loop { continue_to: step, break_to: after })
+  _ := lower_expression(mut _l, mut _f, _body)
+  _ := mut _f.loops.pop()
+  end_block(mut _f.builder, Jump { block: step }, step)
+  before := read_slot(mut _f, counter)
+  one := constant(mut _f.builder, 1)
+  next := word(mut _f.builder, WordArithmetic { operator: WrappingAdd, left: before, right: one })
+  effect(mut _f.builder, WriteSlot { slot: counter, value: next })
+  end_block(mut _f.builder, Jump { block: head }, after)
+}
+
+fn enter(mut _l: Lowering, _instance: Instance) {
+  mut _l.module = _instance.home.module
+  mut _l.source = _l.index.modules.get(module_text(_instance.home.module)) or _l.source
+  mut _l.definition = _instance.home.top.id
+  mut _l.next = 0
+  mut _l.bindings = Dict {}
+  mut _l.instance = _instance.name
+  mut _l.lambdas = 0
+}
+
+/// A function compiled for its instance's type arguments: its `requires` checked on entry, its `ensures` before it returns.
+fn lower_function_instance(mut _l: Lowering, _instance: Instance) {
+  enter(mut _l, _instance)
+  interface := match interface_at(_instance.home) {
+    Some(found) => found,
+    None => {
+      return report(mut _l, "a function whose definition was not found")
+    },
+  }
+  layout := match layout_at(_instance.home) {
+    Some(found) => found,
+    None => {
+      return report(mut _l, "a function whose layout was not found")
+    },
+  }
+  mut position := 0
+  for node in layout.type_parameters {
+    mut _l.bindings.insert(node, _instance.arguments.get(position) or unknown_type())
+    position += 1
+  }
+  mut f := new_frame(_instance.name, interface.parameters.len())
+  position = 0
+  for parameter in interface.parameters {
+    slot := kept(mut f, position)
+    node := layout.parameters.get(position) or 0
+    if parameter.mode is Mutable {
+      mut f.variables.insert(node, AddressVariable { slot })
+    } else {
+      mut f.variables.insert(node, SlotVariable { slot })
+    }
+    position += 1
+  }
+  position = 0
+  for contract in interface.contracts {
+    match contract.form {
+      Requires { condition } => {
+        if !contract._assumed {
+          mut _l.next = layout.contracts.get(position) or 0
+          tested := lower_expression(mut _l, mut f, condition)
+          name := name_of(_l.index, Key { module: _l.module, id: _l.definition })
+          check(mut _l, mut f, tested, f"a `requires` of `{name}` is false")
+        }
+      },
+      _ => {},
+    }
+    position += 1
+  }
+  match interface.body {
+    Some(body) => {
+      mut _l.next = layout.body
+      result := lower_expression(mut _l, mut f, body)
+      finish_frame(mut _l, mut f, result)
+    },
+    None => {
+      report(mut _l, "a function with no body")
+      zero := constant(mut f.builder, 0)
+      finish_frame(mut _l, mut f, zero)
+    },
+  }
+  position = 0
+  for contract in interface.contracts {
+    match contract.form {
+      Ensures { condition } => {
+        if !contract._assumed {
+          mut _l.next = layout.contracts.get(position) or 0
+          mut f.it_slot = f.result_slot
+          tested := lower_expression(mut _l, mut f, condition)
+          check(mut _l, mut f, tested, "an `ensures` is false")
+        }
+      },
+      _ => {},
+    }
+    position += 1
+  }
+  return_frame(mut _l, mut f)
+}
+
+fn lower_constant_instance(mut _l: Lowering, _instance: Instance) {
+  enter(mut _l, _instance)
+  mut f := new_frame(_instance.name, 0)
+  match _instance.home.top.form {
+    Constant { value, .. } => {
+      mut _l.next = constant_value_start(_instance.home.top)
+      result := lower_expression(mut _l, mut f, value)
+      finish_frame(mut _l, mut f, result)
+    },
+    _ => report(mut _l, "a constant whose definition was not found"),
+  }
+  return_frame(mut _l, mut f)
+}
+
+/// Leaves the routine with the word `value` when the truth word `same` is false.
+fn unless_equal(mut _f: Frame, _same: Int) {
+  bit := truth(mut _f.builder, _same)
+  ok := new_block(mut _f.builder)
+  differ := new_block(mut _f.builder)
+  end_block(mut _f.builder, Branch { condition: bit, then: ok, otherwise: differ }, differ)
+  zero := constant(mut _f.builder, 0)
+  slot := _f.result_slot
+  exit := _f.exit_block
+  effect(mut _f.builder, WriteSlot { slot, value: zero })
+  end_block(mut _f.builder, Jump { block: exit }, ok)
+}
+
+/// Compares the words at `offset` of the blocks the routine's two parameters hold, as values of `type`.
+fn compare_words(mut _l: Lowering, mut _f: Frame, _type: Expression, _offset: Int) {
+  left := word(mut _f.builder, Load { address: 0, offset: _offset })
+  right := word(mut _f.builder, Load { address: 1, offset: _offset })
+  same := equal_values(mut _l, mut _f, _type, left, right)
+  unless_equal(mut _f, same)
+}
+
+/// Compares what two blocks of one tag hold after it: a record's fields, a tuple's elements, or the one word of a wrapper.
+fn compare_payload(mut _l: Lowering, mut _f: Frame, _payload: Expression) {
+  match _payload.form {
+    RecordType { fields, .. } => {
+      mut offset := 1
+      for field in fields {
+        compare_words(mut _l, mut _f, field._type, offset)
+        offset += 1
+      }
+    },
+    TupleType { elements } => {
+      mut offset := 1
+      for element in elements {
+        compare_words(mut _l, mut _f, element, offset)
+        offset += 1
+      }
+    },
+    _ => compare_words(mut _l, mut _f, _payload, 1),
+  }
+}
+
+/// The members of a sum type, each as its tag and what its values hold after it (nothing for an atom).
+type MemberShape = { tag: Int, payload: Expression? }
+
+fn member_shapes(_l: Lowering, _type: Expression, mut _found: List[MemberShape]) {
+  match head_key(_type) {
+    Some(key) => match entry_of(_l.index, key) {
+      Some(entry) => match entry {
+        AtomEntry { tag } => {
+          mut _found.push(MemberShape { tag, payload: None })
+        },
+        MemberEntry { tag, .. } => {
+          mut _found.push(MemberShape { tag, payload: payload_type(_l.index, _type, key) })
+        },
+        TypeEntry { module, definition, tag } => match definition.form {
+          TypeDefinition { is_distinct, value, .. } => {
+            match value.form {
+              SumType { members } => {
+                if !is_distinct {
+                  for member in members {
+                    match member.form {
+                      Named { id, .. } => {
+                        member_key := Key { module, id }
+                        match entry_of(_l.index, member_key) {
+                          Some(found) => match found {
+                            MemberEntry { tag: member_tag, .. } => {
+                              mut _found.push(MemberShape { tag: member_tag, payload: payload_type(_l.index, _type, member_key) })
+                            },
+                            _ => {},
+                          },
+                          None => {},
+                        }
+                      },
+                      Atom { id } => {
+                        match entry_of(_l.index, Key { module, id }) {
+                          Some(found) => match found {
+                            AtomEntry { tag: member_tag } => {
+                              mut _found.push(MemberShape { tag: member_tag, payload: None })
+                            },
+                            _ => {},
+                          },
+                          None => {},
+                        }
+                      },
+                      _ => member_shapes(_l, member, mut _found),
+                    }
+                  }
+                  return
+                }
+              },
+              _ => {},
+            }
+            mut _found.push(MemberShape { tag, payload: payload_type(_l.index, _type, key) })
+          },
+          _ => {},
+        },
+        _ => {},
+      },
+      None => {},
+    },
+    None => {},
+  }
+}
+
+/// The structural `==` of a type: two values are equal when they hold the same tag and equal parts.
+fn lower_equal_instance(mut _l: Lowering, _instance: Instance, _subject: Expression) {
+  enter(mut _l, _instance)
+  mut f := new_frame(_instance.name, 2)
+  match _subject.form {
+    TupleType { elements } => {
+      if elements.len() > 0 {
+        compare_payload(mut _l, mut f, _subject)
+      }
+    },
+    RecordType { .. } => {
+      mut offset := 1
+      for field in record_fields(_l.index, _l.source, _subject) or [] {
+        compare_words(mut _l, mut f, field.declared, offset)
+        offset += 1
+      }
+    },
+    _ => {
+      mut shapes: List[MemberShape] = []
+      member_shapes(_l, _subject, mut shapes)
+      if shapes.len() == 0 {
+        report(mut _l, f"`==` on the type {type_key(_subject)}, whose values the backend cannot compare")
+      }
+      left := tag_of(mut f, 0)
+      right := tag_of(mut f, 1)
+      same := emit(mut f.builder, Bit, Compare { comparison: Equal, left, right })
+      tags := word(mut f.builder, BitWord { bit: same })
+      unless_equal(mut f, tags)
+      for shape in shapes {
+        match shape.payload {
+          Some(payload) => {
+            held := tag_of(mut f, 0)
+            wanted := constant(mut f.builder, shape.tag)
+            bit := emit(mut f.builder, Bit, Compare { comparison: Equal, left: held, right: wanted })
+            here := new_block(mut f.builder)
+            other := new_block(mut f.builder)
+            end_block(mut f.builder, Branch { condition: bit, then: here, otherwise: other }, here)
+            compare_payload(mut _l, mut f, payload)
+            one := constant(mut f.builder, 1)
+            slot := f.result_slot
+            exit := f.exit_block
+            effect(mut f.builder, WriteSlot { slot, value: one })
+            end_block(mut f.builder, Jump { block: exit }, other)
+          },
+          None => {},
+        }
+      }
+    },
+  }
+  one := constant(mut f.builder, 1)
+  finish_frame(mut _l, mut f, one)
+  return_frame(mut _l, mut f)
+}
+
+/// The key of the function `main` of the module `main` of a program's last package.
+fn main_key(_index: Index, _packages: List[Package]) -> Key? {
+  mut name := ""
+  for package in _packages {
+    name = package.name
+  }
+  _index.named.get(name + ":main.main")
+}
+
+/// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code.
+pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]] {
+  index := build_index(_packages)
+  nowhere := ModulePath { package: "", path: [] }
+  key := match main_key(index, _packages) {
+    Some(found) => found,
+    None => {
+      return Err([Problem { module: nowhere, position: 0, message: "backend: no function `main` in the module `main`" }])
+    },
+  }
+  home := match entry_of(index, key) {
+    Some(entry) => match entry {
+      FunctionEntry { home: found } => found,
+      _ => {
+        return Err([Problem { module: key.module, position: 0, message: "backend: `main` is not a function with a body" }])
+      },
+    },
+    None => {
+      return Err([Problem { module: key.module, position: 0, message: "backend: `main` is not a function with a body" }])
+    },
+  }
+  source := match index.modules.get(module_text(key.module)) {
+    Some(found) => found,
+    None => {
+      return Err([Problem { module: key.module, position: 0, message: "backend: the module of `main` was not found" }])
+    },
+  }
+  mut l := Lowering {
+    index,
+    routines: [tag_routine()],
+    foreign: Dict {},
+    texts: [],
+    requested: Set {},
+    pending: [],
+    problems: [],
+    module: key.module,
+    source,
+    definition: key.id,
+    next: 0,
+    bindings: Dict {},
+    instance: "",
+    lambdas: 0,
+  }
+  entry := request_function(mut l, key, home, [])
+  mut position := 0
+  while position < l.pending.len() {
+    match l.pending.get(position) {
+      Some(instance) => match instance.kind {
+        FunctionInstance => lower_function_instance(mut l, instance),
+        ConstantInstance => lower_constant_instance(mut l, instance),
+        EqualInstance { subject } => lower_equal_instance(mut l, instance, subject),
+      },
+      None => {},
+    }
+    position += 1
+  }
+  mut start := new_builder("strata$entry", 0)
+  code := word(mut start, CallNamed { function: entry, arguments: [] })
+  dead := new_block(mut start)
+  end_block(mut start, ReturnValue { value: code }, dead)
+  mut l.routines.push(finish(start))
+  if l.problems.len() > 0 {
+    return Err(l.problems)
+  }
+  Ok(Program { functions: l.routines, externs: l.foreign.values(), texts: l.texts, entry: "strata$entry" })
+}
+
+/// What lowering gives is well formed: the types of the stored tree's values, all words, are the types the mid-level IR's instructions take.
+law lowering_is_well_formed(_packages: List[Package])
+  holds match lower_program(_packages) {
+    Ok(lowered) => well_formed(lowered),
+    Err(_) => true,
+  }

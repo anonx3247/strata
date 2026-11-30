@@ -47,4 +47,11 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab.
     - `evidence`: the proof cache and the certificate (4.8), their layout.
     - `samples`: stored modules made from a seed, of every node form.
     - `binary_laws`: the laws of 4.11, stated, and run over generated modules, changed bytes and cut files; `binary_corpus` runs them over the interim core and the accepted samples, elaborated.
+- `compiler-next/`: the compiler in the new language. Beside the port of the front end, the L0 backend:
+  - `mir`: the mid-level IR (routines of blocks of typed values; `well_formed`, its laws); `mir_builder`: one routine built a block at a time.
+  - `lower`: the stored tree to the IR, with `lower_index` (what keys name, tags, impls), `lower_layout` (node indices of interfaces and bodies), `lower_types` (types put in, record fields, tags, type arguments) and `lower_numbers` (the integers' primitives as runtime calls).
+  - `llvm_text`: LLVM IR as text from the IR; `link`: `clang` with the C runtime; `backend`: `build_llvm`, all of it end to end.
+- `runtime/runtime.c`: the C runtime of L0: one region, no counting.
+- `core-next/`: the real core, over the runtime's declarations (`machine.st`): lists, dicts, sets and text written in the new language; the integers lowered to runtime calls. `numbers.st`, `types.st` and `ops.st` are written by `tools/make_core_next.py`.
+- `backend-trial/`: the backend run as a program of its own until the front end runs in the new language: it reads the stored packages `next dump` writes (the lab's `debug` text) and builds them. `tools/run-backend-trial.sh` runs `examples/run` through it.
 - `examples/`: sample texts in the new language (`.st`), from SPEC.md's own examples, each a module that parses; `grammar.st` holds one of each form. The tests of `lex` and `parse_tests` read them.
