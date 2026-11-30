@@ -1,24 +1,23 @@
 # Gaps found in the new compiler while writing the kernel
 
-Each was met with `next0` built from origin/main on 2026-11-30, and worked around as said.
+Each was met with `next0` built from origin/main on 2026-11-30 and tried again after merging #826, and worked around as said.
 
-## 1. A tuple pattern with constructors inside is taken to match everything
+## 1. A match on a tuple of values known by their variants: the lab refuses the emitted text
 
 ```strata
 type Term =
   | Sort(Int)
-  | Variable(Int)
+  | Variable(Natural)
 
 fn main() {
-  pair := (Sort(1), Variable(1))
-  match pair {
+  narrow := (Sort(1), Sort(2))
+  match narrow {
     (Sort(a), Sort(b)) => print_line(f"sorts {a + b}"),
-    _ => print_line("other"),
   }
 }
 ```
 
-`next0 check` refuses the last arm: "no value reaches this arm: the arms before it match everything it does". With the arm removed, `check` passes and the lab refuses the emitted text: "non-exhaustive match on `_`: `(Main__Sort, Main__Variable)` is not covered". Worked around with a `match` inside a `match`.
+`narrow` is a `(Sort, Sort)`, so `next0 check` takes the one arm as covering it (and refuses a `_` arm after it as unreachable). The lab backend emits the match over the lab's sum, and the lab refuses it: "non-exhaustive match on `_`: `(Main__Sort, Main__Variable)` is not covered". A tuple of two `Term`s (parameters, say) matches as it should. Met in a probe; the kernel has no such match.
 
 ## 2. `!` in a law is refused
 
@@ -38,26 +37,9 @@ law half_doubles(value: Int)
 
 "`return` is written in a function's body (inside a lambda it is not built yet)", then "`Never` is expected, found `Err[_, String]`". SPEC.md's own laws use the form (`lex(s)![i]` in section 1.11). Worked around by giving the law the value as a parameter: `law half_doubles(value, result: Int) requires half(value) == Ok(result) holds result * 2 == value`.
 
-## 3. A list of tuples holding a variant is not a list of tuples holding its sum
+## 3. A list of tuples holding a variant was not a list of tuples holding its sum (fixed on main by #826)
 
-```strata
-type Named =
-  | Name(String)
-  | Number(Int)
-
-fn count(_items: List[(String, Named)]) -> Int {
-  _items.len()
-}
-
-fn main() {
-  x := Name("a")
-  single: List[Named] = [x]
-  pairs := [("a", x)]
-  print_line(f"{count(pairs)} {single.len()}")
-}
-```
-
-"`List[(String, Named)]` is expected, found `List[(String, Name)]`". `[x]` is taken as a `List[Named]`; the tuple in between stops it. Worked around with `x: Named = Name("a")`.
+`x := Name("a")` then `count([("a", x)])` for `fn count(_items: List[(String, Named)])` gave "`List[(String, Named)]` is expected, found `List[(String, Name)]`" before the merge of `next-elaborate-2`; it checks now. `main.st` still has the annotation `integer: Named = Name("Integer")` it was worked around with.
 
 ## 4. A refinement is neither proven nor checked
 
