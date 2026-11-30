@@ -23,10 +23,10 @@ fn total(xs: List[Int]) -> Int {
   }
 }
 
-lemma twice_zero()
+law twice_zero()
   ensures twice(0) == 0
 
-lemma total_one(x: Int)
+law total_one(x: Int)
   ensures total([x]) == x
 '''
 any_code = true

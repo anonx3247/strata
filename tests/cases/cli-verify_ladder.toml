@@ -19,7 +19,7 @@ text = '''
 fn double(n: Int) -> Int = n + n
 
 /// A written proof: the kernel's.
-pub lemma append_nil[T](xs: List[T])
+pub law append_nil[T](xs: List[T])
   ensures xs + [] == xs {
   match xs {
     [] => simplify(),
@@ -28,26 +28,26 @@ pub lemma append_nil[T](xs: List[T])
 }
 
 /// A wrong proof: `simplify` alone doesn't finish it.
-pub lemma double_more(n: Int)
+pub law double_more(n: Int)
   requires n > 0
   ensures double(n) > n {
   simplify()
 }
 
 /// `by auto`, closed by the kernel's `auto`.
-pub lemma double_zero()
+pub law double_zero()
   ensures double(0) == 0 {
   auto()
 }
 
 /// `by auto`, nonlinear: the kernel's `auto` doesn't close it, z3 does.
-pub lemma square_nonnegative(a: Int)
+pub law square_nonnegative(a: Int)
   ensures a * a >= 0 {
   auto()
 }
 
 /// No proof: z3.
-pub lemma double_le(a: Int, b: Int)
+pub law double_le(a: Int, b: Int)
   requires a <= b
   ensures double(a) <= double(b)
 '''

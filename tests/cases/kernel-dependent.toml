@@ -37,7 +37,7 @@ strata = ["kernel", "check", "--dependent", "$ROOT/core/int.kp", "$ROOT/tests/ke
 has = ["dependent: 36 checked", "dependent: 6 checked", "dependent: 4 checked", "dependent: 13 checked", "dependent: 3 checked"]
 lacks = ["dependent: failed"]
 
-# a module's laws for every record (`lemma l[T: Record]`), translated from
+# a module's laws for every record (`law l[T: Record]`), translated from
 # its tree (the type function `Patch`, the blanket impl's `patched` and
 # `apply`, the statements, the steps), proven once, and applied at each record
 [[step]]

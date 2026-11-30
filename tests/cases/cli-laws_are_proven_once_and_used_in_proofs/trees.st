@@ -12,7 +12,7 @@ fn size(t: Tree) -> Int {
 /// A tree's size is never negative: by induction on the tree, its
 /// recursive calls giving the fact for the subtrees. A written proof: the
 /// kernel checks it.
-lemma size_natural(t: Tree)
+law size_natural(t: Tree)
   ensures size(t) >= 0 {
   match t {
     Leaf => simplify(),

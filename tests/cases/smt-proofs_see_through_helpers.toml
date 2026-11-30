@@ -30,7 +30,7 @@ pub fn all_ran(
 }
 
 /// One more job ran.
-pub lemma ran_push(
+pub law ran_push(
   before: Dict[String, Job],
   after: Dict[String, Job],
   ks: List[String],

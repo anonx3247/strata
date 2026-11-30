@@ -15,7 +15,7 @@ fn fresh_bag(d: Dict[String, Bag], k: String) -> Dict[String, Bag] {
   d.with(k, Bag { name: k, jobs: [] })
 }
 
-lemma same_bags(d: Dict[String, Bag], k: String)
+law same_bags(d: Dict[String, Bag], k: String)
   ensures fresh_bag(d, k) == d.with(k, Bag { name: k, jobs: [] })
 
 type St =

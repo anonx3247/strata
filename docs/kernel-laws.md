@@ -2,7 +2,7 @@
 
 A law and its proof are Strata code: a definition in a module, stored in the tree like any other. `strata kernel check FILE.strata` checks every law of the module and prints, for each, `proven` (with the kernel's time), `failed` (the step and its goal), or `open`. A law that rests on something outside the kernel's rules says so: `[assumed: refinement: len]`, `[assumed: z3]`. `strata kernel goals FILE.strata` prints each law's goal.
 
-In the lab a law is written `lemma` (the rebuild's `law`), its statement is its `ensures` (the rebuild's `holds`), and its proof is its body. The proof steps aren't functions `strata check` knows, so store such a module with `strata --file F.strata edit --as-given < text`. The same goals in Lean's syntax are in docs/kernel-tactics.md.
+A law is written `law`, its statement is its `ensures` (the rebuild's `holds`), and its proof is its body. The proof steps aren't functions `strata check` knows, so store such a module with `strata --file F.strata edit --as-given < text`. The same goals in Lean's syntax are in docs/kernel-tactics.md.
 
 ## A module
 
@@ -10,29 +10,29 @@ In the lab a law is written `lemma` (the rebuild's `law`), its statement is its 
 fn double(n: Int) -> Int = n + n
 
 /// `xs + []` is `xs`.
-lemma append_nil[T](xs: List[T]) ensures xs + [] == xs {
+law append_nil[T](xs: List[T]) ensures xs + [] == xs {
   match xs {
     [] => simplify(),
     [_, ..rest] => simplify(append_nil(rest)),
   }
 }
 
-lemma double_more(n: Int) requires n > 0 ensures double(n) > n {
+law double_more(n: Int) requires n > 0 ensures double(n) > n {
   unfold(double)
   arithmetic()
 }
 
-lemma len_nonneg[T](xs: List[T]) ensures len(xs) >= 0
+law len_nonneg[T](xs: List[T]) ensures len(xs) >= 0
 
-lemma open_one(xs: List[Int]) ensures len(xs.sorted()) == len(xs) {
+law open_one(xs: List[Int]) ensures len(xs.sorted()) == len(xs) {
   ?proof
 }
 ```
 
 - The module's records, sums, functions, traits with laws and `impl`s are the code the laws are about. Each function becomes a definition with equations.
-- `lemma NAME[TYPES](PARAMS) requires COND ensures STATEMENT { PROOF }`. The parameters are the law's variables, and each `requires` is an assumption. Nothing is introduced by hand: what a `for all` or `==>` would say is a parameter or a `requires`. A statement `p ==> q` is read as `requires p` and `holds q` (each conjunct of `p` an assumption, named `h`, `h1`, …), and a statement `!p` assumes `p` and proves `false`. Inside a proof, `assume()` does the same for a goal `p ==> q` or `!p` left by a step.
+- `law NAME[TYPES](PARAMS) requires COND ensures STATEMENT { PROOF }`. The parameters are the law's variables, and each `requires` is an assumption. Nothing is introduced by hand: what a `for all` or `==>` would say is a parameter or a `requires`. A statement `p ==> q` is read as `requires p` and `holds q` (each conjunct of `p` an assumption, named `h`, `h1`, …), and a statement `!p` assumes `p` and proves `false`. Inside a proof, `assume()` does the same for a goal `p ==> q` or `!p` left by a step.
 - No body: the law is proven by the ladder, `auto()`. A body `?proof`: the law is open.
-- A function's `ensures` is the goal `f.ensures`, and an `impl`'s trait laws are goals `T.law`. A `lemma` with no `ensures` proves the goal its name spells: `twice_ensures` proves `twice.ensures`, and `impl_priority_irreflexive` proves `Priority.irreflexive` (an `impl` obligation takes the prefix `impl_`).
+- A function's `ensures` is the goal `f.ensures`, and an `impl`'s trait laws are goals `T.law`. A `law` with no `ensures` proves the goal its name spells: `twice_ensures` proves `twice.ensures`, and `impl_priority_irreflexive` proves `Priority.irreflexive` (an `impl` obligation takes the prefix `impl_`).
 - A parameter of a refined type (`n: Natural`) brings the assumption `n >= 0`.
 - `[A: Ord]` brings `A`'s `<` (`lt_A`, printed `a < b`) and Ord's laws as assumptions: `irreflexive : forall(a -> !(a < a))`, `transitive`, `total`, and the derived law `asymmetric : forall(a -> forall(b -> a < b ==> !(b < a)))`, proven once in core/ord.kp from the first two, which `simplify` uses like any fact. A law proven so holds for every `Ord`; if it can't be proven from those, it fails, and it never becomes an obligation. On an `Ord`, `a <= b` is `!(b < a)`; on `Int`, `simplify` writes `!(a < b)` as `b <= a`, so the condition `if x <= y` and a definition's `if !(y < x)` meet.
 - A law can use any other law of the module, by calling it. Laws that call each other in their proofs are proven together, by one induction, so each must be a `match` on its first parameter.
@@ -101,6 +101,7 @@ A proof is a block of steps, one per line. Each step works on what is left to pr
 | `assume()`, `assume(x)` | A goal `p ==> q` (or `!p`) left by a step: `p` becomes a fact. On a goal `forall(x -> p)`, `assume(x)` takes `x` as a new variable (named as given). |
 | `assumption()` | Finishes the goal with a fact that is it. |
 | `assert p by { steps }` | Proves `p`, then knows it for the rest of the proof. `assert p` alone proves it by the ladder. |
+| `lemma h: p by { steps }` | Proves `p` as `assert … by` does, and names the fact `h`: later steps use it by name (`simplify(h)`, or `h` alone to finish a goal that is `p`). |
 | `calc { a == b; _ == c }` | A chain of equations, each step proven by the ladder (which knows the facts in scope). It ends at the goal's two sides. |
 | `extensionality()` | On `f == g` between functions: proves `f(x) == g(x)` for a new `x` (kernel steps: the equation under a lambda, then `eta` on both sides). |
 | `witness(e)` | On `exists(x -> p)`: proves `p` at `e`. |
@@ -128,7 +129,7 @@ A goal prints its variables and facts, then `⊢` and what is left to prove:
   ⊢ [x] + rest + [] == [x] + rest
 ```
 
-A record prints by its fields (`User { name: u.name, age: u.age }`), and every record has the law `T { ..t } == t` built in, which `simplify` uses. A bounded function prints without its dictionary (`insert_sorted(x, xs)`), as it is written. A `match` the goal can't unfold prints as `match value { [] => …, [y1, ..more] => … }`; the error names the value. Split it with `match value { … }`, or use a lemma about it: a lemma's statement and the goal match once both are simplified.
+A record prints by its fields (`User { name: u.name, age: u.age }`), and every record has the law `T { ..t } == t` built in, which `simplify` uses. A bounded function prints without its dictionary (`insert_sorted(x, xs)`), as it is written. A `match` the goal can't unfold prints as `match value { [] => …, [y1, ..more] => … }`; the error names the value. Split it with `match value { … }`, or use a law about it: a law's statement and the goal match once both are simplified.
 
 ## Errors
 
@@ -143,7 +144,7 @@ A record prints by its fields (`User { name: u.name, age: u.age }`), and every r
 The shape of a proof by cases and recursion: `match xs`, then `if x <= y`, else `match rest` with a nested `if x <= z`, and the recursive call on `[z] + more` in the last branch.
 
 ```
-lemma insert_keeps_sorted(x: Int, xs: List[Int]) requires is_sorted(xs) ensures is_sorted(insert(x, xs)) {
+law insert_keeps_sorted(x: Int, xs: List[Int]) requires is_sorted(xs) ensures is_sorted(insert(x, xs)) {
   match xs {
     [] => simplify(),
     [y, ..rest] => if x <= y {

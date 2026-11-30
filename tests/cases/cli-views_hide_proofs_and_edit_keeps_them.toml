@@ -21,13 +21,13 @@ lacks = ["invariant i", "lemma", "assert", "decreases n"]
 
 [[step]]
 strata = ["view", "main", "--proofs"]
-has = ["lemma double_le(a: Int, b: Int)", "  while i < n\n    invariant i <= n\n    invariant s >= 0 {", "  assert s + s >= 0 + 0 by double_le(0, s)", "  decreases n {"]
+has = ["law double_le(a: Int, b: Int)", "  while i < n\n    invariant i <= n\n    invariant s >= 0 {", "  assert s + s >= 0 + 0 by double_le(0, s)", "  decreases n {"]
 lacks = ["⋯"]
 
 # picked by name, a lemma is shown; the map leaves lemmas out
 [[step]]
 strata = ["view", "double_le", "--level", "2"]
-has = ["lemma double_le(a: Int, b: Int)"]
+has = ["law double_le(a: Int, b: Int)"]
 
 [[step]]
 strata = ["view"]

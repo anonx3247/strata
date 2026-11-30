@@ -5,7 +5,7 @@ The dependent kernel (`compiler/kernel_dependent`) is a type checker for a small
 There are two ways to give it laws:
 
 1. `strata kernel check --dependent FILE…` takes laws written as in docs/kernel-laws.md, with the same statements, steps and goal files. The HOL kernel proves each law, and its proof is replayed as a term for the dependent kernel to check.
-2. `strata kernel dependent FILE` takes laws for every record (`lemma l[T: Record]`). These are stated once and proven once, then hold at each record of the module with no proof of their own.
+2. `strata kernel dependent FILE` takes laws for every record (`law l[T: Record]`). These are stated once and proven once, then hold at each record of the module with no proof of their own.
 
 ## 1. Laws as in docs/kernel-laws.md
 
@@ -83,7 +83,7 @@ type Patch[T: Record] = Record {
   fields: [Field { name: f.name, type: Change[f.type], default: Keep } for f in T.fields],
 }
 
-lemma patched_empty[T: Record](x: T)
+law patched_empty[T: Record](x: T)
   ensures x.patched(Patch[T] {}) == x {
   simplify()
 }
@@ -116,7 +116,7 @@ A statement can also use `T.fields.has(g)`, `if c { a } else { b }`, and a block
 This is how `applied_at`, the lemma `applied_is_patched` needs, is proven in tests/kernel/dependent/patch_every_record.strata:
 
 ```
-lemma applied_at[T: Record](x: T, p: Patch[T])
+law applied_at[T: Record](x: T, p: Patch[T])
   ensures T.fields.all(g -> {
     mut y := x
     y.apply(p)

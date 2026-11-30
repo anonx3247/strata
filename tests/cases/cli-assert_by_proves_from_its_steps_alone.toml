@@ -1,7 +1,7 @@
-# `assert e by lemma(args)` and `assert e by { steps }`: `e` is proven in a
+# `assert e by law(args)` and `assert e by { steps }`: `e` is proven in a
 # query of its own, from the path's conditions and the facts its steps
-# give (a lemma's `ensures`, a step's `assert`), none of the function's
-# other facts; then it is known, as one fact. A lemma's `requires` is
+# give (a law's `ensures`, a step's `assert`), none of the function's
+# other facts; then it is known, as one fact. A law's `requires` is
 # checked where it is called. `calc { a == b; _ <= c }` proves each step
 # alone. std.lemmas' frames prove that a loop writing some keys of a dict
 # leaves the others alone. Proofs compile to nothing.
