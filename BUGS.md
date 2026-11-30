@@ -205,8 +205,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: codegen.for_impls (instances for trait parameters), codegen.stmt_node (the refusal). Source: codegen-runtime-3 PR (std.http's server hung); checker-codegen-leftovers PR. Confidence: confirmed.
 - [ ] **Proven checks stay in trait methods' compiled code.** Compiled names differ from verify's labels.
   Where: codegen (removing proven checks). Source: old IDEAS.md, "Proven checks leave the compiled code". Confidence: not rechecked.
-- [ ] **A nested comprehension whose inner source is an iterator needs a lazy `flat_map`.**
-  Where: desugar/codegen (comprehensions over iterators). Source: old IDEAS.md, "Iterators and FiniteIterator". Confidence: not rechecked.
+- [ ] **A nested comprehension whose inner source is an iterator is built as a list, not lazily.** `[x + b for x in xs for b in s.bytes()]` joins each inner iterator's list to the list made so far (`$acc + inner`); a lazy `flat_map` would keep it an iterator. (Before the checker-codegen-leftovers PR the inner iterator's bytes were read as a list's and the program grew past 5 GB; case `build-a_nested_comprehension_over_an_iterator`.)
+  Where: desugar/codegen (comprehensions over iterators). Source: old IDEAS.md, "Iterators and FiniteIterator"; checker-codegen-leftovers PR. Confidence: sure.
 - [ ] **In-place updates don't reach paths deeper than one field, sums with several variants, or a `mut` field.**
   Where: codegen (in-place field updates). Source: old IDEAS.md, "Error handling, strings and mutation". Confidence: not rechecked.
 - [ ] **A miscompile found with regions forced on is not fixed.** No reproduction was recorded with it.
@@ -220,7 +220,7 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **The empty list literal `[]` is allocated each time.**
   Where: codegen (list literals). Source: old IDEAS.md, "Memory: fixes by per-site counters". Confidence: not rechecked.
 - [ ] **An assertion's message shows a record update lowered.** `p == Point { y: 3, x: p.x }` for `Point { ..p, y: 3 }`: `desugar.records_lowered` runs before codegen prints the expression (case `codegen-programs-4` blessed).
-  Where: desugar.records_lowered, codegen (assertion messages). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: not rechecked.
+  Where: desugar.records_lowered, codegen (assertion messages). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: confirmed (`assertion failed: p == Point { y: 3, x: p.x }`, checker-codegen-leftovers PR).
 
 ## Runtime and core
 
