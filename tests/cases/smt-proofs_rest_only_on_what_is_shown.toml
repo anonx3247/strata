@@ -34,7 +34,7 @@ fn spin(n: Int) -> Int
 }
 
 /// A lemma resting on `spin`'s mark.
-lemma spin_zero(n: Int)
+law spin_zero(n: Int)
   ensures spin(n) == 0 {
   ()
 }
@@ -66,7 +66,7 @@ strata = ["--file", "t.strata", "verify", "--cases", "20"]
 any_code = true
 has = [
   "✗ liar",
-  "≈ spin_zero                assumed: a lemma is proven only once it is shown to terminate",
+  "≈ spin_zero                assumed: a law is proven only once it is shown to terminate",
   "✗ same                     Ensures violation (found by the solver)",
   "✓ uses",
   "✗ app_neg",

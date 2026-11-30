@@ -1,0 +1,122 @@
+# `key_of(x)` gives the `DefinitionKey` of what `x` names (a definition or a sum's member),
+# stable through a rename; `interface_hash(x)`, `code_hash(x)` and
+# `text_hash(x)` a definition's hashes. Each is a constant made while
+# compiling. Keys are `Eq` and `Hash`. Applied to a local, an expression or a
+# field, it is an error where written; a definition can't read its own hash
+# or one of a definition depending on it. Reading `key_of(x)` makes nothing a
+# dependency (a key never changes); reading a hash does.
+
+[[step]]
+save = "a.strata"
+text = '''
+type Shape = | Circle(Float) | Square
+
+type Point = { x: Int }
+
+fn area(s: Shape) -> Float {
+  match s {
+    Circle(r) => 3.0 * r * r,
+    Square => 1.0,
+  }
+}
+
+fn twice(n: Int) -> Int = n * 2
+
+fn uses_twice(n: Int) -> Int = twice(n) + 1
+
+fn main() {
+  a := key_of(area)
+  b := key_of(Point)
+  print(a == key_of(area))
+  print(a == b)
+  print(key_of(Circle) != key_of(Square))
+  print(byte_len(code_hash(twice)))
+  print(code_hash(uses_twice) == code_hash(uses_twice))
+  print(interface_hash(uses_twice) != code_hash(uses_twice))
+  mut seen := Dict[DefinitionKey, String] {}
+  mut seen.insert(a, "area")
+  mut seen.insert(b, "Point")
+  print(get(seen, key_of(area)))
+  print(Point { x: 1 }.x + len([area(Circle(1.0)), area(Square)]))
+}
+'''
+
+[[step]]
+strata = ["--file", "a.strata", "run"]
+stdout = "true\nfalse\ntrue\n64\ntrue\ntrue\nSome(\"area\")\n3\n"
+
+# a rename keeps the key; the text hash changes
+[[step]]
+write = "p/strata.toml"
+text = '''
+name = "p"
+auto_commit = false
+'''
+
+[[step]]
+strata = ["--file", "p/main.strata", "edit"]
+text = '''
+fn twice(n: Int) -> Int = n * 2
+
+fn main() {
+  print(key_of(twice).id)
+  print(code_hash(twice))
+  print(text_hash(twice))
+  print(twice(1))
+}
+'''
+
+[[step]]
+run = ["sh", "-c", "cd p && $STRATA run > ../before.txt 2>/dev/null; $STRATA rename twice double > /dev/null 2>&1; $STRATA view main | grep -c double; $STRATA run > ../after.txt 2>/dev/null; cd ..; for k in 1 2 3; do test \"$(sed -n ${k}p before.txt)\" = \"$(sed -n ${k}p after.txt)\" && echo line $k same || echo line $k changed; done"]
+has = ["line 1 same", "line 3 changed"]
+
+[[step]]
+save = "bad.strata"
+text = '''
+type Point = { x: Int }
+
+type Shape = | Circle(Float) | Square
+
+fn g() -> Int = f() + 1
+
+fn f() -> Int = byte_len(code_hash(g))
+
+fn main() {
+  x := 3
+  print(key_of(x))
+  print(key_of(1 + 2))
+  print(key_of(Point.x))
+  print(code_hash(main))
+  print(code_hash(Circle))
+  print(Point { x: g() }.x + len([Circle(1.0), Square]))
+}
+'''
+fails = true
+has = [
+  "error in f: `code_hash(g)`: `g` depends on `f`, so its hash can't be read here",
+  "error in main: `key_of(x)`: `x` names no definition, sum member or field (a local or an expression has no id)",
+  "error in main: `key_of` takes the name of a definition, a sum's member or a field; this has no id",
+  "error in main: `key_of(Point.x)`: a field has no stored id yet",
+  "error in main: `code_hash(main)`: a definition can't read its own hash",
+  "error in main: `code_hash(Circle)`: a sum's member has no hashes of its own",
+]
+lacks = ["unknown variable"]
+
+# `g` reads only `f`'s key, so it doesn't depend on `f`: `f` may read `g`'s
+# hash
+[[step]]
+save = "keyed.strata"
+text = '''
+fn g() -> DefinitionKey = key_of(f)
+
+fn f() -> Int = byte_len(code_hash(g))
+
+fn main() {
+  print(f())
+  print(g() == key_of(f))
+}
+'''
+
+[[step]]
+strata = ["--file", "keyed.strata", "run"]
+stdout = "64\ntrue\n"

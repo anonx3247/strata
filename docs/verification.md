@@ -503,48 +503,57 @@ fn grow(x: Float) -> Float = x * x                     // refuted: x = 1.7976931
 - Not known: exact results. `0.1 + 0.2 > 0.3 - 0.0000001` is proven, `x + 0.0 == x` is not.
 - Code that adds many floats proves its sums finite with a bound on the elements and a loop invariant that grows with the count (`std.array`'s `sum_run`: `abs(s) <= float(2 * a) * sum_bound()`).
 
-## Lemmas and written proofs
+## Laws and written proofs
 
 Some facts are out of the solver's reach on its own: a fact about every tree needs induction, and a query holding a whole function's facts can be too large to answer. A proof can then be written in small steps, each checked alone.
 
-A `lemma` is a function that exists only for `verify`. Its `ensures` is the fact it proves, from its `requires`, and its body holds the proof's steps. It is proven once, in a query of its own (its `requires` and its steps, nothing else), and cached like any verdict. A lemma is never compiled, and only proofs can call it. A call `name(args)` in a proof checks the lemma's `requires` where it is called and gives exactly its `ensures`, with the arguments filled in, as one fact. A lemma with no body is proven by the solver from its `requires` alone:
+A `law` is a function that exists only for `verify`. Its `ensures` is the fact it proves, from its `requires`, and its body, when it has one, is a written proof. A law is never compiled, and only proofs can call it. A call `name(args)` in a proof checks the law's `requires` where it is called and gives exactly its `ensures`, with the arguments filled in, as one fact.
+
+`verify` closes each obligation by the first rung that applies, and notes it on the verdict's line (`[kernel]`, `[z3 3]`, `[static 1, z3 2]`):
+
+- **A written proof** is checked by the dependent kernel alone, in its steps (docs/kernel-laws.md: `match`, `if`, `simplify`, `unfold`, `arithmetic`, `assert … by`, `lemma`, …). A proof that fails is reported with the step and the goal it left, and the solver is not asked.
+- **`auto()`** as the whole proof means "prove this automatically": the kernel's `auto` (simplification and linear arithmetic, by kernel steps) first; if it doesn't close it, the static step, then the solver. The line says which closed it (`[auto: not closed by the kernel; z3 1]`). A solver's answer counts as the solver's, not the kernel's.
+- **No proof**: the static step, then the solver, as for any contract.
+
+The kernel's results are cached by the law cache (keyed by the code's keyed hashes, so a rename keeps them); a cached term is checked again by the kernel. The solver's are cached as any verdict. The report's last line counts the obligations by rung: `obligations: 2 kernel, 0 static, 12 z3, 1 fuzzed, 0 refuted, 0 failed proofs, 0 unknown`.
 
 ```rust
-lemma double_le(a: Int, b: Int)
+law double_le(a: Int, b: Int)
   requires a <= b
   ensures a + a <= b + b
 ```
 
-A recursive lemma is a proof by induction: its recursive calls give its `ensures` for the smaller values. It must be shown to terminate, like any recursive function (`decreases` and measures apply). A lemma that may not terminate proves nothing, and its verdict says so:
+A recursive law is a proof by induction: a `match` on a parameter, whose arms call the law on the parts their patterns name:
 
 ```rust
 type Tree =
   | Leaf
-  | Node { left: Tree, value: Int where it >= 0, right: Tree }
+  | Node { left: Tree, value: Int, right: Tree }
 
-fn sum(t: Tree) -> Int {
+fn size(t: Tree) -> Int {
   match t {
     Leaf => 0,
-    Node { left, value, right } => sum(left) + value + sum(right),
+    Node { left, right, .. } => size(left) + 1 + size(right),
   }
 }
 
-/// A tree's sum is never negative: by induction on the tree.
-lemma sum_natural(t: Tree)
-  ensures sum(t) >= 0 {
+/// A tree's size is never negative: by induction on the tree.
+law size_natural(t: Tree)
+  ensures size(t) >= 0 {
   match t {
-    Leaf => (),
+    Leaf => simplify(),
     Node { left, right, .. } => {
-      sum_natural(left)
-      sum_natural(right)
+      assert size(left) >= 0 by size_natural(left)
+      assert size(right) >= 0 by size_natural(right)
+      auto()
     },
   }
 }
 ```
 
-The `match` splits the proof into cases, one for each branch. In the `Node` case, the two recursive calls give `sum(left) >= 0` and `sum(right) >= 0`, and the value's refinement gives the rest.
+The kernel doesn't yet assume a field's refinement (`value: Int where it >= 0`), so a proof that needs one fails there.
 
-`assert e by lemma(args)` and `assert e by { steps }` use a proof inside a function or a lemma. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be lemma calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), nested `assert … by`, `if` and `match` case splits, and `calc` chains. A loop that adds up the sums of trees needs the lemma: plain `verify` sees through `sum` only two levels deep.
+`assert e by law(args)` and `assert e by { steps }` use a proof inside a function or a law. `e` is proven in a small query of its own. That query holds the path's conditions and the facts the steps give, and none of the function's other facts. Then `e` is known from there on, as one fact. The steps can be law calls, `assert`s (a plain `assert` step is proven where it is, then becomes a fact of the proof), `lemma` steps, nested `assert … by`, and `if` and `match` case splits. Inside a function, `assert … by` is still the solver's. A loop that adds up the sizes of trees needs the law: plain `verify` sees through `size` only two levels deep.
 
 ```rust
 fn total(ts: List[Tree]) -> Int where it >= 0 {
@@ -553,8 +562,8 @@ fn total(ts: List[Tree]) -> Int where it >= 0 {
   while i < len(ts)
     invariant s >= 0 {
     t := ts[i]
-    assert sum(t) >= 0 by sum_natural(t)
-    s += sum(t)
+    assert size(t) >= 0 by size_natural(t)
+    s += size(t)
     i += 1
   }
   s
@@ -562,27 +571,36 @@ fn total(ts: List[Tree]) -> Int where it >= 0 {
 ```
 
 ```text
-✓ sum_natural              proven (3 checks)
-✓ total                    proven (10 checks)
+✓ size_natural             proven (1 check)  [kernel]
+✓ total                    proven (7 checks)  [z3 7]
 ```
 
-Without the `assert … by`, the invariant `s >= 0` isn't proven after a pass, because the solver knows nothing of `sum(ts[i])`.
+Without the `assert … by`, the invariant `s >= 0` isn't proven after a pass, because the solver knows nothing of `size(ts[i])`.
 
-`calc { a == b; _ <= c }` proves a chain one step at a time, each step in its own query. Each `_` is the right side of the step before it. Inside a proof, a step sees that proof's facts. The chain then gives `a <= c`. A chain of `==`, `<=` and `<` gives `<` if any step is `<`, `<=` if any step is `<=`, and `==` otherwise. The same holds for `>=` and `>`, and a chain of `==>` and `==` gives `==>`.
+`lemma h: e by law(args)` and `lemma h: e by { steps }` are steps of a proof: in a law's body, or among the steps of an `assert … by`. Like `assert … by`, `e` is proven from the steps alone. The fact is then named `h`, so later steps can use it (`simplify(h)`, or `h` alone as a step that finishes the goal). In the kernel a `lemma` step is a `have` with that name; for the solver it is an `assert … by`. Outside a proof, `check` reports it.
+
+```rust
+law double_twice(a: Int, b: Int)
+  requires a <= b
+  ensures a + a + a + a <= b + b + b + b {
+  lemma twice: a + a <= b + b by double_le(a, b)
+  arithmetic()
+}
+```
+
+A chain of facts is a sequence of `assert`s. Each is proven, then known for the ones after it:
 
 ```rust
 fn chain(x: Int, y: Int) -> Int
   requires x <= y {
   assert x + x <= y + y by double_le(x, y)
-  calc {
-    x + x <= y + y
-    _ == 2 * y
-  }
+  assert y + y == 2 * y
+  assert x + x <= 2 * y
   x + x
 }
 ```
 
-`std.lemmas` holds facts about the builtin collections, each proven: the frames of dicts (`frame_with`: writing `k` changes nothing outside the keys `ks` and `k`, `frame_without`, and `frame_grows`: two dicts that are the same outside `ks` are also the same outside `ks` and `k`), and `with_reads`, `with_keeps` and `with_twice`. A loop that writes some keys of a dict proves that the others are left alone:
+`std.lemmas` holds laws about the builtin collections, each proven: the frames of dicts (`frame_with`: writing `k` changes nothing outside the keys `ks` and `k`, `frame_without`, and `frame_grows`: two dicts that are the same outside `ks` are also the same outside `ks` and `k`), and `with_reads`, `with_keeps` and `with_twice`. A loop that writes some keys of a dict proves that the others are left alone:
 
 ```rust
 from std.lemmas use frame_with, frame_grows
@@ -609,7 +627,7 @@ fn zeroed(d: Dict[Int, Int], ks: List[Int]) -> Dict[Int, Int]
 }
 ```
 
-Proofs are part of the stored code, but `strata view` hides them by default (see [Tools](tools-reference.md#proofs-in-views)). `assert … by`, `calc` and lemmas compile to nothing. A step that fails to prove is reported like any check (`not proven: assert sum(t) >= 0 by …`). A lemma is proven or it isn't: it is never fuzzed. A counterexample the solver finds is the lemma's verdict, unless the counterexample depends on something the solver doesn't model; then the lemma stays open.
+Proofs are part of the stored code, but `strata view` hides them by default (see [Tools](tools-reference.md#proofs-in-views)). `assert … by`, `lemma` steps and laws compile to nothing. A step that fails to prove is reported like any check (`not proven: assert size(t) >= 0 by …`). A law is proven or it isn't: it is never fuzzed. A counterexample the solver finds is the law's verdict, unless the counterexample depends on something the solver doesn't model; then the law stays open.
 
 ## Bugs the solver finds
 

@@ -1,0 +1,31 @@
+# A proven check written over several lines (an `ensures` holding a
+# `match`) is left out of the build like any other: the proofs list keeps
+# it on one line.
+
+[[step]]
+save = "m.strata"
+text = '''
+fn half(n: Int) -> Option[Int]
+  ensures match it {
+    Some(h) => h + h == n,
+    None => true,
+  } {
+  if n % 2 == 0 {
+    Some(n / 2)
+  } else {
+    None
+  }
+}
+
+fn main() {
+  print(half(10))
+}
+'''
+
+[[step]]
+strata = ["--file", "m.strata", "build", "-o", "m"]
+has = ["1 runtime checks left out (proven by `strata verify`)"]
+
+[[step]]
+run = ["./m"]
+stdout = "Some(5)\n"

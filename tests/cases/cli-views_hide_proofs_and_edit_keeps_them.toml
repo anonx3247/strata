@@ -1,5 +1,5 @@
 # Proof material (loops' `invariant` and `decreases` clauses, a function's
-# `decreases`, `assert … by`, `calc`, and lemmas) is stored with the code
+# `decreases`, `assert … by`, and laws) is stored with the code
 # but hidden by `strata view` and the editor, a quiet `// ⋯` marking each
 # place; `--proofs` shows it. `strata edit` of text without it puts the
 # hidden parts back on the node they belong to, found by its tree: a
@@ -17,17 +17,17 @@ from = "sums.st"
 [[step]]
 strata = ["view", "main"]
 has = ["  while i < n {\n    // ⋯ 2 invariants\n", "  // ⋯ 1 proof\n  s\n", "  // ⋯ decreases\n"]
-lacks = ["invariant i", "lemma", "assert", "decreases n"]
+lacks = ["invariant i", "law double_le", "assert", "decreases n"]
 
 [[step]]
 strata = ["view", "main", "--proofs"]
-has = ["lemma double_le(a: Int, b: Int)", "  while i < n\n    invariant i <= n\n    invariant s >= 0 {", "  assert s + s >= 0 + 0 by double_le(0, s)", "  decreases n {"]
+has = ["law double_le(a: Int, b: Int)", "  while i < n\n    invariant i <= n\n    invariant s >= 0 {", "  assert s + s >= 0 + 0 by double_le(0, s)", "  decreases n {"]
 lacks = ["⋯"]
 
-# picked by name, a lemma is shown; the map leaves lemmas out
+# picked by name, a law is shown; the map leaves laws out
 [[step]]
 strata = ["view", "double_le", "--level", "2"]
-has = ["lemma double_le(a: Int, b: Int)"]
+has = ["law double_le(a: Int, b: Int)"]
 
 [[step]]
 strata = ["view"]

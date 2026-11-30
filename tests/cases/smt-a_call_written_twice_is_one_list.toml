@@ -16,7 +16,7 @@ fn good(ks: List[String]) -> Bool {
   all(ks, k -> k != "")
 }
 
-lemma good_at(ks: List[String], i: Int)
+law good_at(ks: List[String], i: Int)
   requires good(ks)
   requires 0 <= i && i < len(ks)
   ensures ks[i] != ""

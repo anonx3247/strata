@@ -1,4 +1,4 @@
-lemma double_le(a: Int, b: Int)
+law double_le(a: Int, b: Int)
   requires a <= b
   ensures a + a <= b + b
 

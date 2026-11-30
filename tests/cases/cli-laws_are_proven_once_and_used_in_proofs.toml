@@ -1,0 +1,163 @@
+# A `law` exists only for `verify`: its `ensures` is a fact, proven once,
+# and a call of it in a proof gives exactly that fact. A law's body is a
+# written proof, which the dependent kernel checks (never the solver); a
+# law with no body is the solver's. Induction is a `match` whose arms call
+# the law on the parts. `size(t) >= 0` for every tree needs that
+# induction: plain `verify` sees through `size` two levels deep, so
+# `total_plain`'s invariant isn't proven, while `total`, with
+# `assert size(t) >= 0 by size_natural(t)`, is. Laws are never compiled:
+# the program runs without them.
+
+[[step]]
+strata = ["--file", "t.strata", "edit", "--no-search"]
+from = "trees.st"
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "--no-race", "--no-cache"]
+has = [
+  "✓ size_natural             proven (1 check)  [kernel]",
+  "✓ total ",
+  "~ total_plain ",
+  "not proven: invariant `s >= 0` after a pass of `while i < len(ts)`",
+]
+
+[[step]]
+strata = ["--file", "t.strata", "run"]
+has = ["2"]
+lacks = ["3"]
+
+# a false law: the solver's counterexample is its verdict (a law is
+# never run, so nothing is fuzzed)
+[[step]]
+strata = ["--file", "t.strata", "edit", "--no-search"]
+text = '''
+pub law wrong(a: Int)
+  ensures a * a > a
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "wrong", "--no-race", "--no-cache"]
+has = ["✗ wrong ", "Ensures violation (found by the solver)", "not proven: ensures a * a > a"]
+lacks = ["fuzzed:"]
+code = 1
+
+# an empty body: proven from the `requires` alone
+[[step]]
+strata = ["--file", "t.strata", "edit", "--no-search"]
+text = '''
+pub law double_le(a: Int, b: Int)
+  requires a <= b
+  ensures a + a <= b + b
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "double_le", "--no-race", "--no-cache"]
+has = ["✓ double_le "]
+
+# a recursion on what isn't a part of the value matched proves nothing: the
+# kernel says so, and the solver isn't asked
+[[step]]
+strata = ["--file", "t.strata", "edit", "--no-search"]
+text = '''
+pub law circular(x: Int)
+  ensures x > 0 {
+  circular(x)
+}
+'''
+
+[[step]]
+strata = ["--file", "t.strata", "verify", "circular", "--no-race", "--no-cache"]
+has = ["○ circular ", "its written proof fails in the kernel: `circular(x)`: not a part of the value matched", "[kernel: failed, not retried with z3]"]
+code = 1
+
+# a law is called in proofs only, never by code that runs
+[[step]]
+strata = ["--file", "t.strata", "edit", "--no-search", "--as-given"]
+text = '''
+pub fn uses(t: Tree) -> Int {
+  size_natural(t)
+  size(t)
+}
+'''
+has = ["`size_natural` is a law: it exists only for `verify`, so call it in a proof"]
+any_code = true
+
+# and returns nothing
+[[step]]
+strata = ["--file", "u.strata", "edit", "--no-search", "--as-given"]
+text = '''
+pub law gives(x: Int) -> Int
+  ensures x == x
+'''
+has = ["a law returns nothing"]
+any_code = true
+
+# `lemma` is a proof step, not a definition: at the top level it is an
+# error that says to write `law`
+[[step]]
+strata = ["--file", "v.strata", "edit", "--no-search", "--as-given"]
+text = '''
+lemma old(x: Int)
+  ensures x == x
+'''
+has = ["`lemma` is a proof step (`lemma h: p by …`); a proven statement at the top level is a `law`: `law old(…) ensures …`"]
+code = 2
+
+# a `lemma` step proves a fact from its steps and names it; the kernel
+# checks it with the rest of the law's proof
+[[step]]
+strata = ["--file", "w.strata", "edit", "--no-search"]
+text = '''
+pub law double_le(a: Int, b: Int)
+  requires a <= b
+  ensures a + a <= b + b
+
+pub law double_twice(a: Int, b: Int)
+  requires a <= b
+  ensures a + a + a + a <= b + b + b + b {
+  lemma twice: a + a <= b + b by double_le(a, b)
+  arithmetic()
+}
+'''
+
+[[step]]
+strata = ["--file", "w.strata", "verify", "double_twice", "--no-race", "--no-cache"]
+has = ["✓ double_twice ", "[kernel]"]
+
+[[step]]
+strata = ["--file", "w.strata", "view", "main", "--proofs"]
+has = ["  lemma twice: a + a <= b + b by double_le(a, b)"]
+
+# outside a proof, a `lemma` step is an error
+[[step]]
+strata = ["--file", "w.strata", "edit", "--no-search", "--as-given"]
+text = '''
+pub fn halved(a: Int) -> Int {
+  lemma same: a == a by auto()
+  a
+}
+'''
+has = ["`lemma same: …` is a proof step: write it in a law's proof or after an `assert … by`"]
+any_code = true
+
+# a `lemma` step among an `assert … by`'s steps, in a function: the solver
+# proves it as it proves an `assert … by`
+[[step]]
+strata = ["--file", "x.strata", "edit", "--no-search"]
+text = '''
+pub law double_le(a: Int, b: Int)
+  requires a <= b
+  ensures a + a <= b + b
+
+pub fn quadruple(x: Int, y: Int) -> Int
+  requires x <= y {
+  assert x + x + x + x <= y + y + y + y by {
+    lemma twice: x + x <= y + y by double_le(x, y)
+  }
+  x
+}
+'''
+
+[[step]]
+strata = ["--file", "x.strata", "verify", "quadruple", "--no-race", "--no-cache"]
+has = ["✓ quadruple "]

@@ -1,4 +1,4 @@
-# a lemma is proven only once it is shown to terminate, a cached proof too:
+# a law is proven only once it is shown to terminate, a cached proof too:
 # its callee's body changes (its contract not) and may no longer end, so
 # the proof kept for its unchanged contract is incomplete
 [[step]]
@@ -15,12 +15,9 @@ fn g(n: Int) -> Int
   }
 }
 
-lemma l(n: Int)
+law l(n: Int)
   requires n >= 0
   ensures g(n) >= 0
-{
-  _x := g(n)
-}
 '''
 
 [[step]]
@@ -41,15 +38,12 @@ fn g(n: Int) -> Int
   }
 }
 
-lemma l(n: Int)
+law l(n: Int)
   requires n >= 0
   ensures g(n) >= 0
-{
-  _x := g(n)
-}
 '''
 
 [[step]]
 strata = ["--file", "p.strata", "verify", "--cases", "20"]
-has = ["○ l ", "a lemma is proven only once it is shown to terminate"]
+has = ["○ l ", "a law is proven only once it is shown to terminate"]
 lacks = ["✓ l "]

@@ -27,7 +27,7 @@ fn inc(x: Int) -> Int
   x + 1
 }
 
-lemma double_le(a: Int, b: Int)
+law double_le(a: Int, b: Int)
   requires a <= b
   ensures a + a <= b + b
 
@@ -46,28 +46,25 @@ pub fn alone(x: Int) -> Int {
   y
 }
 
-/// A lemma's `requires` is checked where it is called, its `ensures` is
-/// the one fact the proof gives; a `calc` proves each step alone.
+/// A law's `requires` is checked where it is called, its `ensures` is
+/// the one fact the proof gives; each `assert … by` of a chain is proven
+/// alone, from the ones before it.
 pub fn chain(x: Int, y: Int) -> Int
   requires x <= y {
   assert x + x <= y + y by double_le(x, y)
-  calc {
-    x + x <= y + y
-    _ == 2 * y
-  }
+  assert y + y == 2 * y by {}
+  assert x + x <= 2 * y by {}
   x + x
 }
 
 /// A step that doesn't hold.
 pub fn bad_step(x: Int) -> Int {
-  calc {
-    x + 1 == 1 + x
-    _ <= x
-  }
+  assert x + 1 == 1 + x by {}
+  assert 1 + x <= x by {}
   x
 }
 
-/// A lemma called outside its `requires`.
+/// A law called outside its `requires`.
 pub fn outside(x: Int, y: Int) -> Int {
   assert x + x <= y + y by double_le(x, y)
   x

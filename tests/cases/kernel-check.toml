@@ -1,0 +1,93 @@
+# strata kernel check: core/int.kp's lemmas and the proof scripts and laws
+# in tests/kernel prove in the dependent kernel; a failed step names its
+# step and goal; the goal sets (Lean's syntax and laws as Strata) have no
+# failures
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/proofs/lists.kp"]
+has = ["core/int.kp: 37 lemmas, 37 proven", "proven reversed_reversed", "4 proven, 0 failed, 0 open"]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/proofs/tactics.kp"]
+has = ["proven calc_steps", "proven omega_step", "13 proven, 0 failed, 0 open"]
+lacks = ["assumed"]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/proofs/features.kp"]
+has = ["proven eta", "proven facts_simplified", "proven bullets", "proven split_named", "proven try_after", "proven conj_premise", "6 proven, 0 failed, 0 open"]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/laws/patterns.strata"]
+has = ["proven left_size_is", "proven size_pos", "2 proven, 0 failed, 0 open"]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/proofs/generic_sort.kp"]
+has = ["proven sorted_is_sorted_by", "proven sorted_count_of", "6 proven, 0 failed, 0 open"]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/laws/proven.strata", "$ROOT/tests/kernel/laws/insertion.strata"]
+has = ["proven leaves_all_pos", "proven sorted_count_of", "proven len_nonneg", "20 proven, 0 failed, 0 open", "proven insert_keeps_sorted", "1 proven, 0 failed, 2 open"]
+
+# a type a type function makes (`Patch[User]`) is a datatype, and Patch's
+# laws hold for every record (a record as a map from its field names)
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/types/patch_user.strata", "$ROOT/tests/kernel/types/patch_laws.strata"]
+has = ["proven patched_empty", "3 proven, 0 failed, 0 open", "proven applied_is_patched", "6 proven, 0 failed, 0 open"]
+lacks = ["\nfailed "]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/goals/patch_user.strata", "$ROOT/tests/kernel/goals/patch_laws.strata"]
+has = ["0 proven, 0 failed, 3 open", "0 proven, 0 failed, 6 open"]
+lacks = ["\nfailed "]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/goals/lists.kp", "$ROOT/tests/kernel/goals/eq_ord.kp", "$ROOT/tests/kernel/goals/generic.kp", "$ROOT/tests/kernel/goals/exprs.kp"]
+has = ["4 proven, 0 failed, 12 open", "0 proven, 0 failed, 16 open", "0 proven, 0 failed, 4 open", "0 proven, 0 failed, 3 open"]
+lacks = ["note:", "\nfailed "]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/laws/lists.strata", "$ROOT/tests/kernel/laws/eq_ord.strata", "$ROOT/tests/kernel/laws/generic.strata", "$ROOT/tests/kernel/laws/exprs.strata"]
+has = ["4 proven, 0 failed, 12 open", "0 proven, 0 failed, 16 open", "0 proven, 0 failed, 4 open", "0 proven, 0 failed, 3 open"]
+lacks = ["note:", "\nfailed "]
+
+[[step]]
+write = "bad.kp"
+text = '''
+theorem len_snoc[A](xs: List[A], y: A): len(xs + [y]) == len(xs) + 2 := by
+  induction xs with
+  | nil => simp
+  | cons x xs ih => simp
+'''
+
+[[step]]
+strata = ["kernel", "check", "bad.kp"]
+code = 1
+has = ["failed len_snoc", "simplify: the sides differ once unfolded:", "⊢ Eq.{0} Bool (eqv Int 1 2) true", "0 proven, 1 failed, 0 open"]
+
+# the real goals' proofs (tests/kernel/real): `eq_order` needs a step the
+# dependent kernel's `simplify` lacks, and `take_step2` names `at`, whose
+# empty case (`unspecified`) has no definition there
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/real/round5.strata", "$ROOT/tests/kernel/real/new.strata", "$ROOT/tests/kernel/real/memory.strata"]
+code = 1
+has = ["proven crash", "proven eq_fact", "proven or_ac", "proven known_push", "11 proven, 2 failed, 0 open", "failed eq_order", "failed take_step2 (0.0 ms): its statement: `unspecified`: no definition reached", "proven taken_ensures", "3 proven, 0 failed, 0 open", "proven frame_got", "proven ids_none"]
+lacks = ["fault"]
+
+# the base theory's lemmas kept in the cache: a second run checks their
+# proof terms again, `--no-cache` proves them again
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/proofs/features.kp"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["core/int.kp: 37 lemmas, 37 proven (", "6 proven, 0 failed, 0 open"]
+lacks = ["from the cache", "native: eta failed"]
+
+[[step]]
+strata = ["kernel", "check", "$ROOT/tests/kernel/proofs/features.kp", "$ROOT/tests/kernel/laws/patterns.strata"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["44 from the cache, their proof terms checked again", "native: eta proven", "6 proven, 0 failed, 0 open", "native: size_pos proven"]
+lacks = ["native: eta failed", "assumed"]
+
+[[step]]
+strata = ["kernel", "check", "--no-cache", "$ROOT/tests/kernel/laws/patterns.strata"]
+env = { STRATA_CACHE = "$TMP/cache" }
+has = ["core/int.kp: 37 lemmas, 37 proven (", "native: size_pos proven"]
+lacks = ["from the cache"]

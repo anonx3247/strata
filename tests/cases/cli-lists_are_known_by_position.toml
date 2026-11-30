@@ -57,12 +57,12 @@ fn inner(ms: Chain, k: Int, j: Int) -> Bool
 
 # `inner` reads an element of an element of a `Chain`: by default a fact
 # about every element is stated at the positions the code takes, and the
-# inner `all` isn't stated at `j`, so it needs a lemma (fuzzed, never
+# inner `all` isn't stated at `j`, so it needs a law (fuzzed, never
 # proven); under `STRATA_QUANTIFIERS=forall` it is proven
 [[step]]
 strata = ["--file", "t.strata", "verify", "--cases", "30"]
 fails = true
-has = ["✓ first_le_second ", "✓ tail ", "✓ add_max ", "✓ last_of_rev ", "✓ joined ", "✓ some_positive ", "~ inner ", "needs a lemma", "✗ bad_add", "✗ bad_lit"]
+has = ["✓ first_le_second ", "✓ tail ", "✓ add_max ", "✓ last_of_rev ", "✓ joined ", "✓ some_positive ", "~ inner ", "needs a law", "✗ bad_add", "✗ bad_lit"]
 lacks = ["✓ inner "]
 
 [[step]]
