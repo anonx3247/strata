@@ -150,6 +150,25 @@ impl[T] List[T] {
   }
 }
 
+impl Range[Int] {
+  /// The number of integers in the range.
+  pub fn len(self) -> Natural {
+    ?primitive
+  }
+  /// Whether the range holds a number.
+  pub fn contains(self, _number: Int) -> Bool {
+    ?primitive
+  }
+  /// Whether a test holds of every number of the range.
+  pub fn all(self, _test: (Int) -> Bool) -> Bool {
+    ?primitive
+  }
+  /// Whether a test holds of some number of the range.
+  pub fn any(self, _test: (Int) -> Bool) -> Bool {
+    ?primitive
+  }
+}
+
 impl[T] Index[Int, T] for List[T] {
   fn at(self, key: Int) -> T {
     ?primitive
