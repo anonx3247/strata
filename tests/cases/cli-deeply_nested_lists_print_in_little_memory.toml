@@ -1,0 +1,7 @@
+# Printing keeps each part's pieces, not its text, at each depth: a list
+# nested 300 deep prints in well under 400 MB (it took 2 GB), and the text
+# reads back as the same definition.
+
+[[step]]
+run = ["sh", "-c", "awk 'BEGIN { s = \"\"; for (i = 0; i < 300; i++) s = s \"[\"; s = s \"1\"; for (i = 0; i < 300; i++) s = s \"]\"; print \"fn f() -> Int {\\n  len(\" s \")\\n}\" }' > p.st && \"$STRATA\" --file p.strata edit < p.st > /dev/null && /usr/bin/time -l \"$STRATA\" --file p.strata view main > a.st 2> t.txt && \"$STRATA\" --file b.strata edit < a.st > /dev/null && \"$STRATA\" --file b.strata view main | diff - a.st && awk '/maximum resident/ { print ($1 < 400000000) ? \"small\" : \"big\" }' t.txt"]
+out = "small\n"

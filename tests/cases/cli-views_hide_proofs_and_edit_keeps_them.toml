@@ -16,8 +16,8 @@ from = "sums.st"
 
 [[step]]
 strata = ["view", "main"]
-has = ["  while i < n {\n    // ⋯ 2 invariants\n", "  // ⋯ 1 proof\n  s\n", "  // ⋯ decreases\n"]
-lacks = ["invariant i", "lemma", "assert", "decreases n"]
+has = ["  while i < n {\n    // ⋯ 2 invariants\n", "  // ⋯ 1 proof\n  s\n", "  // ⋯ decreases\n", "note: 1 lemma left out (`double_le`)"]
+lacks = ["invariant i", "lemma double_le", "assert", "decreases n"]
 
 [[step]]
 strata = ["view", "main", "--proofs"]
@@ -31,7 +31,7 @@ has = ["lemma double_le(a: Int, b: Int)"]
 
 [[step]]
 strata = ["view"]
-has = ["fn     count"]
+has = ["fn     count", "note: 1 lemma left out (`double_le`)"]
 lacks = ["fn     double_le"]
 
 # the code changed, its proofs kept

@@ -12,7 +12,7 @@ from = "in_place.st"
 
 [[step]]
 strata = ["--file", "in_place.strata", "run", "--copies"]
-out = "[667, 500, 1500, 4000, 2000, 3000, 5000, 120, 2998]\n[2667, 2000, 6000, 16000, 8000, 12000, 20000, 120, 11998]\ncopies: none\n"
+out = "[667, 500, 1500, 4000, 2000, 3000, 5000, 120, 2998]\n[2667, 2000, 6000, 16000, 8000, 12000, 20000, 120, 11998]\nwarning: in `all`: `all` shadows core's `core.builtins.all`; core's is now written by its path\ncopies: none\n"
 
 [[step]]
 strata = ["--file", "in_place.strata", "build", "--no-verify", "-o", "prog"]
