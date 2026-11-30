@@ -14,6 +14,7 @@ pub type UnknownReason =
   | SolverGaveUp { pub reason: String }
   | SolverFailed { pub message: String }
   | NoRungAsked
+  | KeptUnknown
 
 /// What `verify` found for one obligation.
 pub type Verdict =
@@ -73,7 +74,8 @@ pub fn verdict_text(_verdict: Verdict) -> String {
   match _verdict {
     Proven { rung, core, facts_contradict } => {
       note := if facts_contradict { ", its facts contradict each other" } else { "" }
-      f"proven [{rung_text(rung)}] by {core.len()} facts{note}"
+      used := if rung == Solver { f" by {core.len()} facts" } else { "" }
+      f"proven [{rung_text(rung)}]{used}{note}"
     },
     ProvenIfItEnds { rung, .. } => f"proven if it ends [{rung_text(rung)}]",
     Refuted { rung, model } => {
@@ -86,6 +88,7 @@ pub fn verdict_text(_verdict: Verdict) -> String {
       SolverGaveUp { reason: given } => f"unknown: the solver gave up ({given})",
       SolverFailed { message } => f"unknown: the solver failed ({message})",
       NoRungAsked => "unknown: no rung was asked",
+      KeptUnknown => "unknown, as before",
     },
     FailedProof { step, goal } => f"failed proof at `{step}`, goal {goal}",
   }

@@ -35,3 +35,21 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
 5. **The interim world has no environment variable and no file of bytes.** `core.interim` gives `read_file` and `write_file` on text only, and nothing reads `$STRATA_Z3`.
 
    Instead: `solver.find_solver` asks `/bin/sh` for the variable, and `proof_cache` writes `strata.proofs` as the hex text of its bytes.
+
+6. **A law that calls a function reaching the outside world.** `next0 build` fails: "lab backend: a call that reaches the outside world, outside a function". A law over `ladder.decide`, which runs the solver through `run_program`, can't be emitted.
+
+   ```strata
+   fn asked(_text: String) -> Bool {
+     run_program("/bin/echo", [_text], "") is Ok(_)
+   }
+   law asking_never_fails(text: String)
+     holds asked(text)
+   ```
+
+   Instead: the ladder's laws are stated over its pure part, `kept_for`.
+
+7. **`text_of_bytes` has no lab code.** `next0 build` fails: "core's primitive `core_text__text_of_bytes` has no lab code in `lab_primitives`".
+
+   Instead: `proof_cache.read_text` decodes UTF-8 itself and builds the text with `String.from_code_point`.
+
+8. **`assert` and an assignment are no arm of a `match`.** `Some(x) => assert p,` and `None => found = true,` are refused ("expected an expression"). SPEC.md 2.5 makes an arm's body an expression, so this follows the grammar; the arms here are blocks.
