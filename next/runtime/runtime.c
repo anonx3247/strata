@@ -5,6 +5,7 @@
 // the bytes. A truth value is 0 or 1.
 
 #include <dirent.h>
+#include <execinfo.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -58,9 +59,17 @@ void strata_start(int argc, char **argv) {
 void strata_dup(word value) { (void)value; }
 void strata_drop(word value) { (void)value; }
 
+// The calls that led to a panic, the innermost first, on standard error.
+static void print_trace(void) {
+  void *frames[48];
+  int count = backtrace(frames, 48);
+  backtrace_symbols_fd(frames, count, 2);
+}
+
 static void fail(const char *message) {
   fflush(stdout);
   fprintf(stderr, "panic: %s\n", message);
+  print_trace();
   exit(3);
 }
 
@@ -119,6 +128,7 @@ word strata_panic(word message) {
   fputs("panic: ", stderr);
   fwrite(text_bytes(message), 1, (size_t)text_length(message), stderr);
   fputc('\n', stderr);
+  print_trace();
   exit(3);
 }
 
@@ -494,4 +504,378 @@ word strata_make_folder(word path) {
   struct stat found;
   if (mkdir(name, 0777) != 0 && !(stat(name, &found) == 0 && S_ISDIR(found.st_mode))) return note_error("cannot be made", name);
   return 1;
+}
+
+// `Int`: an integer of any size. A word with its low bit set holds the integer
+// in its other 63 bits; any other is the address of a block: a header word,
+// 1 when negative, the count of 32-bit limbs, and the limbs, least significant
+// first, the last one not zero. An integer that fits the first form is always
+// held so, so equal integers of that size are equal words.
+typedef struct {
+  int negative;
+  size_t count;
+  uint32_t *limbs;
+} number;
+
+#define SMALL_LIMIT ((wide)1 << 62)
+
+static number number_of(word value, uint32_t scratch[2]) {
+  number result;
+  if (value & 1) {
+    word small = value >> 1;
+    uint64_t magnitude = small < 0 ? (uint64_t)(-small) : (uint64_t)small;
+    result.negative = small < 0;
+    scratch[0] = (uint32_t)magnitude;
+    scratch[1] = (uint32_t)(magnitude >> 32);
+    result.count = scratch[1] ? 2 : scratch[0] ? 1 : 0;
+    result.limbs = scratch;
+  } else {
+    word *block = (word *)value;
+    result.negative = (int)block[1];
+    result.count = (size_t)block[2];
+    result.limbs = (uint32_t *)(block + 3);
+  }
+  return result;
+}
+
+// The `Int` of a sign and limbs, which may end in zeros.
+static word int_of(int negative, const uint32_t *limbs, size_t count) {
+  while (count > 0 && limbs[count - 1] == 0) count--;
+  if (count <= 2) {
+    uint64_t magnitude = count > 0 ? limbs[0] : 0;
+    if (count == 2) magnitude |= (uint64_t)limbs[1] << 32;
+    if ((wide)magnitude < SMALL_LIMIT) {
+      word small = negative ? -(word)magnitude : (word)magnitude;
+      return (word)(((uint64_t)small << 1) | 1);
+    }
+  }
+  word *block = (word *)strata_allocate(3 + (word)(count + 1) / 2);
+  block[1] = negative;
+  block[2] = (word)count;
+  memcpy(block + 3, limbs, count * sizeof *limbs);
+  return (word)block;
+}
+
+static word int_of_wide(wide value) {
+  int negative = value < 0;
+  unsigned __int128 magnitude = negative ? -(unsigned __int128)value : (unsigned __int128)value;
+  uint32_t limbs[4] = {(uint32_t)magnitude, (uint32_t)(magnitude >> 32), (uint32_t)(magnitude >> 64), (uint32_t)(magnitude >> 96)};
+  return int_of(negative, limbs, 4);
+}
+
+static int compare_magnitudes(number left, number right) {
+  if (left.count != right.count) return left.count < right.count ? -1 : 1;
+  for (size_t at = left.count; at-- > 0;) {
+    if (left.limbs[at] != right.limbs[at]) return left.limbs[at] < right.limbs[at] ? -1 : 1;
+  }
+  return 0;
+}
+
+static int compare_numbers(number left, number right) {
+  if (left.count == 0 && right.count == 0) return 0;
+  if (left.negative != right.negative) return left.negative ? -1 : 1;
+  int order = compare_magnitudes(left, right);
+  return left.negative ? -order : order;
+}
+
+static uint32_t *scratch_limbs(size_t count) {
+  uint32_t *limbs = calloc(count ? count : 1, sizeof *limbs);
+  if (!limbs) fail("out of memory");
+  return limbs;
+}
+
+// left + right when `subtract` is 0, else left - right.
+static word add_numbers(number left, number right, int subtract) {
+  int right_negative = subtract ? !right.negative : right.negative;
+  size_t room = (left.count > right.count ? left.count : right.count) + 1;
+  uint32_t *limbs = scratch_limbs(room);
+  int negative;
+  if (left.negative == right_negative) {
+    uint64_t carry = 0;
+    for (size_t at = 0; at < room; at++) {
+      uint64_t sum = carry + (at < left.count ? left.limbs[at] : 0) + (at < right.count ? right.limbs[at] : 0);
+      limbs[at] = (uint32_t)sum;
+      carry = sum >> 32;
+    }
+    negative = left.negative;
+  } else {
+    int order = compare_magnitudes(left, right);
+    number larger = order >= 0 ? left : right, smaller = order >= 0 ? right : left;
+    int64_t borrow = 0;
+    for (size_t at = 0; at < larger.count; at++) {
+      int64_t difference = (int64_t)larger.limbs[at] - (at < smaller.count ? smaller.limbs[at] : 0) - borrow;
+      borrow = difference < 0;
+      limbs[at] = (uint32_t)(difference + (borrow ? ((int64_t)1 << 32) : 0));
+    }
+    negative = order >= 0 ? left.negative : right_negative;
+  }
+  word result = int_of(negative, limbs, room);
+  free(limbs);
+  return result;
+}
+
+static word multiply_numbers(number left, number right) {
+  size_t room = left.count + right.count + 1;
+  uint32_t *limbs = scratch_limbs(room);
+  for (size_t i = 0; i < left.count; i++) {
+    uint64_t carry = 0;
+    for (size_t j = 0; j < right.count; j++) {
+      uint64_t product = (uint64_t)left.limbs[i] * right.limbs[j] + limbs[i + j] + carry;
+      limbs[i + j] = (uint32_t)product;
+      carry = product >> 32;
+    }
+    limbs[i + right.count] += (uint32_t)carry;
+  }
+  word result = int_of(left.negative != right.negative, limbs, room);
+  free(limbs);
+  return result;
+}
+
+// The magnitudes' quotient and remainder, bit by bit. The divisor is not 0.
+static void divide_magnitudes(number left, number right, uint32_t *quotient, uint32_t *remainder) {
+  size_t room = right.count + 1;
+  for (size_t bit = left.count * 32; bit-- > 0;) {
+    uint32_t carry = (left.limbs[bit / 32] >> (bit % 32)) & 1;
+    for (size_t at = 0; at < room; at++) {
+      uint32_t next = remainder[at] >> 31;
+      remainder[at] = (remainder[at] << 1) | carry;
+      carry = next;
+    }
+    number current = {0, room, remainder};
+    while (current.count > 0 && remainder[current.count - 1] == 0) current.count--;
+    if (compare_magnitudes(current, right) >= 0) {
+      int64_t borrow = 0;
+      for (size_t at = 0; at < room; at++) {
+        int64_t difference = (int64_t)remainder[at] - (at < right.count ? right.limbs[at] : 0) - borrow;
+        borrow = difference < 0;
+        remainder[at] = (uint32_t)(difference + (borrow ? ((int64_t)1 << 32) : 0));
+      }
+      quotient[bit / 32] |= (uint32_t)1 << (bit % 32);
+    }
+  }
+}
+
+// Euclidean division: left == right * quotient + remainder, 0 <= remainder < |right|.
+static word divide_numbers(number left, number right, int want_remainder) {
+  if (right.count == 0) fail("a division by zero");
+  uint32_t *quotient = scratch_limbs(left.count + 2);
+  uint32_t *remainder = scratch_limbs(right.count + 2);
+  divide_magnitudes(left, right, quotient, remainder);
+  number rest = {0, right.count + 1, remainder};
+  while (rest.count > 0 && remainder[rest.count - 1] == 0) rest.count--;
+  word result;
+  if (left.negative && rest.count > 0) {
+    // one more step down, so that the remainder is not negative
+    if (want_remainder) {
+      result = add_numbers((number){0, right.count, right.limbs}, rest, 1);
+    } else {
+      uint32_t one = 1;
+      number whole = {0, left.count + 1, quotient};
+      while (whole.count > 0 && quotient[whole.count - 1] == 0) whole.count--;
+      word bumped = add_numbers(whole, (number){0, 1, &one}, 0);
+      uint32_t scratch[2];
+      number magnitude = number_of(bumped, scratch);
+      result = int_of(!right.negative, magnitude.limbs, magnitude.count);
+    }
+  } else if (want_remainder) {
+    result = int_of(0, remainder, right.count + 1);
+  } else {
+    result = int_of(left.negative != right.negative, quotient, left.count + 1);
+  }
+  free(quotient);
+  free(remainder);
+  return result;
+}
+
+// An `Int` from a machine integer's word.
+word strata_int_from_word(word value, word is_signed) { return int_of_wide(exact(value, is_signed)); }
+
+// Whether an `Int` fits a machine integer type.
+word strata_int_fits(word value, word bits, word is_signed) {
+  if (value & 1) {
+    wide number_value = value >> 1;
+    wide low = is_signed ? -((wide)1 << (bits - 1)) : 0;
+    wide high = is_signed ? ((wide)1 << (bits - 1)) - 1 : ((wide)1 << bits) - 1;
+    return number_value >= low && number_value <= high;
+  }
+  uint32_t scratch[2];
+  number big = number_of(value, scratch);
+  if (big.count > 2 || bits < 64) return 0;
+  uint64_t magnitude = big.limbs[0] | ((uint64_t)big.limbs[1] << 32);
+  if (is_signed) return big.negative ? magnitude <= ((uint64_t)1 << 63) : magnitude < ((uint64_t)1 << 63);
+  return !big.negative;
+}
+
+// The word of an `Int` that fits 64 bits; a panic otherwise.
+word strata_int_word(word value) {
+  if (value & 1) return value >> 1;
+  uint32_t scratch[2];
+  number big = number_of(value, scratch);
+  if (big.count > 2) fail("an integer does not fit 64 bits");
+  uint64_t magnitude = big.limbs[0] | ((uint64_t)big.limbs[1] << 32);
+  return big.negative ? -(word)magnitude : (word)magnitude;
+}
+
+word strata_int_add(word left, word right) {
+  if (left & right & 1) return int_of_wide((wide)(left >> 1) + (right >> 1));
+  uint32_t a[2], b[2];
+  return add_numbers(number_of(left, a), number_of(right, b), 0);
+}
+
+word strata_int_sub(word left, word right) {
+  if (left & right & 1) return int_of_wide((wide)(left >> 1) - (right >> 1));
+  uint32_t a[2], b[2];
+  return add_numbers(number_of(left, a), number_of(right, b), 1);
+}
+
+word strata_int_mul(word left, word right) {
+  if (left & right & 1) return int_of_wide((wide)(left >> 1) * (right >> 1));
+  uint32_t a[2], b[2];
+  return multiply_numbers(number_of(left, a), number_of(right, b));
+}
+
+word strata_int_div(word left, word right) {
+  uint32_t a[2], b[2];
+  return divide_numbers(number_of(left, a), number_of(right, b), 0);
+}
+
+word strata_int_rem(word left, word right) {
+  uint32_t a[2], b[2];
+  return divide_numbers(number_of(left, a), number_of(right, b), 1);
+}
+
+word strata_int_neg(word value) {
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  return int_of(!given.negative, given.limbs, given.count);
+}
+
+word strata_int_abs(word value) {
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  return int_of(0, given.limbs, given.count);
+}
+
+word strata_int_pow(word base, word exponent) {
+  if (!(exponent & 1) || (exponent >> 1) < 0) fail("an exponent that is negative or too large");
+  word result = 3, factor = base;
+  for (word left = exponent >> 1; left > 0; left >>= 1) {
+    if (left & 1) result = strata_int_mul(result, factor);
+    if (left > 1) factor = strata_int_mul(factor, factor);
+  }
+  return result;
+}
+
+static int compare_ints(word left, word right) {
+  if (left & right & 1) return left < right ? -1 : left > right;
+  uint32_t a[2], b[2];
+  return compare_numbers(number_of(left, a), number_of(right, b));
+}
+
+word strata_int_less(word left, word right) { return compare_ints(left, right) < 0; }
+word strata_int_less_or_equal(word left, word right) { return compare_ints(left, right) <= 0; }
+word strata_int_equal(word left, word right) { return compare_ints(left, right) == 0; }
+word strata_int_min(word left, word right) { return compare_ints(left, right) <= 0 ? left : right; }
+word strata_int_max(word left, word right) { return compare_ints(left, right) >= 0 ? left : right; }
+
+// Bit operations, on integers that fit 64 bits.
+word strata_int_and(word left, word right) { return int_of_wide((wide)(strata_int_word(left) & strata_int_word(right))); }
+word strata_int_or(word left, word right) { return int_of_wide((wide)(strata_int_word(left) | strata_int_word(right))); }
+word strata_int_xor(word left, word right) { return int_of_wide((wide)(strata_int_word(left) ^ strata_int_word(right))); }
+
+word strata_int_shl(word value, word count) {
+  word places = strata_int_word(count);
+  if (places < 0) return 1;
+  word result = value;
+  for (word at = 0; at < places; at++) result = strata_int_add(result, result);
+  return result;
+}
+
+word strata_int_shr(word value, word count) {
+  word places = strata_int_word(count);
+  word result = value;
+  for (word at = 0; at < places && result != 1; at++) {
+    uint32_t a[2], two_limb = 2;
+    number given = number_of(result, a);
+    // rounds down, as a shift of a negative number does
+    word halved = divide_numbers(given, (number){0, 1, &two_limb}, 0);
+    result = halved;
+  }
+  return result;
+}
+
+word strata_int_text(word value) {
+  if (value & 1) {
+    char digits[32];
+    int length = snprintf(digits, sizeof digits, "%lld", (long long)(value >> 1));
+    return text_of(digits, (size_t)length);
+  }
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  size_t room = given.count * 10 + 2;
+  char *digits = malloc(room);
+  size_t at = room;
+  uint32_t *left = scratch_limbs(given.count);
+  memcpy(left, given.limbs, given.count * sizeof *left);
+  size_t count = given.count;
+  while (count > 0) {
+    uint64_t rest = 0;
+    for (size_t limb = count; limb-- > 0;) {
+      uint64_t current = (rest << 32) | left[limb];
+      left[limb] = (uint32_t)(current / 10);
+      rest = current % 10;
+    }
+    digits[--at] = (char)('0' + rest);
+    while (count > 0 && left[count - 1] == 0) count--;
+  }
+  if (given.negative) digits[--at] = '-';
+  word text = text_of(digits + at, room - at);
+  free(digits);
+  free(left);
+  return text;
+}
+
+// The `Int` a decimal text writes, with `-` before a negative one.
+word strata_int_parse(word text) {
+  word result = 1, ten = 21;
+  int negative = 0;
+  for (word at = 0; at < text_length(text); at++) {
+    char byte = text_bytes(text)[at];
+    if (byte == '-') {
+      negative = 1;
+      continue;
+    }
+    result = strata_int_add(strata_int_mul(result, ten), (word)(((uint64_t)(byte - '0') << 1) | 1));
+  }
+  return negative ? strata_int_neg(result) : result;
+}
+
+word strata_int_hash(word value) {
+  if (value & 1) return strata_hash_mix(17, value >> 1);
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  word hash = given.negative ? 19 : 23;
+  for (size_t at = 0; at < given.count; at++) hash = strata_hash_mix(hash, given.limbs[at]);
+  return hash;
+}
+
+// The offset of the first byte of a text that is not UTF-8, or -1: a cut
+// sequence, an overlong form, a surrogate, a code point past U+10FFFF.
+word strata_utf8_fault(word text) {
+  const unsigned char *bytes = (const unsigned char *)text_bytes(text);
+  word length = text_length(text);
+  for (word at = 0; at < length;) {
+    unsigned char lead = bytes[at];
+    word more = lead < 0x80 ? 0 : (lead & 0xE0) == 0xC0 ? 1 : (lead & 0xF0) == 0xE0 ? 2 : (lead & 0xF8) == 0xF0 ? 3 : -1;
+    if (more < 0 || at + more >= length + (more == 0)) return at;
+    uint32_t point = more == 0 ? lead : more == 1 ? lead & 0x1F : more == 2 ? lead & 0x0F : lead & 0x07;
+    for (word next = 1; next <= more; next++) {
+      if ((bytes[at + next] & 0xC0) != 0x80) return at;
+      point = (point << 6) | (bytes[at + next] & 0x3F);
+    }
+    if ((more == 1 && point < 0x80) || (more == 2 && point < 0x800) || (more == 3 && point < 0x10000)) return at;
+    if (point > 0x10FFFF || (point >= 0xD800 && point <= 0xDFFF)) return at;
+    at += more + 1;
+  }
+  return -1;
 }

@@ -1,7 +1,7 @@
 //! `String`, `Display`, `concat` and the string functions (SPEC.md 12.5), written over the runtime's bytes. A `String` is the address of a block the runtime knows: its length in bytes, then the bytes.
-//! Interim: `text_of_bytes` does not check that the bytes are UTF-8 yet, and case changes only ASCII letters.
+//! Interim: case changes only ASCII letters.
 
-use runtime.{word_of, value_of, runtime_fail, runtime_load_byte, runtime_store_byte, runtime_copy_bytes, runtime_integer_text, runtime_text_address, runtime_text_length, runtime_text_new, runtime_text_equal, runtime_text_compare, runtime_text_find}
+use runtime.{word_of, value_of, runtime_fail, runtime_load_byte, runtime_store_byte, runtime_copy_bytes, runtime_integer_text, runtime_text_address, runtime_text_length, runtime_text_new, runtime_text_equal, runtime_text_compare, runtime_text_find, int_word, int_of, runtime_int_text, runtime_utf8_fault}
 
 pub type String = ?primitive
 
@@ -99,24 +99,29 @@ pub fn join(_parts: List[String], _separator: String) -> String {
 
 /// The text these bytes are.
 pub fn text_of_bytes(_bytes: List[u8]) -> Result[String, InvalidUtf8] {
-  count: s64 = word_of(_bytes.len())
+  count: s64 = int_word(_bytes.len())
   made := runtime_text_new(count)
   mut at: s64 = 0
   for byte in _bytes {
     _ := runtime_store_byte(runtime_text_address(made), at, word_of(byte))
     at += 1
   }
-  Ok(value_of(made))
+  bad := runtime_utf8_fault(made)
+  if bad >= 0 {
+    Err(InvalidUtf8 { at: int_of(bad) })
+  } else {
+    Ok(value_of(made))
+  }
 }
 
 impl String {
   /// The length in bytes.
   pub fn byte_len(self) -> Natural {
-    value_of(length_of(self))
+    int_of(length_of(self))
   }
   /// The byte at an offset inside the text.
   pub fn byte_at(self, _offset: Int) -> u8 {
-    offset: s64 = word_of(_offset)
+    offset: s64 = int_word(_offset)
     if offset < 0 || offset >= length_of(self) {
       _ := runtime_fail(2)
     }
@@ -133,8 +138,8 @@ impl String {
   }
   /// The bytes from `from` up to `to`.
   pub fn slice(self, _from: Int, _to: Int) -> String {
-    from: s64 = word_of(_from)
-    to: s64 = word_of(_to)
+    from: s64 = int_word(_from)
+    to: s64 = int_word(_to)
     if from < 0 || to < from || to > length_of(self) {
       _ := runtime_fail(3)
     }
@@ -197,11 +202,11 @@ impl String {
   }
   /// -1, 0 or 1: the order of two texts by their bytes.
   pub fn compare(self, _other: String) -> Int {
-    value_of(runtime_text_compare(word_of(self), word_of(_other)))
+    int_of(runtime_text_compare(word_of(self), word_of(_other)))
   }
   /// The text of one code point.
   pub fn from_code_point(_point: Int) -> Option[String] {
-    point: s64 = word_of(_point)
+    point: s64 = int_word(_point)
     if point < 0 || point > 1114111 || (point >= 55296 && point <= 57343) {
       return None
     }
@@ -248,9 +253,9 @@ impl String {
       at += 1
     }
     if negative {
-      Some(value_of(-total))
+      Some(int_of(-total))
     } else {
-      Some(value_of(total))
+      Some(int_of(total))
     }
   }
 }
@@ -299,7 +304,7 @@ impl Ord for String {
 
 impl Display for Int {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 1))
+    value_of(runtime_int_text(word_of(self)))
   }
 }
 

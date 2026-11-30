@@ -2,7 +2,8 @@
 
 use tree.{
   Definition, Expression, Parameter, TypeParameter, Contract,
-  Function, Impl, TypeDefinition, Constant,   RecordType, SumType, Named, Refinement,
+  Function, Impl, Trait, Law, TypeDefinition, Constant,
+  RecordType, SumType, Named, Refinement,
 }
 use walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ContractNode, FieldNode}
 
@@ -71,10 +72,24 @@ fn body_size(_body: Expression?) -> Int {
   }
 }
 
-/// The interfaces of the functions a definition holds: a function's own, or each method's of an impl.
+fn methods_interfaces(_methods: List[Definition]) -> List[Interface] {
+  mut found: List[Interface] = []
+  for method in _methods {
+    match method.form {
+      Function { type_parameters, parameters, result, contracts, body } => {
+        mut found.push(Interface { type_parameters, parameters, result, contracts, body })
+      },
+      _ => {},
+    }
+  }
+  found
+}
+
+/// The interfaces of the functions a definition holds: a function's own, or each method's of an impl or a trait.
 pub fn interfaces(_top: Definition) -> List[Interface] {
   match _top.form {
     Function { type_parameters, parameters, result, contracts, body } => [Interface { type_parameters, parameters, result, contracts, body }],
+    Trait { methods, .. } => methods_interfaces(methods),
     Impl { methods, .. } => {
       mut found: List[Interface] = []
       for method in methods {
@@ -114,6 +129,33 @@ pub fn function_layouts(_top: Definition) -> List[FunctionLayout] {
         proofs += body_size(proven.proof)
       }
     },
+    Trait { type_parameters, supertraits, models, contracts, laws, .. } => {
+      next = type_parameter_nodes(type_parameters, 0, mut outer)
+      for above in supertraits {
+        next += size(ExpressionNode(above))
+      }
+      for declared in models {
+        next += size(ExpressionNode(declared._type))
+      }
+      for contract in contracts {
+        next += size(ContractNode(contract))
+      }
+      for stated in laws {
+        match stated.form {
+          Law { type_parameters: own, parameters, _requires, _holds, proof } => {
+            for type_parameter in own {
+              next += size(TypeParameterNode(type_parameter))
+            }
+            for parameter in parameters {
+              next += size(ParameterNode(parameter))
+            }
+            next += body_size(_requires) + size(ExpressionNode(_holds)) + 1
+            proofs += body_size(proof)
+          },
+          _ => {},
+        }
+      }
+    },
     _ => {},
   }
   found := interfaces(_top)
@@ -122,6 +164,9 @@ pub fn function_layouts(_top: Definition) -> List[FunctionLayout] {
   }
   match _top.form {
     Impl { .. } => {
+      next += 1
+    },
+    Trait { .. } => {
       next += 1
     },
     _ => {},

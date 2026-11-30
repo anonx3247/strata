@@ -3,7 +3,7 @@
 //! A dict and a set keep their keys in a list, in the order they were added, and find one through a table of the keys' places, by the key's hash. The table is shared by the copies of a dict as a list's buffer is: a slot is only ever filled, and a place past a copy's own keys, or whose key differs, is not that copy's.
 //! Interim: the hash is the backend's structural one (`hash_of`), until `Hash` bounds are built; setting an item or a value copies its list (in place needs counting, at L2).
 
-use runtime.{word_of, value_of, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words, hash_of}
+use runtime.{word_of, value_of, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words, hash_of, int_word, int_of}
 
 /// A list of values of one type.
 pub type List[T] = { buffer: s64, length: s64 }
@@ -144,11 +144,11 @@ fn table_with_room[T](_keys: List[T], _table: s64) -> s64 {
 impl[T] List[T] {
   /// The number of items.
   pub fn len(self) -> Natural {
-    value_of(self.length)
+    int_of(self.length)
   }
   /// The item at an index inside the list.
   pub fn item(self, _index: Int) -> T {
-    index: s64 = word_of(_index)
+    index: s64 = int_word(_index)
     if index < 0 || index >= self.length {
       _ := runtime_fail(1)
     }
@@ -180,7 +180,7 @@ impl[T] List[T] {
   }
   /// Puts an item at an index, moving the items from there on up by one.
   pub fn insert(mut self, _index: Int, _item: T) {
-    index: s64 = word_of(_index)
+    index: s64 = int_word(_index)
     if index < 0 || index > self.length {
       _ := runtime_fail(1)
     }
@@ -200,7 +200,7 @@ impl[T] List[T] {
   }
   /// Takes the item at an index out, moving the items after it down by one.
   pub fn remove(mut self, _index: Int) {
-    index: s64 = word_of(_index)
+    index: s64 = int_word(_index)
     if index < 0 || index >= self.length {
       _ := runtime_fail(1)
     }
@@ -216,7 +216,7 @@ impl[T] List[T] {
   }
   /// The item at an index, if the list has one there.
   pub fn get(self, _index: Int) -> Option[T] {
-    index: s64 = word_of(_index)
+    index: s64 = int_word(_index)
     if index < 0 || index >= self.length {
       return None
     }
@@ -224,7 +224,7 @@ impl[T] List[T] {
   }
   /// The list with one item set, in a buffer of its own.
   pub fn with_item(self, _index: Int, _item: T) -> List[T] {
-    index: s64 = word_of(_index)
+    index: s64 = int_word(_index)
     if index < 0 || index >= self.length {
       _ := runtime_fail(1)
     }
@@ -345,8 +345,8 @@ impl[T] List[T] {
   }
   /// The items from `from` up to `to`, both kept inside the list.
   pub fn slice(self, _from: Int, _to: Int) -> List[T] {
-    mut from: s64 = word_of(_from)
-    mut to: s64 = word_of(_to)
+    mut from: s64 = int_word(_from)
+    mut to: s64 = int_word(_to)
     if from < 0 {
       from = 0
     }
@@ -406,73 +406,73 @@ impl[T] Index[Int, T] for List[T] {
 
 impl[T] Index[s8, T] for List[T] {
   fn at(self, key: s8) -> T {
-    self.item(value_of(word_of(key)))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: s8, value: T) {
-    self = self.with_item(value_of(word_of(key)), value)
+    self = self.with_item(int_of(word_of(key)), value)
   }
 }
 
 impl[T] Index[u8, T] for List[T] {
   fn at(self, key: u8) -> T {
-    self.item(value_of(word_of(key)))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u8, value: T) {
-    self = self.with_item(value_of(word_of(key)), value)
+    self = self.with_item(int_of(word_of(key)), value)
   }
 }
 
 impl[T] Index[s16, T] for List[T] {
   fn at(self, key: s16) -> T {
-    self.item(value_of(word_of(key)))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: s16, value: T) {
-    self = self.with_item(value_of(word_of(key)), value)
+    self = self.with_item(int_of(word_of(key)), value)
   }
 }
 
 impl[T] Index[u16, T] for List[T] {
   fn at(self, key: u16) -> T {
-    self.item(value_of(word_of(key)))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u16, value: T) {
-    self = self.with_item(value_of(word_of(key)), value)
+    self = self.with_item(int_of(word_of(key)), value)
   }
 }
 
 impl[T] Index[s32, T] for List[T] {
   fn at(self, key: s32) -> T {
-    self.item(value_of(word_of(key)))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: s32, value: T) {
-    self = self.with_item(value_of(word_of(key)), value)
+    self = self.with_item(int_of(word_of(key)), value)
   }
 }
 
 impl[T] Index[u32, T] for List[T] {
   fn at(self, key: u32) -> T {
-    self.item(value_of(word_of(key)))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u32, value: T) {
-    self = self.with_item(value_of(word_of(key)), value)
+    self = self.with_item(int_of(word_of(key)), value)
   }
 }
 
 impl[T] Index[s64, T] for List[T] {
   fn at(self, key: s64) -> T {
-    self.item(value_of(word_of(key)))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: s64, value: T) {
-    self = self.with_item(value_of(word_of(key)), value)
+    self = self.with_item(int_of(word_of(key)), value)
   }
 }
 
 impl[T] Index[u64, T] for List[T] {
   fn at(self, key: u64) -> T {
-    self.item(value_of(word_of(key)))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u64, value: T) {
-    self = self.with_item(value_of(word_of(key)), value)
+    self = self.with_item(int_of(word_of(key)), value)
   }
 }
 
@@ -502,7 +502,7 @@ impl[K, V] Dict[K, V] {
   }
   /// Where a key is among the keys, or -1.
   fn place(self, _key: K) -> Int {
-    value_of(place_of(self.held_keys, self.table, _key))
+    int_of(place_of(self.held_keys, self.table, _key))
   }
   pub fn get(self, _key: K) -> Option[V] {
     self.held_values.get(self.place(_key))

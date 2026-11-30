@@ -1,5 +1,5 @@
 //! The C runtime's declarations (SPEC.md 11.1, 12.12): what every built-in of core is written over. Each C function is an `extern c` with its contracts, and the function `runtime_…` of the same name wraps it for core's other modules. Every one takes and gives words, as compiled code holds values.
-//! This module refers to `core.numbers` for the word type `s64` alone, and to nothing that refers back to it.
+//! This module refers to `core.numbers` for the word type `s64` and for `Int`, and to nothing that refers back to it.
 
 /// A value as the word compiled code holds it.
 pub fn word_of[T](_value: T) -> s64 { ?primitive }
@@ -418,4 +418,33 @@ extern c fn strata_make_folder(_path: s64) -> s64
 /// Makes a folder and the missing ones above it: 1, or 0.
 pub fn runtime_make_folder(_path: s64) -> s64 {
   strata_make_folder(_path)
+}
+
+extern c fn strata_int_word(_value: s64) -> s64
+
+/// The word of an `Int` that fits 64 bits; a panic for one that doesn't.
+pub fn int_word(_value: Int) -> s64 {
+  strata_int_word(word_of(_value))
+}
+
+extern c fn strata_int_from_word(_value: s64, _signed: s64) -> s64
+
+/// The `Int` of a signed word.
+pub fn int_of(_word: s64) -> Int {
+  value_of(strata_int_from_word(_word, 1))
+}
+
+extern c fn strata_int_text(_value: s64) -> s64
+
+/// An `Int`'s decimal text.
+pub fn runtime_int_text(_value: s64) -> s64 {
+  strata_int_text(_value)
+}
+
+extern c fn strata_utf8_fault(_text: s64) -> s64
+  ensures it >= -1
+
+/// The offset of the first byte of a text that is not UTF-8, or -1.
+pub fn runtime_utf8_fault(_text: s64) -> s64 {
+  strata_utf8_fault(_text)
 }
