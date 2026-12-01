@@ -664,6 +664,9 @@ word strata_write_file(word path, word text) {
 
 word strata_argument_count(void) { return started_argc > 0 ? started_argc - 1 : 0; }
 word strata_argument(word index) { return text_of(started_argv[index + 1], strlen(started_argv[index + 1])); }
+// The number a test program is given as its first argument: the position of
+// the test to run, or -1.
+word strata_test_number(void) { return started_argc > 1 ? (word)atol(started_argv[1]) : -1; }
 
 word strata_is_folder(word path) {
   struct stat found;
@@ -1104,25 +1107,30 @@ word strata_int_mul(word left, word right) {
   return multiply_numbers(number_of(left, a), number_of(right, b));
 }
 
-word strata_int_div(word left, word right) {
-  if ((left & right & 1) && (right >> 1) != 0) {
-    // both fit a word: Euclidean division on machine integers
-    wide over = left >> 1, under = right >> 1;
-    wide quotient = over / under;
-    if (over % under < 0) quotient += under > 0 ? -1 : 1;
-    return int_of_wide(quotient);
+// Two small numbers divided as `divide_numbers` divides: the remainder is
+// never negative.
+static int small_division(word left, word right, word *quotient, word *remainder) {
+  if (!(left & right & 1) || (right >> 1) == 0) return 0;
+  word a = left >> 1, b = right >> 1;
+  word q = a / b, r = a % b;
+  if (r < 0) {
+    if (b > 0) { q -= 1; r += b; } else { q += 1; r -= b; }
   }
+  *quotient = q;
+  *remainder = r;
+  return 1;
+}
+
+word strata_int_div(word left, word right) {
+  word q, r;
+  if (small_division(left, right, &q, &r)) return int_of_wide((wide)q);
   uint32_t a[2], b[2];
   return divide_numbers(number_of(left, a), number_of(right, b), 0);
 }
 
 word strata_int_rem(word left, word right) {
-  if ((left & right & 1) && (right >> 1) != 0) {
-    wide over = left >> 1, under = right >> 1;
-    wide rest = over % under;
-    if (rest < 0) rest += under > 0 ? under : -under;
-    return int_of_wide(rest);
-  }
+  word q, r;
+  if (small_division(left, right, &q, &r)) return int_of_wide((wide)r);
   uint32_t a[2], b[2];
   return divide_numbers(number_of(left, a), number_of(right, b), 1);
 }
@@ -1190,8 +1198,12 @@ word strata_int_shl(word value, word count) {
 
 word strata_int_shr(word value, word count) {
   word places = strata_int_word(count);
-  // a number that fits a word: the machine's shift rounds down too
-  if ((value & 1) && places >= 0) return int_of_wide((wide)((value >> 1) >> (places > 62 ? 62 : places)));
+  if (value & 1) {
+    // a small number: the machine's shift rounds down too
+    if (places <= 0) return value;
+    if (places >= 63) return int_of_wide((value >> 1) < 0 ? -1 : 0);
+    return int_of_wide((wide)((value >> 1) >> places));
+  }
   word result = held(value);
   for (word at = 0; at < places && result != 1; at++) {
     uint32_t a[2], two_limb = 2;

@@ -616,6 +616,7 @@ fn random_form(mut _source: Generator, _depth: Int) -> ExpressionForm {
   } else if which == 34 {
     Frozen {
       value: random_expression(mut _source, below),
+      binding: random_pattern(mut _source, below),
       body: random_expression(mut _source, below),
     }
   } else if which == 35 {
@@ -892,7 +893,7 @@ fn random_statement(mut _source: Generator, _depth: Int) -> Statement {
   } else if which == 10 {
     Witness { value: random_expression(mut _source, _depth) }
   } else if which == 11 {
-    Assume { condition: random_expression(mut _source, _depth) }
+    Assume { condition: Some(random_expression(mut _source, _depth)) }
   } else if which == 12 {
     Lemma {
       condition: random_expression(mut _source, _depth),
