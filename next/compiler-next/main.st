@@ -173,7 +173,7 @@ fn rename_parameters(_options: Options) -> Int {
       return failed(messages)
     }
     mut dependencies.push(core)
-    mut renamed.push(converted(core).package)
+    mut renamed.push(converted(core, []).package)
     std_folder := _options.std or {
       environment_variable("NEXT_STD") or beside(core_folder, "std")
     }
@@ -185,13 +185,13 @@ fn rename_parameters(_options: Options) -> Int {
         return failed(messages)
       }
       mut dependencies.push(std_package)
-      mut renamed.push(converted(std_package).package)
+      mut renamed.push(converted(std_package, [core]).package)
     }
   }
   stored := stored_package(source, dependencies) except messages {
     return failed(messages)
   }
-  result := converted(stored)
+  result := converted(stored, dependencies)
   program := renamed + [result.package]
   mut written := 0
   first := get(result.package.modules, 0) or {
@@ -217,7 +217,7 @@ fn rename_parameters(_options: Options) -> Int {
     }
   }
   for clash in result.clashes {
-    print_line("taken: " + clash)
+    print_line("renamed: " + clash)
   }
   print_line(
     _options.folder

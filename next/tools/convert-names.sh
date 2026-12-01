@@ -23,11 +23,16 @@ run() { if [ -x "$guard" ]; then "$guard" 4000 600 "$@"; else "$@"; fi; }
 cd "$root/next" || exit 1
 failed=0
 
-# The comment and doc lines of every source: counted before and after.
-count() { find . -name '*.st' -not -path '*/.next/*' -not -path './target/*' -type f -print0 | xargs -0 grep -h -c -E "^\s*$1( |$)" | awk '{ total += $1 } END { print total }'; }
-comments_before=$(count '//')
-docs_before=$(count '///')
-module_docs_before=$(count '//!')
+# The comments and doc lines of every source, counted before and after: a
+# `//` comment anywhere on a line (the printer moves a field's or a
+# parameter's comment to the end of its line), `///` and `//!` lines.
+count() { find . -name '*.st' -not -path '*/.next/*' -not -path './target/*' -type f -print0 | xargs -0 grep -h -o -E "$1" | wc -l | tr -d ' '; }
+plain='(^|[[:space:]])//([^/!]|$)'
+doc='^[[:space:]]*///([^/]|$)'
+module_doc='^[[:space:]]*//!'
+comments_before=$(count "$plain")
+docs_before=$(count "$doc")
+module_docs_before=$(count "$module_doc")
 
 # Every package is read from the sources as they are and its converted text
 # written to a folder aside; the files are replaced once all are written, so
@@ -76,7 +81,6 @@ package core core std
 package std-next core-next std-next
 package std core std
 package compiler-next core-next std-next
-package prover core-next std-next
 for folder in examples/run/* examples/laws examples/laws-refused; do
   [ -f "$folder/strata.toml" ] && package "$folder" core-next std-next
 done
@@ -100,7 +104,7 @@ else
   echo "nothing was changed"
 fi
 
-echo "comments: $comments_before before, $(count '//') after"
-echo "docs:     $docs_before before, $(count '///') after"
-echo "module docs: $module_docs_before before, $(count '//!') after"
+echo "comments: $comments_before before, $(count "$plain") after"
+echo "docs:     $docs_before before, $(count "$doc") after"
+echo "module docs: $module_docs_before before, $(count "$module_doc") after"
 exit $failed

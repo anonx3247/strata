@@ -153,7 +153,7 @@ fn module_text(_site: Site) -> String {
     mut parts.push(Blank)
   }
   for imported in module.module.imports {
-    parts += [Words(import_text(_site, imported)), Forced]
+    parts += [import_form(_site, imported), Forced]
   }
   if len(module.module.imports) > 0
     && len(module.module.definitions) > 0 {
@@ -178,35 +178,30 @@ fn module_text(_site: Site) -> String {
   }
 }
 
-/// An import: `use a.b`, `use a.b as c`, `use a.b.x`, `use a.b.{x, y as z}`.
-fn import_text(_site: Site, _imported: Import) -> String {
+/// An import: `use a.b`, `use a.b as c`, `use a.b.x`, `use a.b.{x, y as z}`,
+/// the names one per line when they don't fit on one.
+fn import_form(_site: Site, _imported: Import) -> Document {
   match _imported {
     WholeModule { module, alias } => match alias {
-      Some(name) => "use " + path_text(_site, module) + " as " + name,
-      None => "use " + path_text(_site, module),
+      Some(name) => Words("use " + path_text(_site, module) + " as " + name),
+      None => Words("use " + path_text(_site, module)),
     },
     Names { module, names } => {
-      mut items: List[String] = []
+      mut items: List[Document] = []
       mut plain := len(names) == 1
       for entry in names {
         match entry.alias {
           Some(alias) => {
             plain = false
-            mut items.push(
-              name_of_key(_site, entry.key) + " as " + alias,
-            )
+            mut items.push(Words(name_of_key(_site, entry.key) + " as " + alias))
           },
-          None => mut items.push(name_of_key(_site, entry.key)),
+          None => mut items.push(Words(name_of_key(_site, entry.key))),
         }
       }
       if plain {
-        "use " + path_text(_site, module) + "." + join(items, ", ")
+        Sequence([Words("use " + path_text(_site, module) + "."), Sequence(items)])
       } else {
-        "use "
-          + path_text(_site, module)
-          + ".{"
-          + join(items, ", ")
-          + "}"
+        Sequence([Words("use " + path_text(_site, module) + "."), listed("{", items, "}")])
       }
     },
   }

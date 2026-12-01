@@ -18,14 +18,19 @@ use tree.{
   Named,
   SumType,
   Refinement,
+  NodeKey,
+  Import,
+  WholeModule,
+  Names,
+  Key,
 }
 
 use program.{Package, PackageModule}
 
 use lex.{is_keyword}
 
-/// How many names a conversion changed, and the parameters whose plain name
-/// was taken by a variable of their function.
+/// How many names a conversion changed, and the variables renamed because a
+/// parameter took their name.
 pub type Converted = {
   pub package: Package,
   pub parameters: Int,
@@ -41,25 +46,30 @@ pub type Converted = {
 /// (the others are options of an operation on that one value); and in
 /// core's `min`, `max`, `range` and `range_inclusive`. Any
 /// other loses the `_` and is passed by name: `name`, or `name_` when `name`
-/// is a keyword or a variable of its function has that name already.
+/// is a keyword or another parameter's name. A variable of the definition
+/// with that name is renamed instead, with `_`s added until its name is
+/// free, so that a method's parameters keep the names of the trait's.
 ///
 /// A field a type definition declares loses a leading `_`: `name`, or
 /// `name_` when `name` is a keyword. `is_distinct` becomes `distinct_`.
-pub fn converted(_package: Package) -> Converted {
+pub fn converted(_package: Package, _dependencies: List[Package]) -> Converted {
   mut modules: List[PackageModule] = []
   mut parameters := 0
   mut fields := 0
   mut clashes: List[String] = []
   for module in _package.modules {
     mut names := module.module.names
+    mut locals := module.module.local_names
+    in_scope := scope_names(module.module, [_package] + _dependencies)
     for definition in module.module.definitions {
-      taken := local_names_of(module.module, definition.id)
       parameters += convert_definition(
         _package.name,
         definition,
-        taken,
+        definition.id,
+        in_scope,
         join(module.path.path, "."),
         mut names,
+        mut locals,
         mut clashes,
       )
       fields += convert_fields(definition, mut names)
@@ -72,7 +82,7 @@ pub fn converted(_package: Package) -> Converted {
           imports: module.module.imports,
           definitions: module.module.definitions,
           names,
-          local_names: module.module.local_names,
+          local_names: locals,
           docs: module.module.docs,
           comments: module.module.comments,
         },
@@ -95,9 +105,9 @@ fn positional_in_core() -> List[String] {
 }
 
 /// The names of the variables of a top-level definition.
-fn local_names_of(_module: Module, _definition: Id) -> List[String] {
+fn local_names_of(_locals: Dict[NodeKey, String], _definition: Id) -> List[String] {
   mut found: List[String] = []
-  for (key, name) in _module.local_names {
+  for (key, name) in _locals {
     if key.definition == _definition {
       mut found.push(name)
     }
@@ -110,34 +120,36 @@ fn local_names_of(_module: Module, _definition: Id) -> List[String] {
 fn convert_definition(
   _package: String,
   _definition: Definition,
-  _taken: List[String],
+  _top: Id,
+  _scope: List[String],
   _module: String,
   mut _names: Dict[Id, String],
+  mut _locals: Dict[NodeKey, String],
   mut _clashes: List[String],
 ) -> Int {
   name := _names.get(_definition.id) or ""
   keeps_all := _package == "core" && contains(positional_in_core(), name)
   match _definition.form {
-    Function { parameters, .. } => convert_parameters(parameters, keeps_all, _taken, _module + "." + name, mut _names, mut _clashes),
-    Extern { parameters, .. } => convert_parameters(parameters, keeps_all, _taken, _module + "." + name, mut _names, mut _clashes),
-    Test { parameters, .. } => convert_parameters(parameters, false, _taken, _module + "." + name, mut _names, mut _clashes),
-    Law { parameters, .. } => convert_parameters(parameters, false, _taken, _module + "." + name, mut _names, mut _clashes),
+    Function { parameters, .. } => convert_parameters(parameters, keeps_all, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes),
+    Extern { parameters, .. } => convert_parameters(parameters, keeps_all, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes),
+    Test { parameters, .. } => convert_parameters(parameters, false, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes),
+    Law { parameters, .. } => convert_parameters(parameters, false, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes),
     Trait { laws, methods, .. } => {
       mut renamed := 0
       for inner in laws + methods {
-        renamed += convert_definition(_package, inner, _taken, _module + "." + name, mut _names, mut _clashes)
+        renamed += convert_definition(_package, inner, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes)
       }
       renamed
     },
     Impl { methods, .. } => {
       mut renamed := 0
       for inner in methods {
-        renamed += convert_definition(_package, inner, _taken, _module, mut _names, mut _clashes)
+        renamed += convert_definition(_package, inner, _top, _scope, _module, mut _names, mut _locals, mut _clashes)
       }
       renamed
     },
-    Conflict { ours, theirs } => convert_definition(_package, ours, _taken, _module, mut _names, mut _clashes)
-      + convert_definition(_package, theirs, _taken, _module, mut _names, mut _clashes),
+    Conflict { ours, theirs } => convert_definition(_package, ours, _top, _scope, _module, mut _names, mut _locals, mut _clashes)
+      + convert_definition(_package, theirs, _top, _scope, _module, mut _names, mut _locals, mut _clashes),
     _ => 0,
   }
 }
@@ -147,9 +159,11 @@ fn convert_definition(
 fn convert_parameters(
   _parameters: List[Parameter],
   _keeps_all: Bool,
-  _taken: List[String],
+  _top: Id,
+  _scope: List[String],
   _function: String,
   mut _names: Dict[Id, String],
+  mut _locals: Dict[NodeKey, String],
   mut _clashes: List[String],
 ) -> Int {
   mut listed: List[Parameter] = []
@@ -185,11 +199,18 @@ fn convert_parameters(
         positional := _keeps_all || len(listed) == 1 || (index == 0 && later_have_defaults)
         if has_leading_underscore(name) && !positional {
           plain := escaped(without_leading_underscores(name))
-          chosen := if contains(_taken, plain) || contains(used, plain) {
-            mut _clashes.push(_function + ": " + name + " -> " + plain + "_")
-            plain + "_"
-          } else {
-            plain
+          mut chosen := plain
+          while contains(used, chosen) || contains(_scope, chosen) {
+            chosen = chosen + "_"
+          }
+          taken := local_names_of(_locals, _top)
+          if contains(taken, chosen) {
+            mut fresh := chosen + "_"
+            while contains(taken, fresh) || contains(used, fresh) {
+              fresh = fresh + "_"
+            }
+            mut _clashes.push(_function + ": variable " + chosen + " -> " + fresh)
+            rename_locals(mut _locals, _top, chosen, fresh)
           }
           mut _names.insert(id, chosen)
           mut used.push(chosen)
@@ -201,6 +222,61 @@ fn convert_parameters(
     index += 1
   }
   renamed
+}
+
+/// The names a module's definitions and imports take, which no variable
+/// may take: its top-level definitions' names, each imported name, and each
+/// imported module's name.
+fn scope_names(_module: Module, _program: List[Package]) -> List[String] {
+  mut found: List[String] = []
+  for definition in _module.definitions {
+    mut found.push(_module.names.get(definition.id) or "")
+  }
+  for imported in _module.imports {
+    match imported {
+      WholeModule { module, alias } => mut found.push(alias or {
+        get(module.path, len(module.path) - 1) or module.package
+      }),
+      Names { names, .. } => {
+        for entry in names {
+          mut found.push(entry.alias or { key_name(_program, entry.key) })
+        }
+      },
+    }
+  }
+  found
+}
+
+/// The name of the definition a key names.
+fn key_name(_program: List[Package], _key: Key) -> String {
+  for package in _program {
+    if package.name == _key.module.package {
+      for module in package.modules {
+        if module.path == _key.module {
+          return module.module.names.get(_key.id) or ""
+        }
+      }
+    }
+  }
+  ""
+}
+
+/// Renames every variable of a top-level definition that has a name.
+fn rename_locals(
+  mut _locals: Dict[NodeKey, String],
+  _top: Id,
+  _from: String,
+  _to: String,
+) {
+  mut found: List[NodeKey] = []
+  for (key, name) in _locals {
+    if key.definition == _top && name == _from {
+      mut found.push(key)
+    }
+  }
+  for key in found {
+    mut _locals.insert(key, _to)
+  }
 }
 
 /// Renames the fields a type definition declares; the number renamed.
