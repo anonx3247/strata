@@ -2654,8 +2654,20 @@ fn proof_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Lis
     },
     If { condition, then, otherwise } => {
       tested := value(mut _t, mut _f, condition)!
-      first := proof_steps(mut _t, mut _f, then)!
-      second := proof_steps(mut _t, mut _f, otherwise)!
+      mut first := proof_steps(mut _t, mut _f, then)!
+      mut second := proof_steps(mut _t, mut _f, otherwise)!
+      match tested {
+        Applied { function, arguments } => {
+          if function == Name("Integer.at_most_value") && len(arguments) == 2 {
+            first = [step_fact("condition.holds", call("Integer.at_most_value_gives", arguments + [Name("condition")]))] + first
+            second = [step_fact("condition.fails", call("Integer.at_most_value_denies", arguments + [Name("condition")]))] + second
+          }
+          if function == Name("Integer.same_value") && len(arguments) == 2 {
+            first = [step_fact("condition.holds", call("Integer.same_value_gives", arguments + [Name("condition")]))] + first
+          }
+        },
+        _ => {},
+      }
       Ok([step_cases(tested, "condition", first, second)])
     },
     _ => Err(unsupported("a proof that is no block, match or if")),
