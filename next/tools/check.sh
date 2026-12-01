@@ -123,7 +123,8 @@ packages() {
   return $bad
 }
 
-# next/examples/holes: `next holes` prints its expected.txt, and `build` and
+# next/examples/holes: `next holes` prints its expected.txt, `next doc` of
+# `total` its expected-doc.txt, and `build` and
 # `test` refuse the program, naming a hole it reaches.
 holes() {
   local folder="$root/next/examples/holes" out="$root/next/target/holes" bad=0
@@ -133,6 +134,8 @@ holes() {
   if "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" > "$out/build.txt" 2>&1; then
     echo "build accepts a program that reaches a hole"; bad=1
   fi
+  "$next" doc "$folder" total > "$out/doc.txt" 2>&1 || bad=1
+  diff -u "$folder/expected-doc.txt" "$out/doc.txt" || bad=1
   grep -q 'reaches the hole `?taxed`' "$out/build.txt" || { echo "build does not name the hole"; cat "$out/build.txt"; bad=1; }
   if (cd "$folder" && "$next" test . --core "$core" --std "$std" --runtime "$runtime" -o "$out/tests" > "$out/test.txt" 2>&1); then
     echo "test accepts tests that reach a hole"; bad=1
@@ -243,7 +246,7 @@ for part in $parts; do
         esac
       done ;;
     kernel)
-      step "the kernel's goals and the laws" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
+      step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
       for expected in "$root"/next/examples/run/*/expected-tests.txt; do
         folder=$(dirname "$expected")

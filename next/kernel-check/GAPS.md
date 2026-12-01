@@ -97,3 +97,11 @@ A `for` in a function's body is a fold in the kernel, but a law can only speak o
 ### 11. After `map_children_maps` (same round)
 
 Items 8 and 9 are built: `simplify` and `arithmetic` take `Bool.and(p, q) == true` and a decided order apart into facts, a law with a `requires` rewrites when the goal's hypotheses hold its conditions, and a proof may `match` on a value that is no variable. Item 10 was met by moving the 12 loops of `children` into functions of their own. The whole yardstick now takes 191 s, of which `walk`'s laws are nearly all: item 7's fix (unfold a definition only when it then computes) is what the time needs.
+
+## Round 6
+
+### 12. Speed: done and left
+
+Item 7 is built (`kernel_rewrite.normalize`): a definition is unfolded only where it computes; the recursor a recursive function leaves behind is matched against the values of the definitions in sight and written as the call again; `simplify` opens a call only when no law applies and a law's left side or a comparison waits inside it. A field of a non-generic record is a definition of its own. The 179 laws: 191 s to 29 s, of which 8.6 s is reading core, std and the compiler. The 10 sugar pairs take 0.44 s together; a list lemma of `walk` about 0.1 to 0.5 s; the splits over every expression form (`map_expression_identity`, `expression_children_kept`) 2 to 5 s each: one `simplify` with 20 laws for each of 61 forms.
+
+Left: a match written inside a function's body is still a recursor of the whole group once the function is opened (only whole functions and fields fold back); `kernel_core`'s structural `==` reads what two applications share before it finds where they differ.

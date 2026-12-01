@@ -1,1 +1,0 @@
-../compiler-next/elaborate_tests.st

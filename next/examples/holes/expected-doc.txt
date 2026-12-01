@@ -1,0 +1,9 @@
+main.total
+  The total of the prices, with tax.
+    fn total(prices: List[Int], rate: Int where it >= 0) -> Int
+
+  tests:
+    /// A test that reaches the hole.
+    test totals_two {
+      assert total(prices: [1, 2], rate: 2) == 3
+    }

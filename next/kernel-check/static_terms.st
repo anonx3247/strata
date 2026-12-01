@@ -1,1 +1,0 @@
-../compiler-next/static_terms.st
