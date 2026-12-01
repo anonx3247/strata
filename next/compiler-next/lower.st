@@ -4,7 +4,7 @@ use tree.{
   Module, ModulePath, Key, Id, Definition, Expression, Parameter, Argument, FieldValue,
   Statement, Pattern, FieldPattern, Arm, Target,   TypeDefinition, Constant,
   Integer, Text, Local, Global, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral,
-  FieldAccess, TupleElement, Block, If, Match, Return, Break, Continue, And, Or, Implies, Iff, Not, Is, It, Comptime,
+  FieldAccess, TupleElement, Block, If, Match, Return, Break, Continue, And, Or, Implies, Iff, Not, Is, It, SelfValue, Move, Comptime,
   RecordType, TupleType, SumType, Named, Atom, FunctionType, Hole, Refinement, TypeApplication,
   Static, Value, Bound, Dynamic, Small, Large, Mutable, SelfType, Impl, Trait,
   Bind, Assign, While, For, Assert, Evaluate,
@@ -1197,6 +1197,11 @@ fn lower_form(mut _l: Lowering, mut _f: Frame, _expression: Expression) -> Int {
       }
     },
     Comptime { value } => lower_expression(mut _l, mut _f, value),
+    Move { value } => lower_expression(mut _l, mut _f, value),
+    SelfValue => {
+      report(mut _l, "`self` of a trait's own rule or of a ghost value is never run")
+      constant(mut _f.builder, 0)
+    },
     RecordType { .. } => skip_type(mut _l, mut _f, _expression),
     TupleType { .. } => skip_type(mut _l, mut _f, _expression),
     SumType { .. } => skip_type(mut _l, mut _f, _expression),

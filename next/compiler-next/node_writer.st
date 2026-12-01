@@ -48,6 +48,8 @@ use tree.{
   Arena,
   Frozen,
   It,
+  Move,
+  SelfValue,
   Mock,
   Old,
   Comptime,
@@ -662,6 +664,8 @@ fn write_expression(mut _writer: Writer, _expression: Expression) {
     Arena { .. } => put_head(mut _writer, tag, typed),
     Frozen { .. } => put_head(mut _writer, tag, typed),
     It => put_head(mut _writer, tag, typed),
+    Move { .. } => put_head(mut _writer, tag, typed),
+    SelfValue => put_head(mut _writer, tag, typed),
   }
 }
 
@@ -714,6 +718,8 @@ pub fn expression_tag(_form: ExpressionForm) -> Int {
     Arena { .. } => 59,
     Frozen { .. } => 60,
     It => 61,
+    SelfValue => 62,
+    Move { .. } => 63,
   }
 }
 
@@ -937,7 +943,10 @@ fn write_statement(mut _writer: Writer, _statement: Statement) {
       }
     },
     Witness { .. } => put(mut _writer, tag),
-    Assume { .. } => put(mut _writer, tag),
+    Assume { condition } => {
+      put(mut _writer, tag)
+      put_flags(mut _writer, [condition is Some(_)])
+    },
     Lemma { .. } => put(mut _writer, tag),
     Calc { steps, .. } => {
       put(mut _writer, tag)

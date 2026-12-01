@@ -86,8 +86,12 @@ pub type ExpressionForm =
   | Select { pub arms: List[SelectArm] }
   | Race { pub arms: List[RaceArm] }
   | Arena { pub body: Expression }
-  | Frozen { pub value: Expression, pub body: Expression }
+  | Frozen { pub value: Expression, pub binding: Pattern, pub body: Expression }
+  // `move e`: an `Owned` value given away (SPEC.md 10.7, to try)
+  | Move { pub value: Expression }
   | It
+  // `self` where no parameter declares it: in a trait's own `ensures` and in an impl's ghost value
+  | SelfValue
   | Mock { pub mocked: Expression, pub behaviour: MockBehaviour }
   | Old { pub value: Expression }
   | Comptime { pub value: Expression }
@@ -146,7 +150,7 @@ pub type Statement =
   | Fact { pub _law: Expression }
   | Unfold { pub functions: List[Key] }
   | Witness { pub value: Expression }
-  | Assume { pub condition: Expression }
+  | Assume { pub condition: Option[Expression] }
   | Lemma { pub condition: Expression, pub proof: Expression }
   | Calc { pub first: Expression, pub steps: List[CalcStep] }
   | Decide { pub procedure: Procedure }

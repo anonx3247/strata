@@ -272,6 +272,7 @@ use patterns.{
 }
 
 use state.{
+  require_no_leading_underscore,
   State,
   LocalBinding,
   Fact,
@@ -1681,7 +1682,7 @@ fn infer_form(
       if name == "self" && _state.self_as_it {
         match _state.it_type {
           Some(declared) => return Typed {
-            expression: make(mut _state, position, declared, It),
+            expression: make(mut _state, position, declared, tree.SelfValue),
             _type: declared,
           },
           None => (),
@@ -1762,7 +1763,7 @@ fn infer_form(
     WrittenMarked { mark, value } => match value.form {
       WrittenApply { function, arguments } => {
         if mark == MarkedMove {
-          not_built(mut _state, position, "`move`")
+          return moved_value(mut _state, position, value, _expected)
         }
         apply(
           mut _state,
@@ -1773,11 +1774,16 @@ fn infer_form(
           _expected,
         )
       },
-      _ => refuse(
-        mut _state,
-        position,
-        "a `mut` mark stands before a call that changes its receiver, or before an argument",
-      ),
+      _ => {
+        if mark == MarkedMove {
+          return moved_value(mut _state, position, value, _expected)
+        }
+        refuse(
+          mut _state,
+          position,
+          "a `mut` mark stands before a call that changes its receiver, or before an argument",
+        )
+      },
     },
     WrittenLambda { parameters, body } => lambda(mut _state, position, parameters, body, _expected),
     WrittenRecord { named: record_name, fields } => record(mut _state, position, record_name, fields, _expected),
@@ -2971,12 +2977,13 @@ fn call_function(
             },
             None => (),
           }
-          mut values.push(
-            Argument {
-              parameter: parameter.key,
-              value: check(mut _state, argument.value, declared),
-            },
-          )
+          checked := check(mut _state, argument.value, declared)
+          given_value := if argument.mark == MarkedMove {
+            make(mut _state, argument.position, declared, tree.Move { value: checked })
+          } else {
+            checked
+          }
+          mut values.push(Argument { parameter: parameter.key, value: given_value })
         },
         None => {
           mut spread_value: Option[Expression] = None
@@ -3495,9 +3502,7 @@ fn check_mark(
       None
     },
     Plain => {
-      if _mark == MarkedMove {
-        not_built(mut _state, _position, "`move`")
-      } else if _mark != Unmarked {
+      if _mark != Unmarked && _mark != MarkedMove {
         report(
           mut _state,
           _position,
@@ -5661,7 +5666,10 @@ fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
     },
     WrittenWitness { value } => Witness { value: infer(mut _state, value, None).expression },
     WrittenAssume { condition: condition_written } => Assume {
-      condition: logic(mut _state, condition_written).expression,
+      condition: match condition_written {
+        Some(given) => Some(logic(mut _state, given).expression),
+        None => None,
+      },
     },
     WrittenLemma { name, condition: condition_written, proof } => {
       tested := logic(mut _state, condition_written).expression
@@ -6487,6 +6495,7 @@ fn binding_pattern(
   _expected: Type,
 ) -> PatternResult {
   made := make_pattern(mut _state, _position, _expected, Binding { mutable: _mutable })
+  require_no_leading_underscore(mut _state, _position, "a variable", _name)
   bind_local(
     mut _state,
     _position,
@@ -7272,4 +7281,11 @@ fn matching(
     name: stored_name,
     arms: stored,
   }), _type: whole }
+}
+
+
+/// `move e` (SPEC.md 10.7, to try): the value given away, stored as a `Move` node. What may be moved, and that nothing uses it after, is checked with `Owned`.
+fn moved_value(mut _state: State, _position: Int, _value: WrittenExpression, _expected: Option[Type]) -> Typed {
+  typed := infer(mut _state, _value, _expected)
+  Typed { expression: make(mut _state, _position, typed._type, tree.Move { value: typed.expression }), _type: typed._type }
 }
