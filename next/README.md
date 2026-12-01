@@ -4,7 +4,17 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
 
 ## Build and check
 
-- `tools/bootstrap.sh` builds the compiler with itself, to `next/target/next`. A seed `next` binary (`$NEXT_SEED`, else `~/.cache/strata-next/seed`) builds `compiler-next` through LLVM (stage 1), stage 1 builds it again (stage 2, `next/target/next`), and the two LLVM texts must be the same bytes; when the seed is an older compiler and they differ, stage 3 must give stage 2's text. The built compiler then becomes the seed. With no seed, one is built once from the tag `next-lab-front-end`, the last commit that had the front end in the lab's language: the lab's `strata` builds that front end, which builds that commit's `compiler-next` through the lab backend.
+- `tools/bootstrap.sh` builds the compiler with itself, to `next/target/next`. A seed `next` binary (`$NEXT_SEED`, else the worktree's last build, else `~/.cache/strata-next/seed`) builds `compiler-next` through LLVM (stage 1), stage 1 builds it again (stage 2, `next/target/next`), and the two LLVM texts must be the same bytes; when the seed is an older compiler and they differ, stage 3 must give stage 2's text. `NEXT_UPDATE_SEED=1` makes the result the shared seed. With no seed the bootstrap stops.
+- **What a machine needs**: `clang` (on a Mac, the Xcode command-line tools), which compiles the LLVM text with the C runtime; `perl` (the clock of `next verify --times`); `z3` for `next verify` (`--z3 PATH`, `$STRATA_Z3`, `~/.strata/lib/strata/z3`, or one on the PATH). The lab's `strata` is needed only to make a seed from nothing.
+- **A seed from nothing**: the tag `next-lab-front-end` is the last commit with the front end in the lab's language. There the lab's `strata` (0.5.8) builds that front end, which builds that commit's `compiler-next` through the lab backend; that compiler is a seed:
+  ```
+  git worktree add --detach /tmp/next-seed next-lab-front-end
+  (cd /tmp/next-seed/next/compiler && mkdir -p target && strata build --no-verify -o target/next0)
+  NEXT_CORE=/tmp/next-seed/next/core NEXT_STD=/tmp/next-seed/next/std \
+    /tmp/next-seed/next/compiler/target/next0 build /tmp/next-seed/next/compiler-next -o /tmp/next1
+  NEXT_SEED=/tmp/next1 next/tools/bootstrap.sh
+  ```
+  It is an older compiler, so the bootstrap may take three stages.
 - `tools/check.sh` is what to run before a pull request: it builds the compiler if it isn't built (`BUILD=1` builds it again), then runs `next check` on `compiler-next` and `prover` with `core-next` and `std-next`, builds each program of `examples/run` through LLVM and compares its output and exit code (then runs it again with freed blocks poisoned: the same output, and no block left at the end), runs `tools/kernel-check.sh` (the kernel's goals and the laws of `examples/laws`), and runs `next test` on the example `tested` and on `compiler-next`. `tools/check.sh check`, `examples`, `kernel` or `tests` runs one part.
 - `next check|build|run|test|verify|dump FOLDER`: `--core FOLDER` (`$NEXT_CORE`, else `next/core-next`), `--std FOLDER` (`$NEXT_STD`, else `std-next` beside core), `--runtime FILE` (`$NEXT_RUNTIME`, else `next/runtime/runtime.c`). `build`, `run` and `test` go through LLVM; `--backend llvm` is accepted and changes nothing. A build's `-o` goes outside the package folder, or under its `.next`.
 

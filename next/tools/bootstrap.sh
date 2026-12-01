@@ -1,11 +1,9 @@
 #!/bin/bash
 # Builds the compiler with itself: next/compiler-next through LLVM, to
 # next/target/next.
-#   seed    a `next` binary: $NEXT_SEED, else ~/.cache/strata-next/seed. When
-#           there is none, it is built once from the tag `next-lab-front-end`
-#           (the last commit with the lab-language front end) in a temporary
-#           worktree: the lab's strata builds that front end, which builds
-#           that commit's next/compiler-next through the lab backend.
+#   seed    a `next` binary: $NEXT_SEED, else this worktree's last build,
+#           else ~/.cache/strata-next/seed. With none, the bootstrap stops:
+#           next/README.md says how to make one from nothing.
 #   stage 1 the seed builds next/compiler-next   -> next/target/stage1/next
 #   stage 2 stage 1 builds it                    -> next/target/next
 #   The LLVM texts of the two stages must be the same bytes. When the seed is
@@ -48,29 +46,16 @@ step() {
 }
 
 # build COMPILER FOLDER: the compiler builds next/compiler-next through LLVM
-# into FOLDER/next, beside its LLVM text FOLDER/next.ll.
+# into FOLDER/next, beside its LLVM text FOLDER/next.ll. `--backend llvm` is
+# for older seeds, which built through the lab by default.
 build() {
   run "$cap" 900 "$1" build "$source" --core "$root/next/core-next" --std "$root/next/std-next" \
     --backend llvm --runtime "$root/next/runtime/runtime.c" -o "$2/next"
 }
 
-# The seed from the tag: the lab's strata builds the lab front end, and that
-# builds the tag's own next/compiler-next through the lab backend.
-seed_from_tag() {
-  local tree
-  tree=$(mktemp -d "${TMPDIR:-/tmp}/next-seed.XXXXXX") || return 1
-  git -C "$root" worktree add --detach "$tree/tree" next-lab-front-end || return 1
-  (cd "$tree/tree/next/compiler" && mkdir -p target &&
-    run 4000 600 strata build --no-verify -o target/next0) || return 1
-  NEXT_CORE="$tree/tree/next/core" NEXT_STD="$tree/tree/next/std" \
-    run 4000 900 "$tree/tree/next/compiler/target/next0" build "$tree/tree/next/compiler-next" -o "$tree/next1" || return 1
-  mkdir -p "$(dirname "$seed")" && cp "$tree/next1" "$seed" || return 1
-  git -C "$root" worktree remove --force "$tree/tree"
-  rm -rf "$tree"
-}
-
 if [ ! -x "$seed" ]; then
-  step "the seed, from the tag next-lab-front-end" seed_from_tag
+  echo "no seed: set NEXT_SEED to a \`next\` binary, or make one from the tag next-lab-front-end (next/README.md)"
+  exit 1
 fi
 step "the seed builds stage 1" build "$seed" "$target/stage1"
 step "stage 1 builds stage 2" build "$target/stage1/next" "$target"
