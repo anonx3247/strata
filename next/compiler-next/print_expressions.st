@@ -740,14 +740,17 @@ fn plain_form(_site: Site, _part: Placed, _place: Place) -> Document {
         mut parts.push(listed("(", options, ")"))
       }
       mut parts.push(Words(" "))
-      mut parts.push(
-        operand(
-          _site,
-          placed(task, next),
-          Place { ..._place, argument: false, untyped: true, expected: None },
-          18,
-        ),
+      spawned_task := operand(
+        _site,
+        placed(task, next),
+        Place { ..._place, argument: false, untyped: true, expected: None },
+        18,
       )
+      if _site.settings.types && len(options) == 0 {
+        mut parts.push(Sequence([Words("("), spawned_task, Words(")")]))
+      } else {
+        mut parts.push(spawned_task)
+      }
       Sequence(parts)
     },
     Await { tasks } => Sequence([

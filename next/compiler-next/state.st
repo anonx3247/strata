@@ -88,6 +88,10 @@ pub type State = {
   pub frozen_names: List[FrozenName],
   // the values that are closed or moved once: what each path does with them is followed
   pub linear: List[Linear],
+  // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
+  pub lambda_scopes: Int,
+  pub lambda_spawns: Bool,
+  pub argument_lambda: Bool,
 }
 
 /// A name a `frozen` block binds: it can't leave the block.
@@ -225,6 +229,9 @@ pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> 
     arenas: 0,
     frozen_names: [],
     linear: [],
+    lambda_scopes: 0,
+    lambda_spawns: false,
+    argument_lambda: false,
   }
 }
 
@@ -263,6 +270,9 @@ pub fn begin_definition(mut _state: State, _id: Id) {
   mut _state.arenas = 0
   mut _state.frozen_names = []
   mut _state.linear = []
+  mut _state.lambda_scopes = 0
+  mut _state.lambda_spawns = false
+  mut _state.argument_lambda = false
 }
 
 /// Reports something the language has and this compiler does not build yet.

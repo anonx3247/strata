@@ -3010,7 +3010,9 @@ fn call_function(
             },
             None => (),
           }
+          mut _state.argument_lambda = argument.value.form is (WrittenLambda { .. })
           checked := check(mut _state, argument.value, declared)
+          mut _state.argument_lambda = false
           if argument.mark == MarkedMove {
             moved(mut _state, argument.position, argument.value)
           }
@@ -5140,6 +5142,13 @@ fn lambda(
   saved_result := _state.result
   saved_loops := _state.loops
   returned := wanted_result or variable(mut _state)
+  as_argument := _state.argument_lambda
+  saved_lambda_scopes := _state.lambda_scopes
+  saved_lambda_spawns := _state.lambda_spawns
+  outer_depth := _state.lambda_depth
+  mut _state.argument_lambda = false
+  mut _state.lambda_scopes = _state.scopes
+  mut _state.lambda_spawns = false
   mut _state.lambda_depth += 1
   mut _state.result = Some(returned)
   mut _state.loops = 0
@@ -5249,6 +5258,17 @@ fn lambda(
   mut _state.lambda_depth -= 1
   mut _state.result = saved_result
   mut _state.loops = saved_loops
+  spawns_outward := _state.lambda_spawns
+  if spawns_outward && !as_argument {
+    report(
+      mut _state,
+      _position,
+      "a lambda that spawns into the scope around it can't leave that scope: it is written as an argument of a call (bound to a name: not built yet)",
+    )
+  }
+  mut _state.lambda_scopes = saved_lambda_scopes
+  mut _state.lambda_spawns = saved_lambda_spawns
+    || (spawns_outward && outer_depth > 0 && saved_lambda_scopes == _state.scopes)
   whole := TypeFunction { parameters: declared, result: value._type }
   Typed { expression: make(
     mut _state,
@@ -6645,6 +6665,7 @@ fn assignment(
           f"a lambda can't assign `{binding.name}`, which it captures",
         )
       }
+      stored_outside(mut _state, _position, binding)
     },
     None => report(
       mut _state,
@@ -7491,6 +7512,9 @@ fn spawned(mut _state: State, _position: Int, _is_supervised: Bool, _stack: Opti
   if _state.scopes == 0 {
     report(mut _state, _position, "`spawn` is written inside a `scope` block of the same function, so that the task ends before the call does")
   }
+  if _state.lambda_depth > 0 && _state.scopes == _state.lambda_scopes {
+    mut _state.lambda_spawns = true
+  }
   size_type := named(_state.core.int)
   place_type := named(_state.core.placement)
   stack := match _stack {
@@ -7881,6 +7905,19 @@ fn after_call(mut _state: State, _position: Int, _info: FunctionInfo, _instantia
     None => false,
   }
   if stores {
+    match get(_values, 0) {
+      Some(first) => match first.value.form {
+        Local { binder } => {
+          for binding in _state.locals {
+            if binding.binder == binder && !binding.narrowing {
+              stored_outside(mut _state, _position, binding)
+            }
+          }
+        },
+        _ => (),
+      },
+      None => (),
+    }
     for stored_value in drop(_values, 1) {
       match stored_value.value.form {
         Local { binder } => give_up(mut _state, binder, _position),
@@ -8209,5 +8246,17 @@ fn loop_closed(mut _state: State, _each: Option[Int], _iterable: WrittenExpressi
       },
       _ => (),
     }
+  }
+}
+
+
+/// A task's handle can't be stored in a value made outside its scope (SPEC.md 9.1): a variable bound outside the innermost `scope` block that holds a `Task` is not changed inside it.
+fn stored_outside(mut _state: State, _position: Int, _binding: LocalBinding) {
+  if _binding.scopes < _state.scopes && type_holds(_state, _binding._type, _state.core.task) {
+    report(
+      mut _state,
+      _position,
+      f"a task's handle can't be stored outside its scope: `{_binding.name}` holds a `Task` and was made outside this `scope`",
+    )
   }
 }
