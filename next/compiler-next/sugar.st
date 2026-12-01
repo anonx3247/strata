@@ -870,14 +870,59 @@ pub fn compound_assignment(
   }
 }
 
-/// Reading what a builder built gives its parts back, for the builders with
-/// readers.
-law readers_read_back(
-  _position: Int,
-  _subject: WrittenExpression,
-  _other: WrittenExpression,
-)
-  holds (read_propagate_error(propagate_error(_position, _subject)) == Some(_subject)) && (read_propagate_none(propagate_none(_position, _subject)) == Some(_subject)) && (read_handle_none(handle_none(_position, _subject, _other)) == Some(HandledNone { subject: _subject, fallback: _other })) && (read_not_equal(not_equal(_position, _subject, _other)) == Some(Sides { left: _subject, right: _other })) && (read_option_type(option_type(_position, _subject)) == Some(_subject)) && (read_list_type(list_type(_position, _subject)) == Some(_subject)) && (read_result_type(result_type(_position, _subject, _other)) == Some(Sides { left: _subject, right: _other })) && (read_endless_loop(endless_loop(_position, _subject)) == Some(_subject))
+/// SPEC.md 2.11 `sugar_pairs` for `x!`: reading what `propagate_error` built gives its parts back.
+law propagate_error_reads_back(_position: Int, _subject: WrittenExpression)
+  holds read_propagate_error(propagate_error(_position, _subject)) == Some(_subject)
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `x?`: reading what `propagate_none` built gives its parts back.
+law propagate_none_reads_back(_position: Int, _subject: WrittenExpression)
+  holds read_propagate_none(propagate_none(_position, _subject)) == Some(_subject)
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `x or { b }`: reading what `handle_none` built gives its parts back.
+law handle_none_reads_back(_position: Int, _subject: WrittenExpression, _fallback: WrittenExpression)
+  holds read_handle_none(handle_none(_position, _subject, _fallback)) == Some(HandledNone { subject: _subject, fallback: _fallback })
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `x except { b }` and `x except e { b }`: reading what `handle_error` built gives its parts back.
+law handle_error_reads_back(_position: Int, _subject: WrittenExpression, _binder: Option[String], _fallback: WrittenExpression)
+  holds read_handle_error(handle_error(_position, _subject, _binder, _fallback)) == Some(HandledError { subject: _subject, binder: _binder, fallback: _fallback })
+  by {
+    match _binder {
+      _ => simplify,
+    }
+  }
+
+/// SPEC.md 2.11 `sugar_pairs` for `place op= value`: reading what `compound_assignment` built gives its parts back.
+law compound_assignment_reads_back(_marked: Bool, _place: WrittenExpression, _applied: Operator, _value: WrittenExpression)
+  holds read_compound_assignment(compound_assignment(_marked, _place, _applied, _value)) == Some(Compound { marked: _marked, place: _place, applied: _applied, value: _value })
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `a != b`: reading what `not_equal` built gives its parts back.
+law not_equal_reads_back(_position: Int, _left: WrittenExpression, _right: WrittenExpression)
+  holds read_not_equal(not_equal(_position, _left, _right)) == Some(Sides { left: _left, right: _right })
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `T?`: reading what `option_type` built gives its parts back.
+law option_type_reads_back(_position: Int, _inner: WrittenExpression)
+  holds read_option_type(option_type(_position, _inner)) == Some(_inner)
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `[]T`: reading what `list_type` built gives its parts back.
+law list_type_reads_back(_position: Int, _inner: WrittenExpression)
+  holds read_list_type(list_type(_position, _inner)) == Some(_inner)
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `A ! E`: reading what `result_type` built gives its parts back.
+law result_type_reads_back(_position: Int, _value: WrittenExpression, _error: WrittenExpression)
+  holds read_result_type(result_type(_position, _value, _error)) == Some(Sides { left: _value, right: _error })
+  by simplify
+
+/// SPEC.md 2.11 `sugar_pairs` for `loop { … }`: reading what `endless_loop` built gives its parts back.
+law endless_loop_reads_back(_position: Int, _body: WrittenExpression)
+  holds read_endless_loop(endless_loop(_position, _body)) == Some(_body)
+  by simplify
 
 /// The subject of `x!`, when an expression is the core form `propagate_error`
 /// builds.

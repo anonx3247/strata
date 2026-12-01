@@ -862,6 +862,17 @@ word strata_remove_file(word path) {
   return 1;
 }
 
+// Renames a file over another, in one step.
+word strata_rename_file(word from, word to) {
+  char *old_name = c_string(from);
+  char *new_name = c_string(to);
+  int failed = rename(old_name, new_name) != 0;
+  free(old_name);
+  if (failed) return named_error("cannot be put in place", new_name);
+  free(new_name);
+  return 1;
+}
+
 // Makes a folder and the folders above it that are missing.
 word strata_make_folder(word path) {
   char *name = c_string(path);

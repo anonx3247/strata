@@ -70,3 +70,30 @@ match _form {
 ```
 
 "expected an expression, found `}`": the arm's `,` is read as one more law. SPEC.md 8.4's grammar has the same two commas. Written as a block: `_ => { simplify by a, b },`.
+
+## Round 5
+
+### 7. What the kernel's time goes to
+
+The yardstick (every law of `compiler-next`) takes about 34 s. Measured with `sample`:
+
+- 10.7 s is reading: lexing, parsing and elaborating core and the compiler, before any law.
+- `walk.map_expression_identity` alone is 12 s and `map_identity` 11 s more. Both are one `simplify` per constructor of the tree's group. The time is in `kernel_core`'s structural `==` on terms, `instantiate` and `lift`, and in copying lists: `simplify` unfolds every definition before it rewrites, so each statement holds the whole body of every function it names, and each field access or match on a type of the tree's group is a recursor with 21 motives and about 150 cases. Every rewrite copies and compares those terms.
+- Done here: a law's left side is tried only where its head stands (40.5 s to 34.9 s).
+- Not done: unfolding a definition only when its recursor then meets a constructor. It needs the recursor an unfolded recursive function leaves behind folded back into the function's name, or a law's left side no longer matches. With it a term stays the size of what is written.
+
+### 8. A hypothesis is never rewritten, and a law with a condition is no rewrite
+
+`simplify` rewrites the goal. A hypothesis `all(xs + ys, test)` is not split by a law about `all` and `+`, and a law `requires p holds a == b` is not used as a rewrite even when `p` is a hypothesis. `walk.map_children_maps` needs both (below).
+
+### 9. `Bool` values and propositions
+
+A condition in code is a `Bool` value (`Integer.at_most_value(a, b)`, a type's `same`); a law's `requires` and `holds` are propositions. `if c { … } else { … }` in a proof gives `a <= b` as a fact when `c` is a comparison of integers, and `simplify` decides a comparison by linear arithmetic where the hypotheses give it. A `requires` that is a `Bool` function's result (`all(children(node), …)`) gives no proposition about each item: nothing takes `Bool.and(p, q) == true` apart inside a proof.
+
+### 10. A proof can't name a loop
+
+A `for` in a function's body is a fold in the kernel, but a law can only speak of whole functions: a fact about a loop needs the loop moved into a function of its own (as round 4 did in `walk.st`), or the loop's `invariant` clauses read as the fold's induction, which is not built.
+
+### 11. After `map_children_maps` (same round)
+
+Items 8 and 9 are built: `simplify` and `arithmetic` take `Bool.and(p, q) == true` and a decided order apart into facts, a law with a `requires` rewrites when the goal's hypotheses hold its conditions, and a proof may `match` on a value that is no variable. Item 10 was met by moving the 12 loops of `children` into functions of their own. The whole yardstick now takes 191 s, of which `walk`'s laws are nearly all: item 7's fix (unfold a definition only when it then computes) is what the time needs.

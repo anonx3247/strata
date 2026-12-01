@@ -1,8 +1,8 @@
 #!/bin/bash
 # What to run before a pull request: builds the compiler if it is not built
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
-#   next check   compiler-next, with core-next and std-next
-#                (an example's check reads core-next and std-next alone)
+#   next check   compiler-next, with core and std
+#                (an example's check reads core and std alone)
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
 #                exit-code.txt; then run with freed blocks poisoned: the same
@@ -16,7 +16,7 @@
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
 #                known-failures.txt, no more and no fewer.
-#   store        core-next, std-next and compiler-next copied to
+#   store        core, std and compiler-next copied to
 #                next/target/stored, each stored as module files by one
 #                `next store`, their text removed, each checked from its
 #                files, and the compiler built from them: its LLVM text must
@@ -36,8 +36,8 @@ run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 next="$root/next/target/next"
 logs="$root/next/target/logs"
 cap=${NEXT_BUILD_MB:-4000}
-core="$root/next/core-next"
-std="$root/next/std-next"
+core="$root/next/core"
+std="$root/next/std"
 runtime="$root/next/runtime/runtime.c"
 export STRATA_JOBS=${STRATA_JOBS:-4}
 if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
@@ -71,7 +71,7 @@ example() {
   if [ -f "$folder/arguments.txt" ]; then
     while IFS= read -r line; do arguments+=("$line"); done < "$folder/arguments.txt"
   fi
-  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --backend llvm --runtime "$runtime" -o "$out/program" || return 1
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" || return 1
   (cd "$folder" && perl -e 'alarm 60; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/output.txt" 2>&1
   code=$?
   diff -u "$folder/expected.txt" "$out/output.txt" || return 1
@@ -96,7 +96,7 @@ example() {
 tests() {
   local folder=$1 expected=${2:-} code
   mkdir -p "$folder/.next"
-  (cd "$folder" && run "$cap" 900 "$next" test . --backend llvm --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
+  (cd "$folder" && run "$cap" 900 "$next" test . --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
   code=$?
   if [ -n "$expected" ]; then
     # a failed test's own output (a panic and where it was) is left out
@@ -121,23 +121,23 @@ stored() {
   local trial="$root/next/target/stored" package
   rm -rf "$trial"
   mkdir -p "$trial/out"
-  cp -R "$core" "$trial/core-next" && cp -R "$std" "$trial/std-next" && cp -R "$root/next/compiler-next" "$trial/compiler-next" || return 1
+  cp -R "$core" "$trial/core" && cp -R "$std" "$trial/std" && cp -R "$root/next/compiler-next" "$trial/compiler-next" || return 1
   rm -rf "$trial/compiler-next/.next"
-  for package in core-next std-next compiler-next; do
-    NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 900 "$next" store "$trial/$package" --seed '' > "$trial/$package.txt" || { cat "$trial/$package.txt"; return 1; }
+  for package in core std compiler-next; do
+    NEXT_CORE="$trial/core" NEXT_STD="$trial/std" run "$cap" 900 "$next" store "$trial/$package" --seed '' > "$trial/$package.txt" || { cat "$trial/$package.txt"; return 1; }
   done
   find "$trial" -name '*.st' -delete
-  for package in core-next std-next compiler-next; do
-    NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 600 "$next" check "$trial/$package" || return 1
+  for package in core std compiler-next; do
+    NEXT_CORE="$trial/core" NEXT_STD="$trial/std" run "$cap" 600 "$next" check "$trial/$package" || return 1
   done
-  NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 900 "$next" build "$trial/compiler-next" \
+  NEXT_CORE="$trial/core" NEXT_STD="$trial/std" run "$cap" 900 "$next" build "$trial/compiler-next" \
     --backend llvm --runtime "$runtime" -o "$trial/out/next" || return 1
   cmp "$trial/out/next.ll" "$root/next/target/next.ll" || return 1
   # every stored module read again from its printed text (SPEC.md 2.11): the
   # modules that do not round-trip are those of known-round-trips.txt
-  for package in core-next std-next compiler-next; do
-    NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 600 "$next" check "$trial/$package" --full 2>&1 \
-      | sed -E -e 's/^([A-Za-z0-9_.]+) \(as stored\):.*/\1/' -e 's|^.*/([^/]+)\.strata:.*|\1|' | sed "s/^/$package /"
+  for package in core std compiler-next; do
+    NEXT_CORE="$trial/core" NEXT_STD="$trial/std" run "$cap" 600 "$next" check "$trial/$package" --full 2>&1 \
+      | grep -v '^ok: ' | sed -E -e 's/^([A-Za-z0-9_.]+) \(as stored\):.*/\1/' -e 's|^.*/([^/]+)\.strata:.*|\1|' | sed "s/^/$package /"
   done | sort -u > "$trial/round-trips.txt"
   diff -u <(grep -v '^#' "$root/next/compiler-next/known-round-trips.txt" | sort -u) "$trial/round-trips.txt"
 }
@@ -145,7 +145,7 @@ stored() {
 for part in $parts; do
   case $part in
     check)
-      step "check core-next and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
+      step "check core and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
       for package in compiler-next; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"
       done ;;

@@ -54,7 +54,7 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
 
 8. **`assert` and an assignment are no arm of a `match`.** `Some(x) => assert p,` and `None => found = true,` are refused ("expected an expression"). SPEC.md 2.5 makes an arm's body an expression, so this follows the grammar; the arms here are blocks.
 
-## Found while moving into the compiler (LLVM backend, core-next)
+## Found while moving into the compiler (LLVM backend, core)
 
 9. **`old` in an `ensures` is not lowered.** "backend: a form the backend does not lower yet, in next:bytes.write_all": so nothing that reaches `bytes.write_all` builds, `hashes` among it. Instead: `interim_hashes`, and `strata.proofs` only under `--cache`.
 

@@ -2313,7 +2313,7 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
       key := named_key(target) or { return false }
       signature := signature_of(_site, key) or { return false }
       if signature.generic {
-        if len(arguments) == 0 {
+        if len(arguments) == 0 || signature.settled_by_context {
           return false
         }
         for argument in arguments {

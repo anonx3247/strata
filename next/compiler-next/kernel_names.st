@@ -1,5 +1,5 @@
 //! Terms written with names, and the library that knows what each name is: the untrusted name table outside `kernel_core`. Every term made here is checked by the kernel when it is used.
-use kernel_core.{Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Constructor, Recursor, Equal, Reflexive, EqualRecursor, Integer, IntegerLiteral, IntegerAdd, IntegerMultiply, LessEqual, LiteralLessEqual, LiteralNotLessEqual, Axiom, IntegerAxiom, AddAssociative, AddCommutative, AddZero, MultiplyAssociative, MultiplyCommutative, MultiplyOne, MultiplyZero, Distributive, AddNegation, LessEqualReflexive, LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd, LessEqualMultiply, LessEqualCancel, KernelError, UnboundVariable, UnknownConstant, UnknownInductive, UnknownConstructor, NegativeLevel, NotASort, NotAFunction, Mismatch, FalseLiteralFact, NotStrictlyPositive, FieldTooLarge, NotAType, OutOfFuel, Environment, InductiveGroup, InductiveDeclaration, ConstructorDeclaration, empty_environment, define, declare, add_inductives, spine, constant_count, infer, instantiate, lambdas, default_fuel, group_of, constructor_count}
+use kernel_core.{Term, Sort, Variable, Pi, Lambda, Apply, Constant, Inductive, Constructor, Recursor, Equal, Reflexive, EqualRecursor, Integer, IntegerLiteral, IntegerAdd, IntegerMultiply, LessEqual, IntegerChoose, LiteralLessEqual, LiteralNotLessEqual, Axiom, IntegerAxiom, AddAssociative, AddCommutative, AddZero, MultiplyAssociative, MultiplyCommutative, MultiplyOne, MultiplyZero, Distributive, AddNegation, LessEqualReflexive, LessEqualTransitive, LessEqualAntisymmetric, LessEqualTotal, LessEqualAdd, LessEqualMultiply, LessEqualCancel, ChooseAtMost, ChooseAbove, KernelError, UnboundVariable, UnknownConstant, UnknownInductive, UnknownConstructor, NegativeLevel, NotASort, NotAFunction, Mismatch, FalseLiteralFact, NotStrictlyPositive, FieldTooLarge, NotAType, OutOfFuel, Environment, InductiveGroup, InductiveDeclaration, ConstructorDeclaration, empty_environment, define, declare, admit, add_inductives, spine, constant_count, infer, instantiate, lambdas, default_fuel, group_of, constructor_count}
 
 /// A term whose variables and constants are names.
 pub type NamedTerm =
@@ -71,6 +71,7 @@ pub fn empty_library() -> Library {
   mut table.insert("Integer.add", IntegerAdd)
   mut table.insert("Integer.multiply", IntegerMultiply)
   mut table.insert("Integer.less_equal", LessEqual)
+  mut table.insert("Integer.choose", IntegerChoose)
   for axiom in [
     AddAssociative,
     AddCommutative,
@@ -88,6 +89,8 @@ pub fn empty_library() -> Library {
     LessEqualAdd,
     LessEqualMultiply,
     LessEqualCancel,
+    ChooseAtMost,
+    ChooseAbove,
   ] {
     mut table.insert(f"Integer.{axiom_name(axiom)}", Axiom(axiom))
   }
@@ -277,6 +280,8 @@ fn axiom_name(_axiom: IntegerAxiom) -> String {
     LessEqualAdd => "less_equal_add",
     LessEqualMultiply => "less_equal_multiply",
     LessEqualCancel => "less_equal_cancel",
+    ChooseAtMost => "choose_at_most",
+    ChooseAbove => "choose_above",
   }
 }
 
@@ -347,6 +352,7 @@ pub fn show(_library: Library, _scope: List[String], _term: Term) -> String {
     IntegerAdd => "Integer.add",
     IntegerMultiply => "Integer.multiply",
     LessEqual => "Integer.less_equal",
+    IntegerChoose => "Integer.choose",
     LiteralLessEqual { left, right } => f"literal_less_equal({left}, {right})",
     LiteralNotLessEqual { left, right, .. } => f"literal_not_less_equal({left}, {right})",
     Axiom(axiom) => axiom_name(axiom),
@@ -369,6 +375,19 @@ pub fn with_constant(_library: Library, _name: String, _statement: Term, _value:
       Ok(Library { ..._library, environment: defined.0, table, constant_names: _library.constant_names + [_name] })
     },
     Err(error) => Err(refused(_library, f"define {_name}", show(_library, [], _statement), error)),
+  }
+}
+
+/// The library with a new constant `name` of the type `statement`, taken on the word of the oracle `oracle`: every theorem that uses it names the oracle in its basis.
+pub fn with_admitted(_library: Library, _oracle: String, _name: String, _statement: NamedTerm) -> Result[Library, ProofError] {
+  statement := resolve(_library, [], _statement)!
+  match admit(_library.environment, _oracle, statement) {
+    Ok(admitted) => {
+      mut table := _library.table
+      mut table.insert(_name, Constant(admitted.1))
+      Ok(Library { ..._library, environment: admitted.0, table, constant_names: _library.constant_names + [_name] })
+    },
+    Err(error) => Err(refused(_library, f"admit {_name}", show(_library, [], statement), error)),
   }
 }
 
