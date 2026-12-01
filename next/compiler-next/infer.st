@@ -8387,7 +8387,7 @@ fn capability_used(mut _state: State, _position: Int, _binding: LocalBinding) {
 }
 
 
-/// Gives a branch the type of its `if` or `match`, as it has when that type is written: the branch's block, and the branches inside it.
+/// Gives a branch the type of its `if` or `match`, as it has when that type is written: the branch's block, and the branches inside it. A branch that leaves keeps `Never`.
 fn widen(mut _state: State, _branch: Expression, _declared: Type) {
   inner := match _branch.form {
     Block { result, .. } => [result],
@@ -8399,9 +8399,11 @@ fn widen(mut _state: State, _branch: Expression, _declared: Type) {
     Some(placeholder) => match placeholder.form {
       tree.Atom { id } => {
         place := id - 1
-        if place >= 0 && place < len(_state.slots) {
-          mut _state.slots[place] = _declared
+        own := get(_state.slots, place) or return
+        if is_never(_state, own) {
+          return
         }
+        mut _state.slots[place] = _declared
       },
       _ => (),
     },
