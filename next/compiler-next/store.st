@@ -241,7 +241,7 @@ pub fn write_steps(
     if !goes_on(mut steps) {
       return ()
     }
-    match disk.write_bytes(path: file + ".new", bytes: content) {
+    match disk.write_bytes(path: file + ".new", contents: content) {
       Ok(_) => mut files.push(file),
       Err(problem) => {
         discard(files, cap disk)

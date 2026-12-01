@@ -137,10 +137,10 @@ pub fn read_bytes(_path: String) -> Result[List[u8], String] {
 }
 
 /// Replaces the file at `path` with `bytes`.
-pub fn write_bytes(path: String, bytes: List[u8]) -> Result[(), String] {
-  made := runtime_text_new(int_word(bytes.len()))
+pub fn write_bytes(path: String, contents: List[u8]) -> Result[(), String] {
+  made := runtime_text_new(int_word(contents.len()))
   mut at: s64 = 0
-  for byte in bytes {
+  for byte in contents {
     _ := runtime_store_byte(
       address: runtime_text_address(made),
       offset: at,

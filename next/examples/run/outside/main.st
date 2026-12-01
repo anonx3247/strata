@@ -23,7 +23,7 @@ fn main() -> Result[(), String] {
     f"{is_folder(".next/outside")} {file_exists(".next/outside/bytes")}",
   )
   checked(
-    done: write_bytes(path: ".next/outside/bytes", bytes: [0, 200, 255]),
+    done: write_bytes(path: ".next/outside/bytes", contents: [0, 200, 255]),
     what: "write_bytes",
   )!
   print_line(f"{file_exists(".next/outside/bytes")}")
