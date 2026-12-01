@@ -329,6 +329,30 @@ Code that is the same shape copied over and over costs a reader time, and agents
   - siblings only, or across modules (closer to a search);
   - how the unusual mark shows outside a terminal (`--json`, the editor).
 
+### Working on code: editor sessions, a canvas, and todos on nodes (user, 2026-12-01)
+- **Edit sessions with a language server.** `edit --editor` writes its text to a session folder (`.strata/edit/`), with each file's source map: text range → `NodeKey`, and the hashes it was printed at.
+  - A `strata lsp` reads these files. Go to definition prints the target's module into the session and jumps there. Hover shows the type, contracts, docs and verdict.
+  - Diagnostics run `edit`'s path in memory as you type. Semantic tokens carry the "unusual impl" colour, and inlay hints show inferred types.
+  - Code actions work on the subtree under a selection: generalize, rename by id, fill a hole, expand a derive, move, verify. An action that doesn't check leaves the buffer as it was.
+  - Saving goes through `edit`, all or nothing. A definition changed underneath since it was printed is merged node by node, as `merge-file` does, and a conflict becomes a hole.
+- **A canvas for the person, not a shared workspace.** The agent edits as it does now, mostly out of sight, since most of its edits are details the person doesn't care about. The canvas shows what is relevant to the person, as slices:
+  - heuristics by default: what a definition refers to and what refers to it, top-level entry points with their call trees folded, and the structure-aware folding above;
+  - plus what the agent is taught to bring up: a new trait, a changed signature, a law it can't prove;
+  - plus what the person pins.
+
+  It updates live from the stored hashes. Nodes in view blip when they change, and changes out of view gather in a short list. A tour is a sequence of slices. The person can type in it, rename and run actions, all through `edit`.
+- **Todos on nodes, like holes.** A request about a piece of code is a todo attached to its node: "prove this", "rename to `withdraw`", "take a `Duration` here", "implement".
+  - **Where they come from:** written in the canvas or the editor on a selection, or made by the agent from a spoken or typed message ("prove these three, rename that"), each placed on the node it is about.
+  - **What's in one:** its text, who asked, and a kind where one fits (`prove`, `implement`, `rename`, or free text).
+  - **Anchored to a `NodeKey`**, so it survives edits and renames. It sits in its own table beside `comments`, outside every hash.
+  - **In text** it prints as a marked comment above its node, so writing one in the editor adds it.
+  - **`strata todos`**, like `strata holes`, lists them with their node's goal and context. An agent works through them, alone or by subagents: `prove` climbs the ladder (`auto` first, then a subagent writing the proof) and pings when done.
+  - **When one is done**, it is removed by the change that does it, so git's history shows what each request became. The canvas shows open todos on their nodes and marks the ones done since the person last looked.
+- Open:
+  - whether todos are committed (shared with other agents and people) or local to a session;
+  - how an agent learns what the person wants on the canvas (notes in the project? rules learned from what the person pins?);
+  - the first experiment: `strata serve` showing one module's slice with todos, `implement` and `prove`, and blips.
+
 ### Fuzzy pickers for people at a terminal (user, 2026-11-28; for the lab)
 Commands given no target, at a terminal, open a fuzzy picker; with a target, or not at a terminal (agents, scripts), they behave as now.
 - `strata` writes candidates as lines (`module.name  kind  first doc line`) and runs `fzf` with a preview of `strata view` on the highlighted line. fzf isn't shipped: without it on the PATH, a numbered list (or, later, our own matcher in Strata).
