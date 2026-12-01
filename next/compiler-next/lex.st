@@ -70,7 +70,7 @@ pub fn line_column(text: String, position: Int) -> LineColumn {
   mut line := 1
   mut column := 1
   mut index := 0
-  limit: Int = if position < text.byte_len() {
+  limit := if position < text.byte_len() {
     position
   } else {
     text.byte_len()
@@ -974,7 +974,7 @@ fn read_comment(bytes: List[Int], start: Int) -> Result[Read, LexError] {
     }
     position += character.size
   }
-  kind: TokenKind = if is_module_doc {
+  kind := if is_module_doc {
     ModuleDocToken(text)
   } else if is_doc {
     DocCommentToken(text)
@@ -1703,7 +1703,7 @@ pub fn render(_tokens: List[Token]) -> String {
 pub fn without_positions(_tokens: List[Token]) -> List[Token] {
   mut result: List[Token] = []
   for token in _tokens {
-    kind: TokenKind = match token.kind {
+    kind := match token.kind {
       FormatStringToken(parts) => {
         mut cleared: List[FormatPart] = []
         for part in parts {

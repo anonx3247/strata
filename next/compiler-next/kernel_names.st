@@ -273,8 +273,8 @@ pub fn resolve(
       group := group_of(environment: library.environment, id) except error {
         return refused(library, step: "resolve", goal: inductive, error)
       }
-      truth: Term = library.table.get("True") or Sort(0)
-      trivially: Term = library.table.get("trivial") or Sort(0)
+      truth := library.table.get("True") or Sort(0)
+      trivially := library.table.get("trivial") or Sort(0)
       for member in 0..group.1 {
         match remaining {
           Pi { domain: motive_type, body } => {

@@ -2083,7 +2083,7 @@ fn value_inside(
     Block { statements, result } => {
       entries := entries_of(mut t, mut f, statements, result)!
       inner := value(mut t, mut f, e: result)!
-      whole: NamedTerm = if entries.any(entry -> entry.parts is Some(_)) {
+      whole := if entries.any(entry -> entry.parts is Some(_)) {
         type_term(mut t, frame: f, type_: e.type_ or result)!
       } else {
         Name("True")
@@ -3904,7 +3904,7 @@ fn proof_inside(
     },
     Match { subject, arms, .. } => {
       info := type_info(mut t, frame: f, type_: subject.type_)!
-      matched_value: Option[NamedTerm] = match subject.form {
+      matched_value := match subject.form {
         Local { .. } => {
           mut f.next += 1
           None

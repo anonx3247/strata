@@ -856,12 +856,12 @@ fn type_claims(
           (least, most) := integer_range(kind)
           low := integer(terms: mut walk.logic.terms, value: least)
           high := integer(terms: mut walk.logic.terms, value: most)
-          above: Int = apply(
+          above := apply(
             terms: mut walk.logic.terms,
             operator: smt_terms.LessEqual,
             arguments: [low, value],
           ) except walk.yes
-          below: Int = apply(
+          below := apply(
             terms: mut walk.logic.terms,
             operator: smt_terms.LessEqual,
             arguments: [value, high],
@@ -945,7 +945,7 @@ fn oblige_type(
 ) {
   mut reader_ := reader
   for claim in type_claims(mut walk, frame: mut reader_, type_, start, value) {
-    kind: ObligationKind = if claim.2 {
+    kind := if claim.2 {
       IntegerInRange
     } else {
       RefinementGiven {
@@ -1027,7 +1027,7 @@ fn matches(
       constructor := constructor_of(walk, datatype, named) or {
         return fresh(mut walk, frame, node, role: "matches", sort: BooleanSort)
       }
-      is_made: Int = apply(
+      is_made := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.IsConstructor { datatype, constructor },
         arguments: [value],
@@ -1110,7 +1110,7 @@ fn parts_match(
   match pattern.form {
     RecordPattern { fields, .. } => {
       for part in fields {
-        field: Int = apply(
+        field := apply(
           terms: mut walk.logic.terms,
           operator: smt_terms.FieldOf {
             datatype,
@@ -1141,7 +1141,7 @@ fn parts_match(
     TuplePattern { elements } => {
       mut place := 0
       for element in elements {
-        field: Int = apply(
+        field := apply(
           terms: mut walk.logic.terms,
           operator: smt_terms.FieldOf {
             datatype,
@@ -1475,7 +1475,7 @@ fn eval_call(
           if values.all(value -> sort_at(walk, term: value) == IntegerSort) {
             if divides && values.len() == 2 {
               zero := integer(terms: mut walk.logic.terms, value: 0)
-              nonzero: Int = apply(
+              nonzero := apply(
                 terms: mut walk.logic.terms,
                 operator: smt_terms.Distinct,
                 arguments: [values[1], zero],
@@ -1582,7 +1582,7 @@ fn eval_call(
   if Some(definition) == walk.logic.keys.list_push && values.len() == 2 {
     match root_of_argument(arguments, place: 0) {
       Some(binder) => {
-        unit: Int = apply(
+        unit := apply(
           terms: mut walk.logic.terms,
           operator: smt_terms.SequenceUnit,
           arguments: [values[1]],
@@ -1622,17 +1622,17 @@ fn eval_call(
     match sort_at(walk, term: values[0]) {
       SequenceSort { .. } => {
         zero := integer(terms: mut walk.logic.terms, value: 0)
-        length: Int = apply(
+        length := apply(
           terms: mut walk.logic.terms,
           operator: smt_terms.SequenceLength,
           arguments: [values[0]],
         ) except zero
-        low: Int = apply(
+        low := apply(
           terms: mut walk.logic.terms,
           operator: smt_terms.LessEqual,
           arguments: [zero, values[1]],
         ) except walk.yes
-        high: Int = apply(
+        high := apply(
           terms: mut walk.logic.terms,
           operator: smt_terms.Less,
           arguments: [values[1], length],
@@ -2101,12 +2101,12 @@ fn state_decrease(
             start: layout.contracts[place],
           )
           zero := integer(terms: mut walk.logic.terms, value: 0)
-          down: Int = apply(
+          down := apply(
             terms: mut walk.logic.terms,
             operator: smt_terms.Less,
             arguments: [after, start_value],
           ) except walk.no
-          bounded: Int = apply(
+          bounded := apply(
             terms: mut walk.logic.terms,
             operator: smt_terms.LessEqual,
             arguments: [zero, start_value],
@@ -2162,12 +2162,12 @@ fn state_decrease(
       Some(given) => match frame.before.get(parameter) {
         Some(whole) => if sort_at(walk, term: whole) == IntegerSort {
           zero := integer(terms: mut walk.logic.terms, value: 0)
-          down: Int = apply(
+          down := apply(
             terms: mut walk.logic.terms,
             operator: smt_terms.Less,
             arguments: [given, whole],
           ) except walk.no
-          bounded: Int = apply(
+          bounded := apply(
             terms: mut walk.logic.terms,
             operator: smt_terms.LessEqual,
             arguments: [zero, given],
@@ -3150,12 +3150,12 @@ fn run_loop(
             start: measure_start,
           )
           zero := integer(terms: mut walk.logic.terms, value: 0)
-          down: Int = apply(
+          down := apply(
             terms: mut walk.logic.terms,
             operator: smt_terms.Less,
             arguments: [after, start_value],
           ) except walk.no
-          bounded: Int = apply(
+          bounded := apply(
             terms: mut walk.logic.terms,
             operator: smt_terms.LessEqual,
             arguments: [zero, start_value],
@@ -3198,12 +3198,12 @@ fn run_loop(
         match inferred {
           Some(found) => {
             zero := integer(terms: mut walk.logic.terms, value: 0)
-            down: Int = apply(
+            down := apply(
               terms: mut walk.logic.terms,
               operator: smt_terms.Less,
               arguments: [found.1, found.0],
             ) except walk.no
-            bounded: Int = apply(
+            bounded := apply(
               terms: mut walk.logic.terms,
               operator: smt_terms.LessEqual,
               arguments: [zero, found.0],
@@ -3312,27 +3312,27 @@ fn take_item_facts(
         sort: IntegerSort,
       )
       zero := integer(terms: mut walk.logic.terms, value: 0)
-      length: Int = apply(
+      length := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.SequenceLength,
         arguments: [iterated],
       ) except zero
-      low: Int = apply(
+      low := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.LessEqual,
         arguments: [zero, place],
       ) except walk.yes
-      high: Int = apply(
+      high := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.Less,
         arguments: [place, length],
       ) except walk.yes
-      at_place: Int = apply(
+      at_place := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.SequenceAt,
         arguments: [iterated, place],
       ) except item
-      same: Int = apply(
+      same := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.Equal,
         arguments: [item, at_place],
@@ -3355,7 +3355,7 @@ fn take_item_facts(
       if whole.fields.len() != 2 {
         return
       }
-      first: Int = apply(
+      first := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.FieldOf {
           datatype,
@@ -3364,7 +3364,7 @@ fn take_item_facts(
         },
         arguments: [iterated],
       ) except item
-      second: Int = apply(
+      second := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.FieldOf {
           datatype,
@@ -3373,12 +3373,12 @@ fn take_item_facts(
         },
         arguments: [iterated],
       ) except item
-      low: Int = apply(
+      low := apply(
         terms: mut walk.logic.terms,
         operator: smt_terms.LessEqual,
         arguments: [first, item],
       ) except walk.yes
-      high: Int = apply(
+      high := apply(
         terms: mut walk.logic.terms,
         operator: if inclusive {
           smt_terms.LessEqual
@@ -3513,7 +3513,7 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value, node: Int) {
         start: layout.result,
         value,
       ) {
-        kind: ObligationKind = if claim.2 {
+        kind := if claim.2 {
           IntegerInRange
         } else {
           EnsuresAtReturn

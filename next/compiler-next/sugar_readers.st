@@ -1280,10 +1280,10 @@ fn written_except_arms(
     return arms
   }
   last := arms.get(arms.len() - 1) or { return arms }
-  rest_binder: Option[Int] = match last.arm.pattern.form {
+  rest_binder := match last.arm.pattern.form {
     Binding { mutable } => if !mutable
       && local_name(site, index: last.start) == None {
-      last.start
+      Some(last.start)
     } else {
       None
     },

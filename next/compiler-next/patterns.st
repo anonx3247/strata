@@ -149,16 +149,11 @@ pub fn missed(
           _ => (),
         }
       }
-      complete: Option[List[Constructor]] = match signature(
-        world_,
-        core,
-        subject,
-        heads,
-      ) {
+      complete := match signature(world_, core, subject, heads) {
         Some(constructors) => if heads.len() == 0 && constructors.len() != 1 {
           None
         } else {
-          constructors
+          Some(constructors)
         },
         None => None,
       }

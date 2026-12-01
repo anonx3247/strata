@@ -241,7 +241,7 @@ pub fn id_table(_definitions: List[Definition]) -> IdTable {
     seen_types: Dict {},
   }
   for definition in _definitions {
-    owner: Int = table.positions.get(definition.id) or table.ids.len()
+    owner := table.positions.get(definition.id) or table.ids.len()
     add_id(mut table, id: definition.id, owner)
     add_ids(mut table, node: DefinitionNode(definition), owner)
     for body in bodies(definition) {

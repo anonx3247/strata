@@ -464,7 +464,7 @@ pub fn renumbered(
 
 /// The id an id becomes.
 fn new_id(id: Id, map: Dict[Int, Int]) -> Id {
-  changed: Int = map.get(id) or id
+  changed := map.get(id) or id
   if changed > 0 && changed < 4294967296 {
     changed
   } else {

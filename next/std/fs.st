@@ -41,7 +41,7 @@ pub trait Files: Capability {
   /// The whole file at a path, as bytes.
   fn read_bytes(self, _path: String) -> Result[List[u8], IoError]
   /// Replaces the file at a path with bytes, making it if needed.
-  fn write_bytes(self, path: String, bytes: List[u8]) -> Result[(), IoError]
+  fn write_bytes(self, path: String, contents: List[u8]) -> Result[(), IoError]
 }
 
 /// The files of the machine, which the runtime gives `main`.
@@ -117,10 +117,10 @@ impl Files for Disk {
     held: String = owned_of(text_)
     held.bytes()
   }
-  fn write_bytes(self, path: String, bytes_: List[u8]) -> Result[(), IoError] {
-    made := runtime_text_new(int_word(bytes_.len()))
+  fn write_bytes(self, path: String, contents: List[u8]) -> Result[(), IoError] {
+    made := runtime_text_new(int_word(contents.len()))
     mut at: s64 = 0
-    for byte in bytes_ {
+    for byte in contents {
       _ := runtime_store_byte(
         address: runtime_text_address(made),
         offset: at,

@@ -139,7 +139,7 @@ fn add_function(
   body: Option[Expression],
   home: Home,
 ) {
-  entry: Entry = if !hole_body(body) {
+  entry := if !hole_body(body) {
     FunctionEntry { home }
   } else {
     PrimitiveEntry { name }

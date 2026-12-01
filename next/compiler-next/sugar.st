@@ -751,7 +751,7 @@ pub fn refine_parameter(
   predicate: WrittenExpression,
 ) -> WrittenParameter
   ensures it.name == parameter.name {
-  base: WrittenExpression = parameter.type_ or expression(
+  base := parameter.type_ or expression(
     position: parameter.position,
     form: WrittenSelfType,
   )
