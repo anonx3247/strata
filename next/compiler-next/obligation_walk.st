@@ -2402,7 +2402,11 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
       match frame.env.get(layout.parameters[place]) {
         Some(value) => {
           count := frame.facts.len()
-          take_type_facts(mut _walk, mut frame, parameter._type, layout.parameter_types[place], value)
+          if parameter._type.form is tree.SelfType {
+            take_type_facts(mut _walk, mut frame, own_type(_placed, parameter._type), -1, value)
+          } else {
+            take_type_facts(mut _walk, mut frame, parameter._type, layout.parameter_types[place], value)
+          }
           if frame.facts.len() > count && parameter._type.form is (Refinement { .. }) {
             constrained = true
           }

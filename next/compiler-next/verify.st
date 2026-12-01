@@ -17,7 +17,14 @@ pub type Options = { pub rung: Option[Rung], pub require_proven: Bool, pub list_
 pub type Line = { pub definition: String, pub node: Int, pub kind: ObligationKind, pub outcome: Outcome, pub finding: Option[String] }
 
 /// How many obligations got each verdict.
-pub type Counts = { pub proven: Int, pub proven_if_it_ends: Int, pub refuted: Int, pub fuzzed: Int, pub unknown: Int, pub failed_proofs: Int }
+pub type Counts = {
+  pub proven: Int where it >= 0,
+  pub proven_if_it_ends: Int where it >= 0,
+  pub refuted: Int where it >= 0,
+  pub fuzzed: Int where it >= 0,
+  pub unknown: Int where it >= 0,
+  pub failed_proofs: Int where it >= 0,
+}
 
 /// The options among a command's arguments: `--rung static|z3|kernel`, `--require proven`, `--assumed`, `--z3 PATH`.
 pub fn read_options(_arguments: List[String]) -> Result[Options, String] {

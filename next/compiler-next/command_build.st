@@ -39,6 +39,7 @@ fn build_through_llvm(_options: Options, _loaded: LoadedProgram, cap console: Co
     }
     _options.folder + "/.next/program"
   }
+  runtime := _options.runtime or { process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
   left_out := if _options.flags.contains("--no-verify") { Set {} } else { proven_checks(_loaded.packages, _options.folder) }
   match build_llvm(_loaded.packages, runtime, output, left_out, cap disk, cap process) {
     Ok(_) => (),
