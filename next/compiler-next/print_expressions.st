@@ -744,7 +744,7 @@ fn plain_form(_site: Site, _part: Placed, _place: Place) -> Document {
         operand(
           _site,
           placed(task, next),
-          Place { ..._place, argument: false, expected: None },
+          Place { ..._place, argument: false, untyped: true, expected: None },
           18,
         ),
       )
