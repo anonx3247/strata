@@ -61,10 +61,12 @@ fn all_kinds(
 }
 
 fn lazy(numbers: List[Int]) -> List[Int] {
-  doubled := mapped(source: numbers.iter(), change: number -> number * 2)
-  large := filtered(source: doubled, keep: number -> number > 2)
-  mut first := taken(source: large, count: 3)
-  collected(mut first)
+  mut first := numbers
+    .iter()
+    .map(number -> number * 2)
+    .filter(number -> number > 2)
+    .take(3)
+  mut first.collect()
 }
 
 fn size(shape: Shape) -> Int {
