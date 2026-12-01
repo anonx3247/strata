@@ -77,3 +77,15 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
 17. **A refutation that rests on a loop's state** (a local the loop changes, with no invariant that bounds it) was reported refuted with a state no run reaches. It is unknown now ("the state of a loop: an invariant is missing"), as is a refuted measure the encoder chose itself.
 
 18. **Not settled, for the user**: bounds the runtime could promise (`strata_allocate` and a text's address below 2^48, `hash_of` never negative, `int_of(int_word(n)) == n`) would let many overflow obligations in `collections` and `text` be proven. They are trusted claims about C, so they are left out until someone decides them.
+
+## Found in round 4
+
+19. **A counterexample gave a field a value its type has not**: `Counts { refuted: -1 }`, a cached verdict at node -1. The encoder states a field's range or refinement where the code reads the field, never for the whole value. A refutation that rests on a parameter with such parts is unknown now. The fix that would keep real refutations: the facts of every field reachable through records, stated once at the parameter.
+
+20. **z3 passed 3 GB on one query** (`encode.write_header`, sequences) well inside its 2M units, and the guard killed the whole run. The solver runs under `-memory:1024` now; past it the obligation is unknown.
+
+21. **`next build` with a `strata.proofs` beside the package hashes every definition the file names**: 30 s more on the compiler's own build (66 s against 37 s), for 11 checks left out. Hashes kept in module files would make it free.
+
+22. **`requires` is checked on entry, by the callee** (SPEC.md 7.6 puts it at the call), so a `requires` proven at every call still runs: it is the largest group of proven checks, and none of them is left out yet. The same holds for the checks inside core (`List.item`, the integer operations in C).
+
+23. **`Index.at` for `List` states no `requires`** while `item` stops the program out of range: inside `at` the index obligation is refuted (`at([], 0)`). Whether the trait's `at` takes the `requires`, or the check inside is the check 7.6 means, is not settled.

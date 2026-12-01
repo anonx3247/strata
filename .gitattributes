@@ -3,3 +3,4 @@
 *.strata binary merge=strata diff=strata
 # append-only, one JSON entry per line: keep both sides' entries
 strata.log merge=union
+*.strata merge=strata-module diff=strata-module
