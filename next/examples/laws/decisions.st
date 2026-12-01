@@ -88,3 +88,65 @@ law same_as_itself(_a: Shape)
 law mapped_pair[T, U](_a: T, _b: T, _change: (T) -> U)
   holds map([_a, _b], _change) == [_change(_a), _change(_b)]
   by compute
+
+fn total(_items: List[Int]) -> Int {
+  mut sum := 0
+  for item in _items {
+    sum += item
+  }
+  sum
+}
+
+law total_of_three(_a: Int, _b: Int, _c: Int)
+  holds total([_a, _b, _c]) == _a + _b + _c
+  by {
+    simplify
+    arithmetic
+  }
+
+fn sum_and_count(_items: List[Int]) -> (Int, Int) {
+  mut sum := 0
+  mut count := 0
+  for item in _items {
+    sum += item
+    count += 1
+  }
+  (sum, count)
+}
+
+law count_of_two(_a: Int, _b: Int)
+  holds sum_and_count([_a, _b]).1 == 2
+  by compute
+
+law sum_of_two(_a: Int, _b: Int)
+  holds sum_and_count([_a, _b]).0 == _a + _b
+  by {
+    simplify
+    arithmetic
+  }
+
+fn positives(_items: List[Int]) -> Int {
+  mut count := 0
+  for item in _items {
+    if item > 0 {
+      count += 1
+    }
+  }
+  count
+}
+
+law positives_of_three(_a: Int)
+  holds positives([3, -1, 4]) == 2
+  by compute
+
+fn with_doubles(_items: List[Int]) -> List[Int] {
+  mut made := [0]
+  for item in _items {
+    mut made.push(item + item)
+  }
+  made
+}
+
+law with_doubles_of_two(_a: Int)
+  holds with_doubles([1, 2]) == [0, 2, 4]
+  by compute

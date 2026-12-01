@@ -1,6 +1,6 @@
 //! The translation from the stored tree to the kernel (SPEC.md section 8.5): type definitions to inductive types, terminating functions to definitions through recursors, laws to statements, written proofs to the kernel's steps. Untrusted: every type, definition and proof it makes is checked by `kernel_core` as it is added, and a law is proven only when `kernel_core.prove` gives its theorem.
 
-use tree.{Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern, Statement, Arm, Parameter, TypeParameter, Argument, Function, TypeDefinition, Trait, Law, Integer, Small, Local, Global, SelfType, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral, FieldAccess, TupleElement, Text, Large, Block, If, Match, And, Or, Implies, Iff, Not, It, RecordType, TupleType, Named, Atom, SumType, FunctionType, Refinement, TypeApplication, Static, Bound, Value, Bind, Evaluate, Simplify, Fact, Unfold, Witness, Assume, Lemma, Calc, Decide, Arithmetic, Nonlinear, Bits, Compute, Auto, Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, ListPattern, TuplePattern, For}
+use tree.{Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern, Statement, Arm, Parameter, TypeParameter, Argument, Function, TypeDefinition, Trait, Law, Integer, Small, Local, Global, SelfType, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral, FieldAccess, TupleElement, Text, Large, Block, If, Match, And, Or, Implies, Iff, Not, It, RecordType, TupleType, Named, Atom, SumType, FunctionType, Refinement, TypeApplication, Static, Bound, Value, Bind, Evaluate, Assign, Simplify, Fact, Unfold, Witness, Assume, Lemma, Calc, Decide, Arithmetic, Nonlinear, Bits, Compute, Auto, Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, ListPattern, TuplePattern, For}
 
 use program.{Package}
 
@@ -14,7 +14,7 @@ use kernel_core.{Theorem, basis_of, check, statement_of, proof_of, default_fuel}
 
 use kernel_names.{
   NamedTerm, Name, Number, Applied, FunctionOf, MatchOn, NamedArm, Library, ProofError, call, for_all,
-  function_of, implies, equals, with_definition, with_admitted, with_inductive, with_inductive_group,
+  function_of, implies, equals, with_definition, with_admitted, with_declaration, with_inductive, with_inductive_group,
 }
 
 use kernel_decisions.{decision_library, at_most_value}
@@ -179,16 +179,86 @@ fn parameter_name(_frame: Frame, _parameter: Parameter, _index: Int) -> String {
   }
 }
 
-/// The kernel type a named type stands for, made on the way when it is new.
+/// The range of a machine integer type of core, by its qualified name.
+fn machine_range(_name: String) -> Option[(Int, Int)] {
+  if _name == "core:numbers.u8" {
+    Some((0, 255))
+  } else if _name == "core:numbers.u16" {
+    Some((0, 65535))
+  } else if _name == "core:numbers.u32" {
+    Some((0, 4294967295))
+  } else if _name == "core:numbers.u64" {
+    Some((0, 18446744073709551615))
+  } else if _name == "core:numbers.s8" {
+    Some((-128, 127))
+  } else if _name == "core:numbers.s16" {
+    Some((-32768, 32767))
+  } else if _name == "core:numbers.s32" {
+    Some((-2147483648, 2147483647))
+  } else if _name == "core:numbers.s64" {
+    Some((-9223372036854775808, 9223372036854775807))
+  } else {
+    None
+  }
+}
+
+/// The kernel type a named type stands for, made on the way when it is new. A type that can't be made is a type about which nothing is known.
 fn named_type(mut _t: Translator, _key: Key) -> Result[NamedTerm, ProofError] {
+  match named_type_made(mut _t, _key) {
+    Ok(term) => Ok(term),
+    Err(error) => {
+      if contains(error.reason, "refers to itself") {
+        return Err(error)
+      }
+      name := qualified(_t, _key)
+      mut statement := Name("Type")
+      match top_definition(_t, _key) {
+        Some(found) => match found.1.form {
+          TypeDefinition { type_parameters, .. } => {
+            for parameter in type_parameters {
+              statement = implies(Name("Type"), statement)
+            }
+          },
+          _ => {
+            return Err(error)
+          },
+        },
+        None => {
+          return Err(error)
+        },
+      }
+      library := with_declaration(_t.library, name, statement)!
+      mut _t.library = library
+      mut _t.types.insert(key_text(_key), TypeInfo { name, constructors: [] })
+      Ok(Name(name))
+    },
+  }
+}
+
+fn named_type_made(mut _t: Translator, _key: Key) -> Result[NamedTerm, ProofError] {
   name := qualified(_t, _key)
-  if name == "core:numbers.Int" {
+  if name == "core:numbers.Int" || machine_range(name) is Some(_) {
     return Ok(Name("Integer"))
   }
   if name == "core:types.Type" {
     return Ok(Name("Type"))
   }
   text := key_text(_key)
+  for family in [("Dict", 2), ("Set", 1)] {
+    if name == f"core:collections.{family.0}" || name == f"core:collections.{family.0}Of" {
+      opaque := f"core:collections.{family.0}"
+      if !_t.types.contains(opaque) {
+        mut statement := Name("Type")
+        for position in 0..family.1 {
+          statement = implies(Name("Type"), statement)
+        }
+        library := with_declaration(_t.library, opaque, statement)!
+        mut _t.library = library
+        mut _t.types.insert(opaque, TypeInfo { name: opaque, constructors: [] })
+      }
+      return Ok(Name(opaque))
+    }
+  }
   match _t.members.get(text) {
     Some(member) => match _t.types.get(member.owner) {
       Some(info) => {
@@ -1471,88 +1541,14 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
       Ok(MatchOn { inductive: info.name, parameters: items, motive: function_of([("_", domain)], result), subject, arms })
     },
     Block { statements, result } => {
-      mut bound: List[(String, NamedTerm, NamedTerm)] = []
-      mut apart: List[Option[(TypeInfo, List[NamedTerm], List[String])]] = []
-      mut position := 0
-      while position < len(statements) {
-        mut taken := false
-        if position + 1 < len(statements) {
-          start := _f.next
-          after := start + size(StatementNode(statements[position])) + size(StatementNode(statements[position + 1]))
-          made_type := match statements[position] {
-            Bind { pattern, value: given } => pattern._type or (given._type or given),
-            _ => result,
-          }
-          match mapping_loop(mut _t, mut _f, statements[position], statements[position + 1], Some(made_type)) {
-            Some(mapped) => {
-              term := mapped!
-              name := local_name(_f, start)
-              mut _f.binders.insert(start, name)
-              domain := type_term(mut _t, _f, made_type)!
-              mut bound.push((name, domain, term))
-              mut apart.push(None)
-              mut _f.next = after
-              position += 2
-              taken = true
-            },
-            None => {
-              mut _f.next = start
-            },
-          }
-        }
-        if !taken {
-          match statements[position] {
-            Bind { pattern, value: given } => match pattern.form {
-              Binding { .. } => {
-                name := local_name(_f, _f.next)
-                mut _f.binders.insert(_f.next, name)
-                mut _f.next = _f.next + 1
-                domain := type_term(mut _t, _f, pattern._type or (given._type or given))!
-                one := value(mut _t, mut _f, given)!
-                mut bound.push((name, domain, one))
-                mut apart.push(None)
-                mut _f.next = _f.next + 1
-              },
-              _ => {
-                info := type_info(mut _t, _f, pattern._type)!
-                items := type_arguments(mut _t, _f, pattern._type)!
-                shape := shape_of(_t, mut _f, info, pattern)!
-                domain := type_term(mut _t, _f, pattern._type or (given._type or given))!
-                one := value(mut _t, mut _f, given)!
-                mut bound.push(("_", domain, one))
-                mut apart.push(Some((info, items, shape.names)))
-                mut _f.next = _f.next + 1
-              },
-            },
-            _ => {
-              return Err(unsupported("a statement other than a binding or a loop that pushes one value an item, in a function's body,"))
-            },
-          }
-          position += 1
-        }
-      }
-      mut inner := value(mut _t, mut _f, result)!
-      whole := if len(apart) > 0 {
+      entries := entries_of(mut _t, mut _f, statements, result)!
+      inner := value(mut _t, mut _f, result)!
+      whole := if entries.any(entry -> entry.parts is Some(_)) {
         type_term(mut _t, _f, _e._type or result)!
       } else {
         Name("True")
       }
-      mut place := len(bound) - 1
-      while place >= 0 {
-        binding := bound[place]
-        inner = match apart[place] {
-          Some(parts) => MatchOn {
-            inductive: parts.0.name,
-            parameters: parts.1,
-            motive: function_of([("_", binding.1)], whole),
-            subject: binding.2,
-            arms: [NamedArm { names: parts.2, body: inner }],
-          },
-          None => Applied { function: FunctionOf { name: binding.0, domain: binding.1, body: inner }, arguments: [binding.2] },
-        }
-        place -= 1
-      }
-      Ok(inner)
+      Ok(wrapped(entries, inner, whole))
     },
     If { condition, then, otherwise } => {
       tested := value(mut _t, mut _f, condition)!
@@ -1669,6 +1665,335 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
     },
     _ => Err(unsupported("this form of expression")),
   }
+}
+
+/// What one statement of a block binds for the statements after it: a name and its value, or the names a value taken apart gives.
+type Entry = { name: String, domain: NamedTerm, term: NamedTerm, parts: Option[(TypeInfo, List[NamedTerm], List[String])] }
+
+/// `inner` after the bindings of `entries`, the first outermost. `whole` is `inner`'s type, read when a value is taken apart.
+fn wrapped(_entries: List[Entry], _inner: NamedTerm, _whole: NamedTerm) -> NamedTerm {
+  mut inner := _inner
+  mut place := len(_entries) - 1
+  while place >= 0 {
+    entry := _entries[place]
+    inner = match entry.parts {
+      Some(parts) => MatchOn {
+        inductive: parts.0.name,
+        parameters: parts.1,
+        motive: function_of([("_", entry.domain)], _whole),
+        subject: entry.term,
+        arms: [NamedArm { names: parts.2, body: inner }],
+      },
+      None => Applied { function: FunctionOf { name: entry.name, domain: entry.domain, body: inner }, arguments: [entry.term] },
+    }
+    place -= 1
+  }
+  inner
+}
+
+/// A variable a statement changes: its binder's node, its name and its type.
+type Changed = { binder: Int, name: String, domain: NamedTerm }
+
+/// Whether a key is core's `push` on a list.
+fn is_push(_t: Translator, _key: Key) -> Bool {
+  Some(_key) == core_key(_t.index, "collections", "List.push")
+}
+
+fn note_changed(mut _t: Translator, _f: Frame, _place: Expression, _before: Int, mut _found: List[Changed]) -> Result[(), ProofError] {
+  match _place.form {
+    Local { binder } => {
+      if binder < _before && !_found.any(known -> known.binder == binder) {
+        domain := type_term(mut _t, _f, _place._type or _place)!
+        mut _found.push(Changed { binder, name: bound_name(_f, binder), domain })
+      }
+      Ok(())
+    },
+    _ => Err(unsupported("an assignment to part of a value")),
+  }
+}
+
+/// The variables declared before the node `before` that an expression in a statement's place changes: those it assigns, and the lists it pushes onto.
+fn changed_by(mut _t: Translator, _f: Frame, _e: Expression, _before: Int, mut _found: List[Changed]) -> Result[(), ProofError] {
+  match _e.form {
+    Block { statements, result } => {
+      for statement in statements {
+        match statement {
+          Assign { place, .. } => {
+            note_changed(mut _t, _f, place, _before, mut _found)!
+          },
+          Evaluate { value: inner } => {
+            changed_by(mut _t, _f, inner, _before, mut _found)!
+          },
+          For { body, .. } => {
+            changed_by(mut _t, _f, body, _before, mut _found)!
+          },
+          _ => {},
+        }
+      }
+      changed_by(mut _t, _f, result, _before, mut _found)
+    },
+    If { then, otherwise, .. } => {
+      changed_by(mut _t, _f, then, _before, mut _found)!
+      changed_by(mut _t, _f, otherwise, _before, mut _found)
+    },
+    Call { target, arguments } => match target {
+      Static { definition, .. } => {
+        if is_push(_t, definition) && len(arguments) == 2 {
+          note_changed(mut _t, _f, arguments[0].value, _before, mut _found)!
+        }
+        Ok(())
+      },
+      _ => Ok(()),
+    },
+    _ => Ok(()),
+  }
+}
+
+/// The values of some changed variables together: the one, or a tuple of them; with its type.
+fn together(mut _t: Translator, _changed: List[Changed]) -> Result[(NamedTerm, NamedTerm), ProofError] {
+  if len(_changed) == 1 {
+    return Ok((Name(_changed[0].name), _changed[0].domain))
+  }
+  if len(_changed) == 0 {
+    return Ok((Name("trivial"), Name("True")))
+  }
+  info := tuple_info(mut _t, len(_changed))!
+  domains := _changed.map(one -> one.domain)
+  Ok((call(info.constructors[0].name, domains + _changed.map(one -> Name(one.name))), Applied { function: Name(info.name), arguments: domains }))
+}
+
+/// The entry that gives some changed variables their new values from `term`, their values together.
+fn rebound(mut _t: Translator, _changed: List[Changed], _term: NamedTerm) -> Result[List[Entry], ProofError] {
+  if len(_changed) == 0 {
+    return Ok([])
+  }
+  state := together(mut _t, _changed)!
+  if len(_changed) == 1 {
+    return Ok([Entry { name: _changed[0].name, domain: state.1, term: _term, parts: None }])
+  }
+  info := tuple_info(mut _t, len(_changed))!
+  Ok([Entry { name: "_", domain: state.1, term: _term, parts: Some((info, _changed.map(one -> one.domain), _changed.map(one -> one.name))) }])
+}
+
+/// A block in a statement's place, run for what it changes: the values of `changed` together after it. The frame moves past the block's nodes.
+fn after_block(mut _t: Translator, mut _f: Frame, _body: Expression, _changed: List[Changed]) -> Result[NamedTerm, ProofError] {
+  end := _f.next + size(ExpressionNode(_body))
+  state := together(mut _t, _changed)!
+  result := match _body.form {
+    Block { statements, result: last } => {
+      mut entries := entries_of(mut _t, mut _f, statements, last)!
+      more := effect_of(mut _t, mut _f, last)!
+      entries += more
+      Ok(wrapped(entries, state.0, state.1))
+    },
+    _ => {
+      entries := effect_of(mut _t, mut _f, _body)!
+      Ok(wrapped(entries, state.0, state.1))
+    },
+  }
+  mut _f.next = end
+  result
+}
+
+/// What an expression in a statement's place binds: a push onto a list rebinds the list, an `if` rebinds what its blocks change. The frame moves past the expression's nodes.
+fn effect_of(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[List[Entry], ProofError] {
+  start := _f.next
+  end := start + size(ExpressionNode(_e))
+  result := effect_inside(mut _t, mut _f, _e, start)
+  mut _f.next = end
+  result
+}
+
+fn effect_inside(mut _t: Translator, mut _f: Frame, _e: Expression, _start: Int) -> Result[List[Entry], ProofError] {
+  match _e.form {
+    Tuple { elements } => if len(elements) == 0 {
+      Ok([])
+    } else {
+      Err(unsupported("a value thrown away in a function's body"))
+    },
+    Call { target, arguments } => match target {
+      Static { definition, .. } => {
+        if !is_push(_t, definition) || len(arguments) != 2 {
+          return Err(unsupported("a call in a statement's place that is no push onto a list"))
+        }
+        listed := arguments[0].value._type
+        if is_specialized(_t, listed or arguments[0].value) {
+          return Err(unsupported("a push onto a list held inside its own type, outside a loop that maps"))
+        }
+        items := type_arguments(mut _t, _f, listed)!
+        domain := type_term(mut _t, _f, listed or arguments[0].value)!
+        operands := values(mut _t, mut _f, arguments)!
+        match operands[0] {
+          Name(name) => Ok(
+            [
+              Entry {
+                name,
+                domain,
+                term: call("List.append", items + [operands[0], call("prepend", items + [operands[1], call("empty", items)])]),
+                parts: None,
+              },
+            ],
+          ),
+          _ => Err(unsupported("a push onto a list that is no variable")),
+        }
+      },
+      _ => Err(unsupported("a call in a statement's place that is no push onto a list")),
+    },
+    If { condition, then, otherwise } => {
+      mut changed: List[Changed] = []
+      changed_by(mut _t, _f, then, _start, mut changed)!
+      changed_by(mut _t, _f, otherwise, _start, mut changed)!
+      tested := value(mut _t, mut _f, condition)!
+      first := after_block(mut _t, mut _f, then, changed)!
+      second := after_block(mut _t, mut _f, otherwise, changed)!
+      state := together(mut _t, changed)!
+      rebound(
+        mut _t,
+        changed,
+        MatchOn {
+          inductive: "Bool",
+          parameters: [],
+          motive: function_of([("_", Name("Bool"))], state.1),
+          subject: tested,
+          arms: [NamedArm { names: [], body: first }, NamedArm { names: [], body: second }],
+        },
+      )
+    },
+    _ => Err(unsupported("a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,")),
+  }
+}
+
+/// A `for` over a list as a fold: the variables its body changes, together, start at their values and take each item in turn.
+fn fold_of(mut _t: Translator, mut _f: Frame, _pattern: Pattern, _iterable: Expression, _body: Expression, _start: Int) -> Result[List[Entry], ProofError] {
+  match _pattern.form {
+    Binding { .. } => {},
+    _ => {
+      return Err(unsupported("a `for` whose pattern is no name"))
+    },
+  }
+  mut changed: List[Changed] = []
+  changed_by(mut _t, _f, _body, _start, mut changed)!
+  item := local_name(_f, _start)
+  mut _f.binders.insert(_start, item)
+  mut _f.next = _start + 1
+  items := value(mut _t, mut _f, _iterable)!
+  from := type_info(mut _t, _f, _iterable._type)!
+  if len(from.constructors) != 2 {
+    return Err(unsupported("a `for` over a value that is no list"))
+  }
+  parameters := type_arguments(mut _t, _f, _iterable._type)!
+  domain := type_term(mut _t, _f, _iterable._type or _iterable)!
+  state := together(mut _t, changed)!
+  after := after_block(mut _t, mut _f, _body, changed)!
+  taken := constructor_of(from, 1)!
+  mut names := [item, "_"]
+  if len(taken.recursive) > 0 && taken.recursive[0] {
+    mut names.push("_")
+  }
+  mut names.push("fold.rest")
+  taken_apart := rebound(mut _t, changed, Name("fold.state"))!
+  step := wrapped(taken_apart, call("fold.rest", [after]), state.1)
+  again := wrapped(taken_apart, state.0, state.1)
+  rebound(
+    mut _t,
+    changed,
+    Applied {
+      function: MatchOn {
+        inductive: from.name,
+        parameters,
+        motive: function_of([("_", domain)], implies(state.1, state.1)),
+        subject: items,
+        arms: [
+          NamedArm { names: [], body: function_of([("fold.state", state.1)], again) },
+          NamedArm { names, body: function_of([("fold.state", state.1)], step) },
+        ],
+      },
+      arguments: [state.0],
+    },
+  )
+}
+
+/// What the statements of a block bind, in order. `result` is the block's last expression, whose type a loop that maps may give its list.
+fn entries_of(mut _t: Translator, mut _f: Frame, _statements: List[Statement], _result: Expression) -> Result[List[Entry], ProofError] {
+  mut entries: List[Entry] = []
+  mut position := 0
+  while position < len(_statements) {
+    mut taken := false
+    start := _f.next
+    if position + 1 < len(_statements) {
+      after := start + size(StatementNode(_statements[position])) + size(StatementNode(_statements[position + 1]))
+      made_type := match _statements[position] {
+        Bind { pattern, value: given } => pattern._type or (given._type or given),
+        _ => _result,
+      }
+      match mapping_loop(mut _t, mut _f, _statements[position], _statements[position + 1], Some(made_type)) {
+        Some(mapped) => {
+          term := mapped!
+          name := local_name(_f, start)
+          mut _f.binders.insert(start, name)
+          domain := type_term(mut _t, _f, made_type)!
+          mut entries.push(Entry { name, domain, term, parts: None })
+          mut _f.next = after
+          position += 2
+          taken = true
+        },
+        None => {
+          mut _f.next = start
+        },
+      }
+    }
+    if !taken {
+      end := start + size(StatementNode(_statements[position]))
+      match _statements[position] {
+        Bind { pattern, value: given } => match pattern.form {
+          Binding { .. } => {
+            name := local_name(_f, _f.next)
+            mut _f.binders.insert(_f.next, name)
+            mut _f.next = _f.next + 1
+            domain := type_term(mut _t, _f, pattern._type or (given._type or given))!
+            one := value(mut _t, mut _f, given)!
+            mut entries.push(Entry { name, domain, term: one, parts: None })
+          },
+          _ => {
+            info := type_info(mut _t, _f, pattern._type)!
+            items := type_arguments(mut _t, _f, pattern._type)!
+            shape := shape_of(_t, mut _f, info, pattern)!
+            domain := type_term(mut _t, _f, pattern._type or (given._type or given))!
+            one := value(mut _t, mut _f, given)!
+            mut entries.push(Entry { name: "_", domain, term: one, parts: Some((info, items, shape.names)) })
+          },
+        },
+        Assign { place, value: given } => match place.form {
+          Local { binder } => {
+            domain := type_term(mut _t, _f, place._type or place)!
+            mut _f.next = _f.next + 1
+            one := value(mut _t, mut _f, given)!
+            mut entries.push(Entry { name: bound_name(_f, binder), domain, term: one, parts: None })
+          },
+          _ => {
+            return Err(unsupported("an assignment to part of a value"))
+          },
+        },
+        Evaluate { value: inner } => {
+          more := effect_of(mut _t, mut _f, inner)!
+          entries += more
+        },
+        For { pattern, iterable, invariants, _decreases: measures, body, .. } => {
+          if len(invariants) > 0 || len(measures) > 0 {
+            return Err(unsupported("a `for` with clauses"))
+          }
+          more := fold_of(mut _t, mut _f, pattern, iterable, body, start)!
+          entries += more
+        },
+        _ => {
+          return Err(unsupported("a statement other than a binding, an assignment, a push, an `if` or a `for` over a list, in a function's body,"))
+        },
+      }
+      mut _f.next = end
+      position += 1
+    }
+  }
+  Ok(entries)
 }
 
 /// A loop read as a map: `mut made: List[U] = []`, then `for item in items { mut made.push(e) }`, makes `made` the list of `e` for each item, built by the recursor of `items`' type. `None` when the three are another shape.
@@ -2431,6 +2756,10 @@ fn refinements(mut _t: Translator, _f: Frame, _type: Expression, _name: String) 
     Global { key } => match top_definition(_t, key) {
       Some(found) => match found.1.form {
         TypeDefinition { type_parameters, value, .. } => match value.form {
+          _ where machine_range(qualified(_t, key)) is Some(_) => {
+            range := machine_range(qualified(_t, key)) or (0, 0)
+            Ok([at_most(Number(range.0), Name(_name)), at_most(Name(_name), Number(range.1))])
+          },
           Refinement { .. } => if len(type_parameters) == 0 {
             refinements(mut _t, frame_of(found.0, key.module, found.1.id), value, _name)
           } else {

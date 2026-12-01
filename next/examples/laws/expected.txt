@@ -9,6 +9,11 @@ proven [kernel]  empty_is_no_circle
 proven [kernel]  greeting_is_hello
 proven [kernel, with structural equality]  same_as_itself
 proven [kernel]  mapped_pair
+proven [kernel]  total_of_three
+proven [kernel]  count_of_two
+proven [kernel]  sum_of_two
+proven [kernel]  positives_of_three
+proven [kernel]  with_doubles_of_two
 proven [kernel]  mirror_twice
 proven [kernel]  map_identity
 proven [kernel]  mirror_keeps_size
