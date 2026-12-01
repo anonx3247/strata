@@ -8,6 +8,8 @@ use program.{Package}
 
 use command_line
 
+use command_edit.{json_text}
+
 use lower_index.{name_of, key_text}
 
 use solver.{find_solver, default_budget}
@@ -144,6 +146,7 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
   }
   settings := Settings { solver: solver_path, budget: default_budget(), prover: prover_version(), only: options.rung }
   timed := given.contains("--times")
+  json := given.contains("--json")
   selector := selector_of(given)
   keeps := given.contains("--cache")
   mut cache := if keeps { load(_folder, prover: prover_version()) } else { empty_cache(prover_version()) }
@@ -221,7 +224,18 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
       }
       text := report(decided)
       for position in 0..text.len() - 1 {
-        print_line(text[position].replace(key_text(Key { module: placed.module, id: placed.function.id }), name))
+        shown := text[position].replace(key_text(Key { module: placed.module, id: placed.function.id }), name)
+        if json {
+          node := match decided.get(position) {
+            Some(line) => line.node,
+            None => 0,
+          }
+          print_line(
+            "{\"definition\": " + json_text(name) + f", \"node\": {node}, \"line\": " + json_text(shown) + "}",
+          )
+        } else {
+          print_line(shown)
+        }
       }
       if timed {
         finished := milliseconds()
@@ -236,7 +250,13 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
     }
   }
   counts := counts_of(lines)
-  print_line(report(lines).last() or "")
+  if json {
+    print_line(
+      "{" + f"\"proven\": {counts.proven}, \"proven_if_they_end\": {counts.proven_if_it_ends}, \"refuted\": {counts.refuted}, \"fuzzed\": {counts.fuzzed}, \"unknown\": {counts.unknown}, \"failed_proofs\": {counts.failed_proofs}, \"accepted\": {accepted(counts, options)}" + "}",
+    )
+  } else {
+    print_line(report(lines).last() or "")
+  }
   if accepted(counts, options) { 0 } else { 1 }
 }
 

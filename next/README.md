@@ -8,6 +8,22 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
 - `tools/check.sh` is what to run before a pull request: it builds the compiler if it isn't built (`BUILD=1` builds it again), then runs `next check` on `compiler-next` and `prover` with `core-next` and `std-next`, builds each program of `examples/run` through LLVM and compares its output and exit code (then runs it again with freed blocks poisoned: the same output, and no block left at the end), runs `tools/kernel-check.sh` (the kernel's goals and the laws of `examples/laws`), and runs `next test` on the example `tested` and on `compiler-next`. and stores copies of `core-next`, `std-next` and `compiler-next` as module files, removes their text, and builds the compiler from the files alone: the same LLVM text as the build from text. `tools/check.sh check`, `examples`, `kernel`, `tests` or `store` runs one part.
 - `next check|build|run|test|emit|dump FOLDER`: `--core FOLDER` (`$NEXT_CORE`, else `next/core`), `--std FOLDER` (`$NEXT_STD`, else `std` beside core), `--backend llvm` with `--runtime FILE` (`$NEXT_RUNTIME`, else `next/runtime/runtime.c`). Without `--backend llvm`, `build`, `run` and `test` go through the lab backend and the lab's `strata`, with `next/core`. A build's `-o` goes outside the package folder, or under its `.next`.
 
+## `--json`
+
+Every command takes `--json`: what it says goes to standard output as JSON objects, one a line. The exit code is the same with or without it. A mistake in the command line itself (exit 2) is text on standard error.
+
+- A problem, from any command: `{"file": F, "line": N, "column": N, "message": M}`, or `{"message": M}` when it has no place.
+- `check`: `{"package": NAME, "modules": N, "stored": N, "checked_again": N}`, or its problems.
+- `view`: one object for each definition, `{"module": M, "name": NAME, "kind": K, "public": BOOL}`, with `"text": TEXT` at level 1 and 2. `kind` is `fn`, `type`, `trait`, `impl`, `let`, `law`, `test`, `extern` or `conflict`.
+- `edit`, `store`: `{"written": [FILE…], "removed": [PLACE…], "checked_again": [MODULE…]}`, or the problems that refused it.
+- `build`: `{"built": FILE}`, or its problems. `run` says nothing of its own when the program is built: the output is the program's.
+- `test`: for each test `{"test": NAME, "description": LINE, "verdict": "ok"|"failed"|"skipped", "output": [LINE…]}`, then `{"passed": N, "failed": N, "skipped": N}`.
+- `verify`: for each obligation `{"definition": NAME, "node": N, "line": TEXT}` (`line` is the line printed without `--json`), then `{"proven": N, "proven_if_they_end": N, "refuted": N, "fuzzed": N, "unknown": N, "failed_proofs": N, "accepted": BOOL}`. What stops `verify` before it starts (no solver, an option it does not know) is text on standard error.
+
+## Writing a package
+
+`edit` and `store` are the commands that write. One runs at a time in a package: the lock is the link `.strata/edit.lock`, whose target is the id of the process that holds it; a second `edit` waits for it, and takes the lock of a process that is gone. A write puts each file whole beside its place (`NAME.strata.new`), then the journal `.strata/edit.journal` (written beside its place and renamed, so it is whole or absent), then renames each file and removes the journal. A write killed before the journal is in place changed nothing; one killed after is finished by the next command that reads the package. A command that only reads takes no lock: one that reads while an `edit` renames its files can see some of them new.
+
 ## Layout
 
 - `compiler-next/`: the compiler, the `next` command. Its modules:

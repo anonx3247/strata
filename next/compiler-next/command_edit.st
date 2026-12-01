@@ -81,7 +81,24 @@ pub fn edit(
   lock := lock_package(folder: _folder) except problem {
     return Err([problem])
   }
-  done := edit_locked(_folder, _name, _changes, _dependencies, _seed)
+  done := edit_locked(_folder, _name, _changes, _dependencies, _seed, false)
+  unlock_package(lock)
+  done
+}
+
+/// `edit`, and in the same write the text file of each module changed is
+/// removed: a module still text becomes its module file alone.
+pub fn edit_removing_text(
+  folder: String,
+  name: Option[String],
+  changes: List[Change],
+  dependencies: List[Package],
+  seed: String,
+) -> Result[Planned, List[String]] {
+  lock := lock_package(folder) except problem {
+    return Err([problem])
+  }
+  done := edit_locked(folder, name, changes, dependencies, seed, true)
   unlock_package(lock)
   done
 }
@@ -93,12 +110,21 @@ fn edit_locked(
   _changes: List[Change],
   _dependencies: List[Package],
   _seed: String,
+  _removing_text: Bool,
 ) -> Result[Planned, List[String]] {
   files := read_files_locked(_folder, _name) except problem {
     return Err([problem])
   }
   planned := plan(files, _changes, [], _dependencies, _seed)!
-  match write_modules(_folder, planned.modules, []) {
+  mut texts: List[String] = []
+  if _removing_text {
+    for source in files.texts {
+      if is_changed(_changes, source.path) {
+        mut texts.push(source.file)
+      }
+    }
+  }
+  match write_modules(_folder, planned.modules, texts) {
     Ok(_) => Ok(planned),
     Err(problem) => Err([problem]),
   }

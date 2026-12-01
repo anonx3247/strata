@@ -228,6 +228,7 @@ pub fn valued_flags() -> List[String] {
 pub fn plain_flags() -> List[String] {
   [
     "--json",
+    "--remove-text",
     "--full",
     "--types",
     "--as-core",
@@ -281,7 +282,8 @@ pub fn usage() -> String {
       "                          prove the package's obligations, or those of the definitions SELECTOR names: a line",
       "                          for each with its verdict and rung, then the count for each verdict",
       "",
-      "  --json                  check, view, edit, store: results as JSON, one object a line",
+      "  --json                  results as JSON, one object a line (next/README.md has each command's shape)",
+      "  --remove-text           store: remove each module's .st file in the same write",
       "  Exit codes: 0, 1 for problems found, 2 for a mistake in the command.",
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
       "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
