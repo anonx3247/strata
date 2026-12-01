@@ -137,7 +137,7 @@ stored() {
   # modules that do not round-trip are those of known-round-trips.txt
   for package in core-next std-next compiler-next; do
     NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 600 "$next" check "$trial/$package" --full 2>&1 \
-      | sed -E -e 's/^([A-Za-z0-9_.]+) \(as stored\):.*/\1/' -e 's|^.*/([^/]+)\.strata:.*|\1|' | sed "s/^/$package /"
+      | grep -v '^ok: ' | sed -E -e 's/^([A-Za-z0-9_.]+) \(as stored\):.*/\1/' -e 's|^.*/([^/]+)\.strata:.*|\1|' | sed "s/^/$package /"
   done | sort -u > "$trial/round-trips.txt"
   diff -u <(grep -v '^#' "$root/next/compiler-next/known-round-trips.txt" | sort -u) "$trial/round-trips.txt"
 }
