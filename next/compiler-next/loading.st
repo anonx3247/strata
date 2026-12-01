@@ -3,7 +3,7 @@
 //! by its name (SPEC.md 3.1), and what a module's file holds made from a
 //! loaded module.
 
-use tree.{Module, ModulePath, Key, Id, Expression}
+use tree.{Module, ModulePath, Key, Expression}
 
 use program.{WrittenPackage, WrittenPackageModule, Package, PackageModule, Problem}
 
@@ -25,9 +25,11 @@ use file_layout.{
   StoredModule,
   Check,
   ReferenceName,
+  Dependency,
   Hash,
   IdTable,
   id_table,
+  module_ids,
   references,
   sorted_keys,
 }
@@ -70,7 +72,7 @@ pub fn load_package(
 /// A package from its files read.
 pub fn load_files(_files: PackageFiles, _dependencies: List[Package]) -> Result[Loaded, List[String]] {
   source := SourcePackage { name: _files.name, modules: _files.texts }
-  stored := restored(_files, _dependencies)
+  stored := restored(_files)
   written := written_package(source)!
   elaborated := elaborate_among(written, stored, _dependencies) except problems {
     mut messages: List[String] = []
@@ -87,38 +89,11 @@ pub fn load_files(_files: PackageFiles, _dependencies: List[Package]) -> Result[
   Ok(Loaded { files: _files, package: Package { name: _files.name, modules }, source })
 }
 
-/// The modules of a package's module files as stored modules. A file
-/// names the keys it uses of ids no module declares (the names of
-/// structural fields and parameters) among its references; `elaborate`
-/// keeps those names in the module's own table, and so does a module read.
-pub fn restored(_files: PackageFiles, _dependencies: List[Package]) -> List[PackageModule] {
-  mut declared: Dict[Key, Bool] = Dict {}
-  for package in _dependencies {
-    for member in package.modules {
-      for (id, _) in items(member.module.names) {
-        mut declared.insert(Key { module: member.path, id }, true)
-      }
-    }
-  }
-  for file in _files.stored {
-    for (id, _) in items(file.stored.module.names) {
-      mut declared.insert(Key { module: file.stored.path, id }, true)
-    }
-  }
+/// The modules of a package's module files as stored modules.
+pub fn restored(_files: PackageFiles) -> List[PackageModule] {
   mut modules: List[PackageModule] = []
   for file in _files.stored {
-    mut names := file.stored.module.names
-    for reference in file.stored.references {
-      if !declared.contains(reference.key) {
-        mut names.insert(reference.key.id, reference.name)
-      }
-    }
-    mut modules.push(
-      PackageModule {
-        path: file.stored.path,
-        module: Module { ...file.stored.module, names },
-      },
-    )
+    mut modules.push(PackageModule { path: file.stored.path, module: file.stored.module })
   }
   modules
 }
@@ -375,9 +350,10 @@ pub fn checks_of(mut _stamps: Stamps, _member: PackageModule) -> List[Check] {
     for (key, _) in items(owners) {
       mut keys.push(key)
     }
-    dependencies := sorted_keys(keys)
+    mut dependencies: List[Dependency] = []
     mut relied: List[Hash] = []
-    for key in dependencies {
+    for key in sorted_keys(keys) {
+      mut dependencies.push(Dependency { key, on_body: false })
       match hash_of_key(mut _stamps, key) {
         Some(found) => mut relied.push(found),
         None => (),
@@ -388,23 +364,15 @@ pub fn checks_of(mut _stamps: Stamps, _member: PackageModule) -> List[Check] {
   checks
 }
 
-/// A loaded module as its file holds it, with these checks: the names of
-/// ids its nodes don't declare go to the keys that refer to them, and each
-/// key of another module takes the name its module gives it.
+/// A loaded module as its file holds it, with these checks: each key of
+/// another module takes the name its module gives it.
 pub fn stored_form(
   _named: Named,
   _member: PackageModule,
   _checks: List[Check],
 ) -> Result[StoredModule, String] {
-  table := id_table(_member.module.definitions)
-  mut declared_names: Dict[Id, String] = Dict {}
-  for (id, name) in items(_member.module.names) {
-    if table.positions.contains(id) {
-      mut declared_names.insert(id, name)
-    }
-  }
-  module := Module { ..._member.module, names: declared_names }
-  used := references(_member.path, module, _checks, table.positions) except problem {
+  table := module_ids(_member.module)
+  used := references(_member.path, _member.module, _checks, table.positions) except problem {
     return Err(join(_member.path.path, ".") + ": " + problem.message)
   }
   mut names: List[ReferenceName] = []
@@ -412,9 +380,9 @@ pub fn stored_form(
     mut names.push(
       ReferenceName {
         key,
-        name: _named.keys.get(key) or (_member.module.names.get(key.id) or (_named.ids.get(key.id) or f"id_{key.id}")),
+        name: _named.keys.get(key) or (_named.ids.get(key.id) or f"id_{key.id}"),
       },
     )
   }
-  Ok(StoredModule { path: _member.path, module, references: names, checks: _checks })
+  Ok(StoredModule { path: _member.path, module: _member.module, references: names, checks: _checks })
 }

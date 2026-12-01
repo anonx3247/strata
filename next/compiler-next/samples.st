@@ -154,8 +154,7 @@ use file_layout.{
   id_table,
   impl_ids,
   references,
-  sorted_keys,
-}
+  sorted_keys, Dependency}
 
 /// A source of numbers that follow from a seed, and the ids drawn so far.
 pub type Generator = { pub state: Int, pub last_id: Int, pub ids: List[Int] }
@@ -1187,12 +1186,11 @@ pub fn stored_with(
       }
       index -= 1
     }
-    mut checks.push(
-      Check {
-        dependencies: sorted_keys(dependencies),
-        stamp: random_hash(mut _source),
-      },
-    )
+    mut relied: List[Dependency] = []
+    for key in sorted_keys(dependencies) {
+      mut relied.push(Dependency { key, on_body: pick(mut _source, 3) == 0 })
+    }
+    mut checks.push(Check { dependencies: relied, stamp: random_hash(mut _source) })
   }
   doc := if chance(mut _source, 2) {
     ["A sample module.", ""]

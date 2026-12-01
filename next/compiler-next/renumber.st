@@ -244,6 +244,14 @@ fn add_key_names(
   }
 }
 
+/// Whether an id follows from its name alone: the id of a structural
+/// record's field or of a function type's parameter (`world.structural_id`
+/// gives those from 2^31 up). Such an id is the same in every module and is
+/// never drawn or changed.
+pub fn is_derived(_id: Int) -> Bool {
+  _id >= 2147483648
+}
+
 /// For a module read from text (`fresh`, its ids just drawn) and its stored
 /// form when it has one: for each id of `fresh`, the id it takes. A place
 /// the stored form has keeps its id; any other draws one that neither form
@@ -261,7 +269,11 @@ pub fn kept_ids(
   mut old_places: List[Placed] = []
   match _stored {
     Some(module) => {
-      old_places = placed_ids(_path, module, _stored_world)
+      for placed in placed_ids(_path, module, _stored_world) {
+        if !is_derived(placed.id) {
+          mut old_places.push(placed)
+        }
+      }
       for placed in old_places {
         mut earlier.insert(placed.place, placed.id)
         mut taken.insert(placed.id, true)
@@ -272,7 +284,12 @@ pub fn kept_ids(
     },
     None => (),
   }
-  new_places := placed_ids(_path, _fresh, _fresh_world)
+  mut new_places: List[Placed] = []
+  for placed in placed_ids(_path, _fresh, _fresh_world) {
+    if !is_derived(placed.id) {
+      mut new_places.push(placed)
+    }
+  }
   mut declared: Dict[Int, Bool] = Dict {}
   for placed in new_places {
     mut declared.insert(placed.id, true)
