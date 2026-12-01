@@ -208,6 +208,104 @@ fn signature_of(_definition: Definition) -> Option[Signature] {
   }
 }
 
+/// A type under the refinements at its top, whose claims the encoder takes whole: the base of a refinement written in place or named.
+fn below_top(_walk: Walk, _type: Expression) -> Expression {
+  match _type.form {
+    Refinement { base, .. } => below_top(_walk, base),
+    Global { key } => match type_definition_of(_walk.logic.index, key) {
+      Some(definition) => match definition.form {
+        TypeDefinition { value, .. } => match value.form {
+          Refinement { base, .. } => below_top(_walk, base),
+          _ => _type,
+        },
+        _ => _type,
+      },
+      None => _type,
+    },
+    _ => _type,
+  }
+}
+
+/// Whether a type has a part that is refined or a machine integer below its top: a field, an element, a member. The encoder states such a part's range or refinement only where the code reads the part, so a counterexample may give it a value its type has not.
+fn holds_refined_parts(_walk: Walk, _node: Node, mut _seen: List[String]) -> Bool {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      Refinement { .. } => return true,
+      Global { key } => {
+        name := key_text(key)
+        if !_seen.contains(name) {
+          mut _seen.push(name)
+          match type_definition_of(_walk.logic.index, key) {
+            Some(definition) => match definition.form {
+              TypeDefinition { value, .. } => {
+                shape := below_top(_walk, value)
+                parts := match shape.form {
+                  tree.RecordType { .. } => true,
+                  tree.SumType { .. } => true,
+                  tree.TupleType { .. } => true,
+                  _ => false,
+                }
+                if parts {
+                  for child in children(ExpressionNode(shape)) {
+                    if part_is_refined(_walk, child, mut _seen) {
+                      return true
+                    }
+                  }
+                }
+              },
+              _ => (),
+            },
+            None => (),
+          }
+        }
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(_node) {
+    if part_is_refined(_walk, child, mut _seen) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether a part of a type is refined or sized itself, or has such a part.
+fn part_is_refined(_walk: Walk, _node: Node, mut _seen: List[String]) -> Bool {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      Global { key } => if machine_integer(_walk.logic.index, key) is Some(_) {
+        return true
+      } else {
+        match type_definition_of(_walk.logic.index, key) {
+          Some(definition) => match definition.form {
+            TypeDefinition { value, .. } => if value.form is (Refinement { .. }) {
+              return true
+            },
+            _ => (),
+          },
+          None => (),
+        }
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  holds_refined_parts(_walk, _node, mut _seen)
+}
+
+/// A parameter's type as the logic reads it: `Self` in an impl's method is the impl's target.
+fn own_type(_placed: Placed, _type: Expression) -> Expression {
+  match _type.form {
+    tree.SelfType => match _placed.top.form {
+      Impl { target, .. } => target,
+      _ => _type,
+    },
+    _ => _type,
+  }
+}
+
 /// The number of nodes of a function's interface: its own node and everything but its body.
 fn interface_size(_definition: Definition) -> Int {
   match signature_of(_definition) {
@@ -712,6 +810,10 @@ fn matches(mut _walk: Walk, mut _frame: Frame, _pattern: Pattern, _start: Int, _
       if node >= 0 {
         mut _frame.env.insert(node, _value)
       }
+      match _pattern._type {
+        Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, _value),
+        None => (),
+      }
       _walk.yes
     },
     LiteralPattern { value } => {
@@ -1184,7 +1286,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     match contract.form {
       Requires { condition } => if place < layout.contracts.len() {
         goal := eval(mut _walk, mut callee, condition, layout.contracts[place])
-        oblige(mut _walk, _frame, CalleeRequires { callee: name }, node, goal, None)
+        oblige(mut _walk, Frame { ..._frame, facts: _frame.facts + callee.facts }, CalleeRequires { callee: name }, node, goal, None)
       },
       _ => (),
     }
@@ -1449,7 +1551,16 @@ fn eval(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start: Int
   match _expression.form {
     Integer { value } => match value {
       Small(number) => integer(mut _walk.logic.terms, number),
-      _ => unread(mut _walk, _frame, _expression, node, "number"),
+      tree.Large(bytes) => {
+        mut number := 0
+        mut place := bytes.len() - 1
+        while place >= 0
+          decreases place + 1 {
+          number = number * 256 + bytes[place]
+          place -= 1
+        }
+        integer(mut _walk.logic.terms, number)
+      },
     },
     tree.Text { value } => {
       bytes := value.bytes()
@@ -1580,10 +1691,17 @@ fn eval(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start: Int
     FieldAccess { record, field } => {
       whole := eval(mut _walk, mut _frame, record, _start)
       match datatype_at(_walk, whole) {
-        Some(datatype) => if has_constructor(_walk, datatype, whole_constructor()) {
-          made(mut _walk, _frame, smt_terms.FieldOf { datatype, constructor: whole_constructor(), field: f"{field.id}" }, [whole], _expression, node)
-        } else {
-          unread(mut _walk, _frame, _expression, node, "field")
+        Some(datatype) => {
+          read := if has_constructor(_walk, datatype, whole_constructor()) {
+            made(mut _walk, _frame, smt_terms.FieldOf { datatype, constructor: whole_constructor(), field: f"{field.id}" }, [whole], _expression, node)
+          } else {
+            shared_field(mut _walk, _frame, datatype, f"{field.id}", whole, _expression, node)
+          }
+          match _expression._type {
+            Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, read),
+            None => (),
+          }
+          read
         },
         None => unread(mut _walk, _frame, _expression, node, "field"),
       }
@@ -1591,7 +1709,14 @@ fn eval(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start: Int
     TupleElement { tuple, index } => {
       whole := eval(mut _walk, mut _frame, tuple, _start)
       match datatype_at(_walk, whole) {
-        Some(datatype) => made(mut _walk, _frame, smt_terms.FieldOf { datatype, constructor: whole_constructor(), field: f"{index}" }, [whole], _expression, node),
+        Some(datatype) => {
+          read := made(mut _walk, _frame, smt_terms.FieldOf { datatype, constructor: whole_constructor(), field: f"{index}" }, [whole], _expression, node)
+          match _expression._type {
+            Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, read),
+            None => (),
+          }
+          read
+        },
         None => unread(mut _walk, _frame, _expression, node, "element"),
       }
     },
@@ -1778,6 +1903,31 @@ fn eval(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start: Int
     },
     _ => unread(mut _walk, _frame, _expression, node, form_name(_expression)),
   }
+}
+
+/// A field every member of a sum has (SPEC.md 3.4, `with`): the field of the member the value is made by. The unknown of its node when a member lacks the field.
+fn shared_field(mut _walk: Walk, _frame: Frame, _datatype: String, _field: String, _whole: Int, _expression: Expression, _node: Int) -> Int {
+  declaration := datatype_named(_walk.logic.terms, _datatype) or {
+    return unread(mut _walk, _frame, _expression, _node, "field")
+  }
+  if declaration.constructors.len() == 0 || !declaration.constructors.all(constructor -> constructor.fields.any(declared -> declared.name == _field)) {
+    return unread(mut _walk, _frame, _expression, _node, "field")
+  }
+  mut value := -1
+  for constructor in declaration.constructors {
+    read := apply(mut _walk.logic.terms, smt_terms.FieldOf { datatype: _datatype, constructor: constructor.name, field: _field }, [_whole]) except {
+      return unread(mut _walk, _frame, _expression, _node, "field")
+    }
+    if value < 0 {
+      value = read
+    } else {
+      is_made := apply(mut _walk.logic.terms, smt_terms.IsConstructor { datatype: _datatype, constructor: constructor.name }, [_whole]) except {
+        return unread(mut _walk, _frame, _expression, _node, "field")
+      }
+      value = chosen(mut _walk, _frame, is_made, read, value, _node)
+    }
+  }
+  value
 }
 
 /// The name of a form the encoder does not read, for what it reports.
@@ -2234,8 +2384,12 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   mut place := 0
   for parameter in signature.parameters {
     if place < layout.parameters.len() {
-      sort := sort_of(mut _walk.logic, parameter._type)
+      sort := sort_of(mut _walk.logic, own_type(_placed, parameter._type))
       value := fresh(mut _walk, frame, layout.parameters[place], "parameter", sort)
+      mut seen: List[String] = []
+      if holds_refined_parts(_walk, ExpressionNode(below_top(_walk, parameter._type)), mut seen) {
+        mut _walk.gaps.insert(value, "a parameter with refined or sized parts, known only where the code reads them")
+      }
       mut frame.env.insert(layout.parameters[place], value)
     }
     place += 1

@@ -461,6 +461,13 @@ pub fn runtime_remove_file(_path: s64) -> s64 {
   strata_remove_file(_path)
 }
 
+extern c fn strata_rename_file(_from: s64, _to: s64) -> s64
+
+/// 1, or 0 when the file can't be put in the other's place.
+pub fn runtime_rename_file(_from: s64, _to: s64) -> s64 {
+  strata_rename_file(_from, _to)
+}
+
 extern c fn strata_make_folder(_path: s64) -> s64
 
 /// Makes a folder and the missing ones above it: 1, or 0.

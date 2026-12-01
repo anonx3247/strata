@@ -3,18 +3,7 @@
 //! way a package is written (section 14.3): every file whole, beside the old
 //! one, then renamed into place.
 
-use core.interim.{
-  read_file,
-  read_bytes,
-  write_bytes,
-  write_file,
-  list_folder,
-  is_folder,
-  file_exists,
-  remove_file,
-  make_folder,
-  run_program,
-}
+use std.fs.{Files}
 
 use tree.{ModulePath}
 
@@ -45,18 +34,18 @@ pub type PackageFiles = {
 
 /// The package in `folder`: named `name`, or else by its strata.toml. An
 /// edit that stopped half-way is finished or undone first.
-pub fn read_files(_folder: String, _name: Option[String]) -> Result[PackageFiles, String] {
+pub fn read_files(_folder: String, _name: Option[String], cap disk: Files) -> Result[PackageFiles, String] {
   package := _name or {
-    match read_file(_folder + "/strata.toml") {
+    match disk.read(_folder + "/strata.toml") {
       Ok(toml) => package_name(toml) or {
         return Err(_folder + "/strata.toml: no `name = \"…\"`")
       },
-      Err(problem) => return Err(_folder + "/strata.toml: " + problem),
+      Err(problem) => return Err(_folder + "/strata.toml: " + problem.message),
     }
   }
-  settle_journal(_folder)!
+  settle_journal(_folder, cap disk)!
   mut files := PackageFiles { name: package, folder: _folder, stored: [], texts: [] }
-  read_folder(_folder, [], 16, mut files)!
+  read_folder(_folder, [], 16, mut files, cap disk)!
   Ok(files)
 }
 
@@ -67,32 +56,33 @@ fn read_folder(
   _inside: List[String],
   _depth: Int,
   mut _files: PackageFiles,
+  cap disk: Files,
 ) -> Result[(), String] {
-  names := list_folder(_folder) except problem {
-    return Err(_folder + ": " + problem)
+  names := disk.list(_folder) except problem {
+    return Err(_folder + ": " + problem.message)
   }
   for name in names {
     file := _folder + "/" + name
     if starts_with(name, ".") {
       continue
     }
-    if is_folder(file) {
+    if disk.is_folder(file) {
       if contains(names, name + ".strata") || contains(names, name + ".st") {
         return Err(f"{file}: a module `{name}` beside a folder `{name}`: the folder's own module is `{name}/module.strata`")
       }
-      if _depth > 0 && !file_exists(file + "/strata.toml") {
-        read_folder(file, _inside + [name], _depth - 1, mut _files)!
+      if _depth > 0 && !disk.exists(file + "/strata.toml") {
+        read_folder(file, _inside + [name], _depth - 1, mut _files, cap disk)!
       }
     } else if ends_with(name, ".strata") {
       path := ModulePath {
         package: _files.name,
         path: module_path(_inside, slice(name, 0, byte_len(name) - 7)),
       }
-      mut _files.stored.push(read_module_file(file, path)!)
+      mut _files.stored.push(read_module_file(file, path, cap disk)!)
     } else if ends_with(name, ".st") {
       stem := slice(name, 0, byte_len(name) - 3)
       if !contains(names, stem + ".strata") {
-        match read_file(file) {
+        match disk.read(file) {
           Ok(text) => mut _files.texts.push(
             SourceModule {
               path: ModulePath { package: _files.name, path: module_path(_inside, stem) },
@@ -101,7 +91,7 @@ fn read_folder(
               text,
             },
           ),
-          Err(problem) => return Err(file + ": " + problem),
+          Err(problem) => return Err(file + ": " + problem.message),
         }
       }
     }
@@ -121,9 +111,9 @@ fn module_path(_inside: List[String], _stem: String) -> List[String] {
 }
 
 /// The module a module file holds, read at `path`.
-pub fn read_module_file(_file: String, _path: ModulePath) -> Result[ModuleFile, String] {
-  given := read_bytes(_file) except problem {
-    return Err(_file + ": " + problem)
+pub fn read_module_file(_file: String, _path: ModulePath, cap disk: Files) -> Result[ModuleFile, String] {
+  given := disk.read_bytes(_file) except problem {
+    return Err(_file + ": " + problem.message)
   }
   mut bytes: List[Int] = []
   for byte in given {
@@ -138,11 +128,11 @@ pub fn read_module_file(_file: String, _path: ModulePath) -> Result[ModuleFile, 
 /// The file of a module of the package in `folder`: `NAME.strata`, or
 /// `module.strata` in the folder of its name when there is one, and for the
 /// package's root module.
-pub fn module_file(_folder: String, _path: ModulePath) -> String {
+pub fn module_file(_folder: String, _path: ModulePath, cap disk: Files) -> String {
   own := _folder + "/" + join(_path.path, "/")
   if len(_path.path) == 0 {
     _folder + "/module.strata"
-  } else if is_folder(own) {
+  } else if disk.is_folder(own) {
     own + "/module.strata"
   } else {
     own + ".strata"
@@ -176,13 +166,14 @@ pub fn write_modules(
   _folder: String,
   _modules: List[StoredModule],
   _removed: List[String],
+  cap disk: Files,
 ) -> Result[(), String] {
   all := encoded(_modules)!
   mut files: List[String] = []
   mut index := 0
   for stored in _modules {
-    file := module_file(_folder, stored.path)
-    make_folders_of(file)!
+    file := module_file(_folder, stored.path, cap disk)
+    make_folders_of(file, cap disk)!
     mut content: List[u8] = []
     for byte in get(all, index) or [] {
       match u8(byte) {
@@ -190,20 +181,20 @@ pub fn write_modules(
         Err(_) => (),
       }
     }
-    match write_bytes(file + ".new", content) {
+    match disk.write_bytes(file + ".new", content) {
       Ok(_) => mut files.push(file),
       Err(problem) => {
-        discard(files)
-        return Err(file + ".new: " + problem)
+        discard(files, cap disk)
+        return Err(file + ".new: " + problem.message)
       },
     }
     index += 1
   }
-  match make_folder(_folder + "/.strata") {
+  match disk.make_folder(_folder + "/.strata") {
     Ok(_) => (),
     Err(problem) => {
-      discard(files)
-      return Err(_folder + "/.strata: " + problem)
+      discard(files, cap disk)
+      return Err(_folder + "/.strata: " + problem.message)
     },
   }
   mut lines: List[String] = []
@@ -213,20 +204,20 @@ pub fn write_modules(
   for file in _removed {
     mut lines.push("remove " + file)
   }
-  match write_file(journal_file(_folder), join(lines, "\n") + "\n") {
+  match disk.write(journal_file(_folder), join(lines, "\n") + "\n") {
     Ok(_) => (),
     Err(problem) => {
-      discard(files)
-      return Err(journal_file(_folder) + ": " + problem)
+      discard(files, cap disk)
+      return Err(journal_file(_folder) + ": " + problem.message)
     },
   }
-  settle_journal(_folder)
+  settle_journal(_folder, cap disk)
 }
 
 /// Removes the new files of a write that stops before its journal.
-fn discard(_files: List[String]) {
+fn discard(_files: List[String], cap disk: Files) {
   for file in _files {
-    match remove_file(file + ".new") {
+    match disk.remove(file + ".new") {
       Ok(_) => (),
       Err(_) => (),
     }
@@ -234,7 +225,7 @@ fn discard(_files: List[String]) {
 }
 
 /// Makes the folders a file's path names.
-fn make_folders_of(_file: String) -> Result[(), String] {
+fn make_folders_of(_file: String, cap disk: Files) -> Result[(), String] {
   mut end := byte_len(_file)
   while end > 0 && Int(byte_at(_file, end - 1)) != 47 {
     end -= 1
@@ -243,55 +234,51 @@ fn make_folders_of(_file: String) -> Result[(), String] {
     return Ok(())
   }
   folder := slice(_file, 0, end - 1)
-  if is_folder(folder) {
+  if disk.is_folder(folder) {
     return Ok(())
   }
-  match make_folder(folder) {
+  match disk.make_folder(folder) {
     Ok(_) => Ok(()),
-    Err(problem) => Err(folder + ": " + problem),
+    Err(problem) => Err(folder + ": " + problem.message),
   }
 }
 
 /// Finishes the write a journal lists, then removes the journal; with no
 /// journal, nothing.
-pub fn settle_journal(_folder: String) -> Result[(), String] {
+pub fn settle_journal(_folder: String, cap disk: Files) -> Result[(), String] {
   journal := journal_file(_folder)
-  if !file_exists(journal) {
+  if !disk.exists(journal) {
     return Ok(())
   }
-  text := read_file(journal) except problem {
-    return Err(journal + ": " + problem)
+  text := disk.read(journal) except problem {
+    return Err(journal + ": " + problem.message)
   }
   for line in split(text, "\n") {
     if starts_with(line, "write ") {
       file := slice(line, 6, byte_len(line))
-      if file_exists(file + ".new") {
-        renamed(file + ".new", file)!
+      if disk.exists(file + ".new") {
+        renamed(file + ".new", file, cap disk)!
       }
     } else if starts_with(line, "remove ") {
       file := slice(line, 7, byte_len(line))
-      if file_exists(file) {
-        match remove_file(file) {
+      if disk.exists(file) {
+        match disk.remove(file) {
           Ok(_) => (),
-          Err(problem) => return Err(file + ": " + problem),
+          Err(problem) => return Err(file + ": " + problem.message),
         }
       }
     }
   }
-  match remove_file(journal) {
+  match disk.remove(journal) {
     Ok(_) => Ok(()),
-    Err(problem) => Err(journal + ": " + problem),
+    Err(problem) => Err(journal + ": " + problem.message),
   }
 }
 
 /// Renames a file over another, in one step.
-fn renamed(_from: String, _to: String) -> Result[(), String] {
-  match run_program("/bin/mv", ["-f", _from, _to], "") {
-    Ok(finished) => if finished.0 == 0 {
-      Ok(())
-    } else {
-      Err(_to + ": " + finished.2)
-    },
-    Err(problem) => Err(_to + ": " + problem),
+fn renamed(_from: String, _to: String, cap disk: Files) -> Result[(), String] {
+  match disk.rename(_from, _to) {
+    Ok(_) => Ok(()),
+    Err(problem) => Err(problem.message),
   }
 }

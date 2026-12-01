@@ -2,15 +2,9 @@
 //! 3.1, 4.7, 14.3), stated, and run over small packages and the accepted
 //! samples, each stored in a folder under `.next/laws`.
 
-use core.interim.{
-  print_line,
-  read_bytes,
-  write_file,
-  make_folder,
-  file_exists,
-  remove_file,
-  list_folder,
-}
+use std.io.{Console}
+
+use std.fs.{Files}
 
 use tree.{ModulePath, Id, Key}
 
@@ -52,17 +46,18 @@ law refused_edit_writes_nothing(
   _dependencies: List[Package],
   _seed: String,
   _before: PackageFiles,
+  cap disk: Files,
 )
-  requires read_files(_folder, None) == Ok(_before)
-    && edit(_folder, None, _changes, _dependencies, _seed) is Err(_)
-  holds read_files(_folder, None) == Ok(_before)
+  requires read_files(_folder, None, cap disk) == Ok(_before)
+    && edit(_folder, None, _changes, _dependencies, _seed, cap disk) is Err(_)
+  holds read_files(_folder, None, cap disk) == Ok(_before)
 
 /// The module a module file holds once written, read back.
-pub fn read_back(_folder: String, _module: StoredModule) -> Option[StoredModule] {
-  write_modules(_folder, [_module], []) except {
+pub fn read_back(_folder: String, _module: StoredModule, cap disk: Files) -> Option[StoredModule] {
+  write_modules(_folder, [_module], [], cap disk) except {
     return None
   }
-  match read_module_file(module_file(_folder, _module.path), _module.path) {
+  match read_module_file(module_file(_folder, _module.path, cap disk), _module.path, cap disk) {
     Ok(read) => Some(read.stored),
     Err(_) => None,
   }
@@ -70,9 +65,9 @@ pub fn read_back(_folder: String, _module: StoredModule) -> Option[StoredModule]
 
 /// SPEC.md 4.11, `decode_encode`, through the file system:
 /// decode(read(write(encode(m)))) == m.
-law a_written_module_file_is_read_back_as_its_module(_folder: String, _module: StoredModule)
-  requires write_modules(_folder, [_module], []) is Ok(_)
-  holds read_back(_folder, _module) == Some(_module)
+law a_written_module_file_is_read_back_as_its_module(_folder: String, _module: StoredModule, cap disk: Files)
+  requires write_modules(_folder, [_module], [], cap disk) is Ok(_)
+  holds read_back(_folder, _module, cap disk) == Some(_module)
 
 /// A stored module printed, read and elaborated into its place again.
 pub fn elaborated_again(
@@ -208,17 +203,17 @@ pub fn planned_removals(
 }
 
 /// A folder under `.next/laws` holding an empty package of that name.
-fn empty_package(_name: String) -> String {
+fn empty_package(_name: String, cap disk: Files) -> String {
   folder := ".next/laws/" + _name
-  _ := make_folder(".next")
-  _ := make_folder(".next/laws")
-  _ := make_folder(folder)
-  for name in list_folder(folder) except [] {
+  _ := disk.make_folder(".next")
+  _ := disk.make_folder(".next/laws")
+  _ := disk.make_folder(folder)
+  for name in disk.list(folder) except [] {
     if ends_with(name, ".strata") || ends_with(name, ".st") || ends_with(name, ".new") {
-      _ := remove_file(folder + "/" + name)
+      _ := disk.remove(folder + "/" + name)
     }
   }
-  _ := write_file(folder + "/strata.toml", f"name = \"{_name}\"\n")
+  _ := disk.write(folder + "/strata.toml", f"name = \"{_name}\"\n")
   folder
 }
 
@@ -239,28 +234,28 @@ fn alone_text() -> String {
 }
 
 /// The bytes of a file, empty when it can't be read.
-fn bytes_of(_file: String) -> List[u8] {
-  read_bytes(_file) except []
+fn bytes_of(_file: String, cap disk: Files) -> List[u8] {
+  disk.read_bytes(_file) except []
 }
 
 /// Stores the three modules of the laws' package, each by an edit.
-fn stored_shapes(_name: String, _core: Package) -> String {
-  folder := empty_package(_name)
-  _ := edit(folder, None, [Change { module: at(_name, "shapes"), text: shapes_text(), removals: [] }], [_core], "")
-  _ := edit(folder, None, [Change { module: at(_name, "user"), text: user_text(), removals: [] }], [_core], "")
-  _ := edit(folder, None, [Change { module: at(_name, "alone"), text: alone_text(), removals: [] }], [_core], "")
+fn stored_shapes(_name: String, _core: Package, cap disk: Files) -> String {
+  folder := empty_package(_name, cap disk)
+  _ := edit(folder, None, [Change { module: at(_name, "shapes"), text: shapes_text(), removals: [] }], [_core], "", cap disk)
+  _ := edit(folder, None, [Change { module: at(_name, "user"), text: user_text(), removals: [] }], [_core], "", cap disk)
+  _ := edit(folder, None, [Change { module: at(_name, "alone"), text: alone_text(), removals: [] }], [_core], "", cap disk)
   folder
 }
 
 /// a module's text given back to edit is the module, every id kept
-test a_modules_text_given_back_to_edit_is_the_module_every_id_kept {
+test a_modules_text_given_back_to_edit_is_the_module_every_id_kept(cap console: Console, cap disk: Files) {
   core := stored_core() except {
     assert false
     return ()
   }
-  folder := stored_shapes("round", core)
-  files := read_files(folder, None) except problem {
-    print_line(problem)
+  folder := stored_shapes("round", core, cap disk)
+  files := read_files(folder, None, cap disk) except problem {
+    console.print(problem)
     assert false
     return ()
   }
@@ -268,14 +263,14 @@ test a_modules_text_given_back_to_edit_is_the_module_every_id_kept {
   for file in files.stored {
     again := stored_again(files, [core], file.stored.path)
     if again != Some(file.stored) {
-      print_line(f"{file.file}: its text given back is another module")
+      console.print(f"{file.file}: its text given back is another module")
     }
     assert again == Some(file.stored)
   }
 }
 
 /// the accepted samples, stored, read back from their text as themselves
-test the_accepted_samples_stored_read_back_from_their_text_as_themselves {
+test the_accepted_samples_stored_read_back_from_their_text_as_themselves(cap console: Console, cap disk: Files) {
   core := stored_core() except {
     assert false
     return ()
@@ -283,19 +278,19 @@ test the_accepted_samples_stored_read_back_from_their_text_as_themselves {
   mut seen := 0
   mut same := 0
   for source in sources_in("../elaborate_samples/accepted") {
-    folder := empty_package("sample")
+    folder := empty_package("sample", cap disk)
     path := at("sample", "main")
-    match edit(folder, None, [Change { module: path, text: source.text, removals: [] }], [core], "") {
+    match edit(folder, None, [Change { module: path, text: source.text, removals: [] }], [core], "", cap disk) {
       Ok(_) => {
         seen += 1
-        files := read_files(folder, None) except {
+        files := read_files(folder, None, cap disk) except {
           assert false
           return ()
         }
         if stored_again(files, [core], path) == stored_at(files, path) {
           same += 1
         } else {
-          print_line(f"{join(source.path, ".")}: its text given back is another module")
+          console.print(f"{join(source.path, ".")}: its text given back is another module")
         }
       },
       Err(_) => (),
@@ -306,14 +301,14 @@ test the_accepted_samples_stored_read_back_from_their_text_as_themselves {
 }
 
 /// an edit that renames nothing keeps every id; a new name draws one; a removal is reported
-test an_edit_keeps_ids_draws_new_ones_and_reports_removals {
+test an_edit_keeps_ids_draws_new_ones_and_reports_removals(cap console: Console, cap disk: Files) {
   core := stored_core() except {
     assert false
     return ()
   }
-  folder := stored_shapes("kept", core)
+  folder := stored_shapes("kept", core, cap disk)
   path := at("kept", "shapes")
-  before := read_files(folder, None) except {
+  before := read_files(folder, None, cap disk) except {
     assert false
     return ()
   }
@@ -322,15 +317,15 @@ test an_edit_keeps_ids_draws_new_ones_and_reports_removals {
     return ()
   }
   changed := "/// The area of a shape, more or less.\npub fn area(_shape: Shape) -> Int {\n  match _shape {\n    Circle { radius } => 3 * radius * radius + 0,\n    Square { side } => side * side,\n  }\n}\n\nfn added(_value: Int) -> Int {\n  helper(_value)\n}\n"
-  planned := edit(folder, None, [Change { module: path, text: changed, removals: [] }], [core], "") except messages {
+  planned := edit(folder, None, [Change { module: path, text: changed, removals: [] }], [core], "", cap disk) except messages {
     for message in messages {
-      print_line(message)
+      console.print(message)
     }
     assert false
     return ()
   }
   assert planned.removed == []
-  after := read_files(folder, None) except {
+  after := read_files(folder, None, cap disk) except {
     assert false
     return ()
   }
@@ -345,13 +340,13 @@ test an_edit_keeps_ids_draws_new_ones_and_reports_removals {
       assert !earlier.module.names.contains(id)
     }
   }
-  gone := edit(folder, None, [Change { module: path, text: "", removals: ["added"] }], [core], "") except {
+  gone := edit(folder, None, [Change { module: path, text: "", removals: ["added"] }], [core], "", cap disk) except {
     assert false
     return ()
   }
   assert len(gone.removed) >= 1
   assert contains(gone.removed, "shapes: added")
-  last := read_files(folder, None) except {
+  last := read_files(folder, None, cap disk) except {
     assert false
     return ()
   }
@@ -360,40 +355,40 @@ test an_edit_keeps_ids_draws_new_ones_and_reports_removals {
 }
 
 /// a refused edit writes nothing
-test a_refused_edit_writes_nothing {
+test a_refused_edit_writes_nothing(cap disk: Files) {
   core := stored_core() except {
     assert false
     return ()
   }
-  folder := stored_shapes("refused", core)
+  folder := stored_shapes("refused", core, cap disk)
   path := at("refused", "shapes")
-  file := module_file(folder, path)
-  user := module_file(folder, at("refused", "user"))
-  before := bytes_of(file)
-  user_before := bytes_of(user)
+  file := module_file(folder, path, cap disk)
+  user := module_file(folder, at("refused", "user"), cap disk)
+  before := bytes_of(file, cap disk)
+  user_before := bytes_of(user, cap disk)
   assert len(before) > 52
-  wrong_type := edit(folder, None, [Change { module: path, text: "pub fn area(_shape: Shape) -> Int {\n  \"no\"\n}\n", removals: [] }], [core], "")
+  wrong_type := edit(folder, None, [Change { module: path, text: "pub fn area(_shape: Shape) -> Int {\n  \"no\"\n}\n", removals: [] }], [core], "", cap disk)
   assert wrong_type is Err(_)
-  breaks_user := edit(folder, None, [Change { module: path, text: "", removals: ["area"] }], [core], "")
+  breaks_user := edit(folder, None, [Change { module: path, text: "", removals: ["area"] }], [core], "", cap disk)
   assert breaks_user is Err(_)
-  unread := edit(folder, None, [Change { module: path, text: "pub fn (", removals: [] }], [core], "")
+  unread := edit(folder, None, [Change { module: path, text: "pub fn (", removals: [] }], [core], "", cap disk)
   assert unread is Err(_)
-  missing := edit(folder, None, [Change { module: path, text: "", removals: ["no_such_name"] }], [core], "")
+  missing := edit(folder, None, [Change { module: path, text: "", removals: ["no_such_name"] }], [core], "", cap disk)
   assert missing is Err(_)
-  assert bytes_of(file) == before
-  assert bytes_of(user) == user_before
-  assert !file_exists(file + ".new")
-  assert !file_exists(folder + "/.strata/edit.journal")
+  assert bytes_of(file, cap disk) == before
+  assert bytes_of(user, cap disk) == user_before
+  assert !disk.exists(file + ".new")
+  assert !disk.exists(folder + "/.strata/edit.journal")
 }
 
 /// a stamp that holds stands; a change to an interface checks its users again, and no other module
-test a_stamp_that_holds_stands_and_a_changed_interface_checks_its_users_again {
+test a_stamp_that_holds_stands_and_a_changed_interface_checks_its_users_again(cap console: Console, cap disk: Files) {
   core := stored_core() except {
     assert false
     return ()
   }
-  folder := stored_shapes("stamps", core)
-  files := read_files(folder, None) except {
+  folder := stored_shapes("stamps", core, cap disk)
+  files := read_files(folder, None, cap disk) except {
     assert false
     return ()
   }
@@ -404,22 +399,22 @@ test a_stamp_that_holds_stands_and_a_changed_interface_checks_its_users_again {
   assert stale_modules(files, loaded, [core]) == []
   assert check_package(files, [core], false) == Ok(0)
   assert check_package(files, [core], true) == Ok(3)
-  alone := module_file(folder, at("stamps", "alone"))
-  user := module_file(folder, at("stamps", "user"))
-  alone_before := bytes_of(alone)
-  user_before := bytes_of(user)
+  alone := module_file(folder, at("stamps", "alone"), cap disk)
+  user := module_file(folder, at("stamps", "user"), cap disk)
+  alone_before := bytes_of(alone, cap disk)
+  user_before := bytes_of(user, cap disk)
   wider := "/// The area of a shape.\npub fn area(_shape: Shape, _scale: Int = 1) -> Int {\n  match _shape {\n    Circle { radius } => 3 * radius * radius * _scale,\n    Square { side } => side * side * _scale,\n  }\n}\n"
-  planned := edit(folder, None, [Change { module: at("stamps", "shapes"), text: wider, removals: [] }], [core], "") except messages {
+  planned := edit(folder, None, [Change { module: at("stamps", "shapes"), text: wider, removals: [] }], [core], "", cap disk) except messages {
     for message in messages {
-      print_line(message)
+      console.print(message)
     }
     assert false
     return ()
   }
   assert planned.checked_again == [at("stamps", "user")]
-  assert bytes_of(alone) == alone_before
-  assert bytes_of(user) != user_before
-  again := read_files(folder, None) except {
+  assert bytes_of(alone, cap disk) == alone_before
+  assert bytes_of(user, cap disk) != user_before
+  again := read_files(folder, None, cap disk) except {
     assert false
     return ()
   }
@@ -427,35 +422,35 @@ test a_stamp_that_holds_stands_and_a_changed_interface_checks_its_users_again {
 }
 
 /// a module file written is read back as the module stored
-test a_module_file_written_is_read_back_as_the_module_stored {
+test a_module_file_written_is_read_back_as_the_module_stored(cap console: Console, cap disk: Files) {
   core := stored_core() except {
     assert false
     return ()
   }
-  folder := empty_package("files")
+  folder := empty_package("files", cap disk)
   path := at("files", "shapes")
-  planned := edit(folder, None, [Change { module: path, text: shapes_text(), removals: [] }], [core], "") except {
+  planned := edit(folder, None, [Change { module: path, text: shapes_text(), removals: [] }], [core], "", cap disk) except {
     assert false
     return ()
   }
   assert len(planned.modules) == 1
   for stored in planned.modules {
-    match read_module_file(module_file(folder, stored.path), stored.path) {
+    match read_module_file(module_file(folder, stored.path, cap disk), stored.path, cap disk) {
       Ok(read) => {
         assert read.stored == stored
       },
       Err(problem) => {
-        print_line(problem)
+        console.print(problem)
         assert false
       },
     }
   }
-  assert !file_exists(module_file(folder, path) + ".new")
-  assert !file_exists(folder + "/.strata/edit.journal")
+  assert !disk.exists(module_file(folder, path, cap disk) + ".new")
+  assert !disk.exists(folder + "/.strata/edit.journal")
 }
 
 /// a stored module of the compiler, printed, read and elaborated into its place, is itself
-test the_compilers_own_modules_elaborated_into_their_place_are_themselves {
+test the_compilers_own_modules_elaborated_into_their_place_are_themselves(cap console: Console) {
   core := stored_core() except {
     assert false
     return ()
@@ -470,7 +465,7 @@ test the_compilers_own_modules_elaborated_into_their_place_are_themselves {
   assert len(sources) == len(wanted)
   compiler := elaborate_sources("compiler", sources, [core]) except problems {
     for problem in problems {
-      print_line(problem)
+      console.print(problem)
     }
     assert false
     return ()
@@ -484,20 +479,20 @@ test the_compilers_own_modules_elaborated_into_their_place_are_themselves {
     }
     again := elaborated_again(member, others, [core])
     if again != Some(member) {
-      print_line(f"{join(member.path.path, ".")}: elaborated into its place, it is another module")
+      console.print(f"{join(member.path.path, ".")}: elaborated into its place, it is another module")
     }
     assert again == Some(member)
   }
 }
 
 /// the samples stored, printed, read and elaborated into their place, are themselves
-test the_stored_samples_elaborated_into_their_place_are_themselves {
+test the_stored_samples_elaborated_into_their_place_are_themselves(cap disk: Files) {
   core := stored_core() except {
     assert false
     return ()
   }
-  folder := stored_shapes("into", core)
-  files := read_files(folder, None) except {
+  folder := stored_shapes("into", core, cap disk)
+  files := read_files(folder, None, cap disk) except {
     assert false
     return ()
   }
@@ -541,26 +536,26 @@ fn check_named(_files: PackageFiles, _path: ModulePath, _name: String) -> Option
 }
 
 /// an unfold is a dependency on a body: its stamp holds the callee's code hash, and a change to that body changes it; a plain call's does not
-test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface {
+test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface(cap console: Console, cap disk: Files) {
   core := stored_core() except {
     assert false
     return ()
   }
-  folder := empty_package("bodies")
+  folder := empty_package("bodies", cap disk)
   doubling := at("bodies", "doubling")
   proofs := at("bodies", "proofs")
-  _ := edit(folder, None, [Change { module: doubling, text: doubling_text(), removals: [] }], [core], "")
-  stored := edit(folder, None, [Change { module: proofs, text: proofs_text(), removals: [] }], [core], "")
+  _ := edit(folder, None, [Change { module: doubling, text: doubling_text(), removals: [] }], [core], "", cap disk)
+  stored := edit(folder, None, [Change { module: proofs, text: proofs_text(), removals: [] }], [core], "", cap disk)
   match stored {
     Ok(_) => (),
     Err(messages) => {
       for message in messages {
-        print_line(message)
+        console.print(message)
       }
     },
   }
   assert stored is Ok(_)
-  before := read_files(folder, None) except {
+  before := read_files(folder, None, cap disk) except {
     assert false
     return ()
   }
@@ -583,9 +578,9 @@ test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface {
   key := Key { module: doubling, id: double.id }
   assert law_check.dependencies.any(found -> found.key == key && found.on_body)
   assert call_check.dependencies.any(found -> found.key == key && !found.on_body)
-  changed := edit(folder, None, [Change { module: doubling, text: "pub fn double(_x: Int) -> Int {\n  2 * _x\n}\n", removals: [] }], [core], "")
+  changed := edit(folder, None, [Change { module: doubling, text: "pub fn double(_x: Int) -> Int {\n  2 * _x\n}\n", removals: [] }], [core], "", cap disk)
   assert changed is Ok(_)
-  after := read_files(folder, None) except {
+  after := read_files(folder, None, cap disk) except {
     assert false
     return ()
   }

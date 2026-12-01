@@ -3,11 +3,15 @@
 //! whole change is elaborated in memory with the modules that use it, each
 //! id kept by its name in its scope (3.1), and written only if it checks.
 
+use std.io.{Console}
+
+use std.fs.{Files}
+
+use std.process.{Process}
+
 use tree.{ModulePath, WholeModule, Names}
 
 use program.{WrittenPackage, WrittenPackageModule, Package, PackageModule, Problem}
-
-use core.interim.{print_line, print_error_line, read_file, run_program}
 
 use files.{SourceModule}
 
@@ -77,12 +81,13 @@ pub fn edit(
   _changes: List[Change],
   _dependencies: List[Package],
   _seed: String,
+  cap disk: Files,
 ) -> Result[Planned, List[String]] {
-  files := read_files(_folder, _name) except problem {
+  files := read_files(_folder, _name, cap disk) except problem {
     return Err([problem])
   }
   planned := plan(files, _changes, [], _dependencies, _seed)!
-  match write_modules(_folder, planned.modules, []) {
+  match write_modules(_folder, planned.modules, [], cap disk) {
     Ok(_) => Ok(planned),
     Err(problem) => Err([problem]),
   }
@@ -475,12 +480,12 @@ pub fn json_list(_texts: List[String]) -> String {
 
 /// Prints problems: each on standard error, or with `--json` as one object
 /// on standard output, with its file, line and column when it has them.
-pub fn say_problems(_messages: List[String], _json: Bool) {
+pub fn say_problems(_messages: List[String], _json: Bool, cap console: Console) {
   for message in _messages {
     if _json {
-      print_line(json_problem(message))
+      console.print(json_problem(message))
     } else {
-      print_error_line(message)
+      console.print_error(message)
     }
   }
 }
@@ -523,19 +528,19 @@ fn is_number(_text: String) -> Bool {
 }
 
 /// Says what an edit wrote, or why it was refused; the exit code.
-pub fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bool) -> Int {
+pub fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bool, cap console: Console, cap disk: Files) -> Int {
   match _result {
     Ok(planned) => {
       mut written: List[String] = []
       for stored in planned.modules {
-        mut written.push(module_file(_folder, stored.path))
+        mut written.push(module_file(_folder, stored.path, cap disk))
       }
       mut again: List[String] = []
       for path in planned.checked_again {
         mut again.push(dotted(path))
       }
       if _json {
-        print_line(
+        console.print(
           "{\"written\": "
             + json_list(written)
             + ", \"removed\": "
@@ -546,19 +551,19 @@ pub fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bo
         )
       } else {
         for file in written {
-          print_line("wrote " + file)
+          console.print("wrote " + file)
         }
         for place in planned.removed {
-          print_line("removed " + place)
+          console.print("removed " + place)
         }
         if len(again) > 0 {
-          print_line("checked again: " + join(again, ", "))
+          console.print("checked again: " + join(again, ", "))
         }
       }
       0
     },
     Err(messages) => {
-      say_problems(messages, _json)
+      say_problems(messages, _json, cap console)
       1
     },
   }
@@ -567,13 +572,13 @@ pub fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bo
 /// The seed new ids are drawn from: the one given (`--seed`, for tests and
 /// for builds that must give the same ids), else one drawn at random, so
 /// that two edits on two branches don't draw the same ids.
-pub fn seed_of(_given: Option[String]) -> String {
+pub fn seed_of(_given: Option[String], cap process: Process) -> String {
   match _given {
     Some(given) => given,
-    None => match run_program("od", ["-An", "-N8", "-tu8", "/dev/urandom"], "") {
+    None => match process.run("od", ["-An", "-N8", "-tu8", "/dev/urandom"], "") {
       Ok(finished) => {
-        drawn := trimmed(finished.1)
-        if finished.0 == 0 && drawn != "" {
+        drawn := trimmed(finished.output)
+        if finished.code == 0 && drawn != "" {
           "random:" + drawn
         } else {
           "random"
@@ -612,16 +617,18 @@ pub fn run_edit(
   _seed: String,
   _dependencies: List[Package],
   _json: Bool,
+  cap console: Console,
+  cap disk: Files,
 ) -> Int {
-  files := read_files(_folder, _name) except problem {
-    print_error_line(problem)
+  files := read_files(_folder, _name, cap disk) except problem {
+    console.print_error(problem)
     return 1
   }
   text := if len(_removals) > 0 {
     ""
   } else {
-    read_file("/dev/stdin") except problem {
-      print_error_line("next edit: the definitions are piped in: " + problem)
+    disk.read("/dev/stdin") except problem {
+      console.print_error("next edit: the definitions are piped in: " + problem.message)
       return 2
     }
   }
@@ -630,24 +637,26 @@ pub fn run_edit(
     text,
     removals: _removals,
   }
-  report(_folder, edit(_folder, _name, [change], _dependencies, _seed), _json)
+  report(_folder, edit(_folder, _name, [change], _dependencies, _seed, cap disk), _json, cap console, cap disk)
 }
 
 /// `next edit FOLDER MODULE [--rm NAME]… [--seed SEED] [--json] < text`.
-pub fn command(_options: Options) -> Int {
+pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
   module := get(_options.extras, 0) or {
-    return mistaken(["next edit: which module? `next edit FOLDER MODULE < text`"])
+    return mistaken(["next edit: which module? `next edit FOLDER MODULE < text`"], cap console)
   }
-  around := load_around(_options) except messages {
-    return failed(messages)
+  around := load_around(_options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
   }
   run_edit(
     _options.folder,
     around.name,
     module,
     _options.removals,
-    seed_of(_options.values.get("--seed")),
+    seed_of(_options.values.get("--seed"), cap process),
     around.packages,
     contains(_options.flags, "--json"),
+    cap console,
+    cap disk,
   )
 }

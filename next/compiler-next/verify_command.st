@@ -1,5 +1,11 @@
 //! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
 
+use std.fs.{Files}
+
+use std.process.{Process}
+
+use std.io.{Console}
+
 use core.interim.{print_line, print_error_line, run_program}
 
 use tree.{Key, Function, Extern, Impl, Requires, Ensures}
@@ -351,9 +357,9 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
 }
 
 /// `next verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.
-pub fn command(_options: command_line.Options) -> Int {
-  loaded := command_line.load(_options) except messages {
-    return command_line.failed(messages)
+pub fn command(_options: command_line.Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  loaded := command_line.load(_options, cap disk, cap process) except messages {
+    return command_line.failed(messages, cap console)
   }
   verify_packages(loaded.packages, _options.folder, _options.rest)
 }

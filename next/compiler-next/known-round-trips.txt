@@ -3,8 +3,3 @@
 # stored copies of check.sh's `store` step finds them; GAPS.md says why.
 compiler-next declare
 compiler-next verify
-core-next collections
-core-next interim
-std-next fs
-std-next io
-std-next process

@@ -207,7 +207,7 @@ fn model_of(_pieces: List[Listed]) -> Option[List[ModelValue]] {
     match piece {
       Group { items } => {
         name := head(piece)
-        is_model := items.len() == 0 || items.all(item -> head(item) == "define-fun" || head(item) == "declare-fun" || head(item) == "forall")
+        is_model := items.all(item -> item is Group { .. })
         if name != "error" && !name.starts_with(":") && is_model {
           mut values: List[ModelValue] = []
           for item in items {

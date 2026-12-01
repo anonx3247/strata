@@ -2,7 +2,11 @@
 //! level 2 is the text `edit` reads back; level 1 is each definition's
 //! interface, level 0 a map of names and kinds.
 
-use core.interim.{print_line, print_error_line}
+use std.io.{Console}
+
+use std.fs.{Files}
+
+use std.process.{Process}
 
 use tree.{
   Module,
@@ -51,6 +55,7 @@ pub fn run_view(
   _kinds: List[String],
   _settings: Settings,
   _json: Bool,
+  cap console: Console,
 ) -> Int {
   mut own := Package { name: "", modules: [] }
   for package in _program {
@@ -62,16 +67,16 @@ pub fn run_view(
       level := _level or 0
       for member in own.modules {
         if !_json && level == 0 {
-          print_line(dotted(member.path))
+          console.print(dotted(member.path))
         }
-        show_module(_program, member, level, _kinds, _settings, _json, true)
+        show_module(_program, member, level, _kinds, _settings, _json, true, cap console)
       }
       0
     },
     Some(selector) => {
       for member in own.modules {
         if dotted(member.path) == selector {
-          show_module(_program, member, _level or 2, _kinds, _settings, _json, false)
+          show_module(_program, member, _level or 2, _kinds, _settings, _json, false, cap console)
           return 0
         }
       }
@@ -83,7 +88,7 @@ pub fn run_view(
         }
       }
       if len(found) == 0 {
-        print_error_line(f"next view: `{selector}` names no module, definition, member or method of the package")
+        console.print_error(f"next view: `{selector}` names no module, definition, member or method of the package")
         return 2
       }
       for selected in found {
@@ -97,6 +102,7 @@ pub fn run_view(
             _settings,
             _json,
             false,
+            cap console,
           ),
           None => (),
         }
@@ -220,9 +226,10 @@ fn show_module(
   _settings: Settings,
   _json: Bool,
   _indented: Bool,
+  cap console: Console,
 ) {
   if _level >= 2 && len(_kinds) == 0 && !_json {
-    print_line(without_last_newline(print_module(_member, _program, _settings)))
+    console.print(without_last_newline(print_module(_member, _program, _settings)))
     return
   }
   world := names_world(_program)
@@ -230,9 +237,9 @@ fn show_module(
   for definition in _member.module.definitions {
     if len(_kinds) == 0 || contains(_kinds, kind_of(definition)) {
       if !first && _level >= 1 && !_json {
-        print_line("")
+        console.print("")
       }
-      show_definition(_program, _member, world, definition, _level, _settings, _json, _indented)
+      show_definition(_program, _member, world, definition, _level, _settings, _json, _indented, cap console)
       first = false
     }
   }
@@ -248,6 +255,7 @@ fn show_definition(
   _settings: Settings,
   _json: Bool,
   _indented: Bool,
+  cap console: Console,
 ) {
   name := definition_place(_member.path, _member.module, _world, _definition)
   kind := kind_of(_definition)
@@ -277,20 +285,20 @@ fn show_definition(
     if _level >= 1 {
       fields += ", \"text\": " + json_text(without_last_newline(text))
     }
-    print_line(fields + "}")
+    console.print(fields + "}")
   } else if _level <= 0 {
     line := if kind == "impl" {
       name
     } else {
       kind + " " + name
     }
-    print_line(if _indented {
+    console.print(if _indented {
       "  " + line
     } else {
       line
     })
   } else {
-    print_line(without_last_newline(text))
+    console.print(without_last_newline(text))
   }
 }
 
@@ -305,9 +313,9 @@ fn without_last_newline(_text: String) -> String {
 
 /// `next view FOLDER [SELECTOR] [-l LEVEL] [-k KINDS] [--json]` and the
 /// reader's settings as flags.
-pub fn command(_options: Options) -> Int {
-  loaded := load(_options) except messages {
-    return failed(messages)
+pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  loaded := load(_options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
   }
   run_view(
     loaded.packages,
@@ -316,5 +324,6 @@ pub fn command(_options: Options) -> Int {
     kinds_of(_options),
     settings_of(_options),
     contains(_options.flags, "--json"),
+    cap console,
   )
 }
