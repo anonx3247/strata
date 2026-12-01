@@ -32,6 +32,8 @@ use lab_backend.{emit, emit_tests}
 
 use backend.{build_llvm}
 
+use verify_command.{verify_packages}
+
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
 type Options = {
@@ -96,6 +98,9 @@ fn main() -> Int {
   }
   if options.command == "test" {
     return run_tests(options, loaded)
+  }
+  if options.command == "verify" {
+    return verify_packages(loaded.packages, options.folder, options.rest)
   }
   if options.backend == "llvm" && options.command != "test" && options.command != "dump" && options.command != "emit" {
     return build_through_llvm(options, loaded)
@@ -270,6 +275,8 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
       || argument == "--rm"
       || contains(valued_flags(), argument) {
       expecting = argument
+    } else if command == "verify" && folder != "" {
+      mut rest.push(argument)
     } else if starts_with(argument, "-") {
       if !contains(plain_flags(), argument) {
         return Err("no flag `" + argument + "`")
@@ -404,6 +411,9 @@ fn usage() -> String {
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",
       "  dump FOLDER -o OUT      write the stored packages as debug text",
+      "  verify FOLDER [SELECTOR] [--rung static|z3|kernel] [--require proven] [--assumed] [--times] [--scripts] [--z3 PATH]",
+      "                          prove the package's obligations, or those of the definitions SELECTOR names: a line",
+      "                          for each with its verdict and rung, then the count for each verdict",
       "",
       "  --json                  check, view, edit, store: results as JSON, one object a line",
       "  Exit codes: 0, 1 for problems found, 2 for a mistake in the command.",
@@ -423,6 +433,9 @@ fn load_dependencies(_options: Options) -> Result[Loaded, List[String]] {
   core := load_package(core_folder, Some("core"), [])!
   mut sources: List[SourcePackage] = [core.source]
   mut packages: List[Package] = [core.package]
+  if _options.command == "verify" && _options.folder == core_folder {
+    return Ok(Loaded { sources, packages })
+  }
   std_folder := _options.std or {
     environment_variable("NEXT_STD") or beside(core_folder, "std")
   }
@@ -430,6 +443,9 @@ fn load_dependencies(_options: Options) -> Result[Loaded, List[String]] {
     std_package := load_package(std_folder, Some("std"), packages)!
     mut sources.push(std_package.source)
     mut packages.push(std_package.package)
+    if _options.command == "verify" && _options.folder == std_folder {
+      return Ok(Loaded { sources, packages })
+    }
   }
   Ok(Loaded { sources, packages })
 }

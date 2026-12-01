@@ -7,6 +7,34 @@ pub fn word_of[T](_value: T) -> s64 { ?primitive }
 /// The value a word holds.
 pub fn value_of[T](_word: s64) -> T { ?primitive }
 
+/// One more holder of a value, written by hand: for a value stored in raw memory. The backend gives its code; compiled without counting it does nothing.
+pub fn retain[T](_value: T) {
+  _ := word_of(_value)
+}
+
+/// One holder fewer of a value, written by hand: for a value taken out of raw memory. The backend gives its code; compiled without counting it does nothing.
+pub fn release[T](_value: T) {
+  _ := word_of(_value)
+}
+
+/// Whether one place holds a value's block, so that it can be changed where it is. The backend gives its code; compiled without counting it is never so.
+pub fn held_once[T](_value: T) -> Bool {
+  word_of(_value) != word_of(_value)
+}
+
+/// The value a word holds, with the count the word came with: what the runtime just made, or what was taken out of raw memory. The backend gives its code.
+pub fn owned_of[T](_word: s64) -> T {
+  value_of(_word)
+}
+
+extern c fn strata_free(_block: s64) -> s64
+  requires _block != 0
+
+/// Gives back the memory of a block nothing holds.
+pub fn runtime_free(_block: s64) -> s64 {
+  strata_free(_block)
+}
+
 /// Whether two values of a type are equal: the type's `==`, which the backend finds for the type the code is compiled for.
 pub fn same_value[T](_left: T, _right: T) -> Bool { ?primitive }
 
@@ -33,7 +61,7 @@ extern c fn strata_allocate(_words: s64) -> s64
   requires _words >= 0
   ensures it != 0
 
-/// The address of `words` zeroed words, never freed.
+/// The address of a block of `words` zeroed words, held once.
 pub fn runtime_allocate(_words: s64) -> s64 {
   strata_allocate(_words)
 }
@@ -434,7 +462,7 @@ extern c fn strata_int_from_word(_value: s64, _signed: s64) -> s64
 
 /// The `Int` of a signed word.
 pub fn int_of(_word: s64) -> Int {
-  value_of(strata_int_from_word(_word, 1))
+  owned_of(strata_int_from_word(_word, 1))
 }
 
 extern c fn strata_int_text(_value: s64) -> s64

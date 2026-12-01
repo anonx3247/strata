@@ -1,0 +1,1 @@
+../compiler-next/static_rung.st

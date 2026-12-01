@@ -14,7 +14,9 @@ use elaborate.{elaborate_package}
 
 use dump.{lines_of}
 
-use kernel_translate.{KernelProven, KernelFailed, KernelUnknown, translator_for, prove_with, laws_of}
+use kernel_translate.{translator_for, prove_with, laws_of}
+
+use verdict.{Proven, FailedProof, Unknown, NotEncoded, verdict_text}
 
 use kernel_goals.{failures_of_all}
 
@@ -60,25 +62,32 @@ fn loaded(_folder: String) -> Result[List[Package], List[String]] {
 }
 
 /// Proves each law of the last package, and prints one line a law. Gives how many are not proven.
-fn proved(_packages: List[Package]) -> Int {
+fn proved(_packages: List[Package], _filter: String) -> Int {
   mut translator := translator_for(_packages) except error {
     print_error_line(f"{error.step}: {error.reason} ({error.goal})")
     return 1
   }
   mut open := 0
   for stated in laws_of(_packages[len(_packages) - 1]) {
+    if !contains(stated.0, _filter) {
+      continue
+    }
     match prove_with(mut translator, stated.1) {
-      KernelProven { basis } => if len(basis) == 0 {
+      Proven { core: basis, .. } => if len(basis) == 0 {
         print_line(f"proven [kernel]  {stated.0}")
       } else {
         print_line(f"proven [kernel, with {join(basis, ", ")}]  {stated.0}")
       },
-      KernelFailed { step, goal, reason } => {
+      FailedProof { step, goal, reason } => {
         print_line(f"failed proof     {stated.0}: at `{step}`: {reason}; goal {goal}")
         open += 1
       },
-      KernelUnknown { reason } => {
+      Unknown { reason: NotEncoded { reason } } => {
         print_line(f"unknown          {stated.0}: {reason}")
+        open += 1
+      },
+      other => {
+        print_line(f"unknown          {stated.0}: {verdict_text(other)}")
         open += 1
       },
     }
@@ -110,7 +119,7 @@ fn main() -> Int {
     return 0
   }
   if given[0] == "prove" {
-    return proved(packages)
+    return proved(packages, if len(given) > 2 { given[2] } else { "" })
   }
   print_error_line("kernel-check goals | kernel-check dump FOLDER NAME | kernel-check prove FOLDER")
   1

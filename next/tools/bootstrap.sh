@@ -11,7 +11,7 @@
 #   The LLVM texts of the two stages must be the same bytes. When the seed is
 #   an older compiler they may differ; then stage 3 (stage 2 builds it) must
 #   give stage 2's text.
-# Then the built compiler is copied over the seed. Heavy commands run under
+# The built compiler replaces the shared seed only with NEXT_UPDATE_SEED=1. Heavy commands run under
 # GUARD when there is one (NEXT_BUILD_MB is its cap for a build of the
 # compiler). Each step prints its time; its output is in next/target/logs.
 set -u
@@ -20,12 +20,17 @@ guard=${GUARD:-$root/.claude/guard.sh}
 [ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
 run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 
-seed=${NEXT_SEED:-$HOME/.cache/strata-next/seed}
+shared_seed=$HOME/.cache/strata-next/seed
+seed=${NEXT_SEED:-$shared_seed}
 cap=${NEXT_BUILD_MB:-4000}
 source="$root/next/compiler-next"
 target="$root/next/target"
 logs="$target/logs"
 mkdir -p "$logs" "$target/stage1" "$target/stage3"
+# A worktree's own last build is its seed, before the shared one.
+if [ -z "${NEXT_SEED:-}" ] && [ -x "$target/next" ]; then
+  cp "$target/next" "$target/own-seed" && seed="$target/own-seed"
+fi
 export STRATA_JOBS=${STRATA_JOBS:-4}
 
 # step NAME COMMAND…: runs the command, its output in the logs; prints the
@@ -80,5 +85,11 @@ else
     exit 1
   fi
 fi
-mkdir -p "$(dirname "$seed")" && cp "$target/next" "$seed"
-echo "built $target/next, now the seed too ($seed)"
+# The shared seed serves every worktree, so a branch's build never replaces
+# it: only NEXT_UPDATE_SEED=1 does (run from main after a merge).
+if [ "${NEXT_UPDATE_SEED:-0}" = 1 ]; then
+  mkdir -p "$(dirname "$shared_seed")" && cp "$target/next" "$shared_seed.new" && mv "$shared_seed.new" "$shared_seed"
+  echo "built $target/next, now the shared seed too ($shared_seed)"
+else
+  echo "built $target/next (the shared seed is unchanged; NEXT_UPDATE_SEED=1 replaces it)"
+fi

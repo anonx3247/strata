@@ -4,6 +4,8 @@ use tree.{Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern,
 
 use program.{Package}
 
+use verdict.{Verdict, Proven, FailedProof, Unknown, NotEncoded, Kernel}
+
 use walk.{Node, ExpressionNode, PatternNode, StatementNode, ParameterNode, TypeParameterNode, ContractNode, children, size}
 
 use lower_index.{Index, FunctionEntry, build_index, entry_of, name_of, key_text, module_text, head_key, core_key}
@@ -64,11 +66,6 @@ type Frame = {
   self_name: String,
 }
 
-/// What the kernel found for a law: the shape of the prover's `Verdict` (`Proven { rung: Kernel, core: basis, … }`, `FailedProof { step, goal }`, `Unknown`).
-pub type KernelVerdict =
-  | KernelProven { pub basis: List[String] }
-  | KernelFailed { pub step: String, pub goal: String, pub reason: String }
-  | KernelUnknown { pub reason: String }
 
 fn unsupported(_what: String) -> ProofError {
   ProofError { step: "translate", goal: "", reason: f"{_what} is not translated to the kernel yet" }
@@ -2208,25 +2205,25 @@ pub fn law_proven(mut _t: Translator, _key: Key) -> Result[Theorem, ProofError] 
 }
 
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
-pub fn prove_with(mut _t: Translator, _key: Key) -> KernelVerdict {
+pub fn prove_with(mut _t: Translator, _key: Key) -> Verdict {
   match law_proven(mut _t, _key) {
-    Ok(theorem) => KernelProven { basis: basis_of(theorem) },
+    Ok(theorem) => Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false },
     Err(error) => if error.step == "translate" {
-      KernelUnknown { reason: error.reason }
+      Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
-      KernelFailed { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
   }
 }
 
 /// The kernel's verdict on the law `key` of some stored packages, core among them.
-pub fn prove_by_kernel(_packages: List[Package], _key: Key) -> KernelVerdict {
+pub fn prove_by_kernel(_packages: List[Package], _key: Key) -> Verdict {
   match translator_for(_packages) {
     Ok(translator) => {
       mut started := translator
       prove_with(mut started, _key)
     },
-    Err(error) => KernelFailed { step: error.step, goal: error.goal, reason: error.reason },
+    Err(error) => FailedProof { step: error.step, goal: error.goal, reason: error.reason },
   }
 }
 
@@ -2259,5 +2256,5 @@ law proven_only_with_a_theorem(translator: Translator, key: Key)
   holds {
     mut started := translator
     verdict := prove_with(mut started, key)
-    !(verdict is KernelProven { .. }) || started.laws.contains(key_text(key))
+    !(verdict is Proven { .. }) || started.laws.contains(key_text(key))
   }
