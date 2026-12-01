@@ -69,6 +69,8 @@ typedef struct {
 struct Task;
 struct Message;
 struct Memo;
+struct Scope;
+static void shared_count(word value, word change);
 
 typedef struct {
   Heap *heap;
@@ -78,6 +80,8 @@ typedef struct {
   struct Memo *copy_memo;
   word copy_answer;
   int copy_frozen;
+  int sharing;
+  struct Scope *share_scope;
 } Now;
 
 static Heap main_heap;
@@ -291,6 +295,8 @@ static void list_sites(void) {
 #define CHUNK_WORDS ((size_t)1 << 20)
 #define IMMORTAL ((word)-1)
 #define FREED ((word)-2)
+// The count of a block a scope shares with its tasks (10.5): the tasks read it and count nothing; its own task counts it in the scope's table (tasks.c).
+#define SHARED ((word)-3)
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
 #define SIZE_MASK (((word)1 << 40) - 1)
@@ -405,11 +411,67 @@ static void report_memory(void) {
 
 // The count operations a program ran, when its LLVM text was built to count
 // them (next/tools/count-operations.sh): said with STRATA_COUNTS=1 beside the
-// blocks it allocated.
+// blocks it allocated. One operation in 61 is also charged to the routine it
+// is in, and a drop to the release routine of its value's type: the routines
+// that count most are listed.
 int64_t strata_counted_dups, strata_counted_drops;
+
+#define COUNT_PLACES 16384
+typedef struct {
+  void *routine;
+  int64_t dups, drops, released;
+} CountPlace;
+static CountPlace count_places[COUNT_PLACES];
+
+static CountPlace *count_place(void *address) {
+  Dl_info info;
+  void *routine = dladdr(address, &info) && info.dli_saddr ? info.dli_saddr : address;
+  size_t at = ((uintptr_t)routine >> 2) * 0x9E3779B97F4A7C15ull >> 20 & (COUNT_PLACES - 1);
+  while (count_places[at].routine && count_places[at].routine != routine) at = (at + 1) & (COUNT_PLACES - 1);
+  count_places[at].routine = routine;
+  return &count_places[at];
+}
+
+// What the counted `strata.dup` and `strata.drop` call for each operation on a block.
+void strata_count_dup(void) {
+  if (++strata_counted_dups % 61) return;
+  void *frames[3];
+  if (backtrace(frames, 3) == 3) count_place((char *)frames[2] - 1)->dups++;
+}
+
+void strata_count_drop(word release) {
+  if (++strata_counted_drops % 61) return;
+  void *frames[3];
+  if (backtrace(frames, 3) == 3) count_place((char *)frames[2] - 1)->drops++;
+  count_place((void *)release)->released++;
+}
+
+static void count_list(const char *title, int which) {
+  fprintf(stderr, "%s\n", title);
+  for (int rank = 0; rank < 12; rank++) {
+    CountPlace *best = NULL;
+    int64_t most = 0;
+    for (size_t at = 0; at < COUNT_PLACES; at++) {
+      int64_t count = which == 0 ? count_places[at].dups : which == 1 ? count_places[at].drops : count_places[at].released;
+      if (count > most) most = count, best = &count_places[at];
+    }
+    if (!best) break;
+    Dl_info info;
+    const char *name = dladdr(best->routine, &info) && info.dli_sname ? info.dli_sname : "?";
+    int64_t all = which == 0 ? strata_counted_dups : strata_counted_drops;
+    fprintf(stderr, "%12lld  %4.1f%%  %s\n", (long long)most * 61, all ? 100.0 * (double)most * 61 / (double)all : 0.0, name);
+    if (which == 0) best->dups = 0;
+    else if (which == 1) best->drops = 0;
+    else best->released = 0;
+  }
+}
 
 static void report_counts(void) {
   fprintf(stderr, "counts: %lld dups and %lld drops of blocks, %zu blocks allocated\n", (long long)strata_counted_dups, (long long)strata_counted_drops, main_heap.allocated_blocks + ended_allocated);
+  if (strata_counted_dups + strata_counted_drops < 6100) return;
+  count_list("the routines whose code dups most:", 0);
+  count_list("the routines whose code drops most:", 1);
+  count_list("the release routines the drops name most:", 2);
 }
 
 static void out_of_memory(void) {
@@ -553,6 +615,7 @@ void strata_dup(word value) {
   if (!is_block(value)) return;
   word *count = (word *)value - 1;
   if (*count > 0) ++*count;
+  else if (*count == SHARED) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
 }
 
@@ -565,7 +628,8 @@ word strata_release(word value) {
     return 0;
   }
   if (*count == 1) return 1;
-  if (*count != IMMORTAL) freed_block_used(value);
+  if (*count == SHARED) shared_count(value, -1);
+  else if (*count != IMMORTAL) freed_block_used(value);
   return 0;
 }
 

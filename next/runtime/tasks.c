@@ -64,6 +64,9 @@
 //   word strata_copy_found(void)      is the word to use
 //   word strata_copy_leaf(value)      the whole copy of a block that holds no other value
 //   word strata_copy_closure(value)   the whole copy of a closure, by its own copy routine
+//   word strata_share(value, copy, release)   for a capture whose type holds no channel's end and no function:
+//                                     inside a `spawn` its blocks are shared by the scope, not copied (10.5);
+//                                     anywhere else it is `copy(value)`
 //   word strata_move_leaf(value)      for the value of an `Owned` (10.7, to try): the block itself, moved to the
 //                                     message with no copy, when it has memory of its own and one holder; else a copy
 //
@@ -371,7 +374,21 @@ struct Scope {
   Task *waiter;
   int race, arms, winner, deadline_arm;
   int64_t deadline;
+  // the blocks it shares with its tasks (10.5), each with the count it had and has: only the scope's own task reads or changes these
+  struct SharedBlock *shared;
+  size_t shared_room, shared_count;
+  // the values a `spawn` gave to be shared: the scope holds each once more while it is open
+  struct SharedRoot *roots;
+  size_t root_room, root_count;
 };
+
+typedef struct SharedBlock {
+  word block, count;
+} SharedBlock;
+
+typedef struct SharedRoot {
+  word value, release;
+} SharedRoot;
 
 #define KEPT_STACKS 256
 
@@ -1206,13 +1223,110 @@ static void memo_add(Memo *memo, word from, word to) {
   memo->count++;
 }
 
+// ---- captures shared by the scope (10.5) ----
+// A value a `spawn` captures is not copied when its type holds no channel's
+// end and no function: the scope shares its blocks with its tasks. A shared
+// block's count word is SHARED: a task that is not the scope's own counts
+// nothing on it, so no two threads count it; the scope's task keeps the count
+// in the scope's table. Nothing changes a shared block where it is (it is not
+// held once), and the scope holds each shared value once more, so none is
+// freed while a task may read it. The scope's end puts the counts back.
+
+static size_t shared_slot(Scope *scope, word block) {
+  size_t at = ((uintptr_t)block >> 3) * 0x9E3779B97F4A7C15ull >> 20 & (scope->shared_room - 1);
+  while (scope->shared[at].block && scope->shared[at].block != block) at = (at + 1) & (scope->shared_room - 1);
+  return at;
+}
+
+static void shared_add(Scope *scope, word block, word count) {
+  if (scope->shared_count * 2 >= scope->shared_room) {
+    SharedBlock *old = scope->shared;
+    size_t old_room = scope->shared_room;
+    scope->shared_room = old_room ? old_room * 2 : 16;
+    scope->shared = calloc(scope->shared_room, sizeof *scope->shared);
+    for (size_t at = 0; at < old_room; at++) {
+      if (old[at].block) scope->shared[shared_slot(scope, old[at].block)] = old[at];
+    }
+    free(old);
+  }
+  size_t at = shared_slot(scope, block);
+  scope->shared[at].block = block;
+  scope->shared[at].count = count;
+  scope->shared_count++;
+}
+
+// The entry of a shared block in a scope the running task has open, or NULL: the task is not the one that counts it.
+static SharedBlock *shared_entry(word block) {
+  Task *me = me_now();
+  for (Scope *scope = me ? me->scopes : NULL; scope; scope = scope->outer) {
+    if (!scope->shared_room) continue;
+    size_t at = shared_slot(scope, block);
+    if (scope->shared[at].block) return &scope->shared[at];
+  }
+  return NULL;
+}
+
+// One holder more or fewer of a shared block: counted when the running task is the scope's own, nothing otherwise.
+static void shared_count(word value, word change) {
+  SharedBlock *entry = shared_entry(value);
+  if (entry && entry->count + change > 0) entry->count += change;
+}
+
+// The copy routine `routine` of a capture's type run on the capture, whose release routine is `release`: inside a
+// `spawn` the value's blocks are shared by the scope instead; anywhere else it is the copy.
+word strata_share(word value, word routine, word release) {
+  Now *n = now();
+  if (!n->share_scope || n->copy_frozen) return ((word (*)(word))routine)(value);
+  if (n->sharing) {
+    ((word (*)(word))routine)(value);
+    return value;
+  }
+  int was_shared = !is_block(value) || ((word *)value)[-1] == SHARED || ((word *)value)[-1] == IMMORTAL;
+  n->sharing = 1;
+  ((word (*)(word))routine)(value);
+  n->sharing = 0;
+  if (!was_shared && ((word *)value)[-1] == SHARED) {
+    Scope *scope = n->share_scope;
+    scope->shared[shared_slot(scope, value)].count++;
+    if (scope->root_count == scope->root_room) {
+      scope->root_room = scope->root_room ? scope->root_room * 2 : 8;
+      scope->roots = realloc(scope->roots, scope->root_room * sizeof *scope->roots);
+    }
+    scope->roots[scope->root_count++] = (SharedRoot){value, release};
+  }
+  return value;
+}
+
+// A scope's end: its shared blocks get their counts back, and the scope lets go of each value it held for its tasks.
+static void shared_restore(Scope *scope, int let_go) {
+  if (let_go) {
+    for (size_t at = 0; at < scope->shared_room; at++) {
+      if (scope->shared[at].block) ((word *)scope->shared[at].block)[-1] = scope->shared[at].count;
+    }
+    for (size_t at = 0; at < scope->root_count; at++) drop_by(scope->roots[at].value, scope->roots[at].release);
+  }
+  free(scope->shared);
+  free(scope->roots);
+  scope->shared = NULL;
+  scope->roots = NULL;
+  scope->shared_room = scope->shared_count = scope->root_room = scope->root_count = 0;
+}
+
 word strata_copy_start(word value) {
   Now *n = now();
   n->copy_answer = value;
   if (!is_block(value)) return 0;
   word *block = (word *)value;
   if (block[-1] == IMMORTAL) return 0;
-  if (block[-1] <= 0) freed_block_used(value);
+  if (n->sharing) {
+    // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
+    if (block[-1] == SHARED) return 0;
+    if (block[-1] <= 0) freed_block_used(value);
+    shared_add(n->share_scope, value, block[-1]);
+    block[-1] = SHARED;
+    return value;
+  }
+  if (block[-1] <= 0 && block[-1] != SHARED) freed_block_used(value);
   Memo *memo = n->copy_memo;
   if (memo && memo->room) {
     size_t slot = memo_slot(memo, value);
@@ -1794,6 +1908,7 @@ static void scope_drain(Task *me, Scope *scope) {
 
 // Frees a scope whose tasks have all ended: a value never taken is dropped, a value taken is let go of.
 static void scope_free(Task *me, Scope *scope) {
+  shared_restore(scope, !me->stopping);
   for (Task *task = scope->tasks; task;) {
     Task *next = task->scope_after;
     if (task->taken) drop_by(task->value, task->result_release);
@@ -1973,7 +2088,10 @@ word strata_task_spawn(word given, word closure, word result_copy, word result_r
   heap_start(task->heap, NULL, 256);
   task->heap_now = task->heap;
   task->ends.before = task->ends.after = &task->ends;
+  Now *sharer = now();
+  sharer->share_scope = scope;
   task->captures = message_of(closure, (word)strata_copy_closure, "`spawn`");
+  sharer->share_scope = NULL;
   task->result_copy = result_copy;
   task->result_release = result_release;
   task->on_panic = on_panic;

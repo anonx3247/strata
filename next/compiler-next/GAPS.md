@@ -39,7 +39,7 @@ What the commands do not do yet:
 Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lowering of `scope`, `spawn`, `await`, `select`, `race`, `arena` and `frozen`. What is not built, or built another way than the spec's words:
 
 - **Linux**: the epoll poller woken through an eventfd and the Linux signal contexts are written and were never compiled or run (no Linux at hand). The x86-64 switch routine ran every C test as a macOS x86-64 program; Linux on arm64 uses the routine macOS on arm64 does.
-- **Captures shared by the scope** (10.5): a capture is copied for its task, like any value. `frozen` is the one way to share.
+- **Captures shared by the scope** (10.5): a captured value whose type holds no channel's end, no function, no trait value and no `Owned` is shared by its scope, uncopied; any other is copied. Marking a value shared walks its blocks once for a scope.
 - **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere; its result, and every outer `mut` variable its body names (changed or not), is copied out at its end, and what the body made was let go of by the counts before its memory goes. There is no write barrier: no count of an outside block is ever owed by a block freed uncounted.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
 - **A `spawn` in a lambda's body** goes to the innermost scope its task has open when the lambda runs, not the scope it is written in.
