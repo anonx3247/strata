@@ -34,7 +34,8 @@ extern c fn strata_allocate(_words: s64) -> s64
   ensures it != 0
 
 /// The address of `words` zeroed words, never freed.
-pub fn runtime_allocate(_words: s64) -> s64 {
+pub fn runtime_allocate(_words: s64) -> s64
+  requires _words >= 0 {
   strata_allocate(_words)
 }
 
@@ -63,14 +64,16 @@ extern c fn strata_load(_address: s64, _offset: s64) -> s64
   requires _address != 0 && _offset >= 0
 
 /// The word at `address` plus `offset` words.
-pub fn runtime_load(_address: s64, _offset: s64) -> s64 {
+pub fn runtime_load(_address: s64, _offset: s64) -> s64
+  requires _address != 0 && _offset >= 0 {
   strata_load(_address, _offset)
 }
 
 extern c fn strata_store(_address: s64, _offset: s64, _value: s64) -> s64
   requires _address != 0 && _offset >= 0
 
-pub fn runtime_store(_address: s64, _offset: s64, _value: s64) -> s64 {
+pub fn runtime_store(_address: s64, _offset: s64, _value: s64) -> s64
+  requires _address != 0 && _offset >= 0 {
   strata_store(_address, _offset, _value)
 }
 
@@ -79,28 +82,32 @@ extern c fn strata_load_byte(_address: s64, _offset: s64) -> s64
   ensures 0 <= it && it <= 255
 
 /// The byte at `address` plus `offset` bytes.
-pub fn runtime_load_byte(_address: s64, _offset: s64) -> s64 {
+pub fn runtime_load_byte(_address: s64, _offset: s64) -> s64
+  requires _address != 0 && _offset >= 0 {
   strata_load_byte(_address, _offset)
 }
 
 extern c fn strata_store_byte(_address: s64, _offset: s64, _value: s64) -> s64
   requires _address != 0 && _offset >= 0 && 0 <= _value && _value <= 255
 
-pub fn runtime_store_byte(_address: s64, _offset: s64, _value: s64) -> s64 {
+pub fn runtime_store_byte(_address: s64, _offset: s64, _value: s64) -> s64
+  requires _address != 0 && _offset >= 0 && 0 <= _value && _value <= 255 {
   strata_store_byte(_address, _offset, _value)
 }
 
 extern c fn strata_copy_bytes(_to: s64, _from: s64, _count: s64) -> s64
   requires _count >= 0
 
-pub fn runtime_copy_bytes(_to: s64, _from: s64, _count: s64) -> s64 {
+pub fn runtime_copy_bytes(_to: s64, _from: s64, _count: s64) -> s64
+  requires _count >= 0 {
   strata_copy_bytes(_to, _from, _count)
 }
 
 extern c fn strata_copy_words(_to: s64, _from: s64, _count: s64) -> s64
   requires _count >= 0
 
-pub fn runtime_copy_words(_to: s64, _from: s64, _count: s64) -> s64 {
+pub fn runtime_copy_words(_to: s64, _from: s64, _count: s64) -> s64
+  requires _count >= 0 {
   strata_copy_words(_to, _from, _count)
 }
 
@@ -109,7 +116,8 @@ extern c fn strata_write(_descriptor: s64, _address: s64, _length: s64) -> s64
   ensures it <= _length
 
 /// Writes `length` bytes at `address` to a descriptor: the count written, or -1.
-pub fn runtime_write(_descriptor: s64, _address: s64, _length: s64) -> s64 {
+pub fn runtime_write(_descriptor: s64, _address: s64, _length: s64) -> s64
+  requires _length >= 0 {
   strata_write(_descriptor, _address, _length)
 }
 
@@ -260,7 +268,8 @@ extern c fn strata_text_new(_length: s64) -> s64
   ensures it != 0
 
 /// A new text of `length` zero bytes, to fill before anything reads it.
-pub fn runtime_text_new(_length: s64) -> s64 {
+pub fn runtime_text_new(_length: s64) -> s64
+  requires _length >= 0 {
   strata_text_new(_length)
 }
 
@@ -284,7 +293,8 @@ extern c fn strata_text_find(_text: s64, _part: s64, _from: s64) -> s64
   ensures it >= -1
 
 /// The offset of the first `part` in `text` at or after `from`, or -1.
-pub fn runtime_text_find(_text: s64, _part: s64, _from: s64) -> s64 {
+pub fn runtime_text_find(_text: s64, _part: s64, _from: s64) -> s64
+  requires _from >= 0 {
   strata_text_find(_text, _part, _from)
 }
 
@@ -326,7 +336,8 @@ pub fn runtime_argument_count() -> s64 {
 extern c fn strata_argument(_index: s64) -> s64
   requires _index >= 0
 
-pub fn runtime_argument(_index: s64) -> s64 {
+pub fn runtime_argument(_index: s64) -> s64
+  requires _index >= 0 {
   strata_argument(_index)
 }
 
@@ -348,7 +359,8 @@ pub fn runtime_list_folder(_path: s64) -> s64 {
 extern c fn strata_folder_entry(_index: s64) -> s64
   requires _index >= 0
 
-pub fn runtime_folder_entry(_index: s64) -> s64 {
+pub fn runtime_folder_entry(_index: s64) -> s64
+  requires _index >= 0 {
   strata_folder_entry(_index)
 }
 

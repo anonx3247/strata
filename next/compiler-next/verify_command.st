@@ -178,9 +178,15 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
       mut asked_at := 0
       for line in reached {
         doubt := match line.outcome.verdict {
-          Refuted { .. } => match stated.get(asked_at) {
-            Some(asked) => doubt_of(walk, asked.obligation),
-            None => None,
+          Refuted { .. } => match walk.soft.get(asked_at) {
+            Some(reason) => Some(reason),
+            None => match stated.get(asked_at) {
+              Some(asked) => match doubt_of(walk, asked.obligation) {
+                Some(role) => Some(f"no counterexample: it rests on {role}"),
+                None => None,
+              },
+              None => None,
+            },
           },
           _ => None,
         }
@@ -209,7 +215,7 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
           continue
         }
         match doubt {
-          Some(role) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason: f"no counterexample: it rests on {role}" } }, how: line.outcome.how }, finding: None }),
+          Some(reason) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: line.outcome.how }, finding: None }),
           None => mut decided.push(line),
         }
         asked_at += 1
