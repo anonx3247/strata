@@ -30,14 +30,10 @@ use tree.{
   Names,
   Key,
 }
-
 use program.{Package, PackageModule}
-
-use number.{nodes}
-
+use number.nodes
 use walk.{ExpressionNode, PatternNode}
-
-use lex.{is_keyword}
+use lex.is_keyword
 
 /// How many names a conversion changed, and the variables renamed because a
 /// parameter took their name.
@@ -63,26 +59,26 @@ pub type Converted = {
 ///
 /// A field a type definition declares loses a leading `_`: `name`, or
 /// `name_` when `name` is a keyword. `is_distinct` becomes `distinct_`.
-pub fn converted(_package: Package, _dependencies: List[Package]) -> Converted {
+pub fn converted(package: Package, dependencies: List[Package]) -> Converted {
   mut modules: List[PackageModule] = []
   mut parameters := 0
   mut fields := 0
   mut clashes: List[String] = []
-  for module in _package.modules {
+  for module in package.modules {
     mut names := module.module.names
     mut locals := module.module.local_names
     for definition in module.module.definitions {
       in_scope := names_written_in(
-        module.module,
+        module: module.module,
         definition,
-        [_package] + _dependencies,
+        program: [package] + dependencies,
       )
       parameters += convert_definition(
-        _package.name,
+        package: package.name,
         definition,
-        definition.id,
-        in_scope,
-        join(module.path.path, "."),
+        top: definition.id,
+        scope_: in_scope,
+        module: join(parts: module.path.path, separator: "."),
         mut names,
         mut locals,
         mut clashes,
@@ -105,7 +101,7 @@ pub fn converted(_package: Package, _dependencies: List[Package]) -> Converted {
     )
   }
   Converted {
-    package: Package { name: _package.name, modules },
+    package: Package { name: package.name, modules },
     parameters,
     fields,
     clashes,
@@ -120,10 +116,13 @@ fn positional_in_core() -> List[String] {
 }
 
 /// The names of the variables of a top-level definition.
-fn local_names_of(_locals: Dict[NodeKey, String], _definition: Id) -> List[String] {
+fn local_names_of(
+  locals: Dict[NodeKey, String],
+  definition: Id,
+) -> List[String] {
   mut found: List[String] = []
-  for (key, name) in _locals {
-    if key.definition == _definition {
+  for (key, name) in locals {
+    if key.definition == definition {
       mut found.push(name)
     }
   }
@@ -133,38 +132,110 @@ fn local_names_of(_locals: Dict[NodeKey, String], _definition: Id) -> List[Strin
 /// Renames the parameters of a definition and of the definitions inside it;
 /// the number renamed.
 fn convert_definition(
-  _package: String,
-  _definition: Definition,
-  _top: Id,
-  _scope: List[String],
-  _module: String,
-  mut _names: Dict[Id, String],
-  mut _locals: Dict[NodeKey, String],
-  mut _clashes: List[String],
+  package: String,
+  definition: Definition,
+  top: Id,
+  scope_: List[String],
+  module: String,
+  mut names: Dict[Id, String],
+  mut locals: Dict[NodeKey, String],
+  mut clashes: List[String],
 ) -> Int {
-  name := _names.get(_definition.id) or ""
-  keeps_all := _package == "core" && contains(positional_in_core(), name)
-  match _definition.form {
-    Function { parameters, .. } => convert_parameters(parameters, keeps_all, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes),
-    Extern { parameters, .. } => convert_parameters(parameters, keeps_all, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes),
-    Test { parameters, .. } => convert_parameters(parameters, false, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes),
-    Law { parameters, .. } => convert_parameters(parameters, false, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes),
+  name := names.get(definition.id) or ""
+  keeps_all := package == "core" && positional_in_core().contains(name)
+  match definition.form {
+    Function { parameters, .. } => convert_parameters(
+      parameters,
+      keeps_all,
+      top,
+      scope_,
+      function: module + "." + name,
+      mut names,
+      mut locals,
+      mut clashes,
+    ),
+    Extern { parameters, .. } => convert_parameters(
+      parameters,
+      keeps_all,
+      top,
+      scope_,
+      function: module + "." + name,
+      mut names,
+      mut locals,
+      mut clashes,
+    ),
+    Test { parameters, .. } => convert_parameters(
+      parameters,
+      keeps_all: false,
+      top,
+      scope_,
+      function: module + "." + name,
+      mut names,
+      mut locals,
+      mut clashes,
+    ),
+    Law { parameters, .. } => convert_parameters(
+      parameters,
+      keeps_all: false,
+      top,
+      scope_,
+      function: module + "." + name,
+      mut names,
+      mut locals,
+      mut clashes,
+    ),
     Trait { laws, methods, .. } => {
       mut renamed := 0
       for inner in laws + methods {
-        renamed += convert_definition(_package, inner, _top, _scope, _module + "." + name, mut _names, mut _locals, mut _clashes)
+        renamed += convert_definition(
+          package,
+          definition: inner,
+          top,
+          scope_,
+          module: module + "." + name,
+          mut names,
+          mut locals,
+          mut clashes,
+        )
       }
       renamed
     },
     Impl { methods, .. } => {
       mut renamed := 0
       for inner in methods {
-        renamed += convert_definition(_package, inner, _top, _scope, _module, mut _names, mut _locals, mut _clashes)
+        renamed += convert_definition(
+          package,
+          definition: inner,
+          top,
+          scope_,
+          module,
+          mut names,
+          mut locals,
+          mut clashes,
+        )
       }
       renamed
     },
-    Conflict { ours, theirs } => convert_definition(_package, ours, _top, _scope, _module, mut _names, mut _locals, mut _clashes)
-      + convert_definition(_package, theirs, _top, _scope, _module, mut _names, mut _locals, mut _clashes),
+    Conflict { ours, theirs } => convert_definition(
+      package,
+      definition: ours,
+      top,
+      scope_,
+      module,
+      mut names,
+      mut locals,
+      mut clashes,
+    )
+      + convert_definition(
+        package,
+        definition: theirs,
+        top,
+        scope_,
+        module,
+        mut names,
+        mut locals,
+        mut clashes,
+      ),
     _ => 0,
   }
 }
@@ -172,19 +243,19 @@ fn convert_definition(
 /// Renames a function's parameters by the rule of `converted`; the number
 /// renamed.
 fn convert_parameters(
-  _parameters: List[Parameter],
-  _keeps_all: Bool,
-  _top: Id,
-  _scope: List[String],
-  _function: String,
-  mut _names: Dict[Id, String],
-  mut _locals: Dict[NodeKey, String],
-  mut _clashes: List[String],
+  parameters: List[Parameter],
+  keeps_all: Bool,
+  top: Id,
+  scope_: List[String],
+  function: String,
+  mut names: Dict[Id, String],
+  mut locals: Dict[NodeKey, String],
+  mut clashes: List[String],
 ) -> Int {
   mut listed: List[Parameter] = []
-  for parameter in _parameters {
+  for parameter in parameters {
     match parameter.id {
-      Some(id) => if (_names.get(id) or "") != "self" {
+      Some(id) => if (names.get(id) or "") != "self" {
         mut listed.push(parameter)
       },
       None => (),
@@ -199,9 +270,9 @@ fn convert_parameters(
     position += 1
   }
   mut used: List[String] = []
-  for parameter in _parameters {
+  for parameter in parameters {
     match parameter.id {
-      Some(id) => mut used.push(_names.get(id) or ""),
+      Some(id) => mut used.push(names.get(id) or ""),
       None => (),
     }
   }
@@ -210,27 +281,29 @@ fn convert_parameters(
   for parameter in listed {
     match parameter.id {
       Some(id) => {
-        name := _names.get(id) or ""
-        positional := _keeps_all || len(listed) == 1 || (index == 0 && later_have_defaults)
+        name := names.get(id) or ""
+        positional := keeps_all
+          || listed.len() == 1
+          || index == 0 && later_have_defaults
         if has_leading_underscore(name) && !positional {
           plain := escaped(without_leading_underscores(name))
           mut chosen := plain
-          while contains(used, chosen) || contains(_scope, chosen) {
-            chosen = chosen + "_"
+          while used.contains(chosen) || scope_.contains(chosen) {
+            chosen += "_"
           }
           if chosen != plain {
-            mut _clashes.push(_function + ": parameter " + name + " -> " + chosen)
+            mut clashes.push(function + ": parameter " + name + " -> " + chosen)
           }
-          taken := local_names_of(_locals, _top)
-          if contains(taken, chosen) {
+          taken := local_names_of(locals, definition: top)
+          if taken.contains(chosen) {
             mut fresh := chosen + "_"
-            while contains(taken, fresh) || contains(used, fresh) {
-              fresh = fresh + "_"
+            while taken.contains(fresh) || used.contains(fresh) {
+              fresh += "_"
             }
-            mut _clashes.push(_function + ": variable " + chosen + " -> " + fresh)
-            rename_locals(mut _locals, _top, chosen, fresh)
+            mut clashes.push(function + ": variable " + chosen + " -> " + fresh)
+            rename_locals(mut locals, top, from: chosen, to: fresh)
           }
-          mut _names.insert(id, chosen)
+          mut names.insert(key: id, value: chosen)
           mut used.push(chosen)
           renamed += 1
         }
@@ -246,19 +319,19 @@ fn convert_parameters(
 /// imports, which no variable may take, and the name of each definition the
 /// definition's text writes, which the parameter would hide.
 fn names_written_in(
-  _module: Module,
-  _definition: Definition,
-  _program: List[Package],
+  module: Module,
+  definition: Definition,
+  program: List[Package],
 ) -> List[String] {
   mut keys: List[Key] = []
-  for node in nodes(_definition) {
+  for node in nodes(definition) {
     match node {
       ExpressionNode(written) => match written.form {
         Global { key } => mut keys.push(key),
         Construct { named, .. } => mut keys.push(named),
         Call { target, .. } => match target {
-          Static { definition, written_as } => {
-            mut keys.push(definition)
+          Static { definition: definition_, written_as } => {
+            mut keys.push(definition_)
             match written_as {
               Some(method) => mut keys.push(method),
               None => (),
@@ -276,34 +349,41 @@ fn names_written_in(
     }
   }
   mut found: List[String] = []
-  for imported in _module.imports {
+  for imported in module.imports {
     match imported {
-      WholeModule { module, alias } => mut found.push(alias or {
-        get(module.path, len(module.path) - 1) or module.package
-      }),
+      WholeModule { module: module_, alias } => mut found.push(
+        alias or { module_.path.get(module_.path.len() - 1) or module_.package },
+      ),
       Names { names, .. } => {
         for entry in names {
           match entry {
-            ImportedDefinition { key, alias } => mut found.push(alias or { key_name(_program, key) }),
-            ImportedModule { name: module_name, alias } => mut found.push(alias or module_name),
+            ImportedDefinition { key, alias } => mut found.push(
+              alias or key_name(program, key),
+            ),
+            ImportedModule { name: module_name, alias } => mut found.push(
+              alias or module_name,
+            ),
           }
         }
       },
     }
   }
   for key in keys {
-    mut name := key_name(_program, key)
-    for imported in _module.imports {
+    mut name := key_name(program, key)
+    for imported in module.imports {
       match imported {
-        WholeModule { module, alias } => if module == key.module {
-          mut found.push(alias or {
-            get(module.path, len(module.path) - 1) or module.package
-          })
+        WholeModule { module: module_, alias } => if module_ == key.module {
+          mut found.push(
+            alias or {
+              module_.path.get(module_.path.len() - 1) or module_.package
+            },
+          )
         },
         Names { names, .. } => {
           for entry in names {
             match entry {
-              ImportedDefinition { key: imported_key, alias } => if imported_key == key {
+              ImportedDefinition { key: imported_key, alias } => if imported_key
+                == key {
                 name = alias or name
               },
               ImportedModule { .. } => (),
@@ -318,12 +398,12 @@ fn names_written_in(
 }
 
 /// The name of the definition a key names.
-fn key_name(_program: List[Package], _key: Key) -> String {
-  for package in _program {
-    if package.name == _key.module.package {
+fn key_name(program: List[Package], key: Key) -> String {
+  for package in program {
+    if package.name == key.module.package {
       for module in package.modules {
-        if module.path == _key.module {
-          return module.module.names.get(_key.id) or ""
+        if module.path == key.module {
+          return module.module.names.get(key.id) or ""
         }
       }
     }
@@ -332,55 +412,56 @@ fn key_name(_program: List[Package], _key: Key) -> String {
 }
 
 /// Renames every variable of a top-level definition that has a name.
-fn rename_locals(
-  mut _locals: Dict[NodeKey, String],
-  _top: Id,
-  _from: String,
-  _to: String,
-) {
+fn rename_locals(mut locals: Dict[NodeKey, String], top: Id, from, to: String) {
   mut found: List[NodeKey] = []
-  for (key, name) in _locals {
-    if key.definition == _top && name == _from {
+  for (key, name) in locals {
+    if key.definition == top && name == from {
       mut found.push(key)
     }
   }
   for key in found {
-    mut _locals.insert(key, _to)
+    mut locals.insert(key, value: to)
   }
 }
 
 /// Renames the fields a type definition declares; the number renamed.
-fn convert_fields(_definition: Definition, mut _names: Dict[Id, String]) -> Int {
-  match _definition.form {
-    TypeDefinition { value, .. } => convert_fields_of(value, mut _names),
+fn convert_fields(definition: Definition, mut names: Dict[Id, String]) -> Int {
+  match definition.form {
+    TypeDefinition { value, .. } => convert_fields_of(
+      declared: value,
+      mut names,
+    ),
     _ => 0,
   }
 }
 
 /// Renames the fields of a declared record: the type's value, the record
 /// under its refinement, the record of each member its sum declares.
-fn convert_fields_of(_declared: Expression, mut _names: Dict[Id, String]) -> Int {
-  match _declared.form {
+fn convert_fields_of(declared: Expression, mut names: Dict[Id, String]) -> Int {
+  match declared.form {
     RecordType { fields, .. } => {
       mut renamed := 0
       for field in fields {
-        name := _names.get(field.id) or ""
+        name := names.get(field.id) or ""
         if has_leading_underscore(name) {
-          mut _names.insert(field.id, escaped(without_leading_underscores(name)))
+          mut names.insert(
+            key: field.id,
+            value: escaped(without_leading_underscores(name)),
+          )
           renamed += 1
         } else if name == "is_distinct" {
-          mut _names.insert(field.id, "distinct_")
+          mut names.insert(key: field.id, value: "distinct_")
           renamed += 1
         }
       }
       renamed
     },
-    Refinement { base, .. } => convert_fields_of(base, mut _names),
-    Named { inner, .. } => convert_fields_of(inner, mut _names),
+    Refinement { base, .. } => convert_fields_of(declared: base, mut names),
+    Named { inner, .. } => convert_fields_of(declared: inner, mut names),
     SumType { members } => {
       mut renamed := 0
       for member in members {
-        renamed += convert_fields_of(member, mut _names)
+        renamed += convert_fields_of(declared: member, mut names)
       }
       renamed
     },
@@ -389,16 +470,16 @@ fn convert_fields_of(_declared: Expression, mut _names: Dict[Id, String]) -> Int
 }
 
 fn has_leading_underscore(_name: String) -> Bool {
-  byte_len(_name) > 1 && Int(byte_at(_name, 0)) == 95
+  _name.byte_len() > 1 && Int(_name.byte_at(0)) == 95
 }
 
 /// A name without the `_`s it starts with.
 fn without_leading_underscores(_name: String) -> String {
   mut start := 0
-  while start < byte_len(_name) && Int(byte_at(_name, start)) == 95 {
+  while start < _name.byte_len() && Int(_name.byte_at(start)) == 95 {
     start += 1
   }
-  slice(_name, start, byte_len(_name))
+  _name.slice(from: start, to: _name.byte_len())
 }
 
 /// A name a program can write: after a keyword, a `_`.

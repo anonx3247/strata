@@ -47,14 +47,13 @@ fn explain(_problem: Problem) -> String {
   }
 }
 
-fn half(_value: Positive) -> Int
-  requires _value % 2 == 0
+fn half(_value: Positive where it % 2 == 0) -> Int
   ensures it * 2 == _value {
   _value / 2
 }
 
 fn bump(mut counter: Int, step: Int = 1) {
-  counter = counter + step
+  counter += step
 }
 
 fn sum_and_count(_values: List[Int]) -> (Int, Int) {
@@ -65,7 +64,7 @@ fn sum_and_count(_values: List[Int]) -> (Int, Int) {
   (sum, _values.len())
 }
 
-fn length_of(_value: Int?) -> Int {
+fn length_of(_value: Option[Int]) -> Int {
   if _value is Some(inner) {
     inner
   } else {
@@ -84,7 +83,7 @@ fn main() {
   mut money.raise(3)
   print_line(f"{money.cents}")
   print_line(f"{half(8)}")
-  mut counter: Int = 0
+  mut counter := 0
   bump(mut counter)
   bump(mut counter, step: 10)
   print_line(f"{counter}")
@@ -92,8 +91,8 @@ fn main() {
   print_line(f"{sum} over {count}")
   loose := { x: 1, y: 2 }
   print_line(f"{loose.x + loose.y}")
-  print_line(f"{length_of(Some(4))} {length_of(None)}")
-  flag := sum > 5 && !(count == 0) || false
+  print_line(f"{length_of(4)} {length_of(None)}")
+  flag := sum > 5 && count != 0 || false
   print_line(f"{flag}")
 }
 

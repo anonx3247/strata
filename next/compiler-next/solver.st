@@ -1,12 +1,10 @@
 //! Asks Z3: one process for each query, under a budget of resource units, with named assertions so an unsat core names the facts used.
 
 use core.interim.{run_program, environment_variable, file_exists}
-
 use smt_terms.{Terms, Assertion, Unknown, script, reached, standing_name}
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
-pub fn default_budget() -> Int
-  ensures it > 0 {
+pub fn default_budget() -> Int where it > 0 {
   2000000
 }
 
@@ -60,29 +58,34 @@ pub fn find_solver(_arguments: List[String]) -> Result[String, String] {
 }
 
 /// The whole text sent for a query: options, the script of its assertions, and the questions asked after `check-sat`.
-pub fn query_text(_terms: Terms, _assertions: List[Assertion]) -> String {
+pub fn query_text(terms: Terms, assertions: List[Assertion]) -> String {
   "(set-option :produce-unsat-cores true)\n(set-option :produce-models true)\n"
-    + script(_terms, _assertions)
+    + script(terms, assertions)
     + "(check-sat)\n(get-info :reason-unknown)\n(get-unsat-core)\n(get-model)\n(get-info :rlimit)\n"
 }
 
 /// Whether a byte ends a word.
 fn ends_word(_byte: u8) -> Bool {
-  _byte == 40 || _byte == 41 || _byte == 32 || _byte == 10 || _byte == 9 || _byte == 13
+  _byte == 40
+    || _byte == 41
+    || _byte == 32
+    || _byte == 10
+    || _byte == 9
+    || _byte == 13
 }
 
 /// The offset after the word that starts at `start`: a quoted symbol up to its closing bar, a string up to its closing quote, any other word up to a space or a parenthesis.
-fn word_end(_text: String, start: Int) -> Int
-  requires 0 <= start && start < _text.byte_len()
-  ensures start < it && it <= _text.byte_len() {
-  length := _text.byte_len()
-  first := _text.byte_at(start)
+fn word_end(text: String, start: Int where 0 <= it) -> Int
+  requires start < text.byte_len()
+  ensures start < it <= text.byte_len() {
+  length := text.byte_len()
+  first := text.byte_at(start)
   mut at := start + 1
   if first == 124 || first == 34 {
     while at < length
       decreases length - at {
-      if _text.byte_at(at) == first {
-        if first == 34 && at + 1 < length && _text.byte_at(at + 1) == 34 {
+      if text.byte_at(at) == first {
+        if first == 34 && at + 1 < length && text.byte_at(at + 1) == 34 {
           at += 2
           continue
         }
@@ -92,7 +95,7 @@ fn word_end(_text: String, start: Int) -> Int
     }
     return length
   }
-  while at < length && !ends_word(_text.byte_at(at))
+  while at < length && !ends_word(text.byte_at(at))
     decreases length - at {
     at += 1
   }
@@ -125,22 +128,24 @@ pub fn read_listed(_text: String) -> Option[List[Listed]] {
         at += 1
       }
     } else {
-      end := word_end(_text, start: at)
-      mut current.push(Word { text: _text.slice(at, end) })
+      end := word_end(text: _text, start: at)
+      mut current.push(Word { text: _text.slice(from: at, to: end) })
       at = end
     }
   }
   if open.len() != 0 {
     return None
   }
-  Some(current)
+  current
 }
 
 /// A piece of output as text again.
 pub fn listed_text(_listed: Listed) -> String {
   match _listed {
     Word { text } => text,
-    Group { items } => "(" + join(items.map(item -> listed_text(item)), " ") + ")",
+    Group { items } => "("
+      + join(parts: [listed_text(item) for item in items], separator: " ")
+      + ")",
   }
 }
 
@@ -148,7 +153,7 @@ pub fn listed_text(_listed: Listed) -> String {
 fn bare(_word: String) -> String {
   length := _word.byte_len()
   if length >= 2 && (_word.byte_at(0) == 124 || _word.byte_at(0) == 34) {
-    _word.slice(1, length - 1)
+    _word.slice(from: 1, to: length - 1)
   } else {
     _word
   }
@@ -187,7 +192,7 @@ fn core_of(_pieces: List[Listed]) -> Option[List[String]] {
               Group { .. } => return None,
             }
           }
-          return Some(names)
+          return names
         }
       },
       Word { .. } => (),
@@ -202,23 +207,31 @@ fn model_of(_pieces: List[Listed]) -> Option[List[ModelValue]] {
     match piece {
       Group { items } => {
         name := head(piece)
-        is_model := items.len() == 0 || items.all(item -> head(item) == "define-fun" || head(item) == "declare-fun" || head(item) == "forall")
+        is_model := items.len() == 0
+          || items.all(
+            item -> head(item) == "define-fun"
+              || head(item) == "declare-fun"
+              || head(item) == "forall",
+          )
         if name != "error" && !name.starts_with(":") && is_model {
           mut values: List[ModelValue] = []
           for item in items {
             match item {
-              Group { items: parts } => if parts.len() == 5 && head(item) == "define-fun" {
+              Group { items: parts } => if parts.len() == 5
+                && head(item) == "define-fun" {
                 value := if listed_text(parts[2]) == "()" {
                   listed_text(parts[4])
                 } else {
                   f"{listed_text(parts[2])} {listed_text(parts[4])}"
                 }
-                mut values.push(ModelValue { name: bare(listed_text(parts[1])), value })
+                mut values.push(
+                  ModelValue { name: bare(listed_text(parts[1])), value },
+                )
               },
               Word { .. } => (),
             }
           }
-          return Some(values)
+          return values
         }
       },
       Word { .. } => (),
@@ -228,13 +241,13 @@ fn model_of(_pieces: List[Listed]) -> Option[List[ModelValue]] {
 }
 
 /// The value of an answer to `get-info`: the piece after its keyword.
-fn info(_pieces: List[Listed], _keyword: String) -> Option[String] {
-  for piece in _pieces {
-    if head(piece) == _keyword {
+fn info(pieces: List[Listed], keyword: String) -> Option[String] {
+  for piece in pieces {
+    if head(piece) == keyword {
       match piece {
         Group { .. } => {
           value := second(piece)?
-          return Some(bare(listed_text(value)))
+          return bare(listed_text(value))
         },
         Word { .. } => (),
       }
@@ -250,7 +263,7 @@ fn first_error(_pieces: List[Listed]) -> Option[String] {
       match piece {
         Group { .. } => {
           value := second(piece)?
-          return Some(bare(listed_text(value)))
+          return bare(listed_text(value))
         },
         Word { .. } => (),
       }
@@ -267,7 +280,7 @@ pub fn read_answer(_output: String) -> SolverAnswer {
   first := pieces.first() or {
     return Failed { message: "the solver gave no answer" }
   }
-  units := (info(pieces, ":rlimit") or "").parse_int() or 0
+  units := (info(pieces, keyword: ":rlimit") or "").parse_int() or 0
   match first {
     Word { text } => {
       if text == "unsat" {
@@ -283,24 +296,34 @@ pub fn read_answer(_output: String) -> SolverAnswer {
         }
       }
       if text == "unknown" {
-        return Undecided { reason: info(pieces, ":reason-unknown") or "no reason given", units }
+        return Undecided {
+          reason: info(pieces, keyword: ":reason-unknown") or "no reason given",
+          units,
+        }
       }
       if text == "timeout" {
         return Undecided { reason: "time limit", units }
       }
       Failed { message: "the solver answered `" + text + "`" }
     },
-    Group { .. } => Failed { message: first_error(pieces) or "the solver's answer starts with no verdict" },
+    Group { .. } => Failed {
+      message: first_error(
+        pieces,
+      ) or "the solver's answer starts with no verdict",
+    },
   }
 }
 
 /// The names of the unknowns the assertions reach.
-pub fn unknown_names(_terms: Terms, _assertions: List[Assertion]) -> List[String] {
-  marks := reached(_terms, _assertions.map(assertion -> assertion.term))
+pub fn unknown_names(
+  terms: Terms,
+  assertions: List[Assertion],
+) -> List[String] {
+  marks := reached(terms, roots: [assertion.term for assertion in assertions])
   mut names: List[String] = []
-  for id in 0.._terms.nodes.len() {
+  for id in 0..terms.nodes.len() {
     if marks[id] {
-      match _terms.nodes[id].form {
+      match terms.nodes[id].form {
         Unknown { standing } => mut names.push(standing_name(standing)),
         _ => (),
       }
@@ -310,10 +333,18 @@ pub fn unknown_names(_terms: Terms, _assertions: List[Assertion]) -> List[String
 }
 
 /// Asks the solver at `solver` whether the assertions can all hold, in a process of its own, within `budget` resource units. A model keeps the values of the unknowns only.
-pub fn ask(_solver: String, _terms: Terms, _assertions: List[Assertion], budget: Int) -> SolverAnswer
-  requires budget > 0 {
-  text := query_text(_terms, _assertions)
-  match run_program(_solver, ["-in", "-smt2", f"rlimit={budget}", f"-T:{time_limit()}"], text) {
+pub fn ask(
+  solver: String,
+  terms: Terms,
+  assertions: List[Assertion],
+  budget: Int where it > 0,
+) -> SolverAnswer {
+  text := query_text(terms, assertions)
+  match run_program(
+    program: solver,
+    arguments: ["-in", "-smt2", f"rlimit={budget}", f"-T:{time_limit()}"],
+    input: text,
+  ) {
     Ok(finished) => {
       (_, output, errors) := finished
       if output.trimmed() == "" {
@@ -321,8 +352,11 @@ pub fn ask(_solver: String, _terms: Terms, _assertions: List[Assertion], budget:
       }
       match read_answer(output) {
         Satisfiable { model, units } => {
-          names := unknown_names(_terms, _assertions)
-          Satisfiable { model: model.filter(value -> names.contains(value.name)), units }
+          names := unknown_names(terms, assertions)
+          Satisfiable {
+            model: model.filter(value -> names.contains(value.name)),
+            units,
+          }
         },
         other => other,
       }

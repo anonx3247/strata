@@ -4,12 +4,14 @@ type Cell = { value: Int, label: String }
 
 type Board = { cells: List[Cell], rows: List[List[Int]], name: String }
 
-fn set_grid(mut grid: List[List[Int]], row: Int, column: Int, value: Int) {
+fn set_grid(mut grid: List[List[Int]], row, column, value: Int) {
   mut grid[row][column] = value
+  ()
 }
 
 fn relabel(mut cells: List[Cell], index: Int, label: String) {
   mut cells[index].label = label
+  ()
 }
 
 fn bump(mut board: Board, index: Int) {
@@ -20,4 +22,5 @@ fn bump(mut board: Board, index: Int) {
 
 fn deep(mut boards: List[Board]) {
   mut boards[0].cells[1].value = 3
+  ()
 }

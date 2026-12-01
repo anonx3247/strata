@@ -1,59 +1,67 @@
 //! `rename-parameters` (temporary): converts a package's names to the naming rules (`convert_names`) and prints every module back to its text file. It leaves with `convert_names` once the sources are converted.
 
-use std.io.{Console}
-
-use std.fs.{Files}
-
-use std.process.{Process}
-
-use program.{Package}
-
-use loading.{load_package}
-
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use program.Package
+use loading.load_package
 use command_line.{Options, load_around, failed}
-
-use convert_names.{converted}
-
-use print.{print_module_beside}
-
+use convert_names.converted
+use print.print_module_beside
 use print_scope.{default_settings, module_scope}
 
 /// `next rename-parameters FOLDER [-o OUT]`: the package is read against
 /// core and std as they are; they are converted too, in memory, so calls of
 /// their functions are printed by the names they will have. Each module's
 /// text goes to its file, or with `-o` to `OUT/MODULE.st`.
-pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
-  around := load_around(_options, cap disk, cap process) except messages {
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
     return failed(messages, cap console)
   }
-  loaded := load_package(_options.folder, around.name, around.packages, cap disk) except messages {
-    return failed(messages, cap console)
-  }
+  loaded := load_package(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    cap disk,
+  ) except messages { return failed(messages, cap console) }
   mut renamed: List[Package] = []
   mut before: List[Package] = []
   for dependency in around.packages {
-    mut renamed.push(converted(dependency, before).package)
+    mut renamed.push(
+      converted(package: dependency, dependencies: before).package,
+    )
     mut before.push(dependency)
   }
-  result := converted(loaded.package, around.packages)
+  result := converted(package: loaded.package, dependencies: around.packages)
   program := renamed + [result.package]
-  first := get(result.package.modules, 0) or {
-    return failed([_options.folder + ": no module"], cap console)
+  first := result.package.modules.get(0) or {
+    return failed(messages: [options.folder + ": no module"], cap console)
   }
-  site := module_scope(first, program, default_settings())
+  site := module_scope(module: first, program, settings: default_settings())
   mut written := 0
   for module in result.package.modules {
     text := print_module_beside(site, module)
     for file in loaded.source.modules {
       if file.path == module.path {
-        target := match _options.output {
-          Some(folder) => folder + "/" + join(module.path.path, "__") + ".st",
+        target := match options.output {
+          Some(folder) => folder
+            + "/"
+            + join(parts: module.path.path, separator: "__")
+            + ".st",
           None => file.file,
         }
-        if text != file.text || _options.output is Some(_) {
-          match disk.write(target, text) {
+        if text != file.text || options.output is Some(_) {
+          match disk.write(path: target, text) {
             Ok(_) => (),
-            Err(_) => return failed([target + ": could not be written"], cap console),
+            Err(_) => return failed(
+              messages: [target + ": could not be written"],
+              cap console,
+            ),
           }
           written += 1
         }
@@ -64,15 +72,15 @@ pub fn command(_options: Options, cap console: Console, cap disk: Files, cap pro
     console.print("renamed: " + clash)
   }
   console.print(
-    _options.folder
+    options.folder
       + ": "
-      + Display.text(result.parameters)
+      + result.parameters.text()
       + " parameters and "
-      + Display.text(result.fields)
+      + result.fields.text()
       + " fields renamed, "
-      + Display.text(written)
+      + written.text()
       + " of "
-      + Display.text(len(result.package.modules))
+      + result.package.modules.len().text()
       + " files written",
   )
   0

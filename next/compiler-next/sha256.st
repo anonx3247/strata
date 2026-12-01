@@ -3,8 +3,7 @@
 use bytes.{Byte, as_buffer}
 
 /// The 32 bytes of a SHA-256 digest.
-pub type Digest = List[Byte]
-  where len(it) == 32
+pub type Digest = List[Byte] where it.len() == 32
 
 /// The eight working words of the hash.
 type State = {
@@ -19,8 +18,7 @@ type State = {
 }
 
 /// A 32-bit word.
-pub type Word = Int
-  where it >= 0 && it < 4294967296
+pub type Word = Int where it >= 0 && it < 4294967296
 
 /// The SHA-256 digest of a message.
 pub fn sha256(_message: List[Byte]) -> Digest {
@@ -29,7 +27,7 @@ pub fn sha256(_message: List[Byte]) -> Digest {
 
 /// The SHA-256 digest of a buffer, each element taken modulo 256.
 pub fn sha256_of(_message: List[Int]) -> Digest {
-  total := padded_length(len(_message))
+  total := padded_length(_message.len())
   mut state := State {
     a: 1779033703,
     b: 3144134277,
@@ -43,7 +41,7 @@ pub fn sha256_of(_message: List[Int]) -> Digest {
   constants := round_constants()
   mut offset := 0
   while offset < total {
-    state = compress(state, constants, _message, total, offset)
+    state = compress(state, constants, message: _message, total, offset)
     offset += 64
   }
   word_bytes(state.a)
@@ -64,7 +62,7 @@ fn padded_length(_length: Int where it >= 0) -> Int where it >= 64 {
 
 /// The round constants: the first 32 bits of the fractional parts of the
 /// cube roots of the first 64 primes.
-fn round_constants() -> List[Word] where len(it) == 64 {
+fn round_constants() -> List[Word] where it.len() == 64 {
   [
     1116352408,
     1899447441,
@@ -135,46 +133,57 @@ fn round_constants() -> List[Word] where len(it) == 64 {
 
 /// The state after the 64-byte block at `offset` of the padded message.
 fn compress(
-  _state: State,
-  _constants: List[Word] where len(it) == 64,
-  _message: List[Int],
-  _total: Int,
-  _offset: Int,
+  state: State,
+  constants: List[Word] where it.len() == 64,
+  message: List[Int],
+  total, offset: Int,
 ) -> State {
   mut schedule: List[Word] = []
   mut index := 0
   while index < 16
-    invariant index >= 0 && len(schedule) == index {
-    mut schedule.push(block_word(_message, _total, _offset + 4 * index))
+    invariant index >= 0 && schedule.len() == index {
+    mut schedule.push(block_word(message, total, at: offset + 4 * index))
     index += 1
   }
   while index < 64
-    invariant index >= 16 && len(schedule) == index {
+    invariant index >= 16 && schedule.len() == index {
     early := schedule[index - 15]
     late := schedule[index - 2]
-    low := (rotate_right(early, 7) ^ rotate_right(early, 18) ^ early >> 3) % 4294967296
-    high := (rotate_right(late, 17) ^ rotate_right(late, 19) ^ late >> 10) % 4294967296
-    value := (schedule[index - 16] + low + schedule[index - 7] + high) % 4294967296
-    mut schedule.push(
-      value,
-    )
+    low := (rotate_right(word: early, count: 7)
+      ^ rotate_right(word: early, count: 18)
+      ^ early >> 3)
+      % 4294967296
+    high := (rotate_right(word: late, count: 17)
+      ^ rotate_right(word: late, count: 19)
+      ^ late >> 10)
+      % 4294967296
+    value := (schedule[index - 16] + low + schedule[index - 7] + high)
+      % 4294967296
+    mut schedule.push(value)
     index += 1
   }
-  mut a: Word = _state.a
-  mut b: Word = _state.b
-  mut c: Word = _state.c
-  mut d: Word = _state.d
-  mut e: Word = _state.e
-  mut f: Word = _state.f
-  mut g: Word = _state.g
-  mut h: Word = _state.h
+  mut a: Word = state.a
+  mut b: Word = state.b
+  mut c: Word = state.c
+  mut d: Word = state.d
+  mut e: Word = state.e
+  mut f: Word = state.f
+  mut g: Word = state.g
+  mut h: Word = state.h
   mut round := 0
   while round < 64
-    invariant round >= 0 && len(schedule) == 64 {
-    mixed := (rotate_right(e, 6) ^ rotate_right(e, 11) ^ rotate_right(e, 25)) % 4294967296
+    invariant round >= 0 && schedule.len() == 64 {
+    mixed := (rotate_right(word: e, count: 6)
+      ^ rotate_right(word: e, count: 11)
+      ^ rotate_right(word: e, count: 25))
+      % 4294967296
     choice := (e & f ^ 4294967295 - e & g) % 4294967296
-    first := (h + mixed + choice + _constants[round] + schedule[round]) % 4294967296
-    turned := (rotate_right(a, 2) ^ rotate_right(a, 13) ^ rotate_right(a, 22)) % 4294967296
+    first := (h + mixed + choice + constants[round] + schedule[round])
+      % 4294967296
+    turned := (rotate_right(word: a, count: 2)
+      ^ rotate_right(word: a, count: 13)
+      ^ rotate_right(word: a, count: 22))
+      % 4294967296
     majority := (a & b ^ a & c ^ b & c) % 4294967296
     second := (turned + majority) % 4294967296
     h = g
@@ -188,45 +197,47 @@ fn compress(
     round += 1
   }
   State {
-    a: (_state.a + a) % 4294967296,
-    b: (_state.b + b) % 4294967296,
-    c: (_state.c + c) % 4294967296,
-    d: (_state.d + d) % 4294967296,
-    e: (_state.e + e) % 4294967296,
-    f: (_state.f + f) % 4294967296,
-    g: (_state.g + g) % 4294967296,
-    h: (_state.h + h) % 4294967296,
+    a: (state.a + a) % 4294967296,
+    b: (state.b + b) % 4294967296,
+    c: (state.c + c) % 4294967296,
+    d: (state.d + d) % 4294967296,
+    e: (state.e + e) % 4294967296,
+    f: (state.f + f) % 4294967296,
+    g: (state.g + g) % 4294967296,
+    h: (state.h + h) % 4294967296,
   }
 }
 
 /// The word at `at` of the padded message, most significant byte first.
-fn block_word(_message: List[Int], _total: Int, _at: Int) -> Word {
-  ((padded_byte(_message, _total, _at) * 256
-        + padded_byte(_message, _total, _at + 1)) * 256
-      + padded_byte(_message, _total, _at + 2)) * 256
-    + padded_byte(_message, _total, _at + 3)
+fn block_word(message: List[Int], total, at: Int) -> Word {
+  ((padded_byte(message, total, index: at) * 256
+    + padded_byte(message, total, index: at + 1))
+    * 256
+    + padded_byte(message, total, index: at + 2))
+    * 256
+    + padded_byte(message, total, index: at + 3)
 }
 
 /// The byte at `index` of the padded message.
-fn padded_byte(_message: List[Int], _total: Int, _index: Int) -> Byte {
-  if _index < 0 {
+fn padded_byte(message: List[Int], total, index: Int) -> Byte {
+  if index < 0 {
     0
-  } else if _index < len(_message) {
-    _message[_index] % 256
-  } else if _index == len(_message) {
+  } else if index < message.len() {
+    message[index] % 256
+  } else if index == message.len() {
     128
-  } else if _index >= _total - 8 && _index < _total {
-    length_byte(len(_message) * 8, _index - (_total - 8))
+  } else if index >= total - 8 && index < total {
+    length_byte(bits_: message.len() * 8, index: index - (total - 8))
   } else {
     0
   }
 }
 
 /// Byte `index` of a 64-bit length, most significant first.
-fn length_byte(_bits: Int, _index: Int) -> Byte {
-  mut value := _bits
+fn length_byte(bits_, index: Int) -> Byte {
+  mut value := bits_
   mut step := 7
-  while step > _index {
+  while step > index {
     value /= 256
     step -= 1
   }
@@ -234,19 +245,13 @@ fn length_byte(_bits: Int, _index: Int) -> Byte {
 }
 
 /// A word turned right by `count` bits.
-fn rotate_right(_word: Word, _count: Int where it > 0 && it < 32) -> Word {
-  (_word >> _count | _word << 32 - _count) % 4294967296
+fn rotate_right(word: Word, count: Int where it > 0 && it < 32) -> Word {
+  (word >> count | word << 32 - count) % 4294967296
 }
 
 /// The four bytes of a word, most significant first.
-fn word_bytes(_word: Word) -> List[Byte]
-  ensures len(it) == 4 {
-  [
-    _word / 16777216,
-    _word / 65536 % 256,
-    _word / 256 % 256,
-    _word % 256,
-  ]
+fn word_bytes(_word: Word) -> List[Byte] where it.len() == 4 {
+  [_word / 16777216, _word / 65536 % 256, _word / 256 % 256, _word % 256]
 }
 
 /// Bytes as lowercase hexadecimal text.
@@ -268,11 +273,11 @@ fn hexadecimal_digit(_value: Int where it >= 0 && it < 16) -> String {
 }
 
 /// The bytes of an ASCII text repeated `count` times.
-fn repeated(_text: String, _count: Int) -> List[Int] {
+fn repeated(text: String, count: Int) -> List[Int] {
   mut bytes: List[Int] = []
-  for _ in 0.._count {
-    for index in 0..byte_len(_text) {
-      mut bytes.push(Int(byte_at(_text, index)))
+  for _ in 0..count {
+    for index in 0..text.byte_len() {
+      mut bytes.push(Int(text.byte_at(index)))
     }
   }
   bytes
@@ -280,31 +285,44 @@ fn repeated(_text: String, _count: Int) -> List[Int] {
 
 /// the standard test vectors
 test the_standard_test_vectors {
-  assert hexadecimal(sha256([])) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-  assert hexadecimal(sha256_of(repeated("abc", 1))) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-  assert hexadecimal(sha256_of(repeated(
-    "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
-    1,
-  ))) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+  assert hexadecimal(sha256([]))
+    == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  assert hexadecimal(sha256_of(repeated(text: "abc", count: 1)))
+    == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
   assert hexadecimal(
     sha256_of(
       repeated(
-        "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
-        1,
+        text: "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+        count: 1,
       ),
     ),
-  ) == "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+  )
+    == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+  assert hexadecimal(
+    sha256_of(
+      repeated(
+        text: "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+        count: 1,
+      ),
+    ),
+  )
+    == "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
 }
 
 /// messages around the block boundary
 test messages_around_the_block_boundary {
-  assert hexadecimal(sha256_of(repeated("a", 55))) == "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
-  assert hexadecimal(sha256_of(repeated("a", 56))) == "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
-  assert hexadecimal(sha256_of(repeated("a", 64))) == "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
-  assert hexadecimal(sha256_of(repeated("a", 119))) == "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb"
+  assert hexadecimal(sha256_of(repeated(text: "a", count: 55)))
+    == "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
+  assert hexadecimal(sha256_of(repeated(text: "a", count: 56)))
+    == "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
+  assert hexadecimal(sha256_of(repeated(text: "a", count: 64)))
+    == "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
+  assert hexadecimal(sha256_of(repeated(text: "a", count: 119)))
+    == "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb"
 }
 
 /// a million bytes
 test a_million_bytes {
-  assert hexadecimal(sha256_of(repeated("a", 1000000))) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+  assert hexadecimal(sha256_of(repeated(text: "a", count: 1000000)))
+    == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
 }

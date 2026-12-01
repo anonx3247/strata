@@ -47,8 +47,8 @@ pub type Mapped[T, U] = { source: Iterator[T], change: (T) -> U }
 
 impl[T, U] Iterator[U] for Mapped[T, U] {
   fn next(mut self) -> Option[U] {
-    item := (mut self.source.next())?
-    self.change(item)
+    item := mut self.source.next()?
+    Some(self.change(item))
   }
 }
 
@@ -58,9 +58,9 @@ pub type Filtered[T] = { source: Iterator[T], keep: (T) -> Bool }
 impl[T] Iterator[T] for Filtered[T] {
   fn next(mut self) -> Option[T] {
     loop {
-      item := (mut self.source.next())?
+      item := mut self.source.next()?
       if self.keep(item) {
-        return item
+        return Some(item)
       }
     }
     None
@@ -75,31 +75,31 @@ impl[T] Iterator[T] for Taken[T] {
     if self.left <= 0 {
       return None
     }
-    mut self.left = self.left - 1
+    mut self.left -= 1
     mut self.source.next()
   }
 }
 
 /// Each value of an iterator changed by a function: nothing runs until a value is asked for.
-pub fn mapped[T, U](_source: Iterator[T], _change: (T) -> U) -> Iterator[U] {
-  Mapped { source: _source, change: _change }
+pub fn mapped[T, U](source: Iterator[T], change: (T) -> U) -> Iterator[U] {
+  Mapped { source, change }
 }
 
 /// The values of an iterator that a test keeps.
-pub fn filtered[T](_source: Iterator[T], _keep: (T) -> Bool) -> Iterator[T] {
-  Filtered { source: _source, keep: _keep }
+pub fn filtered[T](source: Iterator[T], keep: (T) -> Bool) -> Iterator[T] {
+  Filtered { source, keep }
 }
 
 /// The first `_count` values of an iterator.
-pub fn taken[T](_source: Iterator[T], _count: Int) -> Iterator[T] {
-  Taken { source: _source, left: _count }
+pub fn taken[T](source: Iterator[T], count: Int) -> Iterator[T] {
+  Taken { source, left: count }
 }
 
 /// The values an iterator has left, as a list.
 pub fn collected[T](mut _source: Iterator[T]) -> List[T] {
   mut items: List[T] = []
   loop {
-    item := (mut _source.next()) or break
+    item := mut _source.next() or break
     mut items.push(item)
   }
   items

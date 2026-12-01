@@ -1,16 +1,11 @@
 //! Purity (SPEC.md 6.9), worked out over the stored targets of calls, to a fixed point.
 
 use walk
-
 use tree
-
 use tree.{Key, ModulePath, Definition, Function, Extern, Static, Capability}
-
-use program.{Package}
-
+use program.Package
 use walk.{Node, DefinitionNode, ExpressionNode}
-
-use number.{nodes}
+use number.nodes
 
 /// What is known of one function: whether it is impure by itself, and the
 /// definitions it calls.
@@ -29,11 +24,11 @@ pub fn pure_functions(_packages: List[Package]) -> List[Key] {
   for package in _packages {
     for module in package.modules {
       for definition in module.module.definitions {
-        reach_of(module.path, definition, mut reaches, mut externs)
+        reach_of(path: module.path, definition, mut reaches, mut externs)
       }
     }
   }
-  mut impure: List[Key] = externs
+  mut impure := externs
   for reach in reaches {
     if reach.impure {
       mut impure.push(reach.key)
@@ -43,8 +38,8 @@ pub fn pure_functions(_packages: List[Package]) -> List[Key] {
   while changed {
     changed = false
     for reach in reaches {
-      if !contains(impure, reach.key)
-        && any(reach.calls, called -> contains(impure, called)) {
+      if !impure.contains(reach.key)
+        && reach.calls.any(called -> impure.contains(called)) {
         mut impure.push(reach.key)
         changed = true
       }
@@ -52,7 +47,7 @@ pub fn pure_functions(_packages: List[Package]) -> List[Key] {
   }
   mut pure_keys: List[Key] = []
   for reach in reaches {
-    if !contains(impure, reach.key) {
+    if !impure.contains(reach.key) {
       mut pure_keys.push(reach.key)
     }
   }
@@ -60,46 +55,41 @@ pub fn pure_functions(_packages: List[Package]) -> List[Key] {
 }
 
 fn reach_of(
-  _path: ModulePath,
-  _definition: Definition,
-  mut _reaches: List[Reach],
-  mut _externs: List[Key],
+  path: ModulePath,
+  definition: Definition,
+  mut reaches: List[Reach],
+  mut externs: List[Key],
 ) {
-  for node in nodes(_definition) {
+  for node in nodes(definition) {
     match node {
       DefinitionNode(inner) => match inner.form {
         Function { parameters, body, .. } => {
-          mut impure := any(parameters, parameter -> parameter.mode == Capability)
+          mut impure := parameters.any(
+            parameter -> parameter.mode == Capability,
+          )
           mut calls: List[Key] = []
           match body {
             Some(expression) => {
               is_primitive := match expression.form {
-                tree.Block { statements, result } => len(statements) == 0 && result.form is (tree.Hole { .. }),
+                tree.Block { statements, result } => statements.len() == 0
+                  && result.form is tree.Hole { .. },
                 _ => false,
               }
               if is_primitive
-                && _path.package == "core"
-                && _path.path == ["interim"] {
+                && path.package == "core"
+                && path.path == ["interim"] {
                 impure = true
               }
-              scan(
-                ExpressionNode(expression),
-                mut calls,
-                mut impure,
-              )
+              scan(node: ExpressionNode(expression), mut calls, mut impure)
             },
             None => (),
           }
-          mut _reaches.push(
-            Reach {
-              key: Key { module: _path, id: inner.id },
-              impure,
-              calls,
-            },
+          mut reaches.push(
+            Reach { key: Key { module: path, id: inner.id }, impure, calls },
           )
         },
-        Extern { _pure: is_pure, .. } => if !is_pure {
-          mut _externs.push(Key { module: _path, id: inner.id })
+        Extern { pure_: is_pure, .. } => if !is_pure {
+          mut externs.push(Key { module: path, id: inner.id })
         },
         _ => (),
       },
@@ -108,32 +98,32 @@ fn reach_of(
   }
 }
 
-fn scan(_node: Node, mut _calls: List[Key], mut _impure: Bool) {
-  match _node {
+fn scan(node: Node, mut calls: List[Key], mut impure: Bool) {
+  match node {
     ExpressionNode(expression) => match expression.form {
       tree.Call { target, .. } => match target {
-        Static { definition, .. } => if !contains(_calls, definition) {
-          mut _calls.push(definition)
+        Static { definition, .. } => if !calls.contains(definition) {
+          mut calls.push(definition)
         },
         _ => (),
       },
       tree.Spawn { .. } => {
-        _impure = true
+        impure = true
       },
       tree.Await { .. } => {
-        _impure = true
+        impure = true
       },
       tree.Select { .. } => {
-        _impure = true
+        impure = true
       },
       tree.Race { .. } => {
-        _impure = true
+        impure = true
       },
       _ => (),
     },
     _ => (),
   }
-  for child in walk.children(_node) {
-    scan(child, mut _calls, mut _impure)
+  for child in walk.children(node) {
+    scan(node: child, mut calls, mut impure)
   }
 }

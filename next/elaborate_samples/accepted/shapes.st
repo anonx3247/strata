@@ -59,15 +59,13 @@ fn find(shapes: List[Shape], wanted: Int) -> Result[Shape, Failure] {
   NotFound
 }
 
-fn first_area(shapes: List[Shape]) -> Int ! Failure {
+fn first_area(shapes: List[Shape]) -> Result[Int, Failure] {
   shape := find(shapes, wanted: 4)!
   area(shape)
 }
 
 fn area_or_zero(shapes: List[Shape]) -> Int {
-  shape := find(shapes, wanted: 4) except {
-    return 0
-  }
+  shape := find(shapes, wanted: 4) except { return 0 }
   area(shape)
 }
 

@@ -1,6 +1,18 @@
 //! Facts, each named by where it comes from, with that origin's stamp (SPEC.md 8.2, 8.7), and obligations: a goal at a node under facts.
 
-use smt_terms.{Terms, TermId, TermError, NoSuchTerm, NotASymbol, Assertion, Not, apply, has_term, is_symbol_text, well_formed}
+use smt_terms.{
+  Terms,
+  TermId,
+  TermError,
+  NoSuchTerm,
+  NotASymbol,
+  Assertion,
+  Not,
+  apply,
+  has_term,
+  is_symbol_text,
+  well_formed,
+}
 
 /// Where a fact comes from. Callees, types and laws are named by their keys; a node by its index in the obligation's definition.
 pub type Origin =
@@ -36,7 +48,7 @@ pub fn is_hash(_text: String) -> Bool {
     return false
   }
   for byte in _text.bytes() {
-    if !((48 <= byte && byte <= 57) || (97 <= byte && byte <= 102)) {
+    if !(48 <= byte <= 57 || 97 <= byte <= 102) {
       return false
     }
   }
@@ -68,26 +80,25 @@ pub fn stamped_origin(_origin: Origin) -> String {
 }
 
 /// The digits of a number in base 16.
-pub fn hex(_value: Int) -> String
-  requires _value >= 0 {
+pub fn hex(_value: Int where it >= 0) -> String {
   digits := "0123456789abcdef"
   if _value < 16 {
-    return digits.slice(_value, _value + 1)
+    return digits.slice(from: _value, to: _value + 1)
   }
   mut text := ""
   mut rest := _value
   while rest > 0
     decreases rest {
-    text = digits.slice(rest % 16, rest % 16 + 1) + text
-    rest = rest / 16
+    text = digits.slice(from: rest % 16, to: rest % 16 + 1) + text
+    rest /= 16
   }
   text
 }
 
 /// The name a fact is asserted under: its origin and its term's structural hash. The order terms were made in never enters it.
-pub fn fact_name(_terms: Terms, _fact: Fact) -> String
-  requires has_term(_terms, _fact.term) {
-  f"{origin_text(_fact.origin)}~{hex(_terms.nodes[_fact.term].hash)}"
+pub fn fact_name(terms: Terms, fact: Fact) -> String
+  requires has_term(terms, id: fact.term) {
+  f"{origin_text(fact.origin)}~{hex(terms.nodes[fact.term].hash)}"
 }
 
 /// The name the negated goal is asserted under.
@@ -96,25 +107,29 @@ pub fn goal_name() -> String {
 }
 
 /// The assertions of a query: each fact once under its name, then the goal negated.
-pub fn assertions_of(mut _terms: Terms, _facts: List[Fact], goal: TermId) -> Result[List[Assertion], TermError] {
+pub fn assertions_of(
+  mut terms: Terms,
+  facts: List[Fact],
+  goal: TermId,
+) -> Result[List[Assertion], TermError] {
   mut assertions: List[Assertion] = []
   mut names: List[String] = []
-  for fact in _facts {
-    if !has_term(_terms, fact.term) {
-      return Err(NoSuchTerm { id: fact.term })
+  for fact in facts {
+    if !has_term(terms, id: fact.term) {
+      return NoSuchTerm { id: fact.term }
     }
-    name := fact_name(_terms, fact)
+    name := fact_name(terms, fact)
     if !is_symbol_text(name) {
-      return Err(NotASymbol { name })
+      return NotASymbol { name }
     }
     if !names.contains(name) {
       mut names.push(name)
       mut assertions.push(Assertion { name, term: fact.term })
     }
   }
-  negated := apply(mut _terms, Not, [goal])!
+  negated := apply(mut terms, operator: Not, arguments: [goal])!
   mut assertions.push(Assertion { name: goal_name(), term: negated })
-  Ok(assertions)
+  assertions
 }
 
 /// The origins an obligation's facts come from, each once, with its stamp.
@@ -130,12 +145,18 @@ pub fn origin_stamps(_facts: List[Fact]) -> List[OriginStamp] {
 }
 
 /// Two facts with one name are one fact: the same origin and the same term.
-law fact_names_tell_facts_apart(terms: Terms where well_formed(it), first: Fact, second: Fact)
-  requires has_term(terms, first.term) && has_term(terms, second.term)
-    && fact_name(terms, first) == fact_name(terms, second)
-  holds first.origin == second.origin && terms.nodes[first.term].hash == terms.nodes[second.term].hash
+law fact_names_tell_facts_apart(
+  terms: Terms where well_formed(it),
+  first, second: Fact,
+)
+  requires has_term(terms, id: first.term)
+    && has_term(terms, id: second.term)
+    && fact_name(terms, fact: first) == fact_name(terms, fact: second)
+  holds first.origin == second.origin
+    && terms.nodes[first.term].hash == terms.nodes[second.term].hash
 
 /// A fact's name does not change with its stamp.
 law fact_names_ignore_stamps(terms: Terms, fact: Fact, stamp: String)
-  requires has_term(terms, fact.term)
-  holds fact_name(terms, Fact { ...fact, stamp }) == fact_name(terms, fact)
+  requires has_term(terms, id: fact.term)
+  holds fact_name(terms, fact: Fact { ...fact, stamp })
+    == fact_name(terms, fact)

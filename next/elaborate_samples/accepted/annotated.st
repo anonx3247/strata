@@ -6,43 +6,43 @@ type Shape =
   | Empty
 
 fn radius(shape: Shape) -> s64 {
-  if (shape: Shape) is Circle {
-    ((shape: Circle).r: s64)
+  if shape is Circle {
+    shape.r
   } else {
-    (area((shape: Square | Empty)): s64)
+    area(shape)
   }
 }
 
 fn area(_shape: Shape) -> s64 {
-  match (_shape: Shape) {
-    Circle { r } => (((_shape: Circle).r: s64) * (r: s64): s64),
-    Square(side) => (side: s64),
-    Empty => (0: s64),
+  match _shape {
+    Circle { r } => _shape.r * r,
+    Square(side) => side,
+    Empty => 0,
   }
 }
 
 fn after(shape: Shape) -> s64 {
-  if !((shape: Shape) is Circle) {
-    return (0: s64)
+  if !(shape is Circle) {
+    return 0
   }
-  ((shape: Circle).r: s64)
+  shape.r
 }
 
 fn some(value: Option[s64]) -> s64 {
-  if (value: Option[s64]) is Some(number) {
-    (number: s64)
+  if value is Some(number) {
+    number
   } else {
-    (other((value: None[s64])): s64)
+    other(value)
   }
 }
 
 fn other(_value: Option[s64]) -> s64 {
-  match (_value: Option[s64]) {
-    Some(_) => (unwrap((_value: Some[s64])): s64),
-    None => (0: s64),
+  match _value {
+    Some(_) => unwrap(_value),
+    None => 0,
   }
 }
 
 fn unwrap(_value: Option[s64]) -> s64 {
-  (0: s64)
+  0
 }

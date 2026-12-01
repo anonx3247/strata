@@ -2,14 +2,10 @@
 //! module files (and text where there is no module file), and built through
 //! LLVM.
 
-use std.io.{Console}
-
-use std.fs.{Files}
-
-use std.process.{Process}
-
-use backend.{build_llvm}
-
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use backend.build_llvm
 use command_line.{
   Options,
   LoadedProgram,
@@ -22,60 +18,95 @@ use command_line.{
   print_lines,
   print_error_lines,
 }
-
 use command_edit.{say_problems, json_text}
 
 /// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`.
-fn build_through_llvm(_options: Options, _loaded: LoadedProgram, cap console: Console, cap disk: Files, cap process: Process) -> Int {
-  if _options.command != "build" && _options.command != "run" {
-    return mistaken(["next: no command `" + _options.command + "`", usage()], cap console)
+fn build_through_llvm(
+  options: Options,
+  loaded: LoadedProgram,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  if options.command != "build" && options.command != "run" {
+    return mistaken(
+      messages: ["next: no command `" + options.command + "`", usage()],
+      cap console,
+    )
   }
-  output := _options.output or {
-    match disk.make_folder(_options.folder + "/.next") {
+  output := options.output or {
+    match disk.make_folder(options.folder + "/.next") {
       Ok(_) => (),
-      Err(problem) => return failed([problem.message], cap console),
+      Err(problem) => return failed(messages: [problem.message], cap console),
     }
-    _options.folder + "/.next/program"
+    options.folder + "/.next/program"
   }
-  runtime := _options.runtime or { process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
-  match build_llvm(_loaded.packages, runtime, output, cap disk, cap process) {
+  runtime := options.runtime or {
+    process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c"
+  }
+  match build_llvm(
+    packages: loaded.packages,
+    runtime_path: runtime,
+    output,
+    cap disk,
+    cap process,
+  ) {
     Ok(_) => (),
-    Err(messages) => return not_built(_options, messages, cap console),
+    Err(messages) => return not_built(options, messages, cap console),
   }
-  if _options.command == "build" {
-    return built(_options, output, cap console)
+  if options.command == "build" {
+    return built(options, output, cap console)
   }
-  match process.run(program_path(output), _options.rest, "") {
+  match process.run(
+    program: program_path(output),
+    arguments: options.rest,
+    input: "",
+  ) {
     Ok(finished) => {
-      print_lines(finished.output, cap console)
-      print_error_lines(finished.errors, cap console)
-      exit_code(Int(finished.code))
+      print_lines(output: finished.output, cap console)
+      print_error_lines(output: finished.errors, cap console)
+      exit_code(finished.code)
     },
-    Err(problem) => failed([program_path(output) + ": " + problem.message], cap console),
+    Err(problem) => failed(
+      messages: [program_path(output) + ": " + problem.message],
+      cap console,
+    ),
   }
 }
 
 /// `next build|run|dump FOLDER`: the program built through LLVM; `run` runs
 /// it then, and exits with its code; `dump` writes the stored packages as
 /// debug text.
-pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
-  loaded := load(_options, cap disk, cap process) except messages {
-    return not_built(_options, messages, cap console)
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  loaded := load(options, cap disk, cap process) except messages {
+    return not_built(options, messages, cap console)
   }
-  if _options.command == "dump" {
-    return match disk.write(_options.output or "stored.txt", debug(loaded.packages)) {
+  if options.command == "dump" {
+    return match disk.write(
+      path: options.output or "stored.txt",
+      text: loaded.packages.debug(),
+    ) {
       Ok(_) => 0,
-      Err(problem) => failed([problem.message], cap console),
+      Err(problem) => failed(messages: [problem.message], cap console),
     }
   }
-  build_through_llvm(_options, loaded, cap console, cap disk, cap process)
+  build_through_llvm(options, loaded, cap console, cap disk, cap process)
 }
 
 /// Says why the program was not built; the exit code: 4 for `run`, whose
 /// own codes are its program's (SPEC.md 14.5), else 1.
-fn not_built(_options: Options, _messages: List[String], cap console: Console) -> Int {
-  say_problems(_messages, contains(_options.flags, "--json"), cap console)
-  if _options.command == "run" {
+fn not_built(
+  options: Options,
+  messages: List[String],
+  cap console: Console,
+) -> Int {
+  say_problems(messages, json: options.flags.contains("--json"), cap console)
+  if options.command == "run" {
     4
   } else {
     1
@@ -83,9 +114,9 @@ fn not_built(_options: Options, _messages: List[String], cap console: Console) -
 }
 
 /// Says where the program was built, with `--json`; the exit code.
-fn built(_options: Options, _output: String, cap console: Console) -> Int {
-  if contains(_options.flags, "--json") {
-    console.print("{\"built\": " + json_text(_output) + "}")
+fn built(options: Options, output: String, cap console: Console) -> Int {
+  if options.flags.contains("--json") {
+    console.print("{\"built\": " + json_text(output) + "}")
   }
   0
 }

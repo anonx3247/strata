@@ -1,6 +1,13 @@
 //! Verdicts, and the one function that makes a verdict from a solver's answer (REBUILD.md, issue 8).
 
-use solver.{SolverAnswer, Unsatisfiable, Satisfiable, Undecided, Failed, ModelValue}
+use solver.{
+  SolverAnswer,
+  Unsatisfiable,
+  Satisfiable,
+  Undecided,
+  Failed,
+  ModelValue,
+}
 
 /// A rung of the ladder (SPEC.md 8.2).
 pub type Rung =
@@ -20,7 +27,11 @@ pub type UnknownReason =
 
 /// What `verify` found for one obligation.
 pub type Verdict =
-  | Proven { pub rung: Rung, pub core: List[String], pub facts_contradict: Bool }
+  | Proven {
+    pub rung: Rung,
+    pub core: List[String],
+    pub facts_contradict: Bool,
+  }
   | ProvenIfItEnds { pub rung: Rung, pub core: List[String] }
   | Refuted { pub rung: Rung, pub model: List[ModelValue] }
   | Fuzzed
@@ -28,8 +39,8 @@ pub type Verdict =
   | FailedProof { pub step: String, pub goal: String, pub reason: String }
 
 /// The verdict a solver's answer gives for a query whose assertions are the facts and the negated goal, named `goal`. Proven only on `unsat`, refuted only on `sat`, unknown on everything else.
-pub fn verdict_of(_answer: SolverAnswer, goal: String, budget: Int) -> Verdict {
-  match _answer {
+pub fn verdict_of(answer: SolverAnswer, goal: String, budget: Int) -> Verdict {
+  match answer {
     Unsatisfiable { core, .. } => Proven {
       rung: Solver,
       core: core.filter(name -> name != goal),
@@ -46,14 +57,14 @@ pub fn verdict_of(_answer: SolverAnswer, goal: String, budget: Int) -> Verdict {
 }
 
 /// A verdict about a function's `ensures`, given whether the function's termination is proven (SPEC.md 8.1).
-pub fn with_termination(_verdict: Verdict, ends: Bool) -> Verdict {
-  match _verdict {
+pub fn with_termination(verdict: Verdict, ends: Bool) -> Verdict {
+  match verdict {
     Proven { rung, core, .. } => if ends {
-      _verdict
+      verdict
     } else {
       ProvenIfItEnds { rung, core }
     },
-    _ => _verdict,
+    _ => verdict,
   }
 }
 
@@ -75,13 +86,24 @@ pub fn rung_text(_rung: Rung) -> String {
 pub fn verdict_text(_verdict: Verdict) -> String {
   match _verdict {
     Proven { rung, core, facts_contradict } => {
-      note := if facts_contradict { ", its facts contradict each other" } else { "" }
-      used := if rung == Solver { f" by {core.len()} facts" } else { "" }
+      note := if facts_contradict {
+        ", its facts contradict each other"
+      } else {
+        ""
+      }
+      used := if rung == Solver {
+        f" by {core.len()} facts"
+      } else {
+        ""
+      }
       f"proven [{rung_text(rung)}]{used}{note}"
     },
     ProvenIfItEnds { rung, .. } => f"proven if it ends [{rung_text(rung)}]",
     Refuted { rung, model } => {
-      values := join(model.map(value -> f"{value.name} = {value.value}"), ", ")
+      values := join(
+        parts: [f"{value.name} = {value.value}" for value in model],
+        separator: ", ",
+      )
       f"refuted [{rung_text(rung)}] when {values}"
     },
     Fuzzed => "fuzzed",

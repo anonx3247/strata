@@ -27,16 +27,18 @@ fn is_lower(_byte: u8) -> Bool {
 }
 
 pub fn is_snake_case(_name: String) -> Bool {
-  if byte_len(_name) == 0 {
+  if _name.byte_len() == 0 {
     return false
   }
   mut index := 0
-  while index < byte_len(_name) {
-    byte := byte_at(_name, index)
-    if !(is_lower(byte) || byte == 95 || (index > 0 && byte >= 48 && byte <= 57)) {
+  while index < _name.byte_len() {
+    byte := _name.byte_at(index)
+    if !(is_lower(byte)
+      || byte == 95
+      || index > 0 && byte >= 48 && byte <= 57) {
       return false
     }
-    index = index + 1
+    index += 1
   }
   true
 }
@@ -44,17 +46,17 @@ pub fn is_snake_case(_name: String) -> Bool {
 pub fn to_snake_case(_name: String) -> String {
   mut text := ""
   mut index := 0
-  while index < byte_len(_name) {
-    byte := byte_at(_name, index)
+  while index < _name.byte_len() {
+    byte := _name.byte_at(index)
     if byte >= 65 && byte <= 90 {
       if index > 0 {
-        text = text + "_"
+        text += "_"
       }
-      text = text + (String.from_code_point(Int(byte) + 32) or "")
+      text += String.from_code_point(Int(byte) + 32) or ""
     } else {
-      text = text + slice(_name, index, index + 1)
+      text += _name.slice(from: index, to: index + 1)
     }
-    index = index + 1
+    index += 1
   }
   if text == "" {
     "name"
@@ -63,71 +65,82 @@ pub fn to_snake_case(_name: String) -> String {
   }
 }
 
-pub fn report(mut _state: State, _position: Int, _message: String) {
-  mut _state.problems.push(Problem { position: _position, message: _message })
+pub fn report(mut state: State, position: Int, message: String) {
+  mut state.problems.push(Problem { position, message })
 }
 
-pub fn draw_id(mut _state: State, _name: String) -> Int {
-  drawn := _state.next_id
-  mut _state.next_id = drawn + 1
-  if _name != "" {
-    mut _state.names.insert(_name, Entry { key: Key { module: [], id: drawn }, public: false, kind: FunctionEntry })
+pub fn draw_id(mut state: State, name: String) -> Int {
+  drawn := state.next_id
+  mut state.next_id = drawn + 1
+  if name != "" {
+    mut state.names.insert(
+      key: name,
+      value: Entry {
+        key: Key { module: [], id: drawn },
+        public: false,
+        kind: FunctionEntry,
+      },
+    )
   }
   drawn
 }
 
-pub fn find(_state: State, _name: String) -> Result[Entry, Problem] {
-  match _state.names.get(_name) {
+pub fn find(state: State, name: String) -> Result[Entry, Problem] {
+  match state.names.get(name) {
     Some(entry) => entry,
-    None => Problem { position: 0, message: f"no `{_name}` is in scope" },
+    None => Problem { position: 0, message: f"no `{name}` is in scope" },
   }
 }
 
-pub fn resolve(_state: State, _kind: Kind) -> Kind {
-  match _kind {
-    Variable { index } => match _state.bindings.get(index) {
-      Some(Some(bound)) => resolve(_state, bound),
-      _ => _kind,
+pub fn resolve(state: State, kind: Kind) -> Kind {
+  match kind {
+    Variable { index } => match state.bindings.get(index) {
+      Some(Some(bound)) => resolve(state, kind: bound),
+      _ => kind,
     },
-    _ => _kind,
+    _ => kind,
   }
 }
 
-pub fn occurs(_state: State, _index: Int, _kind: Kind) -> Bool {
-  match resolve(_state, _kind) {
-    Named { arguments, .. } => arguments.any(argument -> occurs(_state, _index, argument)),
-    Tuple { elements } => elements.any(element -> occurs(_state, _index, element)),
-    Variable { index } => index == _index,
+pub fn occurs(state: State, index: Int, kind: Kind) -> Bool {
+  match resolve(state, kind) {
+    Named { arguments, .. } => arguments.any(
+      argument -> occurs(state, index, kind: argument),
+    ),
+    Tuple { elements } => elements.any(
+      element -> occurs(state, index, kind: element),
+    ),
+    Variable { index: index_ } => index_ == index,
   }
 }
 
-pub fn bind(mut _state: State, _index: Int, _kind: Kind) -> Bool {
-  if occurs(_state, _index, _kind) {
+pub fn bind(mut state: State, index: Int, kind: Kind) -> Bool {
+  if occurs(state, index, kind) {
     return false
   }
-  if _index >= 0 && _index < len(_state.bindings) {
-    mut _state.bindings[_index] = Some(_kind)
+  if index >= 0 && index < state.bindings.len() {
+    mut state.bindings[index] = Some(kind)
     true
   } else {
     false
   }
 }
 
-pub fn kind_text(_names: Dict[Key, String], _kind: Kind) -> String {
-  match _kind {
+pub fn kind_text(names: Dict[Key, String], kind: Kind) -> String {
+  match kind {
     Named { key, arguments } => {
-      name := _names.get(key) or "?"
-      if len(arguments) == 0 {
+      name := names.get(key) or "?"
+      if arguments.len() == 0 {
         name
       } else {
         mut parts: List[String] = []
         for argument in arguments {
-          mut parts.push(kind_text(_names, argument))
+          mut parts.push(kind_text(names, kind: argument))
         }
-        f"{name}[{join(parts, ", ")}]"
+        f"{name}[{join(parts, separator: ", ")}]"
       }
     },
-    Tuple { elements } => f"({join(elements.map(element -> kind_text(_names, element)), ", ")})",
+    Tuple { elements } => f"({join(parts: [kind_text(names, kind: element) for element in elements], separator: ", ")})",
     Variable { .. } => "_",
   }
 }

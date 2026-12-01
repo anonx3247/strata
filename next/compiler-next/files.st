@@ -1,10 +1,8 @@
 //! Reading a package folder: every `.st` file under it as a module's text.
 
-use std.fs.{Files}
-
-use tree.{ModulePath}
-
-use program.{module_place}
+use std.fs.Files
+use tree.ModulePath
+use program.module_place
 
 /// A package as read from a folder.
 pub type SourcePackage = { pub name: String, pub modules: List[SourceModule] }
@@ -20,20 +18,27 @@ pub type SourceModule = {
 /// The package in `folder`: named `name`, or else by the `name` of its
 /// strata.toml.
 pub fn read_package(
-  _folder: String,
-  _name: Option[String],
+  folder: String,
+  name: Option[String],
   cap disk: Files,
 ) -> Result[SourcePackage, String] {
-  package := _name or {
-    match disk.read(_folder + "/strata.toml") {
+  package := name or {
+    match disk.read(folder + "/strata.toml") {
       Ok(toml) => package_name(toml) or {
-        return _folder + "/strata.toml: no `name = \"…\"`"
+        return folder + "/strata.toml: no `name = \"…\"`"
       },
-      Err(problem) => return _folder + "/strata.toml: " + problem.message,
+      Err(problem) => return folder + "/strata.toml: " + problem.message,
     }
   }
   mut modules: List[SourceModule] = []
-  match read_folder(package, _folder, [], 16, mut modules, cap disk) {
+  match read_folder(
+    package,
+    folder,
+    inside: [],
+    depth: 16,
+    mut modules,
+    cap disk,
+  ) {
     Ok(_) => SourcePackage { name: package, modules },
     Err(problem) => problem,
   }
@@ -41,16 +46,16 @@ pub fn read_package(
 
 /// The value of `name = "…"` in a strata.toml's text.
 pub fn package_name(_toml: String) -> Option[String] {
-  for line in split(_toml, "\n") {
+  for line in _toml.split("\n") {
     entry := without_spaces(line)
-    if starts_with(entry, "name") {
-      rest := without_spaces(slice(entry, 4, byte_len(entry)))
-      if starts_with(rest, "=") {
-        value := without_spaces(slice(rest, 1, byte_len(rest)))
-        if byte_len(value) >= 2
-          && starts_with(value, "\"")
-          && ends_with(value, "\"") {
-          return slice(value, 1, byte_len(value) - 1)
+    if entry.starts_with("name") {
+      rest := without_spaces(entry.slice(from: 4, to: entry.byte_len()))
+      if rest.starts_with("=") {
+        value := without_spaces(rest.slice(from: 1, to: rest.byte_len()))
+        if value.byte_len() >= 2
+          && value.starts_with("\"")
+          && value.ends_with("\"") {
+          return value.slice(from: 1, to: value.byte_len() - 1)
         }
       }
     }
@@ -61,60 +66,61 @@ pub fn package_name(_toml: String) -> Option[String] {
 /// `line` without the spaces and tabs around it.
 fn without_spaces(_line: String) -> String {
   mut start := 0
-  mut end := byte_len(_line)
+  mut end := _line.byte_len()
   while start < end
-    && (Int(byte_at(_line, start)) == 32 || Int(byte_at(_line, start)) == 9) {
+    && (Int(_line.byte_at(start)) == 32 || Int(_line.byte_at(start)) == 9) {
     start += 1
   }
   while end > start
-    && (Int(byte_at(_line, end - 1)) == 32
-      || Int(byte_at(_line, end - 1)) == 9
-      || Int(byte_at(_line, end - 1)) == 13) {
+    && (Int(_line.byte_at(end - 1)) == 32
+      || Int(_line.byte_at(end - 1)) == 9
+      || Int(_line.byte_at(end - 1)) == 13) {
     end -= 1
   }
-  slice(_line, start, end)
+  _line.slice(from: start, to: end)
 }
 
 /// Adds the modules of the `.st` files under `folder`, whose path in the
 /// package is `inside`; a folder with its own strata.toml is another package
 /// (SPEC.md 5.1). `depth` bounds how deep folders are read.
 fn read_folder(
-  _package: String,
-  _folder: String,
-  _inside: List[String],
-  _depth: Int,
-  mut _modules: List[SourceModule],
+  package, folder: String,
+  inside: List[String],
+  depth: Int,
+  mut modules: List[SourceModule],
   cap disk: Files,
 ) -> Result[(), String] {
-  names := disk.list(_folder) except problem {
-    return _folder + ": " + problem.message
+  names := disk.list(folder) except problem {
+    return folder + ": " + problem.message
   }
   for name in names {
-    file := _folder + "/" + name
-    if starts_with(name, ".") {
+    file := folder + "/" + name
+    if name.starts_with(".") {
       continue
     }
     if disk.is_folder(file) {
-      if _depth > 0 && !disk.exists(file + "/strata.toml") {
+      if depth > 0 && !disk.exists(file + "/strata.toml") {
         match read_folder(
-          _package,
-          file,
-          _inside + [name],
-          _depth - 1,
-          mut _modules,
+          package,
+          folder: file,
+          inside: inside + [name],
+          depth: depth - 1,
+          mut modules,
           cap disk,
         ) {
           Ok(_) => (),
           Err(problem) => return problem,
         }
       }
-    } else if ends_with(name, ".st") {
+    } else if name.ends_with(".st") {
       match disk.read(file) {
         Ok(text) => {
-          place := module_place(_inside + [slice(name, 0, byte_len(name) - 3)])
-          mut _modules.push(
+          place := module_place(
+            inside + [name.slice(from: 0, to: name.byte_len() - 3)],
+          )
+          mut modules.push(
             SourceModule {
-              path: ModulePath { package: _package, path: place.path },
+              path: ModulePath { package, path: place.path },
               folder: place.folder,
               file,
               text,
@@ -125,6 +131,7 @@ fn read_folder(
       }
     }
   }
+  ()
 }
 
 /// a package's name is read from its strata.toml
