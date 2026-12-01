@@ -15,7 +15,8 @@
 //   word strata_scope_begin(void)     opens a scope in the running task: its handle
 //   word strata_scope_end(scope)      waits until each of its tasks has ended, frees them, closes it
 //   word strata_task_spawn(scope, closure, result_copy, result_release, on_panic, stack, placement, supervised)
-//                                     starts a task that calls the closure (a block [0, routine, release, copy,
+//                                     starts a task in the scope (0: the innermost the running task has open)
+//                                     that calls the closure (a block [0, routine, release, copy,
 //                                     captures…], copied for it): its handle, good until the scope ends.
 //                                     result_copy and result_release are its result type's routines (0: plain);
 //                                     on_panic(message, trace) makes a supervised task's `Err` (0: not supervised);
@@ -917,11 +918,11 @@ static void park(Task *me, pthread_mutex_t **locks, int count, int run_held, int
 }
 
 // A wait's name and the calls it was made from, for a report.
-static void describe_wait(Task *task) {
+static void describe_task(Task *task) {
   fprintf(stderr, "  task %lld", (long long)task->id);
   if (task->spawn_site) {
     Dl_info info;
-    if (dladdr(task->spawn_site, &info) && info.dli_sname) fprintf(stderr, " (spawned in %s)", info.dli_sname);
+    if (dladdr((char *)task->spawn_site - 1, &info) && info.dli_sname) fprintf(stderr, " (spawned in %s)", info.dli_sname);
   } else {
     fprintf(stderr, " (the program's first)");
   }
@@ -929,6 +930,24 @@ static void describe_wait(Task *task) {
   if (task->waits_channel) {
     int64_t senders = task->waits_channel->senders;
     fprintf(stderr, " of a channel with %lld sender cop%s left", (long long)senders, senders == 1 ? "y" : "ies");
+  }
+}
+
+static void describe_wait(Task *task) {
+  describe_task(task);
+  // a task of another carrier may still be on its way out: its frames are saved once it is parked
+  Carrier *c = task->carrier;
+  for (int tries = 0; tries < 2000; tries++) {
+    pthread_mutex_lock(&c->lock);
+    int parked = task->state == PARKED;
+    pthread_mutex_unlock(&c->lock);
+    if (parked) break;
+    if (tries == 1999) {
+      fprintf(stderr, "\n");
+      return;
+    }
+    struct timespec pause = {.tv_sec = 0, .tv_nsec = 50000};
+    nanosleep(&pause, NULL);
   }
   // the calls: the frames saved when it left, each holding the one before and where it returns to
   word *saved = task->saved;
@@ -976,8 +995,7 @@ static void stuck_run(void) {
     for (Task *task = last; task; task = task->all_before) {
       if (task == me_now()) {
         // the task that parks last has not left yet: its frames are the ones running
-        fprintf(stderr, "  task %lld%s waits on %s", (long long)task->id, task->spawn_site ? "" : " (the program's first)", task->waits_on);
-        if (task->waits_channel) fprintf(stderr, " of a channel with %lld sender cop%s left", (long long)task->waits_channel->senders, task->waits_channel->senders == 1 ? "y" : "ies");
+        describe_task(task);
         void *frames[32];
         const char *names[3];
         int found = program_frames(frames, backtrace(frames, 32), names, 3);
@@ -989,7 +1007,7 @@ static void stuck_run(void) {
     }
   }
   fflush(stderr);
-  _exit(3);
+  leave_program(3);
 }
 
 // ---- checks: time slices and cancellation (9.5, 9.7) ----
@@ -1912,7 +1930,9 @@ static Carrier *carrier_least(Carrier *own) {
 word strata_task_spawn(word given, word closure, word result_copy, word result_release, word on_panic, word stack, word placement, word supervised) {
   Task *me = me_now();
   if (cancelled(me)) task_stop(me);
-  Scope *scope = (Scope *)given;
+  // a `spawn` in a lambda's body names no scope: it goes to the innermost one the running task has open
+  Scope *scope = given ? (Scope *)given : me->scopes;
+  if (!scope) fail("a `spawn` with no scope open in its task");
   Task *task = calloc(1, sizeof *task + sizeof(Heap) + sizeof(Outside));
   task->heap = (Heap *)(task + 1);
   task->outside = (Outside *)(task->heap + 1);

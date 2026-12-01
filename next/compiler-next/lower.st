@@ -1991,9 +1991,8 @@ fn lower_closure(mut _l: Lowering, mut _f: Frame, _parameters: List[Parameter], 
     Some(whole) => {
       slot := inner.result_slot
       value := word(mut inner.builder, ReadSlot { slot })
-      ok_tag := core_tag(mut _l, "types", "Ok")
-      made := make_block(mut _l, mut inner, ok_tag, [value])
-      set_kind(mut inner.builder, made, kind_of(mut _l, whole))
+      wrap := core_routine(mut _l, "task", "succeeded", [type_arguments(whole).get(0) or unknown_type()])
+      made := word(mut inner.builder, CallNamed { function: wrap, arguments: [value] })
       dead := new_block(mut inner.builder)
       end_block(mut inner.builder, ReturnValue { value: made }, dead)
       mut _l.routines.push(finish(inner.builder))
@@ -2212,21 +2211,10 @@ fn scope_slot(_f: Frame) -> Int {
   found
 }
 
-/// The routine a supervised task's panic is made a value by: `Err(Panic { message, trace })` from the runtime's message and trace.
+/// The routine a supervised task's panic is made a value by: core's `panicked`, which gives `Err(Panic { message, trace })` from the runtime's message and trace.
 fn panicked_routine(mut _l: Lowering) -> String {
-  name := "strata$panicked"
-  if !_l.requested.contains(name) {
-    mut _l.requested.insert(name)
-    made := core_routine(mut _l, "task", "panic_of", [])
-    mut f := new_frame(name, 2)
-    mut f.builder.by_hand = true
-    panic_value := word(mut f.builder, CallNamed { function: made, arguments: [0, 1] })
-    err_tag := core_tag(mut _l, "types", "Err")
-    block := make_block(mut _l, mut f, err_tag, [panic_value])
-    finish_frame(mut _l, mut f, block)
-    return_frame(mut _l, mut f)
-  }
-  name
+  unit := Expression { _type: None, form: TupleType { elements: [] } }
+  core_routine(mut _l, "task", "panicked", [unit])
 }
 
 /// A call of the runtime that starts a task in the scope whose handle is in `scope` (-1: the innermost the running task has open): the task's handle. `result` is the type of the task's value; `stack` and `placement` are slots, or -1 for the program's stack and anywhere.
@@ -2288,7 +2276,12 @@ fn lower_spawn(mut _l: Lowering, mut _f: Frame, _expression: Expression, _is_sup
   })
   set_kind(mut _f.builder, closure, closure_kind(mut _l))
   scope_handle := scope_slot(_f)
-  spawn_task(mut _l, mut _f, scope_handle, closure, result, _is_supervised, stack, placement)
+  handle := spawn_task(mut _l, mut _f, scope_handle, closure, result, _is_supervised, stack, placement)
+  // the closure is let go of here, in a block of its own: a sender it captured was the spawner's last use of it, and closes now
+  started := kept(mut _f, handle)
+  next := new_block(mut _f.builder)
+  end_block(mut _f.builder, Jump { block: next }, next)
+  read_slot(mut _f, started)
 }
 
 /// `await` of a value of a type (SPEC.md 9.1): a task's value, the values of a list of tasks, or a tuple of what `await` of each element gives.
@@ -2330,42 +2323,16 @@ fn await_value(mut _l: Lowering, mut _f: Frame, _type: Expression, _value: Int) 
   }
 }
 
-/// What a `select` arm binds, in a new slot, from the outcome the runtime gives for the arm it carried out (0: a value was taken or sent): for a `recv`, whose type is an `Option`, `Some` of the value taken or `None`; for a `send`, `Ok(())` or `Err(NoReceiver)`.
+/// What a `select` arm binds, in a new slot, from the outcome the runtime gives for the arm it carried out: core's `select_received` for a `recv`, whose type is an `Option`, and `select_sent` for a `send`.
 fn select_bound(mut _l: Lowering, mut _f: Frame, _operation: Expression, _outcome: Int) -> Int {
-  result := new_slot(mut _f.builder)
-  zero := constant(mut _f.builder, 0)
-  bit := emit(mut _f.builder, Bit, Compare { comparison: Equal, left: _outcome, right: zero })
-  done := new_block(mut _f.builder)
-  ended := new_block(mut _f.builder)
-  after := new_block(mut _f.builder)
-  end_block(mut _f.builder, Branch { condition: bit, then: done, otherwise: ended }, done)
-  if is_core(_l, _operation, "types", "Option") {
-    received := foreign_call(mut _l, mut _f, "strata_channel_received", [])
-    taken := word(mut _f.builder, Take { value: received })
-    taken_type := without_names(_l.index, type_arguments(_operation).get(0) or unknown_type())
-    _ := typed(mut _l, mut _f, taken, taken_type)
-    some_tag := core_tag(mut _l, "types", "Some")
-    some := make_block(mut _l, mut _f, some_tag, [taken])
-    _ := typed(mut _l, mut _f, some, _operation)
-    effect(mut _f.builder, WriteSlot { slot: result, value: some })
-    end_block(mut _f.builder, Jump { block: after }, ended)
-    none := constant(mut _f.builder, core_tag(mut _l, "types", "None"))
-    effect(mut _f.builder, WriteSlot { slot: result, value: none })
+  made := if is_core(_l, _operation, "types", "Option") {
+    routine := core_routine(mut _l, "channel", "select_received", type_arguments(_operation))
+    word(mut _f.builder, CallNamed { function: routine, arguments: [_outcome] })
   } else {
-    unit := constant(mut _f.builder, 0)
-    ok_tag := core_tag(mut _l, "types", "Ok")
-    ok := make_block(mut _l, mut _f, ok_tag, [unit])
-    _ := typed(mut _l, mut _f, ok, _operation)
-    effect(mut _f.builder, WriteSlot { slot: result, value: ok })
-    end_block(mut _f.builder, Jump { block: after }, ended)
-    atom := constant(mut _f.builder, core_tag(mut _l, "channel", "NoReceiver"))
-    err_tag := core_tag(mut _l, "types", "Err")
-    err := make_block(mut _l, mut _f, err_tag, [atom])
-    _ := typed(mut _l, mut _f, err, _operation)
-    effect(mut _f.builder, WriteSlot { slot: result, value: err })
+    routine := core_routine(mut _l, "channel", "select_sent", [])
+    word(mut _f.builder, CallNamed { function: routine, arguments: [_outcome] })
   }
-  end_block(mut _f.builder, Jump { block: after }, after)
-  result
+  kept(mut _f, made)
 }
 
 /// `select` (SPEC.md 9.4): each arm's operation is evaluated while the runtime takes a send or a receive as an arm to add, not to carry out; the runtime then waits, carries out one arm, and the code goes to that arm's body with what it binds.
@@ -3650,21 +3617,17 @@ fn lower_for(mut _l: Lowering, mut _f: Frame, _pattern: Pattern, _iterable: Expr
     effect(mut _f.builder, WriteSlot { slot: limit, value: count })
   } else if same_key(head_of, core_key(_l.index, "channel", "Receiver")) {
     // a receiver gives values until its channel has ended (SPEC.md 9.3)
-    receive := core_routine(mut _l, "channel", "Receiver.recv", type_arguments(subject))
     again := new_block(mut _f.builder)
     taken := new_block(mut _f.builder)
     ended := new_block(mut _f.builder)
     end_block(mut _f.builder, Jump { block: again }, again)
     poll(mut _l, mut _f)
     receiver := read_slot(mut _f, source)
-    got := word(mut _f.builder, CallNamed { function: receive, arguments: [receiver] })
-    option := kept(mut _f, got)
-    own := tag_of(mut _f, got)
-    wanted := constant(mut _f.builder, core_tag(mut _l, "types", "Some"))
-    some := emit(mut _f.builder, Bit, Compare { comparison: Equal, left: own, right: wanted })
+    got := foreign_call(mut _l, mut _f, "strata_channel_receive", [receiver])
+    some := truth(mut _f.builder, got)
     end_block(mut _f.builder, Branch { condition: some, then: taken, otherwise: ended }, taken)
-    some_block := read_slot(mut _f, option)
-    value := word(mut _f.builder, Load { address: some_block, offset: 1 })
+    received := foreign_call(mut _l, mut _f, "strata_channel_received", [])
+    value := word(mut _f.builder, Take { value: received })
     item_type := without_names(_l.index, type_arguments(subject).get(0) or unknown_type())
     _ := typed(mut _l, mut _f, value, item_type)
     item_slot := kept(mut _f, value)

@@ -2,6 +2,8 @@
 
 use runtime.{word_of, owned_of, int_word, copy_routine_of, runtime_channel_new, runtime_channel_receiver, runtime_channel_send, runtime_channel_receive, runtime_channel_received, runtime_sender_close}
 
+use run_model.{Run, Time, ChannelId, SelectId, Message, received_none, send_failed, open_senders, receivers, buffered, received_at, operations_done, select_ended}
+
 /// The end of a channel that sends. It is a `Resource`: whoever holds one closes it.
 pub type Sender[T] = ?primitive
 
@@ -72,3 +74,41 @@ impl[T] Reply[T] {
     _ := runtime_channel_send(word_of(self), word_of(_value), copy_routine_of(_value))
   }
 }
+
+/// What a `select`'s `recv` arm binds, from the outcome the runtime gives for the arm it carried out (0: a value was taken).
+pub fn select_received[T](_outcome: s64) -> Option[T] {
+  if _outcome == 0 {
+    Some(owned_of(runtime_channel_received()))
+  } else {
+    None
+  }
+}
+
+/// What a `select`'s `send` arm binds, from the outcome the runtime gives (0: the value was sent).
+pub fn select_sent(_outcome: s64) -> Result[(), NoReceiver] {
+  if _outcome == 0 {
+    Ok(())
+  } else {
+    Err(NoReceiver)
+  }
+}
+
+// The laws of channels (SPEC.md 9.16), over `run_model`: stated, and tested on the C runtime by next/runtime/tests.
+
+/// `recv` gives `None` exactly when every copy of the sender is closed and nothing is left.
+law recv_none(run: Run, waited: ChannelId, at: Time)
+  holds received_none(run, waited, at) == (open_senders(run, waited, at) == 0 && buffered(run, waited, at) == 0)
+
+/// `send` gives an error exactly when no copy of the receiver is left.
+law send_no_receiver(run: Run, waited: ChannelId, at: Time)
+  holds send_failed(run, waited, at) == (receivers(run, waited, at) == 0)
+
+/// The values one sender sends are received in the order it sent them.
+law per_sender_order(run: Run, first: Message, second: Message)
+  requires first.sender == second.sender && first.number < second.number && received_at(run, first) >= 0 && received_at(run, second) >= 0
+  holds received_at(run, first) < received_at(run, second)
+
+/// A `select` carries out exactly one arm's operation.
+law select_one(run: Run, selected: SelectId)
+  requires select_ended(run, selected)
+  holds operations_done(run, selected) == 1

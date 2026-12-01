@@ -115,6 +115,8 @@ static void on_fault(int signal_number, siginfo_t *info, void *context) {
     if (write(2, deep, sizeof deep - 1) < 0) {}
   } else {
     if (write(2, wild, sizeof wild - 1) < 0) {}
+    void *frames[48];
+    backtrace_symbols_fd(frames, backtrace(frames, 48), 2);
   }
   _exit(3);
 }
@@ -156,7 +158,7 @@ void strata_start(int argc, char **argv) {
 // Whether a routine is the runtime's own, left out of a trace.
 static int runtime_routine(const char *name) {
   static const char *const own[] = {"print_trace", "trace_text", "program_frames", "task_panic", "fail", "park", "switch_out", "arms_wait", "stuck_run", "describe_wait", "scope_drain", "outside_call", "yield_now", "task_stop", "message_of", "on_fault", "overflow_landing", "_sigtramp", NULL};
-  if (strncmp(name, "strata_", 7) == 0 || strncmp(name, "strata.", 7) == 0 || strncmp(name, "core.", 5) == 0) return 1;
+  if (strncmp(name, "strata_", 7) == 0 || strncmp(name, "strata.", 7) == 0 || strncmp(name, "core.", 5) == 0 || strncmp(name, "core:", 5) == 0 || strncmp(name, "std:", 4) == 0) return 1;
   for (int at = 0; own[at]; at++) {
     if (strcmp(name, own[at]) == 0) return 1;
   }

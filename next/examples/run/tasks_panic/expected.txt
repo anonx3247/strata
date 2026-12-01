@@ -1,0 +1,3 @@
+before the panic
+panic: an index outside the list
+  in tasks_panic:main.main#2$lambda1

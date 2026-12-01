@@ -46,6 +46,8 @@ type Options = {
   /// Tests left out of a run: those whose names hold one of these.
   skip: List[String],
   rest: List[String],
+  /// What `run --copies` and `run --stalls` ask the program's runtime to report (SPEC.md 9.6, 9.13), as the variables it reads.
+  reports: List[String],
 }
 
 /// A loaded program: core, std when it is there, and the program's package,
@@ -205,7 +207,12 @@ fn build_through_llvm(_options: Options, _loaded: Loaded) -> Int {
   if _options.command == "build" {
     return 0
   }
-  match run_program(program_path(output), _options.rest, "") {
+  ran := if _options.reports.len() == 0 {
+    run_program(program_path(output), _options.rest, "")
+  } else {
+    run_program("/usr/bin/env", _options.reports + [program_path(output)] + _options.rest, "")
+  }
+  match ran {
     Ok(finished) => {
       print_lines(finished.1)
       print_error_lines(finished.2)
@@ -270,6 +277,7 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   mut filtered := false
   mut skip: List[String] = []
   mut rest: List[String] = []
+  mut reports: List[String] = []
   mut expecting := ""
   mut after_dashes := false
   for argument in _arguments {
@@ -295,6 +303,10 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
       expecting = ""
     } else if argument == "--" {
       after_dashes = true
+    } else if argument == "--copies" {
+      mut reports.push("STRATA_COPIES=1")
+    } else if argument == "--stalls" {
+      mut reports.push("STRATA_STALLS=1")
     } else if argument == "-o"
       || argument == "--core"
       || argument == "--std"
@@ -321,7 +333,7 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   if command == "" || folder == "" {
     return Err("a command and a folder are needed")
   }
-  Ok(Options { command, folder, output, core, std, backend, runtime, filter, skip, rest })
+  Ok(Options { command, folder, output, core, std, backend, runtime, filter, skip, rest, reports })
 }
 
 /// Prints the messages on standard error; the exit code of a failure.
@@ -341,7 +353,8 @@ fn usage() -> String {
       "                          and print its problems as path:line:column: message",
       "  emit FOLDER -o OUT.st   write the program as lab source text",
       "  build FOLDER -o EXE     build an executable, through the lab's strata",
-      "  run FOLDER -- ARGS      build, then run with ARGS",
+      "  run FOLDER -- ARGS      build, then run with ARGS; with --backend llvm, --copies reports each copy made",
+      "                          between tasks and --stalls each call that held its carrier past a time slice",
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",
       "  dump FOLDER -o OUT      write the stored packages as debug text",

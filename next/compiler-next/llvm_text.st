@@ -181,7 +181,7 @@ fn end_line(_end: Terminator, _result: ValueType) -> String {
   }
 }
 
-/// The LLVM lines of a function: its slots, then each block.
+/// The LLVM lines of a function: its slots, then each block. A function that calls another keeps a frame record, so that a panic and the deadlock report can name the calls that led to a place.
 fn function_lines(_signatures: Dict[String, Signature], _function: Routine, mut lines: List[String]) {
   mut parameters: List[String] = []
   mut own := 0
@@ -189,7 +189,7 @@ fn function_lines(_signatures: Dict[String, Signature], _function: Routine, mut 
     mut parameters.push(type_text(parameter) + " " + value_name(own))
     own += 1
   }
-  mut lines.push(f"define {type_text(_function.result)} {global_name(_function.name)}({join(parameters, ", ")}) \{")
+  mut lines.push(f"define {type_text(_function.result)} {global_name(_function.name)}({join(parameters, ", ")}) \"frame-pointer\"=\"non-leaf\" \{")
   mut lines.push("entry:")
   for slot in 0.._function.slots {
     mut lines.push(f"  %s{slot} = alloca i64, align 8")
