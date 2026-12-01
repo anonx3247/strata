@@ -1,3 +1,4 @@
 task 1 of 4 words; task 2 of 4 words
+a list made inside the scope is copied for its task: 7
 four tasks summed 100000 numbers: 4999950000
 the scope's task changed its own list meanwhile: 100001 numbers, the last 1000000
