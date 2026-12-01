@@ -26,6 +26,10 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
 - `tools/check.sh` with no part named leaves out `store`, which reads every module of core, std and the compiler again from its printed text (minutes): run `tools/check.sh store` at a level's milestone.
 - After a merge, `next check` reads again each stored module whose stamp no longer holds and every stored module that uses one of those (a module read again is elaborated anew, so what uses it is too), and names a reference to an id its module does not hold (files stored apart on two branches).
 
+## Tests
+
+A `test` takes capabilities as `cap` parameters and gets a do-nothing mock for each (SPEC.md 6.10); `mock T` makes one in a body. An `integration test` gets the real ones: the files of the folder it runs in, the console, the process. `next test FOLDER [FILTER]` runs the plain tests; `--integration` runs both kinds. `check.sh tests` runs the plain tests, `check.sh integration` both.
+
 ## `--json`
 
 Every command takes `--json`: what it says goes to standard output as JSON objects, one a line. The exit code is the same with or without it. A mistake in the command line itself (exit 2) is text on standard error.
