@@ -209,6 +209,7 @@ use token.{
   Newline,
   FormatText,
   Interpolation,
+  End,
 }
 
 use tree.{
@@ -2516,6 +2517,47 @@ fn parse_proof_line(
   WrittenStatement { position, comments, form }
 }
 
+/// Whether the `,` the parser is at goes on a step's list of laws, and doesn't end a match arm whose body the step is: after it comes no `}` and no arm (no `=>` before the next `,`, newline or `}` outside brackets).
+fn law_follows_comma(_p: Parser) -> Bool {
+  mut offset := 1
+  mut depth := 0
+  mut answer := false
+  mut going := true
+  while going {
+    ahead := peek_at(_p, offset)
+    if ahead.kind == Newline || ahead.kind == End {
+      if depth == 0 || ahead.kind == End {
+        answer = offset > 1
+        going = false
+      }
+    } else {
+      match ahead.kind {
+        Punctuation(found) => {
+          if found == "(" || found == "[" || found == "{" {
+            depth += 1
+          } else if found == ")" || found == "]" {
+            depth -= 1
+          } else if found == "}" {
+            if depth == 0 {
+              answer = offset > 1
+              going = false
+            }
+            depth -= 1
+          } else if depth == 0 && found == "=>" {
+            going = false
+          } else if depth == 0 && found == "," {
+            answer = true
+            going = false
+          }
+        },
+        _ => {},
+      }
+    }
+    offset += 1
+  }
+  answer
+}
+
 /// The form of the proof line at the current token.
 fn parse_proof_form(
   mut _p: Parser,
@@ -2548,7 +2590,8 @@ fn parse_proof_form(
     mut laws: List[WrittenExpression] = []
     if accept_keyword(mut _p, "by") {
       mut laws.push(parse_step_expression(mut _p, _in_calc)!)
-      while accept_punctuation(mut _p, ",") {
+      while at_punctuation(_p, ",") && law_follows_comma(_p) {
+        advance(mut _p)
         mut laws.push(parse_step_expression(mut _p, _in_calc)!)
       }
     }
@@ -2580,9 +2623,9 @@ fn parse_proof_form(
   if accept_keyword(mut _p, "assume") {
     if starts_expression(_p) {
       condition := parse_step_expression(mut _p, _in_calc)!
-      return WrittenAssume { condition }
+      return WrittenAssume { condition: Some(condition) }
     }
-    return WrittenAssume { condition: core(position, CoreFalse) }
+    return WrittenAssume { condition: None }
   }
   if accept_keyword(mut _p, "lemma") {
     given := expect_identifier(mut _p, "a name for the lemma")!

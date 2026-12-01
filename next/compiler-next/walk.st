@@ -62,6 +62,8 @@ use tree.{
   Integer,
   Is,
   It,
+  Move,
+  SelfValue,
   Lambda,
   Law,
   Lemma,
@@ -121,9 +123,364 @@ pub type Node =
   | RaceArmNode(RaceArm)
   | ContractNode(Contract)
 
+/// An expression passed through the identity is itself.
+law through_identity(_expression: Expression)
+  holds through(child -> child, _expression) == _expression
+  by compute
+
+law through_all_identity(_items: List[Expression])
+  holds through_all(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        through_all_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law through_optional_identity(_item: Option[Expression])
+  holds through_optional(child -> child, _item) == _item
+  by {
+    match _item {
+      _ => compute,
+    }
+  }
+
+law through_optional_pattern_identity(_item: Option[Pattern])
+  holds through_optional_pattern(child -> child, _item) == _item
+  by {
+    match _item {
+      _ => compute,
+    }
+  }
+
+law through_type_parameters_identity(_items: List[TypeParameter])
+  holds through_type_parameters(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        through_type_parameters_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law through_parameters_identity(_items: List[Parameter])
+  holds through_parameters(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        through_parameters_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law through_contracts_identity(_items: List[Contract])
+  holds through_contracts(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        through_contracts_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law through_definitions_identity(_items: List[Definition])
+  holds through_definitions(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        through_definitions_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law through_patterns_identity(_items: List[Pattern])
+  holds through_patterns(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        through_patterns_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law mapped_model_declarations_identity(_items: List[ModelDeclaration])
+  holds mapped_model_declarations(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => match head {
+        _ => {
+          mapped_model_declarations_identity(rest)
+          simplify by through_optional_identity
+        },
+      },
+    }
+  }
+
+law mapped_model_values_identity(_items: List[ModelValue])
+  holds mapped_model_values(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => match head {
+        _ => {
+          mapped_model_values_identity(rest)
+          simplify by through_optional_identity
+        },
+      },
+    }
+  }
+
+law mapped_law_proofs_identity(_items: List[LawProof])
+  holds mapped_law_proofs(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => match head {
+        _ => {
+          mapped_law_proofs_identity(rest)
+          simplify by through_optional_identity
+        },
+      },
+    }
+  }
+
+law mapped_arguments_identity(_items: List[Argument])
+  holds mapped_arguments(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => match head {
+        _ => {
+          mapped_arguments_identity(rest)
+          simplify by through_optional_identity
+        },
+      },
+    }
+  }
+
+law mapped_field_values_identity(_items: List[FieldValue])
+  holds mapped_field_values(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => match head {
+        _ => {
+          mapped_field_values_identity(rest)
+          simplify by through_optional_identity
+        },
+      },
+    }
+  }
+
+law mapped_statements_identity(_items: List[Statement])
+  holds mapped_statements(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        mapped_statements_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law mapped_arms_identity(_items: List[Arm])
+  holds mapped_arms(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        mapped_arms_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law mapped_select_arms_identity(_items: List[SelectArm])
+  holds mapped_select_arms(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        mapped_select_arms_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law mapped_race_arms_identity(_items: List[RaceArm])
+  holds mapped_race_arms(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        mapped_race_arms_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law mapped_fields_identity(_items: List[Field])
+  holds mapped_fields(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => {
+        mapped_fields_identity(rest)
+        simplify
+      },
+    }
+  }
+
+law mapped_field_patterns_identity(_items: List[FieldPattern])
+  holds mapped_field_patterns(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => match head {
+        _ => {
+          mapped_field_patterns_identity(rest)
+          simplify by through_optional_identity
+        },
+      },
+    }
+  }
+
+law mapped_calc_steps_identity(_items: List[CalcStep])
+  holds mapped_calc_steps(child -> child, _items) == _items
+  by {
+    match _items {
+      [] => compute,
+      [head, ..rest] => match head {
+        _ => {
+          mapped_calc_steps_identity(rest)
+          simplify by through_optional_identity
+        },
+      },
+    }
+  }
+
+law map_statement_identity(_statement: Statement)
+  holds map_statement(_statement, child -> child) == _statement
+  by {
+    match _statement {
+      _ => {
+        simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+      },
+    }
+  }
+
+law map_pattern_identity(_pattern: Pattern)
+  holds map_pattern(_pattern, child -> child) == _pattern
+  by {
+    match _pattern {
+      Pattern { form, .. } => match form {
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+    }
+  }
+
+law map_expression_identity(_expression: Expression)
+  holds map_expression(_expression, child -> child) == _expression
+  by {
+    match _expression {
+      Expression { form, .. } => match form {
+        Call { target, arguments } => match target {
+          _ => {
+            simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+          },
+        },
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+    }
+  }
+
+law map_definition_identity(_definition: Definition)
+  holds map_definition(_definition, child -> child) == _definition
+  by {
+    match _definition {
+      Definition { form, .. } => match form {
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+    }
+  }
+
 /// SPEC.md 3.1 `map_identity`: mapping the identity changes nothing.
 law map_identity(_node: Node)
   holds map_children(_node, child -> child) == _node
+  by {
+    match _node {
+      DefinitionNode(definition) => {
+        simplify by map_statement_identity, map_pattern_identity, map_expression_identity, map_definition_identity
+      },
+      ExpressionNode(expression) => {
+        simplify by map_statement_identity, map_pattern_identity, map_expression_identity, map_definition_identity
+      },
+      PatternNode(pattern) => {
+        simplify by map_statement_identity, map_pattern_identity, map_expression_identity, map_definition_identity
+      },
+      StatementNode(statement) => {
+        simplify by map_statement_identity, map_pattern_identity, map_expression_identity, map_definition_identity
+      },
+      ParameterNode(parameter) => match parameter {
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+      TypeParameterNode(type_parameter) => match type_parameter {
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+      FieldNode(field) => match field {
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+      ArmNode(arm) => match arm {
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+      SelectArmNode(arm) => match arm {
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+      RaceArmNode(arm) => match arm {
+        _ => {
+          simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+        },
+      },
+      ContractNode(contract) => match contract {
+        Contract { form, .. } => match form {
+          _ => {
+            simplify by through_all_identity, through_optional_identity, through_optional_pattern_identity, through_type_parameters_identity, through_parameters_identity, through_contracts_identity, through_definitions_identity, through_patterns_identity, mapped_model_declarations_identity, mapped_model_values_identity, mapped_law_proofs_identity, mapped_arguments_identity, mapped_field_values_identity, mapped_statements_identity, mapped_arms_identity, mapped_select_arms_identity, mapped_race_arms_identity, mapped_fields_identity, mapped_field_patterns_identity, mapped_calc_steps_identity
+          },
+        },
+      },
+    }
+  }
 
 /// `node` with `change` applied to each of its children, in the order
 /// `children` gives them. A child `change` turns into a node of another kind
@@ -209,15 +566,7 @@ fn map_definition(
     Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
       changed_type_parameters := through_type_parameters(_change, type_parameters)
       changed_supertraits := through_all(_change, supertraits)
-      mut changed_models: List[ModelDeclaration] = []
-      for model_declaration in models {
-        mut changed_models.push(
-          ModelDeclaration {
-            id: model_declaration.id,
-            _type: through(_change, model_declaration._type),
-          },
-        )
-      }
+      changed_models := mapped_model_declarations(_change, models)
       Trait {
         type_parameters: changed_type_parameters,
         supertraits: changed_supertraits,
@@ -231,24 +580,8 @@ fn map_definition(
       changed_type_parameters := through_type_parameters(_change, type_parameters)
       changed_implemented := through_optional(_change, implemented)
       changed_target := through(_change, target)
-      mut changed_models: List[ModelValue] = []
-      for model_value in models {
-        mut changed_models.push(
-          ModelValue {
-            model: model_value.model,
-            value: through(_change, model_value.value),
-          },
-        )
-      }
-      mut changed_laws: List[LawProof] = []
-      for law_proof in laws {
-        mut changed_laws.push(
-          LawProof {
-            _law: law_proof._law,
-            proof: through_optional(_change, law_proof.proof),
-          },
-        )
-      }
+      changed_models := mapped_model_values(_change, models)
+      changed_laws := mapped_law_proofs(_change, laws)
       Impl {
         type_parameters: changed_type_parameters,
         _trait: changed_implemented,
@@ -401,15 +734,7 @@ fn map_expression(
         Bound { type_parameter, method } => Bound { type_parameter, method },
         Dynamic { method } => Dynamic { method },
       }
-      mut changed: List[Argument] = []
-      for argument in arguments {
-        mut changed.push(
-          Argument {
-            parameter: argument.parameter,
-            value: through(_change, argument.value),
-          },
-        )
-      }
+      changed := mapped_arguments(_change, arguments)
       Call { target: changed_target, arguments: changed }
     },
     Lambda { parameters, body } => Lambda {
@@ -419,15 +744,7 @@ fn map_expression(
     Construct { named, value } => Construct { named, value: through(_change, value) },
     RecordLiteral { base, fields } => {
       changed_base := through_optional(_change, base)
-      mut changed: List[FieldValue] = []
-      for field_value in fields {
-        mut changed.push(
-          FieldValue {
-            field: field_value.field,
-            value: through(_change, field_value.value),
-          },
-        )
-      }
+      changed := mapped_field_values(_change, fields)
       RecordLiteral { base: changed_base, fields: changed }
     },
     Tuple { elements } => Tuple { elements: through_all(_change, elements) },
@@ -435,15 +752,7 @@ fn map_expression(
     FieldAccess { record, field } => FieldAccess { record: through(_change, record), field },
     TupleElement { tuple, index } => TupleElement { tuple: through(_change, tuple), index },
     Block { statements, result } => {
-      mut changed: List[Statement] = []
-      for statement in statements {
-        mut changed.push(
-          match _change(StatementNode(statement)) {
-            StatementNode(changed_statement) => changed_statement,
-            _ => statement,
-          },
-        )
-      }
+      changed := mapped_statements(_change, statements)
       Block { statements: changed, result: through(_change, result) }
     },
     If { condition, then, otherwise } => If {
@@ -454,15 +763,7 @@ fn map_expression(
     Match { subject, name, arms } => {
       changed_subject := through(_change, subject)
       changed_name := through_optional_pattern(_change, name)
-      mut changed: List[Arm] = []
-      for arm in arms {
-        mut changed.push(
-          match _change(ArmNode(arm)) {
-            ArmNode(changed_arm) => changed_arm,
-            _ => arm,
-          },
-        )
-      }
+      changed := mapped_arms(_change, arms)
       Match {
         subject: changed_subject,
         name: changed_name,
@@ -502,48 +803,27 @@ fn map_expression(
     },
     Await { tasks } => Await { tasks: through(_change, tasks) },
     Select { arms } => {
-      mut changed: List[SelectArm] = []
-      for arm in arms {
-        mut changed.push(
-          match _change(SelectArmNode(arm)) {
-            SelectArmNode(changed_arm) => changed_arm,
-            _ => arm,
-          },
-        )
-      }
+      changed := mapped_select_arms(_change, arms)
       Select { arms: changed }
     },
     Race { arms } => {
-      mut changed: List[RaceArm] = []
-      for arm in arms {
-        mut changed.push(
-          match _change(RaceArmNode(arm)) {
-            RaceArmNode(changed_arm) => changed_arm,
-            _ => arm,
-          },
-        )
-      }
+      changed := mapped_race_arms(_change, arms)
       Race { arms: changed }
     },
     Arena { body } => Arena { body: through(_change, body) },
-    Frozen { value, body } => Frozen {
+    Frozen { value, binding, body } => Frozen {
       value: through(_change, value),
+      binding: through_pattern(_change, binding),
       body: through(_change, body),
     },
+    Move { value } => Move { value: through(_change, value) },
     It => It,
+    SelfValue => SelfValue,
     Mock { mocked, behaviour } => Mock { mocked: through(_change, mocked), behaviour },
     Old { value } => Old { value: through(_change, value) },
     Comptime { value } => Comptime { value: through(_change, value) },
     RecordType { fields, open } => {
-      mut changed: List[Field] = []
-      for field in fields {
-        mut changed.push(
-          match _change(FieldNode(field)) {
-            FieldNode(changed_field) => changed_field,
-            _ => field,
-          },
-        )
-      }
+      changed := mapped_fields(_change, fields)
       RecordType { fields: changed, open }
     },
     TupleType { elements } => TupleType { elements: through_all(_change, elements) },
@@ -593,15 +873,7 @@ fn map_pattern(_pattern: Pattern, _change: (Node) -> Node) -> Pattern {
     LiteralPattern { value } => LiteralPattern { value: through(_change, value) },
     NamedPattern { named, inner } => NamedPattern { named, inner: through_pattern(_change, inner) },
     RecordPattern { fields, rest } => {
-      mut changed: List[FieldPattern] = []
-      for field_pattern in fields {
-        mut changed.push(
-          FieldPattern {
-            field: field_pattern.field,
-            pattern: through_pattern(_change, field_pattern.pattern),
-          },
-        )
-      }
+      changed := mapped_field_patterns(_change, fields)
       RecordPattern { fields: changed, rest }
     },
     ListPattern { elements, rest } => ListPattern {
@@ -665,23 +937,14 @@ fn map_statement(_statement: Statement, _change: (Node) -> Node) -> Statement {
     Fact { _law: used } => Fact { _law: through(_change, used) },
     Unfold { functions } => Unfold { functions },
     Witness { value } => Witness { value: through(_change, value) },
-    Assume { condition } => Assume { condition: through(_change, condition) },
+    Assume { condition } => Assume { condition: through_optional(_change, condition) },
     Lemma { condition, proof } => Lemma {
       condition: through(_change, condition),
       proof: through(_change, proof),
     },
     Calc { first, steps } => {
       changed_first := through(_change, first)
-      mut changed: List[CalcStep] = []
-      for step in steps {
-        mut changed.push(
-          CalcStep {
-            relation: step.relation,
-            value: through(_change, step.value),
-            proof: through_optional(_change, step.proof),
-          },
-        )
-      }
+      changed := mapped_calc_steps(_change, steps)
       Calc { first: changed_first, steps: changed }
     },
     Decide { procedure } => Decide { procedure },
@@ -897,8 +1160,10 @@ fn expression_children(_expression: Expression) -> List[Node] {
       nodes
     },
     Arena { body } => [ExpressionNode(body)],
-    Frozen { value, body } => [ExpressionNode(value), ExpressionNode(body)],
+    Frozen { value, binding, body } => [ExpressionNode(value), PatternNode(binding), ExpressionNode(body)],
+    Move { value } => [ExpressionNode(value)],
     It => [],
+    SelfValue => [],
     Mock { mocked, .. } => [ExpressionNode(mocked)],
     Old { value } => [ExpressionNode(value)],
     Comptime { value } => [ExpressionNode(value)],
@@ -974,7 +1239,7 @@ fn statement_children(_statement: Statement) -> List[Node] {
     Fact { _law: used } => [ExpressionNode(used)],
     Unfold { .. } => [],
     Witness { value } => [ExpressionNode(value)],
-    Assume { condition } => [ExpressionNode(condition)],
+    Assume { condition } => optional(condition),
     Lemma { condition, proof } => [ExpressionNode(condition), ExpressionNode(proof)],
     Calc { first, steps } => {
       mut nodes: List[Node] = [ExpressionNode(first)]
@@ -1017,4 +1282,173 @@ pub fn size(_node: Node) -> Int where it >= 1 {
     total += size(child)
   }
   total
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_model_declarations(_change: (Node) -> Node, _items: List[ModelDeclaration]) -> List[ModelDeclaration] {
+  mut changed: List[ModelDeclaration] = []
+  for model_declaration in _items {
+    mut changed.push(
+    ModelDeclaration {
+      id: model_declaration.id,
+      _type: through(_change, model_declaration._type),
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_model_values(_change: (Node) -> Node, _items: List[ModelValue]) -> List[ModelValue] {
+  mut changed: List[ModelValue] = []
+  for model_value in _items {
+    mut changed.push(
+    ModelValue {
+      model: model_value.model,
+      value: through(_change, model_value.value),
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_law_proofs(_change: (Node) -> Node, _items: List[LawProof]) -> List[LawProof] {
+  mut changed: List[LawProof] = []
+  for law_proof in _items {
+    mut changed.push(
+    LawProof {
+      _law: law_proof._law,
+      proof: through_optional(_change, law_proof.proof),
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_arguments(_change: (Node) -> Node, _items: List[Argument]) -> List[Argument] {
+  mut changed: List[Argument] = []
+  for argument in _items {
+    mut changed.push(
+    Argument {
+      parameter: argument.parameter,
+      value: through(_change, argument.value),
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_field_values(_change: (Node) -> Node, _items: List[FieldValue]) -> List[FieldValue] {
+  mut changed: List[FieldValue] = []
+  for field_value in _items {
+    mut changed.push(
+    FieldValue {
+      field: field_value.field,
+      value: through(_change, field_value.value),
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_statements(_change: (Node) -> Node, _items: List[Statement]) -> List[Statement] {
+  mut changed: List[Statement] = []
+  for statement in _items {
+    mut changed.push(
+    match _change(StatementNode(statement)) {
+      StatementNode(changed_statement) => changed_statement,
+      _ => statement,
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_arms(_change: (Node) -> Node, _items: List[Arm]) -> List[Arm] {
+  mut changed: List[Arm] = []
+  for arm in _items {
+    mut changed.push(
+    match _change(ArmNode(arm)) {
+      ArmNode(changed_arm) => changed_arm,
+      _ => arm,
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_select_arms(_change: (Node) -> Node, _items: List[SelectArm]) -> List[SelectArm] {
+  mut changed: List[SelectArm] = []
+  for arm in _items {
+    mut changed.push(
+    match _change(SelectArmNode(arm)) {
+      SelectArmNode(changed_arm) => changed_arm,
+      _ => arm,
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_race_arms(_change: (Node) -> Node, _items: List[RaceArm]) -> List[RaceArm] {
+  mut changed: List[RaceArm] = []
+  for arm in _items {
+    mut changed.push(
+    match _change(RaceArmNode(arm)) {
+      RaceArmNode(changed_arm) => changed_arm,
+      _ => arm,
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_fields(_change: (Node) -> Node, _items: List[Field]) -> List[Field] {
+  mut changed: List[Field] = []
+  for field in _items {
+    mut changed.push(
+    match _change(FieldNode(field)) {
+      FieldNode(changed_field) => changed_field,
+      _ => field,
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_field_patterns(_change: (Node) -> Node, _items: List[FieldPattern]) -> List[FieldPattern] {
+  mut changed: List[FieldPattern] = []
+  for field_pattern in _items {
+    mut changed.push(
+    FieldPattern {
+      field: field_pattern.field,
+      pattern: through_pattern(_change, field_pattern.pattern),
+    },
+    )
+  }
+  changed
+}
+
+/// `change` applied to what each item of a list holds.
+fn mapped_calc_steps(_change: (Node) -> Node, _items: List[CalcStep]) -> List[CalcStep] {
+  mut changed: List[CalcStep] = []
+  for step in _items {
+    mut changed.push(
+    CalcStep {
+      relation: step.relation,
+      value: through(_change, step.value),
+      proof: through_optional(_change, step.proof),
+    },
+    )
+  }
+  changed
 }
