@@ -340,6 +340,10 @@ Code that is the same shape copied over and over costs a reader time, and agents
   - plus what the agent is taught to bring up: a new trait, a changed signature, a law it can't prove;
   - plus what the person pins.
 
+  - **automatically, from the agent's own words**, with no work by the agent. A name in backticks or a code example in its messages is matched against the definitions in scope, ranked first among those it changed in this session. Each match is drawn on the canvas as the message appears: "I changed `foo`" brings up `foo`, with its change.
+
+  **A timeline.** The canvas keeps every state it showed, each tied to the message or change that caused it, so the person can step back to what it showed earlier and forward to now.
+
   It updates live from the stored hashes. Nodes in view blip when they change, and changes out of view gather in a short list. A tour is a sequence of slices. The person can type in it, rename and run actions, all through `edit`.
 - **Todos on nodes, like holes.** A request about a piece of code is a todo attached to its node: "prove this", "rename to `withdraw`", "take a `Duration` here", "implement".
   - **Where they come from:** written in the canvas or the editor on a selection, or made by the agent from a spoken or typed message ("prove these three, rename that"), each placed on the node it is about.
@@ -348,8 +352,8 @@ Code that is the same shape copied over and over costs a reader time, and agents
   - **In text** it prints as a marked comment above its node, so writing one in the editor adds it.
   - **`strata todos`**, like `strata holes`, lists them with their node's goal and context. An agent works through them, alone or by subagents: `prove` climbs the ladder (`auto` first, then a subagent writing the proof) and pings when done.
   - **When one is done**, it is removed by the change that does it, so git's history shows what each request became. The canvas shows open todos on their nodes and marks the ones done since the person last looked.
+- **Todos are committed** (user): they reach whichever agent or person picks up the work, and the open list is part of the project's state, as holes are.
 - Open:
-  - whether todos are committed (shared with other agents and people) or local to a session;
   - how an agent learns what the person wants on the canvas (notes in the project? rules learned from what the person pins?);
   - the first experiment: `strata serve` showing one module's slice with todos, `implement` and `prove`, and blips.
 
