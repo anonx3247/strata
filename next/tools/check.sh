@@ -243,7 +243,7 @@ for part in $parts; do
         esac
       done ;;
     kernel)
-      step "the kernel's goals and the laws" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
+      step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
       for expected in "$root"/next/examples/run/*/expected-tests.txt; do
         folder=$(dirname "$expected")
