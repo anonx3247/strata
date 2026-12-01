@@ -5,13 +5,13 @@ trait Sized {
 }
 
 trait Stack: Sized {
+  /// A stack is never smaller than nothing.
+  law never_negative(a: Self)
+    holds a.size() >= 0
   fn push(mut self, _item: Int)
   fn is_empty(self) -> Bool {
     self.size() == 0
   }
-  /// A stack is never smaller than nothing.
-  law never_negative(a: Self)
-    holds a.size() >= 0
 }
 
 trait Ordered: Ord {
@@ -41,14 +41,15 @@ law doubles_grow(x: Int)
     calc {
       double(x)
       == x + x by double_adds(x)
-      >= x by { arithmetic }
+      >= x by arithmetic
     }
   }
 
-law append_length[T](a: List[T], b: List[T])
-  holds len(a + b) == len(a) + len(b)
+law append_length[T](a, b: List[T])
+  holds (a + b).len() == a.len() + b.len()
 
 fn checked(numbers: List[Int]) -> Int {
-  assert len(numbers + numbers) == len(numbers) + len(numbers) by append_length(a: numbers, b: numbers)
-  len(numbers)
+  assert (numbers + numbers).len()
+    == numbers.len() + numbers.len() by append_length(a: numbers, b: numbers)
+  numbers.len()
 }

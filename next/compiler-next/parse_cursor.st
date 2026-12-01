@@ -19,7 +19,6 @@ use token.{
   Newline,
   End,
 }
-
 use written.{ParseError, WrittenExpression}
 
 /// The state of a parse. `head` is set between `if`, `while`, `match` or
@@ -42,7 +41,11 @@ pub type Parser = {
 
 /// A plain comment set aside: the index of the token it stands before, and
 /// whether a token comes before it with no line break kept between them.
-pub type PlacedComment = { pub before: Int, pub trailing: Bool, pub text: String }
+pub type PlacedComment = {
+  pub before: Int,
+  pub trailing: Bool,
+  pub text: String,
+}
 
 /// What the first item after an opening bracket holds at its own level:
 /// `=>`, an assignment (`=` or `:=`), and whether a line break ends it.
@@ -62,19 +65,19 @@ pub fn start(_tokens: List[Token]) -> Parser {
     match token.kind {
       CommentToken(text) => if last_is_comma && !last_opens_a_line {
         mut comments.push(
-          PlacedComment { before: len(kept) - 1, trailing: true, text },
+          PlacedComment { before: kept.len() - 1, trailing: true, text },
         )
       } else {
         mut comments.push(
           PlacedComment {
-            before: len(kept),
+            before: kept.len(),
             trailing: !last_opens_a_line,
             text,
           },
         )
       },
       Newline => {
-        if only_before_comments(_tokens, index) {
+        if only_before_comments(tokens: _tokens, index) {
           last_opens_a_line = true
         } else {
           if !last_is_newline {
@@ -112,16 +115,16 @@ pub fn start(_tokens: List[Token]) -> Parser {
 /// Whether the newline at `index` is kept by the lexer only to say that the
 /// comment after it starts a line of its own: comment lines follow it, and
 /// the newline after the last of them was dropped (section 1.10).
-fn only_before_comments(_tokens: List[Token], _index: Int) -> Bool {
-  mut next := _index + 1
+fn only_before_comments(tokens: List[Token], index: Int) -> Bool {
+  mut next := index + 1
   mut comments := 0
-  while next < len(_tokens) {
-    match _tokens[next].kind {
+  while next < tokens.len() {
+    match tokens[next].kind {
       CommentToken(_) => {
         comments += 1
       },
       Newline => {
-        following := get(_tokens, next + 1) or { return false }
+        following := tokens.get(next + 1) or { return false }
         if !(following.kind is CommentToken(_)) {
           return false
         }
@@ -143,44 +146,44 @@ fn opens_a_line(_kind: TokenKind) -> Bool {
 }
 
 /// Whether the token `offset` places ahead is an identifier.
-pub fn identifier_ahead(_p: Parser, _offset: Int) -> Bool {
-  peek_at(_p, _offset).kind is Identifier(_)
+pub fn identifier_ahead(p: Parser, offset: Int) -> Bool {
+  peek_at(p, offset).kind is Identifier(_)
 }
 
 /// The token `offset` places after the current one; `End` past the last.
-pub fn peek_at(_p: Parser, _offset: Int) -> Token {
-  get(_p.tokens, _p.at + _offset) or {
-    Token {
-      kind: End,
-      position: end_position(_p),
-      space_before: true,
-    }
+pub fn peek_at(p: Parser, offset: Int) -> Token {
+  p.tokens.get(p.at + offset) or Token {
+    kind: End,
+    position: end_position(p),
+    space_before: true,
   }
 }
 
 /// The byte offset of the last token, where a text that stops short is
 /// reported.
 fn end_position(_p: Parser) -> Int {
-  if len(_p.tokens) == 0 {
+  if _p.tokens.len() == 0 {
     0
   } else {
-    (get(_p.tokens, len(_p.tokens) - 1) or {
-      Token { kind: End, position: 0, space_before: true }
+    (_p.tokens.get(_p.tokens.len() - 1) or Token {
+      kind: End,
+      position: 0,
+      space_before: true,
     }).position
   }
 }
 
 /// Whether the current token is the identifier `text`.
-pub fn at_identifier(_p: Parser, _text: String) -> Bool {
-  match peek(_p).kind {
-    Identifier(found) => found == _text,
+pub fn at_identifier(p: Parser, text: String) -> Bool {
+  match peek(p).kind {
+    Identifier(found) => found == text,
     _ => false,
   }
 }
 
 /// The current token.
 pub fn peek(_p: Parser) -> Token {
-  peek_at(_p, 0)
+  peek_at(p: _p, offset: 0)
 }
 
 /// Whether the tokens are used up.
@@ -194,25 +197,28 @@ pub fn touching(_p: Parser) -> Bool {
 }
 
 /// Moves past the punctuation `text`, which must be the current token.
-pub fn expect_punctuation(mut _p: Parser, _text: String) -> Result[Int, ParseError] {
-  if at_punctuation(_p, _text) {
-    position := here(_p)
-    advance(mut _p)
+pub fn expect_punctuation(
+  mut p: Parser,
+  text_: String,
+) -> Result[Int, ParseError] {
+  if at_punctuation(p, text: text_) {
+    position := here(p)
+    advance(mut p)
     position
   } else {
-    unexpected(_p, f"`{_text}`")
+    unexpected(p, expected: f"`{text_}`")
   }
 }
 
 /// Whether the current token is the punctuation `text`.
-pub fn at_punctuation(_p: Parser, _text: String) -> Bool {
-  punctuation_ahead(_p, 0, _text)
+pub fn at_punctuation(p: Parser, text: String) -> Bool {
+  punctuation_ahead(p, offset: 0, text)
 }
 
 /// Whether the token `offset` places ahead is the punctuation `text`.
-pub fn punctuation_ahead(_p: Parser, _offset: Int, _text: String) -> Bool {
-  match peek_at(_p, _offset).kind {
-    Punctuation(found) => found == _text,
+pub fn punctuation_ahead(p: Parser, offset: Int, text: String) -> Bool {
+  match peek_at(p, offset).kind {
+    Punctuation(found) => found == text,
     _ => false,
   }
 }
@@ -224,17 +230,17 @@ pub fn here(_p: Parser) -> Int {
 
 /// Moves past the current token.
 pub fn advance(mut _p: Parser) {
-  if _p.at < len(_p.tokens) {
+  if _p.at < _p.tokens.len() {
     mut _p.at += 1
   }
 }
 
 /// The error at the current token: what was expected there, and what stands
 /// there.
-pub fn unexpected(_p: Parser, _expected: String) -> ParseError {
+pub fn unexpected(p: Parser, expected: String) -> ParseError {
   ParseError {
-    position: here(_p),
-    message: f"expected {_expected}, found {describe(peek(_p).kind)}",
+    position: here(p),
+    message: f"expected {expected}, found {describe(peek(p).kind)}",
   }
 }
 
@@ -260,52 +266,52 @@ pub fn describe(_kind: TokenKind) -> String {
 }
 
 /// Moves past the keyword `text`, which must be the current token.
-pub fn expect_keyword(mut _p: Parser, _text: String) -> Result[Int, ParseError] {
-  if at_keyword(_p, _text) {
-    position := here(_p)
-    advance(mut _p)
+pub fn expect_keyword(mut p: Parser, text_: String) -> Result[Int, ParseError] {
+  if at_keyword(p, text: text_) {
+    position := here(p)
+    advance(mut p)
     position
   } else {
-    unexpected(_p, f"`{_text}`")
+    unexpected(p, expected: f"`{text_}`")
   }
 }
 
 /// Whether the current token is the keyword `text`.
-pub fn at_keyword(_p: Parser, _text: String) -> Bool {
-  keyword_ahead(_p, 0, _text)
+pub fn at_keyword(p: Parser, text: String) -> Bool {
+  keyword_ahead(p, offset: 0, text)
 }
 
 /// Whether the token `offset` places ahead is the keyword `text`.
-pub fn keyword_ahead(_p: Parser, _offset: Int, _text: String) -> Bool {
-  match peek_at(_p, _offset).kind {
-    Keyword(found) => found == _text,
+pub fn keyword_ahead(p: Parser, offset: Int, text: String) -> Bool {
+  match peek_at(p, offset).kind {
+    Keyword(found) => found == text,
     _ => false,
   }
 }
 
 /// Moves past an identifier and gives its name; `what` says what it names.
 pub fn expect_identifier(
-  mut _p: Parser,
-  _what: String,
+  mut p: Parser,
+  what: String,
 ) -> Result[String, ParseError] {
-  match peek(_p).kind {
+  match peek(p).kind {
     Identifier(name) => {
-      advance(mut _p)
+      advance(mut p)
       name
     },
     Keyword(word) => ParseError {
-      position: here(_p),
-      message: f"expected {_what}, found the keyword `{word}`: a keyword is never a name, so this takes another one",
+      position: here(p),
+      message: f"expected {what}, found the keyword `{word}`: a keyword is never a name, so this takes another one",
     },
-    _ => unexpected(_p, _what),
+    _ => unexpected(p, expected: what),
   }
 }
 
 /// Moves past the punctuation `text` when it is the current token, and says
 /// whether it was.
-pub fn accept_punctuation(mut _p: Parser, _text: String) -> Bool {
-  if at_punctuation(_p, _text) {
-    advance(mut _p)
+pub fn accept_punctuation(mut p: Parser, text: String) -> Bool {
+  if at_punctuation(p, text) {
+    advance(mut p)
     true
   } else {
     false
@@ -314,9 +320,9 @@ pub fn accept_punctuation(mut _p: Parser, _text: String) -> Bool {
 
 /// Moves past the keyword `text` when it is the current token, and says
 /// whether it was.
-pub fn accept_keyword(mut _p: Parser, _text: String) -> Bool {
-  if at_keyword(_p, _text) {
-    advance(mut _p)
+pub fn accept_keyword(mut p: Parser, text: String) -> Bool {
+  if at_keyword(p, text) {
+    advance(mut p)
     true
   } else {
     false
@@ -325,23 +331,25 @@ pub fn accept_keyword(mut _p: Parser, _text: String) -> Bool {
 
 /// Whether a name starts with a lowercase letter or `_`, as bindings do.
 pub fn is_lowercase(_name: String) -> Bool {
-  if byte_len(_name) == 0 {
+  if _name.byte_len() == 0 {
     false
   } else {
-    first := Int(byte_at(_name, 0))
+    first := Int(_name.byte_at(0))
     first >= 97 && first <= 122 || first == 95
   }
 }
 
 /// The index of the token that closes the bracket opened at token `open`,
 /// or the number of tokens when nothing closes it.
-pub fn matching_close(_p: Parser, _open: Int) -> Int {
+pub fn matching_close(p: Parser, open: Int) -> Int {
   mut depth := 0
-  mut index := _open
-  while index < len(_p.tokens) {
-    match ((get(_p.tokens, index) or {
-      Token { kind: End, position: 0, space_before: true }
-    }).kind) {
+  mut index := open
+  while index < p.tokens.len() {
+    match (p.tokens.get(index) or Token {
+      kind: End,
+      position: 0,
+      space_before: true,
+    }).kind {
       Punctuation(text) => if text == "(" || text == "[" || text == "{" {
         depth += 1
       } else if text == ")" || text == "]" || text == "}" {
@@ -354,34 +362,36 @@ pub fn matching_close(_p: Parser, _open: Int) -> Int {
     }
     index += 1
   }
-  len(_p.tokens)
+  p.tokens.len()
 }
 
 /// The comments above the node that starts at the current token.
 pub fn comments_above(mut _p: Parser) -> List[String] {
   limit := _p.at + 1
-  claim(mut _p, limit, false)
+  claim(p: mut _p, limit, with_trailing: false)
 }
 
 /// The comments not yet taken that stand before token `limit`, and with
 /// `with_trailing` those at the end of the line before it too.
-fn claim(mut _p: Parser, _limit: Int, _with_trailing: Bool) -> List[String] {
-  mut taken := _p.orphans
-  mut _p.orphans = []
-  mut index := _p.claimed
-  while index < len(_p.comments) {
-    comment := get(_p.comments, index) or {
-      PlacedComment { before: _limit + 1, trailing: false, text: "" }
+fn claim(mut p: Parser, limit: Int, with_trailing: Bool) -> List[String] {
+  mut taken := p.orphans
+  mut p.orphans = []
+  mut index := p.claimed
+  while index < p.comments.len() {
+    comment := p.comments.get(index) or PlacedComment {
+      before: limit + 1,
+      trailing: false,
+      text: "",
     }
-    if comment.before < _limit
-      || _with_trailing && comment.before == _limit && comment.trailing {
+    if comment.before < limit
+      || with_trailing && comment.before == limit && comment.trailing {
       mut taken.push(comment.text)
       index += 1
     } else {
       break
     }
   }
-  mut _p.claimed = index
+  mut p.claimed = index
   taken
 }
 
@@ -389,12 +399,12 @@ fn claim(mut _p: Parser, _limit: Int, _with_trailing: Bool) -> List[String] {
 /// the one at the end of its line.
 pub fn comments_within(mut _p: Parser) -> List[String] {
   limit := _p.at
-  claim(mut _p, limit, true)
+  claim(p: mut _p, limit, with_trailing: true)
 }
 
 /// Hands comments back, for the next node that takes comments.
-pub fn leave_comments(mut _p: Parser, _comments: List[String]) {
-  mut _p.orphans += _comments
+pub fn leave_comments(mut p: Parser, comments: List[String]) {
+  mut p.orphans += comments
 }
 
 /// The `///` lines at the current place.
@@ -417,7 +427,7 @@ pub fn documentation(mut _p: Parser) -> List[String] {
 
 /// Moves past the newline at the current place, if there is one.
 pub fn skip_newlines(mut _p: Parser) {
-  while at_newline(_p) && _p.at < len(_p.tokens) {
+  while at_newline(_p) && _p.at < _p.tokens.len() {
     mut _p.at += 1
   }
 }
@@ -429,15 +439,17 @@ pub fn at_newline(_p: Parser) -> Bool {
 
 /// Reads the first item after the bracket at token `open`, up to its `,`, its
 /// line break or the closing bracket.
-pub fn first_item(_p: Parser, _open: Int) -> FirstItem {
+pub fn first_item(p: Parser, open: Int) -> FirstItem {
   mut depth := 0
-  mut index := _open + 1
+  mut index := open + 1
   mut arrow := false
   mut assigns := false
-  while index < len(_p.tokens) {
-    match ((get(_p.tokens, index) or {
-      Token { kind: End, position: 0, space_before: true }
-    }).kind) {
+  while index < p.tokens.len() {
+    match (p.tokens.get(index) or Token {
+      kind: End,
+      position: 0,
+      space_before: true,
+    }).kind {
       Punctuation(text) => if text == "(" || text == "[" || text == "{" {
         depth += 1
       } else if text == ")" || text == "]" || text == "}" {
@@ -469,10 +481,12 @@ pub fn first_item(_p: Parser, _open: Int) -> FirstItem {
 pub fn statement_operator(_p: Parser) -> String {
   mut depth := 0
   mut index := _p.at
-  while index < len(_p.tokens) {
-    match ((get(_p.tokens, index) or {
-      Token { kind: End, position: 0, space_before: true }
-    }).kind) {
+  while index < _p.tokens.len() {
+    match (_p.tokens.get(index) or Token {
+      kind: End,
+      position: 0,
+      space_before: true,
+    }).kind {
       Punctuation(text) => if text == "(" || text == "[" || text == "{" {
         depth += 1
       } else if text == ")" || text == "]" || text == "}" {
@@ -516,26 +530,29 @@ pub fn enter_head(mut _p: Parser) -> Bool {
 }
 
 /// Whether the token at index `at` is the punctuation `text`.
-pub fn punctuation_at(_p: Parser, _at: Int, _text: String) -> Bool {
-  punctuation_ahead(_p, _at - _p.at, _text)
+pub fn punctuation_at(p: Parser, at: Int, text: String) -> Bool {
+  punctuation_ahead(p, offset: at - p.at, text)
 }
 
 /// Moves past the punctuation `text`, which must be the current token.
-pub fn pass_punctuation(mut _p: Parser, _text: String) -> Result[(), ParseError] {
-  if at_punctuation(_p, _text) {
-    advance(mut _p)
+pub fn pass_punctuation(
+  mut p: Parser,
+  text_: String,
+) -> Result[(), ParseError] {
+  if at_punctuation(p, text: text_) {
+    advance(mut p)
     ()
   } else {
-    unexpected(_p, f"`{_text}`")
+    unexpected(p, expected: f"`{text_}`")
   }
 }
 
 /// Moves past the keyword `text`, which must be the current token.
-pub fn pass_keyword(mut _p: Parser, _text: String) -> Result[(), ParseError] {
-  if at_keyword(_p, _text) {
-    advance(mut _p)
+pub fn pass_keyword(mut p: Parser, text_: String) -> Result[(), ParseError] {
+  if at_keyword(p, text: text_) {
+    advance(mut p)
     ()
   } else {
-    unexpected(_p, f"`{_text}`")
+    unexpected(p, expected: f"`{text_}`")
   }
 }

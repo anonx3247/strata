@@ -2,6 +2,7 @@
 
 /// The largest count a page holds.
 pub let page_size: Int = 50
+
 let lowest: s8 = -128
 
 pub type Pair[A, B] = { pub first: A, pub second: B }
@@ -21,22 +22,21 @@ type Entry =
 
 distinct type UserId = Int
 
-pub fn clamp(_x: Int, low: Int, high: Int) -> Int
+pub fn clamp(x, low, high: Int) -> Int
   requires low <= high
   ensures low <= it <= high {
-  if _x < low {
+  if x < low {
     low
-  } else if _x > high {
+  } else if x > high {
     high
   } else {
-    _x
+    x
   }
 }
 
-fn divide(_n: Int, divisor: Int) -> (quotient: Int, remainder: Int)
-  requires divisor != 0
-  ensures quotient * divisor + remainder == _n {
-  (_n / divisor, _n % divisor)
+fn divide(n: Int, divisor: Int where it != 0) -> (quotient: Int, remainder: Int)
+  ensures quotient * divisor + remainder == n {
+  (n / divisor, n % divisor)
 }
 
 fn swap[A, B](pair: Pair[A, B]) -> Pair[B, A] {
@@ -64,7 +64,10 @@ fn sum(_tree: Tree) -> Int {
 fn size(_entry: Entry) -> Int {
   match _entry {
     File { size, .. } => size,
-    Folder { entries, .. } => entries.fold(0, (total, inner) -> total + size(inner)),
+    Folder { entries, .. } => entries.fold(
+      start: 0,
+      combine: (total, inner) -> total + size(inner),
+    ),
   }
 }
 
@@ -81,10 +84,10 @@ fn use_open() -> Int {
 }
 
 fn user(id: Int) -> UserId {
-  UserId(id)
+  id
 }
 
-fn same_user(left: UserId, right: UserId) -> Bool {
+fn same_user(left, right: UserId) -> Bool {
   left == right
 }
 
@@ -106,7 +109,7 @@ fn nothing() -> Option[String] {
 }
 
 fn text_or_empty(value: Option[String]) -> String {
-  if value is Some(text) && byte_len(text) > 0 {
+  if value is Some(text) && text.byte_len() > 0 {
     text
   } else {
     ""
@@ -114,7 +117,7 @@ fn text_or_empty(value: Option[String]) -> String {
 }
 
 fn count_to(limit: Int) -> Int {
-  mut index: Int = 0
+  mut index := 0
   loop {
     if index >= limit {
       break
@@ -133,10 +136,10 @@ fn narrow(value: s64) -> u8 {
 }
 
 fn literal_conversion() -> u8 {
-  u8(5)
+  5
 }
 
-fn flags(left: Bool, right: Bool) -> Bool {
+fn flags(left, right: Bool) -> Bool {
   mut done := false
   done = left && !right || (left ==> right)
   done
@@ -155,14 +158,14 @@ fn age(name: String) -> Int {
 }
 
 fn joined(parts: List[String]) -> String {
-  join(parts, ", ") + "."
+  join(parts, separator: ", ") + "."
 }
 
 fn head_and_rest(numbers: List[Int]) -> Int {
   match numbers {
     [] => 0,
     [only] => only,
-    [first, ..rest] => first + len(rest),
+    [first, ..rest] => first + rest.len(),
   }
 }
 
@@ -175,12 +178,15 @@ fn classify(number: Int) -> String {
 }
 
 fn pipeline(numbers: List[Int]) -> Int {
-  numbers.filter(number -> number > 0).map(number -> number * 2).fold(0, (total, number) -> total + number)
+  [number * 2 for number in numbers where number > 0].fold(
+    start: 0,
+    combine: (total, number) -> total + number,
+  )
 }
 
 fn bytes_of(text: String) -> Int {
-  mut total: Int = 0
-  mut offset: Int = 0
+  mut total := 0
+  mut offset := 0
   while offset < text.byte_len()
     invariant offset >= 0 {
     total += Int(text.byte_at(offset))
@@ -194,9 +200,9 @@ fn fail() -> Never {
 }
 
 /// Clamping is idempotent.
-law clamp_twice(x: Int, low: Int, high: Int)
+law clamp_twice(x, low, high: Int)
   requires low <= high
-  holds clamp(clamp(x, low, high), low, high) == clamp(x, low, high)
+  holds clamp(x: clamp(x, low, high), low, high) == clamp(x, low, high)
 
 fn entry_name(entry: Entry) -> String {
   entry.name

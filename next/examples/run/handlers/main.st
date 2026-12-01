@@ -4,28 +4,28 @@ type Failure =
   | Empty
   | Negative { value: Int }
 
-fn checked(_value: Int) -> Int ! Failure {
+fn checked(_value: Int) -> Result[Int, Failure] {
   if _value < 0 {
-    return Err(Negative { value: _value })
+    return Negative { value: _value }
   }
   if _value == 0 {
-    return Err(Empty)
+    return Empty
   }
-  Ok(_value)
+  _value
 }
 
-fn doubled(_value: Int) -> Int ! Failure {
+fn doubled(_value: Int) -> Result[Int, Failure] {
   value := checked(_value)!
-  Ok(value * 2)
+  value * 2
 }
 
-fn first_positive(_values: List[Int]) -> Int? {
+fn first_positive(_values: List[Int]) -> Option[Int] {
   _values.find(v -> v > 0)
 }
 
-fn next_after(_values: List[Int]) -> Int? {
+fn next_after(_values: List[Int]) -> Option[Int] {
   first := first_positive(_values)?
-  Some(first + 1)
+  first + 1
 }
 
 fn describe(_failure: Failure) -> String {
@@ -38,7 +38,7 @@ fn describe(_failure: Failure) -> String {
 fn main() {
   print_line(f"{doubled(4) except 0}")
   print_line(f"{doubled(-3) except 0}")
-  shown := doubled(-3) except e { describe(e) |> byte_len_of }
+  shown := doubled(-3) except e { byte_len_of(describe(e)) }
   print_line(f"{shown}")
   print_line(f"{next_after([-1, 0, 6]) or 0}")
   print_line(f"{next_after([-1]) or 0}")

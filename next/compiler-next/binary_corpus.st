@@ -1,14 +1,10 @@
 //! The laws of SPEC.md section 4.11 over elaborated modules: core
 //! (`next/core`) and the accepted samples of `next/elaborate_samples`.
 
-use core.interim.{print_line}
-
+use core.interim.print_line
 use tree.{Key, ModulePath, Module, Id}
-
 use program.{Package, PackageModule}
-
 use elaborate_tests.{stored_core, sources_in, elaborate_sources}
-
 use file_layout.{
   StoredModule,
   Check,
@@ -17,32 +13,34 @@ use file_layout.{
   id_table,
   references,
 }
-
 use hashes.{stamp_of, module_hashes}
-
-use encode.{encode_module}
-
+use encode.encode_module
 use decode.{decode_file, read_header, stored_hashes}
 
 /// What stops a module from being written and read back the same; empty
 /// when nothing does.
 pub fn round_trip_failure(
-  _packages: List[Package],
-  _member: PackageModule,
+  packages: List[Package],
+  member: PackageModule,
 ) -> String {
-  match stored_module(_packages, _member) {
+  match stored_module(packages, member) {
     Err(problem) => problem.message,
     Ok(stored) => match encode_module(stored) {
       Err(problem) => problem.message,
-      Ok(bytes) => match decode_file(bytes, _member.path) {
+      Ok(bytes) => match decode_file(bytes, path: member.path) {
         Err(problem) => f"byte {problem.position}: {problem.message}",
         Ok(read) => if read != stored {
           "the module read is not the module written"
-        } else if stored_hashes(bytes, _member.path) != module_hashes(_member.path, _member.module.definitions) {
+        } else if stored_hashes(bytes, path: member.path)
+          != module_hashes(
+            own: member.path,
+            definitions: member.module.definitions,
+          ) {
           "the entries do not hold the definitions' hashes"
         } else {
           match read_header(bytes) {
-            Ok(header) => if len(header.entries) == len(_member.module.definitions) {
+            Ok(header) => if header.entries.len()
+              == member.module.definitions.len() {
               ""
             } else {
               "the header's entries are not one per definition"
@@ -62,24 +60,29 @@ pub fn round_trip_failure(
 /// fields and parameters); a file names an id only where it is declared or
 /// referred to, so those names go to the keys that refer to them.
 pub fn stored_module(
-  _packages: List[Package],
-  _member: PackageModule,
+  packages: List[Package],
+  member: PackageModule,
 ) -> Result[StoredModule, EncodeError] {
-  table := id_table(_member.module.definitions)
+  table := id_table(member.module.definitions)
   mut declared_names: Dict[Id, String] = Dict {}
-  for (id, name) in items(_member.module.names) {
+  for (id, name) in member.module.names.items() {
     if table.positions.contains(id) {
-      mut declared_names.insert(id, name)
+      mut declared_names.insert(key: id, value: name)
     }
   }
-  module := Module { ..._member.module, names: declared_names }
-  used := references(_member.path, module, [], table.positions)!
+  module := Module { ...member.module, names: declared_names }
+  used := references(
+    own: member.path,
+    module,
+    checks: [],
+    declared: table.positions,
+  )!
   mut names: List[ReferenceName] = []
   for key in used.keys {
     mut names.push(
       ReferenceName {
         key,
-        name: name_of(_packages, _member.module.names, key),
+        name: name_of(packages, names: member.module.names, key),
       },
     )
   }
@@ -87,32 +90,27 @@ pub fn stored_module(
   for _ in module.definitions {
     mut checks.push(Check { dependencies: [], stamp: stamp_of([]) })
   }
-  StoredModule {
-    path: _member.path,
-    module,
-    references: names,
-    checks,
-  }
+  StoredModule { path: member.path, module, references: names, checks }
 }
 
 /// The name a key's module gives its id among these packages, else the
 /// name `names` has for the id; a name made from the id when none does.
 fn name_of(
-  _packages: List[Package],
-  _names: Dict[Id, String],
-  _key: Key,
+  packages: List[Package],
+  names: Dict[Id, String],
+  key: Key,
 ) -> String {
-  for package in _packages {
+  for package in packages {
     for member in package.modules {
-      if member.path == _key.module {
-        match member.module.names.get(_key.id) {
+      if member.path == key.module {
+        match member.module.names.get(key.id) {
           Some(name) => return name,
           None => (),
         }
       }
     }
   }
-  _names.get(_key.id) or f"id_{_key.id}"
+  names.get(key.id) or f"id_{key.id}"
 }
 
 /// The module's path as text.
@@ -131,9 +129,9 @@ test cores_modules_are_written_and_read_back_the_same {
       assert false
     },
     Ok(core) => {
-      assert len(core.modules) >= 6
+      assert core.modules.len() >= 6
       for member in core.modules {
-        failure := round_trip_failure([core], member)
+        failure := round_trip_failure(packages: [core], member)
         if failure != "" {
           print_line(f"{path_text(member.path)}: {failure}")
         }
@@ -152,10 +150,14 @@ test the_accepted_samples_are_written_and_read_back_the_same {
     Ok(core) => {
       mut seen := 0
       for source in sources_in("../elaborate_samples/accepted") {
-        match elaborate_sources("sample", [source], [core]) {
+        match elaborate_sources(
+          name: "sample",
+          sources: [source],
+          dependencies: [core],
+        ) {
           Ok(stored) => {
             for member in stored.modules {
-              failure := round_trip_failure([core, stored], member)
+              failure := round_trip_failure(packages: [core, stored], member)
               if failure != "" {
                 print_line(f"{path_text(member.path)}: {failure}")
               }
@@ -182,10 +184,14 @@ test the_examples_that_elaborate_are_written_and_read_back_the_same {
       mut sources := 0
       for source in sources_in("../examples") {
         sources += 1
-        match elaborate_sources("example", [source], [core]) {
+        match elaborate_sources(
+          name: "example",
+          sources: [source],
+          dependencies: [core],
+        ) {
           Ok(stored) => {
             for member in stored.modules {
-              failure := round_trip_failure([core, stored], member)
+              failure := round_trip_failure(packages: [core, stored], member)
               if failure != "" {
                 print_line(f"{path_text(member.path)}: {failure}")
               }

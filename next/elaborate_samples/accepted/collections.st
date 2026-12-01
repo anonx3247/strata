@@ -1,7 +1,7 @@
 //! Lists, dicts, lambdas, loops and mutability.
 
 fn total(numbers: List[Int]) -> Int {
-  mut sum: Int = 0
+  mut sum := 0
   for number in numbers {
     sum += number
   }
@@ -10,7 +10,7 @@ fn total(numbers: List[Int]) -> Int {
 
 fn count_up(limit: Int) -> List[Int] {
   mut numbers: List[Int] = []
-  mut index: Int = 0
+  mut index := 0
   while index < limit {
     mut numbers.push(index)
     index += 1
@@ -19,7 +19,7 @@ fn count_up(limit: Int) -> List[Int] {
 }
 
 fn squares(numbers: List[Int]) -> List[Int] {
-  numbers.map(number -> number * number)
+  [number * number for number in numbers]
 }
 
 fn evens(numbers: List[Int]) -> List[Int] {
@@ -29,14 +29,15 @@ fn evens(numbers: List[Int]) -> List[Int] {
 fn lengths(words: List[String]) -> Dict[String, Int] {
   mut found: Dict[String, Int] = Dict {}
   for word in words {
-    mut found.insert(word, byte_len(word))
+    mut found.insert(key: word, value: word.byte_len())
   }
   found
 }
 
 fn replace_first(mut numbers: List[Int], value: Int) {
-  if len(numbers) > 0 {
+  if numbers.len() > 0 {
     mut numbers[0] = value
+    ()
   }
 }
 
@@ -45,13 +46,13 @@ fn bump(mut counter: Int) {
 }
 
 fn bumped() -> Int {
-  mut counter: Int = 0
+  mut counter := 0
   bump(mut counter)
   counter
 }
 
 fn range_sum(limit: Int) -> Int {
-  mut sum: Int = 0
+  mut sum := 0
   for index in 0..limit {
     sum += index
   }
@@ -66,19 +67,19 @@ fn second(numbers: List[Int]) -> Int {
   numbers[1]
 }
 
-fn apply(_change: (Int) -> Int, to: Int) -> Int {
-  _change(to)
+fn apply(change: (Int) -> Int, to: Int) -> Int {
+  change(to)
 }
 
 fn add_one(to: Int) -> Int {
-  apply(value -> value + 1, to)
+  apply(change: value -> value + 1, to)
 }
 
-fn compare(left: String, right: String) -> Bool {
+fn compare(left, right: String) -> Bool {
   left < right || left == right
 }
 
-fn small(value: s64) -> u8 ! OutOfRange {
+fn small(value: s64) -> Result[u8, OutOfRange] {
   u8(value)
 }
 
@@ -90,7 +91,7 @@ fn any_size(value: u8) -> Int {
   Int(value)
 }
 
-fn machine(value: Int) -> s64 ! OutOfRange {
+fn machine(value: Int) -> Result[s64, OutOfRange] {
   s64(value)
 }
 

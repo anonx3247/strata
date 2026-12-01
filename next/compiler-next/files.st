@@ -1,10 +1,8 @@
 //! Reading a package folder: every `.st` file under it as a module's text.
 
-use std.fs.{Files}
-
-use tree.{ModulePath}
-
-use program.{module_place}
+use std.fs.Files
+use tree.ModulePath
+use program.module_place
 
 /// A package as read from a folder.
 pub type SourcePackage = { pub name: String, pub modules: List[SourceModule] }
@@ -20,20 +18,27 @@ pub type SourceModule = {
 /// The package in `folder`: named `name`, or else by the `name` of its
 /// strata.toml.
 pub fn read_package(
-  _folder: String,
-  _name: Option[String],
+  folder: String,
+  name: Option[String],
   cap disk: Files,
 ) -> Result[SourcePackage, String] {
-  package := _name or {
-    match disk.read(_folder + "/strata.toml") {
+  package := name or {
+    match disk.read(folder + "/strata.toml") {
       Ok(toml) => package_name(toml) or {
-        return _folder + "/strata.toml: no `name = \"…\"`"
+        return folder + "/strata.toml: no `name = \"…\"`"
       },
-      Err(problem) => return _folder + "/strata.toml: " + problem.message,
+      Err(problem) => return folder + "/strata.toml: " + problem.message,
     }
   }
   mut modules: List[SourceModule] = []
-  match read_folder(package, _folder, [], 16, mut modules, cap disk) {
+  match read_folder(
+    package,
+    folder,
+    inside: [],
+    depth: 16,
+    mut modules,
+    cap disk,
+  ) {
     Ok(_) => SourcePackage { name: package, modules },
     Err(problem) => problem,
   }
@@ -43,18 +48,19 @@ pub fn read_package(
 /// or before any section.
 pub fn package_name(_toml: String) -> Option[String] {
   mut section := ""
-  for line in split(_toml, "\n") {
+  for line in _toml.split("\n") {
     entry := without_spaces(line)
-    if starts_with(entry, "[") {
+    if entry.starts_with("[") {
       section = entry
-    } else if (section == "" || section == "[package]") && starts_with(entry, "name") {
-      rest := without_spaces(slice(entry, 4, byte_len(entry)))
-      if starts_with(rest, "=") {
-        value := without_spaces(slice(rest, 1, byte_len(rest)))
-        if byte_len(value) >= 2
-          && starts_with(value, "\"")
-          && ends_with(value, "\"") {
-          return Some(slice(value, 1, byte_len(value) - 1))
+    } else if (section == "" || section == "[package]")
+      && entry.starts_with("name") {
+      rest := without_spaces(entry.slice(from: 4, to: entry.byte_len()))
+      if rest.starts_with("=") {
+        value := without_spaces(rest.slice(from: 1, to: rest.byte_len()))
+        if value.byte_len() >= 2
+          && value.starts_with("\"")
+          && value.ends_with("\"") {
+          return value.slice(from: 1, to: value.byte_len() - 1)
         }
       }
     }
@@ -71,101 +77,111 @@ pub type Dependency = { pub name: String, pub path: String }
 pub fn package_dependencies(_toml: String) -> Result[List[Dependency], String] {
   mut found: List[Dependency] = []
   mut section := ""
-  for line in split(_toml, "\n") {
+  for line in _toml.split("\n") {
     entry := without_spaces(line)
-    if starts_with(entry, "[") {
+    if entry.starts_with("[") {
       section = entry
-    } else if section == "[dependencies]" && entry != "" && !starts_with(entry, "#") {
+    } else if section == "[dependencies]"
+      && entry != ""
+      && !entry.starts_with("#") {
       dependency := dependency_of(entry) or {
-        return Err("`" + entry + "`: a dependency is written `name = \{ path = \"folder\" \}`")
+        return "`"
+          + entry
+          + "`: a dependency is written `name = { path = \"folder\" }`"
       }
       for other in found {
         if other.name == dependency.name {
-          return Err("the dependency `" + dependency.name + "` is listed twice")
+          return "the dependency `" + dependency.name + "` is listed twice"
         }
       }
       mut found.push(dependency)
     }
   }
-  Ok(found)
+  found
 }
 
 /// One line of `[dependencies]`: `name = { path = "…" }`.
 fn dependency_of(_entry: String) -> Option[Dependency] {
-  parts := split(_entry, "=")
-  if len(parts) != 3 {
+  parts := _entry.split("=")
+  if parts.len() != 3 {
     return None
   }
   name := without_spaces(parts[0])
   opening := without_spaces(parts[1])
   closing := without_spaces(parts[2])
-  if name == "" || !starts_with(opening, "{") || without_spaces(slice(opening, 1, byte_len(opening))) != "path" || !ends_with(closing, "}") {
+  if name == ""
+    || !opening.starts_with("{")
+    || without_spaces(opening.slice(from: 1, to: opening.byte_len())) != "path"
+    || !closing.ends_with("}") {
     return None
   }
-  quoted := without_spaces(slice(closing, 0, byte_len(closing) - 1))
-  if byte_len(quoted) < 2 || !starts_with(quoted, "\"") || !ends_with(quoted, "\"") {
+  quoted := without_spaces(closing.slice(from: 0, to: closing.byte_len() - 1))
+  if quoted.byte_len() < 2
+    || !quoted.starts_with("\"")
+    || !quoted.ends_with("\"") {
     return None
   }
-  Some(Dependency { name, path: slice(quoted, 1, byte_len(quoted) - 1) })
+  Dependency { name, path: quoted.slice(from: 1, to: quoted.byte_len() - 1) }
 }
 
 /// `line` without the spaces and tabs around it.
 fn without_spaces(_line: String) -> String {
   mut start := 0
-  mut end := byte_len(_line)
+  mut end := _line.byte_len()
   while start < end
-    && (Int(byte_at(_line, start)) == 32 || Int(byte_at(_line, start)) == 9) {
+    && (Int(_line.byte_at(start)) == 32 || Int(_line.byte_at(start)) == 9) {
     start += 1
   }
   while end > start
-    && (Int(byte_at(_line, end - 1)) == 32
-      || Int(byte_at(_line, end - 1)) == 9
-      || Int(byte_at(_line, end - 1)) == 13) {
+    && (Int(_line.byte_at(end - 1)) == 32
+      || Int(_line.byte_at(end - 1)) == 9
+      || Int(_line.byte_at(end - 1)) == 13) {
     end -= 1
   }
-  slice(_line, start, end)
+  _line.slice(from: start, to: end)
 }
 
 /// Adds the modules of the `.st` files under `folder`, whose path in the
 /// package is `inside`; a folder with its own strata.toml is another package
 /// (SPEC.md 5.1). `depth` bounds how deep folders are read.
 fn read_folder(
-  _package: String,
-  _folder: String,
-  _inside: List[String],
-  _depth: Int,
-  mut _modules: List[SourceModule],
+  package, folder: String,
+  inside: List[String],
+  depth: Int,
+  mut modules: List[SourceModule],
   cap disk: Files,
 ) -> Result[(), String] {
-  names := disk.list(_folder) except problem {
-    return _folder + ": " + problem.message
+  names := disk.list(folder) except problem {
+    return folder + ": " + problem.message
   }
   for name in names {
-    file := _folder + "/" + name
-    if starts_with(name, ".") {
+    file := folder + "/" + name
+    if name.starts_with(".") {
       continue
     }
     if disk.is_folder(file) {
-      if _depth > 0 && !disk.exists(file + "/strata.toml") {
+      if depth > 0 && !disk.exists(file + "/strata.toml") {
         match read_folder(
-          _package,
-          file,
-          _inside + [name],
-          _depth - 1,
-          mut _modules,
+          package,
+          folder: file,
+          inside: inside + [name],
+          depth: depth - 1,
+          mut modules,
           cap disk,
         ) {
           Ok(_) => (),
           Err(problem) => return problem,
         }
       }
-    } else if ends_with(name, ".st") {
+    } else if name.ends_with(".st") {
       match disk.read(file) {
         Ok(text) => {
-          place := module_place(_inside + [slice(name, 0, byte_len(name) - 3)])
-          mut _modules.push(
+          place := module_place(
+            inside + [name.slice(from: 0, to: name.byte_len() - 3)],
+          )
+          mut modules.push(
             SourceModule {
-              path: ModulePath { package: _package, path: place.path },
+              path: ModulePath { package, path: place.path },
               folder: place.folder,
               file,
               text,
@@ -176,6 +192,7 @@ fn read_folder(
       }
     }
   }
+  ()
 }
 
 /// a package's name is read from its strata.toml
@@ -187,11 +204,21 @@ test a_packages_name_is_read_from_its_strata_toml {
 
 /// a package's name is read from `[package]`, and its dependencies from `[dependencies]`
 test a_packages_dependencies_are_read_from_its_strata_toml {
-  toml := "[package]\nname = \"shop\"\n\n[dependencies]\nmoney = \{ path = \"../money\" \}\n# a note\ntax={path=\"tax\"}\n"
+  toml := "[package]\nname = \"shop\"\n\n[dependencies]\nmoney = { path = \"../money\" }\n# a note\ntax={path=\"tax\"}\n"
   assert package_name(toml) == Some("shop")
-  assert package_dependencies(toml) == Ok([Dependency { name: "money", path: "../money" }, Dependency { name: "tax", path: "tax" }])
+  assert package_dependencies(toml)
+    == Ok(
+      [
+        Dependency { name: "money", path: "../money" },
+        Dependency { name: "tax", path: "tax" },
+      ],
+    )
   assert package_dependencies("name = \"hello\"\n") == Ok([])
-  assert package_dependencies("[dependencies]\nmoney = \"../money\"\n") is Err(_)
-  assert package_dependencies("[dependencies]\na = \{ path = \"a\" \}\na = \{ path = \"b\" \}\n") is Err(_)
-  assert package_name("[dependencies]\nname = \{ path = \"x\" \}\n") == None
+  assert package_dependencies(
+    "[dependencies]\nmoney = \"../money\"\n",
+  ) is Err(_)
+  assert package_dependencies(
+    "[dependencies]\na = { path = \"a\" }\na = { path = \"b\" }\n",
+  ) is Err(_)
+  assert package_name("[dependencies]\nname = { path = \"x\" }\n") == None
 }
