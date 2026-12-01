@@ -3,6 +3,8 @@
 //! by its name (SPEC.md 3.1), and what a module's file holds made from a
 //! loaded module.
 
+use std.fs.{Files}
+
 use tree.{Module, ModulePath, Key, Expression, Comptime, Unfold}
 
 use program.{WrittenPackage, WrittenPackageModule, Package, PackageModule, Problem}
@@ -63,8 +65,9 @@ pub fn load_package(
   _folder: String,
   _name: Option[String],
   _dependencies: List[Package],
+  cap disk: Files,
 ) -> Result[Loaded, List[String]] {
-  files := read_files(_folder, _name) except problem {
+  files := read_files(_folder, _name, cap disk) except problem {
     return Err([problem])
   }
   load_files(files, _dependencies)

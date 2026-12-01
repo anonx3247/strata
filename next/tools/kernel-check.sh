@@ -10,7 +10,7 @@ guard=${GUARD:-$root/.claude/guard.sh}
 [ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
 run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 next=${NEXT:-$root/next/target/next}
-core="$root/next/core-next"
+core="$root/next/core"
 out="$root/next/kernel-check/.next"
 mkdir -p "$out"
 cd "$root" || exit 1
@@ -19,7 +19,7 @@ for module in next/compiler-next/*.st; do
   [ "$name" = main.st ] || ln -sf "../compiler-next/$name" "next/kernel-check/$name"
 done
 if [ -z "${SKIP_BUILD:-}" ]; then
-  run "${CAP:-2000}" 900 "$next" build next/kernel-check --core "$core" --backend llvm --runtime next/runtime/runtime.c -o "$out/kernel-check" > "$out/build.log" 2>&1 || { head -30 "$out/build.log"; exit 1; }
+  run "${CAP:-2000}" 900 "$next" build next/kernel-check --core "$core" --runtime next/runtime/runtime.c -o "$out/kernel-check" > "$out/build.log" 2>&1 || { head -30 "$out/build.log"; exit 1; }
 fi
 failed=0
 export NEXT_CORE="$core"
