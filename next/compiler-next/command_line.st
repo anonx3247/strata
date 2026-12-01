@@ -285,6 +285,8 @@ pub fn usage() -> String {
       "  view FOLDER [SELECTOR]  print the package's map, a module (what `edit` reads back), or a definition;",
       "                          -l 0|1|2 (names, interfaces, everything), -k fn,type,trait,impl,law,test,extern,let;",
       "                          --types --as-core --short-option --short-list --short-result --raw-strings",
+      "  holes FOLDER [SELECTOR] the holes left in the package (`?name`, a conflict's choices), each with its goal,",
+      "                          the names in scope there with their types, and its definition's interface",
       "  edit FOLDER MODULE      the text piped in replaces or adds the definitions it gives, ids kept by name;",
       "                          --rm NAME removes a definition, --rm 'use a.b' an import; nothing is written",
       "                          when the result doesn't check",

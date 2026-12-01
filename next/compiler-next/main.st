@@ -8,6 +8,7 @@ use std.process.Process
 use command_line.{parse_options, mistaken, usage}
 use command_check
 use command_view
+use command_holes
 use command_edit
 use command_store
 use command_build
@@ -26,6 +27,9 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   }
   if command == "view" {
     return command_view.command(options, cap console, cap disk, cap process)
+  }
+  if command == "holes" {
+    return command_holes.command(options, cap console, cap disk, cap process)
   }
   if command == "edit" {
     return command_edit.command(options, cap console, cap disk, cap process)
