@@ -1,6 +1,8 @@
 //! The proof cache, `strata.proofs` (SPEC.md 8.7): a package's verdicts, each found for a definition's code hash and stamp under one prover's version, with the rung, the solver's core and the stamps of the origins the facts came from.
 //!
-//! The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `2`; the prover's version as `text`; a `list` of verdicts, each the definition's key as `text`, its code hash and its stamp as `hash`, the node as `uint`, the verdict and the rung as `uint`, the core as a `list` of `text`, and the origins as a `list` of `text` and `hash`.
+//! The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `2`; the prover's version as `text`; a `list` of verdicts, each the definition's key as `text`, its code hash and its stamp as `hash`, the node and the part as `uint`, the verdict and the rung as `uint`, the core as a `list` of `text`, and the origins as a `list` of `text` and `hash`.
+
+use core.interim.{read_bytes, write_bytes}
 
 use facts.{OriginStamp, is_hash}
 
@@ -19,6 +21,7 @@ pub type CachedVerdict = {
   pub code_hash: String where is_hash(it),
   pub stamp: String where is_hash(it),
   pub node: Int where it >= 0,
+  pub part: Int where it >= 0,
   pub kind: CachedKind,
   pub rung: Int where 0 <= it && it <= 3,
   pub core: List[String],
@@ -47,7 +50,7 @@ type Reader = { bytes: List[Int], at: Int }
 
 /// The version of this prover: a cache made by another is not read.
 pub fn prover_version() -> String {
-  "next-prover 1"
+  "next-prover 2"
 }
 
 /// A cache with no verdict.
@@ -145,6 +148,7 @@ pub fn encode(_cache: ProofCache) -> List[Int] {
     write_hash(mut out, cached.code_hash)
     write_hash(mut out, cached.stamp)
     write_unsigned(mut out, cached.node)
+    write_unsigned(mut out, cached.part)
     write_unsigned(mut out, kind_number(cached.kind))
     write_unsigned(mut out, cached.rung)
     write_unsigned(mut out, cached.core.len())
@@ -304,6 +308,7 @@ pub fn decode(_bytes: List[Int]) -> Result[ProofCache, CacheError] {
     code_hash := read_hash(mut reader)!
     stamp := read_hash(mut reader)!
     node := read_unsigned(mut reader)!
+    part := read_unsigned(mut reader)!
     kind_at := reader.at
     kind := kind_of(read_unsigned(mut reader)!) or {
       return Err(NotCanonical { at: kind_at })
@@ -325,7 +330,7 @@ pub fn decode(_bytes: List[Int]) -> Result[ProofCache, CacheError] {
       origin_stamp := read_hash(mut reader)!
       mut origins.push(OriginStamp { origin, stamp: origin_stamp })
     }
-    mut verdicts.push(CachedVerdict { definition, code_hash, stamp, node, kind, rung, core, origins })
+    mut verdicts.push(CachedVerdict { definition, code_hash, stamp, node, part, kind, rung, core, origins })
   }
   if reader.at != _bytes.len() {
     return Err(BytesLeftOver { at: reader.at })
@@ -333,45 +338,12 @@ pub fn decode(_bytes: List[Int]) -> Result[ProofCache, CacheError] {
   Ok(ProofCache { prover, verdicts })
 }
 
-/// Bytes as hex text: the form the file has until the interim world writes bytes.
-pub fn hex_text(_bytes: List[Int]) -> String {
-  digits := "0123456789abcdef"
-  mut parts: List[String] = []
-  for byte in _bytes {
-    if 0 <= byte && byte <= 255 {
-      mut parts.push(digits.slice(byte / 16, byte / 16 + 1) + digits.slice(byte % 16, byte % 16 + 1))
-    }
-  }
-  concat(parts)
-}
-
-/// The bytes a hex text writes, when it writes whole bytes.
-pub fn bytes_of_hex(_text: String) -> Option[List[Int]] {
-  digits := _text.trimmed().bytes()
-  if digits.len() % 2 != 0 {
-    return None
-  }
-  mut bytes: List[Int] = []
-  for place in 0..digits.len() / 2 {
-    high := hex_value(Int(digits[2 * place]))
-    low := hex_value(Int(digits[2 * place + 1]))
-    if high < 0 || low < 0 {
-      return None
-    }
-    mut bytes.push(high * 16 + low)
-  }
-  Some(bytes)
-}
-
 /// The proof cache of the package folder at `folder`: an empty one when the file is absent, unreadable, or another prover's.
 pub fn load(_folder: String, prover: String) -> ProofCache {
-  text := read_file(_folder + "/strata.proofs") except {
+  stored := read_bytes(_folder + "/strata.proofs") except {
     return empty_cache(prover)
   }
-  bytes := bytes_of_hex(text) or {
-    return empty_cache(prover)
-  }
-  match decode(bytes) {
+  match decode(stored.map(byte -> Int(byte))) {
     Ok(cache) => if cache.prover == prover { cache } else { empty_cache(prover) },
     Err(_) => empty_cache(prover),
   }
@@ -379,12 +351,16 @@ pub fn load(_folder: String, prover: String) -> ProofCache {
 
 /// Writes a package's proof cache beside its `strata.toml`.
 pub fn save(_folder: String, _cache: ProofCache) -> Result[(), String] {
-  write_file(_folder + "/strata.proofs", hex_text(encode(_cache)) + "\n")
+  mut bytes: List[u8] = []
+  for byte in encode(_cache) {
+    mut bytes.push(u8(byte) except 0)
+  }
+  write_bytes(_folder + "/strata.proofs", bytes)
 }
 
 /// The entry kept for a definition's node.
-pub fn entry_for(_cache: ProofCache, definition: String, node: Int) -> Option[CachedVerdict] {
-  _cache.verdicts.find(cached -> cached.definition == definition && cached.node == node)
+pub fn entry_for(_cache: ProofCache, definition: String, node: Int, part: Int) -> Option[CachedVerdict] {
+  _cache.verdicts.find(cached -> cached.definition == definition && cached.node == node && cached.part == part)
 }
 
 /// What the cache gives for an obligation of a definition with this code hash and stamp, whose facts come from `origins`.
@@ -395,12 +371,13 @@ pub fn look_up(
   code_hash: String,
   stamp: String,
   node: Int,
+  part: Int,
   origins: List[OriginStamp],
 ) -> Lookup {
   if _cache.prover != prover {
     return Fresh { reason: "the prover's version changed" }
   }
-  entry := entry_for(_cache, definition, node) or {
+  entry := entry_for(_cache, definition, node, part) or {
     return Fresh { reason: "no verdict is kept" }
   }
   if entry.code_hash == code_hash && entry.stamp == stamp {
@@ -419,7 +396,7 @@ pub fn look_up(
 pub fn record(mut _cache: ProofCache, _entry: CachedVerdict) {
   mut verdicts: List[CachedVerdict] = []
   for cached in _cache.verdicts {
-    if !(cached.definition == _entry.definition && cached.node == _entry.node) {
+    if !(cached.definition == _entry.definition && cached.node == _entry.node && cached.part == _entry.part) {
       mut verdicts.push(cached)
     }
   }
@@ -428,16 +405,16 @@ pub fn record(mut _cache: ProofCache, _entry: CachedVerdict) {
 }
 
 /// A cached verdict is used only for the code it was found for (SPEC.md 8.11, `cache_exact`).
-law cache_exact(cache: ProofCache, prover: String, definition: String, code_hash: String, stamp: String, node: Int, origins: List[OriginStamp])
-  holds match look_up(cache, prover, definition, code_hash, stamp, node, origins) {
+law cache_exact(cache: ProofCache, prover: String, definition: String, code_hash: String, stamp: String, node: Int, part: Int, origins: List[OriginStamp])
+  holds match look_up(cache, prover, definition, code_hash, stamp, node, part, origins) {
     Reuse { entry } => entry.code_hash == code_hash && entry.stamp == stamp && cache.prover == prover
-      && entry.definition == definition && entry.node == node,
+      && entry.definition == definition && entry.node == node && entry.part == part,
     _ => true,
   }
 
 /// Only a verdict the solver proved is asked again by its core.
-law replay_only_solver_proofs(cache: ProofCache, prover: String, definition: String, code_hash: String, stamp: String, node: Int, origins: List[OriginStamp])
-  holds match look_up(cache, prover, definition, code_hash, stamp, node, origins) {
+law replay_only_solver_proofs(cache: ProofCache, prover: String, definition: String, code_hash: String, stamp: String, node: Int, part: Int, origins: List[OriginStamp])
+  holds match look_up(cache, prover, definition, code_hash, stamp, node, part, origins) {
     Replay { entry, .. } => entry.kind == CachedProven && entry.rung == 2,
     _ => true,
   }
@@ -458,9 +435,5 @@ law recorded_is_found(cache: ProofCache, entry: CachedVerdict)
   holds {
     mut changed := cache
     record(mut changed, entry)
-    entry_for(changed, definition: entry.definition, node: entry.node) == Some(entry)
+    entry_for(changed, definition: entry.definition, node: entry.node, part: entry.part) == Some(entry)
   }
-
-/// Hex text gives its bytes back.
-law hex_round_trip(bytes: List[Int] where it.all(byte -> 0 <= byte && byte <= 255))
-  holds bytes_of_hex(hex_text(bytes)) == Some(bytes)

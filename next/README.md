@@ -45,15 +45,17 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
     - `lower`: the stored tree to the IR, with `lower_index` (what keys name, tags, impls), `lower_layout` (node indices of interfaces and bodies), `lower_types` (types put in, record fields, tags, type arguments) and `lower_numbers` (the integers' primitives as runtime calls).
     - `llvm_text`: LLVM IR as text from the IR; `link`: `clang` with the C runtime; `backend`: `build_llvm`, all of it end to end.
   - `GAPS.md`: the tests that fail and why; `known-failures.txt` names them for `check.sh`.
-- `prover/`: verification's rungs 1 and 2 (SPEC.md section 8), in the new language, a package of its own until it joins the compiler. `next run next/prover` runs each part on sample terms beside z3. `GAPS.md` lists what the new compiler refused on the way.
-  - `terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
+- Verification's rungs 1 and 2 (SPEC.md section 8), in `compiler-next`: `next verify FOLDER [SELECTOR] [--rung static|z3|kernel] [--require proven] [--assumed] [--times] [--scripts]`. `PROVER_GAPS.md` lists what the compiler refused on the way.
+  - `smt_terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
   - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
-  - `verdict`: the verdicts, and the one function from a solver's answer to a verdict.
+  - `verdict`: the verdicts, the kernel's too, and the one function from a solver's answer to a verdict.
   - `facts`: facts named by origin and term hash, with the origin's stamp; obligations.
   - `proof_cache`: `strata.proofs`, its layout, and what it gives for an obligation: the kept verdict, a core to ask again, or nothing.
   - `static_rung`: rung 1, one pass over formulas (ranges, nonzero, differences, lengths, Booleans, variants, one or two linear facts); `static_terms` reads terms as its formulas.
   - `ladder`: one obligation through the cache, rung 1 and rung 2.
-  - `obligations`: the kinds of section 8.1, when a callee's body may be read, the vacuity checks; `verify`: the command's options, lines and counts.
+  - `logic_sorts`: what the logic means for each type: its sort, a datatype for each record, sum and tuple.
+  - `obligation_walk`: a stored definition run on terms: every obligation of section 8.1 at its node, facts by origin, callees by their contracts, a body read only when it ends plainly, loops by their invariants, structural and measured recursion.
+  - `obligations`: the kinds of section 8.1, the vacuity checks; `verify`: options, lines and counts; `verify_command`: the command; `prover_samples`: each part on sample terms beside z3; `interim_hashes`: stand-ins until the backend builds `hashes`.
 - The kernel, rung 3 of the verification ladder (SPEC.md section 8.5), is in `compiler-next/`:
   - `kernel_core`: the trusted part. Terms, `infer`, `check`, `weak_head`, `convertible`, inductive types with recursors, the built-in equality, integers and integer axioms, `define`, `declare`, `add_inductives`, `admit` (a constant on an oracle's word) and `prove`, whose theorem names the oracles it rests on.
   - Untrusted, checked by it: `kernel_names` (terms written with names, the library's name table), `kernel_library` (connectives, equality's lemmas, natural numbers, lists, `Bool`), `kernel_rewrite` (normal forms and rewriting), `kernel_steps` (the proof steps of section 8.4 and `proven`), `linear_arithmetic` (the `arithmetic` procedure), `kernel_integers` (its lemmas), `kernel_goals` (the kernel's own goals, as a function a `test` asserts).

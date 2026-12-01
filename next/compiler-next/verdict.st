@@ -15,6 +15,8 @@ pub type UnknownReason =
   | SolverFailed { pub message: String }
   | NoRungAsked
   | KeptUnknown
+  | NotEncoded { pub reason: String }
+  | NeedsKernel
 
 /// What `verify` found for one obligation.
 pub type Verdict =
@@ -23,7 +25,7 @@ pub type Verdict =
   | Refuted { pub rung: Rung, pub model: List[ModelValue] }
   | Fuzzed
   | Unknown { pub reason: UnknownReason }
-  | FailedProof { pub step: String, pub goal: String }
+  | FailedProof { pub step: String, pub goal: String, pub reason: String }
 
 /// The verdict a solver's answer gives for a query whose assertions are the facts and the negated goal, named `goal`. Proven only on `unsat`, refuted only on `sat`, unknown on everything else.
 pub fn verdict_of(_answer: SolverAnswer, goal: String, budget: Int) -> Verdict {
@@ -89,8 +91,10 @@ pub fn verdict_text(_verdict: Verdict) -> String {
       SolverFailed { message } => f"unknown: the solver failed ({message})",
       NoRungAsked => "unknown: no rung was asked",
       KeptUnknown => "unknown, as before",
+      NotEncoded { reason: why } => f"unknown: not encoded ({why})",
+      NeedsKernel => "unknown: its written proof goes to the kernel",
     },
-    FailedProof { step, goal } => f"failed proof at `{step}`, goal {goal}",
+    FailedProof { step, goal, reason } => f"failed proof at `{step}`: {reason}; goal {goal}",
   }
 }
 
