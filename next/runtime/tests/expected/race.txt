@@ -1,0 +1,2 @@
+race: winner 3 value 42, spinner ran 1
+race deadline: winner 2

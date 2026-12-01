@@ -1,0 +1,2 @@
+ping-pong here: 100000
+ping-pong anywhere: 20000

@@ -1,0 +1,2 @@
+arena: made in the arena, outside kept
+frozen: read 11, one block 1, never counted 1

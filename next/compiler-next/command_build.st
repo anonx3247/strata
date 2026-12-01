@@ -58,11 +58,20 @@ fn build_through_llvm(
   if options.command == "build" {
     return built(options, output, cap console)
   }
-  match process.run(
-    program: program_path(output),
-    arguments: options.rest,
-    input: "",
-  ) {
+  ran := if options.reports.len() == 0 {
+    process.run(
+      program: program_path(output),
+      arguments: options.rest,
+      input: "",
+    )
+  } else {
+    process.run(
+      program: "/usr/bin/env",
+      arguments: options.reports + [program_path(output)] + options.rest,
+      input: "",
+    )
+  }
+  match ran {
     Ok(finished) => {
       print_lines(output: finished.output, cap console)
       print_error_lines(output: finished.errors, cap console)

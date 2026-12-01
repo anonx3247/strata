@@ -45,6 +45,15 @@ use tree.{
   SelfValue,
   Move,
   Comptime,
+  Scope,
+  Spawn,
+  Await,
+  Select,
+  Race,
+  Arena,
+  Frozen,
+  SelectArm,
+  RaceArm,
   RecordType,
   TupleType,
   SumType,
@@ -216,7 +225,13 @@ type Variable =
   | AddressVariable { slot: Int }
 
 /// The blocks a `continue` and a `break` of a loop go to.
-type Loop = { continue_to: Int, break_to: Int }
+type Loop = { continue_to: Int, break_to: Int, regions: Int }
+
+/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables it may have changed, a frozen region is freed. `slot` holds the runtime's handle.
+type Region =
+  | ScopeRegion { slot: Int }
+  | ArenaRegion { slot: Int, changed: List[Int] }
+  | FrozenRegion { slot: Int }
 
 /// A routine being lowered: its builder, its variables by the node that binds each and the kind of each one's value, the loops around the code, the slot `it` reads (-1 with none) and the kind of its value, and where a `return` leaves its value and goes.
 type Frame = {
@@ -226,6 +241,10 @@ type Frame = {
   /// The nodes of the patterns that bound a variable, in the order they were lowered.
   bound: List[Int],
   loops: List[Loop],
+  /// The scopes, arenas and frozen regions open around the code, the outermost first.
+  regions: List[Region],
+  /// The variables that can be given another value, by the nodes that bind them.
+  changeable: List[Int],
   it_slot: Int,
   it_kind: Kind,
   result_slot: Int,
@@ -255,6 +274,8 @@ type InstanceKind =
   | ReleaseInstance { subject: Expression }
   /// The routine that gives a block held once with what a value of the type `subject` holds: the value itself, or a copy.
   | UniqueInstance { subject: Expression }
+  /// The routine that copies a value of the type `subject` for another task: each block copied by the runtime, each counted word of it by its own type's routine.
+  | CopyInstance { subject: Expression }
 
 /// A routine to make: a function for type arguments, a constant, or a generated function.
 type Instance = {
@@ -289,6 +310,8 @@ type Lowering = {
   kinds: Dict[String, Kind],
   /// Core's functions that are count operations, by key: `retain`, `release`, `held_once`, `owned_of`.
   count_operations: Dict[String, String],
+  /// The type each generated release routine is of, by the routine's name.
+  released: Dict[String, Expression],
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -336,6 +359,8 @@ fn new_frame(name: String, parameters: Int) -> Frame {
     kinds: Dict {},
     bound: [],
     loops: [],
+    regions: [],
+    changeable: [],
     it_slot: -1,
     it_kind: Plain,
     result_slot,
@@ -412,14 +437,16 @@ fn closure_kind(mut _l: Lowering) -> Kind {
 
 /// The kind of the values of a type whose blocks the backend writes a release routine for.
 fn released_kind(mut l: Lowering, type_: Expression) -> Kind {
-  Counted {
-    release: request_generated(
-      mut l,
-      stem: "strata$release",
-      subject: type_,
-      kind: ReleaseInstance { subject: type_ },
-    ),
+  release := request_generated(
+    mut l,
+    stem: "strata$release",
+    subject: type_,
+    kind: ReleaseInstance { subject: type_ },
+  )
+  if !l.released.contains(release) {
+    mut l.released.insert(key: release, value: type_)
   }
+  Counted { release }
 }
 
 /// The type `Buffer[T]` of core: the block a list keeps its items in.
@@ -488,6 +515,14 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
               if key.module.package == "core"
                 && (name == "Int" || name == "String") {
                 leaf_kind(mut l)
+              } else if key.module.package == "core"
+                && (name == "Sender" || name == "Receiver" || name == "Reply") {
+                declare_foreign(
+                  mut l,
+                  symbol: "strata_resource_drop",
+                  parameters: 1,
+                )
+                Counted { release: "strata_resource_drop" }
               } else {
                 Plain
               }
@@ -1453,7 +1488,8 @@ fn show_value(mut l: Lowering, mut f: Frame, subject: Expression) -> Int {
     b: mut f.builder,
     operation: FunctionAddress { function: show },
   )
-  make_block(mut l, mut f, tag: 0, values: [address])
+  none := constant(b: mut f.builder, value: 0)
+  make_block(mut l, mut f, tag: 0, values: [address, none, none])
 }
 
 /// The `Debug` text of one of core's collections, as its literal: core's function for it, given how to show its elements. `None` for any other type.
@@ -2502,7 +2538,15 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
       arms,
     ),
     Return { value } => {
-      result := lower_expression(mut l, mut f, expression: value)
+      given := lower_expression(mut l, mut f, expression: value)
+      leaving := f.builder.result_kind
+      result := leave_regions(
+        mut l,
+        mut f,
+        keep: 0,
+        value: given,
+        kind: leaving,
+      )
       slot := f.result_slot
       exit := f.exit_block
       effect(b: mut f.builder, operation: WriteSlot { slot, value: result })
@@ -2513,6 +2557,14 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
     Break { loops } => {
       match f.loops.get(f.loops.len() - loops) {
         Some(around) => {
+          nothing := constant(b: mut f.builder, value: 0)
+          _ := leave_regions(
+            mut l,
+            mut f,
+            keep: around.regions,
+            value: nothing,
+            kind: Plain,
+          )
           dead := new_block(mut f.builder)
           end_block(
             b: mut f.builder,
@@ -2530,6 +2582,14 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
     Continue => {
       match f.loops.get(f.loops.len() - 1) {
         Some(around) => {
+          nothing := constant(b: mut f.builder, value: 0)
+          _ := leave_regions(
+            mut l,
+            mut f,
+            keep: around.regions,
+            value: nothing,
+            kind: Plain,
+          )
           dead := new_block(mut f.builder)
           end_block(
             b: mut f.builder,
@@ -2620,6 +2680,103 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
     },
     Comptime { value } => lower_expression(mut l, mut f, expression: value),
     Move { value } => lower_expression(mut l, mut f, expression: value),
+    Scope { body } => {
+      made := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_scope_begin",
+        arguments: [],
+      )
+      slot := kept(mut f, value: made)
+      mut f.regions.push(ScopeRegion { slot })
+      value := lower_expression(mut l, mut f, expression: body)
+      _ := mut f.regions.pop()
+      leave_region(
+        mut l,
+        mut f,
+        region: ScopeRegion { slot },
+        value,
+        kind: Plain,
+      )
+    },
+    Spawn { supervised_: is_supervised, stack, on, task: spawned } => lower_spawn(
+      mut l,
+      mut f,
+      expression,
+      is_supervised,
+      stack,
+      on,
+      task: spawned,
+    ),
+    Await { tasks } => {
+      handles := lower_expression(mut l, mut f, expression: tasks)
+      awaited_type := concrete(l, type_: tasks.type_)
+      await_value(mut l, mut f, type_: awaited_type, value: handles)
+    },
+    Select { arms } => lower_select(mut l, mut f, arms),
+    Race { arms } => lower_race(mut l, mut f, arms),
+    Arena { body } => {
+      made := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_arena_begin",
+        arguments: [],
+      )
+      slot := kept(mut f, value: made)
+      mut used: List[Int] = []
+      collect_locals(node: ExpressionNode(body), found: mut used)
+      mut changed: List[Int] = []
+      for binder in used {
+        if f.variables.contains(binder) && f.changeable.contains(binder) {
+          mut changed.push(binder)
+        }
+      }
+      mut f.regions.push(ArenaRegion { slot, changed })
+      value := lower_expression(mut l, mut f, expression: body)
+      _ := mut f.regions.pop()
+      kind := kind_read(mut l, type_: expression.type_)
+      leave_region(
+        mut l,
+        mut f,
+        region: ArenaRegion { slot, changed },
+        value,
+        kind,
+      )
+    },
+    Frozen { value, binding, body } => {
+      given := lower_expression(mut l, mut f, expression: value)
+      kind := kind_read(mut l, type_: value.type_)
+      routine := copy_address(mut l, mut f, kind)
+      made := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_freeze",
+        arguments: [given, routine],
+      )
+      slot := kept(mut f, value: made)
+      shared := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_frozen_value",
+        arguments: [made],
+      )
+      set_kind(b: mut f.builder, value: shared, kind)
+      bound := kept(mut f, value: shared)
+      start := l.next
+      skip(mut l, node: PatternNode(binding))
+      bind_pattern(mut l, mut f, slot: bound, pattern: binding, start)
+      mut f.regions.push(FrozenRegion { slot })
+      result := lower_expression(mut l, mut f, expression: body)
+      _ := mut f.regions.pop()
+      whole := kind_read(mut l, type_: expression.type_)
+      leave_region(
+        mut l,
+        mut f,
+        region: FrozenRegion { slot },
+        value: result,
+        kind: whole,
+      )
+    },
     SelfValue => {
       report(
         mut l,
@@ -2835,7 +2992,7 @@ fn function_value(
     operation: FunctionAddress { function: name },
   )
   none := constant(b: mut f.builder, value: 0)
-  make_block(mut l, mut f, tag: 0, values: [address, none])
+  make_block(mut l, mut f, tag: 0, values: [address, none, none])
 }
 
 /// The variables an expression reads, by the nodes that bind them.
@@ -2863,6 +3020,17 @@ fn lower_lambda(
   parameters: List[Parameter],
   body: Expression,
 ) -> Int {
+  lower_closure(mut l, mut f, parameters, body, wrapped: None)
+}
+
+/// `lower_lambda`, for a task's body too: with `wrapped`, the type `Result[T, Panic]` of a supervised task's value, the routine gives `Ok` of the body's value (SPEC.md 9.2). The block is the routine's address, the release routine and the copy routine of what it captured, then the captured values.
+fn lower_closure(
+  mut l: Lowering,
+  mut f: Frame,
+  parameters: List[Parameter],
+  body: Expression,
+  wrapped: Option[Expression],
+) -> Int {
   mut used: List[Int] = []
   collect_locals(node: ExpressionNode(body), found: mut used)
   mut captured: List[Int] = []
@@ -2875,9 +3043,13 @@ fn lower_lambda(
   name := f"{l.instance}$lambda{l.lambdas}"
   mut inner := new_frame(name, parameters: parameters.len() + 1)
   set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
-  mut inner.builder.result_kind = kind_read(mut l, type_: body.type_)
+  mut inner.builder.result_kind = match wrapped {
+    Some(whole) => kind_of(mut l, given: whole),
+    None => kind_read(mut l, type_: body.type_),
+  }
+  poll(mut l, f: mut inner)
   mut kinds: List[Kind] = []
-  mut offset := 3
+  mut offset := 4
   for binder in captured {
     kind := f.kinds.get(binder) or Plain
     mut kinds.push(kind)
@@ -2912,13 +3084,37 @@ fn lower_lambda(
   }
   result := lower_expression(mut l, f: mut inner, expression: body)
   finish_frame(mut l, f: mut inner, value: result)
-  return_frame(mut l, f: mut inner)
+  match wrapped {
+    Some(whole) => {
+      slot := inner.result_slot
+      value := word(b: mut inner.builder, operation: ReadSlot { slot })
+      wrap := core_routine(
+        mut l,
+        module: "task",
+        name: "succeeded",
+        arguments: [type_arguments(whole).get(0) or unknown_type()],
+      )
+      made := word(
+        b: mut inner.builder,
+        operation: CallNamed { function: wrap, arguments: [value] },
+      )
+      dead := new_block(mut inner.builder)
+      end_block(
+        b: mut inner.builder,
+        end: ReturnValue { value: made },
+        next: dead,
+      )
+      mut l.routines.push(finish(inner.builder))
+    },
+    None => return_frame(mut l, f: mut inner),
+  }
   address := word(
     b: mut f.builder,
     operation: FunctionAddress { function: name },
   )
   release := closure_release(mut l, mut f, lambda: name, kinds)
-  mut values := [address, release]
+  copier := closure_copy(mut l, mut f, lambda: name, kinds)
+  mut values := [address, release, copier]
   for binder in captured {
     match f.variables.get(binder) {
       Some(variable) => {
@@ -2940,6 +3136,764 @@ fn lower_lambda(
   make_block(mut l, mut f, tag: 0, values)
 }
 
+/// The name of the routine that copies a value for another task, from its type's release routine: the runtime's for a block that holds no other value, a closure and a channel's end; a generated one for the type the release routine is of.
+fn copy_routine(mut l: Lowering, release: String) -> String {
+  if release == "strata_drop" {
+    declare_foreign(mut l, symbol: "strata_copy_leaf", parameters: 1)
+    return "strata_copy_leaf"
+  }
+  if release == "strata_drop_closure" {
+    declare_foreign(mut l, symbol: "strata_copy_closure", parameters: 1)
+    return "strata_copy_closure"
+  }
+  if release == "strata_resource_drop" {
+    declare_foreign(mut l, symbol: "strata_resource_copy", parameters: 1)
+    return "strata_resource_copy"
+  }
+  match l.released.get(release) {
+    Some(subject) => request_generated(
+      mut l,
+      stem: "strata$copy",
+      subject,
+      kind: CopyInstance { subject },
+    ),
+    None => {
+      report(
+        mut l,
+        message: f"a copy for another task of a value released by `{release}`, whose type is not known",
+      )
+      declare_foreign(mut l, symbol: "strata_copy_leaf", parameters: 1)
+      "strata_copy_leaf"
+    },
+  }
+}
+
+/// The address of the copy routine of the values of a kind, or the word 0 for plain ones.
+fn copy_address(mut l: Lowering, mut f: Frame, kind: Kind) -> Int {
+  match kind {
+    Counted { release } => {
+      routine := copy_routine(mut l, release)
+      word(b: mut f.builder, operation: FunctionAddress { function: routine })
+    },
+    Plain => constant(b: mut f.builder, value: 0),
+  }
+}
+
+/// The address of the release routine of the values of a kind, or the word 0 for plain ones.
+fn release_address(mut l: Lowering, mut f: Frame, kind: Kind) -> Int {
+  match kind {
+    Counted { release } => word(
+      b: mut f.builder,
+      operation: FunctionAddress { function: release },
+    ),
+    Plain => constant(b: mut f.builder, value: 0),
+  }
+}
+
+/// The address of the routine that copies, in a copy of a lambda's block, the counted values it captured; the word 0 when none of it is counted.
+fn closure_copy(
+  mut l: Lowering,
+  mut f: Frame,
+  lambda: String,
+  kinds: List[Kind],
+) -> Int {
+  mut counted := false
+  for kind in kinds {
+    if kind is Counted {
+      counted = true
+    }
+  }
+  if !counted {
+    return constant(b: mut f.builder, value: 0)
+  }
+  name := lambda + "$copy"
+  mut b := new_builder(name, parameters: 1)
+  mut b.by_hand = true
+  mut offset := 4
+  for kind in kinds {
+    match kind {
+      Counted { release } => {
+        routine := copy_routine(mut l, release)
+        held := word(mut b, operation: Load { address: 0, offset })
+        copied := word(
+          mut b,
+          operation: CallNamed { function: routine, arguments: [held] },
+        )
+        effect(mut b, operation: Store { address: 0, offset, value: copied })
+      },
+      Plain => {},
+    }
+    offset += 1
+  }
+  zero := constant(mut b, value: 0)
+  dead := new_block(mut b)
+  end_block(mut b, end: ReturnValue { value: zero }, next: dead)
+  mut l.routines.push(finish(b))
+  word(b: mut f.builder, operation: FunctionAddress { function: name })
+}
+
+/// The check at a function's entry and at a loop's back edge (SPEC.md 9.5, 9.7): when the runtime asks, the task yields, or stops if it was cancelled.
+fn poll(mut l: Lowering, mut f: Frame) {
+  declare_foreign(mut l, symbol: "strata.poll", parameters: 0)
+  _ := word(
+    b: mut f.builder,
+    operation: CallNamed { function: "strata.poll", arguments: [] },
+  )
+}
+
+/// A type of core applied to arguments.
+fn core_type(
+  l: Lowering,
+  module, name: String,
+  arguments: List[Expression],
+) -> Expression {
+  match core_key(index: l.index, module, name) {
+    Some(key) => if arguments.len() == 0 {
+      Expression { type_: None, form: Global { key } }
+    } else {
+      Expression {
+        type_: None,
+        form: TypeApplication {
+          generic: Expression { type_: None, form: Global { key } },
+          arguments,
+        },
+      }
+    },
+    None => unknown_type(),
+  }
+}
+
+/// The code that leaves the regions opened after the first `keep` of them, the innermost first, with the value that leaves; that value outside them.
+fn leave_regions(
+  mut l: Lowering,
+  mut f: Frame,
+  keep, value: Int,
+  kind: Kind,
+) -> Int {
+  mut value_ := value
+  mut position := f.regions.len()
+  while position > keep {
+    position -= 1
+    match f.regions.get(position) {
+      Some(region) => {
+        value_ = leave_region(mut l, mut f, region, value: value_, kind)
+      },
+      None => {},
+    }
+  }
+  value_
+}
+
+/// The code that leaves one region with a value of a kind; the value outside it. A scope waits for its tasks. An arena copies the value, and the outer variables its body may have changed, to the heap around it, and is freed in a block of its own, after what the code held inside was let go of (SPEC.md 10.3). A frozen region is freed the same way.
+fn leave_region(
+  mut l: Lowering,
+  mut f: Frame,
+  region: Region,
+  value: Int,
+  kind: Kind,
+) -> Int {
+  match region {
+    ScopeRegion { slot } => {
+      scope_handle := read_slot(mut f, slot)
+      _ := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_scope_end",
+        arguments: [scope_handle],
+      )
+      value
+    },
+    FrozenRegion { slot } => {
+      set_kind(b: mut f.builder, value, kind)
+      out := kept(mut f, value)
+      next := new_block(mut f.builder)
+      end_block(b: mut f.builder, end: Jump { block: next }, next)
+      region_ := read_slot(mut f, slot)
+      _ := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_frozen_end",
+        arguments: [region_],
+      )
+      read_slot(mut f, slot: out)
+    },
+    ArenaRegion { slot, changed } => {
+      arena_handle := read_slot(mut f, slot)
+      routine := copy_address(mut l, mut f, kind)
+      copied := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_arena_copy",
+        arguments: [arena_handle, value, routine],
+      )
+      taken := word(b: mut f.builder, operation: Take { value: copied })
+      set_kind(b: mut f.builder, value: taken, kind)
+      out := kept(mut f, value: taken)
+      for binder in changed {
+        kind_ := f.kinds.get(binder) or Plain
+        if kind_ is Counted {
+          zero := constant(b: mut f.builder, value: 0)
+          own := copy_address(mut l, mut f, kind: kind_)
+          match f.variables.get(binder) {
+            Some(variable) => match variable {
+              SlotVariable { slot: place } => {
+                former := word(
+                  b: mut f.builder,
+                  operation: SwapSlot { slot: place, value: zero },
+                )
+                set_kind(b: mut f.builder, value: former, kind: kind_)
+                moved := foreign_call(
+                  mut l,
+                  mut f,
+                  symbol: "strata_arena_copy",
+                  arguments: [arena_handle, former, own],
+                )
+                outside := word(
+                  b: mut f.builder,
+                  operation: Take { value: moved },
+                )
+                set_kind(b: mut f.builder, value: outside, kind: kind_)
+                effect(
+                  b: mut f.builder,
+                  operation: WriteSlot { slot: place, value: outside },
+                )
+              },
+              AddressVariable { slot: place } => {
+                address := word(
+                  b: mut f.builder,
+                  operation: ReadSlot { slot: place },
+                )
+                former := word(
+                  b: mut f.builder,
+                  operation: Replace { address, offset: 0, value: zero },
+                )
+                set_kind(b: mut f.builder, value: former, kind: kind_)
+                moved := foreign_call(
+                  mut l,
+                  mut f,
+                  symbol: "strata_arena_copy",
+                  arguments: [arena_handle, former, own],
+                )
+                outside := word(
+                  b: mut f.builder,
+                  operation: Take { value: moved },
+                )
+                set_kind(b: mut f.builder, value: outside, kind: kind_)
+                effect(
+                  b: mut f.builder,
+                  operation: Store { address, offset: 0, value: outside },
+                )
+              },
+            },
+            None => {},
+          }
+        }
+      }
+      next := new_block(mut f.builder)
+      end_block(b: mut f.builder, end: Jump { block: next }, next)
+      again := read_slot(mut f, slot)
+      _ := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_arena_end",
+        arguments: [again],
+      )
+      read_slot(mut f, slot: out)
+    },
+  }
+}
+
+/// The slot of the handle of the innermost scope open in a routine, or -1: a `spawn` in a lambda's body goes to the innermost scope its task has open.
+fn scope_slot(_f: Frame) -> Int {
+  mut found := -1
+  for region in _f.regions {
+    match region {
+      ScopeRegion { slot } => {
+        found = slot
+      },
+      _ => {},
+    }
+  }
+  found
+}
+
+/// The routine a supervised task's panic is made a value by: core's `panicked`, which gives `Err(Panic { message, trace })` from the runtime's message and trace.
+fn panicked_routine(mut _l: Lowering) -> String {
+  unit := Expression { type_: None, form: TupleType { elements: [] } }
+  core_routine(l: mut _l, module: "task", name: "panicked", arguments: [unit])
+}
+
+/// A call of the runtime that starts a task in the scope whose handle is in `scope` (-1: the innermost the running task has open): the task's handle. `result` is the type of the task's value; `stack` and `placement` are slots, or -1 for the program's stack and anywhere.
+fn spawn_task(
+  mut l: Lowering,
+  mut f: Frame,
+  scope_, closure: Int,
+  result: Expression,
+  is_supervised: Bool,
+  stack, placement: Int,
+) -> Int {
+  kind := kind_of(mut l, given: result)
+  scope_handle := if scope_ >= 0 {
+    read_slot(mut f, slot: scope_)
+  } else {
+    constant(b: mut f.builder, value: 0)
+  }
+  copier := copy_address(mut l, mut f, kind)
+  release := release_address(mut l, mut f, kind)
+  mut on_panic := constant(b: mut f.builder, value: 0)
+  mut flag := constant(b: mut f.builder, value: 0)
+  if is_supervised {
+    routine := panicked_routine(mut l)
+    on_panic = word(
+      b: mut f.builder,
+      operation: FunctionAddress { function: routine },
+    )
+    flag = constant(b: mut f.builder, value: 1)
+  }
+  stack_ := if stack >= 0 {
+    read_slot(mut f, slot: stack)
+  } else {
+    constant(b: mut f.builder, value: 0)
+  }
+  placement_ := if placement >= 0 {
+    read_slot(mut f, slot: placement)
+  } else {
+    constant(b: mut f.builder, value: -1)
+  }
+  foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_task_spawn",
+    arguments: [
+      scope_handle,
+      closure,
+      copier,
+      release,
+      on_panic,
+      stack_,
+      placement_,
+      flag,
+    ],
+  )
+}
+
+/// `spawn e` (SPEC.md 9.1, 9.2, 9.9): the expression as a closure of no parameter, which the runtime copies for the task.
+fn lower_spawn(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  is_supervised: Bool,
+  stack, on: Option[Expression],
+  task: Expression,
+) -> Int {
+  mut stack_ := -1
+  match stack {
+    Some(bytes_wanted) => {
+      given := lower_expression(mut l, mut f, expression: bytes_wanted)
+      bytes := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_int_word",
+        arguments: [given],
+      )
+      stack_ = kept(mut f, value: bytes)
+    },
+    None => {},
+  }
+  mut placement := -1
+  match on {
+    Some(place) => {
+      given := lower_expression(mut l, mut f, expression: place)
+      routine := core_routine(
+        mut l,
+        module: "task",
+        name: "placement_word",
+        arguments: [],
+      )
+      number := word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [given] },
+      )
+      placement = kept(mut f, value: number)
+    },
+    None => {},
+  }
+  result := type_arguments(concrete(l, type_: expression.type_)).get(
+    0,
+  ) or unknown_type()
+  closure := lower_closure(
+    mut l,
+    mut f,
+    parameters: [],
+    body: task,
+    wrapped: if is_supervised {
+      result
+    } else {
+      None
+    },
+  )
+  set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
+  scope_handle := scope_slot(f)
+  handle := spawn_task(
+    mut l,
+    mut f,
+    scope_: scope_handle,
+    closure,
+    result,
+    is_supervised,
+    stack: stack_,
+    placement,
+  )
+  // the closure is let go of here, in a block of its own: a sender it captured was the spawner's last use of it, and closes now
+  started := kept(mut f, value: handle)
+  next := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Jump { block: next }, next)
+  read_slot(mut f, slot: started)
+}
+
+/// `await` of a value of a type (SPEC.md 9.1): a task's value, the values of a list of tasks, or a tuple of what `await` of each element gives.
+fn await_value(
+  mut l: Lowering,
+  mut f: Frame,
+  type_: Expression,
+  value: Int,
+) -> Int {
+  if is_core(l, type_, module: "task", name: "Task") {
+    routine := core_routine(
+      mut l,
+      module: "task",
+      name: "awaited",
+      arguments: type_arguments(type_),
+    )
+    return word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [value] },
+    )
+  }
+  if is_core(l, type_, module: "collections", name: "List") {
+    element := without_names(
+      index: l.index,
+      type_: type_arguments(type_).get(0) or unknown_type(),
+    )
+    if is_core(l, type_: element, module: "task", name: "Task") {
+      routine := core_routine(
+        mut l,
+        module: "task",
+        name: "awaited_all",
+        arguments: type_arguments(element),
+      )
+      return word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [value] },
+      )
+    }
+  }
+  match type_.form {
+    TupleType { elements } => {
+      whole := kept(mut f, value)
+      mut slots: List[Int] = []
+      mut offset := 1
+      for element in elements {
+        tuple := read_slot(mut f, slot: whole)
+        part := word(
+          b: mut f.builder,
+          operation: Load { address: tuple, offset },
+        )
+        part_type := without_names(index: l.index, type_: element)
+        got := await_value(mut l, mut f, type_: part_type, value: part)
+        mut slots.push(kept(mut f, value: got))
+        offset += 1
+      }
+      mut values: List[Int] = []
+      for slot in slots {
+        mut values.push(read_slot(mut f, slot))
+      }
+      make_block(mut l, mut f, tag: 0, values)
+    },
+    _ => {
+      report(
+        mut l,
+        message: f"an `await` of a value of the type {type_key(type_)}: a task, a list of tasks and a tuple of those are lowered",
+      )
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+}
+
+/// What a `select` arm binds, in a new slot, from the outcome the runtime gives for the arm it carried out: core's `select_received` for a `recv`, whose type is an `Option`, and `select_sent` for a `send`.
+fn select_bound(
+  mut l: Lowering,
+  mut f: Frame,
+  operation: Expression,
+  outcome: Int,
+) -> Int {
+  made := if is_core(l, type_: operation, module: "types", name: "Option") {
+    routine := core_routine(
+      mut l,
+      module: "channel",
+      name: "select_received",
+      arguments: type_arguments(operation),
+    )
+    word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [outcome] },
+    )
+  } else {
+    routine := core_routine(
+      mut l,
+      module: "channel",
+      name: "select_sent",
+      arguments: [],
+    )
+    word(
+      b: mut f.builder,
+      operation: CallNamed { function: routine, arguments: [outcome] },
+    )
+  }
+  kept(mut f, value: made)
+}
+
+/// `select` (SPEC.md 9.4): each arm's operation is evaluated while the runtime takes a send or a receive as an arm to add, not to carry out; the runtime then waits, carries out one arm, and the code goes to that arm's body with what it binds.
+fn lower_select(mut l: Lowering, mut f: Frame, arms: List[SelectArm]) -> Int {
+  _ := foreign_call(mut l, mut f, symbol: "strata_select_begin", arguments: [])
+  mut bodies: List[Int] = []
+  mut number := 0
+  for arm in arms {
+    given := lower_expression(mut l, mut f, expression: arm.operation)
+    if is_core(
+      l,
+      type_: concrete(l, type_: arm.operation.type_),
+      module: "channel",
+      name: "Deadline",
+    ) {
+      at := word(
+        b: mut f.builder,
+        operation: Load { address: given, offset: 1 },
+      )
+      _ := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_select_deadline",
+        arguments: [at],
+      )
+    }
+    index := constant(b: mut f.builder, value: number)
+    _ := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_select_arm",
+      arguments: [index],
+    )
+    mut bodies.push(l.next)
+    match arm.binding {
+      Some(pattern) => skip(mut l, node: PatternNode(pattern)),
+      None => {},
+    }
+    skip(mut l, node: ExpressionNode(arm.body))
+    _ := take(mut l)
+    number += 1
+  }
+  end := l.next
+  chosen := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_select_wait",
+    arguments: [],
+  )
+  which := kept(mut f, value: chosen)
+  result := new_slot(mut f.builder)
+  after := new_block(mut f.builder)
+  number = 0
+  for arm in arms {
+    now := read_slot(mut f, slot: which)
+    wanted := constant(b: mut f.builder, value: number)
+    bit := emit(
+      b: mut f.builder,
+      gives: Bit,
+      operation: Compare { comparison: Equal, left: now, right: wanted },
+    )
+    here := new_block(mut f.builder)
+    other := new_block(mut f.builder)
+    end_block(
+      b: mut f.builder,
+      end: Branch { condition: bit, then: here, otherwise: other },
+      next: here,
+    )
+    mut l.next = bodies.get(number) or 0
+    operation := concrete(l, type_: arm.operation.type_)
+    if !is_core(l, type_: operation, module: "channel", name: "Deadline") {
+      outcome := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_select_outcome",
+        arguments: [],
+      )
+      bound := select_bound(mut l, mut f, operation, outcome)
+      match arm.binding {
+        Some(pattern) => {
+          start := l.next
+          skip(mut l, node: PatternNode(pattern))
+          bind_pattern(mut l, mut f, slot: bound, pattern, start)
+        },
+        None => {},
+      }
+    }
+    value := lower_expression(mut l, mut f, expression: arm.body)
+    effect(b: mut f.builder, operation: WriteSlot { slot: result, value })
+    end_block(b: mut f.builder, end: Jump { block: after }, next: other)
+    number += 1
+  }
+  panic(mut l, mut f, message: "a `select` carried out no arm")
+  end_block(b: mut f.builder, end: Unreachable, next: after)
+  mut l.next = end
+  read_slot(mut f, slot: result)
+}
+
+/// `race` (SPEC.md 9.5): each arm's operation is a task of a scope of its own; the runtime gives the first arm to end, once every other arm was cancelled and has stopped; the winner's body runs with its value after that scope has ended.
+fn lower_race(mut l: Lowering, mut f: Frame, arms: List[RaceArm]) -> Int {
+  made := foreign_call(mut l, mut f, symbol: "strata_race_begin", arguments: [])
+  race_slot := kept(mut f, value: made)
+  mut bodies: List[Int] = []
+  mut handles: List[Int] = []
+  mut results: List[Expression] = []
+  for arm in arms {
+    given := concrete(l, type_: arm.task.type_)
+    if is_core(l, type_: given, module: "channel", name: "Deadline") {
+      deadline := lower_expression(mut l, mut f, expression: arm.task)
+      at := word(
+        b: mut f.builder,
+        operation: Load { address: deadline, offset: 1 },
+      )
+      scope_handle := read_slot(mut f, slot: race_slot)
+      _ := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_race_deadline",
+        arguments: [scope_handle, at],
+      )
+      mut handles.push(-1)
+      mut results.push(given)
+    } else {
+      whole := if arm.supervised_ {
+        core_type(
+          l,
+          module: "types",
+          name: "Result",
+          arguments: [
+            given,
+            core_type(l, module: "task", name: "Panic", arguments: []),
+          ],
+        )
+      } else {
+        given
+      }
+      closure := lower_closure(
+        mut l,
+        mut f,
+        parameters: [],
+        body: arm.task,
+        wrapped: if arm.supervised_ {
+          whole
+        } else {
+          None
+        },
+      )
+      set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
+      handle := spawn_task(
+        mut l,
+        mut f,
+        scope_: race_slot,
+        closure,
+        result: whole,
+        is_supervised: arm.supervised_,
+        stack: -1,
+        placement: -1,
+      )
+      mut handles.push(kept(mut f, value: handle))
+      mut results.push(whole)
+    }
+    mut bodies.push(l.next)
+    match arm.binding {
+      Some(pattern) => skip(mut l, node: PatternNode(pattern)),
+      None => {},
+    }
+    skip(mut l, node: ExpressionNode(arm.body))
+    _ := take(mut l)
+  }
+  end := l.next
+  waited := read_slot(mut f, slot: race_slot)
+  won := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_race_wait",
+    arguments: [waited],
+  )
+  which := kept(mut f, value: won)
+  result := new_slot(mut f.builder)
+  after := new_block(mut f.builder)
+  mut number := 0
+  for arm in arms {
+    now := read_slot(mut f, slot: which)
+    wanted := constant(b: mut f.builder, value: number)
+    bit := emit(
+      b: mut f.builder,
+      gives: Bit,
+      operation: Compare { comparison: Equal, left: now, right: wanted },
+    )
+    here := new_block(mut f.builder)
+    other := new_block(mut f.builder)
+    end_block(
+      b: mut f.builder,
+      end: Branch { condition: bit, then: here, otherwise: other },
+      next: here,
+    )
+    mut l.next = bodies.get(number) or 0
+    handle := handles.get(number) or -1
+    mut bound := -1
+    if handle >= 0 {
+      task_handle := read_slot(mut f, slot: handle)
+      value := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_task_await",
+        arguments: [task_handle],
+      )
+      _ := typed(
+        mut l,
+        mut f,
+        value,
+        type_: results.get(number) or unknown_type(),
+      )
+      bound = kept(mut f, value)
+    }
+    scope_handle := read_slot(mut f, slot: race_slot)
+    _ := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_scope_end",
+      arguments: [scope_handle],
+    )
+    match arm.binding {
+      Some(pattern) => {
+        start := l.next
+        skip(mut l, node: PatternNode(pattern))
+        if bound >= 0 {
+          bind_pattern(mut l, mut f, slot: bound, pattern, start)
+        }
+      },
+      None => {},
+    }
+    body := lower_expression(mut l, mut f, expression: arm.body)
+    effect(b: mut f.builder, operation: WriteSlot { slot: result, value: body })
+    end_block(b: mut f.builder, end: Jump { block: after }, next: other)
+    number += 1
+  }
+  panic(mut l, mut f, message: "a `race` had no winner")
+  end_block(b: mut f.builder, end: Unreachable, next: after)
+  mut l.next = end
+  read_slot(mut f, slot: result)
+}
+
 /// The address of the routine that lets go of what a lambda's block captured, whose kinds are `kinds` in the block's order; the word 0 when none of it is counted.
 fn closure_release(
   mut l: Lowering,
@@ -2959,7 +3913,7 @@ fn closure_release(
   name := lambda + "$release"
   mut b := new_builder(name, parameters: 1)
   mut b.by_hand = true
-  mut offset := 3
+  mut offset := 4
   for kind in kinds {
     match kind {
       Counted { release } => {
@@ -3369,9 +4323,36 @@ fn lower_call(
             arguments,
           ),
         },
-        ForeignEntry { symbol, .. } => {
+        ForeignEntry { symbol, waits, .. } => {
           values := lower_arguments(mut l, mut f, arguments)
-          foreign_call(mut l, mut f, symbol, arguments: values)
+          if waits {
+            // the arguments in a block the caller holds while a helper thread makes the call (SPEC.md 9.13)
+            block := allocate(mut l, mut f, words: values.len())
+            mut offset := 0
+            for value in values {
+              effect(
+                b: mut f.builder,
+                operation: Store { address: block, offset, value },
+              )
+              offset += 1
+            }
+            held := word(b: mut f.builder, operation: Take { value: block })
+            set_kind(b: mut f.builder, value: held, kind: leaf_kind(mut l))
+            declare_foreign(mut l, symbol, parameters: values.len())
+            function := word(
+              b: mut f.builder,
+              operation: FunctionAddress { function: symbol },
+            )
+            count := constant(b: mut f.builder, value: values.len())
+            foreign_call(
+              mut l,
+              mut f,
+              symbol: "strata_blocking_call",
+              arguments: [function, held, count],
+            )
+          } else {
+            foreign_call(mut l, mut f, symbol, arguments: values)
+          }
         },
         PrimitiveEntry { name } => {
           mut subject := unknown_type()
@@ -3382,7 +4363,10 @@ fn lower_call(
             None => {},
           }
           values := lower_arguments(mut l, mut f, arguments)
-          if name == "hash_of" {
+          if name == "copy_routine_of" {
+            kind := kind_of(mut l, given: subject)
+            copy_address(mut l, mut f, kind)
+          } else if name == "hash_of" {
             hash_value(mut l, mut f, given: subject, value: values.get(0) or 0)
           } else if name == "same_value" {
             equal_values(
@@ -3405,7 +4389,12 @@ fn lower_call(
               operation: FunctionAddress { function: less },
             )
             none := constant(b: mut f.builder, value: 0)
-            closure := make_block(mut l, mut f, tag: 0, values: [address, none])
+            closure := make_block(
+              mut l,
+              mut f,
+              tag: 0,
+              values: [address, none, none],
+            )
             set_kind(
               b: mut f.builder,
               value: closure,
@@ -3973,8 +4962,11 @@ fn lower_pattern(
     Wildcard => {
       _ := take(mut l)
     },
-    Binding { .. } => {
+    Binding { mutable } => {
       node := take(mut l)
+      if mutable {
+        mut f.changeable.push(node)
+      }
       read := read_slot(mut f, slot)
       kind := kind_read(mut l, type_: pattern.type_)
       set_kind(b: mut f.builder, value: read, kind)
@@ -4407,6 +5399,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       inside := new_block(mut f.builder)
       after := new_block(mut f.builder)
       end_block(b: mut f.builder, end: Jump { block: head }, next: head)
+      poll(mut l, mut f)
       tested := lower_expression(mut l, mut f, expression: condition)
       bit := truth(b: mut f.builder, word: tested)
       end_block(
@@ -4420,7 +5413,9 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       for measure in _decreases {
         skip(mut l, node: ExpressionNode(measure))
       }
-      mut f.loops.push(Loop { continue_to: head, break_to: after })
+      mut f.loops.push(
+        Loop { continue_to: head, break_to: after, regions: f.regions.len() },
+      )
       _ := lower_expression(mut l, mut f, expression: body)
       _ := mut f.loops.pop()
       end_block(b: mut f.builder, end: Jump { block: head }, next: after)
@@ -4629,10 +5624,54 @@ fn lower_for(
       operation: CallNamed { function: length, arguments: [items] },
     )
     effect(b: mut f.builder, operation: WriteSlot { slot: limit, value: count })
+  } else if same_key(
+    left: head_of,
+    right: core_key(index: l.index, module: "channel", name: "Receiver"),
+  ) {
+    // a receiver gives values until its channel has ended (SPEC.md 9.3)
+    again := new_block(mut f.builder)
+    taken := new_block(mut f.builder)
+    ended := new_block(mut f.builder)
+    end_block(b: mut f.builder, end: Jump { block: again }, next: again)
+    poll(mut l, mut f)
+    receiver := read_slot(mut f, slot: source)
+    got := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_channel_receive",
+      arguments: [receiver],
+    )
+    some := truth(b: mut f.builder, word: got)
+    end_block(
+      b: mut f.builder,
+      end: Branch { condition: some, then: taken, otherwise: ended },
+      next: taken,
+    )
+    received := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_channel_received",
+      arguments: [],
+    )
+    value := word(b: mut f.builder, operation: Take { value: received })
+    item_type := without_names(
+      index: l.index,
+      type_: type_arguments(subject).get(0) or unknown_type(),
+    )
+    _ := typed(mut l, mut f, value, type_: item_type)
+    item_slot := kept(mut f, value)
+    bind_pattern(mut l, mut f, slot: item_slot, pattern, start)
+    mut f.loops.push(
+      Loop { continue_to: again, break_to: ended, regions: f.regions.len() },
+    )
+    _ := lower_expression(mut l, mut f, expression: body)
+    _ := mut f.loops.pop()
+    end_block(b: mut f.builder, end: Jump { block: again }, next: ended)
+    return
   } else {
     report(
       mut l,
-      message: f"a `for` over the type {type_key(subject)}: only a list, a set, a dict and a range are lowered yet",
+      message: f"a `for` over the type {type_key(subject)}: only a list, a set, a dict, a range and a receiver are lowered yet",
     )
   }
   head := new_block(mut f.builder)
@@ -4640,6 +5679,7 @@ fn lower_for(
   advance := new_block(mut f.builder)
   after := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump { block: head }, next: head)
+  poll(mut l, mut f)
   now := read_slot(mut f, slot: counter)
   bound := read_slot(mut f, slot: limit)
   more := emit(
@@ -4663,7 +5703,9 @@ fn lower_for(
   }
   element := kept(mut f, value: current)
   bind_pattern(mut l, mut f, slot: element, pattern, start)
-  mut f.loops.push(Loop { continue_to: advance, break_to: after })
+  mut f.loops.push(
+    Loop { continue_to: advance, break_to: after, regions: f.regions.len() },
+  )
   _ := lower_expression(mut l, mut f, expression: body)
   _ := mut f.loops.pop()
   end_block(b: mut f.builder, end: Jump { block: advance }, next: advance)
@@ -4756,6 +5798,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     parameters: interface.parameters.len(),
   )
   mut f.builder.result_kind = kind_read(mut l, type_: interface.result)
+  poll(mut l, mut f)
   position = 0
   for parameter in interface.parameters {
     kind := kind_read(mut l, type_: parameter.type_)
@@ -4764,6 +5807,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     if parameter.mode is Mutable {
       slot := kept(mut f, value: position)
       mut f.variables.insert(key: node, value: AddressVariable { slot })
+      mut f.changeable.push(node)
     } else {
       set_kind(b: mut f.builder, value: position, kind)
       slot := kept(mut f, value: position)
@@ -5534,6 +6578,273 @@ fn lower_unique_instance(
   return_frame(mut l, mut f)
 }
 
+/// The copy routine of a type (SPEC.md 9.6): the runtime copies the value's block, or says there is nothing to copy (a word that is no block, a block never counted, a block already copied); each counted word of the copy is then replaced by the copy its own type's routine gives. A trait value is copied as the type its tag says it is of; a list's buffer copies the items written to it.
+fn lower_copy_instance(
+  mut l: Lowering,
+  instance: Instance,
+  subject: Expression,
+) {
+  enter(mut l, instance)
+  mut f := new_frame(name: instance.name, parameters: 1)
+  mut f.builder.by_hand = true
+  slot := f.result_slot
+  exit := f.exit_block
+  effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
+  is_trait := match head_key(subject) {
+    Some(key) => entry_of(index: l.index, key) is None
+      && l.index.impls.contains(key_text(key)),
+    None => false,
+  }
+  if is_trait {
+    match head_key(subject) {
+      Some(key) => {
+        for candidate in l.index.impls.get(key_text(key)) or [] {
+          target := substituted(bindings: Dict {}, type_: candidate.target)
+          match kind_of(mut l, given: target) {
+            Counted { release } => {
+              routine := copy_routine(mut l, release)
+              for tag in tags_of(index: l.index, type_: target) {
+                own := tag_of(mut f, value: 0)
+                wanted := constant(b: mut f.builder, value: tag)
+                bit := emit(
+                  b: mut f.builder,
+                  gives: Bit,
+                  operation: Compare {
+                    comparison: Equal,
+                    left: own,
+                    right: wanted,
+                  },
+                )
+                here := new_block(mut f.builder)
+                other := new_block(mut f.builder)
+                end_block(
+                  b: mut f.builder,
+                  end: Branch { condition: bit, then: here, otherwise: other },
+                  next: here,
+                )
+                copied := word(
+                  b: mut f.builder,
+                  operation: CallNamed { function: routine, arguments: [0] },
+                )
+                effect(
+                  b: mut f.builder,
+                  operation: WriteSlot { slot, value: copied },
+                )
+                end_block(
+                  b: mut f.builder,
+                  end: Jump { block: exit },
+                  next: other,
+                )
+              }
+            },
+            Plain => {},
+          }
+        }
+      },
+      None => {},
+    }
+    end_block(b: mut f.builder, end: Jump { block: exit }, next: exit)
+    return_frame(mut l, mut f)
+    return
+  }
+  made := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_copy_start",
+    arguments: [0],
+  )
+  copy := kept(mut f, value: made)
+  bit := truth(b: mut f.builder, word: made)
+  work := new_block(mut f.builder)
+  none := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: bit, then: work, otherwise: none },
+    next: none,
+  )
+  found := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_copy_found",
+    arguments: [],
+  )
+  effect(b: mut f.builder, operation: WriteSlot { slot, value: found })
+  end_block(b: mut f.builder, end: Jump { block: exit }, next: work)
+  if is_core(l, type_: subject, module: "memory", name: "Owned")
+    && release_name(
+      kind_of(mut l, given: type_arguments(subject).get(0) or unknown_type()),
+    )
+      == "strata_drop" {
+    // an `Owned` has one owner, who gave it away (SPEC.md 10.7, to try): a block that holds no other value moves to the message with no copy, and the owner's own block no longer holds it
+    made_copy := read_slot(mut f, slot: copy)
+    held := word(
+      b: mut f.builder,
+      operation: Load { address: made_copy, offset: 1 },
+    )
+    moved := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_move_leaf",
+      arguments: [held],
+    )
+    effect(
+      b: mut f.builder,
+      operation: Store { address: made_copy, offset: 1, value: moved },
+    )
+    same := emit(
+      b: mut f.builder,
+      gives: Bit,
+      operation: Compare { comparison: Equal, left: moved, right: held },
+    )
+    given := new_block(mut f.builder)
+    after := new_block(mut f.builder)
+    end_block(
+      b: mut f.builder,
+      end: Branch { condition: same, then: given, otherwise: after },
+      next: given,
+    )
+    nothing := constant(b: mut f.builder, value: 0)
+    effect(
+      b: mut f.builder,
+      operation: Store { address: 0, offset: 1, value: nothing },
+    )
+    end_block(b: mut f.builder, end: Jump { block: after }, next: after)
+  } else if is_core(l, type_: subject, module: "collections", name: "Buffer") {
+    match kind_of(
+      mut l,
+      given: type_arguments(subject).get(0) or unknown_type(),
+    ) {
+      Counted { release } => {
+        routine := copy_routine(mut l, release)
+        block := read_slot(mut f, slot: copy)
+        used := word(
+          b: mut f.builder,
+          operation: Load { address: block, offset: 0 },
+        )
+        limit := kept(mut f, value: used)
+        nothing := constant(b: mut f.builder, value: 0)
+        counter := kept(mut f, value: nothing)
+        head := new_block(mut f.builder)
+        inside := new_block(mut f.builder)
+        after := new_block(mut f.builder)
+        end_block(b: mut f.builder, end: Jump { block: head }, next: head)
+        now := read_slot(mut f, slot: counter)
+        bound := read_slot(mut f, slot: limit)
+        more := emit(
+          b: mut f.builder,
+          gives: Bit,
+          operation: Compare { comparison: LessSigned, left: now, right: bound },
+        )
+        end_block(
+          b: mut f.builder,
+          end: Branch { condition: more, then: inside, otherwise: after },
+          next: inside,
+        )
+        position := read_slot(mut f, slot: counter)
+        two := constant(b: mut f.builder, value: 2)
+        at := word(
+          b: mut f.builder,
+          operation: WordArithmetic {
+            operator: WrappingAdd,
+            left: position,
+            right: two,
+          },
+        )
+        buffer := read_slot(mut f, slot: copy)
+        item := foreign_call(
+          mut l,
+          mut f,
+          symbol: "strata_load",
+          arguments: [buffer, at],
+        )
+        copied := word(
+          b: mut f.builder,
+          operation: CallNamed { function: routine, arguments: [item] },
+        )
+        _ := foreign_call(
+          mut l,
+          mut f,
+          symbol: "strata_store",
+          arguments: [buffer, at, copied],
+        )
+        one := constant(b: mut f.builder, value: 1)
+        next := word(
+          b: mut f.builder,
+          operation: WordArithmetic {
+            operator: WrappingAdd,
+            left: position,
+            right: one,
+          },
+        )
+        effect(
+          b: mut f.builder,
+          operation: WriteSlot { slot: counter, value: next },
+        )
+        end_block(b: mut f.builder, end: Jump { block: head }, next: after)
+      },
+      Plain => {},
+    }
+  } else {
+    match parts_of(mut l, subject) {
+      Some(groups) => {
+        for group in groups {
+          if group.parts.len() > 0 {
+            after := new_block(mut f.builder)
+            if group.tag >= 0 {
+              whole := read_slot(mut f, slot: copy)
+              own := tag_of(mut f, value: whole)
+              wanted := constant(b: mut f.builder, value: group.tag)
+              same := emit(
+                b: mut f.builder,
+                gives: Bit,
+                operation: Compare {
+                  comparison: Equal,
+                  left: own,
+                  right: wanted,
+                },
+              )
+              here := new_block(mut f.builder)
+              end_block(
+                b: mut f.builder,
+                end: Branch { condition: same, then: here, otherwise: after },
+                next: here,
+              )
+            }
+            block := read_slot(mut f, slot: copy)
+            for part in group.parts {
+              routine := copy_routine(mut l, release: release_name(part.kind))
+              held := word(
+                b: mut f.builder,
+                operation: Load { address: block, offset: part.offset },
+              )
+              copied := word(
+                b: mut f.builder,
+                operation: CallNamed { function: routine, arguments: [held] },
+              )
+              effect(
+                b: mut f.builder,
+                operation: Store {
+                  address: block,
+                  offset: part.offset,
+                  value: copied,
+                },
+              )
+            }
+            end_block(b: mut f.builder, end: Jump { block: after }, next: after)
+          }
+        }
+      },
+      None => report(
+        mut l,
+        message: f"a copy for another task of a value of the type {type_key(subject)}, whose blocks the backend does not know the words of",
+      ),
+    }
+  }
+  result := read_slot(mut f, slot: copy)
+  finish_frame(mut l, mut f, value: result)
+  return_frame(mut l, mut f)
+}
+
 /// The routine a program starts with: it runs `main` and gives the exit code. An `Int` is the code itself; an `Err` is 1, after its text on standard error; anything else is 0.
 fn lower_entry(mut l: Lowering, main: String, home: Home) {
   mut l.instance = "strata$entry"
@@ -5675,6 +6986,11 @@ fn lower_pending(mut _l: Lowering) {
           instance,
           subject,
         ),
+        CopyInstance { subject } => lower_copy_instance(
+          l: mut _l,
+          instance,
+          subject,
+        ),
       },
       None => {},
     }
@@ -5761,6 +7077,7 @@ pub fn lower_program(
     lambdas: 0,
     kinds: Dict {},
     count_operations: Dict {},
+    released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(index: l.index, module: "runtime", name) {
@@ -5894,6 +7211,7 @@ pub fn lower_tests(
     lambdas: 0,
     kinds: Dict {},
     count_operations: Dict {},
+    released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(index: l.index, module: "runtime", name) {
