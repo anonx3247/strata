@@ -1,8 +1,8 @@
 //! Building one function of the mid-level IR: one block open at a time, values and slots numbered as they are made.
 
-use mir.{Routine, BasicBlock, Instruction, Operation, Terminator, ValueType, Word, Bit, Nothing, Unreachable, WordConstant, Compare, NotEqual}
+use mir.{Routine, BasicBlock, Instruction, Operation, Terminator, ValueType, Kind, Plain, Counted, Word, Bit, Nothing, Unreachable, WordConstant, Compare, NotEqual}
 
-/// A function being built. `instructions` are those of the open block, `current`.
+/// A function being built. `instructions` are those of the open block, `current`. `kinds` holds the kind of each counted value; the others are plain.
 pub type Builder = {
   pub name: String,
   pub parameters: Int,
@@ -12,11 +12,21 @@ pub type Builder = {
   pub current: Int,
   pub instructions: List[Instruction],
   pub done: Dict[Int, BasicBlock],
+  pub kinds: Dict[Int, Kind],
+  pub result_kind: Kind,
+  pub by_hand: Bool,
 }
 
 /// A builder of a function of `parameters` word parameters, its block 0 open.
 pub fn new_builder(_name: String, _parameters: Int) -> Builder {
-  Builder { name: _name, parameters: _parameters, values: _parameters, slots: 0, blocks: 1, current: 0, instructions: [], done: Dict {} }
+  Builder { name: _name, parameters: _parameters, values: _parameters, slots: 0, blocks: 1, current: 0, instructions: [], done: Dict {}, kinds: Dict {}, result_kind: Plain, by_hand: false }
+}
+
+/// Says a value is counted, with its type's release routine. A value already given a kind keeps it.
+pub fn set_kind(mut _b: Builder, _value: Int, _kind: Kind) {
+  if _kind is Counted && !_b.kinds.contains(_value) {
+    mut _b.kinds.insert(_value, _kind)
+  }
 }
 
 /// Adds an instruction to the open block; the value it defines.
@@ -83,5 +93,22 @@ pub fn finish(_builder: Builder) -> Routine {
   for _ in 0.._builder.parameters {
     mut parameters.push(Word)
   }
-  Routine { name: _builder.name, parameters, result: Word, values: _builder.values, slots: _builder.slots, blocks }
+  mut value_kinds: List[Kind] = []
+  if _builder.kinds.len() > 0 {
+    for value in 0.._builder.values {
+      mut value_kinds.push(_builder.kinds.get(value) or Plain)
+    }
+  }
+  Routine {
+    name: _builder.name,
+    parameters,
+    result: Word,
+    values: _builder.values,
+    slots: _builder.slots,
+    blocks,
+    value_kinds,
+    slot_kinds: [],
+    result_kind: _builder.result_kind,
+    by_hand: _builder.by_hand,
+  }
 }
