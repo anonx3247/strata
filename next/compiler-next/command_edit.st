@@ -29,7 +29,9 @@ use store.{
   unlock_package,
 }
 use command_line.{Options, load_around, failed, mistaken}
+use merge.{conflicts_of, taking_ours}
 use loading.{
+  Loaded,
   load_files,
   folder_among,
   paths_of,
@@ -167,7 +169,27 @@ pub fn plan(
   dependencies: List[Package],
   seed: String,
 ) -> Result[Planned, List[String]] {
-  loaded := load_files(files, dependencies)!
+  read := load_files(files, dependencies)!
+  // a module being edited that holds conflicts (SPEC.md 4.9) is edited
+  // from its ours side: the text given resolves each
+  mut unresolved: List[(ModulePath, String)] = []
+  mut members: List[PackageModule] = []
+  for member in read.package.modules {
+    held := conflicts_of(member.module)
+    if held.len() > 0 && is_changed(changes, path: member.path) {
+      for name in held {
+        mut unresolved.push((member.path, name))
+      }
+      mut members.push(PackageModule { path: member.path, module: taking_ours(member.module) })
+    } else {
+      mut members.push(member)
+    }
+  }
+  loaded := Loaded {
+    files: read.files,
+    package: Package { name: read.package.name, modules: members },
+    source: read.source,
+  }
   program := dependencies + [loaded.package]
   mut drafts: List[Draft] = []
   for change in changes {
@@ -205,6 +227,23 @@ pub fn plan(
         position: found.position - before.byte_len() - 1,
       )
       return Err([f"<input>:{place.line}:{place.column}: {found.message}"])
+    }
+    for (path, name) in unresolved {
+      if path == change.module && !change.removals.contains(name) {
+        mut given_it := false
+        for definition in given.definitions {
+          if definition_key(definition, text: padded) == name {
+            given_it = true
+          }
+        }
+        if !given_it {
+          return Err(
+            [
+              f"{dotted(change.module)}: `{name}` is a conflict, changed on both sides of a merge: `next view` shows both, and an edit that gives `{name}` resolves it",
+            ],
+          )
+        }
+      }
     }
     written := merged(
       earlier,
