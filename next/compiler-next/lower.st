@@ -4281,7 +4281,20 @@ fn lower_copy_instance(mut _l: Lowering, _instance: Instance, _subject: Expressi
   found := foreign_call(mut _l, mut f, "strata_copy_found", [])
   effect(mut f.builder, WriteSlot { slot, value: found })
   end_block(mut f.builder, Jump { block: exit }, work)
-  if is_core(_l, _subject, "collections", "Buffer") {
+  if is_core(_l, _subject, "memory", "Owned") && release_name(kind_of(mut _l, type_arguments(_subject).get(0) or unknown_type())) == "strata_drop" {
+    // an `Owned` has one owner, who gave it away (SPEC.md 10.7, to try): a block that holds no other value moves to the message with no copy, and the owner's own block no longer holds it
+    made_copy := read_slot(mut f, copy)
+    held := word(mut f.builder, Load { address: made_copy, offset: 1 })
+    moved := foreign_call(mut _l, mut f, "strata_move_leaf", [held])
+    effect(mut f.builder, Store { address: made_copy, offset: 1, value: moved })
+    same := emit(mut f.builder, Bit, Compare { comparison: Equal, left: moved, right: held })
+    given := new_block(mut f.builder)
+    after := new_block(mut f.builder)
+    end_block(mut f.builder, Branch { condition: same, then: given, otherwise: after }, given)
+    nothing := constant(mut f.builder, 0)
+    effect(mut f.builder, Store { address: 0, offset: 1, value: nothing })
+    end_block(mut f.builder, Jump { block: after }, after)
+  } else if is_core(_l, _subject, "collections", "Buffer") {
     match kind_of(mut _l, type_arguments(_subject).get(0) or unknown_type()) {
       Counted { release } => {
         routine := copy_routine(mut _l, release)

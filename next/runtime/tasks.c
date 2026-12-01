@@ -64,6 +64,8 @@
 //   word strata_copy_found(void)      is the word to use
 //   word strata_copy_leaf(value)      the whole copy of a block that holds no other value
 //   word strata_copy_closure(value)   the whole copy of a closure, by its own copy routine
+//   word strata_move_leaf(value)      for the value of an `Owned` (10.7, to try): the block itself, moved to the
+//                                     message with no copy, when it has memory of its own and one holder; else a copy
 //
 // Arenas (10.3) and frozen values (10.4)
 //   word strata_arena_begin(void)     what the running task makes from here goes to a heap of its own
@@ -254,6 +256,7 @@ typedef struct Message {
   Links *first, *last;
   Links *first_end, *last_end;
   size_t blocks, words;
+  size_t moved;  // the words among them that came with no copy
 } Message;
 
 enum { SENDER = 1, RECEIVER = 2, REPLY = 3 };
@@ -1133,12 +1136,12 @@ static void report_stalls(void) {
 typedef struct {
   char place[160];
   const char *what;
-  int64_t count, bytes;
+  int64_t count, bytes, moved;
 } Copies;
 static Copies copies[256];
 static int copies_count;
 
-static void copy_note(const char *what, size_t bytes) {
+static void copy_note(const char *what, size_t bytes, size_t moved) {
   void *frames[16];
   char place[160];
   place_of(frames, backtrace(frames, 16), place, sizeof place);
@@ -1153,13 +1156,16 @@ static void copy_note(const char *what, size_t bytes) {
     }
     copies[at].count++;
     copies[at].bytes += (int64_t)bytes;
+    copies[at].moved += (int64_t)moved;
   }
   pthread_mutex_unlock(&report_lock);
 }
 
 static void report_copies(void) {
   for (int at = 0; at < copies_count; at++) {
-    fprintf(stderr, "copies: %lld at %s in %s, %lld bytes in all\n", (long long)copies[at].count, copies[at].what, copies[at].place, (long long)copies[at].bytes);
+    fprintf(stderr, "copies: %lld at %s in %s, %lld bytes copied in all", (long long)copies[at].count, copies[at].what, copies[at].place, (long long)copies[at].bytes);
+    if (copies[at].moved > 0) fprintf(stderr, ", %lld bytes moved with no copy", (long long)copies[at].moved);
+    fprintf(stderr, "\n");
   }
   if (copies_count == 0) fprintf(stderr, "copies: none\n");
 }
@@ -1240,6 +1246,31 @@ word strata_copy_leaf(word value) {
   return copy ? copy : now()->copy_answer;
 }
 
+// A block that holds no other value, given away by its one owner (an `Owned`, SPEC.md 10.7): the block itself, which
+// leaves its heap for the message with no copy, when it has memory of its own and one holder; else a copy.
+word strata_move_leaf(word value) {
+  Now *n = now();
+  if (!is_block(value) || n->copy_frozen || poisoning || listing_leaks) return strata_copy_leaf(value);
+  word *block = (word *)value;
+  if (!(block[-2] & APART) || block[-1] != 1) return strata_copy_leaf(value);
+  size_t size = (size_t)(block[-2] & SIZE_MASK);
+  Links *links = (Links *)(block - 4);
+  links->before->after = links->after;
+  links->after->before = links->before;
+  n->heap->live_blocks--;
+  n->heap->live_words -= size + 2;
+  Message *message = n->copy_to;
+  links->before = message->last;
+  links->after = NULL;
+  if (message->last) message->last->after = links;
+  else message->first = links;
+  message->last = links;
+  message->blocks++;
+  message->words += size + 2;
+  message->moved += size + 2;
+  return value;
+}
+
 // A closure is [0, routine, release routine, copy routine, what it captured…]: its copy routine copies the counted words of what it captured, in the copy.
 word strata_copy_closure(word value) {
   word copy = strata_copy_start(value);
@@ -1261,7 +1292,7 @@ static Message message_of(word value, word copy, const char *what) {
   n->copy_to = &message;
   message.root = ((word (*)(word))copy)(value);
   n->copy_to = outer;
-  if (copies_on && message.blocks > 0) copy_note(what, message.words * 8);
+  if (copies_on && message.blocks > 0) copy_note(what, (message.words - message.moved) * 8, message.moved * 8);
   return message;
 }
 

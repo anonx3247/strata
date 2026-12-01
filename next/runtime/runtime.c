@@ -91,6 +91,7 @@ static inline Now *now(void) { return several_threads ? &now_mine : &now_one; }
 static int count_sites;
 static void list_sites(void);
 static void report_memory(void);
+static void report_counts(void);
 static void tasks_start(void);
 static void task_panic(const char *message, size_t length) __attribute__((noreturn));
 static int task_fault(void *address, void *context);
@@ -140,6 +141,7 @@ void strata_start(int argc, char **argv) {
   if (getenv("STRATA_POISON")) poisoning = 1;
   if (getenv("STRATA_LEAKS")) listing_leaks = 1;
   if (getenv("STRATA_MEMORY") || listing_leaks) atexit(report_memory);
+  if (getenv("STRATA_COUNTS")) atexit(report_counts);
   if (getenv("STRATA_ALLOCATIONS")) {
     count_sites = 1;
     atexit(list_sites);
@@ -382,6 +384,15 @@ static void report_memory(void) {
     counts[best] = 0;
   }
   free(counts);
+}
+
+// The count operations a program ran, when its LLVM text was built to count
+// them (next/tools/count-operations.sh): said with STRATA_COUNTS=1 beside the
+// blocks it allocated.
+int64_t strata_counted_dups, strata_counted_drops;
+
+static void report_counts(void) {
+  fprintf(stderr, "counts: %lld dups and %lld drops of blocks, %zu blocks allocated\n", (long long)strata_counted_dups, (long long)strata_counted_drops, main_heap.allocated_blocks + ended_allocated);
 }
 
 static void out_of_memory(void) {
