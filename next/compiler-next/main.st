@@ -561,6 +561,7 @@ fn stored_package(
         Ok(written) => mut modules.push(
           WrittenPackageModule {
             path: module.path,
+            folder: module.folder,
             text: module.text,
             module: written,
           },

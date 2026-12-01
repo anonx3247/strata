@@ -1,6 +1,6 @@
 //! Writes a module as the bytes of its file (SPEC.md sections 4.2 to 4.5).
 
-use tree.{Module, ModulePath, WholeModule, Names, Key, Definition, Expression}
+use tree.{Module, ModulePath, WholeModule, Names, ImportedDefinition, ImportedModule, Key, Definition, Expression}
 
 use bytes.{
   Byte,

@@ -9,6 +9,8 @@ use tree.{
   Import,
   WholeModule,
   Names,
+  ImportedDefinition,
+  ImportedModule,
   Definition,
   Function,
   Extern,

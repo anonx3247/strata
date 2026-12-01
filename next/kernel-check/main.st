@@ -27,7 +27,7 @@ fn stored_package(_source: SourcePackage, _dependencies: List[Package]) -> Resul
     match lex(module.text) {
       Ok(tokens) => match parse_module(tokens) {
         Ok(written) => {
-          mut modules.push(WrittenPackageModule { path: module.path, text: module.text, module: written })
+          mut modules.push(WrittenPackageModule { path: module.path, folder: module.folder, text: module.text, module: written })
         },
         Err(problem) => {
           mut messages.push(f"{module.file}: at byte {problem.position}: {problem.message}")

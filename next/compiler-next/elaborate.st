@@ -13,6 +13,8 @@ use tree.{
   WholeModule,
   Names,
   ImportedName,
+  ImportedDefinition,
+  ImportedModule,
   Definition,
   Global,
   Call,
@@ -67,6 +69,7 @@ use world.{
   LawEntry,
   index_methods,
   module_text,
+  module_or_prefix,
   Type,
   TypeNamed,
   SumShape,
@@ -190,6 +193,9 @@ pub fn elaborate_package(
       mut known.push(module.path)
     }
   }
+  for found in layout_problems(_written, known) {
+    mut problems.push(found)
+  }
   ordered := import_order(known, _written, mut problems)
   mut opening := base
   for source in ordered {
@@ -262,6 +268,9 @@ pub fn elaborate_package(
   for found in package_problems(varied_world, core, finished) {
     mut problems.push(found)
   }
+  for found in folder_cycles(_written, known, finished) {
+    mut problems.push(found)
+  }
   if len(problems) == 0 {
     for found in unread_second {
       mut problems.push(found)
@@ -285,6 +294,184 @@ pub fn elaborate_package(
 
 fn problem(_path: ModulePath, _position: Int, _message: String) -> Problem {
   Problem { module: _path, position: _position, message: _message }
+}
+
+/// The rules of a package's files and folders (SPEC.md 5.1): no file beside a
+/// folder of the same name, and no definition of a folder's own module
+/// (`module.st`) named as a module of that folder.
+fn layout_problems(
+  _written: WrittenPackage,
+  _known: List[ModulePath],
+) -> List[Problem] {
+  mut problems: List[Problem] = []
+  for module in _written.modules {
+    if module.path.path != module.folder {
+      for other in _written.modules {
+        if len(other.folder) >= len(module.path.path)
+          && take(other.folder, len(module.path.path)) == module.path.path {
+          mut problems.push(
+            problem(
+              module.path,
+              0,
+              f"`{module_text(module.path)}` is a file beside a folder of the same name: a folder's own module is its `module.st`",
+            ),
+          )
+          break
+        }
+      }
+    } else {
+      for definition in module.module.definitions {
+        below := ModulePath {
+          package: module.path.package,
+          path: module.path.path + [definition.name],
+        }
+        if module_or_prefix(_known, below) {
+          mut problems.push(
+            problem(
+              module.path,
+              definition.position,
+              f"`{definition.name}` is also a module of this folder: a definition of a folder's own module takes another name",
+            ),
+          )
+        }
+      }
+    }
+  }
+  problems
+}
+
+/// A dependency of one folder on another: the module whose import or
+/// reference makes it, and where that is written.
+type FolderEdge = {
+  from: List[String],
+  to: List[String],
+  module: ModulePath,
+  position: Int,
+}
+
+/// The folder of a module or prefix of the package: a module's file's folder,
+/// or the prefix itself.
+fn folder_of(_written: WrittenPackage, _path: ModulePath) -> List[String] {
+  for module in _written.modules {
+    if module.path == _path {
+      return module.folder
+    }
+  }
+  _path.path
+}
+
+/// The folders on a cycle (SPEC.md 5.1): folders form no cycles. Each cycle
+/// is refused once, at an import or reference that closes it, naming the
+/// folders on it.
+fn folder_cycles(
+  _written: WrittenPackage,
+  _known: List[ModulePath],
+  _works: List[Work],
+) -> List[Problem] {
+  mut edges: List[FolderEdge] = []
+  for work in _works {
+    from := folder_of(_written, work.path)
+    mut targets: List[(ModulePath, Int)] = []
+    for written in work.written.imports {
+      match import_module(_known, _written.name, written) {
+        Some(target) => {
+          mut targets.push((target, written.position))
+          for item in written.names or [] {
+            below := ModulePath {
+              package: target.package,
+              path: target.path + [item.name],
+            }
+            if module_or_prefix(_known, below) {
+              mut targets.push((below, item.position))
+            }
+          }
+        },
+        None => (),
+      }
+    }
+    for reached in work.state.module_scope.reached {
+      mut targets.push(reached)
+    }
+    for (target, position) in targets {
+      if target.package == _written.name {
+        to := folder_of(_written, target)
+        if to != from {
+          mut edges.push(
+            FolderEdge { from, to, module: work.path, position },
+          )
+        }
+      }
+    }
+  }
+  mut problems: List[Problem] = []
+  mut reported: List[List[String]] = []
+  for edge in edges {
+    match folder_path(edges, edge.to, edge.from) {
+      Some(back) => {
+        cycle := [edge.from] + back
+        mut members: List[String] = []
+        for folder in cycle {
+          if !contains(members, folder_name(folder)) {
+            mut members.push(folder_name(folder))
+          }
+        }
+        sorted_members := members.sorted()
+        if !contains(reported, sorted_members) {
+          mut reported.push(sorted_members)
+          mut shown: List[String] = []
+          for folder in cycle {
+            mut shown.push(f"`{folder_name(folder)}`")
+          }
+          mut problems.push(
+            problem(
+              edge.module,
+              edge.position,
+              f"this closes a cycle of folders: {join(shown, " -> ")}; folders form no cycles",
+            ),
+          )
+        }
+      },
+      None => (),
+    }
+  }
+  problems
+}
+
+/// A folder as a message names it: its path with `/`, the package's top
+/// folder as `.`.
+fn folder_name(_folder: List[String]) -> String {
+  if len(_folder) == 0 {
+    "."
+  } else {
+    join(_folder, "/")
+  }
+}
+
+/// The folders from `start` to `goal` along the edges, both included, by a
+/// shortest way: None when `goal` can't be reached.
+fn folder_path(
+  _edges: List[FolderEdge],
+  _start: List[String],
+  _goal: List[String],
+) -> Option[List[List[String]]] {
+  mut ways: List[List[List[String]]] = [[_start]]
+  mut seen: List[List[String]] = [_start]
+  mut next_way := 0
+  while next_way < len(ways) {
+    way := get(ways, next_way) or []
+    next_way += 1
+    last := get(way, len(way) - 1) or _start
+    if last == _goal {
+      return way
+    }
+    for edge in _edges {
+      if edge.from == last && !contains(seen, edge.to) {
+        mut seen.push(edge.to)
+        mut ways.push(way + [edge.to])
+      }
+    }
+  }
+  None
 }
 
 /// The package's modules in an order where each comes after those it imports,
@@ -379,20 +566,23 @@ fn import_module(
 }
 
 /// The module an import's path names: one of the package's own, by its path
-/// alone or after the package's name, or a dependency's.
+/// alone or after the package's name, or a dependency's; or a folder without
+/// its own module, which is only a prefix of the modules under it (SPEC.md
+/// 5.1).
 fn module_for(
   _known: List[ModulePath],
   _package: String,
   _parts: List[String],
 ) -> Option[ModulePath] {
   own := ModulePath { package: _package, path: _parts }
-  if contains(_known, own) {
+  if len(_parts) > 0 && module_or_prefix(_known, own) {
     return own
   }
   match get(_parts, 0) {
     Some(first) => {
       other := ModulePath { package: first, path: drop(_parts, 1) }
-      if len(_parts) > 1 && contains(_known, other) {
+      if contains(_known, other)
+        || len(_parts) > 1 && module_or_prefix(_known, other) {
         other
       } else {
         None
@@ -414,7 +604,15 @@ fn open_module(
   path := _source.path
   mut problems: List[Problem] = []
   for part in path.path {
-    if !is_snake_case(part) {
+    if part == "module" {
+      mut problems.push(
+        problem(
+          path,
+          0,
+          "no module is named `module`: `module.st` is its folder's own module",
+        ),
+      )
+    } else if !is_snake_case(part) {
       mut problems.push(
         problem(
           path,
@@ -520,11 +718,45 @@ fn open_module(
         } else {
           mut stored: List[ImportedName] = []
           for (name, alias, position) in wanted {
-            match ((_world.module_names.get(module) or {
+            below := ModulePath {
+              package: module.package,
+              path: module.path + [name],
+            }
+            found_name := (_world.module_names.get(module) or {
               Dict {}
             }).get(
               name,
-            )) {
+            )
+            if found_name is None
+              && written.names is Some(_)
+              && module_or_prefix(_known, below) {
+              given := alias or name
+              if own.contains(given) {
+                mut problems.push(
+                  problem(
+                    path,
+                    position,
+                    f"`{given}` is defined in this module and brought in by this import: one of them takes another name",
+                  ),
+                )
+              } else if aliases.contains(given) || imported.contains(given) {
+                mut problems.push(
+                  problem(
+                    path,
+                    position,
+                    f"two imports bring in `{given}`",
+                  ),
+                )
+              } else {
+                mut aliases.insert(
+                  given,
+                  ModuleAlias { module: below, source: place },
+                )
+                mut stored.push(ImportedModule { name, alias })
+              }
+              continue
+            }
+            match found_name {
               Some(entry) => {
                 given := alias or name
                 if !entry.public {
@@ -557,7 +789,7 @@ fn open_module(
                     ImportedEntry { entry, source: place },
                   )
                   mut stored.push(
-                    ImportedName { key: entry.key, alias },
+                    ImportedDefinition { key: entry.key, alias },
                   )
                 }
               },
@@ -721,6 +953,7 @@ fn declare_module(
     prelude,
     _law: [],
     used_names: [],
+    reached: [],
   }
   mut state.expressions = _expressions
   mut state.next_id = _work.first_free_id
@@ -1180,8 +1413,12 @@ fn finish_module(_work: Work, _seen: World, _core: CoreKeys) -> Work {
     } else {
       for item in written.names or [] {
         given := item.alias or item.name
-        if state.module_scope.imported.contains(given)
-          && !contains(state.module_scope.used_names, given) {
+        brought := state.module_scope.imported.contains(given)
+          || match state.module_scope.aliases.get(given) {
+            Some(alias) => alias.source == place,
+            None => false,
+          }
+        if brought && !contains(state.module_scope.used_names, given) {
           mut state.problems.push(
             problem(
               _work.path,

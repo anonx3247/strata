@@ -7,6 +7,8 @@ use tree.{
   ModulePath,
   WholeModule,
   Names,
+  ImportedDefinition,
+  ImportedModule,
   Key,
   Definition,
   Impl,
