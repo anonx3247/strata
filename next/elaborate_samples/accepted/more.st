@@ -140,3 +140,8 @@ fn typed_lambda() -> Int {
   double := (value: Int) -> value * 2
   double(value: 21)
 }
+
+/// An integration test's capabilities are the real ones.
+integration test console_prints(cap console: Console) {
+  console.print("printed")
+}
