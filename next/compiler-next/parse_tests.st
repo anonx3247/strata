@@ -5,6 +5,17 @@ use lex.{lex, line_column}
 use parse.{parse_module, parse_expression}
 use written.{
   WrittenModule,
+  WrittenDefinition,
+  WrittenDefinitionForm,
+  WrittenTypeDefinition,
+  WrittenFunction,
+  WrittenExtern,
+  WrittenImpl,
+  WrittenSumType,
+  WrittenDeclared,
+  WrittenName,
+  WrittenFunctionType,
+  WrittenTupleType,
   WrittenExpression,
   ParseError,
   WrittenBlock,
@@ -42,7 +53,64 @@ use sugar.{
   Sides,
   Compound,
 }
-use tree.Small
+use tree.{Small, C}
+
+/// The first definition a text writes, when it parses and has one.
+fn first_definition(_text: String) -> Option[WrittenDefinition] {
+  match read_module(_text) {
+    Ok(module) => module.definitions.get(0),
+    Err(_) => None,
+  }
+}
+
+/// The form of the first definition a text writes.
+fn first_form(_text: String) -> Option[WrittenDefinitionForm] {
+  Some(first_definition(_text)?.form)
+}
+
+/// The value of the first definition a text writes, a type definition.
+fn first_value(_text: String) -> Option[WrittenExpression] {
+  match first_form(_text)? {
+    WrittenTypeDefinition { value, .. } => Some(value),
+    _ => None,
+  }
+}
+
+/// The members of the sum the first definition of a text writes, then its
+/// shared fields, each as a line: a declared member with its docs, its
+/// comments and whether it has a payload, a member that is a type by its
+/// name.
+fn sum_parts(_text: String) -> List[String] {
+  mut lines: List[String] = []
+  match first_value(_text) {
+    Some(value) => match value.form {
+      WrittenSumType { members, shared } => {
+        for member in members {
+          match member.form {
+            WrittenDeclared { name: declared, doc, comments, payload } => {
+              held := if payload is Some(_) {
+                "with a payload"
+              } else {
+                "alone"
+              }
+              mut lines.push(
+                f"{declared} docs {doc.debug()} comments {comments.debug()} {held}",
+              )
+            },
+            WrittenName { name: named } => mut lines.push("the type " + named),
+            _ => mut lines.push("another form"),
+          }
+        }
+        for field in shared {
+          mut lines.push("shared " + field.name)
+        }
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  lines
+}
 
 /// What is wrong with a text as a module, as `line:column: message`; empty
 /// when it parses.
@@ -418,56 +486,72 @@ test errors_name_what_was_expected_and_what_was_found {
 
 /// definitions
 test definitions {
-  sum := module_shape(
+  assert sum_parts(
     "type Shape =\n  /// Round.\n  | Circle { r: f64 } // by radius\n  | Square(f64)\n  | Empty\n  with { id: u32 }",
-  )
-  assert sum.contains(
-    "WrittenDeclared { name: \"Circle\", doc: [\"Round.\"], comments: [\"by radius\"], payload: Some",
-  )
-  assert sum.contains(
-    "WrittenDeclared { name: \"Empty\", doc: [], comments: [], payload: None }",
-  )
-  assert sum.contains("shared: [WrittenField { @name: \"id\"") == false
-  assert sum.contains("name: \"id\"")
-  assert module_shape("type Error = NotFound | Denied").contains(
-    "WrittenSumType { members: [WrittenExpression { , annotation: None, form: WrittenName { name: \"NotFound\" } }",
-  )
+  ) == [
+    "Circle docs [\"Round.\"] comments [\"by radius\"] with a payload",
+    "Square docs [] comments [] with a payload",
+    "Empty docs [] comments [] alone",
+    "shared id",
+  ]
+  assert sum_parts("type Error = NotFound | Denied") == [
+    "the type NotFound",
+    "the type Denied",
+  ]
   assert same_module(left: "type A = []User?", right: "type A = [](User?)")
   assert !same_module(left: "type A = []User?", right: "type A = ([]User)?")
   assert module_shape("type A = B | C ! D | E").contains("CoreResult")
-  assert module_shape("type F = (Reply[s64]) -> Get").contains("name: \"_0\"")
+  assert first_value("type F = (Reply[s64]) -> Get") is Some(unnamed)
+    && unnamed.form is (WrittenFunctionType { parameters, .. })
+    && parameters.len() == 1
+    && parameters[0].name == "_0"
   assert module_shape("type M = Matrix[3, 4]").contains("WrittenInteger")
-  assert module_shape("distinct type Meters = f64").contains(
-    "is_distinct: true",
-  )
-  assert module_shape("derive Json for\ntype Order = { id: s64 }").contains(
-    "derives: [WrittenExpression",
-  )
-  assert module_shape("impl Summary for Item").contains("_trait: Some")
-  assert module_shape(
+  assert first_form("distinct type Meters = f64") is Some(meters)
+    && meters is (WrittenTypeDefinition { distinct_, .. })
+    && distinct_
+  assert first_form("type Meters = f64") is Some(plain)
+    && plain is (WrittenTypeDefinition { distinct_: marked, .. })
+    && !marked
+  assert first_definition(
+    "derive Json for\ntype Order = { id: s64 }",
+  ) is Some(order) && order.derives.len() == 1
+  assert first_form("impl Summary for Item") is Some(summary)
+    && summary is (WrittenImpl { trait_, .. })
+    && trait_ is Some(_)
+  assert first_form(
     "impl Item {\n  pub fn new() -> Item {\n    Item {}\n  }\n}",
-  ).contains("_trait: None")
+  ) is Some(own) && own is (WrittenImpl { trait_: none, methods, .. })
+    && none is None
+    && methods.len() == 1
   assert module_shape(
     "impl Hash for Point {\n  law agrees_with_eq by auto\n}",
   ).contains("WrittenLawProof")
   assert module_shape(
     "fn f(a: s64) -> (x: s64) -> s64 {\n  y -> y\n}",
   ).contains("WrittenFunctionType")
-  assert module_shape("fn f() {\n}").contains(
-    "result: WrittenExpression { , annotation: None, form: WrittenTupleType { elements: [] } }",
-  )
+  assert first_form("fn f() {\n}") is Some(unit)
+    && unit is (WrittenFunction { result, .. })
+    && result.form is (WrittenTupleType { elements })
+    && elements.len() == 0
   assert module_shape(
     "law l(a: s64)\n  holds a == a\n  by calc {\n    a\n    == a by auto\n  }",
   ).contains("WrittenCalc")
-  assert module_shape(
+  assert first_form(
     "extern c blocking fn step(s: Statement) -> s32",
-  ).contains("language: C, _blocking: true, _pure: false")
+  ) is Some(step) && step is (WrittenExtern { language, blocking_, pure_, .. })
+    && language is C
+    && blocking_
+    && !pure_
   assert module_shape("pub let n: s64 = -1").contains("OperatorNegate")
   assert problem_of("let n: s64 = 1 + 2") != ""
   assert problem_of("fn f() -> (a: s64) {\n}") != ""
-  assert module_shape("use a.b.{x, y as z}\nuse c as d").contains(
-    "alias: Some(\"z\")",
-  )
+  assert read_module("use a.b.{x, y as z}\nuse c as d") is Ok(imports)
+    && imports.imports.len() == 2
+    && imports.imports[0].names is Some(names)
+    && names.len() == 2
+    && names[1].name == "y"
+    && names[1].alias == Some("z")
+    && imports.imports[1].alias == Some("d")
 }
 
 /// each reader reads back what its builder built
