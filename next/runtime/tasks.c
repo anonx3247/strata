@@ -539,9 +539,17 @@ static void poller_wait(Carrier *c, int64_t nanoseconds) {
 
 // ---- stacks (9.10) ----
 
+// The size of a task's stack (9.10): `task_stack` under `[run]` in the program's strata.toml, which the build gives
+// the runtime as STRATA_TASK_STACK when it compiles it (0: not given), else 8 MiB; the variable STRATA_TASK_STACK
+// overrides both, in bytes or as "8 MiB".
+#ifndef STRATA_TASK_STACK
+#define STRATA_TASK_STACK 0
+#endif
+static const int64_t strata_task_stack = STRATA_TASK_STACK;
+
 static size_t stack_size_given(void) {
   const char *text = getenv("STRATA_TASK_STACK");
-  size_t size = 8u << 20;
+  size_t size = strata_task_stack >= 16384 ? (size_t)strata_task_stack : 8u << 20;
   if (text && *text) {
     char *end;
     double count = strtod(text, &end);

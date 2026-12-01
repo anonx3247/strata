@@ -93,6 +93,7 @@ static void list_sites(void);
 static void report_memory(void);
 static void report_counts(void);
 static void tasks_start(void);
+static void outside_call(void (*work)(void *), void *argument);
 static void task_panic(const char *message, size_t length) __attribute__((noreturn));
 static int task_fault(void *address, void *context);
 static void leave_program(int code) __attribute__((noreturn));
@@ -856,47 +857,75 @@ static word named_error(const char *what, char *name) {
 }
 
 // The text of a file, or 0 with the reason in `strata_last_error`.
+// A call that waits in the operating system runs on a helper thread while its
+// task is parked (SPEC.md 9.13, `outside_call` in tasks.c): what it needs and
+// what it gives are in a record of plain C values, since a helper has no task.
+typedef struct {
+  const char *name;
+  char *bytes;
+  size_t size;
+  int failed;
+} FileRead;
+
+static void file_read_work(void *given) {
+  FileRead *read_ = given;
+  FILE *file = fopen(read_->name, "rb");
+  if (!file) {
+    read_->failed = 1;
+    return;
+  }
+  // a file with a length is read in one piece; a pipe, to its end
+  long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+  if (length >= 0) fseek(file, 0, SEEK_SET);
+  size_t room = length > 0 ? (size_t)length : 65536;
+  read_->bytes = malloc(room + 1);
+  for (;;) {
+    size_t more = fread(read_->bytes + read_->size, 1, room - read_->size, file);
+    read_->size += more;
+    if (more == 0 || (length >= 0 && read_->size == (size_t)length)) break;
+    if (read_->size == room) read_->bytes = realloc(read_->bytes, (room *= 2) + 1);
+  }
+  if (length >= 0 && read_->size != (size_t)length) read_->failed = 1;
+  fclose(file);
+}
+
 word strata_read_file(word path) {
   char *name = c_string(path);
-  FILE *file = fopen(name, "rb");
-  if (!file) return named_error("cannot be read", name);
-  long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
-  if (length < 0) {
-    // not a file with a length (a pipe, /dev/stdin): read to its end
-    size_t size = 0, room = 65536;
-    char *held = malloc(room);
-    for (;;) {
-      size_t more = fread(held + size, 1, room - size, file);
-      size += more;
-      if (more == 0) break;
-      if (size == room) held = realloc(held, room *= 2);
-    }
-    fclose(file);
-    word piped = new_text((word)size);
-    memcpy(text_bytes(piped), held, size);
-    free(held);
-    return piped;
-  }
-  fseek(file, 0, SEEK_SET);
-  word text = new_text(length);
-  size_t got = fread(text_bytes(text), 1, (size_t)length, file);
-  fclose(file);
-  if (got != (size_t)length) {
-    strata_drop(text);
+  FileRead read_ = {.name = name};
+  outside_call(file_read_work, &read_);
+  if (read_.failed) {
+    free(read_.bytes);
     return named_error("cannot be read", name);
   }
+  word text = text_of(read_.bytes, read_.size);
+  free(read_.bytes);
   free(name);
   return text;
 }
 
 // 1, or 0 with the reason in `strata_last_error`.
+typedef struct {
+  const char *name, *bytes;
+  size_t size;
+  int failed;
+} FileWrite;
+
+static void file_write_work(void *given) {
+  FileWrite *written = given;
+  FILE *file = fopen(written->name, "wb");
+  if (!file) {
+    written->failed = 1;
+    return;
+  }
+  size_t put = fwrite(written->bytes, 1, written->size, file);
+  if (fclose(file) != 0 || put != written->size) written->failed = 1;
+}
+
 word strata_write_file(word path, word text) {
   char *name = c_string(path);
-  FILE *file = fopen(name, "wb");
-  if (!file) return named_error("cannot be written", name);
-  size_t put = fwrite(text_bytes(text), 1, (size_t)text_length(text), file);
-  fclose(file);
-  if (put != (size_t)text_length(text)) return named_error("cannot be written", name);
+  FileWrite written = {.name = name, .bytes = text_bytes(text), .size = (size_t)text_length(text)};
+  outside_call(file_write_work, &written);
+  if (written.failed) return named_error("cannot be written", name);
   free(name);
   return 1;
 }
@@ -999,18 +1028,20 @@ word strata_run_argument(word text) {
   return 0;
 }
 
-static word file_text(int descriptor) {
+// What a descriptor's file holds, read from its start, and its size; the descriptor is closed.
+static char *file_bytes(int descriptor, size_t *size) {
   off_t length = lseek(descriptor, 0, SEEK_END);
   lseek(descriptor, 0, SEEK_SET);
-  word text = new_text((word)length);
+  char *bytes = malloc((size_t)(length > 0 ? length : 0) + 1);
   off_t got = 0;
   while (got < length) {
-    ssize_t part = read(descriptor, text_bytes(text) + got, (size_t)(length - got));
+    ssize_t part = read(descriptor, bytes + got, (size_t)(length - got));
     if (part <= 0) break;
     got += part;
   }
   close(descriptor);
-  return text;
+  *size = (size_t)got;
+  return bytes;
 }
 
 static int scratch_file(void) {
@@ -1022,44 +1053,66 @@ static int scratch_file(void) {
 
 // Runs the program whose name and arguments were given: its exit code, or -1
 // with the reason in `strata_last_error` when it can't be started.
-word strata_run(word input) {
-  fflush(stdout);
+typedef struct {
+  char **arguments;
+  const char *folder, *input;
+  size_t input_size, output_size, errors_size;
+  char *output, *errors;
+  int status;
+  int failed;  // 1: no scratch file; 2: the program could not be started
+} ProgramRun;
+
+static void program_run_work(void *given) {
+  ProgramRun *ran = given;
   int in = scratch_file(), out = scratch_file(), err = scratch_file();
-  if (in < 0 || out < 0 || err < 0 || run_count == 0) {
-    run_count = 0;
-    note_error("cannot be run", "a program");
-    return -1;
+  if (in < 0 || out < 0 || err < 0) {
+    ran->failed = 1;
+    return;
   }
-  if (write(in, text_bytes(input), (size_t)text_length(input)) < 0) {}
+  if (write(in, ran->input, ran->input_size) < 0) {}
   lseek(in, 0, SEEK_SET);
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
   posix_spawn_file_actions_adddup2(&actions, in, 0);
   posix_spawn_file_actions_adddup2(&actions, out, 1);
   posix_spawn_file_actions_adddup2(&actions, err, 2);
-  if (run_folder) posix_spawn_file_actions_addchdir(&actions, run_folder);
+  if (ran->folder) posix_spawn_file_actions_addchdir(&actions, ran->folder);
   pid_t child;
-  int failed = posix_spawnp(&child, run_arguments[0], &actions, NULL, run_arguments, environ);
+  int failed = posix_spawnp(&child, ran->arguments[0], &actions, NULL, ran->arguments, environ);
   posix_spawn_file_actions_destroy(&actions);
   close(in);
-  int status = 0;
   if (failed) {
-    note_error("cannot be run", run_arguments[0]);
-    run_count = 0;
+    ran->failed = 2;
     close(out);
     close(err);
+    return;
+  }
+  waitpid(child, &ran->status, 0);
+  ran->output = file_bytes(out, &ran->output_size);
+  ran->errors = file_bytes(err, &ran->errors_size);
+}
+
+word strata_run(word input) {
+  fflush(stdout);
+  if (run_count == 0) {
+    note_error("cannot be run", "a program");
     return -1;
   }
-  waitpid(child, &status, 0);
+  ProgramRun ran = {.arguments = run_arguments, .folder = run_folder, .input = text_bytes(input), .input_size = (size_t)text_length(input)};
+  outside_call(program_run_work, &ran);
+  if (ran.failed) note_error("cannot be run", ran.failed == 1 ? "a program" : run_arguments[0]);
   for (size_t at = 0; at < run_count; at++) free(run_arguments[at]);
   run_count = 0;
   free(run_folder);
   run_folder = NULL;
+  if (ran.failed) return -1;
   strata_drop(run_output);
   strata_drop(run_errors);
-  run_output = file_text(out);
-  run_errors = file_text(err);
-  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+  run_output = text_of(ran.output, ran.output_size);
+  run_errors = text_of(ran.errors, ran.errors_size);
+  free(ran.output);
+  free(ran.errors);
+  return WIFEXITED(ran.status) ? WEXITSTATUS(ran.status) : 128 + WTERMSIG(ran.status);
 }
 
 word strata_run_output(void) { return run_output ? held(run_output) : text_of("", 0); }
@@ -1544,17 +1597,27 @@ word strata_utf8_fault(word text) {
 }
 
 // The next line of standard input without its end, or 0 at the end.
-word strata_read_line(void) {
-  char *line = NULL;
+typedef struct {
+  char *line;
+  ssize_t length;
+} LineRead;
+
+static void line_read_work(void *given) {
+  LineRead *read_ = given;
   size_t room = 0;
-  ssize_t length = getline(&line, &room, stdin);
-  if (length < 0) {
-    free(line);
+  read_->length = getline(&read_->line, &room, stdin);
+}
+
+word strata_read_line(void) {
+  LineRead read_ = {0};
+  outside_call(line_read_work, &read_);
+  if (read_.length < 0) {
+    free(read_.line);
     return 0;
   }
-  if (length > 0 && line[length - 1] == '\n') length--;
-  word text = text_of(line, (size_t)length);
-  free(line);
+  if (read_.length > 0 && read_.line[read_.length - 1] == '\n') read_.length--;
+  word text = text_of(read_.line, (size_t)read_.length);
+  free(read_.line);
   return text;
 }
 

@@ -1,0 +1,4 @@
+name = "tasks_stack"
+
+[run]
+task_stack = "64 MiB"

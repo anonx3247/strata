@@ -43,8 +43,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere; its result, and every outer `mut` variable its body names (changed or not), is copied out at its end, and what the body made was let go of by the counts before its memory goes. There is no write barrier: no count of an outside block is ever owed by a block freed uncounted.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
 - **A `spawn` in a lambda's body** goes to the innermost scope its task has open when the lambda runs, not the scope it is written in.
-- **`task_stack` in `strata.toml`** is not read: `STRATA_TASK_STACK` and `spawn(stack: …)` set a stack's size.
-- **Helper threads** run `extern c blocking fn` calls. The runtime's own file reads and writes, a program run by `Process.run`, and `read_line` still hold their carrier; `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
+- **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
 - **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).
 - **Under a seed** an `OwnThread` task runs on the one carrier. `next test` sets no seed: `STRATA_SEED` does.
 - **A stall's place** (`--stalls`) is the routine running when the stall ended, not the calls when it was first seen, and has no spawn site.

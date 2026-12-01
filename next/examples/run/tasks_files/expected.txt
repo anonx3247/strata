@@ -1,0 +1,2 @@
+two tasks each wrote and read a file: 18 and 18 bytes
+a third ran a program: ran
