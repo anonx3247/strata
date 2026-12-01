@@ -21,7 +21,7 @@ use print_scope.{default_settings}
 
 use file_layout.{StoredModule}
 
-use store.{PackageFiles, read_files, write_modules, module_file}
+use store.{PackageFiles, read_files, read_files_locked, write_modules, module_file, lock_package, unlock_package}
 
 use command_line.{Options, load_around, failed, mistaken}
 
@@ -78,7 +78,23 @@ pub fn edit(
   _dependencies: List[Package],
   _seed: String,
 ) -> Result[Planned, List[String]] {
-  files := read_files(_folder, _name) except problem {
+  lock := lock_package(folder: _folder) except problem {
+    return Err([problem])
+  }
+  done := edit_locked(_folder, _name, _changes, _dependencies, _seed)
+  unlock_package(lock)
+  done
+}
+
+/// `edit` under the package's lock: what is read is what the plan changes.
+fn edit_locked(
+  _folder: String,
+  _name: Option[String],
+  _changes: List[Change],
+  _dependencies: List[Package],
+  _seed: String,
+) -> Result[Planned, List[String]] {
+  files := read_files_locked(_folder, _name) except problem {
     return Err([problem])
   }
   planned := plan(files, _changes, [], _dependencies, _seed)!

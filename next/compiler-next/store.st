@@ -44,8 +44,21 @@ pub type PackageFiles = {
 }
 
 /// The package in `folder`: named `name`, or else by its strata.toml. An
-/// edit that stopped half-way is finished or undone first.
+/// edit that stopped half-way is finished first.
 pub fn read_files(_folder: String, _name: Option[String]) -> Result[PackageFiles, String] {
+  settle_journal(_folder)!
+  read_settled(_folder, _name)
+}
+
+/// `read_files` for the holder of the package's lock.
+pub fn read_files_locked(_folder: String, _name: Option[String]) -> Result[PackageFiles, String] {
+  mut steps := Steps { done: 0, stop: None }
+  finish_journal(_folder, mut steps)!
+  read_settled(_folder, _name)
+}
+
+/// The package in a folder with no journal.
+fn read_settled(_folder: String, _name: Option[String]) -> Result[PackageFiles, String] {
   package := _name or {
     match read_file(_folder + "/strata.toml") {
       Ok(toml) => package_name(toml) or {
@@ -54,7 +67,6 @@ pub fn read_files(_folder: String, _name: Option[String]) -> Result[PackageFiles
       Err(problem) => return Err(_folder + "/strata.toml: " + problem),
     }
   }
-  settle_journal(_folder)!
   mut files := PackageFiles { name: package, folder: _folder, stored: [], texts: [] }
   read_folder(_folder, [], 16, mut files)!
   Ok(files)
@@ -170,18 +182,46 @@ pub fn encoded(_modules: List[StoredModule]) -> Result[List[List[Int]], String] 
 /// `removed`: all of them or none. Every module is encoded first; each file
 /// is written whole beside its place (`NAME.strata.new`); the journal lists
 /// them; then each is renamed into place and the journal removed. A reader
-/// that finds the journal finishes the renames; one that finds new files
-/// and no journal removes them.
+/// that finds the journal finishes the renames; new files with no journal
+/// are never read, and the next write replaces them.
 pub fn write_modules(
   _folder: String,
   _modules: List[StoredModule],
   _removed: List[String],
 ) -> Result[(), String] {
-  all := encoded(_modules)!
+  mut steps := Steps { done: 0, stop: None }
+  write_steps(folder: _folder, modules: _modules, removed: _removed, mut steps)
+}
+
+/// The steps of a write counted, and the count after which it stops as a
+/// killed process does: `None` for a write that runs to its end.
+pub type Steps = { pub done: Int, pub stop: Option[Int] }
+
+/// Whether the write goes on to its next step, which it counts.
+fn goes_on(mut steps: Steps) -> Bool {
+  match steps.stop {
+    Some(last) => if steps.done >= last {
+      return false
+    },
+    None => (),
+  }
+  mut steps.done += 1
+  true
+}
+
+/// `write_modules`, step by step: a file written beside its place, the
+/// journal put in place, a file renamed or removed, the journal removed.
+pub fn write_steps(
+  folder: String,
+  modules: List[StoredModule],
+  removed: List[String],
+  mut steps: Steps,
+) -> Result[(), String] {
+  all := encoded(modules)!
   mut files: List[String] = []
   mut index := 0
-  for stored in _modules {
-    file := module_file(_folder, stored.path)
+  for stored in modules {
+    file := module_file(folder, stored.path)
     make_folders_of(file)!
     mut content: List[u8] = []
     for byte in get(all, index) or [] {
@@ -189,6 +229,9 @@ pub fn write_modules(
         Ok(small) => mut content.push(small),
         Err(_) => (),
       }
+    }
+    if !goes_on(mut steps) {
+      return Ok(())
     }
     match write_bytes(file + ".new", content) {
       Ok(_) => mut files.push(file),
@@ -199,28 +242,34 @@ pub fn write_modules(
     }
     index += 1
   }
-  match make_folder(_folder + "/.strata") {
+  match make_folder(folder + "/.strata") {
     Ok(_) => (),
     Err(problem) => {
       discard(files)
-      return Err(_folder + "/.strata: " + problem)
+      return Err(folder + "/.strata: " + problem)
     },
   }
   mut lines: List[String] = []
   for file in files {
     mut lines.push("write " + file)
   }
-  for file in _removed {
+  for file in removed {
     mut lines.push("remove " + file)
   }
-  match write_file(journal_file(_folder), join(lines, "\n") + "\n") {
+  // the journal is whole or absent: written beside its place, then renamed
+  journal := journal_file(folder)
+  match write_file(journal + ".new", join(lines, "\n") + "\n") {
     Ok(_) => (),
     Err(problem) => {
       discard(files)
-      return Err(journal_file(_folder) + ": " + problem)
+      return Err(journal + ": " + problem)
     },
   }
-  settle_journal(_folder)
+  if !goes_on(mut steps) {
+    return Ok(())
+  }
+  renamed(journal + ".new", journal)!
+  finish_journal(folder, mut steps)
 }
 
 /// Removes the new files of a write that stops before its journal.
@@ -252,9 +301,22 @@ fn make_folders_of(_file: String) -> Result[(), String] {
   }
 }
 
-/// Finishes the write a journal lists, then removes the journal; with no
-/// journal, nothing.
+/// Finishes the write a journal lists, under the package's lock, then
+/// removes the journal; with no journal, nothing.
 pub fn settle_journal(_folder: String) -> Result[(), String] {
+  if !file_exists(journal_file(_folder)) {
+    return Ok(())
+  }
+  lock := lock_package(folder: _folder)!
+  mut steps := Steps { done: 0, stop: None }
+  finished := finish_journal(_folder, mut steps)
+  unlock_package(lock)
+  finished
+}
+
+/// The renames and removals a journal lists, then the journal's removal.
+/// Each is done once: a step done before a stop is skipped.
+fn finish_journal(_folder: String, mut steps: Steps) -> Result[(), String] {
   journal := journal_file(_folder)
   if !file_exists(journal) {
     return Ok(())
@@ -266,11 +328,17 @@ pub fn settle_journal(_folder: String) -> Result[(), String] {
     if starts_with(line, "write ") {
       file := slice(line, 6, byte_len(line))
       if file_exists(file + ".new") {
+        if !goes_on(mut steps) {
+          return Ok(())
+        }
         renamed(file + ".new", file)!
       }
     } else if starts_with(line, "remove ") {
       file := slice(line, 7, byte_len(line))
       if file_exists(file) {
+        if !goes_on(mut steps) {
+          return Ok(())
+        }
         match remove_file(file) {
           Ok(_) => (),
           Err(problem) => return Err(file + ": " + problem),
@@ -278,9 +346,90 @@ pub fn settle_journal(_folder: String) -> Result[(), String] {
       }
     }
   }
+  if !goes_on(mut steps) {
+    return Ok(())
+  }
   match remove_file(journal) {
     Ok(_) => Ok(()),
     Err(problem) => Err(journal + ": " + problem),
+  }
+}
+
+/// A package's lock held: the link that is the lock, and the process that
+/// made it.
+pub type Lock = { pub file: String, pub owner: String }
+
+/// Where the lock of the package in `folder` is: a link whose target is
+/// the id of the process that holds it. Making a link fails when one is
+/// there, so one process holds it.
+fn lock_file(_folder: String) -> String {
+  _folder + "/.strata/edit.lock"
+}
+
+/// Takes the lock of the package in `folder` (SPEC.md 14.3): one `edit`
+/// runs at a time, a second waits. The lock of a process that is gone is
+/// removed. Waiting ends as an error after ten minutes.
+pub fn lock_package(folder: String) -> Result[Lock, String] {
+  match make_folder(folder + "/.strata") {
+    Ok(_) => (),
+    Err(problem) => return Err(folder + "/.strata: " + problem),
+  }
+  owner := match run_program("/bin/sh", ["-c", "echo $PPID"], "") {
+    Ok(finished) => first_line(finished.1),
+    Err(problem) => return Err("the lock: " + problem),
+  }
+  file := lock_file(folder)
+  mut waited := 0
+  while waited < 6000 {
+    match run_program("/bin/ln", ["-s", owner, file], "") {
+      Ok(finished) => if finished.0 == 0 {
+        return Ok(Lock { file, owner })
+      },
+      Err(problem) => return Err(file + ": " + problem),
+    }
+    holder := holder_of(file)
+    if holder != "" && !is_running(process: holder) {
+      // gone: its lock is removed, if it is still the one read
+      if holder_of(file) == holder {
+        _ := remove_file(file)
+      }
+    } else {
+      _ := run_program("/bin/sleep", ["0.1"], "")
+      waited += 1
+    }
+  }
+  Err(file + ": another edit holds the package's lock (process " + holder_of(file) + ")")
+}
+
+/// Gives a lock back.
+pub fn unlock_package(_lock: Lock) {
+  if holder_of(_lock.file) == _lock.owner {
+    _ := remove_file(_lock.file)
+  }
+}
+
+/// The process a lock names, or `""` when no lock is there.
+fn holder_of(_file: String) -> String {
+  match run_program("/usr/bin/readlink", [_file], "") {
+    Ok(finished) => if finished.0 == 0 {
+      first_line(finished.1)
+    } else {
+      ""
+    },
+    Err(_) => "",
+  }
+}
+
+/// A text's first line.
+fn first_line(_text: String) -> String {
+  get(split(_text, "\n"), 0) or ""
+}
+
+/// Whether a process with this id runs.
+fn is_running(process: String) -> Bool {
+  match run_program("/bin/kill", ["-0", process], "") {
+    Ok(finished) => finished.0 == 0,
+    Err(_) => false,
   }
 }
 
