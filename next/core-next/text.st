@@ -1,7 +1,7 @@
 //! `String`, `Display`, `concat` and the string functions (SPEC.md 12.5), written over the runtime's bytes. A `String` is the address of a block the runtime knows: its length in bytes, then the bytes.
 //! Interim: case changes only ASCII letters.
 
-use runtime.{word_of, value_of, runtime_fail, runtime_load_byte, runtime_store_byte, runtime_copy_bytes, runtime_integer_text, runtime_text_address, runtime_text_length, runtime_text_new, runtime_text_equal, runtime_text_compare, runtime_text_find, int_word, int_of, runtime_int_text, runtime_utf8_fault}
+use runtime.{word_of, value_of, owned_of, runtime_fail, runtime_load_byte, runtime_store_byte, runtime_copy_bytes, runtime_integer_text, runtime_text_address, runtime_text_length, runtime_text_new, runtime_text_equal, runtime_text_compare, runtime_text_find, int_word, int_of, runtime_int_text, runtime_utf8_fault}
 
 pub type String = ?primitive
 
@@ -155,7 +155,7 @@ fn bytes_of(_text: String) -> s64 {
 fn part(_text: String, _from: s64, _to: s64) -> String {
   copy := runtime_text_new(_to - _from)
   _ := runtime_copy_bytes(runtime_text_address(copy), bytes_of(_text) + _from, _to - _from)
-  value_of(copy)
+  owned_of(copy)
 }
 
 /// A text with at least one byte.
@@ -168,7 +168,7 @@ pub fn joined_pair(_first: String, _second: String) -> String {
   joined := runtime_text_new(first + second)
   _ := runtime_copy_bytes(runtime_text_address(joined), bytes_of(_first), first)
   _ := runtime_copy_bytes(runtime_text_address(joined) + first, bytes_of(_second), second)
-  value_of(joined)
+  owned_of(joined)
 }
 
 /// Every part, one after the other.
@@ -200,7 +200,7 @@ pub fn join(_parts: List[String], _separator: String) -> String {
     at += length_of(item)
     first = false
   }
-  value_of(joined)
+  owned_of(joined)
 }
 
 /// The text these bytes are.
@@ -212,11 +212,12 @@ pub fn text_of_bytes(_bytes: List[u8]) -> Result[String, InvalidUtf8] {
     _ := runtime_store_byte(runtime_text_address(made), at, word_of(byte))
     at += 1
   }
+  text: String = owned_of(made)
   bad := runtime_utf8_fault(made)
   if bad >= 0 {
     Err(InvalidUtf8 { at: int_of(bad) })
   } else {
-    Ok(value_of(made))
+    Ok(text)
   }
 }
 
@@ -384,7 +385,7 @@ fn shifted(_text: String, _low: s64, _high: s64, _shift: s64) -> String {
     }
     at += 1
   }
-  value_of(copy)
+  owned_of(copy)
 }
 
 impl Add for String {
@@ -410,54 +411,54 @@ impl Ord for String {
 
 impl Display for Int {
   fn text(self) -> String {
-    value_of(runtime_int_text(word_of(self)))
+    owned_of(runtime_int_text(word_of(self)))
   }
 }
 
 impl Display for s8 {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 1))
+    owned_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for u8 {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 0))
+    owned_of(runtime_integer_text(word_of(self), 0))
   }
 }
 
 impl Display for s16 {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 1))
+    owned_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for u16 {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 0))
+    owned_of(runtime_integer_text(word_of(self), 0))
   }
 }
 
 impl Display for s32 {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 1))
+    owned_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for u32 {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 0))
+    owned_of(runtime_integer_text(word_of(self), 0))
   }
 }
 
 impl Display for s64 {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 1))
+    owned_of(runtime_integer_text(word_of(self), 1))
   }
 }
 
 impl Display for u64 {
   fn text(self) -> String {
-    value_of(runtime_integer_text(word_of(self), 0))
+    owned_of(runtime_integer_text(word_of(self), 0))
   }
 }

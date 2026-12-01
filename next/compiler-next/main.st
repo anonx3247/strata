@@ -28,6 +28,8 @@ use lab_backend.{emit, emit_tests}
 
 use backend.{build_llvm, build_tests_llvm}
 
+use verify_command.{verify_packages}
+
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
 type Options = {
@@ -65,6 +67,9 @@ fn main() -> Int {
   }
   if options.command == "test" {
     return run_tests(options, loaded)
+  }
+  if options.command == "verify" {
+    return verify_packages(loaded.packages, options.folder, options.rest)
   }
   if options.backend == "llvm" && options.command != "dump" && options.command != "emit" {
     return build_through_llvm(options, loaded)
@@ -301,6 +306,8 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
       command = argument
     } else if folder == "" {
       folder = argument
+    } else if command == "verify" {
+      mut rest.push(argument)
     } else if command == "test" && !filtered {
       filter = argument
       filtered = true
@@ -338,6 +345,9 @@ fn usage() -> String {
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",
       "  dump FOLDER -o OUT      write the stored packages as debug text",
+      "  verify FOLDER [SELECTOR] [--rung static|z3|kernel] [--require proven] [--assumed] [--times] [--scripts] [--z3 PATH]",
+      "                          prove the package's obligations, or those of the definitions SELECTOR names: a line",
+      "                          for each with its verdict and rung, then the count for each verdict",
       "",
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
       "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
@@ -360,6 +370,9 @@ fn load(_options: Options) -> Result[Loaded, List[String]] {
   core := stored_package(core_source, [])!
   mut sources: List[SourcePackage] = [core_source]
   mut packages: List[Package] = [core]
+  if _options.command == "verify" && _options.folder == core_folder {
+    return Ok(Loaded { sources, packages })
+  }
   std_folder := _options.std or {
     environment_variable("NEXT_STD") or beside(core_folder, "std")
   }
@@ -370,6 +383,9 @@ fn load(_options: Options) -> Result[Loaded, List[String]] {
     std_package := stored_package(std_source, [core])!
     mut sources.push(std_source)
     mut packages.push(std_package)
+    if _options.command == "verify" && _options.folder == std_folder {
+      return Ok(Loaded { sources, packages })
+    }
   }
   source := read_package(_options.folder, None) except problem {
     return Err([problem])

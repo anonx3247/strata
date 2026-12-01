@@ -1,6 +1,6 @@
 //! Facts, each named by where it comes from, with that origin's stamp (SPEC.md 8.2, 8.7), and obligations: a goal at a node under facts.
 
-use terms.{Terms, TermId, TermError, NoSuchTerm, NotASymbol, Assertion, Not, apply, has_term, is_symbol_text, well_formed}
+use smt_terms.{Terms, TermId, TermError, NoSuchTerm, NotASymbol, Assertion, Not, apply, has_term, is_symbol_text, well_formed}
 
 /// Where a fact comes from. Callees, types and laws are named by their keys; a node by its index in the obligation's definition.
 pub type Origin =
@@ -16,12 +16,13 @@ pub type Origin =
 /// A fact: a Boolean term, its origin, and the origin's stamp when the fact was made: a callee's interface hash for its contract and its code hash for its body, a type's or a law's interface hash, the definition's own code hash for its nodes, the prover's version for an axiom.
 pub type Fact = { pub origin: Origin, pub stamp: String, pub term: TermId }
 
-/// One thing to prove: the goal at a node of a definition, under the facts that hold there. `code_hash` and `stamp` are the definition's.
+/// One thing to prove: the goal at a node of a definition, under the facts that hold there. `code_hash` and `stamp` are the definition's; `part` tells the obligations of one node apart, in the order they are stated.
 pub type Obligation = {
   pub definition: String,
   pub code_hash: String,
   pub stamp: String,
   pub node: Int,
+  pub part: Int,
   pub facts: List[Fact],
   pub goal: TermId,
 }
@@ -95,8 +96,7 @@ pub fn goal_name() -> String {
 }
 
 /// The assertions of a query: each fact once under its name, then the goal negated.
-pub fn assertions_of(mut _terms: Terms, _facts: List[Fact], goal: TermId) -> Result[List[Assertion], TermError]
-  ensures _terms.nodes.len() >= old _terms.nodes.len() {
+pub fn assertions_of(mut _terms: Terms, _facts: List[Fact], goal: TermId) -> Result[List[Assertion], TermError] {
   mut assertions: List[Assertion] = []
   mut names: List[String] = []
   for fact in _facts {

@@ -1,6 +1,6 @@
 //! Standard input, output and error (SPEC.md 13.1), over the runtime.
 
-use core.runtime.{word_of, value_of, runtime_print_line, runtime_print_error_line, runtime_read_line}
+use core.runtime.{word_of, owned_of, runtime_print_line, runtime_print_error_line, runtime_read_line}
 
 /// Why the outside world refused something.
 pub type IoError = { pub code: Int, pub message: String }
@@ -31,7 +31,7 @@ impl Console for SystemConsole {
     if line == 0 {
       None
     } else {
-      Some(value_of(line))
+      Some(owned_of(line))
     }
   }
 }

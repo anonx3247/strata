@@ -1,6 +1,6 @@
 //! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i1` or nothing.
 
-use mir.{Program, Routine, Instruction, Terminator, ValueType, ForeignFunction, signature_of, ArithmeticOperator, Comparison, Word, Bit, Nothing, WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned, Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned, WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress, Dup, Drop, Jump, Branch, ReturnValue, ReturnNothing, Unreachable}
+use mir.{Program, Routine, Instruction, Terminator, ValueType, ForeignFunction, Signature, signatures_of, slot_kind, is_counted, ArithmeticOperator, Comparison, Word, Bit, Nothing, WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned, Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned, WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, Replace, PartAddress, ReadSlot, WriteSlot, SwapSlot, SlotAddress, Same, Take, Unique, CallNamed, CallAddress, Dup, Drop, Retain, Release, Jump, Branch, ReturnValue, ReturnNothing, Unreachable}
 
 fn type_text(_type: ValueType) -> String {
   match _type {
@@ -34,10 +34,10 @@ fn escaped_bytes(_text: String) -> String {
   concat(parts)
 }
 
-/// The constant of the text at `index`: a header word, the length in bytes, and the bytes.
+/// The constant of the text at `index`: the count of a block that is never freed (-1), then the block: a header word, the length in bytes, and the bytes.
 fn text_constant(_index: Int, _text: String) -> String {
   length := _text.byte_len()
-  f"@text.{_index} = private unnamed_addr constant \{ i64, i64, [{length} x i8] \} \{ i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(_text)}\" \}, align 8"
+  f"@text.{_index} = private unnamed_addr constant \{ i64, i64, i64, [{length} x i8] \} \{ i64 -1, i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(_text)}\" \}, align 8"
 }
 
 fn operator_text(_operator: ArithmeticOperator) -> String {
@@ -78,14 +78,14 @@ fn arguments_text(_arguments: List[Int], _types: List[ValueType]) -> String {
 }
 
 /// The LLVM lines of one instruction.
-fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: List[String]) {
+fn instruction_lines(_signatures: Dict[String, Signature], _instruction: Instruction, mut lines: List[String]) {
   name := value_name(_instruction.defines)
   match _instruction.operation {
     WordConstant { value } => {
       mut lines.push(f"  {name} = add i64 0, {value}")
     },
     TextAddress { text } => {
-      mut lines.push(f"  {name} = ptrtoint ptr @text.{text} to i64")
+      mut lines.push(f"  {name} = ptrtoint ptr getelementptr (i8, ptr @text.{text}, i64 8) to i64")
     },
     FunctionAddress { function } => {
       mut lines.push(f"  {name} = ptrtoint ptr {global_name(function)} to i64")
@@ -109,8 +109,30 @@ fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: Li
       mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
       mut lines.push(f"  store i64 {value_name(value)}, ptr {name}.p")
     },
+    Replace { address, offset, value } => {
+      mut lines.push(f"  {name}.a = inttoptr i64 {value_name(address)} to ptr")
+      mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
+      mut lines.push(f"  {name} = load i64, ptr {name}.p")
+      mut lines.push(f"  store i64 {value_name(value)}, ptr {name}.p")
+    },
+    PartAddress { block, offset } => {
+      mut lines.push(f"  {name} = add i64 {value_name(block)}, {offset * 8}")
+    },
     ReadSlot { slot } => {
       mut lines.push(f"  {name} = load i64, ptr %s{slot}")
+    },
+    SwapSlot { slot, value } => {
+      mut lines.push(f"  {name} = load i64, ptr %s{slot}")
+      mut lines.push(f"  store i64 {value_name(value)}, ptr %s{slot}")
+    },
+    Same { value } => {
+      mut lines.push(f"  {name} = add i64 {value_name(value)}, 0")
+    },
+    Take { value } => {
+      mut lines.push(f"  {name} = add i64 {value_name(value)}, 0")
+    },
+    Unique { value, copy } => {
+      mut lines.push(f"  {name} = call i64 {global_name(copy)}(i64 {value_name(value)})")
     },
     WriteSlot { slot, value } => {
       mut lines.push(f"  store i64 {value_name(value)}, ptr %s{slot}")
@@ -119,7 +141,7 @@ fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: Li
       mut lines.push(f"  {name} = ptrtoint ptr %s{slot} to i64")
     },
     CallNamed { function, arguments } => {
-      taken := match signature_of(_program, name: function) {
+      taken := match _signatures.get(function) {
         Some(signature) => signature.parameters,
         None => [],
       }
@@ -135,10 +157,16 @@ fn instruction_lines(_program: Program, _instruction: Instruction, mut lines: Li
       mut lines.push(f"  {name} = call i64 {name}.f({arguments_text(arguments, [])})")
     },
     Dup { value } => {
-      mut lines.push(f"  call void @strata_dup(i64 {value_name(value)})")
+      mut lines.push(f"  call void @strata.dup(i64 {value_name(value)})")
     },
-    Drop { value } => {
-      mut lines.push(f"  call void @strata_drop(i64 {value_name(value)})")
+    Retain { value } => {
+      mut lines.push(f"  call void @strata.dup(i64 {value_name(value)})")
+    },
+    Drop { value, release } => {
+      mut lines.push(f"  call void @strata.drop(i64 {value_name(value)}, ptr {global_name(release)})")
+    },
+    Release { value, release } => {
+      mut lines.push(f"  call void @strata.drop(i64 {value_name(value)}, ptr {global_name(release)})")
     },
   }
 }
@@ -154,7 +182,7 @@ fn end_line(_end: Terminator, _result: ValueType) -> String {
 }
 
 /// The LLVM lines of a function: its slots, then each block.
-fn function_lines(_program: Program, _function: Routine, mut lines: List[String]) {
+fn function_lines(_signatures: Dict[String, Signature], _function: Routine, mut lines: List[String]) {
   mut parameters: List[String] = []
   mut own := 0
   for parameter in _function.parameters {
@@ -165,19 +193,72 @@ fn function_lines(_program: Program, _function: Routine, mut lines: List[String]
   mut lines.push("entry:")
   for slot in 0.._function.slots {
     mut lines.push(f"  %s{slot} = alloca i64, align 8")
+    if is_counted(slot_kind(_function, slot)) {
+      mut lines.push(f"  store i64 0, ptr %s{slot}")
+    }
   }
   mut lines.push("  br label %b0")
   mut index := 0
   for block in _function.blocks {
     mut lines.push(f"b{index}:")
     for instruction in block.instructions {
-      instruction_lines(_program, instruction, mut lines)
+      instruction_lines(_signatures, instruction, mut lines)
     }
     mut lines.push(end_line(block.end, _function.result))
     index += 1
   }
   mut lines.push("}")
   mut lines.push("")
+}
+
+/// The count operations, in the program's own module so that a call of one is cheap (in line they would make the module half as large again for clang): a word that is no block's address (odd, or below the first block's) is left alone; a count above 0 gets one more holder, and a count above 1 one fewer, there and then; anything else (the last holder, a block never freed, a freed block) is the runtime's or the type's release routine's.
+fn count_lines() -> List[String] {
+  [
+    "define internal void @strata.dup(i64 %v) noinline {",
+    "  %odd = and i64 %v, 1",
+    "  %even = icmp eq i64 %odd, 0",
+    "  %high = icmp uge i64 %v, 1048576",
+    "  %block = and i1 %even, %high",
+    "  br i1 %block, label %counted, label %done",
+    "counted:",
+    "  %a = inttoptr i64 %v to ptr",
+    "  %p = getelementptr i64, ptr %a, i64 -1",
+    "  %count = load i64, ptr %p",
+    "  %live = icmp sgt i64 %count, 0",
+    "  br i1 %live, label %more, label %other",
+    "more:",
+    "  %next = add i64 %count, 1",
+    "  store i64 %next, ptr %p",
+    "  br label %done",
+    "other:",
+    "  call void @strata_dup(i64 %v)",
+    "  br label %done",
+    "done:",
+    "  ret void",
+    "}",
+    "define internal void @strata.drop(i64 %v, ptr %release) noinline {",
+    "  %odd = and i64 %v, 1",
+    "  %even = icmp eq i64 %odd, 0",
+    "  %high = icmp uge i64 %v, 1048576",
+    "  %block = and i1 %even, %high",
+    "  br i1 %block, label %counted, label %done",
+    "counted:",
+    "  %a = inttoptr i64 %v to ptr",
+    "  %p = getelementptr i64, ptr %a, i64 -1",
+    "  %count = load i64, ptr %p",
+    "  %held = icmp sgt i64 %count, 1",
+    "  br i1 %held, label %fewer, label %other",
+    "fewer:",
+    "  %next = sub i64 %count, 1",
+    "  store i64 %next, ptr %p",
+    "  br label %done",
+    "other:",
+    "  %ignored = call i64 %release(i64 %v)",
+    "  br label %done",
+    "done:",
+    "  ret void",
+    "}",
+  ]
 }
 
 fn extern_line(_extern: ForeignFunction) -> String {
@@ -199,13 +280,16 @@ pub fn llvm_text(_program: Program) -> String {
   mut lines.push("")
   mut lines.push("declare void @strata_start(i32, ptr)")
   mut lines.push("declare void @strata_dup(i64)")
-  mut lines.push("declare void @strata_drop(i64)")
+  for line in count_lines() {
+    mut lines.push(line)
+  }
   for declared in _program.externs {
     mut lines.push(extern_line(declared))
   }
   mut lines.push("")
+  signatures := signatures_of(_program)
   for function in _program.functions {
-    function_lines(_program, function, mut lines)
+    function_lines(signatures, function, mut lines)
   }
   mut lines.push("define i32 @main(i32 %argc, ptr %argv) {")
   mut lines.push("  call void @strata_start(i32 %argc, ptr %argv)")

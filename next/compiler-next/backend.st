@@ -3,13 +3,14 @@
 use program.{Package}
 use mir.{Program, well_formed, first_misfit}
 use lower.{lower_program, lower_tests, LoweredTest}
+use count.{counted_program}
 use llvm_text.{llvm_text}
 use link.{link}
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source. Else the problems, as messages.
 pub fn build_llvm(_packages: List[Package], _runtime_path: String, _output: String) -> Result[(), List[String]] {
   lowered := match lower_program(_packages) {
-    Ok(found) => found,
+    Ok(found) => counted_program(found),
     Err(problems) => {
       mut messages: List[String] = []
       for problem in problems {
@@ -33,7 +34,7 @@ pub fn build_tests_llvm(_packages: List[Package], _filter: String, _runtime_path
       return Err(messages)
     },
   }
-  match write_and_link(lowered.program, _runtime_path, _output) {
+  match write_and_link(counted_program(lowered.program), _runtime_path, _output) {
     Ok(_) => Ok(lowered.tests),
     Err(messages) => Err(messages),
   }
