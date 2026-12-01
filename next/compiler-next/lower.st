@@ -104,6 +104,10 @@ type Lowering = {
   kinds: Dict[String, Kind],
   /// Core's functions that are count operations, by key: `retain`, `release`, `held_once`, `owned_of`.
   count_operations: Dict[String, String],
+  /// The key of the function being lowered, as the prover names it: a method's own, never its impl's.
+  function: String,
+  /// The checks left out: those whose obligations are proven (SPEC.md 7.6), as `proven_checks` names them.
+  left_out: Set[String],
 }
 
 fn report(mut _l: Lowering, _message: String) {
@@ -2956,7 +2960,13 @@ fn lower_statement(mut _l: Lowering, mut _f: Frame, _statement: Statement) {
     },
     Assert { condition, proof } => {
       tested := lower_expression(mut _l, mut _f, condition)
-      check(mut _l, mut _f, tested, "an assertion is false")
+      node := _l.next + match proof {
+        Some(steps) => size(ExpressionNode(steps)),
+        None => 0,
+      }
+      if !_l.left_out.contains(f"{_l.function} assert {node}") {
+        check(mut _l, mut _f, tested, "an assertion is false")
+      }
       match proof {
         Some(steps) => skip(mut _l, ExpressionNode(steps)),
         None => {},
@@ -3069,6 +3079,13 @@ fn enter(mut _l: Lowering, _instance: Instance) {
   mut _l.module = _instance.home.module
   mut _l.source = _l.index.modules.get(module_text(_instance.home.module)) or _l.source
   mut _l.definition = _instance.home.top.id
+  mut _l.function = key_text(Key { module: _instance.home.module, id: match _instance.home.top.form {
+    Impl { methods, .. } => match methods.get(_instance.home.method) {
+      Some(method) => method.id,
+      None => _instance.home.top.id,
+    },
+    _ => _instance.home.top.id,
+  } })
   mut _l.next = 0
   mut _l.bindings = Dict {}
   mut _l.self_type = unknown_type()
@@ -3213,7 +3230,9 @@ fn lower_function_instance(mut _l: Lowering, _instance: Instance) {
           mut f.it_slot = f.result_slot
           mut f.it_kind = f.builder.result_kind
           tested := lower_expression(mut _l, mut f, condition)
-          check(mut _l, mut f, tested, "an `ensures` is false")
+          if !_l.left_out.contains(f"{_l.function} ensures") {
+            check(mut _l, mut f, tested, "an `ensures` is false")
+          }
         }
       },
       _ => {},
@@ -3706,7 +3725,7 @@ fn lower_pending(mut _l: Lowering) {
 }
 
 /// The program of stored packages, core first and the program's own package last, in the mid-level IR. Its entry runs `main` and gives its value as the exit code.
-pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]] {
+pub fn lower_program(_packages: List[Package], _left_out: Set[String]) -> Result[Program, List[Problem]] {
   index := build_index(_packages)
   nowhere := ModulePath { package: "", path: [] }
   key := match main_key(index, _packages) {
@@ -3750,6 +3769,8 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
     lambdas: 0,
     kinds: Dict {},
     count_operations: Dict {},
+    function: "",
+    left_out: _left_out,
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(l.index, "runtime", name) {
@@ -3770,7 +3791,7 @@ pub fn lower_program(_packages: List[Package]) -> Result[Program, List[Problem]]
 
 /// What lowering gives is well formed once counted: the types of the stored tree's values, all words, are the types the mid-level IR's instructions take, and every routine's counts balance.
 law lowering_is_well_formed(_packages: List[Package])
-  holds match lower_program(_packages) {
+  holds match lower_program(_packages, Set {}) {
     Ok(lowered) => well_formed(counted_program(lowered)),
     Err(_) => true,
   }
@@ -3846,6 +3867,8 @@ pub fn lower_tests(_packages: List[Package], _filter: String) -> Result[TestProg
     lambdas: 0,
     kinds: Dict {},
     count_operations: Dict {},
+    function: "",
+    left_out: Set {},
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
     match core_key(l.index, "runtime", name) {

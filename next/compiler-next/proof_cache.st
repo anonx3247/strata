@@ -22,14 +22,24 @@ pub type CachedVerdict = {
   pub stamp: String where is_hash(it),
   pub node: Int where it >= 0,
   pub part: Int where it >= 0,
+  pub what: Int where it >= 0,
+  pub named: String,
   pub kind: CachedKind,
   pub rung: Int where 0 <= it && it <= 3,
   pub core: List[String],
   pub origins: List[OriginStamp],
 }
 
+/// What a definition's verdicts were found with: its code hash, its stamp, and each thing its proofs read (a callee's contract or body, a type) with the hash that had. Every hash the same again means every verdict stands.
+pub type CachedDefinition = {
+  pub definition: String,
+  pub code_hash: String where is_hash(it),
+  pub stamp: String where is_hash(it),
+  pub depends: List[OriginStamp],
+}
+
 /// A package's proof cache.
-pub type ProofCache = { pub prover: String, pub verdicts: List[CachedVerdict] }
+pub type ProofCache = { pub prover: String, pub verdicts: List[CachedVerdict], pub definitions: List[CachedDefinition] }
 
 /// Why bytes are not a proof cache.
 pub type CacheError =
@@ -50,12 +60,12 @@ type Reader = { bytes: List[Int], at: Int }
 
 /// The version of this prover: a cache made by another is not read.
 pub fn prover_version() -> String {
-  "next-prover 2"
+  "next-prover 3"
 }
 
 /// A cache with no verdict.
 pub fn empty_cache(_prover: String) -> ProofCache {
-  ProofCache { prover: _prover, verdicts: [] }
+  ProofCache { prover: _prover, verdicts: [], definitions: [] }
 }
 
 /// The number a verdict kind has in the file.
@@ -149,6 +159,8 @@ pub fn encode(_cache: ProofCache) -> List[Int] {
     write_hash(mut out, cached.stamp)
     write_unsigned(mut out, cached.node)
     write_unsigned(mut out, cached.part)
+    write_unsigned(mut out, cached.what)
+    write_text(mut out, cached.named)
     write_unsigned(mut out, kind_number(cached.kind))
     write_unsigned(mut out, cached.rung)
     write_unsigned(mut out, cached.core.len())
@@ -157,6 +169,17 @@ pub fn encode(_cache: ProofCache) -> List[Int] {
     }
     write_unsigned(mut out, cached.origins.len())
     for origin in cached.origins {
+      write_text(mut out, origin.origin)
+      write_hash(mut out, origin.stamp)
+    }
+  }
+  write_unsigned(mut out, _cache.definitions.len())
+  for cached in _cache.definitions {
+    write_text(mut out, cached.definition)
+    write_hash(mut out, cached.code_hash)
+    write_hash(mut out, cached.stamp)
+    write_unsigned(mut out, cached.depends.len())
+    for origin in cached.depends {
       write_text(mut out, origin.origin)
       write_hash(mut out, origin.stamp)
     }
@@ -309,6 +332,8 @@ pub fn decode(_bytes: List[Int]) -> Result[ProofCache, CacheError] {
     stamp := read_hash(mut reader)!
     node := read_unsigned(mut reader)!
     part := read_unsigned(mut reader)!
+    what := read_unsigned(mut reader)!
+    named := read_text(mut reader)!
     kind_at := reader.at
     kind := kind_of(read_unsigned(mut reader)!) or {
       return Err(NotCanonical { at: kind_at })
@@ -330,12 +355,27 @@ pub fn decode(_bytes: List[Int]) -> Result[ProofCache, CacheError] {
       origin_stamp := read_hash(mut reader)!
       mut origins.push(OriginStamp { origin, stamp: origin_stamp })
     }
-    mut verdicts.push(CachedVerdict { definition, code_hash, stamp, node, part, kind, rung, core, origins })
+    mut verdicts.push(CachedVerdict { definition, code_hash, stamp, node, part, what, named, kind, rung, core, origins })
+  }
+  definition_count := read_unsigned(mut reader)!
+  mut definitions: List[CachedDefinition] = []
+  for position in 0..definition_count {
+    definition := read_text(mut reader)!
+    code_hash := read_hash(mut reader)!
+    stamp := read_hash(mut reader)!
+    depend_count := read_unsigned(mut reader)!
+    mut depends: List[OriginStamp] = []
+    for each in 0..depend_count {
+      origin := read_text(mut reader)!
+      origin_stamp := read_hash(mut reader)!
+      mut depends.push(OriginStamp { origin, stamp: origin_stamp })
+    }
+    mut definitions.push(CachedDefinition { definition, code_hash, stamp, depends })
   }
   if reader.at != _bytes.len() {
     return Err(BytesLeftOver { at: reader.at })
   }
-  Ok(ProofCache { prover, verdicts })
+  Ok(ProofCache { prover, verdicts, definitions })
 }
 
 /// The proof cache of the package folder at `folder`: an empty one when the file is absent, unreadable, or another prover's.

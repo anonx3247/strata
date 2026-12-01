@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 /examples/wasm/stats.wasm
 /examples/wasm/stats.ts
+
+# the proof cache (SPEC.md 8.7): local, never committed
+strata.proofs

@@ -22,9 +22,15 @@ use lower_index.{PrimitiveEntry, TraitMethodEntry, entry_of, key_text, build_ind
 
 use lower_types.{unrefined, type_arguments}
 
+use lower_index
+
 use lower_numbers.{IntegerKind, integer_kind}
 
-use interim_hashes.{interim_code_hash, interim_interface_hash, interim_stamp}
+use interim_hashes.{interim_stamp}
+
+use hashes.{entry_hashes}
+
+use sha256.{hexadecimal}
 
 use smt_terms.{
   Sort, IntegerSort, BooleanSort, SequenceSort, DatatypeSort, Standing, Operator, Apply,
@@ -51,6 +57,12 @@ pub type Walk = {
   pub places: Dict[String, Placed],
   pub stated: List[Stated],
   pub interface_hashes: Dict[String, String],
+  pub code_hashes: Dict[String, String],
+  /// What the definition being walked read of others, each with its hash: `contract:KEY`, `body:KEY`, `type:KEY`.
+  pub depends: Dict[String, String],
+  /// The code hash and the stamp of the definition walked last.
+  pub code: String,
+  pub stamp: String,
   pub ends_plainly: Dict[String, Bool],
   pub relied_on: List[String],
   pub first_of_definition: Int,
@@ -127,10 +139,15 @@ pub fn start_walk(_packages: List[Package], _hashing: Bool) -> Walk {
       terms,
       range_name: generic_name_start(index, "collections", "Range"),
       range_inclusive_name: generic_name_start(index, "collections", "RangeInclusive"),
+      touched: Dict {},
     },
     places,
     stated: [],
     interface_hashes: Dict {},
+    code_hashes: Dict {},
+    depends: Dict {},
+    code: no_hash(),
+    stamp: no_hash(),
     ends_plainly: Dict {},
     relied_on: [],
     first_of_definition: 0,
@@ -502,22 +519,60 @@ fn no_hash() -> String {
   "00000000000000000000000000000000"
 }
 
-/// The interface hash of a callee, as hex, found once.
-fn interface_stamp(mut _walk: Walk, _key: String) -> String {
-  match _walk.interface_hashes.get(_key) {
-    Some(found) => found,
-    None => {
-      text := match _walk.places.get(_key) {
-        Some(placed) => if _walk.hashing { interim_interface_hash(placed.module, placed.top) } else { no_hash() },
-        None => no_hash(),
-      }
-      mut _walk.interface_hashes.insert(_key, text)
-      if !_walk.relied_on.contains(_key) {
-        mut _walk.relied_on.push(_key)
-      }
-      text
+/// The two hashes of a top-level definition (SPEC.md 4.7), as hex, found once: its interface hash and its code hash.
+fn hashes_of(mut _walk: Walk, _module: ModulePath, _top: Definition) -> (String, String) {
+  key := key_text(Key { module: _module, id: _top.id })
+  match (_walk.interface_hashes.get(key), _walk.code_hashes.get(key)) {
+    (Some(interface), Some(code)) => (interface, code),
+    _ => {
+      found := entry_hashes(_module, _top)
+      interface := hexadecimal(found.interface_hash)
+      code := hexadecimal(found.code_hash)
+      mut _walk.interface_hashes.insert(key, interface)
+      mut _walk.code_hashes.insert(key, code)
+      (interface, code)
     },
   }
+}
+
+/// The code hash of the definition that holds a placed function.
+pub fn code_hash_of(mut _walk: Walk, _placed: Placed) -> String {
+  hashes_of(mut _walk, _placed.module, _placed.top).1
+}
+
+/// The hash a thing a proof read has now: a callee's interface hash for `contract:KEY`, its code hash for `body:KEY`, a type definition's code hash for `type:KEY`. A text no hash equals when the thing is gone.
+pub fn current_hash(mut _walk: Walk, _origin: String) -> String {
+  if _origin.starts_with("contract:") {
+    match _walk.places.get(_origin.slice(9, _origin.byte_len())) {
+      Some(placed) => hashes_of(mut _walk, placed.module, placed.top).0,
+      None => no_hash(),
+    }
+  } else if _origin.starts_with("body:") {
+    match _walk.places.get(_origin.slice(5, _origin.byte_len())) {
+      Some(placed) => hashes_of(mut _walk, placed.module, placed.top).1,
+      None => "gone",
+    }
+  } else if _origin.starts_with("type:") {
+    match _walk.logic.index.entries.get(_origin.slice(5, _origin.byte_len())) {
+      Some(lower_index.TypeEntry { module, definition, .. }) => hashes_of(mut _walk, module, definition).1,
+      _ => "gone",
+    }
+  } else {
+    "gone"
+  }
+}
+
+/// The interface hash of a callee, as hex; the callee's contract becomes something the definition being walked depends on.
+fn interface_stamp(mut _walk: Walk, _key: String) -> String {
+  text := match _walk.places.get(_key) {
+    Some(placed) => if _walk.hashing { hashes_of(mut _walk, placed.module, placed.top).0 } else { no_hash() },
+    None => no_hash(),
+  }
+  mut _walk.depends.insert("contract:" + _key, text)
+  if !_walk.relied_on.contains(_key) {
+    mut _walk.relied_on.push(_key)
+  }
+  text
 }
 
 /// A frame for reading part of another definition at a call or a type: no binder yet, the caller's guard, no obligation stated.
@@ -1167,7 +1222,8 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   all_plain := signature.parameters.all(parameter -> parameter.mode != Mutable)
   match signature.body {
     Some(body) => if all_plain && !is_primitive(body) && _frame.depth < 2 && layout.body >= 0 && ends_plainly(mut _walk, name, mut asking) {
-      code := if _walk.hashing { interim_code_hash(placed.module, placed.top) } else { no_hash() }
+      code := if _walk.hashing { hashes_of(mut _walk, placed.module, placed.top).1 } else { no_hash() }
+      mut _walk.depends.insert("body:" + name, code)
       mut inside := frame_for(_frame, placed.module, name, BodyFrame { callee: name }, code, node)
       mut inside.env = callee.env
       mut inside.before = callee.env
@@ -2131,6 +2187,11 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   mut _walk.stated = []
   mut _walk.gaps = Dict {}
   mut _walk.soft = Dict {}
+  code := if _walk.hashing { hashes_of(mut _walk, _placed.module, _placed.top).1 } else { no_hash() }
+  mut _walk.depends = Dict {}
+  mut _walk.logic.touched = Dict {}
+  mut _walk.code = code
+  mut _walk.stamp = no_hash()
   signature := signature_of(_placed.function) or {
     return
   }
@@ -2142,7 +2203,6 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
   }
   layout := layout_of(_placed)
   name := key_text(Key { module: _placed.module, id: _placed.function.id })
-  code := if _walk.hashing { interim_code_hash(_placed.module, _placed.top) } else { no_hash() }
   mut fresh_terms := empty_terms()
   mut _walk.yes = boolean(mut fresh_terms, true)
   mut _walk.no = boolean(mut fresh_terms, false)
@@ -2224,10 +2284,23 @@ pub fn walk_function(mut _walk: Walk, _placed: Placed) {
     _ => state_ensures(mut _walk, mut frame, value, body_node),
   }
   mut dependencies: List[String] = []
-  for callee in _walk.relied_on.sorted() {
-    mut dependencies.push(interface_stamp(mut _walk, callee))
+  if _walk.hashing {
+    for entry in _walk.logic.touched.items() {
+      (type_name, type_key) := entry
+      match type_definition_of(_walk.logic.index, type_key) {
+        Some(definition) => {
+          hash := hashes_of(mut _walk, type_key.module, definition).1
+          mut _walk.depends.insert("type:" + type_name, hash)
+        },
+        None => (),
+      }
+    }
+    for origin in _walk.depends.keys().sorted() {
+      mut dependencies.push(f"{origin}={_walk.depends.get(origin) or no_hash()}")
+    }
   }
   stamp := if _walk.hashing { interim_stamp(dependencies) } else { no_hash() }
+  mut _walk.stamp = stamp
   mut restamped: List[Stated] = []
   mut index := 0
   for stated in _walk.stated {

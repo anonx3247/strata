@@ -8,8 +8,8 @@ use llvm_text.{llvm_text}
 use link.{link}
 
 /// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source. Else the problems, as messages.
-pub fn build_llvm(_packages: List[Package], _runtime_path: String, _output: String) -> Result[(), List[String]] {
-  lowered := match lower_program(_packages) {
+pub fn build_llvm(_packages: List[Package], _runtime_path: String, _output: String, _left_out: Set[String]) -> Result[(), List[String]] {
+  lowered := match lower_program(_packages, _left_out) {
     Ok(found) => counted_program(found),
     Err(problems) => {
       mut messages: List[String] = []

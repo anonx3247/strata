@@ -236,6 +236,7 @@ pub fn plain_flags() -> List[String] {
     "--short-list",
     "--short-result",
     "--raw-strings",
+    "--no-verify",
   ]
 }
 
@@ -273,6 +274,7 @@ pub fn usage() -> String {
       "  store FOLDER            store every module that is still text as its module file, as one edit",
       "  emit FOLDER -o OUT.st   write the program as lab source text",
       "  build FOLDER -o EXE     build an executable, through the lab's strata",
+      "    --no-verify           keep every run-time check: without it a check proven in strata.proofs is left out (LLVM backend)",
       "  run FOLDER -- ARGS      build, then run with ARGS",
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",

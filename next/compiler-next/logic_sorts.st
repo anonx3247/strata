@@ -34,7 +34,15 @@ pub type LogicKeys = {
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
-pub type Logic = { pub index: Index, pub keys: LogicKeys, pub terms: Terms, pub range_name: String, pub range_inclusive_name: String }
+pub type Logic = {
+  pub index: Index,
+  pub keys: LogicKeys,
+  pub terms: Terms,
+  pub range_name: String,
+  pub range_inclusive_name: String,
+  /// The type definitions whose shape or refinement a sort was made from, by key text.
+  pub touched: Dict[String, Key],
+}
 
 /// The start of the name of each datatype made from core's generic type of a name: its key and the bracket that opens its arguments. A text no name starts with when core has no such type.
 pub fn generic_name_start(_index: Index, _module: String, _name: String) -> String {
@@ -174,6 +182,7 @@ fn named_sort(mut _logic: Logic, _key: Key, _arguments: List[Expression], _whole
   match entry_of(_logic.index, _key) {
     Some(TypeEntry { definition, .. }) => match definition.form {
       TypeDefinition { value, .. } => {
+        mut _logic.touched.insert(key_text(_key), _key)
         mut bindings: Dict[Int, Expression] = Dict {}
         mut place := 0
         for parameter in type_definition_parameters(definition) {

@@ -113,3 +113,74 @@ law unproven_bodies_stay_closed(callee: String, wanted: Bool)
 /// An `ensures` is proven outright only in a function that ends.
 law ensures_needs_the_end(verdict: Verdict)
   holds !(final_verdict(EnsuresAtReturn, verdict, ends: false) is Proven { .. })
+
+/// A kind as the proof cache keeps it: its number and what it names.
+pub fn kind_code(_kind: ObligationKind) -> (Int, String) {
+  match _kind {
+    CalleeRequires { callee } => (0, callee),
+    EnsuresAtReturn => (1, ""),
+    RefinementGiven { refined } => (2, refined),
+    Asserted => (3, ""),
+    InvariantOnEntry => (4, ""),
+    InvariantAfterPass => (5, ""),
+    LawHolds => (6, ""),
+    TraitLawAtImpl { stated } => (7, stated),
+    MockContract { method } => (8, method),
+    IntegerInRange => (9, ""),
+    DivisorNotZero => (10, ""),
+    FloatBelowOverflow => (11, ""),
+    IndexInRange => (12, ""),
+    PanicUnreachable => (13, ""),
+    ExternRequires { callee } => (14, callee),
+    Terminates => (15, ""),
+    RequiresCanBeMet => (16, ""),
+    EnsuresSaysSomething => (17, ""),
+  }
+}
+
+/// The kind of a number and what it names, when the number is a kind's.
+pub fn kind_from(_number: Int, _named: String) -> Option[ObligationKind] {
+  if _number == 0 {
+    Some(CalleeRequires { callee: _named })
+  } else if _number == 1 {
+    Some(EnsuresAtReturn)
+  } else if _number == 2 {
+    Some(RefinementGiven { refined: _named })
+  } else if _number == 3 {
+    Some(Asserted)
+  } else if _number == 4 {
+    Some(InvariantOnEntry)
+  } else if _number == 5 {
+    Some(InvariantAfterPass)
+  } else if _number == 6 {
+    Some(LawHolds)
+  } else if _number == 7 {
+    Some(TraitLawAtImpl { stated: _named })
+  } else if _number == 8 {
+    Some(MockContract { method: _named })
+  } else if _number == 9 {
+    Some(IntegerInRange)
+  } else if _number == 10 {
+    Some(DivisorNotZero)
+  } else if _number == 11 {
+    Some(FloatBelowOverflow)
+  } else if _number == 12 {
+    Some(IndexInRange)
+  } else if _number == 13 {
+    Some(PanicUnreachable)
+  } else if _number == 14 {
+    Some(ExternRequires { callee: _named })
+  } else if _number == 15 {
+    Some(Terminates)
+  } else if _number == 16 {
+    Some(RequiresCanBeMet)
+  } else if _number == 17 {
+    Some(EnsuresSaysSomething)
+  } else {
+    None
+  }
+}
+
+/// A kind's code names the kind.
+law kind_codes_round_trip(kind: ObligationKind)
+  holds kind_from(kind_code(kind).0, kind_code(kind).1) == Some(kind)

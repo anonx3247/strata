@@ -15,6 +15,11 @@ fn time_limit() -> Int {
   60
 }
 
+/// The megabytes one solver process may hold: past it the solver stops and the obligation is unknown. A query on sequences can pass 3 GB well inside its budget of units.
+fn memory_limit() -> Int {
+  1024
+}
+
 /// The value a model gives a name, as SMT-LIB text.
 pub type ModelValue = { pub name: String, pub value: String }
 
@@ -313,7 +318,7 @@ pub fn unknown_names(_terms: Terms, _assertions: List[Assertion]) -> List[String
 pub fn ask(_solver: String, _terms: Terms, _assertions: List[Assertion], budget: Int) -> SolverAnswer
   requires budget > 0 {
   text := query_text(_terms, _assertions)
-  match run_program(_solver, ["-in", "-smt2", f"rlimit={budget}", f"-T:{time_limit()}"], text) {
+  match run_program(_solver, ["-in", "-smt2", f"rlimit={budget}", f"-T:{time_limit()}", f"-memory:{memory_limit()}"], text) {
     Ok(finished) => {
       (_, output, errors) := finished
       if output.trimmed() == "" {

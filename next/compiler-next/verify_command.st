@@ -1,4 +1,4 @@
-//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--cache] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
+//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--no-cache] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
 
 use core.interim.{print_line, print_error_line, run_program}
 
@@ -16,21 +16,23 @@ use smt_terms.{script}
 
 use facts.{assertions_of}
 
-use verdict.{Static, Refuted, Unknown, NotEncoded}
+use verdict.{Static, Refuted, Unknown, NotEncoded, KeptUnknown}
 
-use proof_cache.{empty_cache, prover_version, load, save}
+use facts.{OriginStamp, origin_stamps}
 
-use ladder.{Settings, Outcome, NotAsked}
+use proof_cache.{ProofCache, CachedVerdict, CachedDefinition, CachedProven, CachedRefuted, CachedFailedProof, empty_cache, prover_version, load, save}
+
+use ladder.{Settings, Outcome, NotAsked, FromCache, kept_verdict, kept_form}
 
 use kernel_translate.{Translator, translator_for, prove_with}
 
-use obligations.{Stated, LawHolds}
+use obligations.{Stated, LawHolds, kind_code, kind_from, vacuity_finding, is_vacuity_check}
 
 use prover_samples.{run_samples}
 
 use verify.{Line, read_options, verify_stated, counts_of, accepted, report}
 
-use obligation_walk.{Walk, Placed, start_walk, walk_function, provable, doubt_of, kernel_reason}
+use obligation_walk.{Walk, Placed, start_walk, walk_function, provable, doubt_of, kernel_reason, code_hash_of, current_hash}
 
 /// The milliseconds since 1970, asked of `perl`: the interim world has no clock. 0 when it can't be asked.
 fn milliseconds() -> Int {
@@ -120,6 +122,30 @@ fn assumed_lines(_walk: Walk, _package: Package) -> List[String] {
   lines
 }
 
+/// The lines of a definition's kept verdicts, when all of them stand (SPEC.md 8.7): the definition's code hash and the hash of everything its proofs read are the ones they were found with. None when one is refuted or a failed proof: those are found again, for what they show.
+fn kept_lines(mut _walk: Walk, _placed: Placed, _key: String, _kept: Option[CachedDefinition], _entries: List[CachedVerdict]) -> Option[List[Line]] {
+  found := _kept?
+  if found.code_hash != code_hash_of(mut _walk, _placed) {
+    return None
+  }
+  for read in found.depends {
+    if current_hash(mut _walk, read.origin) != read.stamp {
+      return None
+    }
+  }
+  mut lines: List[Line] = []
+  for entry in _entries {
+    kind := kind_from(entry.what, entry.named)?
+    says_something := is_vacuity_check(kind) && entry.kind != CachedProven
+    if !says_something && (entry.kind == CachedRefuted || entry.kind == CachedFailedProof) {
+      return None
+    }
+    verdict := if says_something { Unknown { reason: KeptUnknown } } else { kept_verdict(entry)? }
+    lines = lines + [Line { definition: _key, node: entry.node, kind, outcome: Outcome { verdict, how: FromCache }, finding: None }]
+  }
+  Some(lines.map(line -> Line { ...line, finding: vacuity_finding(line.kind, line.outcome.verdict) }))
+}
+
 /// Verifies the last of the packages, the program's own, kept in `folder`. The exit code: 0 when `verify` accepts what it found.
 pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: List[String]) -> Int {
   given := with_rung_names(_arguments)
@@ -145,8 +171,18 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
   settings := Settings { solver: solver_path, budget: default_budget(), prover: prover_version(), only: options.rung }
   timed := given.contains("--times")
   selector := selector_of(given)
-  keeps := given.contains("--cache")
-  mut cache := if keeps { load(_folder, prover: prover_version()) } else { empty_cache(prover_version()) }
+  keeps := !given.contains("--no-cache") && options.rung is None && !given.contains("--scripts")
+  loaded := if keeps { load(_folder, prover: prover_version()) } else { empty_cache(prover_version()) }
+  mut kept_entries: Dict[String, List[CachedVerdict]] = Dict {}
+  for entry in loaded.verdicts {
+    longer := (kept_entries.get(entry.definition) or []) + [entry]
+    mut kept_entries.insert(entry.definition, longer)
+  }
+  mut kept_definitions: Dict[String, CachedDefinition] = Dict {}
+  for entry in loaded.definitions {
+    mut kept_definitions.insert(entry.definition, entry)
+  }
+  mut reused := 0
   mut walk := start_walk(_packages, keeps)
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
@@ -161,9 +197,30 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
       Some(text) => name == text || name.ends_with("." + text) || name.starts_with(text + "."),
       None => true,
     }
+    own_key := key_text(Key { module: placed.module, id: placed.function.id })
+    standing := if wanted && keeps {
+      kept_lines(mut walk, placed, own_key, kept_definitions.get(own_key), kept_entries.get(own_key) or [])
+    } else {
+      None
+    }
+    match standing {
+      Some(kept) => {
+        for line in kept {
+          mut lines.push(line)
+        }
+        reused += kept.len()
+        text := report(kept)
+        for position in 0..text.len() - 1 {
+          print_line(text[position].replace(own_key, name))
+        }
+        continue
+      },
+      None => (),
+    }
     if wanted {
       started := if timed { milliseconds() } else { 0 }
       walk_function(mut walk, placed)
+      mut cache := ProofCache { prover: prover_version(), verdicts: kept_entries.get(own_key) or [], definitions: [] }
       stated: List[Stated] = walk.stated
       if given.contains("--scripts") {
         for asked in stated {
@@ -222,6 +279,39 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
         }
         asked_at += 1
       }
+      if keeps {
+        mut entries: List[CachedVerdict] = []
+        mut place := 0
+        for line in decided {
+          match stated.get(place) {
+            Some(asked) => {
+              (kind, rung, core) := kept_form(line.outcome.verdict)
+              (what, named) := kind_code(line.kind)
+              mut entries.push(CachedVerdict {
+                definition: own_key,
+                code_hash: walk.code,
+                stamp: walk.stamp,
+                node: asked.obligation.node,
+                part: asked.obligation.part,
+                what,
+                named,
+                kind,
+                rung,
+                core,
+                origins: origin_stamps(asked.obligation.facts),
+              })
+            },
+            None => (),
+          }
+          place += 1
+        }
+        mut depends: List[OriginStamp] = []
+        for origin in walk.depends.keys().sorted() {
+          mut depends.push(OriginStamp { origin, stamp: walk.depends.get(origin) or "" })
+        }
+        mut kept_entries.insert(own_key, entries)
+        mut kept_definitions.insert(own_key, CachedDefinition { definition: own_key, code_hash: walk.code, stamp: walk.stamp, depends })
+      }
       for line in decided {
         mut lines.push(line)
       }
@@ -236,7 +326,21 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
     }
   }
   if keeps {
-    match save(_folder, cache) {
+    mut verdicts: List[CachedVerdict] = []
+    mut definitions: List[CachedDefinition] = []
+    for own_key in kept_definitions.keys().sorted() {
+      match kept_definitions.get(own_key) {
+        Some(definition) => mut definitions.push(definition),
+        None => (),
+      }
+      for entry in kept_entries.get(own_key) or [] {
+        mut verdicts.push(entry)
+      }
+    }
+    if timed {
+      print_line(f"  {reused} verdicts kept from strata.proofs")
+    }
+    match save(_folder, ProofCache { prover: prover_version(), verdicts, definitions }) {
       Ok(_) => (),
       Err(problem) => print_error_line("next verify: " + problem),
     }

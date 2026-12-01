@@ -17,6 +17,8 @@ use lab_backend.{emit}
 
 use backend.{build_llvm}
 
+use proven_checks.{proven_checks}
+
 use command_line.{
   Options,
   LoadedProgram,
@@ -47,7 +49,8 @@ fn build_through_llvm(_options: Options, _loaded: LoadedProgram) -> Int {
     _options.folder + "/.next/program"
   }
   runtime := _options.runtime or { environment_variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
-  match build_llvm(_loaded.packages, runtime, output) {
+  left_out := if _options.flags.contains("--no-verify") { Set {} } else { proven_checks(_loaded.packages, _options.folder) }
+  match build_llvm(_loaded.packages, runtime, output, left_out) {
     Ok(_) => (),
     Err(messages) => return not_built(_options, messages),
   }

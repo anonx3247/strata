@@ -58,7 +58,7 @@ fn rung_of(_number: Int) -> Option[Rung] {
 }
 
 /// A kept verdict as a verdict, when it can stand without asking again. A refuted one is asked again, for its counterexample.
-fn kept_verdict(_entry: CachedVerdict) -> Option[Verdict] {
+pub fn kept_verdict(_entry: CachedVerdict) -> Option[Verdict] {
   match _entry.kind {
     CachedProven => Some(Proven { rung: rung_of(_entry.rung)?, core: _entry.core, facts_contradict: false }),
     CachedProvenIfItEnds => Some(ProvenIfItEnds { rung: rung_of(_entry.rung)?, core: _entry.core }),
@@ -70,7 +70,7 @@ fn kept_verdict(_entry: CachedVerdict) -> Option[Verdict] {
 }
 
 /// What the cache keeps of a verdict: its kind, its rung's number and its core.
-fn kept_form(_verdict: Verdict) -> (CachedKind, Int, List[String]) {
+pub fn kept_form(_verdict: Verdict) -> (CachedKind, Int, List[String]) {
   match _verdict {
     Proven { rung, core, .. } => (CachedProven, rung_number(rung), core),
     ProvenIfItEnds { rung, core } => (CachedProvenIfItEnds, rung_number(rung), core),
@@ -90,6 +90,8 @@ fn keep(mut _cache: ProofCache, _obligation: Obligation, _verdict: Verdict) {
     stamp: _obligation.stamp,
     node: _obligation.node,
     part: _obligation.part,
+    what: 0,
+    named: "",
     kind,
     rung,
     core,
