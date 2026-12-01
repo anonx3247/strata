@@ -1,0 +1,6 @@
+round 1: sent
+round 2: 20 ms passed
+round 3: 20 ms passed
+round 4: job 7
+round 5: no more jobs
+buffered: 1

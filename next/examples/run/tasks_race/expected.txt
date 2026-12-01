@@ -1,0 +1,3 @@
+the quick arm wins over the spinner: 42
+the deadline wins: -1
+the shorter sleep wins: 2

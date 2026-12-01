@@ -33,6 +33,8 @@ pub type Options = {
   /// Tests left out of a run: those whose names hold one of these.
   pub skip: List[String],
   pub rest: List[String],
+  /// What `run --copies` and `run --stalls` ask the program's runtime to report (SPEC.md 9.6, 9.13), as the variables it reads.
+  pub reports: List[String],
 }
 
 /// A loaded program: core, std when it is there, and the program's package,
@@ -98,6 +100,7 @@ pub fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   mut values: Dict[String, String] = Dict {}
   mut skip: List[String] = []
   mut rest: List[String] = []
+  mut reports: List[String] = []
   mut expecting := ""
   mut after_dashes := false
   for argument in _arguments {
@@ -131,6 +134,10 @@ pub fn parse_options(_arguments: List[String]) -> Result[Options, String] {
       expecting = ""
     } else if argument == "--" {
       after_dashes = true
+    } else if argument == "--copies" {
+      mut reports.push("STRATA_COPIES=1")
+    } else if argument == "--stalls" {
+      mut reports.push("STRATA_STALLS=1")
     } else if argument == "-o"
       || argument == "--core"
       || argument == "--std"
@@ -175,6 +182,7 @@ pub fn parse_options(_arguments: List[String]) -> Result[Options, String] {
     values,
     skip,
     rest,
+    reports,
   }
 }
 
@@ -281,8 +289,12 @@ pub fn usage() -> String {
       "                          --rm NAME removes a definition, --rm 'use a.b' an import; nothing is written",
       "                          when the result doesn't check",
       "  store FOLDER            store every module that is still text as its module file, as one edit",
+      "  merge-file O A B [PATH] merge the module files A and B, two versions of O, into A, definition by definition",
+      "  view-file FILE          print a module file alone as code (what git shows for it)",
+      "  setup-git FOLDER [NEXT] make git merge and show the module files under FOLDER through NEXT (`next`)",
       "  build FOLDER -o EXE     build an executable through LLVM and the C runtime (beside it EXE.ll, its LLVM text)",
-      "  run FOLDER -- ARGS      build, then run with ARGS",
+      "  run FOLDER -- ARGS      build, then run with ARGS; --copies reports each copy made between tasks,",
+      "                          --stalls each call that held its carrier past a time slice",
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",
       "  dump FOLDER -o OUT      write the stored packages as debug text",
