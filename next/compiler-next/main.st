@@ -24,6 +24,8 @@ use command_test
 
 use verify_command
 
+use command_rename
+
 fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   options := parse_options(process.arguments()) except problem {
     return mistaken(["next: " + problem, usage()], cap console)
@@ -36,5 +38,6 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   if command == "build" || command == "run" || command == "dump" { return command_build.command(options, cap console, cap disk, cap process) }
   if command == "test" { return command_test.command(options, cap console, cap disk, cap process) }
   if command == "verify" { return verify_command.command(options, cap console, cap disk, cap process) }
+  if command == "rename-parameters" { return command_rename.command(options, cap console, cap disk, cap process) }
   mistaken(["next: no command `" + command + "`", usage()], cap console)
 }

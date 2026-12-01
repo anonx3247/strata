@@ -14,14 +14,25 @@ use store.{read_files}
 
 use command_line.{Options, load_around, failed}
 
-use command_edit.{Change, edit, report, seed_of}
+use command_edit.{Change, edit_under_lock, report, seed_of}
 
-/// `next store FOLDER [--seed SEED] [--json]`.
+/// `next store FOLDER [--seed SEED] [--remove-text] [--json]`: with
+/// `--remove-text` the same write removes each module's `.st` file.
 pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
   around := load_around(_options, cap disk, cap process) except messages {
     return failed(messages, cap console)
   }
-  run_store(_options.folder, around.name, seed_of(_options.values.get("--seed"), cap process), around.packages, contains(_options.flags, "--json"), cap console, cap disk)
+  run_store(
+    _options.folder,
+    around.name,
+    seed_of(_options.values.get("--seed"), cap process),
+    around.packages,
+    contains(_options.flags, "--json"),
+    contains(_options.flags, "--remove-text"),
+    cap console,
+    cap disk,
+    cap process,
+  )
 }
 
 /// Stores every text module of the package in `folder` as one edit.
@@ -31,8 +42,10 @@ pub fn run_store(
   _seed: String,
   _dependencies: List[Package],
   _json: Bool,
+  _removing_text: Bool,
   cap console: Console,
   cap disk: Files,
+  cap process: Process,
 ) -> Int {
   files := read_files(_folder, _name, cap disk) except problem {
     console.print_error(problem)
@@ -42,5 +55,15 @@ pub fn run_store(
   for source in files.texts {
     mut changes.push(Change { module: source.path, text: "", removals: [] })
   }
-  report(_folder, edit(_folder, _name, changes, _dependencies, _seed, cap disk), _json, cap console, cap disk)
+  stored := edit_under_lock(
+    folder: _folder,
+    name: _name,
+    changes,
+    dependencies: _dependencies,
+    seed: _seed,
+    removing_text: _removing_text,
+    cap disk,
+    cap process,
+  )
+  report(_folder, stored, _json, cap console, cap disk)
 }
