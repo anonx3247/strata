@@ -22,6 +22,10 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
 
 - `tools/store-sources.sh [--in-place] [--edit-back N] PACKAGE…` converts packages from `.st` text to module files and proves the conversion: each is stored by one `next store --seed '' --remove-text` (all or nothing), no text is left, `check` and `check --full` pass from the files, each program among them builds to the LLVM text it built to from text, and `view` of each module given back to `edit` leaves every file the same bytes. Without `--in-place` it works on copies in `next/target/store-sources` and changes nothing given. The compiler reads a module's `NAME.strata` when there is one and `NAME.st` otherwise, so `tools/bootstrap.sh` builds from whichever the package holds. `tools/check.sh store` runs it on copies of `core`, `std` and `compiler-next`, then runs five edits of one module at once: none is lost.
 
+- Reading the sources: `next view FOLDER --split DIR` writes every module of the package as a text file under DIR (one load; for searching with text tools; nothing reads the files back). `next view FOLDER MODULE` prints one module and loads the package each time.
+- `tools/check.sh` with no part named leaves out `store`, which reads every module of core, std and the compiler again from its printed text (minutes): run `tools/check.sh store` at a level's milestone.
+- After a merge, `next check` reads again each stored module whose stamp no longer holds and every stored module that uses one of those (a module read again is elaborated anew, so what uses it is too), and names a reference to an id its module does not hold (files stored apart on two branches).
+
 ## `--json`
 
 Every command takes `--json`: what it says goes to standard output as JSON objects, one a line. The exit code is the same with or without it. A mistake in the command line itself (exit 2) is text on standard error.
