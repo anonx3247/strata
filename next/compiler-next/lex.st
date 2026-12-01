@@ -96,6 +96,15 @@ fn is_continuation(_byte: Int) -> Bool {
 /// Reading a written hexadecimal digit gives its value back.
 pub law hex_digits_round_trip(_value: HexDigit)
   holds hex_digit_value(hex_digit_byte(_value)) == Some(_value)
+  by {
+    if _value < 10 {
+      simplify
+      arithmetic
+    } else {
+      simplify
+      arithmetic
+    }
+  }
 
 /// The value of a hexadecimal digit.
 fn hex_digit_value(_byte: Int) -> Option[HexDigit] {
@@ -1698,6 +1707,17 @@ pub law identifiers_are_not_keywords(_text: String)
   holds match word_kind(_text) {
     Identifier(name) => !is_keyword(name),
     _ => true,
+  }
+  by {
+    if _text == "_" {
+      simplify
+    } else {
+      if is_keyword(_text) {
+        simplify
+      } else {
+        simplify
+      }
+    }
   }
 
 /// Section 1.11: a string's value survives rendering.
