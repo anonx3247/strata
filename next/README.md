@@ -14,7 +14,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
     /tmp/next-seed/next/compiler/target/next0 build /tmp/next-seed/next/compiler-next -o /tmp/next1
   NEXT_SEED=/tmp/next1 next/tools/bootstrap.sh
   ```
-  It is an older compiler, so the bootstrap may take three stages.
+  It is an older compiler, from before counting: its first build of the compiler needs `NEXT_BUILD_MB=8000`, and the bootstrap may take three stages. Whether it still builds today's source was last tried when the tag was made; copying a seed from a machine that has one is the sure way.
 - `tools/check.sh` is what to run before a pull request: it builds the compiler if it isn't built (`BUILD=1` builds it again), then runs `next check` on `compiler-next` and `prover` with `core-next` and `std-next`, builds each program of `examples/run` through LLVM and compares its output and exit code (then runs it again with freed blocks poisoned: the same output, and no block left at the end), runs `tools/kernel-check.sh` (the kernel's goals and the laws of `examples/laws`), and runs `next test` on the example `tested` and on `compiler-next`. `tools/check.sh check`, `examples`, `kernel` or `tests` runs one part.
 - `next check|build|run|test|verify|dump FOLDER`: `--core FOLDER` (`$NEXT_CORE`, else `next/core-next`), `--std FOLDER` (`$NEXT_STD`, else `std-next` beside core), `--runtime FILE` (`$NEXT_RUNTIME`, else `next/runtime/runtime.c`). `build`, `run` and `test` go through LLVM; `--backend llvm` is accepted and changes nothing. A build's `-o` goes outside the package folder, or under its `.next`.
 
@@ -34,7 +34,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
     - `types`: unification with the occurs check, subtyping, the stored expression of a type; `patterns`: exhaustiveness, in one place.
     - `state`: a module's names (section 5.3), the tables it fills, node making; `infer`: expressions, statements, patterns and types; `declare`: definitions, interfaces first and bodies after; `settle`: types and deferred targets put into the tree.
     - `laws`: the laws of section 3 as checks of a stored package; `purity`: the pure functions, over the stored calls; `dump`: a stored definition as lines; `elaborate_tests`: the tests.
-  - `files`: a package folder read as modules' texts, through `core.interim`.
+  - `files`: a package folder read as modules' texts, through std's `Files`.
   - `main`: the `next` command: `next check DIR`, `next build DIR -o EXE`, `next run DIR -- ARGS`, `next dump DIR -o OUT`, `next test DIR [FILTER]` (each test of the package run in a program of its own run: its name, the first line of its description, `ok` or `failed`; exit 1 when one failed). It reads core (`--core`, `$NEXT_CORE`, else `next/core-next`), then std when its folder is there (`--std`, `$NEXT_STD`, else `std-next` beside core), then the package.
   - The printer of section 2.10: `print_scope` (settings, the names in scope), `sugar_readers` (each sugar read back from its core form), `layout` (documents and line breaking), `print_expressions`, `print` (`print_module`, `print_definition`); `print_tests`, and `print_round_trip` (the round-trip laws over core, std, the samples, the kernel, the prover and the compiler).
   - The binary format of section 4:
