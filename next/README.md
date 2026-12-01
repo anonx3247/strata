@@ -38,6 +38,21 @@ Every command takes `--json`: what it says goes to standard output as JSON objec
 
 `edit` and `store` are the commands that write. One runs at a time in a package: the lock is the link `.strata/edit.lock`, whose target is the id of the process that holds it; a second `edit` waits for it, and takes the lock of a process that is gone. A write puts each file whole beside its place (`NAME.strata.new`), then the journal `.strata/edit.journal` (written beside its place and renamed, so it is whole or absent), then renames each file and removes the journal. A write killed before the journal is in place changed nothing; one killed after is finished by the next command that reads the package. A command that only reads takes no lock: one that reads while an `edit` renames its files can see some of them new.
 
+## Module files and git
+
+- `next setup-git FOLDER [NEXT]` makes git merge the module files under FOLDER through `NEXT merge-file` and show them as code through `NEXT view-file` (`NEXT` is the command git runs, `next` when not given). It sets `merge.strata-module.driver` and `diff.strata-module.textconv` in the repository's config, and adds `*.strata merge=strata-module diff=strata-module` to FOLDER/.gitattributes. The config is each clone's: run it once in each.
+- `next merge-file BASE OURS THEIRS [PATH]` merges two versions of a module file and writes the merge to OURS (SPEC.md 4.9), definition by definition, matched by id:
+  - a definition changed, added or removed on one side is as that side has it, with its names, docs, comments and its check;
+  - one changed differently on both sides, or added on both under one name, becomes one `Conflict` definition holding both whole definitions. Merging inside a definition, node by node, is not built;
+  - one removed on one side and changed on the other is kept, and the merge says so;
+  - an id both sides drew for definitions of two names is drawn again on their side (from the SHA-256 of the old id and the definition's code hash) and their references in that module rewritten;
+  - imports: an import one side changed is that side's; names both sides added to one import are all kept;
+  - the definitions keep the order of the side that changed it, the other side's new ones after the definitions they followed.
+  The merged file is read back before it is written. Exit code 0 with no conflict, 1 with one (git lists the file as conflicted), 2 when a file can't be read (OURS is untouched).
+- A conflict prints as git's markers around both definitions (`next view`). `check`, `build`, `run` and `test` refuse a package that holds one. `next edit` of the module with text that gives the definition resolves it; an edit that does not give it is refused.
+- The merge does not elaborate: a definition taken from one side can use what the other side changed. Each taken definition keeps its stamp, so the next `next check` reads again the modules whose dependencies' hashes changed, and reports what no longer checks.
+- `next view-file FILE` prints one module file with core and std but without its package (git gives it the file alone): a name of another module is the one the file recorded.
+
 ## Layout
 
 - `compiler-next/`: the compiler, the `next` command. Its modules:

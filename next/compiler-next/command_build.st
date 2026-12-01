@@ -6,6 +6,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use backend.build_llvm
+use merge.{conflict_messages}
 use command_line.{
   Options,
   LoadedProgram,
@@ -94,6 +95,10 @@ pub fn command(
 ) -> Int {
   loaded := load(options, cap disk, cap process) except messages {
     return not_built(options, messages, cap console)
+  }
+  held := conflict_messages(loaded.packages)
+  if held.len() > 0 && options.command != "dump" {
+    return not_built(options, messages: held, cap console)
   }
   if options.command == "dump" {
     return match disk.write(

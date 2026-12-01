@@ -25,6 +25,15 @@ What the commands do not do yet:
 - A new name's id follows from its module and its place (`renumber.drawn`), so a module read from text and the same module stored have the same ids, and `--seed` changes them. SPEC.md 3.1 says "at random".
 - The LLVM backend does not lower `old` in an `ensures`: `bytes.write_all` states none.
 
+# Open after the merge driver
+
+- A definition changed on both sides is one `Conflict` of the two whole definitions. SPEC.md 4.9's node-by-node merge, with a `Hole` at the smallest subtree changed differently, is not built.
+- The parser does not read a conflict back (`<<<<<<<` markers, `?conflict { … }`): a module that holds one is edited from its ours side, and the edit must give each conflicted definition. Text with one side chosen is how that is done by hand.
+- An id drawn again on their side is rewritten in the module merged only: another module of their branch that refers to it keeps the old id, which is then ours' definition. `check` after the merge shows it when the types differ, not when they agree.
+- Inside a conflict, an id both sides declare (a parameter both renamed) has ours' name on both sides.
+- `view-file` reads core and std at each call (`--core`, `NEXT_CORE`, else `next/core` from where git runs it).
+- `merge-file` does not check the merge with its package: the stamps do at the next `check`.
+
 # Open after tasks
 
 Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lowering of `scope`, `spawn`, `await`, `select`, `race`, `arena` and `frozen`. What is not built, or built another way than the spec's words:
