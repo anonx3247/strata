@@ -1,4 +1,4 @@
 before the deadlock
 panic: a deadlock: every task waits, and no wait can end on its own
-  task 0 (the program's first) waits on `recv` of a channel with 1 sender copy left, in tasks_deadlock:main.main#2
-  task 1 (spawned in tasks_deadlock:main.main#2) waits on `recv` of a channel with 1 sender copy left, in tasks_deadlock:main.echo#1, called by tasks_deadlock:main.main#2$lambda1
+  task 0 (the program's first) waits on `recv` of a channel with 1 sender copy left, in tasks_deadlock:main.main
+  task 1 (spawned in tasks_deadlock:main.main) waits on `recv` of a channel with 1 sender copy left, in tasks_deadlock:main.echo, called by tasks_deadlock:main.main$lambda1

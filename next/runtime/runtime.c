@@ -167,6 +167,23 @@ static int runtime_routine(const char *name) {
   return 0;
 }
 
+// A routine's name as a report shows it: without the id a definition's name carries after a `#`.
+static const char *shown(const char *name) {
+  static __thread char texts[64][200];
+  static __thread int next;
+  char *text = texts[next++ & 63];
+  size_t length = 0;
+  for (const char *at = name; *at && length < 199; at++) {
+    if (*at == '#') {
+      while (at[1] >= '0' && at[1] <= '9') at++;
+      continue;
+    }
+    text[length++] = *at;
+  }
+  text[length] = 0;
+  return text;
+}
+
 // The names of the program's own routines among `frames`, the innermost first, up to the program's or the task's start: how many were put in `names`.
 static int program_frames(void **frames, int count, const char **names, int room) {
   int found = 0;
@@ -177,7 +194,7 @@ static int program_frames(void **frames, int count, const char **names, int room
     const char *name = info.dli_sname;
     if (strcmp(name, "main") == 0 || strcmp(name, "start") == 0 || strcmp(name, "task_main") == 0 || strcmp(name, "strata_boot") == 0) break;
     if (runtime_routine(name)) continue;
-    names[found++] = name;
+    names[found++] = shown(name);
   }
   return found;
 }

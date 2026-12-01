@@ -26,3 +26,24 @@ What the commands do not do yet:
 - `--json` is on `check`, `view`, `edit` and `store`; not on `build`, `run`, `test`.
 - A new name's id follows from its module and its place (`renumber.drawn`), so a module read from text and the same module stored have the same ids, and `--seed` changes them. SPEC.md 3.1 says "at random".
 - The LLVM backend does not lower `old` in an `ensures`: `bytes.write_all` states none.
+
+# Open after tasks
+
+Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lowering of `scope`, `spawn`, `await`, `select`, `race`, `arena` and `frozen`. What is not built, or built another way than the spec's words:
+
+- **Linux**: the epoll poller woken through an eventfd and the Linux signal contexts are written and were never compiled or run (no Linux at hand). The x86-64 switch routine ran every C test as a macOS x86-64 program; Linux on arm64 uses the routine macOS on arm64 does.
+- **Captures shared by the scope** (10.5): a capture is copied for its task, like any value. `frozen` is the one way to share.
+- **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere; its result, and every outer `mut` variable its body names (changed or not), is copied out at its end, and what the body made was let go of by the counts before its memory goes. There is no write barrier: no count of an outside block is ever owed by a block freed uncounted.
+- **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
+- **A `spawn` in a lambda's body** goes to the innermost scope its task has open when the lambda runs, not the scope it is written in.
+- **`task_stack` in `strata.toml`** is not read: `STRATA_TASK_STACK` and `spawn(stack: …)` set a stack's size.
+- **Helper threads** run `extern c blocking fn` calls. The runtime's own file reads and writes, a program run by `Process.run`, and `read_line` still hold their carrier; `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
+- **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).
+- **Under a seed** an `OwnThread` task runs on the one carrier. `next test` sets no seed: `STRATA_SEED` does.
+- **A stall's place** (`--stalls`) is the routine running when the stall ended, not the calls when it was first seen, and has no spawn site.
+- **A task's record** is freed by its scope's task or by its carrier, whichever lets go last; its stack by its own carrier.
+- **`for` over an iterator**: a receiver is lowered, any other `Iterator` is not. `await` takes a task, a list of tasks, and a tuple of those.
+- **A value let go of at the end of its basic block**: a sender a `spawn` took closes in the spawner right after the `spawn`; another temporary that holds an end keeps it open to the end of its block.
+- The laws of 9.16 and 10.8 are stated in core (`task`, `channel`, `memory`, over `run_model`), not proven: tested by `runtime/tests/run.sh` and `tools/tasks-check.sh`.
+- The thread sanitizer's own runtime never returns on `tasks_placed` (a thread 200000 calls deep); with 2000 it passes.
+- The check at every function entry and loop back edge costs the compiler 3 to 7% of its own time.

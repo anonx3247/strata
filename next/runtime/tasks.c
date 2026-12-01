@@ -925,7 +925,7 @@ static void describe_task(Task *task) {
   fprintf(stderr, "  task %lld", (long long)task->id);
   if (task->spawn_site) {
     Dl_info info;
-    if (dladdr((char *)task->spawn_site - 1, &info) && info.dli_sname) fprintf(stderr, " (spawned in %s)", info.dli_sname);
+    if (dladdr((char *)task->spawn_site - 1, &info) && info.dli_sname) fprintf(stderr, " (spawned in %s)", shown(info.dli_sname));
   } else {
     fprintf(stderr, " (the program's first)");
   }
