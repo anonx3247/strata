@@ -1039,6 +1039,9 @@ void strata_attend(void) {
   if (seeded) {
     if (--me->slice > 0) return;
     me->slice = SEEDED_SLICE;
+    // no ticker runs under a seed: a task that never waits lets the due timers and the ready descriptors in here
+    timers_fire(c);
+    if (c->watching > 0) poller_wait(c, 0);
     yield_now(me);
     if (cancelled(me)) task_stop(me);
     return;
