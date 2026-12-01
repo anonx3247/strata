@@ -29,9 +29,9 @@ for candidate in /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang;
 parts=${*:-c sanitized seeds}
 failed=0
 # the examples that end on their own, with exit code 0
-examples="tasks_reply tasks_ping_pong tasks_pipeline tasks_select tasks_race tasks_supervised tasks_placed tasks_memory tasks_stress"
+examples="tasks_shared tasks_reply tasks_ping_pong tasks_pipeline tasks_select tasks_race tasks_supervised tasks_placed tasks_memory tasks_stress"
 # those that wait on no real time and start no thread of their own: one seed gives one order
-seeded="tasks_reply tasks_ping_pong tasks_pipeline tasks_select tasks_supervised tasks_memory tasks_stress"
+seeded="tasks_shared tasks_reply tasks_ping_pong tasks_pipeline tasks_select tasks_supervised tasks_memory tasks_stress"
 
 build() {  # build NAME: the example's program and LLVM text in $out
   run 4000 300 "$next" build "$root/next/examples/run/$1" --core "$core" --std "$std" --backend llvm --runtime "$runtime" -o "$out/$1" > "$out/$1.build" 2>&1 || { echo "FAIL build $1"; tail -5 "$out/$1.build"; failed=1; return 1; }

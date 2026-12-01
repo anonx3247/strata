@@ -69,6 +69,8 @@ typedef struct {
 struct Task;
 struct Message;
 struct Memo;
+struct Scope;
+static void shared_count(word value, word change);
 
 typedef struct {
   Heap *heap;
@@ -78,6 +80,8 @@ typedef struct {
   struct Memo *copy_memo;
   word copy_answer;
   int copy_frozen;
+  int sharing;
+  struct Scope *share_scope;
 } Now;
 
 static Heap main_heap;
@@ -291,6 +295,8 @@ static void list_sites(void) {
 #define CHUNK_WORDS ((size_t)1 << 20)
 #define IMMORTAL ((word)-1)
 #define FREED ((word)-2)
+// The count of a block a scope shares with its tasks (10.5): the tasks read it and count nothing; its own task counts it in the scope's table (tasks.c).
+#define SHARED ((word)-3)
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
 #define SIZE_MASK (((word)1 << 40) - 1)
@@ -553,6 +559,7 @@ void strata_dup(word value) {
   if (!is_block(value)) return;
   word *count = (word *)value - 1;
   if (*count > 0) ++*count;
+  else if (*count == SHARED) shared_count(value, 1);
   else if (*count != IMMORTAL) freed_block_used(value);
 }
 
@@ -565,7 +572,8 @@ word strata_release(word value) {
     return 0;
   }
   if (*count == 1) return 1;
-  if (*count != IMMORTAL) freed_block_used(value);
+  if (*count == SHARED) shared_count(value, -1);
+  else if (*count != IMMORTAL) freed_block_used(value);
   return 0;
 }
 
