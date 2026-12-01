@@ -63,7 +63,7 @@ example() {
   if [ -f "$folder/arguments.txt" ]; then
     while IFS= read -r line; do arguments+=("$line"); done < "$folder/arguments.txt"
   fi
-  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --backend llvm --runtime "$runtime" -o "$out/program" || return 1
+  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" || return 1
   (cd "$folder" && perl -e 'alarm 60; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/output.txt" 2>&1
   code=$?
   diff -u "$folder/expected.txt" "$out/output.txt" || return 1
@@ -88,7 +88,7 @@ example() {
 tests() {
   local folder=$1 expected=${2:-} code
   mkdir -p "$folder/.next"
-  (cd "$folder" && run "$cap" 900 "$next" test . --backend llvm --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
+  (cd "$folder" && run "$cap" 900 "$next" test . --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
   code=$?
   if [ -n "$expected" ]; then
     # a failed test's own output (a panic and where it was) is left out

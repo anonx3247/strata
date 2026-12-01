@@ -19,7 +19,7 @@ for module in next/compiler-next/*.st; do
   [ "$name" = main.st ] || ln -sf "../compiler-next/$name" "next/kernel-check/$name"
 done
 if [ -z "${SKIP_BUILD:-}" ]; then
-  run "${CAP:-2000}" 900 "$next" build next/kernel-check --core "$core" --backend llvm --runtime next/runtime/runtime.c -o "$out/kernel-check" > "$out/build.log" 2>&1 || { head -30 "$out/build.log"; exit 1; }
+  run "${CAP:-2000}" 900 "$next" build next/kernel-check --core "$core" --runtime next/runtime/runtime.c -o "$out/kernel-check" > "$out/build.log" 2>&1 || { head -30 "$out/build.log"; exit 1; }
 fi
 failed=0
 export NEXT_CORE="$core"
