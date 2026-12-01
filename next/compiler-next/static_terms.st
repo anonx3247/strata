@@ -5,7 +5,7 @@ use smt_terms.{
   Unknown, IntegerLiteral, BooleanLiteral, Apply,
   Not, And, Or, Implies, Equal, Distinct, Add, Subtract, Multiply, Negate,
   Less, LessEqual, Greater, GreaterEqual, SequenceLength, IsConstructor,
-  has_term, print_term, standing_name, datatype_named,
+  has_term, standing_name, datatype_named,
 }
 
 use static_rung.{
@@ -13,10 +13,10 @@ use static_rung.{
   number, variable, plus, minus, scaled, negated,
 }
 
-/// The stand-in variable of a term.
+/// The stand-in variable of a term: its place in the store, where equal terms are one term.
 fn stand_in(_terms: Terms, _id: TermId) -> String
   requires has_term(_terms, _id) {
-  "term:" + print_term(_terms, _id)
+  f"term:{_id}"
 }
 
 /// The name of a term as a variable: an unknown's own name, else a stand-in.

@@ -152,7 +152,8 @@ fn bytes_of(_text: String) -> s64 {
 }
 
 /// The bytes of `text` from `from` up to `to`, as a new text.
-fn part(_text: String, _from: s64, _to: s64) -> String {
+fn part(_text: String, _from: s64, _to: s64) -> String
+  requires 0 <= _from && _from <= _to && _to <= length_of(_text) {
   copy := runtime_text_new(_to - _from)
   _ := runtime_copy_bytes(runtime_text_address(copy), bytes_of(_text) + _from, _to - _from)
   owned_of(copy)

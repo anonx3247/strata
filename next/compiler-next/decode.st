@@ -182,7 +182,7 @@ use walk.{
 
 use node_writer.{PoolConstant, TextConstant, NumberConstant, is_large}
 
-use file_layout.{Hash, Check, ReferenceName, StoredModule, EntryHashes}
+use file_layout.{Hash, Check, ReferenceName, StoredModule, EntryHashes, Dependency}
 
 use encode.{encode_buffer, preamble_length}
 
@@ -239,6 +239,9 @@ pub type Declared = { pub id: Id, pub name: Option[String], pub owner: Int }
 /// A key of another module: `module` is an index into `modules`.
 pub type Ref = { pub module: Int, pub id: Id, pub name: String }
 
+/// A dependency of an entry: `key` is an index into the id table.
+pub type EntryDependency = { pub key: Int, pub on_body: Bool }
+
 /// A definition's entry: `definition` and each dependency are indices into
 /// the id table.
 pub type Entry = {
@@ -247,7 +250,7 @@ pub type Entry = {
   pub variant: Int,
   pub interface_hash: Hash,
   pub code_hash: Hash,
-  pub dependencies: List[Int],
+  pub dependencies: List[EntryDependency],
   pub stamp: Hash,
   pub interface_size: Int,
   pub body_size: Int,
@@ -492,10 +495,12 @@ fn read_header_fields(
     interface_hash := take_hash(mut _reader)!
     code_hash := take_hash(mut _reader)!
     dependency_count := take(mut _reader)!
-    mut dependencies: List[Int] = []
+    mut dependencies: List[EntryDependency] = []
     mut place := 0
     while place < dependency_count {
-      mut dependencies.push(take(mut _reader)!)
+      key := take(mut _reader)!
+      on_body := take_bool(mut _reader)!
+      mut dependencies.push(EntryDependency { key, on_body })
       place += 1
     }
     stamp := take_hash(mut _reader)!
@@ -688,9 +693,9 @@ fn parse_file(
   mut checks: List[Check] = []
   mut hashes: List[EntryHashes] = []
   for entry in header.entries {
-    mut dependencies: List[Key] = []
-    for index in entry.dependencies {
-      mut dependencies.push(key_at(keys, index, start)!)
+    mut dependencies: List[Dependency] = []
+    for relied in entry.dependencies {
+      mut dependencies.push(Dependency { key: key_at(keys, relied.key, start)!, on_body: relied.on_body })
     }
     mut checks.push(Check { dependencies, stamp: entry.stamp })
     mut hashes.push(

@@ -1,6 +1,6 @@
 //! Files and folders (SPEC.md 13.1), over the runtime.
 
-use core.runtime.{word_of, owned_of, int_word, runtime_read_file, runtime_write_file, runtime_last_error, runtime_list_folder, runtime_folder_entry, runtime_is_folder, runtime_file_exists, runtime_make_folder, runtime_text_new, runtime_text_address, runtime_store_byte}
+use core.runtime.{word_of, owned_of, int_word, runtime_read_file, runtime_write_file, runtime_last_error, runtime_list_folder, runtime_folder_entry, runtime_is_folder, runtime_file_exists, runtime_make_folder, runtime_remove_file, runtime_rename_file, runtime_text_new, runtime_text_address, runtime_store_byte}
 
 use io.{IoError}
 
@@ -16,6 +16,10 @@ pub trait Files: Capability {
   fn is_folder(self, _path: String) -> Bool
   /// Whether something is at a path.
   fn exists(self, _path: String) -> Bool
+  /// Removes the file at a path.
+  fn remove(self, _path: String) -> () ! IoError
+  /// Puts the file at a path in another's place, in one step.
+  fn rename(self, _from: String, _to: String) -> () ! IoError
   /// Makes the folder at a path, and the missing ones above it.
   fn make_folder(self, _path: String) -> () ! IoError
   /// The whole file at a path, as bytes.
@@ -67,6 +71,20 @@ impl Files for Disk {
   }
   fn exists(self, _path: String) -> Bool {
     runtime_file_exists(word_of(_path)) == 1
+  }
+  fn remove(self, _path: String) -> () ! IoError {
+    if runtime_remove_file(word_of(_path)) == 0 {
+      Err(last_failure())
+    } else {
+      Ok(())
+    }
+  }
+  fn rename(self, _from: String, _to: String) -> () ! IoError {
+    if runtime_rename_file(word_of(_from), word_of(_to)) == 0 {
+      Err(last_failure())
+    } else {
+      Ok(())
+    }
   }
   fn make_folder(self, _path: String) -> () ! IoError {
     if runtime_make_folder(word_of(_path)) == 0 {

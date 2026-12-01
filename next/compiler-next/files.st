@@ -22,10 +22,10 @@ pub type SourceModule = {
 pub fn read_package(
   _folder: String,
   _name: Option[String],
-  cap files: Files,
+  cap disk: Files,
 ) -> Result[SourcePackage, String] {
   package := _name or {
-    match files.read(_folder + "/strata.toml") {
+    match disk.read(_folder + "/strata.toml") {
       Ok(toml) => package_name(toml) or {
         return _folder + "/strata.toml: no `name = \"…\"`"
       },
@@ -33,7 +33,7 @@ pub fn read_package(
     }
   }
   mut modules: List[SourceModule] = []
-  match read_folder(package, _folder, [], 16, mut modules, cap files) {
+  match read_folder(package, _folder, [], 16, mut modules, cap disk) {
     Ok(_) => SourcePackage { name: package, modules },
     Err(problem) => problem,
   }
@@ -84,9 +84,9 @@ fn read_folder(
   _inside: List[String],
   _depth: Int,
   mut _modules: List[SourceModule],
-  cap files: Files,
+  cap disk: Files,
 ) -> Result[(), String] {
-  names := files.list(_folder) except problem {
+  names := disk.list(_folder) except problem {
     return _folder + ": " + problem.message
   }
   for name in names {
@@ -94,22 +94,22 @@ fn read_folder(
     if starts_with(name, ".") {
       continue
     }
-    if files.is_folder(file) {
-      if _depth > 0 && !files.exists(file + "/strata.toml") {
+    if disk.is_folder(file) {
+      if _depth > 0 && !disk.exists(file + "/strata.toml") {
         match read_folder(
           _package,
           file,
           _inside + [name],
           _depth - 1,
           mut _modules,
-          cap files,
+          cap disk,
         ) {
           Ok(_) => (),
           Err(problem) => return problem,
         }
       }
     } else if ends_with(name, ".st") {
-      match files.read(file) {
+      match disk.read(file) {
         Ok(text) => {
           place := module_place(_inside + [slice(name, 0, byte_len(name) - 3)])
           mut _modules.push(
