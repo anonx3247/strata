@@ -1,5 +1,4 @@
 # The tests of this package that fail today (GAPS.md says why). check.sh
 # fails when the failing tests are not exactly these.
 parse_tests.definitions
-parse_tests.statements
 print_round_trip.the_round_trip_laws_hold_for_what_elaborates_of_the_new_compilers_elaboration
