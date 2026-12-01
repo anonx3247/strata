@@ -29,6 +29,8 @@ Every command takes `--json`: what it says goes to standard output as JSON objec
 - A problem, from any command: `{"file": F, "line": N, "column": N, "message": M}`, or `{"message": M}` when it has no place.
 - `check`: `{"package": NAME, "modules": N, "stored": N, "checked_again": N}`, or its problems.
 - `view`: one object for each definition, `{"module": M, "name": NAME, "kind": K, "public": BOOL}`, with `"text": TEXT` at level 1 and 2. `kind` is `fn`, `type`, `trait`, `impl`, `let`, `law`, `test`, `extern` or `conflict`.
+- `holes`: for each hole `{"module": M, "definition": NAME, "hole": NAME, "choices": N, "goal": TYPE, "scope": [{"name": NAME, "type": TYPE}…], "interface": TEXT}` (`hole` is empty and `choices` is the number of sides for a merge conflict).
+- `doc`: for a module `{"module": M, "doc": [LINE…]}`, then for each public definition `{"module": M, "name": NAME, "kind": K, "public": BOOL, "doc": [LINE…], "interface": TEXT}`; for one definition the same object with `"laws": [{"module": M, "name": NAME, "text": TEXT}…]` and `"tests": […]`, those that mention it.
 - `edit`, `store`: `{"written": [FILE…], "removed": [PLACE…], "checked_again": [MODULE…]}`, or the problems that refused it.
 - `build`: `{"built": FILE}`, or its problems. `run` says nothing of its own when the program is built: the output is the program's.
 - `test`: for each test `{"test": NAME, "description": LINE, "verdict": "ok"|"failed"|"skipped", "output": [LINE…]}`, then `{"passed": N, "failed": N, "skipped": N}`.
