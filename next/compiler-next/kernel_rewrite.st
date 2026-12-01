@@ -141,44 +141,91 @@ fn instance(_pattern: Pattern, _subject: Term) -> Option[List[Term]] {
   Some(arguments)
 }
 
-/// The first place in `term` where `pattern` applies, largest terms first: the arguments it applies at. `depth` counts the binders of `term` passed.
-fn found(_pattern: Pattern, _term: Term, _depth: Natural) -> Option[List[Term]] {
-  here := match lowered(_term, _depth, 0) {
-    Some(subject) => instance(_pattern, subject),
-    None => None,
+/// The head of an application and how many arguments it has, without building them.
+fn head_and_count(_term: Term) -> (Term, Int) {
+  mut current := _term
+  mut count := 0
+  mut going := true
+  while going {
+    match current {
+      Apply { function, .. } => {
+        current = function
+        count += 1
+      },
+      _ => {
+        going = false
+      },
+    }
+  }
+  (current, count)
+}
+
+/// Whether `term` may be an instance of a pattern with the head `head` applied `count` times: a pattern headed by a variable may match anything.
+fn may_match(_head: Term, _count: Int, _term: Term) -> Bool {
+  match _head {
+    Variable(_) => true,
+    _ => {
+      (head, count) := head_and_count(_term)
+      count == _count && head == _head
+    },
+  }
+}
+
+/// The first place in `term` where `pattern` applies, largest terms first: the arguments it applies at. `depth` counts the binders of `term` passed; `head` and `count` are the pattern's left side's.
+fn found_at(_pattern: Pattern, _head: Term, _count: Int, _term: Term, _depth: Natural) -> Option[List[Term]] {
+  here := if !may_match(_head, _count, _term) {
+    None
+  } else if _depth == 0 {
+    instance(_pattern, _term)
+  } else {
+    match lowered(_term, _depth, 0) {
+      Some(subject) => instance(_pattern, subject),
+      None => None,
+    }
   }
   if here is Some {
     return here
   }
   match _term {
     Pi { domain, body } => {
-      inside := found(_pattern, domain, _depth)
+      inside := found_at(_pattern, _head, _count, domain, _depth)
       if inside is Some {
         return inside
       }
-      found(_pattern, body, _depth + 1)
+      found_at(_pattern, _head, _count, body, _depth + 1)
     },
     Lambda { domain, body } => {
-      inside := found(_pattern, domain, _depth)
+      inside := found_at(_pattern, _head, _count, domain, _depth)
       if inside is Some {
         return inside
       }
-      found(_pattern, body, _depth + 1)
+      found_at(_pattern, _head, _count, body, _depth + 1)
     },
     Apply { function, argument } => {
-      inside := found(_pattern, function, _depth)
+      inside := found_at(_pattern, _head, _count, function, _depth)
       if inside is Some {
         return inside
       }
-      found(_pattern, argument, _depth)
+      found_at(_pattern, _head, _count, argument, _depth)
     },
     _ => None,
   }
 }
 
+/// The first place in `term` where `pattern` applies, largest terms first: the arguments it applies at.
+fn found(_pattern: Pattern, _term: Term, _depth: Natural) -> Option[List[Term]] {
+  (head, count) := head_and_count(_pattern.left)
+  found_at(_pattern, head, count, _term, _depth)
+}
+
 /// `term` under one more binder, with every occurrence of `target` replaced by that binder's variable.
 pub fn abstracted(_term: Term, _target: Term, _depth: Natural) -> Term {
-  if _term == lift(_target, _depth, 0) {
+  abstracted_at(_term, lift(_target, _depth, 0), _depth)
+}
+
+/// `abstracted`, with `lifted` the target as it reads under the `depth` binders passed.
+fn abstracted_at(_term: Term, _lifted: Term, _depth: Natural) -> Term {
+  if _term == _lifted {
     return Variable(_depth)
   }
   match _term {
@@ -187,9 +234,9 @@ pub fn abstracted(_term: Term, _target: Term, _depth: Natural) -> Term {
     } else {
       _term
     },
-    Pi { domain, body } => Pi { domain: abstracted(domain, _target, _depth), body: abstracted(body, _target, _depth + 1) },
-    Lambda { domain, body } => Lambda { domain: abstracted(domain, _target, _depth), body: abstracted(body, _target, _depth + 1) },
-    Apply { function, argument } => Apply { function: abstracted(function, _target, _depth), argument: abstracted(argument, _target, _depth) },
+    Pi { domain, body } => Pi { domain: abstracted_at(domain, _lifted, _depth), body: abstracted_at(body, lift(_lifted, 1, 0), _depth + 1) },
+    Lambda { domain, body } => Lambda { domain: abstracted_at(domain, _lifted, _depth), body: abstracted_at(body, lift(_lifted, 1, 0), _depth + 1) },
+    Apply { function, argument } => Apply { function: abstracted_at(function, _lifted, _depth), argument: abstracted_at(argument, _lifted, _depth) },
     _ => _term,
   }
 }
