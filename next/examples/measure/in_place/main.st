@@ -54,7 +54,7 @@ fn main(cap console: Console, cap process: Process) {
   if what == "dict" {
     mut seen: Dict[Int, Int] = Dict {}
     for step in 0..steps {
-      mut seen.insert(step % 1000, step)
+      mut seen.insert(key: step % 1000, value: step)
     }
     console.print(f"dict: {len(seen)} keys")
   }

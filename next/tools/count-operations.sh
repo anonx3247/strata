@@ -6,7 +6,9 @@
 # beside the program. Its `strata.dup` and `strata.drop` are rewritten to count
 # each call on a block (a word that is no block's address is not counted), the
 # text is linked with the runtime, and the program is run with STRATA_COUNTS=1:
-# it says the dups, the drops and the blocks allocated when it ends.
+# it says the dups, the drops and the blocks allocated when it ends, then the
+# routines whose code dups and drops most and the release routines the drops
+# name most (one operation in 61 is charged to its routine).
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 text=$1; shift
@@ -14,12 +16,18 @@ counted="${text%.ll}.counted.ll"
 python3 - "$text" "$counted" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
-for name in ("dup", "drop"):
-    at = s.index("define internal void @strata.%s(" % name)
-    start = s.index("counted:\n", at) + len("counted:\n")
-    s = s[:start] + "  %%n = load i64, ptr @strata_counted_%ss\n  %%n1 = add i64 %%n, 1\n  store i64 %%n1, ptr @strata_counted_%ss\n" % (name, name) + s[start:]
-s = s.replace("declare void @strata_start(i32, ptr)", "@strata_counted_dups = external global i64\n@strata_counted_drops = external global i64\ndeclare void @strata_start(i32, ptr)", 1)
+at = s.index("define internal void @strata.dup(")
+start = s.index("counted:\n", at) + len("counted:\n")
+s = s[:start] + "  call void @strata_count_dup()\n" + s[start:]
+at = s.index("define internal void @strata.drop(")
+start = s.index("counted:\n", at) + len("counted:\n")
+s = s[:start] + "  %r = ptrtoint ptr %release to i64\n  call void @strata_count_drop(i64 %r)\n" + s[start:]
+# a frame record in each, so that the routine the operation is in can be found
+s = s.replace("define internal void @strata.dup(i64 %v) noinline {", "define internal void @strata.dup(i64 %v) noinline \"frame-pointer\"=\"all\" {", 1)
+s = s.replace("define internal void @strata.drop(i64 %v, ptr %release) noinline {", "define internal void @strata.drop(i64 %v, ptr %release) noinline \"frame-pointer\"=\"all\" {", 1)
+s = s.replace("declare void @strata_start(i32, ptr)", "declare void @strata_count_dup()\ndeclare void @strata_count_drop(i64)\ndeclare void @strata_start(i32, ptr)", 1)
 open(sys.argv[2], "w").write(s)
 PY
 clang -O1 -Wno-override-module -o "${text%.ll}.counted" "$counted" "$root/next/runtime/runtime.c" || exit 1
+[ "${COUNT_BUILD_ONLY:-}" = 1 ] && exit 0
 STRATA_COUNTS=1 "${text%.ll}.counted" "$@"
