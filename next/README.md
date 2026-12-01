@@ -22,6 +22,10 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
 
 - `tools/store-sources.sh [--in-place] [--edit-back N] PACKAGE…` converts packages from `.st` text to module files and proves the conversion: each is stored by one `next store --seed '' --remove-text` (all or nothing), no text is left, `check` and `check --full` pass from the files, each program among them builds to the LLVM text it built to from text, and `view` of each module given back to `edit` leaves every file the same bytes. Without `--in-place` it works on copies in `next/target/store-sources` and changes nothing given. The compiler reads a module's `NAME.strata` when there is one and `NAME.st` otherwise, so `tools/bootstrap.sh` builds from whichever the package holds. `tools/check.sh store` runs it on copies of `core`, `std` and `compiler-next`, then runs five edits of one module at once: none is lost.
 
+- Reading the sources: `next view FOLDER --split DIR` writes every module of the package as a text file under DIR (one load; for searching with text tools; nothing reads the files back). `next view FOLDER MODULE` prints one module and loads the package each time.
+- `tools/check.sh` with no part named leaves out `store`, which reads every module of core, std and the compiler again from its printed text (minutes): run `tools/check.sh store` at a level's milestone.
+- After a merge, `next check` reads again each stored module whose stamp no longer holds and every stored module that uses one of those (a module read again is elaborated anew, so what uses it is too), and names a reference to an id its module does not hold (files stored apart on two branches).
+
 ## `--json`
 
 Every command takes `--json`: what it says goes to standard output as JSON objects, one a line. The exit code is the same with or without it. A mistake in the command line itself (exit 2) is text on standard error.
@@ -29,6 +33,8 @@ Every command takes `--json`: what it says goes to standard output as JSON objec
 - A problem, from any command: `{"file": F, "line": N, "column": N, "message": M}`, or `{"message": M}` when it has no place.
 - `check`: `{"package": NAME, "modules": N, "stored": N, "checked_again": N}`, or its problems.
 - `view`: one object for each definition, `{"module": M, "name": NAME, "kind": K, "public": BOOL}`, with `"text": TEXT` at level 1 and 2. `kind` is `fn`, `type`, `trait`, `impl`, `let`, `law`, `test`, `extern` or `conflict`.
+- `holes`: for each hole `{"module": M, "definition": NAME, "hole": NAME, "choices": N, "goal": TYPE, "scope": [{"name": NAME, "type": TYPE}…], "interface": TEXT}` (`hole` is empty and `choices` is the number of sides for a merge conflict).
+- `doc`: for a module `{"module": M, "doc": [LINE…]}`, then for each public definition `{"module": M, "name": NAME, "kind": K, "public": BOOL, "doc": [LINE…], "interface": TEXT}`; for one definition the same object with `"laws": [{"module": M, "name": NAME, "text": TEXT}…]` and `"tests": […]`, those that mention it.
 - `edit`, `store`: `{"written": [FILE…], "removed": [PLACE…], "checked_again": [MODULE…]}`, or the problems that refused it.
 - `build`: `{"built": FILE}`, or its problems. `run` says nothing of its own when the program is built: the output is the program's.
 - `test`: for each test `{"test": NAME, "description": LINE, "verdict": "ok"|"failed"|"skipped", "output": [LINE…]}`, then `{"passed": N, "failed": N, "skipped": N}`.
