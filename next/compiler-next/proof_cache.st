@@ -368,7 +368,7 @@ pub fn save(folder: String, cache: ProofCache) -> Result[(), String] {
   for byte in encode(cache) {
     mut bytes.push(u8(byte) except 0)
   }
-  write_bytes(path: folder + "/strata.proofs", bytes)
+  write_bytes(path: folder + "/strata.proofs", contents: bytes)
 }
 
 /// The entry kept for a definition's node.

@@ -266,6 +266,7 @@ use patterns.{
 use state.{
   FrozenName,
   Linear,
+  Lent,
   require_no_leading_underscore,
   State,
   LocalBinding,
@@ -862,20 +863,16 @@ fn impls_taking(
               mut operand_place := operands.len() - 1
               mut fitted := true
               while operand_place >= 0 {
-                wanted := if operand_place == 0 && info.has_self {
-                  Some(
-                    substitute(
-                      declared: implementation.target,
-                      arguments: backwards,
-                    ),
+                wanted: Option[Type] = if operand_place == 0 && info.has_self {
+                  substitute(
+                    declared: implementation.target,
+                    arguments: backwards,
                   )
                 } else {
                   match info.parameters.get(operand_place) {
-                    Some(parameter) => Some(
-                      substitute(
-                        declared: parameter.type_,
-                        arguments: backwards,
-                      ),
+                    Some(parameter) => substitute(
+                      declared: parameter.type_,
+                      arguments: backwards,
                     ),
                     None => None,
                   }
@@ -1287,7 +1284,8 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
       mut index := 0
       for generic in state.generics {
         if generic.name == name {
-          form := if generic.binder >= 0 && generic.binder < 4294967296 {
+          form: tree.ExpressionForm = if generic.binder >= 0
+            && generic.binder < 4294967296 {
             Local { binder: generic.binder }
           } else {
             Hole { choices: [] }
@@ -2156,7 +2154,7 @@ fn infer_form(
           message: "`break` leaves more loops than enclose it",
         )
       }
-      form := if loops >= 0 {
+      form: tree.ExpressionForm = if loops >= 0 {
         Break { loops }
       } else {
         Continue
@@ -2320,8 +2318,12 @@ fn local_value(
   if binding.task < state.task_depth {
     captured_by_task(mut state, position, binding)
   }
+  if binding.capability {
+    capability_used(mut state, position, binding)
+  }
   used_linear(mut state, position, binding)
-  form := if binding.binder >= 0 && binding.binder < 4294967296 {
+  form: tree.ExpressionForm = if binding.binder >= 0
+    && binding.binder < 4294967296 {
     Local { binder: binding.binder }
   } else {
     Hole { choices: [] }
@@ -2405,7 +2407,7 @@ fn global_value(
       Some(member) => {
         arguments := member_arguments(mut state, member, expected)
         own := TypeNamed { key, arguments }
-        declared := match member.payload {
+        declared: Type = match member.payload {
           AtomPayload => own,
           WrapperPayload { inner } => TypeFunction {
             parameters: [
@@ -3284,11 +3286,13 @@ fn call_function(
             },
             None => (),
           }
+          mut state.argument_lambda = argument.value.form is WrittenLambda { .. }
           checked := check(
             mut state,
             written: argument.value,
             expected: declared,
           )
+          mut state.argument_lambda = false
           if argument.mark == MarkedMove {
             moved(mut state, position: argument.position, value: argument.value)
           }
@@ -5496,6 +5500,13 @@ fn lambda(
   saved_result := state.result
   saved_loops := state.loops
   returned := wanted_result or variable(mut state)
+  as_argument := state.argument_lambda
+  saved_lambda_scopes := state.lambda_scopes
+  saved_lambda_spawns := state.lambda_spawns
+  outer_depth := state.lambda_depth
+  mut state.argument_lambda = false
+  mut state.lambda_scopes = state.scopes
+  mut state.lambda_spawns = false
   mut state.lambda_depth += 1
   mut state.result = Some(returned)
   mut state.loops = 0
@@ -5603,6 +5614,17 @@ fn lambda(
   mut state.lambda_depth -= 1
   mut state.result = saved_result
   mut state.loops = saved_loops
+  spawns_outward := state.lambda_spawns
+  if spawns_outward && !as_argument {
+    report(
+      mut state,
+      position,
+      message: "a lambda that spawns into the scope around it can't leave that scope: it is written as an argument of a call (bound to a name: not built yet)",
+    )
+  }
+  mut state.lambda_scopes = saved_lambda_scopes
+  mut state.lambda_spawns = saved_lambda_spawns
+    || spawns_outward && outer_depth > 0 && saved_lambda_scopes == state.scopes
   whole := TypeFunction { parameters: declared, result: value.type_ }
   Typed {
     expression: make(
@@ -5717,7 +5739,7 @@ fn synthesized(mut state: State, position: Int, declared: Type) -> Expression {
         Some(generic) => generic.binder,
         None => 0,
       }
-      form := if binder >= 0 && binder < 4294967296 {
+      form: tree.ExpressionForm = if binder >= 0 && binder < 4294967296 {
         Local { binder }
       } else {
         Hole { choices: [] }
@@ -6791,7 +6813,7 @@ fn pattern_node(
       for binding in first_bound {
         mut state.locals.push(binding)
       }
-      whole := if matched.len() == 1 {
+      whole: Type = if matched.len() == 1 {
         matched.get(0) or expected
       } else if matched.all(
         one -> declaring_sum(
@@ -7103,6 +7125,7 @@ fn assignment(
           message: f"a lambda can't assign `{binding.name}`, which it captures",
         )
       }
+      stored_outside(mut state, position, binding)
     },
     None => report(
       mut state,
@@ -7145,7 +7168,8 @@ fn assignment(
       }
       match root {
         Some(binding) => {
-          form := if binding.binder >= 0 && binding.binder < 4294967296 {
+          form: tree.ExpressionForm = if binding.binder >= 0
+            && binding.binder < 4294967296 {
             Local { binder: binding.binder }
           } else {
             Hole { choices: [] }
@@ -7570,6 +7594,10 @@ fn conditional(
     first: first.type_,
     second: second.type_,
   )
+  if expected is None {
+    widen(mut state, branch: first_value, declared)
+    widen(mut state, branch: second_value, declared)
+  }
   first_leaves := is_never(state, declared: first.type_)
   second_leaves := is_never(state, declared: second.type_)
   mut linear_ends: List[List[Linear]] = []
@@ -7816,7 +7844,7 @@ fn matching(
       ),
       None => (),
     }
-    stored_condition := match arm.condition {
+    stored_condition: Option[Expression] = match arm.condition {
       Some(condition_written) => {
         saved := state.it_type
         if arm.pattern is None {
@@ -7825,7 +7853,7 @@ fn matching(
         tested := condition(mut state, written: condition_written)
         mut state.it_type = saved
         conditions = true
-        Some(tested.expression)
+        tested.expression
       },
       None => {
         mut rows.push(found.shape)
@@ -7897,6 +7925,11 @@ fn matching(
     }
   }
   whole := declared or never(state)
+  if expected is None {
+    for arm in stored {
+      widen(mut state, branch: arm.body, declared: whole)
+    }
+  }
   mut state.exit_facts = []
   Typed {
     expression: make(
@@ -7914,7 +7947,7 @@ fn matching(
 }
 
 /// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.
-fn type_holds(state: State, declared: Type, key: Key) -> Bool {
+pub fn type_holds(state: State, declared: Type, key: Key) -> Bool {
   mut seen: List[Key] = []
   holds_key(state, declared, key, mut seen)
 }
@@ -8025,6 +8058,13 @@ fn scope_block(
   }
   declared := expected or typed.type_
   mut state.scopes -= 1
+  mut still_lent: List[Lent] = []
+  for entry in state.lent {
+    if entry.scopes <= state.scopes {
+      mut still_lent.push(entry)
+    }
+  }
+  mut state.lent = still_lent
   if type_holds(state, declared, key: state.core.task) {
     report(
       mut state,
@@ -8055,7 +8095,11 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   mut state.loops = 0
   mut state.arenas = 0
   mut state.task_depth += 1
+  saved_task := state.current_task
+  mut state.task_serial += 1
+  mut state.current_task = state.task_serial
   given := infer(mut state, written: task, expected: None)
+  mut state.current_task = saved_task
   typed := if unify(mut state, left: returned, right: given.type_) {
     given
   } else {
@@ -8119,6 +8163,9 @@ fn spawned(
       message: "`spawn` is written inside a `scope` block of the same function, so that the task ends before the call does",
     )
   }
+  if state.lambda_depth > 0 && state.scopes == state.lambda_scopes {
+    mut state.lambda_spawns = true
+  }
   size_type := named(state.core.int)
   place_type := named(state.core.placement)
   stack_ := match stack {
@@ -8130,7 +8177,7 @@ fn spawned(
     None => None,
   }
   body := task_body(mut state, task)
-  result := if is_supervised {
+  result: Type = if is_supervised {
     TypeNamed {
       key: state.core.result,
       arguments: [body.type_, named(state.core.panic_type)],
@@ -8355,7 +8402,7 @@ fn raced(
         message: "a clock's `after` binds nothing",
       )
     }
-    bound := if arm.supervised_ {
+    bound: Type = if arm.supervised_ {
       TypeNamed {
         key: state.core.result,
         arguments: [task.type_, named(state.core.panic_type)],
@@ -8749,6 +8796,19 @@ fn after_call(
     None => false,
   }
   if stores {
+    match values.get(0) {
+      Some(first) => match first.value.form {
+        Local { binder } => {
+          for binding in state.locals {
+            if binding.binder == binder && !binding.narrowing {
+              stored_outside(mut state, position, binding)
+            }
+          }
+        },
+        _ => (),
+      },
+      None => (),
+    }
     for stored_value in values.drop(1) {
       match stored_value.value.form {
         Local { binder } => give_up(mut state, binder, position),
@@ -8961,8 +9021,8 @@ fn has_zero(state: State, declared: Type, depth: Int) -> Bool {
         return true
       }
       if key == keys.result {
-        success := arguments.get(0) or whole
-        failure := arguments.get(1) or whole
+        success: Type = arguments.get(0) or whole
+        failure: Type = arguments.get(1) or whole
         return has_zero(state, declared: success, depth: depth + 1)
           || has_empty_member(state, declared: failure)
       }
@@ -9212,5 +9272,130 @@ fn loop_closed(
       },
       _ => (),
     }
+  }
+}
+
+/// A task's handle can't be stored in a value made outside its scope (SPEC.md 9.1): a variable bound outside the innermost `scope` block that holds a `Task` is not changed inside it.
+fn stored_outside(mut state: State, position: Int, binding: LocalBinding) {
+  if binding.scopes < state.scopes
+    && type_holds(state, declared: binding.type_, key: state.core.task) {
+    report(
+      mut state,
+      position,
+      message: f"a task's handle can't be stored outside its scope: `{binding.name}` holds a `Task` and was made outside this `scope`",
+    )
+  }
+}
+
+/// Whether a capability changes state of its own (SPEC.md 6.9): one of the methods of its trait, or of a capability trait its type implements, takes `mut self`.
+fn changes_own_state(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, arguments } => {
+      if key == state.core.option || key == state.core.result {
+        return arguments.any(
+          argument -> changes_own_state(state, declared: argument),
+        )
+      }
+      mut traits := [key]
+      for implementation in state.world.impls {
+        match implementation.trait_ {
+          Some(implemented) => match implementation.target {
+            TypeNamed { key: target_key, .. } => if target_key == key
+              && !traits.contains(implemented) {
+              mut traits.push(implemented)
+            },
+            _ => (),
+          },
+          None => (),
+        }
+      }
+      mut place := 0
+      while place < traits.len() {
+        current := traits.get(place) or key
+        match state.world.traits.get(current) {
+          Some(info) => {
+            for method in info.methods {
+              match state.world.functions.get(method.key) {
+                Some(function) => match function.parameters.get(0) {
+                  Some(first) => if first.mode == Mutable {
+                    return true
+                  },
+                  None => (),
+                },
+                None => (),
+              }
+            }
+            for parent in info.supertraits {
+              if !traits.contains(parent) {
+                mut traits.push(parent)
+              }
+            }
+          },
+          None => (),
+        }
+        place += 1
+      }
+      false
+    },
+    TypeRecord { fields, .. } => fields.any(
+      field -> changes_own_state(state, declared: field.type_),
+    ),
+    _ => false,
+  }
+}
+
+/// A use of a capability (SPEC.md 6.9, capabilities and tasks): one that changes state of its own is lent to the first task of a scope that uses it, and nothing else uses it until that scope ends.
+fn capability_used(mut state: State, position: Int, binding: LocalBinding) {
+  if !changes_own_state(state, declared: binding.type_) {
+    return
+  }
+  for entry in state.lent {
+    if entry.binder == binding.binder {
+      if entry.task != state.current_task {
+        report(
+          mut state,
+          position,
+          message: f"`{binding.name}` is lent to a task: a capability that changes state of its own is used by one task at a time, here until the task's scope ends (until the task is awaited: not built yet)",
+        )
+      }
+      return
+    }
+  }
+  if binding.task < state.task_depth {
+    mut state.lent.push(
+      Lent {
+        binder: binding.binder,
+        task: state.current_task,
+        scopes: state.scopes,
+      },
+    )
+  }
+}
+
+/// Gives a branch the type of its `if` or `match`, as it has when that type is written: the branch's block, and the branches inside it. A branch that leaves keeps `Never`.
+fn widen(mut state: State, branch: Expression, declared: Type) {
+  inner := match branch.form {
+    Block { result, .. } => [result],
+    If { then, otherwise, .. } => [then, otherwise],
+    Match { arms, .. } => [arm.body for arm in arms],
+    _ => return,
+  }
+  match branch.type_ {
+    Some(placeholder) => match placeholder.form {
+      tree.Atom { id } => {
+        place := id - 1
+        own := state.slots.get(place) or return
+        if is_never(state, declared: own) {
+          return
+        }
+        mut state.slots[place] = declared
+        ()
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  for each in inner {
+    widen(mut state, branch: each, declared)
   }
 }

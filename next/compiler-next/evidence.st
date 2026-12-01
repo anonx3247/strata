@@ -209,7 +209,7 @@ fn parse_proof_cache(_bytes: List[Int]) -> Result[ProofCache, DecodeError] {
     stamp := take_hash(mut cursor)!
     node := take_node(mut cursor)!
     position := take(mut cursor)!
-    verdict := if position == 0 {
+    verdict: Verdict = if position == 0 {
       Proven
     } else if position == 1 {
       ProvenIfItEnds
