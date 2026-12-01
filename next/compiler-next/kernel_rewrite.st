@@ -572,7 +572,7 @@ fn matched(
       }
       value := lowered(term: subject, depth: inner, inner: 0)?
       match bindings[index - inner] {
-        Some(bound) => if bound == value {
+        Some(bound) => if same_term(bound, value) {
           bindings
         } else {
           None
@@ -701,7 +701,7 @@ fn applied_to_binder(
   body := lowered(term: opened, depth: inner, inner: 1)?
   value := Lambda { domain, body }
   match bindings[index - inner] {
-    Some(bound) => if bound == value {
+    Some(bound) => if same_term(bound, value) {
       bindings
     } else {
       None
@@ -797,7 +797,7 @@ fn discharged(
         }
         mut chosen: Option[Term] = None
         for hypothesis in hypotheses {
-          if chosen is None && hypothesis.0 == wanted {
+          if chosen is None && same_term(hypothesis.0, wanted) {
             chosen = Some(hypothesis.1)
           }
         }
@@ -806,6 +806,28 @@ fn discharged(
     }
   }
   arguments
+}
+
+/// Whether two terms are the same, an application's argument compared before its function: two calls that differ in their last argument are told apart without reading what they share.
+fn same_term(_left: Term, _right: Term) -> Bool {
+  match _left {
+    Apply { function, argument } => match _right {
+      Apply { function: other_function, argument: other_argument } => same_term(argument, other_argument)
+        && same_term(function, other_function),
+      _ => false,
+    },
+    Lambda { domain, body } => match _right {
+      Lambda { domain: other_domain, body: other_body } => same_term(body, other_body)
+        && same_term(domain, other_domain),
+      _ => false,
+    },
+    Pi { domain, body } => match _right {
+      Pi { domain: other_domain, body: other_body } => same_term(body, other_body)
+        && same_term(domain, other_domain),
+      _ => false,
+    },
+    _ => _left == _right,
+  }
 }
 
 /// The head of an application and how many arguments it has, without building them.
@@ -911,7 +933,7 @@ fn abstracted_at(
     place := lifted.len()
     mut lifted.push(lift(term: target, amount: place, cutoff: 0))
   }
-  if term == lifted[depth] {
+  if same_term(term, lifted[depth]) {
     return Variable(depth)
   }
   match term {
@@ -1166,7 +1188,7 @@ pub fn rewrite_with(
   ) except error { return refused_goal(library, step: "simplify", goal, error) }
   match equality_sides(normal) {
     Some(sides) => {
-      if sides.1 == sides.2 {
+      if same_term(sides.1, sides.2) {
         return Ok(None)
       }
       body := abstracted(term: statement, target: sides.1, depth: 0)
@@ -1177,7 +1199,7 @@ pub fn rewrite_with(
       ) except error {
         return refused_goal(library, step: "simplify", goal, error)
       }
-      if next == statement {
+      if same_term(next, statement) {
         return Ok(None)
       }
       Ok(

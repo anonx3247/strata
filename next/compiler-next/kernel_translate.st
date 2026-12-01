@@ -2072,6 +2072,29 @@ fn value_inside(
         }
         mut arms.push(NamedArm { names, body: chosen })
       }
+      if items.len() == 0 {
+        projection := f"{info.name}.{wanted}"
+        if !t.functions.contains(projection) {
+          library := with_definition(
+            library: t.library,
+            name: projection,
+            statement: implies(condition: domain, conclusion: result),
+            value: function_of(
+              binders: [("projected", domain)],
+              body: MatchOn {
+                inductive: info.name,
+                parameters: [],
+                motive: function_of(binders: [("_", domain)], body: result),
+                subject: Name("projected"),
+                arms,
+              },
+            ),
+          )!
+          mut t.library = library
+          mut t.functions.insert(key: projection, value: projection)
+        }
+        return call(function: projection, arguments: [subject])
+      }
       MatchOn {
         inductive: info.name,
         parameters: items,
