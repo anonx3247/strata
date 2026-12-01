@@ -511,8 +511,6 @@ pub fn runtime_read_line() -> s64 {
   strata_read_line()
 }
 
-// Tasks (SPEC.md 9, 10.3 to 10.5): the runtime's side is next/runtime/tasks.c. None of these is `blocking`: a wait of the runtime is a park of the running task (9.11), never a call on a helper thread.
-
 extern c fn strata_task_carriers() -> s64
   ensures it >= 1
 

@@ -1,4 +1,4 @@
-//! Ownership asked for (SPEC.md 10.7, to try; 12.9), and the laws of memory (10.8).
+//! Ownership asked for (SPEC.md 10.7, to try; 12.9), and the laws of memory (10.8) over `run_model`: stated. The runtime keeps them by giving each task a heap of its own, a value that crosses as blocks copied for the task that takes it, and frozen blocks a count that is never changed; the examples run with every freed block poisoned and no block left at the end.
 
 use run_model.{Run, Time, Block, ArenaId, counting_thread, reachable, freed, reaches, points_to, inside, is_frozen, is_static, count_at, held_by_arena}
 
@@ -16,8 +16,6 @@ impl[T] Owned[T] {
     self.value
   }
 }
-
-// The laws of memory (SPEC.md 10.8), over `run_model`: stated. The runtime keeps them by giving each task a heap of its own, a value that crosses as blocks copied for the task that takes it, and frozen blocks a count that is never changed; the examples run with every freed block poisoned and no block left at the end.
 
 /// No block is counted by two threads.
 law blocks_one_counter(run: Run, counted: Block, at: Time, later: Time)

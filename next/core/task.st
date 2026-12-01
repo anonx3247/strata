@@ -1,4 +1,4 @@
-//! Tasks (SPEC.md 9.1, 9.2, 9.9, 12.8), over the runtime's tasks.
+//! Tasks (SPEC.md 9.1, 9.2, 9.9, 12.8), over the runtime's tasks, and the laws of tasks (9.16) over `run_model`: stated, and tested on the C runtime by next/runtime/tests, plain, under the sanitizers and under the seeded scheduler.
 
 use runtime.{word_of, value_of, int_word, int_of, runtime_task_carriers, runtime_task_await}
 
@@ -71,8 +71,6 @@ pub fn succeeded[T](_value: T) -> Result[T, Panic] {
 pub fn panicked[T](_message: String, _trace: String) -> Result[T, Panic] {
   Err(panic_of(_message, _trace))
 }
-
-// The laws of tasks (SPEC.md 9.16), over `run_model`: stated, and tested on the C runtime by next/runtime/tests, plain, under the sanitizers and under the seeded scheduler.
 
 /// A scope ends only after every task spawned in it has ended (`strata_scope_end`).
 law scope_waits(run: Run, finished: ScopeId, spawned: TaskId)

@@ -1,4 +1,4 @@
-//! Channels (SPEC.md 9.3, 12.8), over the runtime's channels. An end is a block the runtime makes: a copy for another task is another holder, and the last place to let go of an end closes it.
+//! Channels (SPEC.md 9.3, 12.8), over the runtime's channels. An end is a block the runtime makes: a copy for another task is another holder, and the last place to let go of an end closes it. The laws of channels (9.16) are stated over `run_model` and tested on the C runtime by next/runtime/tests.
 
 use runtime.{word_of, owned_of, int_word, copy_routine_of, runtime_channel_new, runtime_channel_receiver, runtime_channel_send, runtime_channel_receive, runtime_channel_received, runtime_sender_close}
 
@@ -92,8 +92,6 @@ pub fn select_sent(_outcome: s64) -> Result[(), NoReceiver] {
     Err(NoReceiver)
   }
 }
-
-// The laws of channels (SPEC.md 9.16), over `run_model`: stated, and tested on the C runtime by next/runtime/tests.
 
 /// `recv` gives `None` exactly when every copy of the sender is closed and nothing is left.
 law recv_none(run: Run, waited: ChannelId, at: Time)
