@@ -54,6 +54,16 @@ pub type CoreKeys = {
   pub iterable: Key, // `Iterable` and `Iterator`: what `for` goes through
   pub iterator: Key,
   pub hash: OperatorMethod,
+  pub task: Key, // tasks and channels (SPEC.md 12.8)
+  pub panic_type: Key,
+  pub placement: Key,
+  pub sender: Key,
+  pub receiver: Key,
+  pub reply: Key,
+  pub deadline: Key,
+  pub no_receiver: Key,
+  pub resource_close: OperatorMethod, // `Resource.close`: what a value with a duty is closed by
+  pub owned: Key, // `Owned`: a value moved, never copied
   pub add: OperatorMethod,
   pub subtract: OperatorMethod,
   pub multiply: OperatorMethod,
@@ -168,6 +178,52 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     method: "hash",
     mut missing,
   )
+  task := lookup(world: _world, module: "task", name: "Task", mut missing)
+  panic_type := lookup(
+    world: _world,
+    module: "task",
+    name: "Panic",
+    mut missing,
+  )
+  placement := lookup(
+    world: _world,
+    module: "task",
+    name: "Placement",
+    mut missing,
+  )
+  sender := lookup(
+    world: _world,
+    module: "channel",
+    name: "Sender",
+    mut missing,
+  )
+  receiver := lookup(
+    world: _world,
+    module: "channel",
+    name: "Receiver",
+    mut missing,
+  )
+  reply := lookup(world: _world, module: "channel", name: "Reply", mut missing)
+  deadline := lookup(
+    world: _world,
+    module: "channel",
+    name: "Deadline",
+    mut missing,
+  )
+  no_receiver := lookup(
+    world: _world,
+    module: "channel",
+    name: "NoReceiver",
+    mut missing,
+  )
+  resource_close := find_method(
+    world: _world,
+    module: "resource",
+    name: "Resource",
+    method: "close",
+    mut missing,
+  )
+  owned := lookup(world: _world, module: "memory", name: "Owned", mut missing)
   type_of_types := lookup(
     world: _world,
     module: "types",
@@ -427,6 +483,16 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     iterable,
     iterator,
     hash,
+    task,
+    panic_type,
+    placement,
+    sender,
+    receiver,
+    reply,
+    deadline,
+    no_receiver,
+    resource_close,
+    owned,
     add,
     subtract,
     multiply,

@@ -68,6 +68,38 @@ pub type State = {
   pub in_contract: Bool, // true in a contract or a law, where ghost state is read
   pub self_as_it: Bool, // true where `self` is the value a trait's rule or an impl's ghost value is about: an `It` node
   pub used_fields: List[String],
+  pub scopes: Int, // the `scope` blocks, task bodies and arenas open around the code at hand
+  pub task_depth: Int,
+  pub loops_around_task: Int, // the loops open around the innermost task's body, where it was spawned
+  pub arenas: Int,
+  pub frozen_names: List[
+    FrozenName,
+  ], // the names `frozen … as name` binds, each with the scopes open where it was bound
+  pub linear: List[
+    Linear,
+  ], // the values that are closed or moved once: what each path does with them is followed
+  pub lambda_scopes: Int, // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
+  pub lambda_spawns: Bool,
+  pub argument_lambda: Bool,
+  pub task_serial: Int, // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
+  pub current_task: Int,
+  pub lent: List[Lent],
+}
+
+/// A name a `frozen` block binds: it can't leave the block.
+pub type FrozenName = { pub binder: Int, pub scopes: Int }
+
+/// A capability lent to a task: its binder, the task, and the scopes open where the task took it.
+pub type Lent = { pub binder: Int, pub task: Int, pub scopes: Int }
+
+/// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
+pub type Linear = {
+  pub binder: Int,
+  pub name: String,
+  pub duty: Bool,
+  pub gone: Option[Int],
+  pub loops: Int,
+  pub local: Int,
 }
 
 /// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.
@@ -112,6 +144,8 @@ pub type LocalBinding = {
   pub capability: Bool,
   pub depth: Int,
   pub narrowing: Bool,
+  pub task: Int, // how many task bodies and how many `scope` blocks enclosed the binder
+  pub scopes: Int,
 }
 
 /// An integer literal whose type was not known where it stood: checked once
@@ -195,6 +229,18 @@ pub fn new_state(
     in_contract: false,
     self_as_it: false,
     used_fields: [],
+    scopes: 0,
+    task_depth: 0,
+    loops_around_task: 0,
+    arenas: 0,
+    frozen_names: [],
+    linear: [],
+    lambda_scopes: 0,
+    lambda_spawns: false,
+    argument_lambda: false,
+    task_serial: 0,
+    current_task: 0,
+    lent: [],
   }
 }
 
@@ -227,6 +273,18 @@ pub fn begin_definition(mut state: State, id: Id) {
   mut state.in_contract = false
   mut state.self_as_it = false
   mut state.used_fields = []
+  mut state.scopes = 0
+  mut state.task_depth = 0
+  mut state.loops_around_task = 0
+  mut state.arenas = 0
+  mut state.frozen_names = []
+  mut state.linear = []
+  mut state.lambda_scopes = 0
+  mut state.lambda_spawns = false
+  mut state.argument_lambda = false
+  mut state.task_serial = 0
+  mut state.current_task = 0
+  mut state.lent = []
 }
 
 /// Reports something the language has and this compiler does not build yet.
@@ -362,6 +420,8 @@ pub fn bind_local(
     capability,
     depth: state.lambda_depth,
     narrowing: false,
+    task: state.task_depth,
+    scopes: state.scopes,
   }
   mut state.locals.push(value)
 }
