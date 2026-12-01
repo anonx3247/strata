@@ -7073,6 +7073,10 @@ fn conditional(
       second._type,
     )
   }
+  if _expected is None {
+    widen(mut _state, first_value, declared)
+    widen(mut _state, second_value, declared)
+  }
   first_leaves := is_never(_state, first._type)
   second_leaves := is_never(_state, second._type)
   mut linear_ends: List[List[Linear]] = []
@@ -7366,6 +7370,11 @@ fn matching(
     }
   }
   whole := declared or never(_state)
+  if _expected is None {
+    for arm in stored {
+      widen(mut _state, arm.body, whole)
+    }
+  }
   mut _state.exit_facts = []
   Typed { expression: make(mut _state, _position, whole, Match {
     subject: subject.expression,
@@ -8348,5 +8357,31 @@ fn capability_used(mut _state: State, _position: Int, _binding: LocalBinding) {
   }
   if _binding.task < _state.task_depth {
     mut _state.lent.push(Lent { binder: _binding.binder, task: _state.current_task, scopes: _state.scopes })
+  }
+}
+
+
+/// Gives a branch the type of its `if` or `match`, as it has when that type is written: the branch's block, and the branches inside it.
+fn widen(mut _state: State, _branch: Expression, _declared: Type) {
+  inner := match _branch.form {
+    Block { result, .. } => [result],
+    If { then, otherwise, .. } => [then, otherwise],
+    Match { arms, .. } => map(arms, arm -> arm.body),
+    _ => return,
+  }
+  match _branch._type {
+    Some(placeholder) => match placeholder.form {
+      tree.Atom { id } => {
+        place := id - 1
+        if place >= 0 && place < len(_state.slots) {
+          mut _state.slots[place] = _declared
+        }
+      },
+      _ => (),
+    },
+    None => (),
+  }
+  for each in inner {
+    widen(mut _state, each, _declared)
   }
 }

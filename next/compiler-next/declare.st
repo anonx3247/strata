@@ -75,6 +75,7 @@ use written.{
 }
 
 use world.{
+  ModelInfo,
   Type,
   TypeNamed,
   TypeTuple,
@@ -1639,7 +1640,7 @@ fn impl_definition(
       }
       mut stored_models: List[tree.ModelValue] = []
       if _state.expressions {
-        declared_models := match used {
+        declared_models: List[ModelInfo] = match used {
           Some(used_trait) => match _state.world.traits.get(used_trait.key) {
             Some(trait_info) => trait_info.models,
             None => [],
