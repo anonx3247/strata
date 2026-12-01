@@ -9,6 +9,8 @@ use tree.{
   WholeModule,
   Names,
   ImportedName,
+  ImportedDefinition,
+  ImportedModule,
   Key,
   Id,
   NodeKey,
@@ -344,7 +346,12 @@ pub fn renumbered(_path: ModulePath, _module: Module, _maps: Dict[ModulePath, Di
       Names { module, names } => {
         mut changed: List[ImportedName] = []
         for name in names {
-          mut changed.push(ImportedName { key: new_key(name.key, _maps), alias: name.alias })
+          match name {
+            ImportedDefinition { key, alias } => mut changed.push(
+              ImportedDefinition { key: new_key(key, _maps), alias },
+            ),
+            ImportedModule { .. } => mut changed.push(name),
+          }
         }
         mut imports.push(Names { module, names: changed })
       },

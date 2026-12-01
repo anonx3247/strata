@@ -1099,8 +1099,18 @@ fn written(_position: Int, _form: WrittenExpressionForm) -> WrittenExpression {
 }
 
 /// The module an expression before a `.` names: an import's module name, a
-/// module of core, or `core.name`. None when it is a value.
+/// module of core, `core.name`, or a module below one of these. None when it
+/// is a value. The module is noted as reached, with where it was written.
 fn module_of(
+  mut _state: State,
+  _written: WrittenExpression,
+) -> Option[ModulePath] {
+  found := written_module(mut _state, _written)?
+  mut _state.module_scope.reached.push((found, _written.position))
+  found
+}
+
+fn written_module(
   mut _state: State,
   _written: WrittenExpression,
 ) -> Option[ModulePath] {
@@ -1111,21 +1121,37 @@ fn module_of(
       }
       find_module(mut _state, name)
     },
-    WrittenMember { base, name } => match base.form {
-      WrittenName { name: package } => {
-        if find_local(_state, package) is Some(_) {
-          return None
-        }
-        path := ModulePath { package, path: [name] }
-        if _state.world.module_names.contains(path)
-          && (package == "core"
-            || package == _state.module_scope.path.package) {
-          path
-        } else {
-          None
-        }
-      },
-      _ => None,
+    WrittenMember { base, name } => {
+      match written_module(mut _state, base) {
+        Some(outer) => {
+          below := ModulePath {
+            package: outer.package,
+            path: outer.path + [name],
+          }
+          return if world.module_or_prefix(_state.world.modules, below) {
+            below
+          } else {
+            None
+          }
+        },
+        None => (),
+      }
+      match base.form {
+        WrittenName { name: package } => {
+          if find_local(_state, package) is Some(_) {
+            return None
+          }
+          path := ModulePath { package, path: [name] }
+          if world.module_or_prefix(_state.world.modules, path)
+            && (package == "core"
+              || package == _state.module_scope.path.package) {
+            path
+          } else {
+            None
+          }
+        },
+        _ => None,
+      }
     },
     _ => None,
   }

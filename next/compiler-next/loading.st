@@ -99,6 +99,28 @@ pub fn restored(_files: PackageFiles) -> List[PackageModule] {
   modules
 }
 
+/// The folder a module's file sits in, among the modules of its package: its
+/// own path when a module is below it (its file is the folder's `module`),
+/// else its path without its last name.
+pub fn folder_among(path: ModulePath, modules: List[ModulePath]) -> List[String] {
+  count := len(path.path)
+  for other in modules {
+    if len(other.path) > count && take(other.path, count) == path.path {
+      return path.path
+    }
+  }
+  take(path.path, max(count - 1, 0))
+}
+
+/// The paths of these modules.
+pub fn paths_of(_modules: List[PackageModule]) -> List[ModulePath] {
+  mut paths: List[ModulePath] = []
+  for module in _modules {
+    mut paths.push(module.path)
+  }
+  paths
+}
+
 /// A package's texts lexed and parsed, or the problems found, each at its
 /// place.
 pub fn written_package(_source: SourcePackage) -> Result[WrittenPackage, List[String]] {
@@ -107,7 +129,7 @@ pub fn written_package(_source: SourcePackage) -> Result[WrittenPackage, List[St
   for module in _source.modules {
     match written_module(module.text) {
       Ok(written) => mut modules.push(
-        WrittenPackageModule { path: module.path, text: module.text, module: written },
+        WrittenPackageModule { path: module.path, folder: module.folder, text: module.text, module: written },
       ),
       Err(found) => mut messages.push(located(module, found.position, found.message)),
     }
@@ -160,7 +182,14 @@ pub fn elaborate_into(
 ) -> Result[PackageModule, List[Problem]] {
   package := WrittenPackage {
     name: _stored.path.package,
-    modules: [WrittenPackageModule { path: _stored.path, text: "", module: _written }],
+    modules: [
+      WrittenPackageModule {
+        path: _stored.path,
+        folder: folder_among(path: _stored.path, modules: paths_of(_others)),
+        text: "",
+        module: _written,
+      },
+    ],
   }
   elaborated := elaborate_among(package, _others, _around)!
   context := _around + [Package { name: _stored.path.package, modules: _others }]

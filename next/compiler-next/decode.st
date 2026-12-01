@@ -139,6 +139,8 @@ use tree.{
   WholeModule,
   Names,
   ImportedName,
+  ImportedDefinition,
+  ImportedModule,
   NodeKey,
   NodeIndex,
   Argument,
@@ -225,8 +227,10 @@ pub type HeaderImport = {
   pub names: List[HeaderName],
 }
 
-/// An imported name: `key` is an index into the id table.
-pub type HeaderName = { pub key: Int, pub alias: Option[String] }
+/// An imported name: a definition, `key` an index into the id table, or a module below the import's.
+pub type HeaderName =
+  | HeaderDefinition { pub key: Int, pub alias: Option[String] }
+  | HeaderModule { pub name: String, pub alias: Option[String] }
 
 /// An id of the module, its name, and the index of the definition that
 /// declares it.
@@ -424,9 +428,21 @@ fn read_header_fields(
       mut names: List[HeaderName] = []
       mut place := 0
       while place < name_count {
-        key := take(mut _reader)!
-        alias := take_optional_text(mut _reader)!
-        mut names.push(HeaderName { key, alias })
+        kind := take(mut _reader)!
+        if kind == 0 {
+          key := take(mut _reader)!
+          alias := take_optional_text(mut _reader)!
+          mut names.push(HeaderDefinition { key, alias })
+        } else if kind == 1 {
+          below := take_text(mut _reader)!
+          alias := take_optional_text(mut _reader)!
+          mut names.push(HeaderModule { name: below, alias })
+        } else {
+          return refused(
+            _reader,
+            "an imported name is neither a definition nor a module",
+          )
+        }
         place += 1
       }
       mut imports.push(
@@ -662,12 +678,14 @@ fn parse_file(
     } else {
       mut imported_names: List[ImportedName] = []
       for name in imported.names {
-        mut imported_names.push(
-          ImportedName {
-            key: key_at(keys, name.key, start)!,
-            alias: name.alias,
-          },
-        )
+        match name {
+          HeaderDefinition { key: at, alias } => mut imported_names.push(
+            ImportedDefinition { key: key_at(keys, at, start)!, alias },
+          ),
+          HeaderModule { name: below, alias } => mut imported_names.push(
+            ImportedModule { name: below, alias },
+          ),
+        }
       }
       mut imports.push(Names { module, names: imported_names })
     }

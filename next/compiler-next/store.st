@@ -96,6 +96,7 @@ fn read_folder(
           Ok(text) => mut _files.texts.push(
             SourceModule {
               path: ModulePath { package: _files.name, path: module_path(_inside, stem) },
+              folder: _inside,
               file,
               text,
             },

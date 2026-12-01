@@ -27,6 +27,8 @@ use command_line.{Options, load_around, failed, mistaken}
 
 use loading.{
   load_files,
+  folder_among,
+  paths_of,
   written_module,
   elaborate_among,
   settled_package,
@@ -139,15 +141,33 @@ pub fn plan(
   }
   mut modules: List[WrittenPackageModule] = []
   mut sources: List[SourceModule] = []
+  mut paths := paths_of(loaded.package.modules)
+  for source in _files.texts {
+    mut paths.push(source.path)
+  }
   for draft in drafts {
-    mut modules.push(WrittenPackageModule { path: draft.path, text: draft.before, module: draft.written })
+    if !contains(paths, draft.path) {
+      mut paths.push(draft.path)
+    }
+  }
+  for draft in drafts {
+    mut modules.push(
+      WrittenPackageModule {
+        path: draft.path,
+        folder: folder_among(path: draft.path, modules: paths),
+        text: draft.before,
+        module: draft.written,
+      },
+    )
   }
   for source in _files.texts {
     if !is_changed(_changes, source.path) {
       written := written_module(source.text) except found {
         return Err([located(source, found.position, found.message)])
       }
-      mut modules.push(WrittenPackageModule { path: source.path, text: source.text, module: written })
+      mut modules.push(
+        WrittenPackageModule { path: source.path, folder: source.folder, text: source.text, module: written },
+      )
       mut sources.push(source)
     }
   }
@@ -160,8 +180,11 @@ pub fn plan(
           [f"{dotted(member.path)} (as stored):{place.line}:{place.column}: {found.message}"],
         )
       }
-      mut modules.push(WrittenPackageModule { path: member.path, text, module: written })
-      mut sources.push(SourceModule { path: member.path, file: dotted(member.path) + " (as stored)", text })
+      folder := folder_among(path: member.path, modules: paths)
+      mut modules.push(WrittenPackageModule { path: member.path, folder, text, module: written })
+      mut sources.push(
+        SourceModule { path: member.path, folder, file: dotted(member.path) + " (as stored)", text },
+      )
     }
   }
   mut kept: List[PackageModule] = []
