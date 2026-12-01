@@ -18,14 +18,13 @@
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
 #                known-failures.txt, no more and no fewer.
-#   store        core, std and compiler-next copied to
-#                next/target/stored, each stored as module files by one
-#                `next store`, their text removed, each checked from its
-#                files, and the compiler built from them: its LLVM text must
-#                be next/target/next.ll, the build from text; then
-#                `check --full` on each: the modules whose text does not
-#                read back as the stored tree are those of
-#                compiler-next/known-round-trips.txt
+#   store        next/tools/store-sources.sh on copies of core, std and
+#                compiler-next: each stored as module files, its text
+#                removed, checked from its files, every module read back
+#                from its printed text (`check --full`), the compiler built
+#                from module files alone to the LLVM text of the build from
+#                text, `view` of two modules of each edited back to the same
+#                files; then five edits of one module at once, none lost
 # A name given runs that part only: check, packages, examples, kernel, tests, store. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
@@ -147,28 +146,24 @@ tests() {
 # stored: the compiler and its libraries as module files alone build the
 # same compiler.
 stored() {
-  local trial="$root/next/target/stored" package
-  rm -rf "$trial"
-  mkdir -p "$trial/out"
-  cp -R "$core" "$trial/core" && cp -R "$std" "$trial/std" && cp -R "$root/next/compiler-next" "$trial/compiler-next" || return 1
-  rm -rf "$trial/compiler-next/.next"
-  for package in core std compiler-next; do
-    NEXT_CORE="$trial/core" NEXT_STD="$trial/std" run "$cap" 900 "$next" store "$trial/$package" --seed '' > "$trial/$package.txt" || { cat "$trial/$package.txt"; return 1; }
+  "$root/next/tools/store-sources.sh" --edit-back 2 "$core" "$std" "$root/next/compiler-next" || return 1
+  two_edits
+}
+
+# Two edits of one module at once: the lock makes them one after the other,
+# so the module holds what both added.
+two_edits() {
+  local folder="$root/next/target/store-sources/two-edits" name
+  rm -rf "$folder" && mkdir -p "$folder" && printf 'name = "two"\n' > "$folder/strata.toml" || return 1
+  printf 'pub fn first() -> Int {\n  1\n}\n' | "$next" edit "$folder" numbers --seed one || return 1
+  for name in second third fourth fifth; do
+    printf 'pub fn %s() -> Int {\n  2\n}\n' "$name" | "$next" edit "$folder" numbers --seed "$name" > "$folder/$name.log" 2>&1 &
   done
-  find "$trial" -name '*.st' -delete
-  for package in core std compiler-next; do
-    NEXT_CORE="$trial/core" NEXT_STD="$trial/std" run "$cap" 600 "$next" check "$trial/$package" || return 1
+  wait
+  for name in first second third fourth fifth; do
+    "$next" view "$folder" numbers | grep -q "^pub fn $name()" || { echo "the edit that added $name is lost"; cat "$folder"/*.log; return 1; }
   done
-  NEXT_CORE="$trial/core" NEXT_STD="$trial/std" run "$cap" 900 "$next" build "$trial/compiler-next" \
-    --backend llvm --runtime "$runtime" -o "$trial/out/next" || return 1
-  cmp "$trial/out/next.ll" "$root/next/target/next.ll" || return 1
-  # every stored module read again from its printed text (SPEC.md 2.11): the
-  # modules that do not round-trip are those of known-round-trips.txt
-  for package in core std compiler-next; do
-    NEXT_CORE="$trial/core" NEXT_STD="$trial/std" run "$cap" 600 "$next" check "$trial/$package" --full 2>&1 \
-      | grep -v '^ok: ' | sed -E -e 's/^([A-Za-z0-9_.]+) \(as stored\):.*/\1/' -e 's|^.*/([^/]+)\.strata:.*|\1|' | sed "s/^/$package /"
-  done | sort -u > "$trial/round-trips.txt"
-  diff -u <(grep -v '^#' "$root/next/compiler-next/known-round-trips.txt" | sort -u) "$trial/round-trips.txt"
+  [ ! -e "$folder/.strata/edit.lock" ] && [ ! -L "$folder/.strata/edit.lock" ] || { echo "the lock is left"; return 1; }
 }
 
 for part in $parts; do

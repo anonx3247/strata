@@ -1051,7 +1051,9 @@ fn keep_marked(_tokens: List[Token], _keeps: List[Bool]) -> List[Token] {
 }
 
 /// For each token, whether layout keeps it: false for the newlines that
-/// section 1.10 drops.
+/// section 1.10 drops. A newline right before a comment is always kept: it
+/// says the comment starts a line of its own, and the parser sets it aside
+/// with the comment when the newline after the comment was dropped.
 fn layout_keeps(_tokens: List[Token]) -> List[Bool]
   ensures len(it) == len(_tokens) {
   mut keeps: List[Bool] = []
@@ -1075,7 +1077,9 @@ fn layout_keeps(_tokens: List[Token]) -> List[Bool]
             && previous < len(_tokens)
             && continues_after(_tokens, previous)
           || next < len(_tokens) && continues_before(_tokens[next].kind)
-        mut keeps.push(!dropped)
+        before_comment := index + 1 < len(_tokens)
+          && (_tokens[index + 1].kind is CommentToken(_))
+        mut keeps.push(!dropped || before_comment)
       },
       CommentToken(_) => mut keeps.push(true),
       Punctuation(text) => {
@@ -1271,24 +1275,28 @@ fn forces_space(_tokens: List[Token], _index: Int) -> Bool {
     )
 }
 
-/// Whether the number at `index` would read as the fraction of the integer
-/// two tokens before it.
+/// Whether the `.` at `index` stands between an integer and a number that
+/// touch it, and would read with them as one decimal number: `render` writes
+/// a space before it. After a `.` a number is digits only, so the integer
+/// that follows one (`t.0.1`) starts no decimal.
 fn reads_as_fraction(_tokens: List[Token], _index: Int) -> Bool {
-  if _index < 2 || _index >= len(_tokens) {
+  if _index < 1 || _index + 1 >= len(_tokens) {
     return false
   }
-  if !(_tokens[_index].kind is IntegerToken(_))
-    && !(_tokens[_index].kind is (DecimalToken { .. })) {
+  if _tokens[_index].kind != Punctuation(".") {
     return false
   }
-  if _tokens[_index - 1].kind != Punctuation(".")
-    || _tokens[_index - 1].space_before {
+  if !(_tokens[_index - 1].kind is IntegerToken(_)) {
     return false
   }
-  if !(_tokens[_index - 2].kind is IntegerToken(_)) {
+  if !(_tokens[_index + 1].kind is IntegerToken(_))
+    && !(_tokens[_index + 1].kind is (DecimalToken { .. })) {
     return false
   }
-  !(_index >= 3 && _tokens[_index - 3].kind == Punctuation("."))
+  if _tokens[_index + 1].space_before {
+    return false
+  }
+  !(_index >= 2 && _tokens[_index - 2].kind == Punctuation("."))
 }
 
 /// Whether two tokens written with nothing between them would read as
@@ -2197,7 +2205,7 @@ test render_parts_an_integer_from_a_fraction_it_never_had {
     End,
   ]
   assert forces_some_space(tokens)
-  assert render(tokens) == "1. 5"
+  assert render(tokens) == "1 .5"
 }
 
 /// a string's value survives rendering

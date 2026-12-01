@@ -193,6 +193,13 @@ pub fn module_scope(
   }
 }
 
+/// The site of another module of the packages a site was made for: what
+/// was read of them is kept, so a whole package prints without reading its
+/// modules once for each.
+pub fn module_site(_site: Site, _module: PackageModule) -> Site {
+  Site { ..._site, module: _module }
+}
+
 /// The site of one top-level definition of the module.
 pub fn definition_scope(_site: Site, _definition: Definition) -> Site {
   mut parameters: Dict[Int, String] = Dict {}
@@ -896,6 +903,51 @@ pub fn mentions_kept(_site: Site, _written: Expression) -> Bool {
       false
     },
   }
+}
+
+/// Whether an expression names a definition the module has no name for: one
+/// of another module that is neither core's, nor imported by name, nor of
+/// a module imported whole. No text of the module can have written it.
+pub fn mentions_unnamed(_site: Site, _written: Expression) -> Bool {
+  match _written.form {
+    Global { key } => !has_written_name(_site, key),
+    _ => {
+      for child in children(ExpressionNode(_written)) {
+        match child {
+          ExpressionNode(inner) => if mentions_unnamed(_site, inner) {
+            return true
+          },
+          _ => (),
+        }
+      }
+      false
+    },
+  }
+}
+
+/// Whether the module can write a key's name.
+fn has_written_name(_site: Site, _key: Key) -> Bool {
+  if _key.module == _site.module.path || _key.module.package == "core" {
+    return true
+  }
+  for imported in _site.module.module.imports {
+    match imported {
+      Names { names, .. } => {
+        for entry in names {
+          match entry {
+            ImportedDefinition { key, .. } => if key == _key {
+              return true
+            },
+            ImportedModule { .. } => (),
+          }
+        }
+      },
+      WholeModule { module, .. } => if module == _key.module {
+        return true
+      },
+    }
+  }
+  false
 }
 
 /// The site where `it` is written `self`.
