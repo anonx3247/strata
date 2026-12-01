@@ -7,7 +7,7 @@ use tree.{ModulePath, WholeModule, Names}
 
 use program.{WrittenPackage, WrittenPackageModule, Package, PackageModule, Problem}
 
-use core.interim.{print_line, print_error_line, read_file}
+use core.interim.{print_line, print_error_line, read_file, run_program}
 
 use files.{SourceModule}
 
@@ -22,6 +22,8 @@ use print_scope.{default_settings}
 use file_layout.{StoredModule}
 
 use store.{PackageFiles, read_files, write_modules, module_file}
+
+use command_line.{Options, load_around, failed, mistaken}
 
 use loading.{
   load_files,
@@ -498,7 +500,7 @@ fn is_number(_text: String) -> Bool {
 }
 
 /// Says what an edit wrote, or why it was refused; the exit code.
-fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bool) -> Int {
+pub fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bool) -> Int {
   match _result {
     Ok(planned) => {
       mut written: List[String] = []
@@ -539,6 +541,43 @@ fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bool) 
   }
 }
 
+/// The seed new ids are drawn from: the one given (`--seed`, for tests and
+/// for builds that must give the same ids), else one drawn at random, so
+/// that two edits on two branches don't draw the same ids.
+pub fn seed_of(_given: Option[String]) -> String {
+  match _given {
+    Some(given) => given,
+    None => match run_program("od", ["-An", "-N8", "-tu8", "/dev/urandom"], "") {
+      Ok(finished) => {
+        drawn := trimmed(finished.1)
+        if finished.0 == 0 && drawn != "" {
+          "random:" + drawn
+        } else {
+          "random"
+        }
+      },
+      Err(_) => "random",
+    },
+  }
+}
+
+/// A text without the spaces and newlines around it.
+fn trimmed(_text: String) -> String {
+  mut start := 0
+  mut end := byte_len(_text)
+  while start < end && is_blank(Int(byte_at(_text, start))) {
+    start += 1
+  }
+  while end > start && is_blank(Int(byte_at(_text, end - 1))) {
+    end -= 1
+  }
+  slice(_text, start, end)
+}
+
+fn is_blank(_byte: Int) -> Bool {
+  _byte == 32 || _byte == 10 || _byte == 9 || _byte == 13
+}
+
 /// `next edit FOLDER MODULE [--rm NAME]…`: the text piped in replaces or
 /// adds the definitions it gives in the module; with `--rm`, nothing is
 /// read and the names given are removed.
@@ -571,22 +610,21 @@ pub fn run_edit(
   report(_folder, edit(_folder, _name, [change], _dependencies, _seed), _json)
 }
 
-/// `next store FOLDER`: every module of the package that is still text is
-/// stored as its module file, through `edit`'s path, as one edit.
-pub fn run_store(
-  _folder: String,
-  _name: Option[String],
-  _seed: String,
-  _dependencies: List[Package],
-  _json: Bool,
-) -> Int {
-  files := read_files(_folder, _name) except problem {
-    print_error_line(problem)
-    return 1
+/// `next edit FOLDER MODULE [--rm NAME]… [--seed SEED] [--json] < text`.
+pub fn command(_options: Options) -> Int {
+  module := get(_options.extras, 0) or {
+    return mistaken(["next edit: which module? `next edit FOLDER MODULE < text`"])
   }
-  mut changes: List[Change] = []
-  for source in files.texts {
-    mut changes.push(Change { module: source.path, text: "", removals: [] })
+  around := load_around(_options) except messages {
+    return failed(messages)
   }
-  report(_folder, edit(_folder, _name, changes, _dependencies, _seed), _json)
+  run_edit(
+    _options.folder,
+    around.name,
+    module,
+    _options.removals,
+    seed_of(_options.values.get("--seed")),
+    around.packages,
+    contains(_options.flags, "--json"),
+  )
 }

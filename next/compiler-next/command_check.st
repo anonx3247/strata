@@ -19,6 +19,8 @@ use loading.{Loaded, load_files, stamps_over, trust_entries, checks_of}
 
 use command_edit.{plan, say_problems, json_text}
 
+use command_line.{Options, load_around, failed}
+
 /// The stored modules to check again: those with a definition whose stamp
 /// differs from the hash of its dependencies' interface hashes now.
 pub fn stale_modules(_files: PackageFiles, _loaded: Loaded, _dependencies: List[Package]) -> List[ModulePath] {
@@ -40,11 +42,6 @@ pub fn stale_modules(_files: PackageFiles, _loaded: Loaded, _dependencies: List[
   }
   stale
 }
-
-/// A module whose stamps all hold is not checked again.
-law a_stamp_that_holds_stands(_files: PackageFiles, _loaded: Loaded, _dependencies: List[Package], _module: ModulePath)
-  requires contains(stale_modules(_files, _loaded, _dependencies), _module)
-  holds stamps_differ(_files, _loaded, _dependencies, _module)
 
 /// Whether a stored module has a stamp that no longer holds.
 pub fn stamps_differ(
@@ -143,4 +140,12 @@ pub fn run_check(
       1
     },
   }
+}
+
+/// `next check FOLDER [--full] [--json]`.
+pub fn command(_options: Options) -> Int {
+  around := load_around(_options) except messages {
+    return failed(messages)
+  }
+  run_check(_options.folder, around.name, around.packages, contains(_options.flags, "--full"), contains(_options.flags, "--json"))
 }

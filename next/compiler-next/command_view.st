@@ -32,6 +32,8 @@ use loading.{names_world}
 
 use command_edit.{json_text, dotted}
 
+use command_line.{Options, load, failed, level_of, kinds_of, settings_of}
+
 /// What a selector names: a package, one module of it, or one definition
 /// of a module.
 type Selected = {
@@ -299,4 +301,20 @@ fn without_last_newline(_text: String) -> String {
   } else {
     _text
   }
+}
+
+/// `next view FOLDER [SELECTOR] [-l LEVEL] [-k KINDS] [--json]` and the
+/// reader's settings as flags.
+pub fn command(_options: Options) -> Int {
+  loaded := load(_options) except messages {
+    return failed(messages)
+  }
+  run_view(
+    loaded.packages,
+    get(_options.extras, 0),
+    level_of(_options),
+    kinds_of(_options),
+    settings_of(_options),
+    contains(_options.flags, "--json"),
+  )
 }

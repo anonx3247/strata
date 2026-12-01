@@ -12,25 +12,90 @@ use core.interim.{
   list_folder,
 }
 
-use tree.{ModulePath, Id}
+use tree.{ModulePath, Id, Key}
 
-use program.{Package}
+use program.{Package, PackageModule}
 
-use elaborate_tests.{stored_core, sources_in}
+use elaborate_tests.{Source, stored_core, sources_in, elaborate_sources}
 
 use print.{print_module}
 
 use print_scope.{default_settings}
 
-use file_layout.{StoredModule}
+use file_layout.{StoredModule, Check}
 
-use store.{PackageFiles, read_files, read_module_file, module_file}
+use hashes.{code_hash, interface_hash, stamp_of}
 
-use loading.{load_files}
+use store.{PackageFiles, read_files, read_module_file, module_file, write_modules}
+
+use loading.{Loaded, load_files, written_module, elaborate_into}
 
 use command_edit.{Change, edit, plan}
 
-use command_check.{stale_modules, check_package}
+use command_check.{stale_modules, stamps_differ, check_package}
+
+/// SPEC.md 4.7, `stamp_unchanged_check_holds`, for the files: a stored
+/// module none of whose stamps differ is not checked again, its verdict
+/// stands.
+law equal_stamps_keep_the_stored_verdict(
+  _files: PackageFiles,
+  _loaded: Loaded,
+  _dependencies: List[Package],
+  _module: ModulePath,
+)
+  requires !stamps_differ(_files, _loaded, _dependencies, _module)
+  holds !contains(stale_modules(_files, _loaded, _dependencies), _module)
+
+/// SPEC.md 14.7, `edit_all_or_nothing`: an edit refused leaves every file
+/// of the package as it was.
+law refused_edit_writes_nothing(
+  _folder: String,
+  _changes: List[Change],
+  _dependencies: List[Package],
+  _seed: String,
+  _before: PackageFiles,
+)
+  requires read_files(_folder, None) == Ok(_before)
+    && edit(_folder, None, _changes, _dependencies, _seed) is Err(_)
+  holds read_files(_folder, None) == Ok(_before)
+
+/// The module a module file holds once written, read back.
+pub fn read_back(_folder: String, _module: StoredModule) -> Option[StoredModule] {
+  write_modules(_folder, [_module], []) except {
+    return None
+  }
+  match read_module_file(module_file(_folder, _module.path), _module.path) {
+    Ok(read) => Some(read.stored),
+    Err(_) => None,
+  }
+}
+
+/// SPEC.md 4.11, `decode_encode`, through the file system:
+/// decode(read(write(encode(m)))) == m.
+law a_written_module_file_is_read_back_as_its_module(_folder: String, _module: StoredModule)
+  requires write_modules(_folder, [_module], []) is Ok(_)
+  holds read_back(_folder, _module) == Some(_module)
+
+/// A stored module printed, read and elaborated into its place again.
+pub fn elaborated_again(
+  _stored: PackageModule,
+  _others: List[PackageModule],
+  _around: List[Package],
+) -> Option[PackageModule] {
+  program := _around + [Package { name: _stored.path.package, modules: _others + [_stored] }]
+  written := written_module(print_module(_stored, program, default_settings())) except {
+    return None
+  }
+  match elaborate_into(_stored, written, _others, _around, "") {
+    Ok(module) => Some(module),
+    Err(_) => None,
+  }
+}
+
+/// SPEC.md 2.11, `stored_round_trip`: print, parse, elaborate into the
+/// stored module gives back that module, every id kept.
+law stored_round_trip(_stored: PackageModule, _others: List[PackageModule], _around: List[Package])
+  holds elaborated_again(_stored, _others, _around) == Some(_stored)
 
 /// The stored module of a package's files at a path.
 pub fn stored_at(_files: PackageFiles, _path: ModulePath) -> Option[StoredModule] {
@@ -389,4 +454,146 @@ test a_module_file_written_is_read_back_as_the_module_stored {
   }
   assert !file_exists(module_file(folder, path) + ".new")
   assert !file_exists(folder + "/.strata/edit.journal")
+}
+
+/// a stored module of the compiler, printed, read and elaborated into its place, is itself
+test the_compilers_own_modules_elaborated_into_their_place_are_themselves {
+  core := stored_core() except {
+    assert false
+    return ()
+  }
+  wanted := ["tree", "token", "bytes", "sha256", "walk", "number"]
+  mut sources: List[Source] = []
+  for source in sources_in(".") {
+    if contains(wanted, join(source.path, ".")) {
+      mut sources.push(source)
+    }
+  }
+  assert len(sources) == len(wanted)
+  compiler := elaborate_sources("compiler", sources, [core]) except problems {
+    for problem in problems {
+      print_line(problem)
+    }
+    assert false
+    return ()
+  }
+  for member in compiler.modules {
+    mut others: List[PackageModule] = []
+    for other in compiler.modules {
+      if other.path != member.path {
+        mut others.push(other)
+      }
+    }
+    again := elaborated_again(member, others, [core])
+    if again != Some(member) {
+      print_line(f"{join(member.path.path, ".")}: elaborated into its place, it is another module")
+    }
+    assert again == Some(member)
+  }
+}
+
+/// the samples stored, printed, read and elaborated into their place, are themselves
+test the_stored_samples_elaborated_into_their_place_are_themselves {
+  core := stored_core() except {
+    assert false
+    return ()
+  }
+  folder := stored_shapes("into", core)
+  files := read_files(folder, None) except {
+    assert false
+    return ()
+  }
+  loaded := load_files(files, [core]) except {
+    assert false
+    return ()
+  }
+  assert len(loaded.package.modules) == 3
+  for member in loaded.package.modules {
+    mut others: List[PackageModule] = []
+    for other in loaded.package.modules {
+      if other.path != member.path {
+        mut others.push(other)
+      }
+    }
+    assert elaborated_again(member, others, [core]) == Some(member)
+  }
+}
+
+fn doubling_text() -> String {
+  "pub fn double(_x: Int) -> Int {\n  _x + _x\n}\n"
+}
+
+fn proofs_text() -> String {
+  "use doubling.{double}\n\n/// Doubling is adding twice.\nlaw double_adds(x: Int)\n  holds double(x) == x + x\n  by {\n    unfold double\n    simplify\n  }\n\npub fn quadruple(_x: Int) -> Int {\n  double(double(_x))\n}\n"
+}
+
+/// The check a stored module holds for its definition of that name.
+fn check_named(_files: PackageFiles, _path: ModulePath, _name: String) -> Option[Check] {
+  stored := stored_at(_files, _path) or {
+    return None
+  }
+  mut index := 0
+  for definition in stored.module.definitions {
+    if stored.module.names.get(definition.id) == Some(_name) {
+      return get(stored.checks, index)
+    }
+    index += 1
+  }
+  None
+}
+
+/// an unfold is a dependency on a body: its stamp holds the callee's code hash, and a change to that body changes it; a plain call's does not
+test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface {
+  core := stored_core() except {
+    assert false
+    return ()
+  }
+  folder := empty_package("bodies")
+  doubling := at("bodies", "doubling")
+  proofs := at("bodies", "proofs")
+  _ := edit(folder, None, [Change { module: doubling, text: doubling_text(), removals: [] }], [core], "")
+  stored := edit(folder, None, [Change { module: proofs, text: proofs_text(), removals: [] }], [core], "")
+  match stored {
+    Ok(_) => (),
+    Err(messages) => for message in messages {
+      print_line(message)
+    },
+  }
+  assert stored is Ok(_)
+  before := read_files(folder, None) except {
+    assert false
+    return ()
+  }
+  law_check := check_named(before, proofs, "double_adds") or {
+    assert false
+    return ()
+  }
+  call_check := check_named(before, proofs, "quadruple") or {
+    assert false
+    return ()
+  }
+  module := stored_at(before, doubling) or {
+    assert false
+    return ()
+  }
+  double := get(module.module.definitions, 0) or {
+    assert false
+    return ()
+  }
+  key := Key { module: doubling, id: double.id }
+  for found in law_check.dependencies {
+    print_line(f"law depends on {join(found.key.module.path, ".")} {found.key.id} on its body: {found.on_body}; double is {double.id}")
+  }
+  assert law_check.dependencies.any(found -> found.key == key && found.on_body)
+  assert call_check.dependencies.any(found -> found.key == key && !found.on_body)
+  assert law_check.stamp == stamp_of([code_hash(doubling, double)])
+  assert call_check.stamp == stamp_of([interface_hash(doubling, double)])
+  changed := edit(folder, None, [Change { module: doubling, text: "pub fn double(_x: Int) -> Int {\n  2 * _x\n}\n", removals: [] }], [core], "")
+  assert changed is Ok(_)
+  after := read_files(folder, None) except {
+    assert false
+    return ()
+  }
+  assert check_named(after, proofs, "double_adds") != Some(law_check)
+  assert check_named(after, proofs, "quadruple") == Some(call_check)
 }

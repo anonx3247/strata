@@ -3,7 +3,7 @@
 //! by its name (SPEC.md 3.1), and what a module's file holds made from a
 //! loaded module.
 
-use tree.{Module, ModulePath, Key, Expression}
+use tree.{Module, ModulePath, Key, Expression, Comptime, Unfold}
 
 use program.{WrittenPackage, WrittenPackageModule, Package, PackageModule, Problem}
 
@@ -17,7 +17,7 @@ use written.{WrittenModule}
 
 use elaborate.{elaborate_package}
 
-use walk.{Node, DefinitionNode, ExpressionNode}
+use walk.{Node, DefinitionNode, ExpressionNode, StatementNode, children}
 
 use nodes.{interface_children, bodies, stored_type, own_keys}
 
@@ -34,7 +34,7 @@ use file_layout.{
   sorted_keys,
 }
 
-use hashes.{interface_hash, stamp_of}
+use hashes.{interface_hash, code_hash, stamp_of}
 
 use renumber.{kept_ids, renumbered}
 
@@ -50,11 +50,12 @@ pub type Loaded = {
 }
 
 /// What computing stamps keeps: each module by its path, its id table, and
-/// the interface hash of each definition asked for.
+/// the interface hash and the code hash of each definition asked for.
 pub type Stamps = {
   pub modules: Dict[ModulePath, Module],
   pub tables: Dict[ModulePath, IdTable],
   pub hashes: Dict[Key, Hash],
+  pub code_hashes: Dict[Key, Hash],
 }
 
 /// The package in `folder`, against its dependencies.
@@ -143,6 +144,33 @@ pub fn elaborate_among(
     return elaborate_package(_written, _dependencies)
   }
   elaborate_package(_written, _dependencies + [Package { name: _written.name, modules: _stored }])
+}
+
+/// SPEC.md 2.11's `elaborate_into`: a module's text, as written, elaborated
+/// into the place of its stored form: each id the stored form declares is
+/// kept by its name in its own scope (3.1), and every other name draws one
+/// from `seed`. `others` are the package's other modules, stored; `around`
+/// its dependencies.
+pub fn elaborate_into(
+  _stored: PackageModule,
+  _written: WrittenModule,
+  _others: List[PackageModule],
+  _around: List[Package],
+  _seed: String,
+) -> Result[PackageModule, List[Problem]] {
+  package := WrittenPackage {
+    name: _stored.path.package,
+    modules: [WrittenPackageModule { path: _stored.path, text: "", module: _written }],
+  }
+  elaborated := elaborate_among(package, _others, _around)!
+  context := _around + [Package { name: _stored.path.package, modules: _others }]
+  settled := settled_package(elaborated, context, Some([_stored]), _seed)
+  for member in settled.modules {
+    if member.path == _stored.path {
+      return Ok(member)
+    }
+  }
+  Err([Problem { module: _stored.path, position: 0, message: "the text holds no module" }])
 }
 
 /// The names these packages' modules give: of each key, and of each id
@@ -254,22 +282,23 @@ pub fn stamps_over(_packages: List[Package]) -> Stamps {
       mut modules.insert(member.path, member.module)
     }
   }
-  Stamps { modules, tables: Dict {}, hashes: Dict {} }
+  Stamps { modules, tables: Dict {}, hashes: Dict {}, code_hashes: Dict {} }
 }
 
-/// Takes the interface hashes the entries of these stored modules hold as
-/// their definitions' (SPEC.md 4.10: hashes are trusted on read), for the
-/// modules among `unchanged`.
+/// Takes the hashes the entries of these stored modules hold as their
+/// definitions' (SPEC.md 4.10: hashes are trusted on read), for the modules
+/// among `unchanged`.
 pub fn trust_entries(mut _stamps: Stamps, _files: PackageFiles, _unchanged: List[ModulePath]) {
   for file in _files.stored {
     if contains(_unchanged, file.stored.path) {
       mut index := 0
       for definition in file.stored.module.definitions {
         match get(file.hashes, index) {
-          Some(held) => mut _stamps.hashes.insert(
-            Key { module: file.stored.path, id: definition.id },
-            held.interface_hash,
-          ),
+          Some(held) => {
+            key := Key { module: file.stored.path, id: definition.id }
+            mut _stamps.hashes.insert(key, held.interface_hash)
+            mut _stamps.code_hashes.insert(key, held.code_hash)
+          },
           None => (),
         }
         index += 1
@@ -325,6 +354,56 @@ fn hash_of_key(mut _stamps: Stamps, _key: Key) -> Option[Hash] {
   None
 }
 
+/// The code hash of the definition a key names.
+fn code_hash_of_key(mut _stamps: Stamps, _key: Key) -> Option[Hash] {
+  match _stamps.code_hashes.get(_key) {
+    Some(known) => return Some(known),
+    None => (),
+  }
+  module := _stamps.modules.get(_key.module) or {
+    return None
+  }
+  for definition in module.definitions {
+    if definition.id == _key.id {
+      found := code_hash(_key.module, definition)
+      mut _stamps.code_hashes.insert(_key, found)
+      return Some(found)
+    }
+  }
+  None
+}
+
+/// Adds the keys whose bodies a check of the node relies on (SPEC.md 4.7):
+/// the functions an `unfold` names, and every key a `comptime` expression
+/// names, since it is evaluated.
+fn add_body_named(mut _found: Dict[Key, Bool], _node: Node) {
+  match _node {
+    StatementNode(Unfold { functions }) => {
+      for key in functions {
+        mut _found.insert(key, true)
+      }
+    },
+    ExpressionNode(expression) => match expression.form {
+      Comptime { value } => add_every_key(mut _found, ExpressionNode(value)),
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(_node) {
+    add_body_named(mut _found, child)
+  }
+}
+
+/// Adds every key named at and below a node.
+fn add_every_key(mut _found: Dict[Key, Bool], _node: Node) {
+  for key in own_keys(_node) {
+    mut _found.insert(key, true)
+  }
+  for child in children(_node) {
+    add_every_key(mut _found, child)
+  }
+}
+
 /// Adds the keys named at and below a node, and in their types.
 fn add_named(mut _found: Dict[Key, Bool], mut _seen: Dict[Expression, Bool], _node: Node) {
   for key in own_keys(_node) {
@@ -344,9 +423,9 @@ fn add_named(mut _found: Dict[Key, Bool], mut _seen: Dict[Expression, Bool], _no
 
 /// What each definition of a module relies on (SPEC.md 4.7): the
 /// definitions, of any module, that declare the keys its nodes and their
-/// types name, sorted by key; and the stamp, the hash of their interface
-/// hashes in that order. Every dependency is on a whole definition's
-/// interface: no check reads a body yet.
+/// types name, sorted by key, each on its body when an `unfold` or a
+/// `comptime` evaluation reads it; and the stamp, the hash of their hashes
+/// in that order: a body dependency's code hash, any other's interface hash.
 pub fn checks_of(mut _stamps: Stamps, _member: PackageModule) -> List[Check] {
   mut checks: List[Check] = []
   mut seen: Dict[Expression, Bool] = Dict {}
@@ -357,7 +436,17 @@ pub fn checks_of(mut _stamps: Stamps, _member: PackageModule) -> List[Check] {
       add_named(mut named, mut seen, ExpressionNode(body))
     }
     seen = Dict {}
+    mut through_bodies: Dict[Key, Bool] = Dict {}
+    add_body_named(mut through_bodies, DefinitionNode(definition))
     own := Key { module: _member.path, id: definition.id }
+    mut on_bodies: Dict[Key, Bool] = Dict {}
+    for (key, _) in items(through_bodies) {
+      mut named.insert(key, true)
+      match owner_of(mut _stamps, key) {
+        Some(top) => mut on_bodies.insert(top, true),
+        None => (),
+      }
+    }
     mut owners: Dict[Key, Bool] = Dict {}
     for (key, _) in items(named) {
       match owner_of(mut _stamps, key) {
@@ -374,8 +463,14 @@ pub fn checks_of(mut _stamps: Stamps, _member: PackageModule) -> List[Check] {
     mut dependencies: List[Dependency] = []
     mut relied: List[Hash] = []
     for key in sorted_keys(keys) {
-      mut dependencies.push(Dependency { key, on_body: false })
-      match hash_of_key(mut _stamps, key) {
+      on_body := on_bodies.contains(key)
+      mut dependencies.push(Dependency { key, on_body })
+      held := if on_body {
+        code_hash_of_key(mut _stamps, key)
+      } else {
+        hash_of_key(mut _stamps, key)
+      }
+      match held {
         Some(found) => mut relied.push(found),
         None => (),
       }
