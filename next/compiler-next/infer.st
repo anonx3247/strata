@@ -96,6 +96,8 @@ use tree.{
 }
 
 use written.{
+  WrittenSelectArm,
+  WrittenRaceArm,
   WrittenExpression,
   WrittenExpressionForm,
   WrittenInteger,
@@ -272,6 +274,8 @@ use patterns.{
 }
 
 use state.{
+  FrozenName,
+  Linear,
   State,
   LocalBinding,
   Fact,
@@ -1707,7 +1711,10 @@ fn infer_form(
       }
       match find_global(mut _state, name) {
         Some(entry) => global_value(mut _state, position, entry, _expected),
-        None => refuse(mut _state, position, f"no `{name}` is in scope"),
+        None => match bound_law(_state, name, None) {
+          Some(stated) => law_value(mut _state, position, stated),
+          None => refuse(mut _state, position, f"no `{name}` is in scope"),
+        },
       }
     },
     WrittenSelfType => refuse(
@@ -1773,11 +1780,19 @@ fn infer_form(
           _expected,
         )
       },
-      _ => refuse(
-        mut _state,
-        position,
-        "a `mut` mark stands before a call that changes its receiver, or before an argument",
-      ),
+      _ => {
+        if mark == MarkedMove {
+          typed := infer(mut _state, value, _expected)
+          moved(mut _state, position, value)
+          typed
+        } else {
+          refuse(
+            mut _state,
+            position,
+            "a `mut` mark stands before a call that changes its receiver, or before an argument",
+          )
+        }
+      },
     },
     WrittenLambda { parameters, body } => lambda(mut _state, position, parameters, body, _expected),
     WrittenRecord { named: record_name, fields } => record(mut _state, position, record_name, fields, _expected),
@@ -1919,6 +1934,14 @@ fn infer_form(
         )
         never(_state)
       }
+      if _state.arenas >= 2 {
+        not_built(mut _state, position, "a `return` that crosses two arenas at once")
+      }
+      match value {
+        Some(given) => frozen_stays(mut _state, given, "be returned"),
+        None => (),
+      }
+      duties_at_return(mut _state, position, value)
       returned := match value {
         Some(given) => check(mut _state, given, wanted),
         None => {
@@ -1997,18 +2020,21 @@ fn infer_form(
       name_node(mut _state, index, name)
       Typed { expression: hole, _type: declared }
     },
-    WrittenScope { .. } => unbuilt(mut _state, position, "tasks (`scope`)"),
-    WrittenSpawn { .. } => unbuilt(mut _state, position, "tasks (`spawn`)"),
-    WrittenAwait { .. } => unbuilt(mut _state, position, "tasks (`await`)"),
-    WrittenSelect { .. } => unbuilt(mut _state, position, "tasks (`select`)"),
-    WrittenRace { .. } => unbuilt(mut _state, position, "tasks (`race`)"),
-    WrittenArena { .. } => unbuilt(mut _state, position, "arenas"),
-    WrittenFrozen { .. } => unbuilt(mut _state, position, "`frozen`"),
+    WrittenScope { body } => scope_block(mut _state, position, body, _expected),
+    WrittenSpawn { _supervised, stack, on, task } => spawned(mut _state, position, _supervised, stack, on, task),
+    WrittenAwait { tasks } => awaited(mut _state, position, tasks),
+    WrittenSelect { arms } => selected(mut _state, position, arms, _expected),
+    WrittenRace { arms } => raced(mut _state, position, arms, _expected),
+    WrittenArena { body } => arena_block(mut _state, position, body, _expected),
+    WrittenFrozen { value, name, body } => frozen_block(mut _state, position, value, name, body, _expected),
     WrittenMock { mocked, behaviour } => {
       if !_state.in_test {
         report(mut _state, position, "`mock` is written in a test")
       }
       typed := type_node(mut _state, mocked)
+      if behaviour == tree.DoesNothing {
+        mock_has_zeros(mut _state, position, typed._type)
+      }
       if behaviour == tree.Ghost {
         has_ghost := match top(_state, typed._type) {
           TypeNamed { key, .. } => match _state.world.traits.get(key) {
@@ -2096,6 +2122,10 @@ fn local_value(
       f"a lambda can't capture the capability `{_binding.name}`: give the lambda a `cap` parameter",
     )
   }
+  if _binding.task < _state.task_depth {
+    captured_by_task(mut _state, _position, _binding)
+  }
+  used_linear(mut _state, _position, _binding)
   form := if _binding.binder >= 0 && _binding.binder < 4294967296 {
     Local { binder: _binding.binder }
   } else {
@@ -2324,6 +2354,10 @@ fn member_value(
     WrittenName { name: base_name } => if !(find_local(_state, base_name) is Some(_)) {
       match find_global(mut _state, base_name) {
         Some(entry) => if entry.kind == TypeEntry || entry.kind == TraitEntry {
+          match bound_law(_state, _name, Some(entry.key)) {
+            Some(stated) => return law_value(mut _state, _position, stated),
+            None => (),
+          }
           return unbuilt(
             mut _state,
             _position,
@@ -2658,14 +2692,17 @@ fn apply(
           _call_mark,
           _expected,
         ),
-        None => method_as_function(
-          mut _state,
-          _position,
-          name,
-          None,
-          _call_mark,
-          _arguments,
-        ),
+        None => match bound_law(_state, name, None) {
+          Some(stated) => apply_entry(mut _state, _position, Entry { key: stated, public: true, kind: LawEntry }, _arguments, _call_mark, _expected),
+          None => method_as_function(
+            mut _state,
+            _position,
+            name,
+            None,
+            _call_mark,
+            _arguments,
+          ),
+        },
       }
     },
     WrittenCore { item } => {
@@ -2721,6 +2758,10 @@ fn apply(
           match find_global(mut _state, base_name) {
             Some(entry) => {
               if entry.kind == TraitEntry {
+                match bound_law(_state, name, Some(entry.key)) {
+                  Some(stated) => return apply_entry(mut _state, _position, Entry { key: stated, public: true, kind: LawEntry }, _arguments, _call_mark, _expected),
+                  None => (),
+                }
                 return method_as_function(
                   mut _state,
                   _position,
@@ -3087,6 +3128,7 @@ fn call_function(
     place += 1
   }
   result := substitute(_info.result, _instantiation)
+  after_call(mut _state, _position, _info, _instantiation, _target, _receiver, values)
   Typed { expression: make(
     mut _state,
     _position,
@@ -3496,7 +3538,7 @@ fn check_mark(
     },
     Plain => {
       if _mark == MarkedMove {
-        not_built(mut _state, _position, "`move`")
+        moved(mut _state, _position, _value)
       } else if _mark != Unmarked {
         report(
           mut _state,
@@ -5342,7 +5384,8 @@ fn element_type(mut _state: State, _position: Int, _iterable: Type) -> Type {
     },
     _ => (),
   }
-  for place in _state.world.impls_of.get(_state.core.iterable) or [] {
+  places := (_state.world.impls_of.get(_state.core.iterable) or []) + (_state.world.impls_of.get(_state.core.iterator) or [])
+  for place in places {
     match get(_state.world.impls, place) {
       Some(implementation) => {
         mut trial := _state.solver
@@ -5447,6 +5490,7 @@ fn block(
       }
     },
   }
+  duties_met(mut _state, mark, _position, _result)
   leave_scope(mut _state, mark)
   mut _state.exit_facts = []
   Typed { expression: make(
@@ -5503,10 +5547,11 @@ fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
       } else {
         typed._type
       }
-      Bind {
-        pattern: late_pattern(mut _state, pattern, declared, base, size),
-        value: typed.expression,
-      }
+      owned_copied(mut _state, value)
+      locals_before := len(_state.locals)
+      bound := late_pattern(mut _state, pattern, declared, base, size)
+      hold_linear(mut _state, locals_before, value)
+      Bind { pattern: bound, value: typed.expression }
     },
     WrittenAssign { marked, place, value } => assignment(mut _state, position, marked, place, value),
     WrittenWhile { condition: condition_written, invariants, _decreases: decreasing, body } => {
@@ -6935,7 +6980,12 @@ fn logic(mut _state: State, _written: WrittenExpression) -> Typed {
 }
 
 fn require_unit(mut _state: State, _position: Int, _typed: Typed, _what: String) {
+  is_task := match top(_state, _typed._type) {
+    TypeNamed { key, .. } => key == _state.core.task,
+    _ => false,
+  }
   if !is_never(_state, _typed._type)
+    && !is_task
     && !fits(mut _state, _typed._type, unit()) {
     message := f"{_what} gives a `{show(_state, _typed._type)}` that is thrown away: write `_ := …`"
     report(
@@ -6959,12 +7009,15 @@ fn conditional(
   for fact in tested.when_true {
     narrow(mut _state, fact)
   }
+  linear_before := _state.linear
   first := infer(mut _state, _then, _expected)
   first_value := match _expected {
     Some(wanted) => coerce(mut _state, first, wanted, _then.position),
     None => first.expression,
   }
   leave_scope(mut _state, mark)
+  linear_first := _state.linear
+  mut _state.linear = linear_before
   for fact in tested.when_false {
     narrow(mut _state, fact)
   }
@@ -6990,6 +7043,14 @@ fn conditional(
   }
   first_leaves := is_never(_state, first._type)
   second_leaves := is_never(_state, second._type)
+  mut linear_ends: List[List[Linear]] = []
+  if !first_leaves {
+    mut linear_ends.push(linear_first)
+  }
+  if !second_leaves {
+    mut linear_ends.push(_state.linear)
+  }
+  mut _state.linear = merged_linear(linear_before, linear_ends)
   mut _state.exit_facts = if first_leaves && !second_leaves {
     tested.when_false
   } else if second_leaves && !first_leaves {
@@ -7151,7 +7212,10 @@ fn matching(
     subject._type
   }
   mut remaining := subject._type
+  linear_before := _state.linear
+  mut linear_ends: List[List[Linear]] = []
   for arm in _arms {
+    mut _state.linear = linear_before
     arm_mark := len(_state.locals)
     found := match arm.pattern {
       Some(pattern_written) => {
@@ -7245,8 +7309,12 @@ fn matching(
     index := count_node(mut _state)
     comment(mut _state, index, arm.comments)
     leave_scope(mut _state, arm_mark)
+    if !is_never(_state, body._type) {
+      mut linear_ends.push(_state.linear)
+    }
   }
   leave_scope(mut _state, mark)
+  mut _state.linear = merged_linear(linear_before, linear_ends)
   if !is_never(_state, subject._type) {
     match uncovered(_state.world, _state.core, rows, subject_type) {
       Some(example) => {
@@ -7273,3 +7341,800 @@ fn matching(
     arms: stored,
   }), _type: whole }
 }
+
+
+/// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.
+fn type_holds(_state: State, _declared: Type, _key: Key) -> Bool {
+  mut seen: List[Key] = []
+  holds_key(_state, _declared, _key, mut seen)
+}
+
+/// `type_holds`, with the named types already looked into: each is looked into once.
+fn holds_key(_state: State, _declared: Type, _key: Key, mut _seen: List[Key]) -> Bool {
+  whole := top(_state, _declared)
+  match whole {
+    TypeNamed { key, arguments } => {
+      if key == _key {
+        return true
+      }
+      for argument in arguments {
+        if holds_key(_state, argument, _key, mut _seen) {
+          return true
+        }
+      }
+      if contains(_seen, key) {
+        return false
+      }
+      mut _seen.push(key)
+      for field in fields_of(_state.world, whole) or [] {
+        if holds_key(_state, field._type, _key, mut _seen) {
+          return true
+        }
+      }
+      for element in tuple_types(_state, whole) or [] {
+        if holds_key(_state, element, _key, mut _seen) {
+          return true
+        }
+      }
+      match _state.world.members.get(key) {
+        Some(member) => match member.payload {
+          WrapperPayload { inner } => holds_key(_state, substitute(inner, arguments), _key, mut _seen),
+          _ => false,
+        },
+        None => {
+          for member in flattened_members(_state.world, whole) or [] {
+            if holds_key(_state, member, _key, mut _seen) {
+              return true
+            }
+          }
+          false
+        },
+      }
+    },
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        if holds_key(_state, field._type, _key, mut _seen) {
+          return true
+        }
+      }
+      false
+    },
+    TypeTuple { elements } => {
+      for element in elements {
+        if holds_key(_state, element, _key, mut _seen) {
+          return true
+        }
+      }
+      false
+    },
+    TypeSum { members } => {
+      for member in members {
+        if holds_key(_state, member, _key, mut _seen) {
+          return true
+        }
+      }
+      false
+    },
+    TypeFunction { .. } => false,
+    TypeRefined { base, .. } => holds_key(_state, base, _key, mut _seen),
+    TypeGeneric { .. } => false,
+    TypeVariable { .. } => false,
+  }
+}
+
+/// `scope { body }` (SPEC.md 9.1): the body's value, once every task spawned in it has ended. A task's handle can't leave it.
+fn scope_block(mut _state: State, _position: Int, _body: WrittenExpression, _expected: Option[Type]) -> Typed {
+  mut _state.scopes += 1
+  typed := infer(mut _state, _body, _expected)
+  value := match _expected {
+    Some(wanted) => coerce(mut _state, typed, wanted, _body.position),
+    None => typed.expression,
+  }
+  declared := _expected or typed._type
+  mut _state.scopes -= 1
+  if type_holds(_state, declared, _state.core.task) {
+    report(mut _state, _position, "a task's handle can't leave its scope: this scope's value holds a `Task`")
+  }
+  Typed { expression: make(mut _state, _position, declared, tree.Scope { body: value }), _type: declared }
+}
+
+/// The body of a task (SPEC.md 9.1): a body of its own, which `return`, `!` and `?` end with a value and no `break` leaves.
+fn task_body(mut _state: State, _task: WrittenExpression) -> Typed {
+  saved_result := _state.result
+  saved_loops := _state.loops
+  saved_arenas := _state.arenas
+  returned := variable(mut _state)
+  saved_around := _state.loops_around_task
+  mut _state.result = Some(returned)
+  mut _state.loops_around_task = _state.loops
+  mut _state.loops = 0
+  mut _state.arenas = 0
+  mut _state.task_depth += 1
+  given := infer(mut _state, _task, None)
+  typed := if unify(mut _state, returned, given._type) {
+    given
+  } else {
+    Typed { expression: coerce(mut _state, given, returned, _task.position), _type: returned }
+  }
+  mut _state.task_depth -= 1
+  mut _state.loops_around_task = saved_around
+  mut _state.result = saved_result
+  mut _state.loops = saved_loops
+  mut _state.arenas = saved_arenas
+  typed
+}
+
+/// A variable a task's body uses from outside it (SPEC.md 9.1, 9.6, 10.4): never a `mut` one, never a task's handle, and a frozen name only when the task ends inside the name's block.
+fn captured_by_task(mut _state: State, _position: Int, _binding: LocalBinding) {
+  if _binding.mutable {
+    report(mut _state, _position, f"a task can't capture `{_binding.name}`, which is `mut`: bind its value to a name first")
+  }
+  if type_holds(_state, _binding._type, _state.core.task) {
+    report(mut _state, _position, f"a task's handle can't be captured by another task: `{_binding.name}` holds a `Task`")
+  }
+  for name in _state.frozen_names {
+    if name.binder == _binding.binder && name.scopes >= _state.scopes {
+      report(mut _state, _position, f"`{_binding.name}` is frozen: a task that uses it is spawned in a `scope` inside the `frozen` block, so that it ends before the block does")
+    }
+  }
+}
+
+/// `spawn e`, `supervised spawn(stack: s, on: p) e` (SPEC.md 9.1, 9.2): the task's handle, a `Task[T]`, or a `Task[Result[T, Panic]]` for a supervised one.
+fn spawned(mut _state: State, _position: Int, _is_supervised: Bool, _stack: Option[WrittenExpression], _on: Option[WrittenExpression], _task: WrittenExpression) -> Typed {
+  if _state.scopes == 0 {
+    report(mut _state, _position, "`spawn` is written inside a `scope` block of the same function, so that the task ends before the call does")
+  }
+  size_type := named(_state.core.int)
+  place_type := named(_state.core.placement)
+  stack := match _stack {
+    Some(size) => Some(check(mut _state, size, size_type)),
+    None => None,
+  }
+  on := match _on {
+    Some(place) => Some(check(mut _state, place, place_type)),
+    None => None,
+  }
+  body := task_body(mut _state, _task)
+  result := if _is_supervised {
+    TypeNamed { key: _state.core.result, arguments: [body._type, named(_state.core.panic_type)] }
+  } else {
+    body._type
+  }
+  declared := TypeNamed { key: _state.core.task, arguments: [result] }
+  Typed {
+    expression: make(mut _state, _position, declared, tree.Spawn { _supervised: _is_supervised, stack, on, task: body.expression }),
+    _type: declared,
+  }
+}
+
+/// What `await` gives for a value of a type: a task's value, and for a tuple or a list of handles the tuple or list of theirs.
+fn await_type(_state: State, _declared: Type) -> Option[Type] {
+  match top(_state, _declared) {
+    TypeNamed { key, arguments } => {
+      if key == _state.core.task {
+        return get(arguments, 0)
+      }
+      if key == _state.core.list {
+        inner := await_type(_state, get(arguments, 0)?)?
+        return Some(TypeNamed { key, arguments: [inner] })
+      }
+      None
+    },
+    TypeTuple { elements } => {
+      mut values: List[Type] = []
+      for element in elements {
+        mut values.push(await_type(_state, element)?)
+      }
+      if len(values) == 0 {
+        None
+      } else {
+        Some(TypeTuple { elements: values })
+      }
+    },
+    _ => None,
+  }
+}
+
+/// `await h` (SPEC.md 9.1).
+fn awaited(mut _state: State, _position: Int, _tasks: WrittenExpression) -> Typed {
+  typed := infer(mut _state, _tasks, None)
+  if is_never(_state, typed._type) {
+    return failed(mut _state, _position)
+  }
+  shown := show(_state, typed._type)
+  declared := await_type(_state, typed._type) or {
+    return refuse(mut _state, _position, f"`await` waits for a task, or a tuple or a list of tasks, and this is a `{shown}`")
+  }
+  Typed { expression: make(mut _state, _position, declared, tree.Await { tasks: typed.expression }), _type: declared }
+}
+
+/// The value an arm's body gives, checked against the type expected or joined with the arms before.
+fn arm_value(mut _state: State, _body: WrittenExpression, _expected: Option[Type], _so_far: Option[Type]) -> Typed {
+  body := infer(mut _state, _body, _expected)
+  match _expected {
+    Some(wanted) => Typed { expression: coerce(mut _state, body, wanted, _body.position), _type: wanted },
+    None => match _so_far {
+      Some(earlier) => Typed { expression: body.expression, _type: branch_type(mut _state, _body.position, earlier, body._type) },
+      None => body,
+    },
+  }
+}
+
+/// `select { operation as binding => body, … }` (SPEC.md 9.4): a `recv` arm binds the `Option[T]`, a `send` arm must bind its `Result[(), NoReceiver]`, a clock's `after` arm binds nothing.
+fn selected(mut _state: State, _position: Int, _arms: List[WrittenSelectArm], _expected: Option[Type]) -> Typed {
+  mut stored: List[tree.SelectArm] = []
+  mut declared: Option[Type] = _expected
+  for arm in _arms {
+    mark := len(_state.locals)
+    operation := infer(mut _state, arm.operation, None)
+    is_deadline := match top(_state, operation._type) {
+      TypeNamed { key, .. } => key == _state.core.deadline,
+      _ => false,
+    }
+    is_send := match top(_state, operation._type) {
+      TypeNamed { key, arguments } => key == _state.core.result && match get(arguments, 1) {
+        Some(error) => match top(_state, error) {
+          TypeNamed { key: error_key, .. } => error_key == _state.core.no_receiver,
+          _ => false,
+        },
+        None => false,
+      },
+      _ => false,
+    }
+    is_receive := match top(_state, operation._type) {
+      TypeNamed { key, .. } => key == _state.core.option,
+      _ => false,
+    }
+    if !is_deadline && !is_send && !is_receive && !is_never(_state, operation._type) {
+      shown := show(_state, operation._type)
+      report(mut _state, arm.position, f"a `select` arm is a `recv`, a `send` or a clock's `after`, and this gives a `{shown}`")
+    }
+    if is_deadline && arm.binding is Some(_) {
+      report(mut _state, arm.position, "a clock's `after` binds nothing")
+    }
+    if is_send && arm.binding is None {
+      report(mut _state, arm.position, "a `send` arm binds what the send gave: `… as sent => …`")
+    }
+    binding := match arm.binding {
+      Some(pattern) => Some(pattern_node(mut _state, pattern, operation._type, true).pattern),
+      None => None,
+    }
+    body := arm_value(mut _state, arm.body, _expected, declared)
+    declared = Some(body._type)
+    mut stored.push(tree.SelectArm { operation: operation.expression, binding, body: body.expression })
+    _ := count_node(mut _state)
+    leave_scope(mut _state, mark)
+  }
+  whole := declared or never(_state)
+  Typed { expression: make(mut _state, _position, whole, tree.Select { arms: stored }), _type: whole }
+}
+
+/// `race { task as binding => body, … }` (SPEC.md 9.5): each arm's operation runs as a task; a supervised arm binds a `Result[T, Panic]`, a clock's `after` arm binds nothing.
+fn raced(mut _state: State, _position: Int, _arms: List[WrittenRaceArm], _expected: Option[Type]) -> Typed {
+  mut stored: List[tree.RaceArm] = []
+  mut declared: Option[Type] = _expected
+  for arm in _arms {
+    mark := len(_state.locals)
+    task := task_body(mut _state, arm.task)
+    is_deadline := match top(_state, task._type) {
+      TypeNamed { key, .. } => key == _state.core.deadline,
+      _ => false,
+    }
+    if is_deadline && arm.binding is Some(_) {
+      report(mut _state, arm.position, "a clock's `after` binds nothing")
+    }
+    bound := if arm._supervised {
+      TypeNamed { key: _state.core.result, arguments: [task._type, named(_state.core.panic_type)] }
+    } else {
+      task._type
+    }
+    binding := match arm.binding {
+      Some(pattern) => Some(pattern_node(mut _state, pattern, bound, true).pattern),
+      None => None,
+    }
+    body := arm_value(mut _state, arm.body, _expected, declared)
+    declared = Some(body._type)
+    mut stored.push(tree.RaceArm { _supervised: arm._supervised, task: task.expression, binding, body: body.expression })
+    _ := count_node(mut _state)
+    leave_scope(mut _state, mark)
+  }
+  whole := declared or never(_state)
+  Typed { expression: make(mut _state, _position, whole, tree.Race { arms: stored }), _type: whole }
+}
+
+/// `arena { body }` (SPEC.md 10.3): the body's value, which leaves by copy.
+fn arena_block(mut _state: State, _position: Int, _body: WrittenExpression, _expected: Option[Type]) -> Typed {
+  mut _state.arenas += 1
+  typed := infer(mut _state, _body, _expected)
+  value := match _expected {
+    Some(wanted) => coerce(mut _state, typed, wanted, _body.position),
+    None => typed.expression,
+  }
+  declared := _expected or typed._type
+  mut _state.arenas -= 1
+  Typed { expression: make(mut _state, _position, declared, tree.Arena { body: value }), _type: declared }
+}
+
+/// Whether an expression may give the value a name holds, or a value that holds it: the name, a part of it, a value built around it, or a block, an `if` or a `match` that gives one.
+fn carries(_written: WrittenExpression, _name: String) -> Bool {
+  match _written.form {
+    WrittenName { name } => name == _name,
+    WrittenMember { base, .. } => carries(base, _name),
+    WrittenBracket { base, .. } => carries(base, _name),
+    WrittenTupleElement { tuple, .. } => carries(tuple, _name),
+    WrittenTuple { elements } => any(elements, element -> carries(element, _name)),
+    WrittenList { elements } => any(elements, element -> carries(element, _name)),
+    WrittenRecord { fields, .. } => any(fields, field -> match field {
+      WrittenFieldGiven { name, value, .. } => match value {
+        Some(given) => carries(given, _name),
+        None => name == _name,
+      },
+      WrittenFieldSpread { value, .. } => carries(value, _name),
+    }),
+    WrittenApply { function, arguments } => match function.form {
+      WrittenCore { .. } => any(arguments, argument -> carries(argument.value, _name)),
+      _ => false,
+    },
+    WrittenMarked { value, .. } => carries(value, _name),
+    WrittenBlock { result, .. } => match result {
+      Some(value) => carries(value, _name),
+      None => false,
+    },
+    WrittenIf { then, otherwise, .. } => carries(then, _name) || match otherwise {
+      Some(other) => carries(other, _name),
+      None => false,
+    },
+    WrittenMatch { arms, .. } => any(arms, arm -> carries(arm.body, _name)),
+    _ => false,
+  }
+}
+
+/// Reports a frozen name that an expression would take out of its block (SPEC.md 10.4).
+fn frozen_stays(mut _state: State, _written: WrittenExpression, _how: String) {
+  for name in _state.frozen_names {
+    for binding in _state.locals {
+      if binding.binder == name.binder && !binding.narrowing && carries(_written, binding.name) {
+        report(mut _state, _written.position, f"`{binding.name}` is frozen: it can't leave its `frozen` block, and here it would {_how}")
+      }
+    }
+  }
+}
+
+/// `frozen e as name { body }` (SPEC.md 10.4): the body with `name` bound to a frozen copy of `e`'s value, which any task may read and nothing takes out of the block. The node that binds `name` is the value's.
+fn frozen_block(mut _state: State, _position: Int, _value: WrittenExpression, _name: String, _body: WrittenExpression, _expected: Option[Type]) -> Typed {
+  value := infer(mut _state, _value, None)
+  if type_holds(_state, value._type, _state.core.sender) || type_holds(_state, value._type, _state.core.receiver) || type_holds(_state, value._type, _state.core.task) {
+    report(mut _state, _value.position, "a value that holds a channel's end or a task's handle can't be frozen")
+  }
+  binder := _state.next_node - 1
+  mark := len(_state.locals)
+  bind_local(mut _state, _position, _name, binder, value._type, false, false)
+  name_node(mut _state, binder, _name)
+  mut _state.frozen_names.push(FrozenName { binder, scopes: _state.scopes })
+  typed := infer(mut _state, _body, _expected)
+  body := match _expected {
+    Some(wanted) => coerce(mut _state, typed, wanted, _body.position),
+    None => typed.expression,
+  }
+  declared := _expected or typed._type
+  if carries(_body, _name) {
+    report(mut _state, _body.position, f"`{_name}` is frozen: it can't leave its `frozen` block, and here it would be the block's value")
+  }
+  leave_scope(mut _state, mark)
+  mut _state.frozen_names = take(_state.frozen_names, len(_state.frozen_names) - 1)
+  Typed { expression: make(mut _state, _position, declared, tree.Frozen { value: value.expression, body }), _type: declared }
+}
+
+
+/// Whether a value of a type carries the duty to close it (SPEC.md 9.3): it holds a `Sender`, or its type implements `Resource`. A `Reply` carries none.
+fn has_duty(_state: State, _declared: Type) -> Bool {
+  subject := top(_state, _declared)
+  match subject {
+    TypeNamed { key, .. } => {
+      if key == _state.core.reply {
+        return false
+      }
+    },
+    _ => (),
+  }
+  if type_holds(_state, subject, _state.core.sender) {
+    return true
+  }
+  match subject {
+    TypeNamed { .. } => meets(_state, _state.solver, subject, world.TraitBound { _trait: _state.core.resource_close._trait, arguments: [] }, 0),
+    _ => false,
+  }
+}
+
+fn is_owned(_state: State, _declared: Type) -> Bool {
+  match top(_state, _declared) {
+    TypeNamed { key, .. } => key == _state.core.owned,
+    _ => false,
+  }
+}
+
+/// Starts following the variables a binding just made that are given up once: those with the duty to close, outside a task's body, and the `Owned` ones.
+fn hold_linear(mut _state: State, _locals_before: Int, _value: WrittenExpression) {
+  mut place := _locals_before
+  for binding in drop(_state.locals, _locals_before) {
+    duty := has_duty(_state, binding._type) && _state.task_depth == 0 && !is_borrowed(_state, _value)
+    if duty || is_owned(_state, binding._type) {
+      mut _state.linear.push(Linear { binder: binding.binder, name: binding.name, duty, gone: None, loops: _state.loops, local: place })
+    }
+    place += 1
+  }
+}
+
+/// Whether a binding's value is a variable or a part of one: a second name for a value another name answers for.
+fn is_borrowed(_state: State, _value: WrittenExpression) -> Bool {
+  match _value.form {
+    WrittenName { name } => find_local(_state, name) is Some(_),
+    WrittenMember { base, .. } => is_borrowed(_state, base),
+    WrittenBracket { base, .. } => is_borrowed(_state, base),
+    _ => false,
+  }
+}
+
+/// A use of a variable that is followed: refused after its close or its move; a task that captures one with a duty, outside any loop begun since it was bound, takes the duty (SPEC.md 9.3).
+fn used_linear(mut _state: State, _position: Int, _binding: LocalBinding) {
+  mut changed: List[Linear] = []
+  mut problem: Option[String] = None
+  for entry in _state.linear {
+    if entry.binder == _binding.binder {
+      match entry.gone {
+        Some(_) => {
+          problem = if entry.duty {
+            Some(f"`{entry.name}` is used after it was closed or given to a task")
+          } else {
+            Some(f"`{entry.name}` was moved: it can't be used after its `move`")
+          }
+          mut changed.push(entry)
+        },
+        None => {
+          if entry.duty && _binding.task < _state.task_depth && _state.loops_around_task == entry.loops {
+            mut changed.push(Linear { ...entry, gone: Some(_position) })
+          } else {
+            mut changed.push(entry)
+          }
+        },
+      }
+    } else {
+      mut changed.push(entry)
+    }
+  }
+  mut _state.linear = changed
+  match problem {
+    Some(message) => report(mut _state, _position, message),
+    None => (),
+  }
+}
+
+/// Marks a followed variable as given up at a place.
+fn give_up(mut _state: State, _binder: Int, _position: Int) {
+  mut changed: List[Linear] = []
+  for entry in _state.linear {
+    if entry.binder == _binder && entry.gone is None {
+      mut changed.push(Linear { ...entry, gone: Some(_position) })
+    } else {
+      mut changed.push(entry)
+    }
+  }
+  mut _state.linear = changed
+}
+
+/// `move x` (SPEC.md 10.7): `x` is an `Owned` variable, and is not used again.
+fn moved(mut _state: State, _position: Int, _value: WrittenExpression) {
+  match _value.form {
+    WrittenName { name } => match find_local(_state, name) {
+      Some(binding) => {
+        if is_owned(_state, binding._type) {
+          give_up(mut _state, binding.binder, _position)
+        } else {
+          shown := show(_state, binding._type)
+          report(mut _state, _position, f"`move` gives an `Owned` value away, and `{name}` is a `{shown}`")
+        }
+      },
+      None => (),
+    },
+    _ => report(mut _state, _position, "`move` is written before a variable"),
+  }
+}
+
+/// Refuses an `Owned` variable given to a new name with no `move` (SPEC.md 10.7).
+fn owned_copied(mut _state: State, _value: WrittenExpression) {
+  match _value.form {
+    WrittenName { name } => match find_local(_state, name) {
+      Some(binding) => {
+        if is_owned(_state, binding._type) {
+          report(mut _state, _value.position, f"`{name}` is `Owned`: write `move {name}` to give it away")
+        }
+      },
+      None => (),
+    },
+    _ => (),
+  }
+}
+
+/// After a call: a `close` of a followed variable ends its duty, and a message sent on a channel holds no `Sender` (SPEC.md 9.3).
+fn after_call(mut _state: State, _position: Int, _info: FunctionInfo, _instantiation: List[Type], _target: Target, _receiver: Option[Typed], _values: List[Argument]) {
+  closes := match _target {
+    Static { written_as, .. } => written_as == Some(_state.core.resource_close.method),
+    _ => false,
+  }
+  if closes {
+    match get(_values, 0) {
+      Some(first) => match first.value.form {
+        Local { binder } => give_up(mut _state, binder, _position),
+        _ => (),
+      },
+      None => (),
+    }
+  }
+  match _receiver {
+    Some(receiver) => {
+      on_sender := match top(_state, receiver._type) {
+        TypeNamed { key, .. } => key == _state.core.sender,
+        _ => false,
+      }
+      own_method := match _target {
+        Static { written_as, .. } => written_as is None,
+        _ => false,
+      }
+      if on_sender && own_method {
+        for parameter in drop(_info.parameters, 1) {
+          sent := substitute(parameter._type, _instantiation)
+          if type_holds(_state, sent, _state.core.sender) {
+            report(mut _state, _position, "a message can't hold a `Sender`: nobody could meet its duty to close (a request that needs an answer carries a `Reply`)")
+          }
+        }
+      }
+    },
+    None => (),
+  }
+}
+
+/// What a set of followed variables is after branches that each end somewhere: a duty is met when every branch met it, and an `Owned` value is gone when any branch moved it. With no branch that goes on, it is as before.
+fn merged_linear(_before: List[Linear], _ends: List[List[Linear]]) -> List[Linear] {
+  if len(_ends) == 0 {
+    return _before
+  }
+  mut merged: List[Linear] = []
+  for entry in _before {
+    mut gone_in_all: Option[Int] = entry.gone
+    mut gone_in_any: Option[Int] = entry.gone
+    mut first := true
+    for branch in _ends {
+      for other in branch {
+        if other.binder == entry.binder {
+          if other.gone is Some(_) {
+            gone_in_any = other.gone
+            if first {
+              gone_in_all = other.gone
+            }
+          } else {
+            gone_in_all = entry.gone
+          }
+        }
+      }
+      first = false
+    }
+    all_gone := all(_ends, branch -> any(branch, other -> other.binder == entry.binder && other.gone is Some(_)))
+    mut merged.push(Linear { ...entry, gone: if entry.duty { if all_gone { gone_in_all } else { entry.gone } } else { gone_in_any } })
+  }
+  merged
+}
+
+/// At a block's end: each variable bound in it that still has its duty must be the block's value, which hands the duty on (SPEC.md 9.3).
+fn duties_met(mut _state: State, _mark: Int, _position: Int, _result: Option[WrittenExpression]) {
+  mut kept: List[Linear] = []
+  mut open: List[String] = []
+  for entry in _state.linear {
+    if entry.local >= _mark {
+      handed := match _result {
+        Some(value) => carries(value, entry.name),
+        None => false,
+      }
+      if entry.duty && entry.gone is None && !handed {
+        mut open.push(entry.name)
+      }
+    } else {
+      mut kept.push(entry)
+    }
+  }
+  mut _state.linear = kept
+  for name in open {
+    report(mut _state, _position, f"`{name}` holds something to close, and a path out of this block neither closes it, nor returns it, nor gives it to a task")
+  }
+}
+
+/// At a `return`: each variable that still has its duty is in the value returned. A `return` that a `!` or a `?` stands for closes what the block holds.
+fn duties_at_return(mut _state: State, _position: Int, _value: Option[WrittenExpression]) {
+  from_sugar := match _value {
+    Some(value) => match value.form {
+      WrittenApply { arguments, .. } => any(arguments, argument -> match argument.value.form {
+        WrittenName { name } => name == "0error",
+        _ => false,
+      }),
+      WrittenCore { .. } => true,
+      _ => false,
+    },
+    None => false,
+  }
+  if from_sugar || _state.task_depth > 0 {
+    return
+  }
+  mut open: List[String] = []
+  for entry in _state.linear {
+    handed := match _value {
+      Some(value) => carries(value, entry.name),
+      None => false,
+    }
+    if entry.duty && entry.gone is None && !handed {
+      mut open.push(entry.name)
+    }
+  }
+  for name in open {
+    report(mut _state, _position, f"`{name}` holds something to close, and this `return` neither closes it nor returns it")
+  }
+}
+
+
+/// The law named `name` of a trait: of the one given, or of a trait some type parameter in scope is bound by (SPEC.md 8.4: a generic law follows from its bounds' laws).
+fn bound_law(_state: State, _name: String, _only: Option[Key]) -> Option[Key] {
+  mut traits: List[Key] = []
+  match _only {
+    Some(key) => mut traits.push(key),
+    None => {
+      mut index := 0
+      for _ in _state.generics {
+        for through in bound_traits(_state, index) {
+          mut traits.push(through._trait)
+        }
+        index += 1
+      }
+    },
+  }
+  for key in traits {
+    match _state.world.traits.get(key) {
+      Some(info) => match method_named(info.laws, _name) {
+        Some(stated) => return Some(stated),
+        None => (),
+      },
+      None => (),
+    }
+  }
+  None
+}
+
+/// Whether a do-nothing mock can give a value of a type (SPEC.md 6.10): `()`, `None`, a number's 0, `false`, an empty text or collection, a record or a tuple of such, and a `Result` whose success has one or whose error has a member with nothing to fill.
+fn has_zero(_state: State, _declared: Type, _depth: Int) -> Bool {
+  if _depth > 6 {
+    return false
+  }
+  match resolve(_state.solver, _declared) {
+    TypeRefined { .. } => return false,
+    _ => (),
+  }
+  whole := top(_state, _declared)
+  match whole {
+    TypeTuple { elements } => all(elements, element -> has_zero(_state, element, _depth + 1)),
+    TypeRecord { fields, .. } => all(fields, field -> has_zero(_state, field._type, _depth + 1)),
+    TypeNamed { key, arguments } => {
+      keys := _state.core
+      if key == keys.option || key == keys.bool || key == keys.string || key == keys.list || key == keys.dict || key == keys.set || is_number(keys, key) {
+        return true
+      }
+      if key == keys.result {
+        success := get(arguments, 0) or whole
+        failure := get(arguments, 1) or whole
+        return has_zero(_state, success, _depth + 1) || has_empty_member(_state, failure)
+      }
+      match _state.world.types.get(key) {
+        Some(info) => match info.shape {
+          world.RecordShape { fields } => all(fields, field -> field.has_default || has_zero(_state, substitute(field._type, arguments), _depth + 1)),
+          world.TupleShape { elements } => all(elements, element -> has_zero(_state, substitute(element, arguments), _depth + 1)),
+          _ => false,
+        },
+        None => false,
+      }
+    },
+    _ => false,
+  }
+}
+
+/// Whether an error type has a member a do-nothing mock can give: an atom, or the type itself when it is one.
+fn has_empty_member(_state: State, _declared: Type) -> Bool {
+  members := flattened_members(_state.world, top(_state, _declared)) or [top(_state, _declared)]
+  any(members, member -> match top(_state, member) {
+    TypeNamed { key, .. } => match _state.world.members.get(key) {
+      Some(found) => found.payload == AtomPayload,
+      None => false,
+    },
+    _ => false,
+  })
+}
+
+/// Refuses a do-nothing mock of a trait one of whose methods gives a type with no zero.
+fn mock_has_zeros(mut _state: State, _position: Int, _declared: Type) {
+  match top(_state, _declared) {
+    TypeNamed { key, arguments } => match _state.world.traits.get(key) {
+      Some(info) => {
+        mut instantiation: List[Type] = [top(_state, _declared)]
+        for argument in arguments {
+          mut instantiation.push(argument)
+        }
+        mut without: List[String] = []
+        for method in info.methods {
+          match _state.world.functions.get(method.key) {
+            Some(method_info) => {
+              result := substitute(method_info.result, instantiation)
+              if !is_never(_state, result) && !has_zero(_state, result, 0) {
+                shown := show(_state, result)
+                mut without.push(f"`{method.name}` gives a `{shown}`")
+              }
+            },
+            None => (),
+          }
+        }
+        for message in without {
+          report(mut _state, _position, f"a do-nothing mock has nothing to give here: {message}, which has no zero")
+        }
+      },
+      None => (),
+    },
+    _ => (),
+  }
+}
+
+
+/// A trait's law named as a value in a proof (`simplify by combine_associative`): the law for the type parameter in scope that the trait bounds, when there is one.
+fn law_value(mut _state: State, _position: Int, _stated: Key) -> Typed {
+  info := _state.world.functions.get(_stated) or {
+    return refuse(mut _state, _position, "this law is not known")
+  }
+  mut instantiation: List[Type] = []
+  mut index := 0
+  for _ in _state.generics {
+    for through in bound_traits(_state, index) {
+      if len(instantiation) == 0 {
+        match _state.world.traits.get(through._trait) {
+          Some(trait_info) => if any(trait_info.laws, stated -> stated.key == _stated) {
+            mut instantiation.push(TypeGeneric { index })
+          },
+          None => (),
+        }
+      }
+    }
+    index += 1
+  }
+  for extra in fresh_types(mut _state, info.generics - len(instantiation)) {
+    mut instantiation.push(extra)
+  }
+  declared := function_type(info, instantiation)
+  close_unknowns(mut _state, declared)
+  Typed { expression: make(mut _state, _position, declared, Global { key: _stated }), _type: declared }
+}
+
+/// SPEC.md 9.16 `handles_stay_in_scope`: a scope's value holds no task's handle, or the scope was refused.
+law handles_stay_in_scope(state: State, position: Int, body: WrittenExpression, expected: Option[Type])
+  holds {
+    mut after := state
+    typed := scope_block(mut after, position, body, expected)
+    !type_holds(after, typed._type, after.core.task) || len(after.problems) > len(state.problems)
+  }
+
+/// SPEC.md 9.16 `close_duty_met`: past a block's end, no variable bound in it is left with a duty; one that was neither closed, returned nor given to a task was reported.
+law close_duty_met(state: State, mark: Int, position: Int, result: Option[WrittenExpression])
+  holds {
+    mut after := state
+    duties_met(mut after, mark, position, result)
+    all(after.linear, entry -> entry.local < mark)
+  }
+
+/// Branches that all end elsewhere leave the followed variables as they were.
+law no_branch_changes_nothing(before: List[Linear])
+  holds merged_linear(before, []) == before
+
+/// SPEC.md 9.16 `no_sender_in_messages`: a type that holds no `Sender` is one a message may have, and `Sender` itself is never one.
+law sender_holds_sender(state: State, arguments: List[Type])
+  holds type_holds(state, TypeNamed { key: state.core.sender, arguments }, state.core.sender)

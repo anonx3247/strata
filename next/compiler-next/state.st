@@ -78,6 +78,29 @@ pub type State = {
   // true where `self` is the value a trait's rule or an impl's ghost value is about: an `It` node
   pub self_as_it: Bool,
   pub used_fields: List[String],
+  // the `scope` blocks, task bodies and arenas open around the code at hand
+  pub scopes: Int,
+  pub task_depth: Int,
+  // the loops open around the innermost task's body, where it was spawned
+  pub loops_around_task: Int,
+  pub arenas: Int,
+  // the names `frozen … as name` binds, each with the scopes open where it was bound
+  pub frozen_names: List[FrozenName],
+  // the values that are closed or moved once: what each path does with them is followed
+  pub linear: List[Linear],
+}
+
+/// A name a `frozen` block binds: it can't leave the block.
+pub type FrozenName = { pub binder: Int, pub scopes: Int }
+
+/// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
+pub type Linear = {
+  pub binder: Int,
+  pub name: String,
+  pub duty: Bool,
+  pub gone: Option[Int],
+  pub loops: Int,
+  pub local: Int,
 }
 
 /// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.
@@ -114,6 +137,9 @@ pub type LocalBinding = {
   pub capability: Bool,
   pub depth: Int,
   pub narrowing: Bool,
+  // how many task bodies and how many `scope` blocks enclosed the binder
+  pub task: Int,
+  pub scopes: Int,
 }
 
 /// An integer literal whose type was not known where it stood: checked once
@@ -193,6 +219,12 @@ pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> 
     in_contract: false,
     self_as_it: false,
     used_fields: [],
+    scopes: 0,
+    task_depth: 0,
+    loops_around_task: 0,
+    arenas: 0,
+    frozen_names: [],
+    linear: [],
   }
 }
 
@@ -225,6 +257,12 @@ pub fn begin_definition(mut _state: State, _id: Id) {
   mut _state.in_contract = false
   mut _state.self_as_it = false
   mut _state.used_fields = []
+  mut _state.scopes = 0
+  mut _state.task_depth = 0
+  mut _state.loops_around_task = 0
+  mut _state.arenas = 0
+  mut _state.frozen_names = []
+  mut _state.linear = []
 }
 
 /// Reports something the language has and this compiler does not build yet.
@@ -375,6 +413,8 @@ pub fn bind_local(
       capability: _capability,
       depth: _state.lambda_depth,
       narrowing: false,
+      task: _state.task_depth,
+      scopes: _state.scopes,
     }
   mut _state.locals.push(
     value,

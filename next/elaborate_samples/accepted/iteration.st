@@ -79,3 +79,18 @@ test mocked {
   mut steps := mock Iterator[Int]
   assert (mut steps.next()) == None
 }
+
+trait Sink {
+  fn put(mut self, _item: Int)
+  fn count(self) -> Int
+  fn last(self) -> Option[Int]
+  fn flush(mut self) -> Result[(), String]
+}
+
+/// A do-nothing mock gives each result's zero.
+test zeros {
+  mut sink := mock Sink
+  mut sink.put(1)
+  assert sink.count() == 0
+  assert sink.last() == None
+}
