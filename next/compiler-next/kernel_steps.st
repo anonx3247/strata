@@ -1,7 +1,7 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
-use kernel_core.{Term, Variable, Pi, Lambda, Apply, Constant, Inductive, Recursor, Reflexive, EqualRecursor, Integer, Axiom, LessEqualTransitive, Theorem, weak_head, infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, equal, less_equal, prove, constructor_count, constant_value, default_fuel, statement_of, proof_of, group_of, instantiate}
+use kernel_core.{Term, Variable, Pi, Lambda, Apply, Constant, Inductive, Recursor, Reflexive, EqualRecursor, Integer, IntegerLiteral, IntegerChoose, Axiom, LessEqualTransitive, ChooseAtMost, ChooseAbove, add, Theorem, weak_head, infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, equal, less_equal, prove, constructor_count, constant_value, default_fuel, statement_of, proof_of, group_of, instantiate}
 use kernel_names.{NamedTerm, ForAll, Library, ProofError, Goal, resolve, show, failed, refused_goal, with_constant}
-use kernel_rewrite.{simplified, rewritten, equality_sides}
+use kernel_rewrite.{Rewrite, simplified, rewritten, rewrite_with, normalize, equality_sides}
 use linear_arithmetic.{linear}
 
 /// One line of a proof.
@@ -158,9 +158,35 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
         mut proofs.push(resolved.0)
       }
       result := simplified(_library, _goal, proofs, once_only)!
-      inner := run(_library, Goal { ..._goal, statement: result.0 }, rest)!
+      mut statement := result.0
+      mut rewrites := result.1
+      mut rounds := 0
+      mut deciding := !once_only
+      while deciding && rounds < 40 {
+        deciding = false
+        rounds += 1
+        match decided_choice(_library, Goal { ..._goal, statement }, statement) {
+          Some(equation) => {
+            level := sort_of(environment, _goal.context, _goal.statement, default_fuel) except error {
+              return Err(refused_goal(_library, "simplify", _goal, error))
+            }
+            match rewrite_with(_library, _goal, statement, equation, level)! {
+              Some(step) => {
+                mut rewrites.push(step.1)
+                again := simplified(_library, Goal { ..._goal, statement: step.0 }, proofs, once_only)!
+                statement = again.0
+                rewrites += again.1
+                deciding = true
+              },
+              None => {},
+            }
+          },
+          None => {},
+        }
+      }
+      inner := run(_library, Goal { ..._goal, statement }, rest)!
       symmetric := library_term(_library, "equal_symmetric", _goal)!
-      Ok(rewritten(result.1, inner, symmetric))
+      Ok(rewritten(rewrites, inner, symmetric))
     },
     Fact { name, proof } => {
       resolved := typed(_library, _goal, "a fact", proof)!
@@ -270,7 +296,16 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
     },
     Decide(procedure) => match procedure {
       Compute => computed(_library, _goal, "compute"),
-      Arithmetic => linear(_library, _goal),
+      Arithmetic => {
+        direct := linear(_library, _goal)
+        if direct is Ok {
+          return direct
+        }
+        match alike(_library, _goal) {
+          Some(proof) => Ok(proof),
+          None => direct,
+        }
+      },
       Nonlinear => Err(failed(_library, "nonlinear", _goal, "the Z3 oracle is not connected to this kernel yet")),
       Bits => Err(failed(_library, "bits", _goal, "the Z3 oracle is not connected to this kernel yet")),
       Auto => {
@@ -327,6 +362,107 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
       Ok(apply(leveled, [motive, cases[0], cases[1], resolved.0, apply(Reflexive(0), [bool, resolved.0])]))
     },
   }
+}
+
+/// The first choice between two integers in `term`, outside every binder, that linear arithmetic decides from the goal's hypotheses: the equation that replaces the choice by the value chosen.
+fn decided_choice(_library: Library, _goal: Goal, _term: Term) -> Option[Term] {
+  (head, arguments) := spine(_term)
+  if head == IntegerChoose && arguments.len() >= 5 {
+    below := linear(_library, Goal { ..._goal, statement: less_equal(arguments[1], arguments[2]) })
+    match below {
+      Ok(proof) => {
+        return Some(apply(Axiom(ChooseAtMost), arguments.take(5) + [proof]))
+      },
+      Err(_) => {},
+    }
+    above := linear(_library, Goal { ..._goal, statement: less_equal(add(arguments[2], IntegerLiteral(1)), arguments[1]) })
+    match above {
+      Ok(proof) => {
+        return Some(apply(Axiom(ChooseAbove), arguments.take(5) + [proof]))
+      },
+      Err(_) => {},
+    }
+  }
+  match _term {
+    Apply { function, argument } => {
+      inside := decided_choice(_library, _goal, function)
+      if inside is Some {
+        return inside
+      }
+      decided_choice(_library, _goal, argument)
+    },
+    _ => None,
+  }
+}
+
+/// Where two terms of one shape differ in integers: each pair of integers that must be equal for the terms to be. `None` when they differ elsewhere.
+fn differences(_library: Library, _goal: Goal, _left: Term, _right: Term, _found: List[(Term, Term)]) -> Option[List[(Term, Term)]] {
+  if _left == _right {
+    return Some(_found)
+  }
+  match infer(_library.environment, _goal.context, _left, default_fuel) {
+    Ok(found_type) => {
+      if found_type == Integer {
+        return Some(_found + [(_left, _right)])
+      }
+    },
+    Err(_) => {
+      return None
+    },
+  }
+  (left_head, left_arguments) := spine(_left)
+  (right_head, right_arguments) := spine(_right)
+  if left_head != right_head || left_arguments.len() != right_arguments.len() || left_arguments.len() == 0 {
+    return None
+  }
+  mut found := _found
+  for index in 0..left_arguments.len() {
+    found = differences(_library, _goal, left_arguments[index], right_arguments[index], found)?
+  }
+  Some(found)
+}
+
+/// The proof of an equality of two values made alike, whose integers linear arithmetic proves equal one pair at a time.
+fn alike(_library: Library, _goal: Goal) -> Option[Term] {
+  environment := _library.environment
+  mut statement := match normalize(environment, _goal.statement, 1000) {
+    Ok(normal) => normal,
+    Err(_) => {
+      return None
+    },
+  }
+  sides := equality_sides(statement)?
+  pairs := differences(_library, _goal, sides.1, sides.2, [])?
+  level := match sort_of(environment, _goal.context, _goal.statement, default_fuel) {
+    Ok(found) => found,
+    Err(_) => {
+      return None
+    },
+  }
+  mut rewrites: List[Rewrite] = []
+  for pair in pairs {
+    equation := match linear(_library, Goal { ..._goal, statement: equal(0, Integer, pair.0, pair.1) }) {
+      Ok(proof) => proof,
+      Err(_) => {
+        return None
+      },
+    }
+    match rewrite_with(_library, _goal, statement, equation, level) {
+      Ok(Some(step)) => {
+        statement = step.0
+        mut rewrites.push(step.1)
+      },
+      _ => {},
+    }
+  }
+  inner := match computed(_library, Goal { ..._goal, statement }, "arithmetic") {
+    Ok(proof) => proof,
+    Err(_) => {
+      return None
+    },
+  }
+  symmetric := _library.table.get("equal_symmetric")?
+  Some(rewritten(rewrites, inner, symmetric))
 }
 
 /// The proof of `goal` by cases on the variable `subject`, every case by the same `steps`.

@@ -1159,6 +1159,22 @@ fn operation(mut _t: Translator, mut _f: Frame, _operator: String, _arguments: L
   Err(unsupported(f"the operator `{_operator}` as a value on this type"))
 }
 
+/// A match whose patterns each name one constructor and bind its fields: the recursor of the subject's type.
+fn flat_match(
+  mut _t: Translator,
+  mut _f: Frame,
+  _subject: Expression,
+  _arms: List[Arm],
+  _matched: NamedTerm,
+  _domain: NamedTerm,
+  _result: NamedTerm,
+) -> Result[NamedTerm, ProofError] {
+  info := type_info(mut _t, _f, _subject._type)!
+  items := type_arguments(mut _t, _f, _subject._type)!
+  translated := arms_of(mut _t, mut _f, info, _arms, [])!
+  Ok(MatchOn { inductive: info.name, parameters: items, motive: function_of([("_", _domain)], _result), subject: _matched, arms: translated })
+}
+
 /// The name of core's list method a key is, among those the library has a model of, or "".
 fn list_method(_t: Translator, _key: Key) -> String {
   for name in ["get", "map", "all", "any", "contains"] {
@@ -1570,13 +1586,11 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
         return Err(unsupported("a named match"))
       }
       matched := value(mut _t, mut _f, subject)!
-      info := type_info(mut _t, _f, subject._type)!
       domain := type_term(mut _t, _f, subject._type or subject)!
       result := type_term(mut _t, _f, _e._type or _e)!
-      items := type_arguments(mut _t, _f, subject._type)!
       saved := _f
-      match arms_of(mut _t, mut _f, info, arms, []) {
-        Ok(translated) => Ok(MatchOn { inductive: info.name, parameters: items, motive: function_of([("_", domain)], result), subject: matched, arms: translated }),
+      match flat_match(mut _t, mut _f, subject, arms, matched, domain, result) {
+        Ok(translated) => Ok(translated),
         Err(_) => {
           _f = saved
           mut read: List[(Tested, NamedTerm)] = []
@@ -2242,6 +2256,7 @@ fn shape_of(_t: Translator, mut _f: Frame, _info: TypeInfo, _pattern: Pattern) -
 type Tested =
   | Anything
   | Taken { name: String, domain: NamedTerm }
+  | Literal { number: Int }
   | Made { info: TypeInfo, items: List[NamedTerm], domain: NamedTerm, position: Int, parts: List[Tested] }
 
 /// What is known of a variable on one path of a match: its constructor, and the names of its fields.
@@ -2300,7 +2315,8 @@ fn read_pattern_inside(mut _t: Translator, mut _f: Frame, _pattern: Pattern) -> 
         }
         made_of(mut _t, _f, _pattern, member.position, [])
       },
-      _ => Err(unsupported("a literal pattern")),
+      Integer { value: Small(number) } => Ok(Literal { number }),
+      _ => Err(unsupported("a literal pattern that is no atom and no natural number")),
     },
     NamedPattern { named, inner } => {
       info := type_info(mut _t, _f, _pattern._type)!
@@ -2405,6 +2421,19 @@ fn tested(
     Taken { name, domain } => {
       inner := tested(_t, _known, rest, _root, _arms, _from, _result)!
       Ok(Applied { function: FunctionOf { name, domain, body: inner }, arguments: [Name(subject)] })
+    },
+    Literal { number } => {
+      inner := tested(_t, _known, rest, _root, _arms, _from, _result)!
+      otherwise := decided(_t, _known, _root, _arms, _from + 1, _result)!
+      Ok(
+        MatchOn {
+          inductive: "Bool",
+          parameters: [],
+          motive: function_of([("_", Name("Bool"))], _result),
+          subject: call("Integer.same_value", [Name(subject), Number(number)]),
+          arms: [NamedArm { names: [], body: inner }, NamedArm { names: [], body: otherwise }],
+        },
+      )
     },
     Made { info, items, domain, position, parts } => {
       for fact in _known {
@@ -2775,6 +2804,26 @@ fn refinements(mut _t: Translator, _f: Frame, _type: Expression, _name: String) 
   }
 }
 
+/// Each conjunct of some propositions, in order: `And(p, q)` gives `p` and `q` apart, so each is a hypothesis of its own.
+fn conjuncts_of(_propositions: List[NamedTerm]) -> List[NamedTerm] {
+  mut found: List[NamedTerm] = []
+  for one in _propositions {
+    match one {
+      Applied { function, arguments } => {
+        if function == Name("And") && len(arguments) == 2 {
+          found += conjuncts_of(arguments)
+        } else {
+          mut found.push(one)
+        }
+      },
+      _ => {
+        mut found.push(one)
+      },
+    }
+  }
+  found
+}
+
 /// The binders of some parameters: each with its type, then one hypothesis per refinement of its type. The frame moves past the parameters' nodes.
 fn parameter_binders(mut _t: Translator, mut _f: Frame, _parameters: List[Parameter]) -> Result[List[(String, NamedTerm)], ProofError] {
   mut binders: List[(String, NamedTerm)] = []
@@ -2784,7 +2833,7 @@ fn parameter_binders(mut _t: Translator, mut _f: Frame, _parameters: List[Parame
     mut _f.binders.insert(index, name)
     domain := type_term(mut _t, _f, parameter._type)!
     mut binders.push((name, domain))
-    refined := refinements(mut _t, _f, parameter._type, name)!
+    refined := conjuncts_of(refinements(mut _t, _f, parameter._type, name)!)
     for position in 0..len(refined) {
       mut binders.push((f"{name}.refined{position}", refined[position]))
     }
@@ -3127,7 +3176,10 @@ pub fn law_proven(mut _t: Translator, _key: Key) -> Result[Theorem, ProofError] 
       match required {
         Some(condition) => {
           one := proposition(mut _t, mut frame, condition)!
-          mut binders.push(("required", one))
+          parts := conjuncts_of([one])
+          for position in 0..len(parts) {
+            mut binders.push((if position == 0 { "required" } else { f"required.{position}" }, parts[position]))
+          }
         },
         None => {},
       }
