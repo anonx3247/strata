@@ -1,8 +1,10 @@
 //! The translation from the stored tree to the kernel (SPEC.md section 8.5): type definitions to inductive types, terminating functions to definitions through recursors, laws to statements, written proofs to the kernel's steps. Untrusted: every type, definition and proof it makes is checked by `kernel_core` as it is added, and a law is proven only when `kernel_core.prove` gives its theorem.
 
-use tree.{Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern, Statement, Arm, Parameter, TypeParameter, Argument, Function, TypeDefinition, Trait, Law, Integer, Small, Local, Global, SelfType, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral, FieldAccess, TupleElement, Text, Large, Block, If, Match, And, Or, Implies, Iff, Not, It, RecordType, TupleType, Named, Atom, SumType, FunctionType, Refinement, TypeApplication, Static, Bound, Value, Bind, Evaluate, Assign, Simplify, Fact, Unfold, Witness, Assume, Lemma, Calc, Decide, Arithmetic, Nonlinear, Bits, Compute, Auto, Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, ListPattern, TuplePattern, For}
+use tree.{SelfValue, Move, Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern, Statement, Arm, Parameter, TypeParameter, Argument, Function, TypeDefinition, Trait, Law, Integer, Small, Local, Global, SelfType, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral, FieldAccess, TupleElement, Text, Large, Block, If, Match, And, Or, Implies, Iff, Not, It, RecordType, TupleType, Named, Atom, SumType, FunctionType, Refinement, TypeApplication, Static, Bound, Value, Bind, Evaluate, Assign, Simplify, Fact, Unfold, Witness, Assume, Lemma, Calc, Decide, Arithmetic, Nonlinear, Bits, Compute, Auto, Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, ListPattern, TuplePattern, For}
 
 use program.{Package}
+
+use verdict.{Verdict, Proven, FailedProof, Unknown, NotEncoded, Kernel}
 
 use walk.{Node, ExpressionNode, PatternNode, StatementNode, ParameterNode, TypeParameterNode, ContractNode, children, size}
 
@@ -66,11 +68,6 @@ type Frame = {
   self_name: String,
 }
 
-/// What the kernel found for a law: the shape of the prover's `Verdict` (`Proven { rung: Kernel, core: basis, … }`, `FailedProof { step, goal }`, `Unknown`).
-pub type KernelVerdict =
-  | KernelProven { pub basis: List[String] }
-  | KernelFailed { pub step: String, pub goal: String, pub reason: String }
-  | KernelUnknown { pub reason: String }
 
 fn unsupported(_what: String) -> ProofError {
   ProofError { step: "translate", goal: "", reason: f"{_what} is not translated to the kernel yet" }
@@ -1344,6 +1341,8 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
     },
     Local { binder } => Ok(Name(bound_name(_f, binder))),
     It => Ok(Name(_f.it_name)),
+    SelfValue => Err(unsupported("`self` in a trait's own rule or a ghost value")),
+    Move { value: moved } => value_inside(mut _t, mut _f, moved),
     Global { key } => {
       match _t.members.get(key_text(key)) {
         Some(member) => {
@@ -3091,9 +3090,12 @@ fn statement_inside(mut _t: Translator, mut _f: Frame, _statement: Statement, _o
       one := value(mut _t, mut _f, given)!
       Ok([step_witness(one)])
     },
-    Assume { condition } => {
-      one := proposition(mut _t, mut _f, condition)!
-      Ok([step_assume(f"assumed{_own}", one)])
+    Assume { condition } => match condition {
+      Some(given) => {
+        one := proposition(mut _t, mut _f, given)!
+        Ok([step_assume(f"assumed{_own}", one)])
+      },
+      None => Err(unsupported("a bare `assume`, which trusts the goal as it stands")),
     },
     Lemma { condition, proof } => {
       stated := _f.next + size(ExpressionNode(condition)) - 1
@@ -3202,25 +3204,25 @@ pub fn law_proven(mut _t: Translator, _key: Key) -> Result[Theorem, ProofError] 
 }
 
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
-pub fn prove_with(mut _t: Translator, _key: Key) -> KernelVerdict {
+pub fn prove_with(mut _t: Translator, _key: Key) -> Verdict {
   match law_proven(mut _t, _key) {
-    Ok(theorem) => KernelProven { basis: basis_of(theorem) },
+    Ok(theorem) => Proven { rung: Kernel, core: basis_of(theorem), facts_contradict: false },
     Err(error) => if error.step == "translate" {
-      KernelUnknown { reason: error.reason }
+      Unknown { reason: NotEncoded { reason: error.reason } }
     } else {
-      KernelFailed { step: error.step, goal: error.goal, reason: error.reason }
+      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
     },
   }
 }
 
 /// The kernel's verdict on the law `key` of some stored packages, core among them.
-pub fn prove_by_kernel(_packages: List[Package], _key: Key) -> KernelVerdict {
+pub fn prove_by_kernel(_packages: List[Package], _key: Key) -> Verdict {
   match translator_for(_packages) {
     Ok(translator) => {
       mut started := translator
       prove_with(mut started, _key)
     },
-    Err(error) => KernelFailed { step: error.step, goal: error.goal, reason: error.reason },
+    Err(error) => FailedProof { step: error.step, goal: error.goal, reason: error.reason },
   }
 }
 
@@ -3253,5 +3255,5 @@ law proven_only_with_a_theorem(translator: Translator, key: Key)
   holds {
     mut started := translator
     verdict := prove_with(mut started, key)
-    !(verdict is KernelProven { .. }) || started.laws.contains(key_text(key))
+    !(verdict is Proven { .. }) || started.laws.contains(key_text(key))
   }

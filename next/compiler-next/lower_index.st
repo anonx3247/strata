@@ -1,6 +1,6 @@
 //! What each key of a program names, for lowering: where each function is, each type's and member's tag, the impls of each trait, and core's definitions the backend itself calls, found by name once, here.
 
-use tree.{Module, ModulePath, Key, Definition, Expression, Parameter, Function, Extern, TypeDefinition, Trait, Impl, Constant, Global, TypeApplication, Named, Atom, SumType, Hole, Block, Refinement}
+use tree.{Module, ModulePath, Key, Definition, Expression, Parameter, Function, Extern, TypeDefinition, Trait, Impl, Constant, Test, Global, TypeApplication, Named, Atom, SumType, Hole, Block, Refinement}
 use program.{Package}
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
@@ -108,6 +108,9 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
     Function { parameters, body, .. } => {
       mut _index.named.insert(qualified, key)
       add_function(mut _index, _path, key, name, parameters, body, Home { module: _path, top: _definition, method: 0 })
+    },
+    Test { parameters, body } => {
+      add_function(mut _index, _path, key, name, parameters, Some(body), Home { module: _path, top: _definition, method: 0 })
     },
     Extern { parameters, .. } => {
       mut _index.named.insert(qualified, key)

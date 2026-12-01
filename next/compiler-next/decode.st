@@ -48,6 +48,8 @@ use tree.{
   Arena,
   Frozen,
   It,
+  Move,
+  SelfValue,
   Mock,
   Old,
   Comptime,
@@ -922,7 +924,7 @@ fn read_node(mut _reader: Reader) -> Result[Bool, DecodeError] {
   if tag <= 8 {
     definition := read_definition(mut _reader, tag)!
     mut _reader.stack.push(DefinitionNode(definition))
-  } else if tag >= 16 && tag <= 61 {
+  } else if tag >= 16 && tag <= 63 {
     flags := if tag == 25 || tag == 32 || tag == 43 {
       take_flags(mut _reader, 1)!
     } else if tag == 53 {
@@ -1660,11 +1662,19 @@ fn read_expression(
   }
   if _tag == 60 {
     body := pop_expression(mut _reader)!
+    binding := pop_pattern(mut _reader)!
     value := pop_expression(mut _reader)!
-    return Frozen { value, body }
+    return Frozen { value, binding, body }
   }
   if _tag == 61 {
     return It
+  }
+  if _tag == 62 {
+    return SelfValue
+  }
+  if _tag == 63 {
+    value := pop_expression(mut _reader)!
+    return Move { value }
   }
   refused(_reader, "a node has an unknown tag")
 }
@@ -1901,7 +1911,8 @@ fn read_statement(
     return Witness { value }
   }
   if _tag == 75 {
-    condition := pop_expression(mut _reader)!
+    flags := take_flags(mut _reader, 1)!
+    condition := pop_optional(mut _reader, flag(flags, 0))!
     return Assume { condition }
   }
   if _tag == 76 {

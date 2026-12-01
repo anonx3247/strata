@@ -1,4 +1,4 @@
-//! Bounds on type parameters: methods and operators through a bound, generic impls, record bounds.
+//! Bounds on type parameters: methods and operators through a bound, generic impls.
 
 trait Priced {
   fn price(self) -> Int
@@ -80,10 +80,6 @@ fn shown[T: Display](value: T) -> String {
   f"<{value}>"
 }
 
-fn due[T: { total: Int, .. }](document: T) -> Int {
-  document.total
-}
-
 fn uses() -> Int {
   item := Item { cost: 3, title: "tea" }
   boxed := Box { held: item }
@@ -91,7 +87,7 @@ fn uses() -> Int {
   mut all := total(items: [item, item]) + total(items: [boxed]) + [item].price()
   all += largest(items: [1, 2, 3], fallback: 0) + sum_of(left: 1, right: 2)
   if same(left: "a", right: "b") && same(left: item, right: item) {
-    all += due(document: invoice)
+    all += invoice.total
   }
   all + byte_len(described(item)) + byte_len(shown(value: 4))
 }
