@@ -89,3 +89,15 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
 22. **`requires` is checked on entry, by the callee** (SPEC.md 7.6 puts it at the call), so a `requires` proven at every call still runs: it is the largest group of proven checks, and none of them is left out yet. The same holds for the checks inside core (`List.item`, the integer operations in C).
 
 23. **`Index.at` for `List` states no `requires`** while `item` stops the program out of range: inside `at` the index obligation is refuted (`at([], 0)`). Whether the trait's `at` takes the `requires`, or the check inside is the check 7.6 means, is not settled.
+
+## Round 7
+
+24. **Closed: 22.** A function has two entries: the one every call reaches by default checks its `requires` and its parameters' refinements, and `NAME$proven` checks neither. A static call whose obligations at its node (the callee's `requires`, its parameters' refinements, an index in range) are all proven calls the second. Calls through function values, trait values and bounds keep the first. The body is compiled twice only for a function that has both kinds of call.
+
+25. **Closed: 21.** A build and `verify` take the hashes the module files hold; only a module read from text is hashed.
+
+26. **A build reads each package's own `strata.proofs`** (core's, std's, the program's): run `next verify` in core's folder for the checks inside core to be left out of a program.
+
+27. **`xs[i]` is two obligations now**: the refinement `0 <= key` of `at`'s parameter and its `requires key < self.len()` (shown as "index in range"), where it was one. The first can be refuted on its own, by a negative index.
+
+28. **A parameter's refinement the encoder does not read** (a generic refined type, a default left out) is a blocked obligation at the call, so the call keeps its checks.
