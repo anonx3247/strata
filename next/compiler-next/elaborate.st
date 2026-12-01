@@ -392,8 +392,11 @@ fn folder_cycles(
     for reached in work.state.module_scope.reached {
       mut targets.push(reached)
     }
+    for referenced in referenced_modules(work.module) {
+      mut targets.push((referenced, 0))
+    }
     for (target, position) in targets {
-      if target.package == _written.name {
+      if target.package == _written.name && any(_written.modules, module -> module.path == target) {
         to := folder_of(_written, target)
         if to != from {
           mut edges.push(
@@ -420,7 +423,7 @@ fn folder_cycles(
           mut reported.push(sorted_members)
           mut shown: List[String] = []
           for folder in cycle {
-            mut shown.push(f"`{folder_name(folder)}`")
+            mut shown.push(f"`{folder_name(folder)}` ({module_in(_written, folder)})")
           }
           mut problems.push(
             problem(
@@ -435,6 +438,16 @@ fn folder_cycles(
     }
   }
   problems
+}
+
+/// A module whose file is in a folder, as a message names it.
+fn module_in(_written: WrittenPackage, _folder: List[String]) -> String {
+  for module in _written.modules {
+    if module.folder == _folder {
+      return f"module `{module_text(module.path)}`"
+    }
+  }
+  "no module"
 }
 
 /// A folder as a message names it: its path with `/`, the package's top
