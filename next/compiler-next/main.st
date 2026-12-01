@@ -1,15 +1,10 @@
 //! The `next` command: checks a package of the new language, builds and runs it through LLVM, runs its tests, proves it, and writes its stored form.
 
-use core.interim.{
-  print_line,
-  print_error_line,
-  write_file,
-  arguments,
-  run_program,
-  environment_variable,
-  make_folder,
-  is_folder,
-}
+use std.io.{Console}
+
+use std.fs.{Files}
+
+use std.process.{Process}
 
 use files.{SourcePackage, SourceModule, read_package}
 
@@ -45,44 +40,44 @@ type Options = {
 /// as read and as stored.
 type Loaded = { sources: List[SourcePackage], packages: List[Package] }
 
-fn main() -> Int {
-  options := parse_options(arguments()) except problem {
-    return failed(["next: " + problem, usage()])
+fn main(cap console: Console, cap files: Files, cap process: Process) -> Int {
+  options := parse_options(process.arguments()) except problem {
+    return failed(["next: " + problem, usage()], cap console)
   }
-  loaded := load(options) except messages {
-    return failed(messages)
+  loaded := load(options, cap files, cap process) except messages {
+    return failed(messages, cap console)
   }
   if options.command == "check" {
     return 0
   }
   if options.command == "test" {
-    return run_tests(options, loaded)
+    return run_tests(options, loaded, cap console, cap files, cap process)
   }
   if options.command == "verify" {
     return verify_packages(loaded.packages, options.folder, options.rest)
   }
   if options.command == "dump" {
-    return match write_file(options.output or "stored.txt", debug(loaded.packages)) {
+    return match files.write(options.output or "stored.txt", debug(loaded.packages)) {
       Ok(_) => 0,
-      Err(problem) => failed([problem]),
+      Err(problem) => failed([problem.message], cap console),
     }
   }
-  build_and_run(options, loaded)
+  build_and_run(options, loaded, cap console, cap files, cap process)
 }
 
 /// `next test FOLDER [FILTER]`: one program of the
 /// package's tests, run once for each test whose name holds FILTER; each
 /// test's name, the first line of its description, and `ok` or `failed`
 /// (with what the failed run printed). The exit code is 1 when a test failed.
-fn run_tests(_options: Options, _loaded: Loaded) -> Int {
-  match make_folder(_options.folder + "/.next") {
+fn run_tests(_options: Options, _loaded: Loaded, cap console: Console, cap files: Files, cap process: Process) -> Int {
+  match files.make_folder(_options.folder + "/.next") {
     Ok(_) => (),
-    Err(problem) => return failed([problem]),
+    Err(problem) => return failed([problem.message], cap console),
   }
   output := _options.output or { _options.folder + "/.next/tests" }
-  runtime := _options.runtime or { environment_variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
-  tests := build_tests_llvm(_loaded.packages, _options.filter, runtime, output) except messages {
-    return failed(messages)
+  runtime := _options.runtime or { process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
+  tests := build_tests_llvm(_loaded.packages, _options.filter, runtime, output, cap files, cap process) except messages {
+    return failed(messages, cap console)
   }
   mut passed := 0
   mut failures := 0
@@ -95,36 +90,36 @@ fn run_tests(_options: Options, _loaded: Loaded) -> Int {
     }
     if _options.skip.any(part -> contains(case.name, part)) {
       skipped += 1
-      print_line("skipped " + title)
+      console.print("skipped " + title)
       position += 1
       continue
     }
-    match run_program(program_path(output), [Display.text(position)], "") {
-      Ok(finished) => if finished.0 == 0 {
+    match process.run(program_path(output), [Display.text(position)], "") {
+      Ok(finished) => if finished.code == 0 {
         passed += 1
-        print_line("ok      " + title)
+        console.print("ok      " + title)
       } else {
         failures += 1
-        print_line("failed  " + title)
-        for line in split(finished.1 + finished.2, "\n") {
+        console.print("failed  " + title)
+        for line in split(finished.output + finished.errors, "\n") {
           if line != "" {
-            print_line("          " + line)
+            console.print("          " + line)
           }
         }
       },
       Err(problem) => {
         failures += 1
-        print_line("failed  " + title)
-        print_line("          " + problem)
+        console.print("failed  " + title)
+        console.print("          " + problem.message)
       },
     }
     position += 1
   }
   summary := Display.text(passed) + " passed, " + Display.text(failures) + " failed"
   if skipped > 0 {
-    print_line(summary + ", " + Display.text(skipped) + " skipped")
+    console.print(summary + ", " + Display.text(skipped) + " skipped")
   } else {
-    print_line(summary)
+    console.print(summary)
   }
   if failures > 0 {
     1
@@ -134,32 +129,32 @@ fn run_tests(_options: Options, _loaded: Loaded) -> Int {
 }
 
 /// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`.
-fn build_and_run(_options: Options, _loaded: Loaded) -> Int {
+fn build_and_run(_options: Options, _loaded: Loaded, cap console: Console, cap files: Files, cap process: Process) -> Int {
   if _options.command != "build" && _options.command != "run" {
-    return failed(["next: no command `" + _options.command + "`", usage()])
+    return failed(["next: no command `" + _options.command + "`", usage()], cap console)
   }
   output := _options.output or {
-    match make_folder(_options.folder + "/.next") {
+    match files.make_folder(_options.folder + "/.next") {
       Ok(_) => (),
-      Err(problem) => return failed([problem]),
+      Err(problem) => return failed([problem.message], cap console),
     }
     _options.folder + "/.next/program"
   }
-  runtime := _options.runtime or { environment_variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
-  match build_llvm(_loaded.packages, runtime, output) {
+  runtime := _options.runtime or { process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
+  match build_llvm(_loaded.packages, runtime, output, cap files, cap process) {
     Ok(_) => (),
-    Err(messages) => return failed(messages),
+    Err(messages) => return failed(messages, cap console),
   }
   if _options.command == "build" {
     return 0
   }
-  match run_program(program_path(output), _options.rest, "") {
+  match process.run(program_path(output), _options.rest, "") {
     Ok(finished) => {
-      print_lines(finished.1)
-      print_error_lines(finished.2)
-      exit_code(Int(finished.0))
+      print_lines(finished.output, cap console)
+      print_error_lines(finished.errors, cap console)
+      exit_code(Int(finished.code))
     },
-    Err(problem) => failed([program_path(output) + ": " + problem]),
+    Err(problem) => failed([program_path(output) + ": " + problem.message], cap console),
   }
 }
 
@@ -183,24 +178,24 @@ fn exit_code(_code: Int) -> Int {
 
 /// Prints a captured output, line by line, without the empty line after its
 /// last newline.
-fn print_lines(_output: String) {
+fn print_lines(_output: String, cap console: Console) {
   lines := split(_output, "\n")
   mut index := 0
   while index < len(lines) {
     if index + 1 < len(lines) || lines[index] != "" {
-      print_line(lines[index])
+      console.print(lines[index])
     }
     index += 1
   }
 }
 
 /// `print_lines` on standard error.
-fn print_error_lines(_output: String) {
+fn print_error_lines(_output: String, cap console: Console) {
   lines := split(_output, "\n")
   mut index := 0
   while index < len(lines) {
     if index + 1 < len(lines) || lines[index] != "" {
-      print_error_line(lines[index])
+      console.print_error(lines[index])
     }
     index += 1
   }
@@ -274,9 +269,9 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
 }
 
 /// Prints the messages on standard error; the exit code of a failure.
-fn failed(_messages: List[String]) -> Int {
+fn failed(_messages: List[String], cap console: Console) -> Int {
   for message in _messages {
-    print_error_line(message)
+    console.print_error(message)
   }
   1
 }
@@ -309,9 +304,9 @@ fn usage() -> String {
 
 /// Reads and stores core, then std when its folder is there, then the
 /// program's package against them.
-fn load(_options: Options) -> Result[Loaded, List[String]] {
-  core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core-next" }
-  core_source := read_package(core_folder, Some("core")) except problem {
+fn load(_options: Options, cap files: Files, cap process: Process) -> Result[Loaded, List[String]] {
+  core_folder := _options.core or { process.variable("NEXT_CORE") or "next/core-next" }
+  core_source := read_package(core_folder, Some("core"), cap files) except problem {
     return Err([problem])
   }
   core := stored_package(core_source, [])!
@@ -321,10 +316,10 @@ fn load(_options: Options) -> Result[Loaded, List[String]] {
     return Ok(Loaded { sources, packages })
   }
   std_folder := _options.std or {
-    environment_variable("NEXT_STD") or beside(core_folder, "std-next")
+    process.variable("NEXT_STD") or beside(core_folder, "std-next")
   }
-  if is_folder(std_folder) {
-    std_source := read_package(std_folder, Some("std")) except problem {
+  if files.is_folder(std_folder) {
+    std_source := read_package(std_folder, Some("std"), cap files) except problem {
       return Err([problem])
     }
     std_package := stored_package(std_source, [core])!
@@ -334,7 +329,7 @@ fn load(_options: Options) -> Result[Loaded, List[String]] {
       return Ok(Loaded { sources, packages })
     }
   }
-  source := read_package(_options.folder, None) except problem {
+  source := read_package(_options.folder, None, cap files) except problem {
     return Err([problem])
   }
   match stored_package(source, packages) {

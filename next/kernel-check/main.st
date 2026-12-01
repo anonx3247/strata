@@ -2,6 +2,8 @@
 
 use core.interim.{print_line, print_error_line, arguments, environment_variable}
 
+use std.fs.{Files}
+
 use files.{SourcePackage, read_package}
 
 use program.{WrittenPackage, WrittenPackageModule, Package}
@@ -48,13 +50,13 @@ fn stored_package(_source: SourcePackage, _dependencies: List[Package]) -> Resul
 }
 
 /// Core and the package in `folder`, stored.
-fn loaded(_folder: String) -> Result[List[Package], List[String]] {
+fn loaded(_folder: String, cap files: Files) -> Result[List[Package], List[String]] {
   core_folder := environment_variable("NEXT_CORE") or "next/core-next"
-  core_source := read_package(core_folder, Some("core")) except problem {
+  core_source := read_package(core_folder, Some("core"), cap files) except problem {
     return Err([problem])
   }
   core := stored_package(core_source, [])!
-  source := read_package(_folder, None) except problem {
+  source := read_package(_folder, None, cap files) except problem {
     return Err([problem])
   }
   package := stored_package(source, [core])!
@@ -95,7 +97,7 @@ fn proved(_packages: List[Package], _filter: String) -> Int {
   open
 }
 
-fn main() -> Int {
+fn main(cap files: Files) -> Int {
   given := arguments()
   if len(given) == 1 && given[0] == "goals" {
     failures := failures_of_all()
@@ -106,7 +108,7 @@ fn main() -> Int {
     print_error_line("kernel-check goals | kernel-check dump FOLDER NAME | kernel-check prove FOLDER")
     return 1
   }
-  packages := loaded(given[1]) except messages {
+  packages := loaded(given[1], cap files) except messages {
     for message in messages {
       print_error_line(message)
     }

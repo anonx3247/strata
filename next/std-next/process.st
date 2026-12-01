@@ -14,9 +14,9 @@ pub trait Process: Capability {
   /// A variable of the environment, when it is set.
   fn variable(self, _name: String) -> Option[String]
   /// Ends the program with an exit code.
-  fn exit(mut self, _code: Int) -> Never
+  fn exit(self, _code: Int) -> Never
   /// Runs a program with arguments and a text as its standard input, and waits for it.
-  fn run(mut self, _program: String, _arguments: List[String], _input: String) -> Finished ! IoError
+  fn run(self, _program: String, _arguments: List[String], _input: String) -> Finished ! IoError
 }
 
 /// The process the runtime gives `main`.
@@ -41,10 +41,10 @@ impl Process for SystemProcess {
       Some(owned_of(value))
     }
   }
-  fn exit(mut self, _code: Int) -> Never {
+  fn exit(self, _code: Int) -> Never {
     value_of(runtime_exit(int_word(_code)))
   }
-  fn run(mut self, _program: String, _arguments: List[String], _input: String) -> Finished ! IoError {
+  fn run(self, _program: String, _arguments: List[String], _input: String) -> Finished ! IoError {
     _ := runtime_run_argument(word_of(_program))
     for argument in _arguments {
       _ := runtime_run_argument(word_of(argument))

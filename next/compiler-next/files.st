@@ -1,6 +1,6 @@
 //! Reading a package folder: every `.st` file under it as a module's text.
 
-use core.interim.{read_file, list_folder, is_folder}
+use std.fs.{Files}
 
 use tree.{ModulePath}
 
@@ -15,17 +15,18 @@ pub type SourceModule = { pub path: ModulePath, pub file: String, pub text: Stri
 pub fn read_package(
   _folder: String,
   _name: Option[String],
+  cap files: Files,
 ) -> Result[SourcePackage, String] {
   package := _name or {
-    match read_file(_folder + "/strata.toml") {
+    match files.read(_folder + "/strata.toml") {
       Ok(toml) => package_name(toml) or {
         return _folder + "/strata.toml: no `name = \"…\"`"
       },
-      Err(problem) => return _folder + "/strata.toml: " + problem,
+      Err(problem) => return _folder + "/strata.toml: " + problem.message,
     }
   }
   mut modules: List[SourceModule] = []
-  match read_folder(package, _folder, [], 16, mut modules) {
+  match read_folder(package, _folder, [], 16, mut modules, cap files) {
     Ok(_) => SourcePackage { name: package, modules },
     Err(problem) => problem,
   }
@@ -75,16 +76,17 @@ fn read_folder(
   _inside: List[String],
   _depth: Int,
   mut _modules: List[SourceModule],
+  cap files: Files,
 ) -> Result[(), String] {
-  names := list_folder(_folder) except problem {
-    return _folder + ": " + problem
+  names := files.list(_folder) except problem {
+    return _folder + ": " + problem.message
   }
   for name in names {
     file := _folder + "/" + name
     if starts_with(name, ".") {
       continue
     }
-    if is_folder(file) {
+    if files.is_folder(file) {
       if _depth > 0 {
         match read_folder(
           _package,
@@ -92,20 +94,21 @@ fn read_folder(
           _inside + [name],
           _depth - 1,
           mut _modules,
+          cap files,
         ) {
           Ok(_) => (),
           Err(problem) => return problem,
         }
       }
     } else if ends_with(name, ".st") {
-      match read_file(file) {
+      match files.read(file) {
         Ok(text) => mut _modules.push(
           SourceModule { path: ModulePath {
             package: _package,
             path: _inside + [slice(name, 0, byte_len(name) - 3)],
           }, file, text },
         ),
-        Err(problem) => return file + ": " + problem,
+        Err(problem) => return file + ": " + problem.message,
       }
     }
   }
