@@ -8,12 +8,14 @@ use std.process.Process
 use command_line.{parse_options, mistaken, usage}
 use command_check
 use command_view
+use command_holes
 use command_edit
 use command_store
 use command_build
 use command_test
 use verify_command
 use command_rename
+use command_merge
 
 fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   options := parse_options(process.arguments()) except problem {
@@ -25,6 +27,9 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   }
   if command == "view" {
     return command_view.command(options, cap console, cap disk, cap process)
+  }
+  if command == "holes" {
+    return command_holes.command(options, cap console, cap disk, cap process)
   }
   if command == "edit" {
     return command_edit.command(options, cap console, cap disk, cap process)
@@ -40,6 +45,9 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   }
   if command == "verify" {
     return verify_command.command(options, cap console, cap disk, cap process)
+  }
+  if command == "merge-file" || command == "view-file" || command == "setup-git" {
+    return command_merge.command(options, cap console, cap disk, cap process)
   }
   if command == "rename-parameters" {
     return command_rename.command(options, cap console, cap disk, cap process)

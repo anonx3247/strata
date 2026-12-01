@@ -264,7 +264,7 @@ fn end_line(end: Terminator, result: ValueType) -> String {
   }
 }
 
-/// The LLVM lines of a function: its slots, then each block.
+/// The LLVM lines of a function: its slots, then each block. A function that calls another keeps a frame record, so that a panic and the deadlock report can name the calls that led to a place.
 fn function_lines(
   signatures: Dict[String, Signature],
   function: Routine,
@@ -277,7 +277,7 @@ fn function_lines(
     own += 1
   }
   mut lines.push(
-    f"define {type_text(function.result)} {global_name(function.name)}({join(parts: parameters, separator: ", ")}) \{",
+    f"define {type_text(function.result)} {global_name(function.name)}({join(parts: parameters, separator: ", ")}) \"frame-pointer\"=\"non-leaf\" \{",
   )
   mut lines.push("entry:")
   for slot in 0..function.slots {
@@ -350,6 +350,24 @@ fn count_lines() -> List[String] {
   ]
 }
 
+/// The check at a function's entry and a loop's back edge (SPEC.md 9.7): the runtime's word `strata_attention` is not 0 when a task is asked to yield or to stop, and the runtime then sees to it.
+fn poll_lines() -> List[String] {
+  [
+    "@strata_attention = external global i64",
+    "declare void @strata_attend()",
+    "define internal i64 @strata.poll() {",
+    "  %asked = load i64, ptr @strata_attention",
+    "  %none = icmp eq i64 %asked, 0",
+    "  br i1 %none, label %done, label %attend",
+    "attend:",
+    "  call void @strata_attend()",
+    "  br label %done",
+    "done:",
+    "  ret i64 0",
+    "}",
+  ]
+}
+
 fn extern_line(_extern: ForeignFunction) -> String {
   mut parameters: List[String] = []
   for parameter in _extern.parameters {
@@ -372,8 +390,13 @@ pub fn llvm_text(_program: Program) -> String {
   for line in count_lines() {
     mut lines.push(line)
   }
+  for line in poll_lines() {
+    mut lines.push(line)
+  }
   for declared in _program.externs {
-    mut lines.push(extern_line(declared))
+    if declared.name != "strata.poll" {
+      mut lines.push(extern_line(declared))
+    }
   }
   mut lines.push("")
   signatures := signatures_of(_program)

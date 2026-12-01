@@ -13,6 +13,7 @@ use program.Package
 use hashes.module_hashes
 use store.{PackageFiles, read_files}
 use loading.{Loaded, load_files, stamps_over, trust_entries, checks_of}
+use merge.{conflicts_of}
 use command_edit.{plan, say_problems, json_text}
 use command_line.{Options, load_around, failed}
 
@@ -132,6 +133,16 @@ pub fn check_package(
 ) -> Result[Int, List[String]] {
   loaded := load_files(files, dependencies)!
   mut problems: List[String] = []
+  for file in files.stored {
+    for name in conflicts_of(file.stored.module) {
+      mut problems.push(
+        f"{file.file}: `{name}` is a conflict, changed on both sides of a merge: `next view` shows both, and an edit that gives `{name}` resolves it",
+      )
+    }
+  }
+  if problems.len() > 0 {
+    return Err(problems)
+  }
   mut again := stale_modules(files, loaded, dependencies)
   if full {
     again = []

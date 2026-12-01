@@ -1,0 +1,3 @@
+select timeout: arm 1, waited enough 1
+select: arm 0 outcome 0 value 7
+select send, no receiver: arm 0 outcome 1

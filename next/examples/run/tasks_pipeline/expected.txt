@@ -1,0 +1,6 @@
+a: 1
+pipeline: 8
+of: 2
+three: 5
+tasks: 5
+total 21

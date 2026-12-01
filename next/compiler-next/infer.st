@@ -2206,10 +2206,10 @@ fn infer_form(
       Typed { expression: hole, type_: declared }
     },
     WrittenScope { body } => scope_block(mut state, position, body, expected),
-    WrittenSpawn { supervised_: _supervised, stack, on, task } => spawned(
+    WrittenSpawn { supervised_, stack, on, task } => spawned(
       mut state,
       position,
-      is_supervised: _supervised,
+      is_supervised: supervised_,
       stack,
       on,
       task,

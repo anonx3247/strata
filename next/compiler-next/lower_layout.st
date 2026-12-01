@@ -200,9 +200,9 @@ pub fn function_layouts(_top: Definition) -> List[FunctionLayout] {
   mut proofs := 0
   mut outer: List[Int] = []
   match _top.form {
-    Impl { type_parameters, trait_: _trait, target, models, laws, .. } => {
+    Impl { type_parameters, trait_: trait_, target, models, laws, .. } => {
       next = type_parameter_nodes(type_parameters, start: 0, nodes: mut outer)
-      match _trait {
+      match trait_ {
         Some(implemented) => {
           next += size(ExpressionNode(implemented))
         },
@@ -229,14 +229,14 @@ pub fn function_layouts(_top: Definition) -> List[FunctionLayout] {
       }
       for stated in laws {
         match stated.form {
-          Law { type_parameters: own, parameters, requires_: _requires, holds_: _holds, proof } => {
+          Law { type_parameters: own, parameters, requires_: requires_, holds_: holds_, proof } => {
             for type_parameter in own {
               next += size(TypeParameterNode(type_parameter))
             }
             for parameter in parameters {
               next += size(ParameterNode(parameter))
             }
-            next += body_size(_requires) + size(ExpressionNode(_holds)) + 1
+            next += body_size(requires_) + size(ExpressionNode(holds_)) + 1
             proofs += body_size(proof)
           },
           _ => {},
@@ -291,7 +291,7 @@ pub fn type_definition_parameters(_top: Definition) -> List[Int] {
 /// The first node of a constant's value.
 pub fn constant_value_start(_top: Definition) -> Int {
   match _top.form {
-    Constant { type_: _type, .. } => size(ExpressionNode(_type)),
+    Constant { type_: type_, .. } => size(ExpressionNode(type_)),
     _ => 0,
   }
 }

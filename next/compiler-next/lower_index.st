@@ -34,7 +34,7 @@ pub type Entry =
   /// A function the backend gives the code of, by the name core declares it with: `word_of`, or `Add.s64.add` for an impl's method (trait, type, method; a conversion's is `Conversion.u8.s8.Result`: from, to, and what it gives).
   | PrimitiveEntry { pub name: String }
   /// A C function of the runtime, by its symbol.
-  | ForeignEntry { pub symbol: String, pub parameters: Int }
+  | ForeignEntry { pub symbol: String, pub parameters: Int, pub waits: Bool }
   /// A trait's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
   | TraitMethodEntry {
     pub implemented: Key,
@@ -183,11 +183,15 @@ fn add_definition(
         home: Home { module: path, top: definition, method: 0 },
       )
     },
-    Extern { parameters, .. } => {
+    Extern { parameters, blocking_: is_blocking, .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut index.entries.insert(
         key: key_text(key),
-        value: ForeignEntry { symbol: name, parameters: parameters.len() },
+        value: ForeignEntry {
+          symbol: name,
+          parameters: parameters.len(),
+          waits: is_blocking,
+        },
       )
     },
     TypeDefinition { value, .. } => {
@@ -270,14 +274,14 @@ fn add_definition(
         }
       }
     },
-    Impl { trait_: _trait, target, methods, .. } => {
+    Impl { trait_: trait_, target, methods, .. } => {
       mut by_name: Dict[String, Key] = Dict {}
       target_name := match head_key(target) {
         Some(found) => index.names.get(key_text(found)) or "",
         None => "",
       }
       mut prefix := "." + target_name + "."
-      match _trait {
+      match trait_ {
         Some(implemented) => {
           trait_name := match head_key(implemented) {
             Some(found) => index.names.get(key_text(found)) or "",
@@ -321,7 +325,7 @@ fn add_definition(
               key: key_text(method_key),
               value: method_name,
             )
-            if _trait is None {
+            if trait_ is None {
               mut index.named.insert(
                 key: module_text(path) + "." + target_name + "." + method_name,
                 value: method_key,
@@ -341,7 +345,7 @@ fn add_definition(
           _ => {},
         }
       }
-      match _trait {
+      match trait_ {
         Some(implemented) => match head_key(implemented) {
           Some(trait_key) => {
             mut known := index.impls.get(key_text(trait_key)) or []

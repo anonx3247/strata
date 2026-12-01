@@ -7,9 +7,13 @@
 // A function here borrows the values it is given, and the caller holds the
 // value it is given back.
 
+#if defined(__linux__)
+#define _GNU_SOURCE
+#endif
 #include <dirent.h>
 #include <execinfo.h>
 #include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,21 +24,89 @@
 typedef int64_t word;
 typedef __int128 wide;
 
+// What the running task has: its memory, what it keeps between calls of the
+// functions that reach outside, and the copy under way (tasks.c). One thread
+// runs a program until a second carrier starts; from then on each thread has
+// its own.
+typedef struct Links {
+  struct Links *before, *after;
+} Links;
+
+typedef struct {
+  word value;
+  word (*routine)(word);
+} put_aside;
+
+#define SIZE_CLASSES 64
+
+// A task's memory (SPEC.md 9.12, 10.1): chunks it cuts small blocks from, the
+// free blocks of each size, and the blocks that have memory of their own (a
+// large one, or one that came from another task). An arena (10.3) is a heap
+// inside its task's, `outer`.
+typedef struct Heap {
+  word *chunk_at, *chunk_end;
+  word *chunks;
+  size_t chunk_words;
+  Links apart;
+  word *free_lists[SIZE_CLASSES];
+  size_t live_blocks, live_words, peak_words, heap_words, allocated_blocks;
+  struct Heap *outer;
+  word depth;
+  put_aside *aside;
+  size_t aside_count, aside_room, release_depth;
+  int releasing_aside;
+} Heap;
+
+typedef struct {
+  word last_error, run_output, run_errors;
+  char **run_arguments;
+  size_t run_count, run_room;
+  char *run_folder;
+  char **folder_names;
+  word folder_count;
+} Outside;
+
+struct Task;
+struct Message;
+struct Memo;
+
+typedef struct {
+  Heap *heap;
+  Outside *outside;
+  struct Task *task;
+  struct Message *copy_to;
+  struct Memo *copy_memo;
+  word copy_answer;
+  int copy_frozen;
+} Now;
+
+static Heap main_heap;
+static Outside main_outside;
+static Now now_one = {.heap = &main_heap, .outside = &main_outside};
+static __thread Now now_mine;
+static int several_threads;
+
+static inline Now *now(void) { return several_threads ? &now_mine : &now_one; }
+
 static int count_sites;
 static void list_sites(void);
 static void report_memory(void);
+static void report_counts(void);
+static void tasks_start(void);
+static void task_panic(const char *message, size_t length) __attribute__((noreturn));
+static int task_fault(void *address, void *context);
+static void leave_program(int code) __attribute__((noreturn));
 static int poisoning, listing_leaks, ended_early;
 static char *stack_top;
 static int started_argc;
 static char **started_argv;
 
 // A fault of the machine is a panic too: a stack too deep (an address near
-// the stack's own), or an address that is no value's.
-
-
+// the stack's own), or an address that is no value's. A task's stack ends at a
+// guard page (SPEC.md 9.10): a touch of it is that task's panic.
 static void on_fault(int signal_number, siginfo_t *info, void *context) {
   (void)signal_number;
-  (void)context;
+  if (task_fault(info->si_addr, context)) return;
   fflush(stdout);
   char *address = (char *)info->si_addr;
   long distance = (long)(stack_top - address);
@@ -44,20 +116,32 @@ static void on_fault(int signal_number, siginfo_t *info, void *context) {
     if (write(2, deep, sizeof deep - 1) < 0) {}
   } else {
     if (write(2, wild, sizeof wild - 1) < 0) {}
+    void *frames[48];
+    backtrace_symbols_fd(frames, backtrace(frames, 48), 2);
   }
   _exit(3);
 }
 
 static char fault_stack[1 << 16];
 
+static void heap_start(Heap *heap, Heap *outer, size_t chunk_words) {
+  memset(heap, 0, sizeof *heap);
+  heap->apart.before = heap->apart.after = &heap->apart;
+  heap->chunk_words = chunk_words;
+  heap->outer = outer;
+  heap->depth = outer ? outer->depth + 1 : 0;
+}
+
 void strata_start(int argc, char **argv) {
   started_argc = argc;
   started_argv = argv;
+  heap_start(&main_heap, NULL, (size_t)1 << 20);
   stack_t alternate = {.ss_sp = fault_stack, .ss_size = sizeof fault_stack, .ss_flags = 0};
   sigaltstack(&alternate, NULL);
   if (getenv("STRATA_POISON")) poisoning = 1;
   if (getenv("STRATA_LEAKS")) listing_leaks = 1;
   if (getenv("STRATA_MEMORY") || listing_leaks) atexit(report_memory);
+  if (getenv("STRATA_COUNTS")) atexit(report_counts);
   if (getenv("STRATA_ALLOCATIONS")) {
     count_sites = 1;
     atexit(list_sites);
@@ -68,27 +152,81 @@ void strata_start(int argc, char **argv) {
   action.sa_flags = SA_ONSTACK | SA_SIGINFO;
   sigaction(SIGSEGV, &action, NULL);
   sigaction(SIGBUS, &action, NULL);
+  tasks_start();
 }
 
-// The calls that led to a panic, the innermost first, on standard error.
+#include <dlfcn.h>
+
+// Whether a routine is the runtime's own, left out of a trace.
+static int runtime_routine(const char *name) {
+  static const char *const own[] = {"print_trace", "trace_text", "program_frames", "task_panic", "fail", "park", "switch_out", "arms_wait", "stuck_run", "describe_wait", "scope_drain", "outside_call", "yield_now", "task_stop", "message_of", "on_fault", "overflow_landing", "_sigtramp", NULL};
+  if (strncmp(name, "strata_", 7) == 0 || strncmp(name, "strata.", 7) == 0 || strncmp(name, "core.", 5) == 0 || strncmp(name, "core:", 5) == 0 || strncmp(name, "std:", 4) == 0) return 1;
+  for (int at = 0; own[at]; at++) {
+    if (strcmp(name, own[at]) == 0) return 1;
+  }
+  return 0;
+}
+
+// A routine's name as a report shows it: without the id a definition's name carries after a `#`.
+static const char *shown(const char *name) {
+  static __thread char texts[64][200];
+  static __thread int next;
+  char *text = texts[next++ & 63];
+  size_t length = 0;
+  for (const char *at = name; *at && length < 199; at++) {
+    if (*at == '#') {
+      while (at[1] >= '0' && at[1] <= '9') at++;
+      continue;
+    }
+    text[length++] = *at;
+  }
+  text[length] = 0;
+  return text;
+}
+
+// The names of the program's own routines among `frames`, the innermost first, up to the program's or the task's start: how many were put in `names`.
+static int program_frames(void **frames, int count, const char **names, int room) {
+  int found = 0;
+  for (int at = 0; at < count && found < room; at++) {
+    Dl_info info;
+    // a return address: the call is the instruction before it, in the same routine
+    if (!dladdr((char *)frames[at] - 1, &info) || !info.dli_sname) continue;
+    const char *name = info.dli_sname;
+    if (strcmp(name, "main") == 0 || strcmp(name, "start") == 0 || strcmp(name, "task_main") == 0 || strcmp(name, "strata_boot") == 0) break;
+    if (runtime_routine(name)) continue;
+    names[found++] = shown(name);
+  }
+  return found;
+}
+
+// The calls that led here, the innermost first, by the names of their
+// routines, one a line.
+static size_t trace_text(char *text, size_t room, void **frames, int count) {
+  const char *names[48];
+  int found = program_frames(frames, count, names, 48);
+  size_t length = 0;
+  text[0] = 0;
+  for (int at = 0; at < found; at++) {
+    int put = snprintf(text + length, room - length, "  in %s\n", names[at]);
+    if (put < 0 || (size_t)put >= room - length) break;
+    length += (size_t)put;
+  }
+  return length;
+}
+
 static void print_trace(void) {
   void *frames[48];
+  char text[4096];
   int count = backtrace(frames, 48);
-  backtrace_symbols_fd(frames, count, 2);
+  size_t length = trace_text(text, sizeof text, frames, count);
+  if (write(2, text, length) < 0) {}
 }
 
-static void fail(const char *message) {
-  ended_early = 1;
-  fflush(stdout);
-  fprintf(stderr, "panic: %s\n", message);
-  print_trace();
-  exit(3);
-}
+static void fail(const char *message) { task_panic(message, strlen(message)); }
 
 
 // With STRATA_ALLOCATIONS set, the bytes allocated by each calling routine are
 // counted and the largest are listed on standard error when the program ends.
-#include <dlfcn.h>
 #define SITES 65536
 static void *site_address[SITES];
 static uint64_t site_bytes[SITES], site_count[SITES];
@@ -132,28 +270,39 @@ static void list_sites(void) {
 }
 
 // Memory (SPEC.md 10.1): every block is counted. A block is a word holding
-// its size in words, a word holding the count of the places that hold it, then
-// its words; a value is the address of the first of those. Compiled code adds
-// to a count where a place takes a value (`strata_dup`) and takes from it
-// where a place lets one go; the block is freed when its count reaches 0. One
-// thread counts a block, so a count is a plain word. A count of -1 is a block
-// that is never freed: the program's own texts.
-// Small blocks come from chunks and go back to a list of free blocks of their
-// size; a large one is the C allocator's.
+// its size in words and its marks, a word holding the count of the places that
+// hold it, then its words; a value is the address of the first of those.
+// Compiled code adds to a count where a place takes a value (`strata_dup`) and
+// takes from it where a place lets one go; the block is freed when its count
+// reaches 0. One task counts a block, so a count is a plain word. A count of
+// -1 is a block that is never counted: the program's own texts, and the blocks
+// of a frozen value (10.4).
+// Each task has a heap of its own (9.12). Small blocks come from the heap's
+// chunks and go back to its list of free blocks of their size. A large block,
+// and a block copied for another task, has memory of its own (`APART`): two
+// more words before it link it into its heap's list, so that a task's end
+// gives all of them back. The mark `depth` of a block is how many arenas were
+// open in its task when it was made: a block freed inside an arena goes back
+// to the heap it came from.
 // STRATA_MEMORY=1 says, when the program ends, how many blocks were never
 // freed; STRATA_LEAKS=1 lists them by the routine that allocated them;
 // STRATA_POISON=1 fills each freed block with a word that is no value, never
 // uses it again, and stops the program when a count of it is touched.
 #define CHUNK_WORDS ((size_t)1 << 20)
-#define SIZE_CLASSES 64
 #define IMMORTAL ((word)-1)
 #define FREED ((word)-2)
 #define POISON ((word)0xDEADBEEFDEADBEE0ull)
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
-static word *chunk_at, *chunk_end;
-static word *free_lists[SIZE_CLASSES];
-static size_t live_blocks, live_words, peak_words, heap_words, allocated_blocks;
-static word last_error, run_output, run_errors;
+#define SIZE_MASK (((word)1 << 40) - 1)
+#define APART ((word)1 << 62)
+#define DEPTH_SHIFT 48
+#define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
+
+#include <pthread.h>
+
+// What the heaps that ended had, added up under `totals_lock`.
+static pthread_mutex_t totals_lock = PTHREAD_MUTEX_INITIALIZER;
+static size_t ended_live_blocks, ended_live_words, ended_allocated, ended_peak_words, ended_heap_words;
 
 // The blocks alive and the call site that allocated each, kept only to list leaks.
 static word *leak_blocks;
@@ -167,6 +316,7 @@ static size_t leak_slot(word block) {
 }
 
 static void leak_note(word block, void *site) {
+  pthread_mutex_lock(&totals_lock);
   if (leak_count * 2 >= leak_room) {
     size_t old_room = leak_room;
     word *old_blocks = leak_blocks;
@@ -187,32 +337,40 @@ static void leak_note(word block, void *site) {
   if (!leak_blocks[at]) leak_count++;
   leak_blocks[at] = block;
   leak_sites[at] = site;
+  pthread_mutex_unlock(&totals_lock);
 }
 
 // Takes a block out: the entries after it in its run move up, so every one is still found.
 static void leak_forget(word block) {
+  pthread_mutex_lock(&totals_lock);
   size_t at = leak_slot(block);
-  if (!leak_blocks[at]) return;
-  leak_blocks[at] = 0;
-  leak_count--;
-  for (size_t next = (at + 1) & (leak_room - 1); leak_blocks[next]; next = (next + 1) & (leak_room - 1)) {
-    word moved = leak_blocks[next];
-    void *site = leak_sites[next];
-    leak_blocks[next] = 0;
-    size_t to = leak_slot(moved);
-    leak_blocks[to] = moved;
-    leak_sites[to] = site;
+  if (leak_blocks[at]) {
+    leak_blocks[at] = 0;
+    leak_count--;
+    for (size_t next = (at + 1) & (leak_room - 1); leak_blocks[next]; next = (next + 1) & (leak_room - 1)) {
+      word moved = leak_blocks[next];
+      void *site = leak_sites[next];
+      leak_blocks[next] = 0;
+      size_t to = leak_slot(moved);
+      leak_blocks[to] = moved;
+      leak_sites[to] = site;
+    }
   }
+  pthread_mutex_unlock(&totals_lock);
 }
 
 word strata_drop(word value);
 
 static void report_memory(void) {
-  strata_drop(last_error);
-  strata_drop(run_output);
-  strata_drop(run_errors);
-  last_error = run_output = run_errors = 0;
-  fprintf(stderr, "memory: %zu blocks live at the end%s (%zu KB), %zu allocated, peak %zu MB in blocks, %zu MB of chunks\n", live_blocks, ended_early ? ", which an exit inside the program reached" : "", live_words >> 7, allocated_blocks, peak_words >> 17, heap_words >> 17);
+  Outside *outside = now()->outside;
+  strata_drop(outside->last_error);
+  strata_drop(outside->run_output);
+  strata_drop(outside->run_errors);
+  outside->last_error = outside->run_output = outside->run_errors = 0;
+  Heap *heap = &main_heap;
+  size_t live_blocks = heap->live_blocks + ended_live_blocks, live_words = heap->live_words + ended_live_words;
+  size_t peak_words = heap->peak_words > ended_peak_words ? heap->peak_words : ended_peak_words;
+  fprintf(stderr, "memory: %zu blocks live at the end%s (%zu KB), %zu allocated, peak %zu MB in blocks, %zu MB of chunks\n", live_blocks, ended_early ? ", which an exit inside the program reached" : "", live_words >> 7, heap->allocated_blocks + ended_allocated, peak_words >> 17, (heap->heap_words + ended_heap_words) >> 17);
   if (!listing_leaks || !live_blocks) return;
   // the blocks of one routine are added up at its first block
   size_t *counts = calloc(leak_room, sizeof *counts);
@@ -245,47 +403,84 @@ static void report_memory(void) {
   free(counts);
 }
 
+// The count operations a program ran, when its LLVM text was built to count
+// them (next/tools/count-operations.sh): said with STRATA_COUNTS=1 beside the
+// blocks it allocated.
+int64_t strata_counted_dups, strata_counted_drops;
+
+static void report_counts(void) {
+  fprintf(stderr, "counts: %lld dups and %lld drops of blocks, %zu blocks allocated\n", (long long)strata_counted_dups, (long long)strata_counted_drops, main_heap.allocated_blocks + ended_allocated);
+}
+
+static void out_of_memory(void) {
+  static const char message[] = "panic: out of memory\n";
+  if (write(2, message, sizeof message - 1) < 0) {}
+  _exit(3);
+}
+
+static void tally(Heap *heap, size_t size, word block, void *site) {
+  heap->live_blocks++;
+  heap->allocated_blocks++;
+  heap->live_words += size + 2;
+  if (heap->live_words > heap->peak_words) heap->peak_words = heap->live_words;
+  if (listing_leaks) leak_note(block, site);
+}
+
+// A zeroed block of `size` words with memory of its own, in the list `list`. Its count is not set.
+static word *block_apart(Links *list, size_t size) {
+  word *whole = calloc(size + 4, 8);
+  if (!whole) out_of_memory();
+  Links *links = (Links *)whole;
+  links->after = list;
+  links->before = list->before;
+  list->before->after = links;
+  list->before = links;
+  word *block = whole + 4;
+  block[-2] = (word)size | APART;
+  return block;
+}
+
 // `words` zeroed words, held once.
 word strata_allocate(word words) {
   size_t size = (size_t)(words < 1 ? 1 : words);
+  Heap *heap = now()->heap;
   if (count_sites) note_site(__builtin_return_address(0), size * 8);
   word *block;
   if (size < SIZE_CLASSES) {
-    block = free_lists[size];
+    block = heap->free_lists[size];
     if (block) {
-      free_lists[size] = (word *)block[0];
+      heap->free_lists[size] = (word *)block[0];
       memset(block, 0, size * 8);
     } else {
-      if (chunk_at + size + 2 > chunk_end) {
-        chunk_at = calloc(CHUNK_WORDS, 8);
-        if (!chunk_at) fail("out of memory");
-        chunk_end = chunk_at + CHUNK_WORDS;
-        heap_words += CHUNK_WORDS;
+      if ((size_t)(heap->chunk_end - heap->chunk_at) < size + 2) {
+        size_t room = heap->chunk_words;
+        if (heap->chunk_words < CHUNK_WORDS) heap->chunk_words *= 2;
+        word *chunk = calloc(room, 8);
+        if (!chunk) out_of_memory();
+        chunk[0] = (word)heap->chunks;
+        heap->chunks = chunk;
+        heap->chunk_at = chunk + 1;
+        heap->chunk_end = chunk + room;
+        heap->heap_words += room;
       }
-      block = chunk_at + 2;
-      chunk_at += size + 2;
+      block = heap->chunk_at + 2;
+      heap->chunk_at += size + 2;
     }
+    block[-2] = (word)size | (heap->depth << DEPTH_SHIFT);
   } else {
-    word *whole = calloc(size + 2, 8);
-    if (!whole) fail("out of memory");
-    block = whole + 2;
+    block = block_apart(&heap->apart, size);
   }
-  block[-2] = (word)size;
   block[-1] = 1;
-  live_blocks++;
-  allocated_blocks++;
-  live_words += size + 2;
-  if (live_words > peak_words) peak_words = live_words;
-  if (listing_leaks) leak_note((word)block, __builtin_return_address(0));
+  tally(heap, size, (word)block, __builtin_return_address(0));
   return (word)block;
 }
 
 static int is_block(word value) { return !(value & 1) && (uint64_t)value >= BLOCK_LIMIT; }
 
-// Under STRATA_POISON a freed block's size word is the address of the calls that freed it.
+// Under STRATA_POISON a freed block's first word is the address of the calls that freed it.
 #define FREED_FRAMES 8
 static void freed_block_used(word value) {
-  void **frames = (void **)((word *)value)[-2];
+  void **frames = (void **)((word *)value)[0];
   fflush(stdout);
   fprintf(stderr, "a block is used after it was freed by:\n");
   if (poisoning && frames) backtrace_symbols_fd(frames, FREED_FRAMES, 2);
@@ -295,25 +490,62 @@ static void freed_block_used(word value) {
 // Gives a block's memory back. Nothing holds it.
 word strata_free(word value) {
   word *block = (word *)value;
-  size_t size = (size_t)block[-2];
-  live_blocks--;
-  live_words -= size + 2;
+  word header = block[-2];
+  size_t size = (size_t)(header & SIZE_MASK);
+  Heap *heap = now()->heap;
+  heap->live_blocks--;
+  heap->live_words -= size + 2;
   if (listing_leaks) leak_forget(value);
   if (poisoning) {
     void **frames = calloc(FREED_FRAMES, sizeof *frames);
     backtrace(frames, FREED_FRAMES);
-    block[-2] = (word)frames;
     block[-1] = FREED;
-    for (size_t at = 0; at < size; at++) block[at] = POISON;
+    for (size_t at = 1; at < size; at++) block[at] = POISON;
+    block[0] = (word)frames;
     return 0;
   }
-  if (size < SIZE_CLASSES) {
-    block[0] = (word)free_lists[size];
-    free_lists[size] = block;
+  if (header & APART) {
+    Links *links = (Links *)(block - 4);
+    links->before->after = links->after;
+    links->after->before = links->before;
+    free(links);
   } else {
-    free(block - 2);
+    while (heap->depth > DEPTH_OF(header)) heap = heap->outer;
+    block[0] = (word)heap->free_lists[size];
+    heap->free_lists[size] = block;
   }
   return 0;
+}
+
+// Gives back everything a heap has: its task ended, or its arena did. What is
+// still live in a heap that ended as its code wrote (`clean`) was never
+// freed: it is counted with the blocks live at the program's end.
+static void heap_end(Heap *heap, int clean) {
+  pthread_mutex_lock(&totals_lock);
+  if (clean) {
+    ended_live_blocks += heap->live_blocks;
+    ended_live_words += heap->live_words;
+  }
+  ended_allocated += heap->allocated_blocks;
+  ended_heap_words += heap->heap_words;
+  if (heap->peak_words > ended_peak_words) ended_peak_words = heap->peak_words;
+  pthread_mutex_unlock(&totals_lock);
+  if (poisoning) return;
+  for (Links *links = heap->apart.after; links != &heap->apart;) {
+    Links *next = links->after;
+    if (listing_leaks && !clean) leak_forget((word)((word *)links + 4));
+    free(links);
+    links = next;
+  }
+  for (word *chunk = heap->chunks; chunk;) {
+    word *next = (word *)chunk[0];
+    free(chunk);
+    chunk = next;
+  }
+  free(heap->aside);
+  heap->chunks = NULL;
+  heap->aside = NULL;
+  heap->apart.before = heap->apart.after = &heap->apart;
 }
 
 // One more place holds a value. A word that is no block's address is left alone.
@@ -342,40 +574,35 @@ word strata_release(word value) {
 // chain of calls. Past RELEASE_DEPTH calls the block is put aside with its
 // routine, still held once, and released when the calls under way are done.
 #define RELEASE_DEPTH 200
-typedef struct {
-  word value;
-  word (*routine)(word);
-} put_aside;
-static put_aside *aside;
-static size_t aside_count, aside_room, release_depth;
-static int releasing_aside;
 
 // `strata_release` for a release routine, which gives its own address: 1 when no holder is left and the routine goes on now.
 word strata_release_last(word value, word routine) {
   if (!strata_release(value)) return 0;
-  if (release_depth >= RELEASE_DEPTH) {
-    if (aside_count == aside_room) {
-      aside_room = aside_room ? aside_room * 2 : 1024;
-      aside = realloc(aside, aside_room * sizeof *aside);
-      if (!aside) fail("out of memory");
+  Heap *heap = now()->heap;
+  if (heap->release_depth >= RELEASE_DEPTH) {
+    if (heap->aside_count == heap->aside_room) {
+      heap->aside_room = heap->aside_room ? heap->aside_room * 2 : 1024;
+      heap->aside = realloc(heap->aside, heap->aside_room * sizeof *heap->aside);
+      if (!heap->aside) out_of_memory();
     }
-    aside[aside_count++] = (put_aside){value, (word (*)(word))routine};
+    heap->aside[heap->aside_count++] = (put_aside){value, (word (*)(word))routine};
     return 0;
   }
-  release_depth++;
+  heap->release_depth++;
   return 1;
 }
 
 // Frees the block a release routine is done with, then releases the blocks put aside when no routine is under way.
 word strata_free_last(word value) {
   strata_free(value);
-  if (--release_depth > 0 || releasing_aside) return 0;
-  releasing_aside = 1;
-  while (aside_count > 0) {
-    put_aside next = aside[--aside_count];
+  Heap *heap = now()->heap;
+  if (--heap->release_depth > 0 || heap->releasing_aside) return 0;
+  heap->releasing_aside = 1;
+  while (heap->aside_count > 0) {
+    put_aside next = heap->aside[--heap->aside_count];
     next.routine(next.value);
   }
-  releasing_aside = 0;
+  heap->releasing_aside = 0;
   return 0;
 }
 
@@ -393,11 +620,18 @@ word strata_drop_closure(word value) {
   return strata_free_last(value);
 }
 
+// One place fewer holds a value, by its type's release routine (0: a plain type, nothing to do): what compiled code does at a `Drop`.
+static void drop_by(word value, word release) {
+  if (!release || !is_block(value)) return;
+  ((word (*)(word))release)(value);
+}
+
 // A block of its own with the words of another, held once.
 word strata_copy_block(word value) {
   word *block = (word *)value;
-  word copy = strata_allocate(block[-2]);
-  memcpy((word *)copy, block, (size_t)block[-2] * 8);
+  size_t size = (size_t)(block[-2] & SIZE_MASK);
+  word copy = strata_allocate((word)size);
+  memcpy((word *)copy, block, size * 8);
   return copy;
 }
 
@@ -442,19 +676,13 @@ static char *c_string(word text) {
 
 word strata_exit(word code) {
   ended_early = 1;
-  fflush(stdout);
-  exit((int)code);
+  leave_program((int)code);
 }
 
-// Stops the program with a message on standard error.
+// A panic (SPEC.md 9.2): it ends the program with a message and the calls that
+// led to it on standard error, or, inside a supervised task, that task.
 word strata_panic(word message) {
-  ended_early = 1;
-  fflush(stdout);
-  fputs("panic: ", stderr);
-  fwrite(text_bytes(message), 1, (size_t)text_length(message), stderr);
-  fputc('\n', stderr);
-  print_trace();
-  exit(3);
+  task_panic(text_bytes(message), (size_t)text_length(message));
 }
 
 // Raw memory.
@@ -593,6 +821,17 @@ word strata_text_find(word text, word part, word from) {
 
 // The outside world.
 
+// What a task keeps between calls of the functions below is its own.
+#define last_error (now()->outside->last_error)
+#define run_output (now()->outside->run_output)
+#define run_errors (now()->outside->run_errors)
+#define run_arguments (now()->outside->run_arguments)
+#define run_count (now()->outside->run_count)
+#define run_room (now()->outside->run_room)
+#define run_folder (now()->outside->run_folder)
+#define folder_names (now()->outside->folder_names)
+#define folder_count (now()->outside->folder_count)
+
 word strata_last_error(void) { return last_error ? held(last_error) : text_of("", 0); }
 
 word strata_print_line(word text) {
@@ -676,8 +915,6 @@ word strata_is_folder(word path) {
   return is;
 }
 
-static char **folder_names;
-static word folder_count;
 
 static int by_name(const void *left, const void *right) { return strcmp(*(char *const *)left, *(char *const *)right); }
 
@@ -744,10 +981,6 @@ word strata_text_hash(word text) {
 #include <sys/wait.h>
 
 extern char **environ;
-static char **run_arguments;
-static size_t run_count, run_room;
-
-static char *run_folder;
 
 // The folder the next program runs in; an empty text is the current one.
 word strata_run_folder(word folder) {
@@ -1324,3 +1557,15 @@ word strata_read_line(void) {
   free(line);
   return text;
 }
+
+#undef last_error
+#undef run_output
+#undef run_errors
+#undef run_arguments
+#undef run_count
+#undef run_room
+#undef run_folder
+#undef folder_names
+#undef folder_count
+
+#include "tasks.c"
