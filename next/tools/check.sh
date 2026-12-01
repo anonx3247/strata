@@ -30,6 +30,9 @@
 #                `next merge-file`: both sides' changes, one conflict, which
 #                `check` and `build` refuse and an edit resolves; `git diff`
 #                shows the module as code
+# `store` reads every module of core, std and the compiler again (minutes):
+# it is not among the parts run when none is named; run `check.sh store` at
+# a level's milestone.
 # A name given runs that part only: check, packages, examples, kernel, tests, store, merge. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
@@ -50,7 +53,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples kernel tests store merge}
+parts=${*:-check packages examples kernel tests merge}
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
@@ -123,7 +126,8 @@ packages() {
   return $bad
 }
 
-# next/examples/holes: `next holes` prints its expected.txt, and `build` and
+# next/examples/holes: `next holes` prints its expected.txt, `next doc` of
+# `total` its expected-doc.txt, and `build` and
 # `test` refuse the program, naming a hole it reaches.
 holes() {
   local folder="$root/next/examples/holes" out="$root/next/target/holes" bad=0
@@ -133,6 +137,8 @@ holes() {
   if "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" > "$out/build.txt" 2>&1; then
     echo "build accepts a program that reaches a hole"; bad=1
   fi
+  "$next" doc "$folder" total > "$out/doc.txt" 2>&1 || bad=1
+  diff -u "$folder/expected-doc.txt" "$out/doc.txt" || bad=1
   grep -q 'reaches the hole `?taxed`' "$out/build.txt" || { echo "build does not name the hole"; cat "$out/build.txt"; bad=1; }
   if (cd "$folder" && "$next" test . --core "$core" --std "$std" --runtime "$runtime" -o "$out/tests" > "$out/test.txt" 2>&1); then
     echo "test accepts tests that reach a hole"; bad=1
@@ -223,6 +229,41 @@ git_merge() {
   git add -A && git -c user.name=check -c user.email=check@localhost commit -qm merged
 }
 
+# Two branches each edit a module of a chain `first` <- `second` <- `third`
+# (each uses the one before): theirs changes an interface of `first`, ours a
+# body of `second`. Merged, `second` is ours with the stamp of the old
+# `first`: `check` reads it again, with `third` that uses it, and passes.
+# Then a file taken whole from a branch that stored the package apart (with
+# other ids) leaves a reference to nothing, and `check` names it.
+git_stale() {
+  local repo="$root/next/target/git-stale" commit="git -c user.name=check -c user.email=check@localhost commit -q"
+  rm -rf "$repo" && mkdir -p "$repo/pkg" && cd "$repo" || return 1
+  export NEXT_CORE="$core" NEXT_STD="$std"
+  git init -q -b main . && printf 'name = "pkg"\n' > pkg/strata.toml || return 1
+  printf 'pub type Unit = { pub size: Int }\n\npub fn unit() -> Unit {\n  Unit { size: 3 }\n}\n' > pkg/first.st
+  printf 'use first.{Unit, unit}\n\npub type Box = { pub unit: Unit, pub count: Int }\n\npub fn box() -> Box {\n  Box { unit: unit(), count: 1 }\n}\n' > pkg/second.st
+  printf 'use second.box\n\npub fn total() -> Int {\n  box().count + box().unit.size\n}\n' > pkg/third.st
+  cp -R pkg apart
+  "$next" store pkg --seed '' --remove-text > /dev/null || return 1
+  "$next" setup-git pkg "$next" > /dev/null || return 1
+  git add pkg && $commit -m base || return 1
+  git checkout -q -b theirs
+  printf 'pub fn unit(size: Int = 4) -> Unit {\n  Unit { size }\n}\n' | "$next" edit pkg first > /dev/null || return 1
+  $commit -am theirs || return 1
+  git checkout -q main
+  printf 'pub fn box() -> Box {\n  Box { unit: unit(), count: 2 }\n}\n' | "$next" edit pkg second > /dev/null || return 1
+  $commit -am ours || return 1
+  git -c user.name=check -c user.email=check@localhost merge -q theirs || { echo "the merge has a conflict"; return 1; }
+  "$next" check pkg > checked.txt 2>&1 || { echo "check fails after the merge:"; cat checked.txt; return 1; }
+  grep -q 'checked again' checked.txt && ! grep -q ' 0 checked again' checked.txt || { echo "no stale module was read again:"; cat checked.txt; return 1; }
+  "$next" view pkg second | grep -q 'count: 2' && "$next" view pkg first | grep -q 'size: Int = 4' || { echo "the merge lost a side"; return 1; }
+  # the same package stored apart, with other ids: one of its files taken whole
+  "$next" store apart --seed other --remove-text > /dev/null || return 1
+  cp apart/first.strata pkg/first.strata
+  "$next" check pkg > dangling.txt 2>&1 && { echo "check accepts a file whose ids the others do not name"; return 1; }
+  grep -q 'which that module does not hold' dangling.txt || { echo "check does not name the reference to nothing:"; cat dangling.txt; return 1; }
+}
+
 for part in $parts; do
   case $part in
     check)
@@ -253,7 +294,8 @@ for part in $parts; do
     store)
       step "the compiler from its module files" stored ;;
     merge)
-      step "git merges module files" git_merge ;;
+      step "git merges module files" git_merge
+      step "check after a merge reads stale modules again" git_stale ;;
     *) echo "check.sh: no part \`$part\` (check, packages, examples, kernel, tests, store, merge)"; exit 2 ;;
   esac
 done
