@@ -1,6 +1,6 @@
 //! Writes a module as the bytes of its file (SPEC.md sections 4.2 to 4.5).
 
-use tree.{Module, ModulePath, WholeModule, Names, Key, Definition, Expression}
+use tree.{Module, ModulePath, WholeModule, Names, ImportedDefinition, ImportedModule, Key, Definition, Expression}
 
 use bytes.{
   Byte,
@@ -274,8 +274,18 @@ fn write_header(mut _writer: Writer, _plan: Plan, _sizes: List[Sizes]) {
         put(mut _writer, _plan.module_positions.get(path) or 0)
         put(mut _writer, len(names))
         for name in names {
-          put_key(mut _writer, name.key)
-          put_optional_text(mut _writer, name.alias)
+          match name {
+            ImportedDefinition { key, alias } => {
+              put(mut _writer, 0)
+              put_key(mut _writer, key)
+              put_optional_text(mut _writer, alias)
+            },
+            ImportedModule { name: below, alias } => {
+              put(mut _writer, 1)
+              put_text(mut _writer, below)
+              put_optional_text(mut _writer, alias)
+            },
+          }
         }
       },
     }

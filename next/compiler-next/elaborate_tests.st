@@ -1,6 +1,6 @@
 //! Tests of `elaborate` over core (`next/core-next`) and the samples of `next/elaborate_samples`.
 
-use core.interim.{list_folder, print_line, read_file}
+use core.interim.{list_folder, print_line, read_file, is_folder}
 
 use program
 
@@ -14,7 +14,7 @@ use parse.{parse_module}
 
 use tree.{ModulePath}
 
-use program.{WrittenPackage, WrittenPackageModule, Package, Problem}
+use program.{WrittenPackage, WrittenPackageModule, Package, Problem, module_place}
 
 use elaborate.{elaborate_package, unused_members}
 
@@ -63,7 +63,7 @@ use patterns.{
   reachable,
 }
 
-/// A module's text, at its path in its package.
+/// A module's text, at the path of its file in its package (folders, then the file's name without `.st`).
 pub type Source = { pub path: List[String], pub text: String }
 
 /// What stops each sample of a folder from elaborating as a one-module
@@ -118,7 +118,8 @@ pub fn written_package(
   mut modules: List[WrittenPackageModule] = []
   mut problems: List[Problem] = []
   for source in _sources {
-    path := ModulePath { package: _name, path: source.path }
+    place := module_place(source.path)
+    path := ModulePath { package: _name, path: place.path }
     match lex(source.text) {
       Err(e) => mut problems.push(
         Problem {
@@ -136,7 +137,12 @@ pub fn written_package(
           },
         ),
         Ok(module) => mut modules.push(
-          WrittenPackageModule { path, text: source.text, module },
+          WrittenPackageModule {
+            path,
+            folder: place.folder,
+            text: source.text,
+            module,
+          },
         ),
       },
     }
@@ -159,7 +165,7 @@ pub fn problem_lines(
     mut text := ""
     for source in _sources {
       if problem.module.package == _name
-        && problem.module.path == source.path {
+        && problem.module.path == module_place(source.path).path {
         text = source.text
       }
     }
@@ -187,6 +193,83 @@ pub fn sources_in(_folder: String) -> List[Source] {
     }
   }
   sources
+}
+
+/// The texts of the `.st` files under a folder and its folders, each at the
+/// path of its file.
+pub fn sources_under(_folder: String, _inside: List[String]) -> List[Source] {
+  mut sources: List[Source] = []
+  for name in list_folder(_folder) except [] {
+    file := _folder + "/" + name
+    if is_folder(file) {
+      if len(_inside) < 8 {
+        for source in sources_under(file, _inside + [name]) {
+          mut sources.push(source)
+        }
+      }
+    } else if ends_with(name, ".st") {
+      text := read_file(file) except ""
+      mut sources.push(
+        Source {
+          path: _inside + [slice(name, 0, byte_len(name) - 3)],
+          text,
+        },
+      )
+    }
+  }
+  sources
+}
+
+/// What stops each package sample (a folder of a folder) from elaborating
+/// against core; with `refused`, each must instead be refused with the
+/// problem its `expected.txt` names.
+pub fn package_sample_failures(_folder: String, _refused: Bool) -> List[String] {
+  core := stored_core() except { return ["core does not elaborate"] }
+  mut failures: List[String] = []
+  for name in list_folder(_folder) except [] {
+    sample := _folder + "/" + name
+    if !is_folder(sample) {
+      continue
+    }
+    sources := sources_under(sample, [])
+    result := elaborate_sources("sample", sources, [core])
+    if _refused {
+      expected := trimmed_line(read_file(sample + "/expected.txt") except "")
+      if expected == "" {
+        mut failures.push(f"{name}: no expected.txt")
+      } else {
+        match result {
+          Ok(_) => mut failures.push(
+            f"{name}: elaborates, and `{expected}` was expected",
+          ),
+          Err(lines) => if !any(lines, line -> contains(line, expected)) {
+            mut failures.push(
+              f"{name}: `{expected}` was expected, found: {join(take(lines, 4), " ;; ")}",
+            )
+          },
+        }
+      }
+    } else {
+      match result {
+        Ok(stored) => {
+          for line in take(violations([core], stored), 20) {
+            mut failures.push(f"{name}: {line}")
+          }
+        },
+        Err(lines) => {
+          for line in take(lines, 20) {
+            mut failures.push(f"{name}: {line}")
+          }
+        },
+      }
+    }
+  }
+  failures
+}
+
+/// The first line of a text.
+fn trimmed_line(_text: String) -> String {
+  get(split(_text, "\n"), 0) or ""
 }
 
 /// For each sample of a folder whose first line is `// expect: text`: a line
@@ -398,6 +481,24 @@ test the_accepted_samples_elaborate {
 /// the refused samples are refused with the problem each expects
 test the_refused_samples_are_refused_with_the_problem_each_expects {
   failures := refusal_failures("../elaborate_samples/refused")
+  for line in failures {
+    print_line(line)
+  }
+  assert len(failures) == 0
+}
+
+/// the accepted package samples elaborate: folders, their own modules, prefixes, submodule imports
+test the_accepted_package_samples_elaborate {
+  failures := package_sample_failures("../elaborate_samples/packages_accepted", false)
+  for line in failures {
+    print_line(line)
+  }
+  assert len(failures) == 0
+}
+
+/// the refused package samples are refused with the problem each expects
+test the_refused_package_samples_are_refused_with_the_problem_each_expects {
+  failures := package_sample_failures("../elaborate_samples/packages_refused", true)
   for line in failures {
     print_line(line)
   }
