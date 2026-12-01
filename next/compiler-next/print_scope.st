@@ -27,6 +27,8 @@ use tree.{
   TypeApplication,
   Refinement,
   TupleType,
+  Local,
+  NodeIndex,
 }
 
 use program.{Package, PackageModule}
@@ -114,6 +116,8 @@ pub type Signature = {
   pub owner: Option[String],
   pub parameters: List[SignatureParameter],
   pub generic: Bool,
+  // a type parameter its result names and no parameter's type does: only the expected type settles it
+  pub settled_by_context: Bool,
   // a method of a trait or an impl
   pub method: Bool,
   // the type an impl's method is for
@@ -548,11 +552,12 @@ fn signature_from(
   _target: Option[String],
 ) -> Option[Signature] {
   match _definition.form {
-    Function { type_parameters, parameters, .. } => Signature {
+    Function { type_parameters, parameters, result, .. } => Signature {
       name: name_of_key(_site, _key),
       owner: _owner,
       parameters: signature_parameters(_site, _key.module, parameters),
       generic: len(type_parameters) > 0,
+      settled_by_context: len(type_parameters) > 0 && result_names_its_own_binder(parameters, result),
       method: _method,
       target: _target,
     },
@@ -561,10 +566,41 @@ fn signature_from(
       owner: _owner,
       parameters: signature_parameters(_site, _key.module, parameters),
       generic: false,
+      settled_by_context: false,
       method: _method,
       target: _target,
     },
     _ => None,
+  }
+}
+
+/// Whether the result type refers to a binder no parameter's type refers to.
+fn result_names_its_own_binder(_parameters: List[Parameter], _result: Expression) -> Bool {
+  mut given: List[NodeIndex] = []
+  for parameter in _parameters {
+    referred_binders(ParameterNode(parameter), mut given)
+  }
+  mut wanted: List[NodeIndex] = []
+  referred_binders(ExpressionNode(_result), mut wanted)
+  for binder in wanted {
+    if !contains(given, binder) {
+      return true
+    }
+  }
+  false
+}
+
+/// Adds the binders a node and the nodes under it refer to.
+fn referred_binders(_node: Node, mut _found: List[NodeIndex]) {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => mut _found.push(binder),
+      _ => (),
+    },
+    _ => (),
+  }
+  for child in children(_node) {
+    referred_binders(child, mut _found)
   }
 }
 

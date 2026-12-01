@@ -1,4 +1,4 @@
-//! Tests of `elaborate` over the interim core (`next/core`) and the samples of `next/elaborate_samples`.
+//! Tests of `elaborate` over core (`next/core-next`) and the samples of `next/elaborate_samples`.
 
 use core.interim.{list_folder, print_line, read_file}
 
@@ -88,9 +88,9 @@ pub fn sample_failures(_folder: String) -> List[String] {
   failures
 }
 
-/// The interim core, stored: or the problems found in it.
+/// Core, stored: or the problems found in it.
 pub fn stored_core() -> Result[Package, List[String]] {
-  elaborate_sources("core", sources_in("../core"), [])
+  elaborate_sources("core", sources_in("../core-next"), [])
 }
 
 /// Elaborates a package's texts against stored dependencies: the stored
@@ -369,12 +369,12 @@ fn broken(_node: Node) -> Node {
 /// The first modules of std, stored against core: or the problems found in
 /// them.
 pub fn stored_std(_core: Package) -> Result[Package, List[String]] {
-  elaborate_sources("std", sources_in("../std"), [_core])
+  elaborate_sources("std", sources_in("../std-next"), [_core])
 }
 
-/// the interim core elaborates
-test the_interim_core_elaborates {
-  sources := sources_in("../core")
+/// core elaborates
+test core_elaborates {
+  sources := sources_in("../core-next")
   assert len(sources) >= 6
   problems := match elaborate_sources("core", sources, []) {
     Ok(stored) => violations([], stored),
