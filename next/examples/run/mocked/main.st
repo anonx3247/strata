@@ -1,4 +1,4 @@
-//! Tests that take capabilities: each gets a do-nothing mock (SPEC.md 6.10), but `Files`, which is the real one.
+//! Tests that take capabilities: each gets a do-nothing mock (SPEC.md 6.10), and an `integration test` gets the real ones.
 
 use std.io.Console
 use std.fs.Files
@@ -36,8 +36,8 @@ test files_do_nothing {
   assert message == ""
 }
 
-/// A test's own `Files` is the real one, in the folder the test runs in.
-test files_are_real(cap files: Files) {
+/// An integration test's `Files` is the real one, in the folder the test runs in.
+integration test files_are_real(cap files: Files) {
   assert files.exists("strata.toml")
   assert !files.exists("nowhere.txt")
 }
