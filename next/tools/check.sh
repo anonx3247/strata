@@ -12,6 +12,9 @@
 #                proven-calls.txt is verified first, and each function
 #                the file names must be called through its entry that
 #                checks nothing
+#   fix          `next fix` on a copy of next/examples/fix/loops: the
+#                invariants it writes are those of expected.txt, and with
+#                them `next verify --require proven` accepts the package
 #   kernel       next/tools/kernel-check.sh: the kernel's goals, the laws of
 #                next/examples/laws proven from their text, none of
 #                next/examples/laws-refused proven
@@ -56,7 +59,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples kernel tests merge}
+parts=${*:-check packages examples fix kernel tests merge}
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
@@ -114,6 +117,16 @@ example() {
     echo "blocks are left when it ends: $(grep '^memory: ' "$out/memory.txt")"
     return 1
   fi
+}
+
+# `next fix` on a copy of the loops example: what it writes, and that the
+# package is then proven.
+fixed() {
+  local out="$root/next/target/fix"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fix/loops" "$out/loops" || return 1
+  run 3000 300 "$next" fix "$out/loops" --core "$core" --std "$std" > "$out/fixed.txt" 2>&1
+  diff -u "$root/next/examples/fix/loops/expected.txt" "$out/fixed.txt" || return 1
+  run 3000 300 "$next" verify "$out/loops" --core "$core" --std "$std" --no-cache --require proven > "$out/verified.txt" 2>&1 || { tail -5 "$out/verified.txt"; return 1; }
 }
 
 # The sample packages of next/elaborate_samples/packages (SPEC.md 5.1): each
@@ -300,6 +313,8 @@ for part in $parts; do
           *) step "example $(basename "$folder")" example "$folder" ;;
         esac
       done ;;
+    fix)
+      step "fix" fixed ;;
     kernel)
       step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
@@ -313,7 +328,7 @@ for part in $parts; do
     merge)
       step "git merges module files" git_merge
       step "check after a merge reads stale modules again" git_stale ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, kernel, tests, store, merge)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, fix, kernel, tests, store, merge)"; exit 2 ;;
   esac
 done
 exit $failed
