@@ -347,6 +347,26 @@ fn with_integer_decisions(_library: Library) -> Result[Library, ProofError] {
       ),
     ),
   )!
+  for decision in [
+    ("Integer.at_most_value_holds", below, "Integer.choose_at_most", is_true(decided)),
+    ("Integer.at_most_value_fails", above, "Integer.choose_above", is_false(decided)),
+  ] {
+    library = with_definition(
+      library,
+      name: decision.0,
+      statement: for_all(
+        binders: two,
+        body: implies(condition: decision.1, conclusion: decision.3),
+      ),
+      value: function_of(
+        binders: two + [("k", decision.1)],
+        body: call(
+          function: decision.2,
+          arguments: [bool(), a, b, Name("true"), Name("false"), Name("k")],
+        ),
+      ),
+    )!
+  }
   library = added(
     library,
     name: "Integer.same_value_reflexive",
@@ -358,13 +378,10 @@ fn with_integer_decisions(_library: Library) -> Result[Library, ProofError] {
       Fact {
         name: "below",
         proof: call(
-          function: "Integer.choose_at_most",
+          function: "Integer.at_most_value_holds",
           arguments: [
-            bool(),
             a,
             a,
-            Name("true"),
-            Name("false"),
             call(function: "Integer.less_equal_reflexive", arguments: [a]),
           ],
         ),

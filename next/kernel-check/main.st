@@ -68,11 +68,20 @@ fn loaded(
     cap disk,
   ) except problem { return Err([problem]) }
   core := stored_package(source: core_source, dependencies: [])!
+  mut dependencies: List[Package] = [core]
+  std_folder := environment_variable("NEXT_STD") or "next/std"
+  match read_package(folder: std_folder, name: "std", cap disk) {
+    Ok(std_source) => {
+      std := stored_package(source: std_source, dependencies: [core])!
+      mut dependencies.push(std)
+    },
+    Err(_) => {},
+  }
   source := read_package(folder, name: None, cap disk) except problem {
     return Err([problem])
   }
-  package := stored_package(source, dependencies: [core])!
-  Ok([core, package])
+  package := stored_package(source, dependencies)!
+  Ok(dependencies + [package])
 }
 
 /// Proves each law of the last package, and prints one line a law. Gives how many are not proven.

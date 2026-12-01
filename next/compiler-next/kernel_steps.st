@@ -59,6 +59,8 @@ use kernel_rewrite.{
   rewritten,
   rewrite_with,
   normalize,
+  normalize_for,
+  wanted_heads,
   equality_sides,
   abstracted,
 }
@@ -588,17 +590,19 @@ pub fn run(
     Match { subject, arms } => split(library, goal, subject, arms),
     MatchValue { subject, arms } => {
       resolved := typed(library, goal, step: "match", named: subject)!
-      normal_goal := normalize(
-        environment,
-        term: goal.statement,
-        fuel: 1000,
-      ) except error {
-        return refused_goal(library, step: "match", goal, error)
-      }
       normal_subject := normalize(
         environment,
         term: resolved.0,
         fuel: 1000,
+      ) except error {
+        return refused_goal(library, step: "match", goal, error)
+      }
+      (subject_head, subject_arguments) := spine(normal_subject)
+      normal_goal := normalize_for(
+        environment,
+        term: goal.statement,
+        fuel: 1000,
+        wanted: wanted_heads([(subject_head, subject_arguments.len())]),
       ) except error {
         return refused_goal(library, step: "match", goal, error)
       }
@@ -746,6 +750,68 @@ fn facts_of(
   sides := equality_sides(normal) or { return [] }
   (head, arguments) := spine(sides.1)
   mut found: List[(Term, Term)] = []
+  if arguments.len() == 2 && sides.2 == truth {
+    if Some(head) == table.get("Bool.and") {
+      left := table.get("Bool.and_left") or { return [] }
+      right := table.get("Bool.and_right") or { return [] }
+      first := (
+        equal(level: 0, carrier: bool, left: arguments[0], right: truth),
+        apply(function: left, arguments: arguments + [proof]),
+      )
+      second := (
+        equal(level: 0, carrier: bool, left: arguments[1], right: truth),
+        apply(function: right, arguments: arguments + [proof]),
+      )
+      found = [first, second]
+      found += facts_of(
+        library,
+        goal,
+        statement: first.0,
+        proof: first.1,
+        depth: depth - 1,
+      )
+      found += facts_of(
+        library,
+        goal,
+        statement: second.0,
+        proof: second.1,
+        depth: depth - 1,
+      )
+      return found
+    }
+    if Some(head) == table.get("Integer.same_value") {
+      gives := table.get("Integer.same_value_gives") or { return [] }
+      return [
+        (
+          equal(level: 0, carrier: Integer, left: arguments[0], right: arguments[1]),
+          apply(function: gives, arguments: arguments + [proof]),
+        ),
+      ]
+    }
+  }
+  if arguments.len() == 2 && Some(head) == table.get("Integer.at_most_value") {
+    if sides.2 == truth {
+      gives := table.get("Integer.at_most_value_gives") or { return [] }
+      return [
+        (
+          less_equal(left: arguments[0], right: arguments[1]),
+          apply(function: gives, arguments: arguments + [proof]),
+        ),
+      ]
+    }
+    if sides.2 == falsity {
+      denies := table.get("Integer.at_most_value_denies") or { return [] }
+      return [
+        (
+          less_equal(
+            left: add(left: arguments[1], right: IntegerLiteral(1)),
+            right: arguments[0],
+          ),
+          apply(function: denies, arguments: arguments + [proof]),
+        ),
+      ]
+    }
+  }
   match head {
     Recursor { inductive, .. } => {
       if Inductive(inductive) == bool
@@ -885,6 +951,38 @@ fn decided_choice(library: Library, goal: Goal, term: Term) -> Option[Term] {
         )
       },
       Err(_) => {},
+    }
+  }
+  if Some(head) == library.table.get("Integer.at_most_value")
+    && arguments.len() == 2 {
+    below := linear(
+      library,
+      goal: Goal {
+        ...goal,
+        statement: less_equal(left: arguments[0], right: arguments[1]),
+      },
+    )
+    match (below, library.table.get("Integer.at_most_value_holds")) {
+      (Ok(proof), Some(holds_)) => {
+        return apply(function: holds_, arguments: arguments + [proof])
+      },
+      _ => {},
+    }
+    above := linear(
+      library,
+      goal: Goal {
+        ...goal,
+        statement: less_equal(
+          left: add(left: arguments[1], right: IntegerLiteral(1)),
+          right: arguments[0],
+        ),
+      },
+    )
+    match (above, library.table.get("Integer.at_most_value_fails")) {
+      (Ok(proof), Some(fails)) => {
+        return apply(function: fails, arguments: arguments + [proof])
+      },
+      _ => {},
     }
   }
   match term {

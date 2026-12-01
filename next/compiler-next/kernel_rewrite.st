@@ -6,12 +6,16 @@ use kernel_core.{
   Pi,
   Lambda,
   Apply,
+  Constant,
+  Recursor,
+  IntegerChoose,
   Equal,
   EqualRecursor,
   KernelError,
   OutOfFuel,
   Environment,
   weak_head,
+  constant_value,
   convertible,
   infer,
   sort_of,
@@ -42,8 +46,8 @@ type Pattern = {
   left: Term,
 }
 
-/// `term` reduced everywhere, definitions unfolded: its normal form.
-pub fn normalize(
+/// `term` reduced everywhere, every definition unfolded.
+pub fn normalize_fully(
   environment: Environment,
   term: Term,
   fuel: Int,
@@ -54,24 +58,464 @@ pub fn normalize(
   reduced := weak_head(environment, term, fuel: default_fuel)!
   match reduced {
     Pi { domain, body } => {
-      normal_domain := normalize(environment, term: domain, fuel: fuel - 1)!
-      normal_body := normalize(environment, term: body, fuel: fuel - 1)!
+      normal_domain := normalize_fully(environment, term: domain, fuel: fuel - 1)!
+      normal_body := normalize_fully(environment, term: body, fuel: fuel - 1)!
       Pi { domain: normal_domain, body: normal_body }
     },
     Lambda { domain, body } => {
-      normal_domain := normalize(environment, term: domain, fuel: fuel - 1)!
-      normal_body := normalize(environment, term: body, fuel: fuel - 1)!
+      normal_domain := normalize_fully(environment, term: domain, fuel: fuel - 1)!
+      normal_body := normalize_fully(environment, term: body, fuel: fuel - 1)!
       Lambda { domain: normal_domain, body: normal_body }
     },
     Apply { .. } => {
       (head, arguments) := spine(reduced)
       mut result := head
       for argument in arguments {
-        normal := normalize(environment, term: argument, fuel: fuel - 1)!
+        normal := normalize_fully(environment, term: argument, fuel: fuel - 1)!
         result = Apply { function: result, argument: normal }
       }
       result
     },
+    _ => reduced,
+  }
+}
+
+/// What a rewrite is looking for, for `normalize_for` to leave in sight: heads (each with how many arguments it takes, any number when negative), and laws' left sides.
+pub type Wanted = {
+  heads: List[(Term, Int)],
+  patterns: List[Pattern],
+}
+
+/// The wanted terms that are headed by one of `heads`.
+pub fn wanted_heads(_heads: List[(Term, Int)]) -> Wanted {
+  Wanted { heads: _heads, patterns: [] }
+}
+
+/// A definition that may be folded back: the constant, how many arguments its value takes, and its value's body reduced at the head, with those arguments as the innermost variables.
+type Folding = {
+  constant: Int,
+  variables: Natural,
+  pattern: Term,
+}
+
+/// `term` in normal form, a definition unfolded only where that computes: a call whose value stops at a recursor on a value that is no constructor stays the call, and the recursor a recursive function leaves behind is written as the function again. Equal to `term` by definition.
+pub fn normalize(
+  environment: Environment,
+  term: Term,
+  fuel: Int,
+) -> Result[Term, KernelError] {
+  normalized(environment, term, fuel)
+}
+
+/// `normalize`, then each call outside the binders opened (written as its value) where what it waits for is one of `wanted`: a rewrite of that term may let the call compute.
+pub fn normalize_for(
+  environment: Environment,
+  term: Term,
+  fuel: Int,
+  wanted: Wanted,
+) -> Result[Term, KernelError] {
+  mut current := normalize(environment, term, fuel)!
+  mut rounds := 0
+  while rounds < 50 {
+    rounds += 1
+    match opened_once(environment, term: current, wanted)! {
+      Some(opened) => {
+        current = opened
+      },
+      None => {
+        return current
+      },
+    }
+  }
+  current
+}
+
+/// `term` with the first call outside its binders that waits for one of `wanted` written as its value, its arguments in normal form; `None` when no call does.
+pub fn opened_once(
+  environment: Environment,
+  term: Term,
+  wanted: Wanted,
+) -> Result[Option[Term], KernelError] {
+  (head, arguments) := spine(term)
+  if arguments.len() == 0 {
+    return None
+  }
+  match head {
+    Constant(id) => {
+      if constant_value(environment, id)! is Some(_) {
+        reduced := weak_head(environment, term, fuel: default_fuel)!
+        if is_waiting(reduced)
+          && stays_open(environment, reduced, wanted, visible: arguments) {
+          (inner_head, inner) := spine(reduced)
+          mut result := inner_head
+          for argument in inner {
+            normal := normalize(environment, term: argument, fuel: 1000)!
+            result = Apply { function: result, argument: normal }
+          }
+          return Some(result)
+        }
+      }
+    },
+    _ => {},
+  }
+  for position in 0..arguments.len() {
+    match arguments[position] {
+      Apply { .. } => {
+        match opened_once(environment, term: arguments[position], wanted)! {
+          Some(opened) => {
+            mut result := head
+            for other in 0..arguments.len() {
+              result = Apply {
+                function: result,
+                argument: if other == position {
+                  opened
+                } else {
+                  arguments[other]
+                },
+              }
+            }
+            return Some(result)
+          },
+          None => {},
+        }
+      },
+      _ => {},
+    }
+  }
+  None
+}
+
+/// `term` in normal form: see `normalize`.
+fn normalized(
+  environment: Environment,
+  term: Term,
+  fuel: Int,
+) -> Result[Term, KernelError] {
+  mut foldings: List[Folding] = []
+  note_all(environment, term, foldings: mut foldings)!
+  settled(environment, term, fuel, foldings: mut foldings)
+}
+
+/// Notes every definition `term` names, and those their values name.
+fn note_all(
+  environment: Environment,
+  term: Term,
+  mut foldings: List[Folding],
+) -> Result[(), KernelError] {
+  mut waiting: List[Term] = [term]
+  while waiting.len() > 0 {
+    match (mut waiting.pop()) {
+      Some(Constant(id)) => {
+        if !foldings.any(known -> known.constant == id) {
+          match constant_value(environment, id)! {
+            Some(value) => {
+              noted(environment, id, value, foldings: mut foldings)!
+              mut waiting.push(value)
+            },
+            None => {},
+          }
+        }
+      },
+      Some(Pi { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+      },
+      Some(Lambda { domain, body }) => {
+        mut waiting.push(domain)
+        mut waiting.push(body)
+      },
+      Some(Apply { function, argument }) => {
+        mut waiting.push(function)
+        mut waiting.push(argument)
+      },
+      _ => {},
+    }
+  }
+  ()
+}
+
+/// The heads of the comparisons of integers as values, which `simplify` decides by arithmetic.
+pub fn decision_heads(library: Library) -> List[(Term, Int)] {
+  mut heads: List[(Term, Int)] = [(IntegerChoose, -1)]
+  match library.table.get("Integer.at_most_value") {
+    Some(head) => {
+      mut heads.push((head, 2))
+    },
+    None => {},
+  }
+  heads
+}
+
+/// Whether `term`, outside its binders, holds a term headed by one of `wanted`, or a call that waits for one, `depth` calls deep.
+fn holds_wanted(
+  environment: Environment,
+  term: Term,
+  wanted: Wanted,
+  depth: Int,
+) -> Bool {
+  (head, arguments) := spine(term)
+  for one in wanted.heads {
+    if one.0 == head && (one.1 < 0 || one.1 == arguments.len()) {
+      return true
+    }
+  }
+  for pattern in wanted.patterns {
+    (pattern_head, count) := head_and_count(pattern.left)
+    if may_match(head: pattern_head, count, term) {
+      match normalize(environment, term, fuel: 1000) {
+        Ok(normal) => {
+          if instance(pattern, subject: normal) is Some(_) {
+            return true
+          }
+        },
+        Err(_) => {},
+      }
+    }
+  }
+  match head {
+    Constant(id) => {
+      if depth > 0 && arguments.len() > 0 {
+        match constant_value(environment, id) {
+          Ok(Some(_)) => match weak_head(environment, term, fuel: default_fuel) {
+            Ok(reduced) => {
+              if is_waiting(reduced) {
+                (_, inner) := spine(reduced)
+                for argument in inner {
+                  if holds_wanted(
+                    environment,
+                    term: argument,
+                    wanted,
+                    depth: depth - 1,
+                  ) {
+                    return true
+                  }
+                }
+              }
+            },
+            Err(_) => {},
+          },
+          _ => {},
+        }
+      }
+    },
+    _ => {},
+  }
+  for argument in arguments {
+    match argument {
+      Apply { .. } => {
+        if holds_wanted(environment, term: argument, wanted, depth) {
+          return true
+        }
+      },
+      _ => {
+        for one in wanted.heads {
+          if one.0 == argument && one.1 <= 0 {
+            return true
+          }
+        }
+      },
+    }
+  }
+  false
+}
+
+/// Whether an elimination waiting for its value should stay open rather than be written as a call: one of its arguments, other than the call's own (`visible`), holds a wanted term.
+fn stays_open(
+  environment: Environment,
+  reduced: Term,
+  wanted: Wanted,
+  visible: List[Term],
+) -> Bool {
+  if wanted.heads.len() == 0 && wanted.patterns.len() == 0 {
+    return false
+  }
+  (_, arguments) := spine(reduced)
+  for argument in arguments {
+    if !visible.contains(argument)
+      && holds_wanted(environment, term: argument, wanted, depth: 3) {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether a term reduced at the head is an elimination waiting for its value.
+fn is_waiting(_term: Term) -> Bool {
+  (head, count) := head_and_count(_term)
+  match head {
+    Recursor { .. } => count > 0,
+    EqualRecursor { .. } => count > 0,
+    IntegerChoose => count > 0,
+    _ => false,
+  }
+}
+
+/// Notes the constant `id` as one that may be folded back, when its value is a function whose body waits for a value.
+fn noted(
+  environment: Environment,
+  id: Int,
+  value: Term,
+  mut foldings: List[Folding],
+) -> Result[(), KernelError] {
+  if foldings.any(known -> known.constant == id) {
+    return ()
+  }
+  mut body := value
+  mut variables := 0
+  mut going := true
+  while going {
+    match body {
+      Lambda { body: inner, .. } => {
+        body = inner
+        variables += 1
+      },
+      _ => {
+        going = false
+      },
+    }
+  }
+  pattern := weak_head(environment, term: body, fuel: default_fuel)!
+  if is_waiting(pattern) {
+    mut foldings.push(Folding { constant: id, variables, pattern })
+  } else {
+    mut foldings.push(Folding { constant: id, variables: 0, pattern: Constant(id) })
+  }
+  ()
+}
+
+/// The call of a noted definition that `term`, an elimination waiting for its value, is the value of.
+fn folded_back(_term: Term, foldings: List[Folding]) -> Option[Term] {
+  for folding in foldings {
+    if folding.pattern != Constant(folding.constant) {
+      mut unbound: List[Option[Term]] = []
+      for position in 0..folding.variables {
+        mut unbound.push(None)
+      }
+      match matched(
+        pattern: folding.pattern,
+        subject: _term,
+        variables: folding.variables,
+        inner: 0,
+        domains: [],
+        bindings: unbound,
+      ) {
+        Some(bindings) => {
+          mut result := Constant(folding.constant)
+          mut whole := true
+          for position in 0..folding.variables {
+            match bindings[folding.variables - 1 - position] {
+              Some(argument) => {
+                result = Apply { function: result, argument }
+              },
+              None => {
+                whole = false
+              },
+            }
+          }
+          if whole {
+            return result
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  None
+}
+
+/// `term`, an application, with each argument in normal form.
+fn with_settled_arguments(
+  environment: Environment,
+  term: Term,
+  fuel: Int,
+  mut foldings: List[Folding],
+) -> Result[Term, KernelError] {
+  (head, arguments) := spine(term)
+  mut result := head
+  for argument in arguments {
+    normal := settled(
+      environment,
+      term: argument,
+      fuel: fuel - 1,
+      foldings: mut foldings,
+    )!
+    result = Apply { function: result, argument: normal }
+  }
+  result
+}
+
+fn settled(
+  environment: Environment,
+  term: Term,
+  fuel: Int,
+  mut foldings: List[Folding],
+) -> Result[Term, KernelError] {
+  if fuel <= 0 {
+    return OutOfFuel
+  }
+  (head, _) := head_and_count(term)
+  reduced := weak_head(environment, term, fuel: default_fuel)!
+  match head {
+    Constant(id) => {
+      match constant_value(environment, id)! {
+        Some(value) => {
+          noted(environment, id, value, foldings: mut foldings)!
+        },
+        None => {},
+      }
+    },
+    _ => {},
+  }
+  if is_waiting(reduced) {
+    match folded_back(reduced, foldings) {
+      Some(call) => {
+        return with_settled_arguments(
+          environment,
+          term: call,
+          fuel,
+          foldings: mut foldings,
+        )
+      },
+      None => {},
+    }
+  }
+  match reduced {
+    Pi { domain, body } => {
+      normal_domain := settled(
+        environment,
+        term: domain,
+        fuel: fuel - 1,
+        foldings: mut foldings,
+      )!
+      normal_body := settled(
+        environment,
+        term: body,
+        fuel: fuel - 1,
+        foldings: mut foldings,
+      )!
+      Pi { domain: normal_domain, body: normal_body }
+    },
+    Lambda { domain, body } => {
+      normal_domain := settled(
+        environment,
+        term: domain,
+        fuel: fuel - 1,
+        foldings: mut foldings,
+      )!
+      normal_body := settled(
+        environment,
+        term: body,
+        fuel: fuel - 1,
+        foldings: mut foldings,
+      )!
+      Lambda { domain: normal_domain, body: normal_body }
+    },
+    Apply { .. } => with_settled_arguments(
+      environment,
+      term: reduced,
+      fuel,
+      foldings: mut foldings,
+    ),
     _ => reduced,
   }
 }
@@ -594,6 +1038,22 @@ pub fn simplified(
       },
     }
   }
+  mut heads := decision_heads(library)
+  mut general: List[Pattern] = []
+  for pattern in patterns {
+    (head, count) := head_and_count(pattern.left)
+    match head {
+      Variable(index) => {
+        if index >= pattern.variables && count == 0 {
+          mut heads.push((Variable(index - pattern.variables), 0))
+        }
+      },
+      _ => {
+        mut general.push(pattern)
+      },
+    }
+  }
+  wanted := Wanted { heads, patterns: general }
   mut statement := normalize(
     environment,
     term: goal.statement,
@@ -664,6 +1124,18 @@ pub fn simplified(
           },
           None => {},
         }
+      }
+    }
+    if !changed && !once_only {
+      opened := opened_once(environment, term: statement, wanted) except error {
+        return refused_goal(library, step: "simplify", goal, error)
+      }
+      match opened {
+        Some(next) => {
+          statement = next
+          changed = true
+        },
+        None => {},
       }
     }
     if once_only {
