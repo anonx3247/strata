@@ -1,7 +1,7 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
 use kernel_core.{Term, Variable, Pi, Lambda, Apply, Constant, Inductive, Recursor, Reflexive, EqualRecursor, Integer, IntegerLiteral, IntegerChoose, Axiom, LessEqualTransitive, ChooseAtMost, ChooseAbove, add, Theorem, weak_head, infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, equal, less_equal, prove, constructor_count, constant_value, default_fuel, statement_of, proof_of, group_of, instantiate}
 use kernel_names.{NamedTerm, ForAll, Library, ProofError, Goal, resolve, show, failed, refused_goal, with_constant}
-use kernel_rewrite.{Rewrite, simplified, rewritten, rewrite_with, normalize, equality_sides}
+use kernel_rewrite.{Rewrite, simplified, rewritten, rewrite_with, normalize, equality_sides, abstracted}
 use linear_arithmetic.{linear}
 
 /// One line of a proof.
@@ -28,6 +28,8 @@ pub type Step =
   | Cases { pub condition: NamedTerm, pub name: String, pub holds_proof: List[Step], pub fails_proof: List[Step] }
   /// Takes the variable `subject` apart by its type's constructors, one arm per constructor. A recursive field brings its induction hypothesis.
   | Match { pub subject: String, pub arms: List[ProofArm] }
+  /// Takes the value `subject` apart as `Match` does a variable: the goal is first stated for every value in its place.
+  | MatchValue { pub subject: NamedTerm, pub arms: List[ProofArm] }
 
 /// One arm of a `Match`: names for the constructor's fields, then for its induction hypotheses, and the arm's proof.
 pub type ProofArm = { pub names: List[String], pub proof: List[Step] }
@@ -152,6 +154,11 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
   rest := _steps.drop(1)
   match _steps[0] {
     Simplify { laws, once_only } => {
+      facts := bool_facts(_library, _goal)
+      if facts.len() > 0 {
+        inner := run(_library, with_facts(_goal, facts), _steps)!
+        return Ok(using_facts(facts, inner))
+      }
       mut proofs: List[Term] = []
       for given_law in laws {
         resolved := typed(_library, _goal, "simplify", given_law)!
@@ -297,6 +304,11 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
     Decide(procedure) => match procedure {
       Compute => computed(_library, _goal, "compute"),
       Arithmetic => {
+        facts := bool_facts(_library, _goal)
+        if facts.len() > 0 {
+          inner := run(_library, with_facts(_goal, facts), _steps)!
+          return Ok(using_facts(facts, inner))
+        }
         direct := linear(_library, _goal)
         if direct is Ok {
           return direct
@@ -332,6 +344,19 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
       },
     },
     Match { subject, arms } => split(_library, _goal, subject, arms),
+    MatchValue { subject, arms } => {
+      resolved := typed(_library, _goal, "match", subject)!
+      normal_goal := normalize(environment, _goal.statement, 1000) except error {
+        return Err(refused_goal(_library, "match", _goal, error))
+      }
+      normal_subject := normalize(environment, resolved.0, 1000) except error {
+        return Err(refused_goal(_library, "match", _goal, error))
+      }
+      generalized := Pi { domain: resolved.1, body: abstracted(normal_goal, normal_subject, 0) }
+      name := f"matched.{_goal.context.len()}"
+      inner := introduced(_library, Goal { ..._goal, statement: generalized }, [name], [Match { subject: name, arms }])!
+      Ok(Apply { function: inner, argument: resolved.0 })
+    },
     Cases { condition, name, holds_proof, fails_proof } => {
       resolved := typed(_library, _goal, "if", condition)!
       bool := library_term(_library, "Bool", _goal)!
@@ -362,6 +387,119 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
       Ok(apply(leveled, [motive, cases[0], cases[1], resolved.0, apply(Reflexive(0), [bool, resolved.0])]))
     },
   }
+}
+
+/// What the goal's `Bool` hypotheses say, one fact each: `Bool.and(x, y) == true` gives `x == true` and `y == true`, and a decided order of two integers its inequality. Gives each new fact's statement and proof in the goal's context.
+fn bool_facts(_library: Library, _goal: Goal) -> List[(Term, Term)] {
+  mut found: List[(Term, Term)] = []
+  size := _goal.context.len()
+  for position in 0..size {
+    statement := lift(_goal.context[position], size - position, 0)
+    found += facts_of(_library, _goal, statement, Variable(size - 1 - position), 8)
+  }
+  mut fresh: List[(Term, Term)] = []
+  for fact in found {
+    mut known := false
+    for position in 0..size {
+      if lift(_goal.context[position], size - position, 0) == fact.0 {
+        known = true
+      }
+    }
+    for other in fresh {
+      if other.0 == fact.0 {
+        known = true
+      }
+    }
+    if !known {
+      mut fresh.push(fact)
+    }
+  }
+  fresh
+}
+
+/// The facts `proof` of `statement` gives apart, `depth` levels down.
+fn facts_of(_library: Library, _goal: Goal, _statement: Term, _proof: Term, _depth: Int) -> List[(Term, Term)] {
+  if _depth <= 0 {
+    return []
+  }
+  table := _library.table
+  bool := table.get("Bool") or {
+    return []
+  }
+  truth := table.get("true") or {
+    return []
+  }
+  falsity := table.get("false") or {
+    return []
+  }
+  normal := match normalize(_library.environment, _statement, 1000) {
+    Ok(term) => term,
+    Err(_) => {
+      return []
+    },
+  }
+  sides := equality_sides(normal) or {
+    return []
+  }
+  if sides.0 != bool {
+    return []
+  }
+  (head, arguments) := spine(sides.1)
+  mut found: List[(Term, Term)] = []
+  match head {
+    Recursor { inductive, .. } => {
+      if Inductive(inductive) == bool && arguments.len() == 4 && arguments[2] == falsity && sides.2 == truth {
+        left := table.get("Bool.and_left") or {
+          return []
+        }
+        right := table.get("Bool.and_right") or {
+          return []
+        }
+        first := (equal(0, bool, arguments[3], truth), apply(left, [arguments[3], arguments[1], _proof]))
+        second := (equal(0, bool, arguments[1], truth), apply(right, [arguments[3], arguments[1], _proof]))
+        mut found.push(first)
+        mut found.push(second)
+        found += facts_of(_library, _goal, first.0, first.1, _depth - 1)
+        found += facts_of(_library, _goal, second.0, second.1, _depth - 1)
+      }
+    },
+    IntegerChoose => {
+      if arguments.len() == 5 && arguments[0] == bool && arguments[3] == truth && arguments[4] == falsity {
+        if sides.2 == truth {
+          gives := table.get("Integer.at_most_value_gives") or {
+            return []
+          }
+          mut found.push((less_equal(arguments[1], arguments[2]), apply(gives, [arguments[1], arguments[2], _proof])))
+        } else if sides.2 == falsity {
+          denies := table.get("Integer.at_most_value_denies") or {
+            return []
+          }
+          mut found.push((less_equal(add(arguments[2], IntegerLiteral(1)), arguments[1]), apply(denies, [arguments[1], arguments[2], _proof])))
+        }
+      }
+    },
+    _ => {},
+  }
+  found
+}
+
+/// `goal` with `facts` as hypotheses after its own.
+fn with_facts(_goal: Goal, _facts: List[(Term, Term)]) -> Goal {
+  mut goal := _goal
+  for index in 0.._facts.len() {
+    goal = extended(goal, f"known.{_goal.context.len() + index}", lift(_facts[index].0, index, 0))
+  }
+  goal
+}
+
+/// The proof of a goal from `inner`, the proof of the goal `with_facts` made.
+fn using_facts(_facts: List[(Term, Term)], _inner: Term) -> Term {
+  mut proof := _inner
+  for step in 0.._facts.len() {
+    index := _facts.len() - 1 - step
+    proof = Apply { function: Lambda { domain: lift(_facts[index].0, index, 0), body: proof }, argument: lift(_facts[index].1, index, 0) }
+  }
+  proof
 }
 
 /// The first choice between two integers in `term`, outside every binder, that linear arithmetic decides from the goal's hypotheses: the equation that replaces the choice by the value chosen.
@@ -787,6 +925,10 @@ pub fn step_decide(_procedure: Int) -> Step {
 
 pub fn step_match(_subject: String, _arms: List[ProofArm]) -> Step {
   Match { subject: _subject, arms: _arms }
+}
+
+pub fn step_match_value(_subject: NamedTerm, _arms: List[ProofArm]) -> Step {
+  MatchValue { subject: _subject, arms: _arms }
 }
 
 pub fn step_arm(_names: List[String], _proof: List[Step]) -> ProofArm {

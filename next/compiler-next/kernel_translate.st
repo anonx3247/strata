@@ -23,7 +23,7 @@ use kernel_decisions.{decision_library, at_most_value}
 
 use kernel_steps.{
   Step, CalcLink, ProofArm, proven, step_simplify, step_fact, step_unfold, step_witness, step_assume, step_lemma,
-  step_calc, calc_link, step_decide, step_match, step_arm, step_cases,
+  step_calc, calc_link, step_decide, step_match, step_match_value, step_arm, step_cases,
 }
 
 /// A constructor as the translation knows it: its name in the library, its fields' names, and which fields are of the type itself.
@@ -2995,10 +2995,16 @@ fn proof_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Lis
       }
       Ok(steps)
     },
-    Match { subject, arms, .. } => match subject.form {
-      Local { binder } => {
-        info := type_info(mut _t, _f, subject._type)!
-        mut _f.next = _f.next + 1
+    Match { subject, arms, .. } => {
+      info := type_info(mut _t, _f, subject._type)!
+      matched_value := match subject.form {
+        Local { .. } => {
+          mut _f.next = _f.next + 1
+          None
+        },
+        _ => Some(value(mut _t, mut _f, subject)!),
+      }
+      {
         mut found: List[(Int, List[String], List[Step])] = []
         for arm in arms {
           shape := shape_of(_t, mut _f, info, arm.pattern)!
@@ -3025,9 +3031,14 @@ fn proof_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Lis
             return Err(unsupported("a proof by cases with no arm for a member"))
           }
         }
-        Ok([step_match(bound_name(_f, binder), ordered)])
-      },
-      _ => Err(unsupported("a proof by cases on a value that is no variable")),
+        match matched_value {
+          Some(one) => Ok([step_match_value(one, ordered)]),
+          None => match subject.form {
+            Local { binder } => Ok([step_match(bound_name(_f, binder), ordered)]),
+            _ => Err(unsupported("a proof by cases on this value")),
+          },
+        }
+      }
     },
     If { condition, then, otherwise } => {
       tested := value(mut _t, mut _f, condition)!

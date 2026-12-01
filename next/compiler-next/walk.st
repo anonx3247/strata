@@ -951,6 +951,37 @@ fn map_statement(_statement: Statement, _change: (Node) -> Node) -> Statement {
   }
 }
 
+/// `change` applied to a node when that keeps the node's kind, the node itself otherwise: what `map_children` does to each child.
+fn kept(_change: (Node) -> Node, _node: Node) -> Node {
+  if kind(_change(_node)) == kind(_node) {
+    _change(_node)
+  } else {
+    _node
+  }
+}
+
+law through_kept(_change: (Node) -> Node, _expression: Expression)
+  holds ExpressionNode(through(_change, _expression)) == kept(_change, ExpressionNode(_expression))
+  by {
+    match _change(ExpressionNode(_expression)) {
+      _ => simplify,
+    }
+  }
+
+/// Where every node keeps its kind, `kept` is the change itself.
+law map_kept_agrees(_nodes: List[Node], _change: (Node) -> Node)
+  requires all(_nodes, child -> kind(_change(child)) == kind(child))
+  holds map(_nodes, child -> kept(_change, child)) == map(_nodes, _change)
+  by {
+    match _nodes {
+      [] => compute,
+      [head, ..rest] => {
+        map_kept_agrees(rest, _change)
+        simplify
+      },
+    }
+  }
+
 /// SPEC.md 3.1 `map_children_maps`, for a change that keeps each child's
 /// kind.
 law map_children_maps(_node: Node, _change: (Node) -> Node)
