@@ -23,7 +23,12 @@
 #                from module files alone to the LLVM text of the build from
 #                text, `view` of two modules of each edited back to the same
 #                files; then five edits of one module at once, none lost
-# A name given runs that part only: check, examples, kernel, tests, store. Heavy commands
+#   merge        a git repository of one package: `next setup-git`, two
+#                branches that edit one module, `git merge` through
+#                `next merge-file`: both sides' changes, one conflict, which
+#                `check` and `build` refuse and an edit resolves; `git diff`
+#                shows the module as code
+# A name given runs that part only: check, examples, kernel, tests, store, merge. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
 set -u
@@ -43,7 +48,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check examples kernel tests store}
+parts=${*:-check examples kernel tests store merge}
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
@@ -137,6 +142,40 @@ two_edits() {
   [ ! -e "$folder/.strata/edit.lock" ] && [ ! -L "$folder/.strata/edit.lock" ] || { echo "the lock is left"; return 1; }
 }
 
+# Two branches of a repository edit one module; git merges it through the
+# driver `next setup-git` sets.
+git_merge() {
+  local repo="$root/next/target/git-merge"
+  rm -rf "$repo" && mkdir -p "$repo/pkg" && cd "$repo" || return 1
+  export NEXT_CORE="$core" NEXT_STD="$std" NEXT_RUNTIME="$runtime"
+  git init -q -b main . && printf 'name = "pkg"\n' > pkg/strata.toml || return 1
+  printf 'fn main() -> Int {\n  0\n}\n' > pkg/main.st
+  printf 'pub fn one() -> Int {\n  1\n}\n\npub fn two() -> Int {\n  2\n}\n\npub fn three() -> Int {\n  3\n}\n' \
+    | "$next" edit pkg numbers --seed '' || return 1
+  "$next" setup-git pkg "$next" || return 1
+  git add -A && git -c user.name=check -c user.email=check@localhost commit -qm base || return 1
+  git checkout -q -b theirs
+  printf 'pub fn two() -> Int {\n  22\n}\n\npub fn three() -> Int {\n  33\n}\n\npub fn four() -> Int {\n  two() + 2\n}\n' \
+    | "$next" edit pkg numbers || return 1
+  git -c user.name=check -c user.email=check@localhost commit -qam theirs || return 1
+  git checkout -q main
+  printf 'pub fn one() -> Int {\n  11\n}\n\npub fn three() -> Int {\n  30 + 3\n}\n' | "$next" edit pkg numbers || return 1
+  git -c user.name=check -c user.email=check@localhost commit -qam ours || return 1
+  git diff HEAD~1 | grep -q '^+  30 + 3' || { echo "git diff does not show the module as code"; return 1; }
+  git -c user.name=check -c user.email=check@localhost merge theirs && { echo "the merge reports no conflict"; return 1; }
+  git status --short | grep -q '^UU pkg/numbers.strata' || { echo "git does not list the module as conflicted"; return 1; }
+  "$next" view pkg numbers > merged.txt || return 1
+  for line in '  11' '  22' '<<<<<<< ours' '  30 + 3' '=======' '  33' '>>>>>>> theirs' 'pub fn four() -> Int {'; do
+    grep -qxF -- "$line" merged.txt || { echo "the merged module lacks: $line"; cat merged.txt; return 1; }
+  done
+  "$next" check pkg && { echo "check accepts a conflict"; return 1; }
+  "$next" build pkg --backend llvm -o "$repo/out" && { echo "build accepts a conflict"; return 1; }
+  printf 'pub fn three() -> Int {\n  333\n}\n' | "$next" edit pkg numbers || return 1
+  "$next" check pkg || return 1
+  "$next" build pkg --backend llvm -o "$repo/out" || return 1
+  git add -A && git -c user.name=check -c user.email=check@localhost commit -qm merged
+}
+
 for part in $parts; do
   case $part in
     check)
@@ -163,7 +202,9 @@ for part in $parts; do
       step "test compiler-next" tests "$root/next/compiler-next" ;;
     store)
       step "the compiler from its module files" stored ;;
-    *) echo "check.sh: no part \`$part\` (check, examples, kernel, tests, store)"; exit 2 ;;
+    merge)
+      step "git merges module files" git_merge ;;
+    *) echo "check.sh: no part \`$part\` (check, examples, kernel, tests, store, merge)"; exit 2 ;;
   esac
 done
 exit $failed

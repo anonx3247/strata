@@ -25,6 +25,7 @@ use tree.{
   Bound,
   Pattern,
 }
+use program.{Package}
 use walk.{
   Node,
   DefinitionNode,
@@ -243,6 +244,22 @@ pub fn conflicts_of(_module: Module) -> List[String] {
     }
   }
   found
+}
+
+/// What stops a program that holds conflicts from being built: one line
+/// for each.
+pub fn conflict_messages(_packages: List[Package]) -> List[String] {
+  mut messages: List[String] = []
+  for package in _packages {
+    for member in package.modules {
+      for name in conflicts_of(member.module) {
+        mut messages.push(
+          f"{join(parts: [package.name] + member.path.path, separator: ".")}: `{name}` is a conflict, changed on both sides of a merge: an edit that gives `{name}` resolves it",
+        )
+      }
+    }
+  }
+  messages
 }
 
 /// The merge of `ours` and `theirs`, two versions of the module `base`.
