@@ -284,7 +284,10 @@ pub fn references(
       Names { module: path, names } => {
         mut paths.push(path)
         for name in names {
-          add_key(mut collector, name.key)
+          match name {
+            ImportedDefinition { key, .. } => add_key(mut collector, key),
+            ImportedModule { .. } => (),
+          }
         }
       },
     }

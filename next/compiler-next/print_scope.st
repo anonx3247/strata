@@ -626,8 +626,11 @@ pub fn written_name(_site: Site, _key: Key) -> String {
     match imported {
       Names { names, .. } => {
         for entry in names {
-          if entry.key == _key {
-            return entry.alias or name
+          match entry {
+            ImportedDefinition { key, alias } => if key == _key {
+              return alias or name
+            },
+            ImportedModule { .. } => (),
           }
         }
       },
@@ -639,7 +642,16 @@ pub fn written_name(_site: Site, _key: Key) -> String {
       WholeModule { module, alias } => if module == _key.module {
         return (alias or last_part(module)) + "." + name
       },
-      Names { .. } => (),
+      Names { module, names } => {
+        for entry in names {
+          match entry {
+            ImportedModule { name: below, alias } => if (ModulePath { package: module.package, path: module.path + [below] }) == _key.module {
+              return (alias or below) + "." + name
+            },
+            ImportedDefinition { .. } => (),
+          }
+        }
+      },
     }
   }
   path_text(_site, _key.module) + "." + name

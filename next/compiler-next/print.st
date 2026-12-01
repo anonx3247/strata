@@ -175,14 +175,16 @@ fn import_text(_site: Site, _imported: Import) -> String {
       mut items: List[String] = []
       mut plain := len(names) == 1
       for entry in names {
-        match entry.alias {
+        (written_name, given_alias) := match entry {
+          ImportedDefinition { key, alias } => (name_of_key(_site, key), alias),
+          ImportedModule { name: below, alias } => (below, alias),
+        }
+        match given_alias {
           Some(alias) => {
             plain = false
-            mut items.push(
-              name_of_key(_site, entry.key) + " as " + alias,
-            )
+            mut items.push(written_name + " as " + alias)
           },
-          None => mut items.push(name_of_key(_site, entry.key)),
+          None => mut items.push(written_name),
         }
       }
       if plain {
@@ -977,9 +979,14 @@ fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
     match imported {
       Names { names, .. } => {
         for entry in names {
-          name := entry.alias or name_of_key(_site, entry.key)
-          if !has_word(body, name) {
-            mut unused.push(entry.key)
+          match entry {
+            ImportedDefinition { key, alias } => {
+              name := alias or name_of_key(_site, key)
+              if !has_word(body, name) {
+                mut unused.push(key)
+              }
+            },
+            ImportedModule { .. } => (),
           }
         }
       },
