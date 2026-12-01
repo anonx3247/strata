@@ -85,7 +85,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 
 | group | keywords |
 |---|---|
-| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `with` `blocking` `pure` `ghost` |
+| definitions | `fn` `type` `distinct` `trait` `impl` `test` `example` `prints` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `with` `blocking` `pure` `ghost` |
 | bindings | `let` `mut` `cap` `comptime` `move` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
@@ -349,7 +349,7 @@ Every `///` line belongs to the definition, field, parameter or member that foll
 ### 2.3 Definitions
 
 ```ebnf
-definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | extern | law | constant ) ;
+definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | example | extern | law | constant ) ;
 constant    = "let" identifier ":" type "=" ( [ "-" ] literal | "comptime" expression ) ;
 derive      = "derive" bound { "," bound } "for" ;
 function    = "fn" identifier [ type_params ] "(" [ params ] ")" [ "->" result ]
@@ -377,6 +377,8 @@ proof       = step | proof_block ;   (section 8.4)
 method      = { doc_comment } ( function | "fn" identifier [ type_params ] "(" [ params ] ")"
               [ "->" result ] { contract } ) ;
 test        = "test" identifier [ "(" [ params ] ")" ] block ;
+example     = "example" [ "for" path ":" ] [ "with" "(" params ")" ] expression "=>" [ "prints" ] expression ;
+path        = identifier { "." identifier } ;
 extern      = "extern" language [ "blocking" ] [ "pure" ] "fn" identifier "(" [ params ] ")"
               [ "->" type ] { contract } ;
 language    = "c" | "rust" | "python" | "ts" ;
@@ -435,6 +437,15 @@ test clamps_high {
   assert clamp(5, lo: 0, hi: 3) == 3
 }
 
+/// Values above the range are clamped to `hi`.
+example clamp(5, lo: 0, hi: 3) => 3
+
+/// Amounts add in their own currency.
+example for Money.add: Money(100, Eur) + Money(250, Eur) => Money(350, Eur)
+
+/// Printing writes the total with its currency.
+example with(console: Console) show(cap console, Money(1250, Eur)) => prints "12.50 €\n"
+
 extern c blocking fn sqlite3_step(statement: Statement) -> s32
 ```
 
@@ -451,6 +462,11 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - `impl Tr for T` with no methods to give is written with no block.
 - **Constants.** `let name: T = value` at the top level, `pub let` for a public one, is a constant: never `mut`, its type always written. Its value is a literal, or `comptime e` for any other expression, evaluated while compiling (section 7.7): `let pi: f64 = 3.141592653589793`, `pub let table: List[u32] = comptime crc_table()`. A constant is used like any value, anywhere.
 - **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
+- **Examples** (built late) show how to use one function or method: a call, `=>`, and the value it gives, with a `///` doc saying what it shows. They are documentation that is checked; std's less obvious functions are their main use. ⇒ `Definition.Example`.
+  - **Which symbol.** An example belongs to its **target**: the function or method its outermost call resolves to. When the call is an operator, or the example is about another function than the outer one, `for path:` names the target, a function or method (`for Money.add:`). The printer writes `for` only when the target isn't the one the call gives. The target is a definition of the example's module.
+  - **The result** is compared with `==`, so its type implements `Eq`.
+  - **`=> prints text`** checks instead what the call writes to the console. The example takes exactly one `Console` parameter, in `with(…)`.
+  - **Capabilities** an example needs are its parameters, in `with(…)`, mocked as a test's are (section 6.10).
 - `derive Tr for` before a definition derives `Tr` for it: the trait's module provides `comptime fn derived(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. Core derives `Ord`; std derives `Json`, `Toml` and `CommandLine`; any trait may provide one. The impl stores the derive it came from (`Impl.derived`), and the printer writes the `derive Tr for` line back above the type instead of the impl.
 - **Ghost state.** A trait may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. A mock runs its trait's ghost state (section 6.10). `ghost` is the one keyword for it: `model` is an ordinary name.
 - **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`. A trait's `ghost` declarations and its own `ensures` come before its laws and methods; `parse` refuses one written after a method.
@@ -795,6 +811,7 @@ type Name = String where is_identifier(it)
   - a definition written in a module keeps the id of the module's definition of that name;
   - a field keeps the id of its type's field of that name, a member its sum's, a parameter its function's, a method its trait's or impl's;
   - an impl, which has no name, keeps the id of the module's impl of the same trait for the same target type (section 6.6 allows one); its methods are matched by name within it, its law proofs by the law they prove;
+  - an example, which has no name either, keeps the id of the module's example with the same target and the same call;
   - a name is never matched outside its scope: a field `name` of one record is never matched to a field `name` of another, nor a parameter to a definition.
   - A name with no match gets a new id. A name that disappears takes its id with it: `edit` reports each definition, field or member removed.
   - A rename is never a text edit: `strata rename old new` changes one entry of `names` (section 3.2), and every id stays.
@@ -802,7 +819,7 @@ type Name = String where is_identifier(it)
 - A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Contract` reachable from it, except through the `type_` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
 - The nodes are numbered from 0 in postorder: a node's children first, in the order of their fields in this section and of their lists, then the node. Bodies are numbered last, so the interface can be read alone (section 4):
   1. first the definition with each body left out, in postorder, which ends with the definition itself;
-  2. then each body (section 4.4: a function's or a test's body, a law's proof, an impl's proof of a law), in postorder, in the order the definition's fields hold them.
+  2. then each body (section 4.4: a function's or a test's body, an example's call and expected value, a law's proof, an impl's proof of a law), in postorder, in the order the definition's fields hold them.
 - A `NodeKey` names a node in its module: its definition's id and its index. Passes keep their results in tables keyed by it.
 - A local variable, a type parameter, a lambda's parameter and a pattern's binding have no id (a lambda's `Parameter.id` is `None`). A use refers to its binder by node index: `Local { binder }`.
 - **Children.** Each node's children are its node-valued fields, in the order this section lists them, each list's items in order. `children(n)` gives them, and `map_children(n, f)` gives `n` with `f` applied to each. Postorder numbering follows the same order. Every pass reads and changes trees through these two, and has its own recursion only where it gives each form a meaning of its own (lowering, inference, printing, encoding) or decides an order and joins (a flow analysis); for the forms it doesn't treat, it calls them. Nodes inside a field that is a record but not a node (`Argument.value`, `FieldValue.value`, `FieldPattern.pattern`, `CalcStep`) are children too, in that record's field order.
@@ -863,7 +880,7 @@ distinct type Comment = List[String]
 
 Example: `use std.time as t` is `WholeModule { module: std.time, alias: Some("t") }`. `use std.time.Clock` is `Names { module: std.time, names: [ImportedDefinition { key: <Clock's key>, alias: None }] }`. `use core.mem.{arena}` is `Names { module: core.mem, names: [ImportedModule { name: "arena", alias: None }] }`.
 
-- `names` gives the name of every id in the module, except an `Impl`'s, which has none, and of every structural field and function type's parameter the module uses, under its derived id (section 3.4).
+- `names` gives the name of every id in the module, except an `Impl`'s and an `Example`'s, which have none, and of every structural field and function type's parameter the module uses, under its derived id (section 3.4).
 - `local_names` gives the name of every node that binds a variable without an id (`Binding`, `TypeParameter`, the elements of named results) and of every `Hole`. A binder that a sugar's core form introduces (section 2.9) has no name: the text never shows it, and `view --core` gives it a fresh one. `--core` text is for reading: the round-trip laws of section 2.11 hold under every setting but `--core`. A hand-written `match` whose binders have names is printed as a `match`, never as the handler whose binders have none.
 - `docs` holds the `///` lines of definitions and fields. `comments` holds the `//` lines of definitions, statements, arms, fields and parameters. A comment written above a node and one at the end of its line are both stored for that node. A comment after a `,` belongs to the item before the comma: `a, // the first` comments `a`. The printer chooses where to write it by the kind of node: above definitions and statements, at the end of the line for parameters and fields. A comment anywhere else (between arguments, inside a multi-line expression, before a closing `}`) is moved by `edit` to the nearest statement, arm, field or parameter that holds it, written above it, and `edit` says so: no comment is ever dropped.
 - `doc` is the module's `//!` lines. The file gives the module's path, so a module doesn't store it.
@@ -871,7 +888,7 @@ Example: `use std.time as t` is `WholeModule { module: std.time, alias: Some("t"
 
 ```strata
 law every_id_named(m: Module, id: Id)
-  requires declared_in(m, id) && !is_impl(m, id)
+  requires declared_in(m, id) && !is_impl(m, id) && !is_example(m, id)
   holds m.names.contains(id)
 
 law every_binder_named(m: Module, n: NodeKey)
@@ -921,6 +938,14 @@ type Definition =
       methods: List[Definition.Function],
     }
   | Test { parameters: List[Parameter], body: Expression }
+  // built late (section 2.3)
+  | Example {
+      target: Key,
+      parameters: List[Parameter],
+      call: Expression,
+      expected: Expression,
+      prints: Bool,
+    }
   // a merge conflict that no smaller node can hold (section 4.9)
   | Conflict { ours: Definition, theirs: Definition }
   | Constant { type_: Expression, value: Expression }
@@ -1312,7 +1337,7 @@ Dependency = key:uint  body:bool
 - `doc` is the module's `//!` lines.
 - `modules` lists every other module the file names, in imports or in references, sorted by package, then by path, comparing the bytes of their names. An `Import`'s and a `Ref`'s `module` is an index into it.
 - `declared` lists every id of the module (section 3.1). For each definition in order: the definition's own id, then each id it declares (methods, models, named types and atoms, fields, parameters), in node order: its interface's, then its bodies'.
-  - `name` is the id's name, from the module's `names` table. It is none only for an `Impl`.
+  - `name` is the id's name, from the module's `names` table. It is none only for an `Impl` or an `Example`.
   - `owner` is the index in `declared` of the definition that declares the id. A definition is its own owner.
 - `refs` lists every key of another module that the file refers to, sorted by module index, then by id. `name` is the name its module gave it when this file was written. Section 5 says which name a reader uses when the two differ.
 - **The id table** is `declared`, then `refs`. Everywhere else in the file, a key is a `uint`: its index in this table.
@@ -1335,7 +1360,7 @@ TypeEntry = nodes:list(Node)
 - Type indices count the interfaces' shared list, then the bodies' shared list, then a definition's own `local_types` (its interface's, then its bodies'), in that order.
 
 
-- A definition's **interface** is its nodes with each body left out. A **body** is the `body` of a `Function` (methods included) or of a `Test`, the proof of a `Law`, and an impl's proofs of its trait's laws (`LawProof.proof`); a definition's bodies come in the order its fields hold them (section 3): an impl's law proofs, then its methods' bodies, and a trait's laws' proofs, then its methods' bodies.
+- A definition's **interface** is its nodes with each body left out. A **body** is the `body` of a `Function` (methods included) or of a `Test`, the `call` and `expected` of an `Example`, the proof of a `Law`, and an impl's proofs of its trait's laws (`LawProof.proof`); a definition's bodies come in the order its fields hold them (section 3): an impl's law proofs, then its methods' bodies, and a trait's laws' proofs, then its methods' bodies.
 - **Nodes** are written in postorder (section 3.1), so the n-th node written is node index n, counting the interface's nodes and then each body's. Each node is:
 
 ```text
@@ -1350,7 +1375,7 @@ Node = tag:uint  flags:uint  fields
   - a `List` of nodes: a `uint`, the number of children;
   - a `List` of non-node records (`Argument`, `FieldValue`, `LawProof`, `ModelValue`) or of keys (`Unfold.functions`): `list(…)`, each item by these same rules;
   - an `Option` of a non-node (`Parameter.id`, `Option[Key]`): `option(…)`;
-  - a body (`Function.body`, `Test.body`): nothing here, its bit is in `flags`; its nodes are in the bodies section;
+  - a body (`Function.body`, `Test.body`): nothing here, its bit is in `flags`; (an `Example`'s `call` and `expected` are bodies it always has, so they take no bit); its nodes are in the bodies section;
   - the `type_` of an expression or pattern: a `uint`, `0` for none (only `Type` itself), else 1 plus an index into the module's type list, or into the definition's own (`local_types`, numbered after the module's) for a type holding a `Local`;
   - a `Key`, or an `Id` the node declares: a `uint`, its index in the id table;
   - a `NodeIndex`: a `uint`;
@@ -1385,7 +1410,7 @@ NodeLines = node:uint  lines:list(uint)
 
 | tags | nodes |
 |---|---|
-| 0–6, 8 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test`, `Conflict`; `Constant` is 8 |
+| 0–6, 8 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test`, `Conflict`; `Constant` is 8, `Example` 9 |
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
 | 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
 | 57–63 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It`, `SelfValue`, `Move` |
@@ -1814,7 +1839,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 ### 6.9 Capabilities
 
 - A **capability** is a value whose type implements core's trait `Capability`, which has no methods: `trait Files: Capability { … }`.
-- Capabilities come from four places only: the runtime gives them to `main`'s and a test's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a foreign library's calls return handles (section 11.2); a `mock` of a capability trait makes one, in tests only. No other code makes one. A capability may come inside an `Option` or a `Result`, held as the capability is.
+- Capabilities come from four places only: the runtime gives them to `main`'s, a test's and an example's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a foreign library's calls return handles (section 11.2); a `mock` of a capability trait makes one, in tests only. No other code makes one. A capability may come inside an `Option` or a `Result`, held as the capability is.
 - A capability is held only in parameters and locals. A named record can't hold one in a field. Several travel together only as a structural record holding nothing but capabilities: `cap io: { files: Files, net: Net }`.
 - A lambda can't capture a capability. A lambda that needs one takes it as a `cap` parameter. So a function value reaches the outside world only through the capabilities its caller passes it, and a function type with no `cap` parameter reaches none (it may still `spawn` into an enclosing scope, section 9.1, and call `pure` externs).
 - A lambda captures the values of the variables it uses when it is made. A `mut` variable it uses is read then, and the lambda can't assign it: changes go through a `mut` parameter.
@@ -2037,6 +2062,7 @@ What `verify` proves, how, and what a verdict means. Every condition a program s
   - a refinement, wherever a value is given the refined type: an argument, a return, a binding, a field, a conversion, a subtype `T where p <: T where q` (section 6.2);
   - an `assert`, where it is written, and a loop's `invariant`, on entry and after each pass;
   - a law (section 8.4), and each trait law at each impl of the trait;
+  - an example's `call == expected` (section 2.3), where its call reaches no capability and no task;
   - the contracts of a mock's do-nothing methods, and its trait's laws, at the mock (section 6.10).
 - **Implicit conditions** (section 7):
   - an integer operation stays in its type's range, and a divisor isn't zero;
@@ -2049,6 +2075,8 @@ What `verify` proves, how, and what a verdict means. Every condition a program s
 - **Outside the logic** (`verify` makes no obligation): a capability's own effects, a non-`pure` extern's `ensures` (callers' proofs trust them, and each call checks them after it returns, section 11.1), and the conditions the checker decides at edit (types, exhaustiveness, the duty to close).
 
 `assumed` is written only in capability code, where a contract states what the outside world does. An `assumed` contract is trusted and never checked; `verify --assumed` lists every one.
+
+- **Examples** (built late) are ground facts, so their obligation is closed by `compute` (section 8.4): proven once, never run, and refuted when the values differ. One that reaches a capability or a task, a `prints` example included, or that `compute` can't close, is run by `strata test` instead.
 
 ### 8.2 The ladder
 
@@ -3231,14 +3259,14 @@ Every command behaves in one of two ways, decided when it starts:
 **`view [SELECTOR]`** prints code as section 2.10 says.
 - The selector is a package (nothing), a module (`shop`), a definition (`shop.total`), a member or method (`Shape.Circle`, `Money.add`), or a binding (`sqlite`, section 11.2).
 - `-l`, `--level`: 0 a map of names and kinds, 1 interfaces (signatures, contracts, docs, laws' statements), 2 everything (the default for one definition). `-k`, `--kind`: `fn`, `type`, `trait`, `impl`, `law`, `test`, `extern`, comma-separated (`view shop -k law -l 1` lists a module's laws).
-- `--types`, `--core`, `--proofs` (loop clauses, `assert … by` and proofs, hidden otherwise), and each notation, as one-off settings.
+- `--types`, `--core`, `--proofs` (loop clauses, `assert … by` and proofs, hidden otherwise), `--examples` (each definition's examples, after it; hidden otherwise), and each notation, as one-off settings.
 - With no selector at a terminal, the picker lists every definition. Its preview is the definition, then what it calls and what calls it; `ctrl-r` shows its uses, each inside the definition that makes it; `ctrl-t` the tests and laws that name it; `ctrl-v` the definition again. Enter prints the choice, through the pager.
 
 **`find [TEXT]`** finds names: definitions, members, fields and methods, in the package and its dependencies, bindings included. Each result is one line: name, kind, signature, doc's first line, and its place. With no text at a terminal it opens the picker over every name; the preview is the place shown as code with six lines around it.
 
 **`refs [NAME]`** lists every use of what `NAME` refers to, each shown inside the definition that makes it. `--used-by` lists the definitions instead. With no name at a terminal, a picker over every name, whose preview is its uses. At a terminal its results open in a picker too, one line per use, whose preview is the definition around that use, highlighted, with the use marked; Enter shows it through the pager.
 
-**`doc [SELECTOR]`** shows docs as a reader of the API wants them: a module's doc and its `pub` definitions' signatures and docs, then one definition's with its laws and examples. With no selector at a terminal, the picker lists every documented name; the preview is its doc.
+**`doc [SELECTOR]`** shows docs as a reader of the API wants them: a module's doc and its `pub` definitions' signatures and docs, then one definition's with its laws and examples. An editor's hover shows the same. With no selector at a terminal, the picker lists every documented name; the preview is its doc.
 
 **`history [NAME]`** lists a definition's changes from git, newest first: an uncommitted change first, then each commit that changed it, with its hash, date, author, subject and structural diff. A commit that only re-encoded the file is skipped. `-n N` shows the last N; `--no-patch` one line per change, saying what changed in words (`body changed`, `doc changed`, `added`). With no name at a terminal, a picker over the definitions, then a second over that definition's changes, whose preview is the change's diff.
 
@@ -3253,7 +3281,7 @@ Every command behaves in one of two ways, decided when it starts:
 - **At a terminal, with nothing piped in**: the selected definitions open in `$VISUAL`, else `$EDITOR`, as text printed under the reader's settings. What is saved is the edit.
   - With no selector, a picker lists the package, each module and each definition (preview: its text); Enter opens the editor on the choice.
   - If the saved text doesn't check, the editor opens again on that text with the errors at the top as comments, each with its line. Saving the text unchanged, or quitting the editor without saving, gives up: nothing is written (exit 130).
-  - The editor's text is the whole of what was opened: a definition removed from it is removed, and `edit` lists each and asks before writing. Piped text only adds or replaces; `--rm` removes.
+  - The editor's text is the whole of what was opened: a definition removed from it is removed, and `edit` lists each and asks before writing. Piped text only adds or replaces; `--rm` removes. Examples the text didn't show (without `--examples`) are kept. Removing a definition removes its examples, listed with it.
 - Elsewhere with nothing piped in, `edit` is an error saying to pipe the definitions in, or to pass `--editor`.
 - **Writing.** `edit` parses, desugars and elaborates the whole change in memory, checks it with the module and everything that depends on it, and writes only if it checks. A change to several files is written through a journal (`.strata/edit.journal`): each new file is written beside its old one, then all are renamed into place, and a command started after a crash finishes or undoes the journal first. One `edit` runs at a time per package; a second waits on the package's lock. Every command that changes code goes through this path.
 - **What it says.** Each warning shows the text as stored where `edit` stored something other than what was written: a `requires` made a refinement (section 2.3), a constructor left out, a reordered field refused with the order to write. Each definition, field or member removed is listed.
@@ -3278,7 +3306,7 @@ Every command behaves in one of two ways, decided when it starts:
 **`verify [SELECTOR]`** proves obligations (section 8) and streams one line per obligation as it is decided: its place, the condition, the verdict in its colour with the rung that gave it, and for a refuted one its counterexample as code. A law's line shows its `///` doc. It ends with the count per verdict.
 - `--rung static|z3|kernel`, `--require proven`, `--assumed` (lists every trusted contract), `--no-cache`, `--jobs N`.
 
-**`test [NAME]`** runs tests, each with its capabilities mocked (section 6.10) and its tasks on a seeded scheduler. It streams one line per test with its `///` doc. A failure shows the assertion, the values in it, the trace, and the seed; `--seed N` replays a failing order.
+**`test [NAME]`** runs tests, each with its capabilities mocked (section 6.10) and its tasks on a seeded scheduler. It also runs each example the proof cache hasn't proven (section 8.1), the same way. It streams one line per test and example with its `///` doc. A failing example shows what its call gave and what was expected. A failure shows the assertion, the values in it, the trace, and the seed; `--seed N` replays a failing order.
 
 **`holes`** lists the holes left in the package, each with its goal, the types in scope, and its place.
 
