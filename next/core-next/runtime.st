@@ -1,5 +1,5 @@
 //! The C runtime's declarations (SPEC.md 11.1, 12.12): what every built-in of core is written over. Each C function is an `extern c` with its contracts, and the function `runtime_…` of the same name wraps it for core's other modules. Every one takes and gives words, as compiled code holds values.
-//! A C function that never returns (`strata_panic`, `strata_fail`, `strata_exit`) ensures `it != it`, a result no value meets: nothing after its call is reached. An address or a length the runtime gives is below 2^48 (281474976710656), the part of a 64-bit address space a program's memory lies in.
+//! A C function that never returns (`strata_panic`, `strata_fail`, `strata_exit`) ensures `it != it`, a result no value meets: nothing after its call is reached.
 //! This module refers to `core.numbers` for the word type `s64` and for `Int`, and to nothing that refers back to it.
 
 /// A value as the word compiled code holds it.
@@ -41,8 +41,7 @@ pub fn runtime_free(_block: s64) -> s64
 pub fn same_value[T](_left: T, _right: T) -> Bool { ?primitive }
 
 /// A hash of a value, never negative: equal values have the same. The backend makes it from the value's type.
-pub fn hash_of[T](_value: T) -> s64
-  ensures it >= 0 { ?primitive }
+pub fn hash_of[T](_value: T) -> s64 { ?primitive }
 
 extern c fn strata_hash_mix(_hash: s64, _word: s64) -> s64
   ensures it >= 0
@@ -62,7 +61,7 @@ pub fn runtime_text_hash(_text: s64) -> s64 {
 
 extern c fn strata_allocate(_words: s64) -> s64
   requires _words >= 0
-  ensures 0 < it && it < 281474976710656
+  ensures it != 0
 
 /// The address of a block of `words` zeroed words, held once.
 pub fn runtime_allocate(_words: s64) -> s64
@@ -284,7 +283,6 @@ pub fn runtime_integer_text(_value: s64, _signed: s64) -> s64 {
 }
 
 extern c pure fn strata_text_address(_text: s64) -> s64
-  ensures 0 < it && it < 281474976710656
 
 /// The address of a text's bytes.
 pub fn runtime_text_address(_text: s64) -> s64 {
@@ -292,7 +290,7 @@ pub fn runtime_text_address(_text: s64) -> s64 {
 }
 
 extern c pure fn strata_text_length(_text: s64) -> s64
-  ensures 0 <= it && it < 281474976710656
+  ensures it >= 0
 
 pub fn runtime_text_length(_text: s64) -> s64 {
   strata_text_length(_text)
@@ -300,7 +298,7 @@ pub fn runtime_text_length(_text: s64) -> s64 {
 
 extern c fn strata_text_new(_length: s64) -> s64
   requires _length >= 0
-  ensures 0 < it && it < 281474976710656
+  ensures it != 0
 
 /// A new text of `length` zero bytes, to fill before anything reads it.
 pub fn runtime_text_new(_length: s64) -> s64
@@ -473,16 +471,14 @@ pub fn runtime_make_folder(_path: s64) -> s64 {
 extern c fn strata_int_word(_value: s64) -> s64
 
 /// The word of an `Int` that fits 64 bits; a panic for one that doesn't.
-pub fn int_word(_value: Int) -> s64
-  assumed ensures Int(it) == _value {
+pub fn int_word(_value: Int) -> s64 {
   strata_int_word(word_of(_value))
 }
 
 extern c fn strata_int_from_word(_value: s64, _signed: s64) -> s64
 
 /// The `Int` of a signed word.
-pub fn int_of(_word: s64) -> Int
-  assumed ensures it == Int(_word) {
+pub fn int_of(_word: s64) -> Int {
   owned_of(strata_int_from_word(_word, 1))
 }
 

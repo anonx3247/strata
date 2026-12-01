@@ -22,7 +22,7 @@ use lower_index.{PrimitiveEntry, TraitMethodEntry, entry_of, key_text, build_ind
 
 use lower_types.{unrefined, type_arguments}
 
-use lower_numbers.{integer_kind}
+use lower_numbers.{IntegerKind, integer_kind}
 
 use interim_hashes.{interim_code_hash, interim_interface_hash, interim_stamp}
 
@@ -327,7 +327,7 @@ fn sort_at(_walk: Walk, _term: Int) -> Sort {
   if smt_terms.has_term(_walk.logic.terms, _term) { _walk.logic.terms.nodes[_term].sort } else { BooleanSort }
 }
 
-/// An unknown that stands for a node's part in a frame. Each but a parameter, a loop's state in the definition's own code and what a callee with no body to read gives (its contract is all the logic means by it, SPEC.md 8.3) is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
+/// An unknown that stands for a node's part in a frame. Each but a parameter and a loop's item in the definition's own code is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
 fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort) -> Int {
   mut role := _frame.prefix + _role
   if _role != "parameter" {
@@ -341,7 +341,7 @@ fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort)
   }
   of_an_item := _role == "item" || _role == "more items" || _role == "item place"
   of_a_loop := of_an_item || _role.starts_with("in pass") || _role.starts_with("after the loop") || _role == "left the loop"
-  if _role == "parameter" || _role.starts_with("result of ") || (of_an_item && _frame.depth == 0) {
+  if _role == "parameter" || (of_an_item && _frame.depth == 0) {
     return term
   }
   doubt := if of_a_loop && _frame.depth == 0 {
@@ -349,6 +349,8 @@ fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort)
   } else if of_a_loop {
     "a loop in a callee's body"
   } else if _role.starts_with("call of ") {
+    f"the {_role}, known by its contract alone"
+  } else if _role.starts_with("result of ") {
     f"the {_role}, known by its contract alone"
   } else if _role == "call" {
     "a call of a function value"
@@ -997,8 +999,13 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
         },
         None => (),
       }
-      if (primitive == "word_of" || primitive == "value_of") && values.len() == 1 && holds_machine_integer(_walk, _arguments[0].value) && holds_machine_integer(_walk, _expression) {
-        return values[0]
+      if (primitive == "word_of" || primitive == "value_of") && values.len() == 1 {
+        match (machine_integer_of(_walk, _arguments[0].value), machine_integer_of(_walk, _expression)) {
+          (Some(from), Some(to)) => if (from.width < 64 || from.signed == 1) && to.width == 64 && to.signed == 1 {
+            return values[0]
+          },
+          _ => (),
+        }
       }
       if primitive.starts_with("Conversion.") && values.len() == 1 && sort_at(_walk, values[0]) == IntegerSort {
         match _expression._type {
@@ -1146,10 +1153,11 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     Extern { _pure: pure_extern, .. } => pure_extern,
     _ => by_contract,
   }
-  if by_contract && pure_callee && signature.parameters.all(parameter -> parameter.mode != Mutable) {
+  if by_contract && pure_callee && signature.type_parameters.len() == 0 && signature.parameters.all(parameter -> parameter.mode != Mutable && parameter.mode != tree.Capability) {
     result_sort := sort_at(_walk, result)
     match applied(mut _walk, name, values, result_sort) {
       Some(term) => {
+        mut _walk.gaps.insert(term, f"the {shown_role}, known by its contract alone")
         result = term
       },
       None => (),
@@ -1237,7 +1245,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   result
 }
 
-/// A pure callee with no body to read, applied to its arguments: one function of the logic for each callee and sorts, so two calls with equal arguments give equal results (SPEC.md 8.3). None when its sorts can't be declared.
+/// A pure callee with no body to read and no type parameter, applied to its arguments: one function of the logic for each callee and sorts, so two calls with equal arguments give equal results (SPEC.md 8.3). None when its sorts can't be declared.
 fn applied(mut _walk: Walk, _callee: String, _arguments: List[Int], _result: Sort) -> Option[Int] {
   sorts := _arguments.map(argument -> sort_at(_walk, argument))
   function := f"{_callee}({join(sorts.map(sort -> smt_terms.sort_text(sort).replace("|", "")), ",")})"
@@ -1259,15 +1267,9 @@ fn applied(mut _walk: Walk, _callee: String, _arguments: List[Int], _result: Sor
   }
 }
 
-/// Whether an expression's type is a machine integer (`s64`, `u8`, …): a word holds such a value as itself, so `word_of` and `value_of` between two of them are the value.
-fn holds_machine_integer(_walk: Walk, _expression: Expression) -> Bool {
-  match _expression._type {
-    Some(declared) => match head_key(unrefined(declared)) {
-      Some(key) => machine_integer(_walk.logic.index, key) is Some(_),
-      None => false,
-    },
-    None => false,
-  }
+/// The machine integer type of an expression, when it has one. A word holds a value of a signed type, or of an unsigned one under 64 bits, as itself: `word_of` from such a type to `s64`, and `value_of` to `s64`, are the value.
+fn machine_integer_of(_walk: Walk, _expression: Expression) -> Option[IntegerKind] {
+  machine_integer(_walk.logic.index, head_key(unrefined(_expression._type?))?)
 }
 
 /// A term that holds where the frame's guard does.
@@ -1287,7 +1289,7 @@ fn root_of_argument(_arguments: List[Argument], _place: Int) -> Option[Int] {
   }
 }
 
-/// Gives each local passed to a `mut` parameter a value nothing is known of. With `by_contract` the callee has no body to read (an extern, a `?primitive`): its contract is all the logic means by it (SPEC.md 8.3), so that value is no gap.
+/// Gives each local passed to a `mut` parameter a value nothing is known of. With `by_contract` the callee has no body to read (an extern, a `?primitive`).
 fn havoc_arguments(mut _walk: Walk, mut _frame: Frame, _target: Target, _arguments: List[Argument], _node: Int, _by_contract: Bool) {
   mut place := 0
   for argument in _arguments {

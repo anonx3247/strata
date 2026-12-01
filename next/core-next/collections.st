@@ -99,24 +99,17 @@ fn copied[T](_list: List[T], _count: s64, _room: s64) -> List[T]
   List { buffer: owned_of(buffer), length: _count }
 }
 
-/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1. A table whose room is no size a program can hold takes nothing.
+/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
 fn fill_slot(_slots: Buffer[s64], _hash: s64, _index: s64)
-  requires word_of(_slots) != 0 && _hash >= 0 && 0 <= _index && _index < 9223372036854775807 {
+  requires word_of(_slots) != 0 {
   table := word_of(_slots)
   room := runtime_load(table, 0)
-  if room <= 0 || room >= 281474976710656 {
-    return
-  }
   mut at := _hash % room
-  while runtime_load(table, at + 2) != 0
-    invariant 0 <= at && at < room {
+  while runtime_load(table, at + 2) != 0 {
     at = (at + 1) % room
   }
   _ := runtime_store(table, at + 2, _index + 1)
-  filled := runtime_load(table, 1)
-  if 0 <= filled && filled < room {
-    _ := runtime_store(table, 1, filled + 1)
-  }
+  _ := runtime_store(table, 1, runtime_load(table, 1) + 1)
 }
 
 /// A new table of `room` slots holding the place of each of `keys`.
@@ -158,11 +151,8 @@ fn place_of[T](_keys: List[T], _slots: Buffer[s64], _key: T) -> s64 {
 
 /// A table with a free slot for one more key than `keys`: `table` when under half of it is filled, else a new one of twice the room.
 fn table_with_room[T](_keys: List[T], _table: Buffer[s64]) -> Buffer[s64] {
-  if word_of(_table) != 0 {
-    filled := runtime_load(word_of(_table), 1)
-    if 0 <= filled && filled < runtime_load(word_of(_table), 0) / 2 {
-      return _table
-    }
+  if word_of(_table) != 0 && (runtime_load(word_of(_table), 1) + 1) * 2 <= runtime_load(word_of(_table), 0) {
+    return _table
   }
   room: s64 = if _keys.length < 4 {
     16
@@ -526,10 +516,10 @@ impl[T] Index[s64, T] for List[T] {
 
 impl[T] Index[u64, T] for List[T] {
   fn at(self, key: u64) -> T {
-    self.item(Int(key))
+    self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u64, value: T) {
-    mut self.put(Int(key), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
