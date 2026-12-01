@@ -198,6 +198,12 @@ use world.{
   Type,
   TypeNamed,
   TypeGeneric,
+  TypeRecord,
+  TypeTuple,
+  TypeSum,
+  TypeFunction,
+  TypeRefined,
+  TypeVariable,
   FieldInfo,
   DistinctShape,
   SumShape,
@@ -2314,7 +2320,7 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
       key := named_key(target) or { return false }
       signature := signature_of(_site, key) or { return false }
       if signature.generic {
-        if len(arguments) == 0 {
+        if len(arguments) == 0 || !arguments_give_generics(_site, callee: key) {
           return false
         }
         for argument in arguments {
@@ -2359,7 +2365,8 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
       }
       is_list_of(_written, first)
     },
-    Block { result, .. } => synthesizes(_site, result),
+    // a block read with no expected type is stored with its result's type
+    Block { result, .. } => synthesizes(_site, result) && _written._type == result._type,
     If { then, otherwise, .. } => branch_settles(_site, then, _written._type)
       && branch_settles(_site, otherwise, _written._type)
       && (branch_anchors(_site, then) || branch_anchors(_site, otherwise)),
@@ -2390,6 +2397,37 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
     Old { value } => synthesizes(_site, value),
     Mock { .. } => true,
     _ => false,
+  }
+}
+
+/// Whether each type parameter of a callee is in the type of one of its
+/// parameters: the arguments of a call then give them all.
+fn arguments_give_generics(_site: Site, callee: Key) -> Bool {
+  match get(_site.world.functions, callee) {
+    Some(known) => {
+      for index in 0..known.generics {
+        if !known.parameters.any(parameter -> names_generic(inside: parameter._type, index)) {
+          return false
+        }
+      }
+      true
+    },
+    None => false,
+  }
+}
+
+/// Whether a type names the type parameter at `index`.
+fn names_generic(inside: Type, index: Int) -> Bool {
+  match inside {
+    TypeNamed { arguments, .. } => arguments.any(argument -> names_generic(inside: argument, index)),
+    TypeRecord { fields, .. } => fields.any(field -> names_generic(inside: field._type, index)),
+    TypeTuple { elements } => elements.any(element -> names_generic(inside: element, index)),
+    TypeSum { members } => members.any(member -> names_generic(inside: member, index)),
+    TypeFunction { parameters, result } => names_generic(inside: result, index)
+      || parameters.any(parameter -> names_generic(inside: parameter._type, index)),
+    TypeRefined { base, .. } => names_generic(inside: base, index),
+    TypeGeneric { index: found } => found == index,
+    TypeVariable { .. } => false,
   }
 }
 
@@ -2484,8 +2522,11 @@ fn branch_settles(
   if has_core_type(_site, _branch, "Never") {
     return true
   }
-  if leaves(_branch) || gives_generic_member(_site, _branch) {
+  if leaves(_branch) {
     return false
+  }
+  if gives_generic_member(_site, _branch) {
+    return member_reads_back(_site, _branch)
   }
   synthesizes(_site, _branch)
     || is_literal_branch(_branch) && _branch._type == _whole
@@ -2514,6 +2555,34 @@ fn gives_generic_member(_site: Site, _branch: Expression) -> Bool {
   }
 }
 
+/// Whether a branch under a constructor of a generic sum reads back with
+/// no expected type: the constructor is written there, its value has its
+/// type by its form alone, and a block around it is stored with the
+/// member's own type, as one read with no expected type is.
+fn member_reads_back(_site: Site, _branch: Expression) -> Bool {
+  match _branch.form {
+    Construct { value, .. } => (synthesizes(_site, value) || is_literal(value))
+      && !is_refined(_site, value),
+    Block { result, .. } => match result.form {
+      Construct { named, .. } => has_head(_branch, named) && member_reads_back(_site, result),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// Whether an expression's stored type is a refinement: a type parameter
+/// found from it is the type without the refinement.
+fn is_refined(_site: Site, _written: Expression) -> Bool {
+  match _written._type {
+    Some(stored) => match closed_type(stored) {
+      Some(given) => unrefined(_site.world, given) != given,
+      None => true,
+    },
+    None => false,
+  }
+}
+
 /// Whether a branch is a literal, or a block, an `if` or a `match` whose
 /// every branch is one or leaves: it takes its type from the branches
 /// beside it.
@@ -2530,6 +2599,7 @@ fn is_literal_branch(_branch: Expression) -> Bool {
       }
       true
     },
+    ListLiteral { elements } => len(elements) == 0,
     _ => is_literal(_branch),
   }
 }
@@ -2540,7 +2610,8 @@ fn is_literal_branch(_branch: Expression) -> Bool {
 fn is_bare_member(_branch: Expression) -> Bool {
   match _branch.form {
     Global { key } => has_head(_branch, key),
-    Block { statements, result } => len(statements) == 0 && is_bare_member(result),
+    Block { statements, result } => (len(statements) == 0 || _branch._type == result._type)
+      && is_bare_member(result),
     _ => false,
   }
 }
@@ -2559,7 +2630,13 @@ fn some_arms_settle(_site: Site, _part: Placed, _given: Expression) -> Bool {
     _ => None,
   }
   match read(_site, _part, false) {
-    Handled { fallback, .. } => match fallback {
+    Handled { subject, fallback, binder, .. } => match fallback {
+      // `x or []`, read with no expected type, stores the literal with the
+      // type it has alone, which is `x`'s without its refinements
+      FallbackBlock(body) => binder == None
+        && synthesizes(_site, subject.written)
+        && is_literal_branch(body.written)
+        && body.written._type != Some(_given),
       FallbackSomeArms(arms) => {
         for arm in arms {
           body := arm.arm.body

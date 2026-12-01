@@ -7,7 +7,7 @@
 
 use core.interim.{print_line}
 
-use tree.{ModulePath}
+use tree.{ModulePath, Module}
 
 use program.{Package}
 
@@ -63,6 +63,56 @@ pub fn stamps_differ(
   false
 }
 
+/// What differs between a module as held and as read again from its text:
+/// its tables, and each definition by name.
+pub fn differences(held: Module, read: Module) -> List[String] {
+  mut found: List[String] = []
+  if held.doc != read.doc {
+    mut found.push("its doc")
+  }
+  if held.imports != read.imports {
+    mut found.push("its imports")
+  }
+  if held.names != read.names {
+    mut found.push("its names")
+  }
+  if held.local_names != read.local_names {
+    mut found.push("its local names")
+  }
+  if held.docs != read.docs {
+    mut found.push("its docs")
+  }
+  if held.comments != read.comments {
+    mut found.push("its comments")
+  }
+  if len(held.definitions) != len(read.definitions) {
+    mut found.push(f"{len(held.definitions)} definitions, read as {len(read.definitions)}")
+  }
+  for index in 0..min(len(held.definitions), len(read.definitions)) {
+    before := held.definitions[index]
+    after := read.definitions[index]
+    if before != after {
+      mut found.push(
+        "`" + (held.names.get(before.id) or f"definition {index + 1}") + "` ("
+          + first_difference(held: debug(before), read: debug(after)) + ")",
+      )
+    }
+  }
+  found
+}
+
+/// Where two trees shown as text first differ: some of each from there.
+fn first_difference(held: String, read: String) -> String {
+  shared := min(byte_len(held), byte_len(read))
+  mut at := 0
+  while at < shared && slice(held, at, at + 1) == slice(read, at, at + 1) {
+    at += 1
+  }
+  from := max(at - 160, 0)
+  "after `" + slice(held, from, at) + "` it holds `" + slice(held, at, min(at + 120, byte_len(held)))
+    + "`, read as `" + slice(read, at, min(at + 120, byte_len(read))) + "`"
+}
+
 /// The problems of the package in `folder`, and how many stored modules
 /// were checked again. With `full`, every stored module is.
 pub fn check_package(
@@ -88,7 +138,10 @@ pub fn check_package(
         for stored in planned.modules {
           for file in _files.stored {
             if file.stored.path == stored.path && file.stored.module != stored.module {
-              mut problems.push(file.file + ": its text read again is not the tree it holds")
+              mut problems.push(
+                file.file + ": its text read again is not the tree it holds: "
+                  + join(differences(held: file.stored.module, read: stored.module), ", "),
+              )
             }
           }
         }
