@@ -1,0 +1,3 @@
+the first square above 30: 36, of 6
+none above 100: 0 items
+2 names read, 4 lengths kept, the last 11
