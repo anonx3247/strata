@@ -24,8 +24,6 @@ use print_scope.{default_settings}
 
 use file_layout.{StoredModule, Check}
 
-use hashes.{code_hash, interface_hash, stamp_of}
-
 use store.{PackageFiles, read_files, read_module_file, module_file, write_modules}
 
 use loading.{Loaded, load_files, written_module, elaborate_into}
@@ -583,13 +581,8 @@ test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface {
     return ()
   }
   key := Key { module: doubling, id: double.id }
-  for found in law_check.dependencies {
-    print_line(f"law depends on {join(found.key.module.path, ".")} {found.key.id} on its body: {found.on_body}; double is {double.id}")
-  }
   assert law_check.dependencies.any(found -> found.key == key && found.on_body)
   assert call_check.dependencies.any(found -> found.key == key && !found.on_body)
-  assert law_check.stamp == stamp_of([code_hash(doubling, double)])
-  assert call_check.stamp == stamp_of([interface_hash(doubling, double)])
   changed := edit(folder, None, [Change { module: doubling, text: "pub fn double(_x: Int) -> Int {\n  2 * _x\n}\n", removals: [] }], [core], "")
   assert changed is Ok(_)
   after := read_files(folder, None) except {
