@@ -127,6 +127,7 @@ use lex.{render_number, render_decimal, render_string}
 
 use print_scope.{
   mentions_kept,
+  mentions_unnamed,
   writing_as,
   Settings,
   Site,
@@ -2248,10 +2249,11 @@ fn bare_statement(
 pub fn binding_type_left_out(_site: Site, _pattern: Pattern, _part: Placed) -> Bool {
   value := _part.written
   match (_pattern._type, value._type) {
-    (Some(bound), Some(given)) => !mentions_kept(_site, bound)
-      && is_binding_type_of(_site, _pattern, bound, given)
-      && (synthesizes(_site, value)
-        || some_arms_settle(_site, _part, given)),
+    (Some(bound), Some(given)) => mentions_unnamed(_site, bound)
+      || !mentions_kept(_site, bound)
+        && is_binding_type_of(_site, _pattern, bound, given)
+        && (synthesizes(_site, value)
+          || some_arms_settle(_site, _part, given)),
     _ => false,
   }
 }

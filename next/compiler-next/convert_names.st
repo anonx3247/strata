@@ -1,6 +1,11 @@
 //! Temporary: a package's names converted to the naming rules of 2026-12-01, by changing entries of `names` in its stored modules. A leading `_` stays on a parameter only where it is meant to be positional; no field keeps one. `next rename-parameters` prints the modules back to their files; this module leaves once the sources are converted.
 
 use tree.{
+  Global,
+  Construct,
+  Call,
+  Static,
+  NamedPattern,
   Module,
   Id,
   Definition,
@@ -19,13 +24,16 @@ use tree.{
   SumType,
   Refinement,
   NodeKey,
-  Import,
   WholeModule,
   Names,
   Key,
 }
 
 use program.{Package, PackageModule}
+
+use number.{nodes}
+
+use walk.{ExpressionNode, PatternNode}
 
 use lex.{is_keyword}
 
@@ -46,7 +54,8 @@ pub type Converted = {
 /// (the others are options of an operation on that one value); and in
 /// core's `min`, `max`, `range` and `range_inclusive`. Any
 /// other loses the `_` and is passed by name: `name`, or `name_` when `name`
-/// is a keyword or another parameter's name. A variable of the definition
+/// is a keyword, another parameter's name, a name the module imports or
+/// the name of a definition its function uses. A variable of the definition
 /// with that name is renamed instead, with `_`s added until its name is
 /// free, so that a method's parameters keep the names of the trait's.
 ///
@@ -60,8 +69,12 @@ pub fn converted(_package: Package, _dependencies: List[Package]) -> Converted {
   for module in _package.modules {
     mut names := module.module.names
     mut locals := module.module.local_names
-    in_scope := scope_names(module.module, [_package] + _dependencies)
     for definition in module.module.definitions {
+      in_scope := names_written_in(
+        module.module,
+        definition,
+        [_package] + _dependencies,
+      )
       parameters += convert_definition(
         _package.name,
         definition,
@@ -203,6 +216,9 @@ fn convert_parameters(
           while contains(used, chosen) || contains(_scope, chosen) {
             chosen = chosen + "_"
           }
+          if chosen != plain {
+            mut _clashes.push(_function + ": parameter " + name + " -> " + chosen)
+          }
           taken := local_names_of(_locals, _top)
           if contains(taken, chosen) {
             mut fresh := chosen + "_"
@@ -224,14 +240,40 @@ fn convert_parameters(
   renamed
 }
 
-/// The names a module's definitions and imports take, which no variable
-/// may take: its top-level definitions' names, each imported name, and each
-/// imported module's name.
-fn scope_names(_module: Module, _program: List[Package]) -> List[String] {
-  mut found: List[String] = []
-  for definition in _module.definitions {
-    mut found.push(_module.names.get(definition.id) or "")
+/// The names a parameter of a definition can't take: every name the module
+/// imports, which no variable may take, and the name of each definition the
+/// definition's text writes, which the parameter would hide.
+fn names_written_in(
+  _module: Module,
+  _definition: Definition,
+  _program: List[Package],
+) -> List[String] {
+  mut keys: List[Key] = []
+  for node in nodes(_definition) {
+    match node {
+      ExpressionNode(written) => match written.form {
+        Global { key } => mut keys.push(key),
+        Construct { named, .. } => mut keys.push(named),
+        Call { target, .. } => match target {
+          Static { definition, written_as } => {
+            mut keys.push(definition)
+            match written_as {
+              Some(method) => mut keys.push(method),
+              None => (),
+            }
+          },
+          _ => (),
+        },
+        _ => (),
+      },
+      PatternNode(pattern) => match pattern.form {
+        NamedPattern { named, .. } => mut keys.push(named),
+        _ => (),
+      },
+      _ => (),
+    }
   }
+  mut found: List[String] = []
   for imported in _module.imports {
     match imported {
       WholeModule { module, alias } => mut found.push(alias or {
@@ -243,6 +285,26 @@ fn scope_names(_module: Module, _program: List[Package]) -> List[String] {
         }
       },
     }
+  }
+  for key in keys {
+    mut name := key_name(_program, key)
+    for imported in _module.imports {
+      match imported {
+        WholeModule { module, alias } => if module == key.module {
+          mut found.push(alias or {
+            get(module.path, len(module.path) - 1) or module.package
+          })
+        },
+        Names { names, .. } => {
+          for entry in names {
+            if entry.key == key {
+              name = entry.alias or name
+            }
+          }
+        },
+      }
+    }
+    mut found.push(name)
   }
   found
 }

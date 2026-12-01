@@ -835,6 +835,48 @@ pub fn mentions_kept(_site: Site, _written: Expression) -> Bool {
   }
 }
 
+/// Whether an expression names a definition the module has no name for: one
+/// of another module that is neither core's, nor imported by name, nor of
+/// a module imported whole. No text of the module can have written it.
+pub fn mentions_unnamed(_site: Site, _written: Expression) -> Bool {
+  match _written.form {
+    Global { key } => !has_written_name(_site, key),
+    _ => {
+      for child in children(ExpressionNode(_written)) {
+        match child {
+          ExpressionNode(inner) => if mentions_unnamed(_site, inner) {
+            return true
+          },
+          _ => (),
+        }
+      }
+      false
+    },
+  }
+}
+
+/// Whether the module can write a key's name.
+fn has_written_name(_site: Site, _key: Key) -> Bool {
+  if _key.module == _site.module.path || _key.module.package == "core" {
+    return true
+  }
+  for imported in _site.module.module.imports {
+    match imported {
+      Names { names, .. } => {
+        for entry in names {
+          if entry.key == _key {
+            return true
+          }
+        }
+      },
+      WholeModule { module, .. } => if module == _key.module {
+        return true
+      },
+    }
+  }
+  false
+}
+
 /// The site where `it` is written `self`.
 pub fn with_self(_site: Site) -> Site {
   Site { ..._site, it_is_self: true }

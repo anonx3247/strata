@@ -987,9 +987,14 @@ fn derived_for(_site: Site, _id: Id) -> List[String] {
 fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
   mut unused: List[Key] = []
   mut body := ""
+  mut in_import := false
   for line in split(_text, "\n") {
-    if !starts_with(line, "use ") {
-      body += line + "\n"
+    if starts_with(line, "use ") {
+      in_import = ends_with(line, "{")
+    } else if in_import {
+      in_import = line != "}"
+    } else {
+      body += code_of(line) + "\n"
     }
   }
   for imported in _site.module.module.imports {
@@ -1006,6 +1011,41 @@ fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
     }
   }
   unused
+}
+
+/// A line's code: nothing for a comment line, and no string's text.
+fn code_of(_line: String) -> String {
+  mut start := 0
+  while start < byte_len(_line) && Int(byte_at(_line, start)) == 32 {
+    start += 1
+  }
+  if start + 1 < byte_len(_line)
+    && Int(byte_at(_line, start)) == 47
+    && Int(byte_at(_line, start + 1)) == 47 {
+    return ""
+  }
+  mut code := ""
+  mut index := 0
+  mut from := 0
+  mut in_string := false
+  while index < byte_len(_line) {
+    byte := Int(byte_at(_line, index))
+    if in_string && byte == 92 {
+      index += 1
+    } else if byte == 34 {
+      if in_string {
+        from = index
+      } else {
+        code += slice(_line, from, index)
+      }
+      in_string = !in_string
+    }
+    index += 1
+  }
+  if !in_string {
+    code += slice(_line, from, byte_len(_line))
+  }
+  code
 }
 
 /// Whether a text holds a word: the name with no letter, digit or `_`

@@ -100,6 +100,16 @@ if [ $failed = 0 ]; then
       [ -L "$target/$name" ] || cp "$file" "$target/$name"
     done
   done
+  # The round trip over the compiler's elaboration modules passes on the
+  # converted sources: it leaves the tests known to fail.
+  known=compiler-next/known-failures.txt
+  if [ -f "$known" ]; then
+    grep -v '^print_round_trip.the_round_trip_laws_hold_for_what_elaborates_of_the_new_compilers_elaboration$' "$known" > "$known.new"
+    mv "$known.new" "$known"
+  fi
+  echo "after this: next/tools/bootstrap.sh, then next/tools/kernel-check.sh once and"
+  echo "  cp next/kernel-check/.next/refused.txt next/examples/laws-refused/expected.txt"
+  echo "  (its goals name two parameters that lost their \`_\`), then next/tools/check.sh"
 else
   echo "nothing was changed"
 fi
