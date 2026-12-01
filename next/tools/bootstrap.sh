@@ -49,7 +49,7 @@ step() {
 # into FOLDER/next, beside its LLVM text FOLDER/next.ll. `--backend llvm` is
 # for older seeds, which built through the lab by default.
 build() {
-  run "$cap" 900 "$1" build "$source" --core "$root/next/core-next" --std "$root/next/std-next" \
+  run "$cap" 900 "$1" build "$source" --core "$root/next/core" --std "$root/next/std" \
     --backend llvm --runtime "$root/next/runtime/runtime.c" -o "$2/next"
 }
 

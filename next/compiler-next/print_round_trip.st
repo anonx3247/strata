@@ -54,7 +54,7 @@ fn folder_failures_under(
 
 /// The stored core.
 fn stored_core() -> Option[Package] {
-  match elaborate_sources("core", sources_in("../core-next"), []) {
+  match elaborate_sources("core", sources_in("../core"), []) {
     Ok(core) => Some(core),
     Err(_) => None,
   }
@@ -236,12 +236,12 @@ fn package_failures(
   _with_std: Bool,
   _only: List[String],
 ) -> List[String] {
-  core := elaborate_sources("core", sources_in("../core-next"), []) except lines {
+  core := elaborate_sources("core", sources_in("../core"), []) except lines {
     return [f"core does not elaborate: {get(lines, 0) or ""}"]
   }
   mut dependencies: List[Package] = [core]
   if _with_std {
-    std := elaborate_sources("std", sources_in("../std-next"), [core]) except lines {
+    std := elaborate_sources("std", sources_in("../std"), [core]) except lines {
       return [f"std does not elaborate: {get(lines, 0) or ""}"]
     }
     mut dependencies.push(std)
@@ -493,7 +493,7 @@ fn open_failures() -> List[String] {
 test the_round_trip_laws_hold_for_core {
   failures := round_trip_failures(
     "core",
-    sources_in("../core-next"),
+    sources_in("../core"),
     [],
     default_settings(),
   )
@@ -543,7 +543,7 @@ test the_round_trip_laws_hold_under_the_short_notations_raw_strings_and_a_narrow
   }
   mut failures := round_trip_failures(
     "core",
-    sources_in("../core-next"),
+    sources_in("../core"),
     [],
     settings,
   )
@@ -576,7 +576,7 @@ test the_round_trip_laws_hold_with_every_type_written {
 
 /// the round-trip laws hold for std
 test the_round_trip_laws_hold_for_std {
-  failures := package_failures("std", "../std-next", false, [])
+  failures := package_failures("std", "../std", false, [])
   for line in failures {
     print_line(line)
   }

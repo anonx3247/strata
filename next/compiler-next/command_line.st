@@ -284,8 +284,8 @@ pub fn usage() -> String {
       "",
       "  --json                  check, view, edit, store: results as JSON, one object a line",
       "  Exit codes: 0, 1 for problems found, 2 for a mistake in the command.",
-      "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core-next)",
-      "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std-next` beside core); left out when it is not there",
+      "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
+      "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
       "  --skip NAME             with `test`: leave out the tests whose names hold NAME (may be given several times)",
       "  --backend llvm          the one backend, accepted for the scripts of older compilers",
       "  --runtime FILE          the C runtime's source (default: $NEXT_RUNTIME, else next/runtime/runtime.c)",
@@ -296,7 +296,7 @@ pub fn usage() -> String {
 
 /// Core, then std when its folder is there: each loaded from its folder.
 pub fn load_dependencies(_options: Options, cap disk: Files, cap process: Process) -> Result[LoadedProgram, List[String]] {
-  core_folder := _options.core or { process.variable("NEXT_CORE") or "next/core-next" }
+  core_folder := _options.core or { process.variable("NEXT_CORE") or "next/core" }
   core := load_package(core_folder, Some("core"), [], cap disk)!
   mut sources: List[SourcePackage] = [core.source]
   mut packages: List[Package] = [core.package]
@@ -304,7 +304,7 @@ pub fn load_dependencies(_options: Options, cap disk: Files, cap process: Proces
     return Ok(LoadedProgram { sources, packages })
   }
   std_folder := _options.std or {
-    process.variable("NEXT_STD") or beside(core_folder, "std-next")
+    process.variable("NEXT_STD") or beside(core_folder, "std")
   }
   if disk.is_folder(std_folder) {
     std_package := load_package(std_folder, Some("std"), packages, cap disk)!
@@ -323,13 +323,13 @@ pub fn load_dependencies(_options: Options, cap disk: Files, cap process: Proces
 pub type Around = { pub name: Option[String], pub packages: List[Package] }
 
 pub fn load_around(_options: Options, cap disk: Files, cap process: Process) -> Result[Around, List[String]] {
-  core_folder := _options.core or { process.variable("NEXT_CORE") or "next/core-next" }
+  core_folder := _options.core or { process.variable("NEXT_CORE") or "next/core" }
   if same_folder(_options.folder, core_folder) {
     return Ok(Around { name: Some("core"), packages: [] })
   }
   core := load_package(core_folder, Some("core"), [], cap disk)!
   std_folder := _options.std or {
-    process.variable("NEXT_STD") or beside(core_folder, "std-next")
+    process.variable("NEXT_STD") or beside(core_folder, "std")
   }
   if same_folder(_options.folder, std_folder) {
     return Ok(Around { name: Some("std"), packages: [core.package] })

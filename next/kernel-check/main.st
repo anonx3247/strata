@@ -51,7 +51,7 @@ fn stored_package(_source: SourcePackage, _dependencies: List[Package]) -> Resul
 
 /// Core and the package in `folder`, stored.
 fn loaded(_folder: String, cap disk: Files) -> Result[List[Package], List[String]] {
-  core_folder := environment_variable("NEXT_CORE") or "next/core-next"
+  core_folder := environment_variable("NEXT_CORE") or "next/core"
   core_source := read_package(core_folder, Some("core"), cap disk) except problem {
     return Err([problem])
   }

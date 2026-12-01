@@ -10,7 +10,7 @@ guard=${GUARD:-$root/.claude/guard.sh}
 [ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
 run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 next=${NEXT:-$root/next/target/next}
-core="$root/next/core-next"
+core="$root/next/core"
 out="$root/next/kernel-check/.next"
 mkdir -p "$out"
 cd "$root" || exit 1
