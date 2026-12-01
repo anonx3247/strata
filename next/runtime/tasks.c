@@ -334,6 +334,7 @@ struct Task {
   int refs;
   int64_t deadline;
   int timer_at;
+  int timer_wanted;  // its park waits on a real timer: set by the task under its carrier's lock
   int timed_out;
   int in_virtual;
   const char *waits_on;
@@ -680,7 +681,7 @@ static void settle(Carrier *c, Task *task) {
       ready_push(c, task);
     } else {
       task->state = PARKED;
-      if (task->deadline >= 0 && !task->in_virtual) timer_add(c, task);
+      if (task->timer_wanted) timer_add(c, task);
     }
     pthread_mutex_unlock(&c->lock);
   } else if (task->state == YIELDING) {
@@ -887,6 +888,7 @@ static void park(Task *me, pthread_mutex_t **locks, int count, int run_held, int
   }
   me->state = PARKING;
   me->deadline = deadline;
+  me->timer_wanted = deadline >= 0 && !on_virtual;
   me->timed_out = 0;
   me->waits_on = what;
   me->waits_channel = on;

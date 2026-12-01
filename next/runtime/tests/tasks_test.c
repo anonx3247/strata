@@ -299,7 +299,7 @@ static void test_race(void) {
 
 // ---- supervised tasks ----
 
-static word panics(word c) {
+word panics(word c) {
   (void)c;
   strata_time_sleep(strata_time_now() + 1000000);
   fail("the child gave up");
@@ -352,7 +352,7 @@ static void test_panic(void) {
 
 // ---- a deadlock ----
 
-static word awaits_the_channel(word c) {
+word awaits_the_channel(word c) {
   int ended;
   receive(END(c, 0), &ended);
   return 0;

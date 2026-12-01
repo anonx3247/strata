@@ -168,7 +168,8 @@ static int program_frames(void **frames, int count, const char **names, int room
   int found = 0;
   for (int at = 0; at < count && found < room; at++) {
     Dl_info info;
-    if (!dladdr(frames[at], &info) || !info.dli_sname) continue;
+    // a return address: the call is the instruction before it, in the same routine
+    if (!dladdr((char *)frames[at] - 1, &info) || !info.dli_sname) continue;
     const char *name = info.dli_sname;
     if (strcmp(name, "main") == 0 || strcmp(name, "start") == 0 || strcmp(name, "task_main") == 0 || strcmp(name, "strata_boot") == 0) break;
     if (runtime_routine(name)) continue;
