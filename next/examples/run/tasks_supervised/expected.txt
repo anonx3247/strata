@@ -1,4 +1,4 @@
-the task panicked: an index outside the list
-a task with a task below it panicked: an index outside the list
+the task panicked: a `requires` of `at` is false
+a task with a task below it panicked: a `requires` of `at` is false
 a supervised task that ends well: 6
 the sibling: 6
