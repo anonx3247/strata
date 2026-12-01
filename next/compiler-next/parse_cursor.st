@@ -49,34 +49,50 @@ pub type PlacedComment = { pub before: Int, pub trailing: Bool, pub text: String
 pub type FirstItem = { pub arrow: Bool, pub assigns: Bool, pub newline: Bool }
 
 /// A parser at the start of the tokens, with the plain comments set aside
-/// and each run of newlines kept as one.
+/// and each run of newlines kept as one. A comment on the line of a `,`
+/// belongs to the item before the comma.
 pub fn start(_tokens: List[Token]) -> Parser {
   mut kept: List[Token] = []
   mut comments: List[PlacedComment] = []
   mut last_opens_a_line := true
   mut last_is_newline := false
+  mut last_is_comma := false
+  mut index := 0
   for token in _tokens {
     match token.kind {
-      CommentToken(text) => mut comments.push(
-        PlacedComment {
-          before: len(kept),
-          trailing: !last_opens_a_line,
-          text,
-        },
-      ),
+      CommentToken(text) => if last_is_comma && !last_opens_a_line {
+        mut comments.push(
+          PlacedComment { before: len(kept) - 1, trailing: true, text },
+        )
+      } else {
+        mut comments.push(
+          PlacedComment {
+            before: len(kept),
+            trailing: !last_opens_a_line,
+            text,
+          },
+        )
+      },
       Newline => {
-        if !last_is_newline {
-          mut kept.push(token)
+        if only_before_comments(_tokens, index) {
+          last_opens_a_line = true
+        } else {
+          if !last_is_newline {
+            mut kept.push(token)
+          }
+          last_is_newline = true
+          last_opens_a_line = true
+          last_is_comma = false
         }
-        last_is_newline = true
-        last_opens_a_line = true
       },
       _ => {
         mut kept.push(token)
         last_is_newline = false
         last_opens_a_line = opens_a_line(token.kind)
+        last_is_comma = token.kind == Punctuation(",")
       },
     }
+    index += 1
   }
   Parser {
     tokens: kept,
@@ -91,6 +107,30 @@ pub fn start(_tokens: List[Token]) -> Parser {
     mentions: [],
     renamed: None,
   }
+}
+
+/// Whether the newline at `index` is kept by the lexer only to say that the
+/// comment after it starts a line of its own: comment lines follow it, and
+/// the newline after the last of them was dropped (section 1.10).
+fn only_before_comments(_tokens: List[Token], _index: Int) -> Bool {
+  mut next := _index + 1
+  mut comments := 0
+  while next < len(_tokens) {
+    match _tokens[next].kind {
+      CommentToken(_) => {
+        comments += 1
+      },
+      Newline => {
+        following := get(_tokens, next + 1) or { return false }
+        if !(following.kind is CommentToken(_)) {
+          return false
+        }
+      },
+      _ => return comments > 0,
+    }
+    next += 1
+  }
+  false
 }
 
 /// Whether a comment after this token starts a line of its own.

@@ -59,6 +59,7 @@ use layout.{
 }
 
 use print_scope.{
+  module_site,
   keeping,
   with_self,
   Site,
@@ -127,6 +128,19 @@ pub fn print_module(
   }
 }
 
+/// A stored module as text, at the site of a module of the same packages
+/// under the same settings.
+pub fn print_module_beside(_site: Site, _module: PackageModule) -> String {
+  site := module_site(_site, _module)
+  first := module_text(site)
+  unused := unwritten_imports(site, first)
+  if len(unused) == 0 {
+    first
+  } else {
+    module_text(keeping(site, unused))
+  }
+}
+
 /// A module's text at a site.
 fn module_text(_site: Site) -> String {
   module := _site.module
@@ -141,7 +155,7 @@ fn module_text(_site: Site) -> String {
     mut parts.push(Blank)
   }
   for imported in module.module.imports {
-    parts += [Words(import_text(_site, imported)), Forced]
+    parts += [import_form(_site, imported), Forced]
   }
   if len(module.module.imports) > 0
     && len(module.module.definitions) > 0 {
@@ -166,15 +180,16 @@ fn module_text(_site: Site) -> String {
   }
 }
 
-/// An import: `use a.b`, `use a.b as c`, `use a.b.x`, `use a.b.{x, y as z}`.
-fn import_text(_site: Site, _imported: Import) -> String {
+/// An import: `use a.b`, `use a.b as c`, `use a.b.x`, `use a.b.{x, y as z}`,
+/// the names one per line when they don't fit on one.
+fn import_form(_site: Site, _imported: Import) -> Document {
   match _imported {
     WholeModule { module, alias } => match alias {
-      Some(name) => "use " + path_text(_site, module) + " as " + name,
-      None => "use " + path_text(_site, module),
+      Some(name) => Words("use " + path_text(_site, module) + " as " + name),
+      None => Words("use " + path_text(_site, module)),
     },
     Names { module, names } => {
-      mut items: List[String] = []
+      mut items: List[Document] = []
       mut plain := len(names) == 1
       for entry in names {
         (written_name, given_alias) := match entry {
@@ -184,19 +199,15 @@ fn import_text(_site: Site, _imported: Import) -> String {
         match given_alias {
           Some(alias) => {
             plain = false
-            mut items.push(written_name + " as " + alias)
+            mut items.push(Words(written_name + " as " + alias))
           },
-          None => mut items.push(written_name),
+          None => mut items.push(Words(written_name)),
         }
       }
       if plain {
-        "use " + path_text(_site, module) + "." + join(items, ", ")
+        Sequence([Words("use " + path_text(_site, module) + "."), Sequence(items)])
       } else {
-        "use "
-          + path_text(_site, module)
-          + ".{"
-          + join(items, ", ")
-          + "}"
+        Sequence([Words("use " + path_text(_site, module) + "."), listed("{", items, "}")])
       }
     },
   }
@@ -797,13 +808,23 @@ fn parameters_form(_site: Site, _parameters: List[PlacedParameter]) -> Document 
         },
         None => (),
       }
-      mut after_comma: List[Document] = [Words(",")]
-      for comment in comments_of(_site, own_index) {
+      comments := comments_of(_site, own_index)
+      if len(comments) > 0 {
         lined = true
-        after_comma += [Forced, Words(marked_line("//", comment))]
       }
-      mut items.push(Sequence(parts))
-      mut trailing.push(Sequence(after_comma))
+      match get(comments, 0) {
+        Some(only) => if len(comments) == 1 {
+          mut items.push(Sequence(parts))
+          mut trailing.push(Words(", " + marked_line("//", only)))
+        } else {
+          mut items.push(Sequence(comment_lines(comments) + parts))
+          mut trailing.push(Words(","))
+        },
+        None => {
+          mut items.push(Sequence(parts))
+          mut trailing.push(Words(","))
+        },
+      }
       names = []
     }
     index += 1
@@ -972,9 +993,14 @@ fn derived_for(_site: Site, _id: Id) -> List[String] {
 fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
   mut unused: List[Key] = []
   mut body := ""
+  mut in_import := false
   for line in split(_text, "\n") {
-    if !starts_with(line, "use ") {
-      body += line + "\n"
+    if starts_with(line, "use ") {
+      in_import = ends_with(line, "{")
+    } else if in_import {
+      in_import = line != "}"
+    } else {
+      body += code_of(line) + "\n"
     }
   }
   for imported in _site.module.module.imports {
@@ -996,6 +1022,41 @@ fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
     }
   }
   unused
+}
+
+/// A line's code: nothing for a comment line, and no string's text.
+fn code_of(_line: String) -> String {
+  mut start := 0
+  while start < byte_len(_line) && Int(byte_at(_line, start)) == 32 {
+    start += 1
+  }
+  if start + 1 < byte_len(_line)
+    && Int(byte_at(_line, start)) == 47
+    && Int(byte_at(_line, start + 1)) == 47 {
+    return ""
+  }
+  mut code := ""
+  mut index := 0
+  mut from := 0
+  mut in_string := false
+  while index < byte_len(_line) {
+    byte := Int(byte_at(_line, index))
+    if in_string && byte == 92 {
+      index += 1
+    } else if byte == 34 {
+      if in_string {
+        from = index
+      } else {
+        code += slice(_line, from, index)
+      }
+      in_string = !in_string
+    }
+    index += 1
+  }
+  if !in_string {
+    code += slice(_line, from, byte_len(_line))
+  }
+  code
 }
 
 /// Whether a text holds a word: the name with no letter, digit or `_`

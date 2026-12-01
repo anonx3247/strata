@@ -6,6 +6,8 @@ use std.io.{Console}
 
 use std.fs.{Files}
 
+use std.process.{Process, TheSystemProcess}
+
 use tree.{ModulePath, Id, Key}
 
 use program.{Package, PackageModule}
@@ -18,7 +20,17 @@ use print_scope.{default_settings}
 
 use file_layout.{StoredModule, Check}
 
-use store.{PackageFiles, read_files, read_module_file, module_file, write_modules}
+use store.{
+  PackageFiles,
+  Steps,
+  read_files,
+  read_module_file,
+  module_file,
+  write_modules,
+  write_steps,
+  lock_package,
+  unlock_package,
+}
 
 use loading.{Loaded, load_files, written_module, elaborate_into}
 
@@ -586,4 +598,142 @@ test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface(cap console
   }
   assert check_named(after, proofs, "double_adds") != Some(law_check)
   assert check_named(after, proofs, "quadruple") == Some(call_check)
+}
+
+/// The stored modules of the package in `folder` as a reader finds them
+/// after a write of `modules` that stops, as a killed process does, when
+/// `stop` of its steps are done.
+pub fn after_stopped_write(
+  folder: String,
+  modules: List[StoredModule],
+  stop: Int,
+  cap disk: Files,
+) -> Option[List[StoredModule]] {
+  mut steps := Steps { done: 0, stop: Some(stop) }
+  write_steps(folder, modules, removed: [], mut steps, cap disk) except {
+    return None
+  }
+  files := read_files(folder, None, cap disk) except {
+    return None
+  }
+  mut found: List[StoredModule] = []
+  for file in files.stored {
+    mut found.push(file.stored)
+  }
+  found
+}
+
+/// The modules of `before`, each replaced by the module of `written` at its
+/// path.
+pub fn with_written(before: List[StoredModule], written: List[StoredModule]) -> List[StoredModule] {
+  mut after: List[StoredModule] = []
+  for stored in before {
+    mut now := stored
+    for changed in written {
+      if changed.path == stored.path {
+        now = changed
+      }
+    }
+    mut after.push(now)
+  }
+  after
+}
+
+/// SPEC.md 14.3: a write stopped after any number of its steps leaves the
+/// package as it was or as the whole write leaves it, never between.
+law a_stopped_write_is_all_or_nothing(
+  folder: String,
+  before: List[StoredModule],
+  written: List[StoredModule],
+  stop: Int,
+  cap disk: Files,
+)
+  requires after_stopped_write(folder, modules: before, stop: 1000000, cap disk) == Some(before)
+    && written.all(changed -> before.any(stored -> stored.path == changed.path))
+  holds after_stopped_write(folder, modules: written, stop, cap disk) == Some(before)
+    || after_stopped_write(folder, modules: written, stop, cap disk) == Some(with_written(before, written))
+
+/// a write killed between any two of its steps leaves the package as before or as after
+test a_write_killed_between_its_steps_leaves_the_package_as_before_or_as_after(cap disk: Files) {
+  core := stored_core() except {
+    assert false
+    return ()
+  }
+  folder := stored_shapes("killed", core, cap disk)
+  files := read_files(folder, None, cap disk) except {
+    assert false
+    return ()
+  }
+  mut before: List[StoredModule] = []
+  for file in files.stored {
+    mut before.push(file.stored)
+  }
+  assert len(before) == 3
+  changes := [
+    Change { module: at("killed", "shapes"), text: "pub fn added(_value: Int) -> Int {\n  _value\n}\n", removals: [] },
+    Change { module: at("killed", "alone"), text: "pub fn more(_value: Int) -> Int {\n  _value + 2\n}\n", removals: [] },
+  ]
+  planned := plan(files, changes, [], [core], "") except {
+    assert false
+    return ()
+  }
+  assert len(planned.modules) >= 2
+  after := with_written(before, written: planned.modules)
+  assert after != before
+  mut steps := Steps { done: 0, stop: None }
+  assert write_steps(folder, modules: planned.modules, removed: [], mut steps, cap disk) is Ok(_)
+  // each file beside its place, the journal, each rename, the journal's removal
+  assert steps.done == 2 * len(planned.modules) + 2
+  mut left_before := 0
+  mut left_after := 0
+  for stop in 0..steps.done + 1 {
+    assert write_modules(folder, before, [], cap disk) is Ok(_)
+    found := after_stopped_write(folder, modules: planned.modules, stop, cap disk)
+    assert found == Some(before) || found == Some(after)
+    assert !disk.exists(folder + "/.strata/edit.journal")
+    if found == Some(before) {
+      left_before += 1
+    } else {
+      left_after += 1
+    }
+  }
+  // before the journal is in place the write is undone, after it finished
+  assert left_before == len(planned.modules) + 1
+  assert left_after == len(planned.modules) + 2
+}
+
+/// the lock is held by one process, and the lock of a process that is gone is taken
+test the_lock_of_a_process_that_is_gone_is_taken(cap disk: Files) {
+  process := TheSystemProcess
+  folder := empty_package("locked", cap disk)
+  held := lock_package(folder, cap disk, cap process) except {
+    assert false
+    return ()
+  }
+  assert links(held.file, target: "1", cap process) != Some(0)
+  unlock_package(held, cap disk, cap process)
+  // a process that has ended: the shell that printed its own id
+  gone := match process.run("/bin/sh", ["-c", "echo $$"], "") {
+    Ok(finished) => get(split(finished.output, "\n"), 0) or "",
+    Err(_) => "",
+  }
+  assert gone != ""
+  assert links(held.file, target: gone, cap process) == Some(0)
+  again := lock_package(folder, cap disk, cap process) except {
+    assert false
+    return ()
+  }
+  assert again.owner != gone
+  unlock_package(again, cap disk, cap process)
+  assert links(held.file, target: "1", cap process) == Some(0)
+  _ := disk.remove(held.file)
+}
+
+/// The exit code of making the link `file` to `target`, which fails when
+/// `file` is there.
+fn links(_file: String, target: String, cap process: Process) -> Option[Int] {
+  match process.run("/bin/ln", ["-s", target, _file], "") {
+    Ok(finished) => Some(finished.code),
+    Err(_) => None,
+  }
 }
