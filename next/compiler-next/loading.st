@@ -257,6 +257,27 @@ pub fn stamps_over(_packages: List[Package]) -> Stamps {
   Stamps { modules, tables: Dict {}, hashes: Dict {} }
 }
 
+/// Takes the interface hashes the entries of these stored modules hold as
+/// their definitions' (SPEC.md 4.10: hashes are trusted on read), for the
+/// modules among `unchanged`.
+pub fn trust_entries(mut _stamps: Stamps, _files: PackageFiles, _unchanged: List[ModulePath]) {
+  for file in _files.stored {
+    if contains(_unchanged, file.stored.path) {
+      mut index := 0
+      for definition in file.stored.module.definitions {
+        match get(file.hashes, index) {
+          Some(held) => mut _stamps.hashes.insert(
+            Key { module: file.stored.path, id: definition.id },
+            held.interface_hash,
+          ),
+          None => (),
+        }
+        index += 1
+      }
+    }
+  }
+}
+
 /// The top-level definition that declares a key's id: its key, when the
 /// key's module is among the stamps' and declares the id.
 fn owner_of(mut _stamps: Stamps, _key: Key) -> Option[Key] {

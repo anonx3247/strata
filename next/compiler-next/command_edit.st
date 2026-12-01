@@ -30,6 +30,7 @@ use loading.{
   settled_package,
   located,
   stamps_over,
+  trust_entries,
   checks_of,
   stored_form,
   named_in,
@@ -191,6 +192,11 @@ pub fn plan(
   }
   whole := _dependencies + [Package { name: _files.name, modules: all }]
   mut stamps := stamps_over(whole)
+  mut unchanged: List[ModulePath] = []
+  for member in kept {
+    mut unchanged.push(member.path)
+  }
+  trust_entries(mut stamps, _files, unchanged)
   named := named_in(whole)
   mut stored: List[StoredModule] = []
   for member in settled.modules {

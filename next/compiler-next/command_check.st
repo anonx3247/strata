@@ -15,7 +15,7 @@ use hashes.{module_hashes}
 
 use store.{PackageFiles, read_files}
 
-use loading.{Loaded, load_files, stamps_over, checks_of}
+use loading.{Loaded, load_files, stamps_over, trust_entries, checks_of}
 
 use command_edit.{plan, say_problems, json_text}
 
@@ -23,6 +23,11 @@ use command_edit.{plan, say_problems, json_text}
 /// differs from the hash of its dependencies' interface hashes now.
 pub fn stale_modules(_files: PackageFiles, _loaded: Loaded, _dependencies: List[Package]) -> List[ModulePath] {
   mut stamps := stamps_over(_dependencies + [_loaded.package])
+  mut stored: List[ModulePath] = []
+  for file in _files.stored {
+    mut stored.push(file.stored.path)
+  }
+  trust_entries(mut stamps, _files, stored)
   mut stale: List[ModulePath] = []
   for file in _files.stored {
     for member in _loaded.package.modules {
