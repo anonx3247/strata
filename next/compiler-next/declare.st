@@ -70,6 +70,7 @@ use written.{
   WrittenDecreases,
 }
 use world.{
+  ModelInfo,
   Type,
   TypeNamed,
   TypeTuple,
@@ -127,6 +128,7 @@ use infer.{
   unit,
   is_capability,
   close_unknowns,
+  type_holds,
 }
 use settle.{SettleContext, settle_node, settle_type}
 
@@ -408,7 +410,7 @@ fn function_interface(
         walk.DefinitionNode(found) => found,
         _ => definition,
       }
-      job := match body {
+      job: Option[BodyJob] = match body {
         Some(written_body) => {
           mut locals: List[LocalBinding] = []
           for binding in state.locals {
@@ -424,21 +426,19 @@ fn function_interface(
             Some(declared) => Some(settle_type(context, declared)),
             None => None,
           }
-          Some(
-            BodyJob {
-              method,
-              body: written_body,
-              generics: state.generics,
-              self_generic: state.self_generic,
-              self_type,
-              in_trait: state.in_trait,
-              locals,
-              result: settle_type(context, declared: typed_result.type_),
-              is_proof: false,
-              position: written.position,
-              fixed_signature: method >= 0,
-            },
-          )
+          BodyJob {
+            method,
+            body: written_body,
+            generics: state.generics,
+            self_generic: state.self_generic,
+            self_type,
+            in_trait: state.in_trait,
+            locals,
+            result: settle_type(context, declared: typed_result.type_),
+            is_proof: false,
+            position: written.position,
+            fixed_signature: method >= 0,
+          }
         },
         None => None,
       }
@@ -536,9 +536,9 @@ fn type_parameters(
         },
       }
     }
-    default := match parameter.default {
+    default: Option[Expression] = match parameter.default {
       Some(written_default) => if defaults {
-        Some(type_node(mut state, written: written_default).expression)
+        type_node(mut state, written: written_default).expression
       } else {
         not_built(
           mut state,
@@ -741,17 +741,15 @@ fn parameters(
         )
       }
     }
-    default := match parameter.default {
+    default: Option[Expression] = match parameter.default {
       Some(written_default) => if state.expressions {
-        Some(check(mut state, written: written_default, expected: typed.type_))
+        check(mut state, written: written_default, expected: typed.type_)
       } else {
-        Some(
-          make(
-            mut state,
-            position: parameter.position,
-            declared: typed.type_,
-            form: Hole { choices: [] },
-          ),
+        make(
+          mut state,
+          position: parameter.position,
+          declared: typed.type_,
+          form: Hole { choices: [] },
         )
       },
       None => None,
@@ -794,7 +792,7 @@ fn contracts(
   mut state.in_contract = true
   for contract in written {
     mark := state.locals.len()
-    form := match contract.form {
+    form: tree.ContractForm = match contract.form {
       WrittenRequires { condition } => {
         expected := boolean(state)
         Requires { condition: check(mut state, written: condition, expected) }
@@ -1106,17 +1104,23 @@ fn field_node(mut state: State, field: WrittenField, id: Id) -> Field {
       message: f"`{field.name}` is a capability: a named record can't hold one (capabilities are held in parameters and variables)",
     )
   }
-  default := match field.default {
+  if state.expressions
+    && type_holds(state, declared: typed.type_, key: state.core.owned) {
+    not_built(
+      mut state,
+      position: field.position,
+      what: f"`{field.name}` holds an `Owned`, which goes only into a type declared owned (how a type is declared owned is not settled)",
+    )
+  }
+  default: Option[Expression] = match field.default {
     Some(written_default) => if state.expressions {
-      Some(check(mut state, written: written_default, expected: typed.type_))
+      check(mut state, written: written_default, expected: typed.type_)
     } else {
-      Some(
-        make(
-          mut state,
-          position: field.position,
-          declared: typed.type_,
-          form: Hole { choices: [] },
-        ),
+      make(
+        mut state,
+        position: field.position,
+        declared: typed.type_,
+        form: Hole { choices: [] },
       )
     },
     None => None,
@@ -1549,10 +1553,10 @@ fn law_interface(
       returned := variable(mut state)
       mut state.in_contract = true
       mut state.result = Some(returned)
-      stored_required := match required {
+      stored_required: Option[Expression] = match required {
         Some(condition) => if state.expressions {
           expected := boolean(state)
-          Some(check(mut state, written: condition, expected))
+          check(mut state, written: condition, expected)
         } else {
           None
         },
@@ -1602,7 +1606,7 @@ fn law_interface(
         walk.DefinitionNode(found) => found,
         _ => definition,
       }
-      job := match proof {
+      job: Option[BodyJob] = match proof {
         Some(steps) => if in_trait {
           None
         } else {
@@ -1616,21 +1620,19 @@ fn law_interface(
               },
             )
           }
-          Some(
-            BodyJob {
-              method: -1,
-              body: steps,
-              generics: state.generics,
-              self_generic: false,
-              self_type: None,
-              in_trait: None,
-              locals,
-              result: unit(),
-              is_proof: true,
-              position: written.position,
-              fixed_signature: true,
-            },
-          )
+          BodyJob {
+            method: -1,
+            body: steps,
+            generics: state.generics,
+            self_generic: false,
+            self_type: None,
+            in_trait: None,
+            locals,
+            result: unit(),
+            is_proof: true,
+            position: written.position,
+            fixed_signature: true,
+          }
         },
         None => None,
       }
@@ -1734,7 +1736,7 @@ fn impl_definition(
       }
       mut stored_models: List[tree.ModelValue] = []
       if state.expressions {
-        declared_models := match used {
+        declared_models: List[ModelInfo] = match used {
           Some(used_trait) => match state.world.traits.get(used_trait.key) {
             Some(trait_info) => trait_info.models,
             None => [],

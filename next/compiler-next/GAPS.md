@@ -1,8 +1,6 @@
 # Open in the compiler's own tests
 
-`next/tools/check.sh tests` runs `next test` on this package: 117 tests, the laws as tests among them (the lexer's laws over `next/examples`, the parser's shapes, elaborate's accepted and refused samples and the laws of section 3, the printer's round trips over core, std, the samples, the kernel, the prover and this package, the binary format's round trips over generated modules, core and the samples). These fail:
-
-1. `print_round_trip`: the round trip of the new compiler's elaboration modules. The printed text of `declare` is refused: it names `world.ModelInfo` where a variable `world` is in scope.
+`next/tools/check.sh tests` runs `next test` on this package: 128 tests, the laws as tests among them (the lexer's laws over `next/examples`, the parser's shapes, elaborate's accepted and refused samples and the laws of section 3, the printer's round trips over core, std, the samples, the kernel, the prover and this package, the binary format's round trips over generated modules, core and the samples). All pass.
 
 Left from the lab's modules when the `.st` files became the source: the laws' `decreases` clauses (a law has none in SPEC.md 2.3), and the lab proofs of the laws the lab's prover had proven (the laws are stated here, with their proof holes; `verify` is not built yet).
 
@@ -12,7 +10,7 @@ Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters 
 
 `next/tools/check.sh store` stores copies of `core`, `std` and this package as module files and builds the compiler from the files alone: the same LLVM text as the build from text. `next check --full` on those copies reads every stored module again from its printed text (SPEC.md 2.11, `stored_round_trip`); it holds for every module but these, each the printer's or elaborate's to settle:
 
-1. `declare`, `verify`: the printed text names a type through its module (`world.ModelInfo`, `smt_terms.TermError`) where a variable of the module's name is in scope ("no type `ModelInfo` is in that module").
+1. `verify`: the printed text names a type through its module (`smt_terms.TermError`) where a variable of the module's name is in scope ("no type `TermError` is in that module"; `declare` had the same with `world.ModelInfo`, and now imports the name).
 2. `core`'s `collections` (four places) and `interim` (one): "write the type here: it could not be inferred", for a binding whose written type the printer left out (`key := value_of(runtime_load(…))`).
 3. `std`'s `fs`, `io`, `process`: the text elaborates, to another tree than the one stored.
 
