@@ -3,6 +3,8 @@
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
 #   next check   compiler-next, with core and std
 #                (an example's check reads core and std alone)
+#   packages     the sample packages with `[dependencies]`: accepted ones
+#                check and run, refused ones are refused as expected
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
 #                exit-code.txt; then run with freed blocks poisoned: the same
@@ -24,7 +26,7 @@
 #                `check --full` on each: the modules whose text does not
 #                read back as the stored tree are those of
 #                compiler-next/known-round-trips.txt
-# A name given runs that part only: check, examples, kernel, tests, store. Heavy commands
+# A name given runs that part only: check, packages, examples, kernel, tests, store. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
 set -u
@@ -44,7 +46,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check examples kernel tests store}
+parts=${*:-check packages examples kernel tests store}
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
@@ -88,6 +90,33 @@ example() {
     echo "blocks are left when it ends: $(grep '^memory: ' "$out/memory.txt")"
     return 1
   fi
+}
+
+# The sample packages of next/elaborate_samples/packages (SPEC.md 5.1): each
+# accepted one checks, `shop` (which uses two others, one of them twice over)
+# builds and prints its expected.txt, and each refused case's `app` is
+# refused with the line its expected.txt holds.
+packages() {
+  local samples="$root/next/elaborate_samples/packages" folder out="$root/next/target/packages" bad=0
+  mkdir -p "$out"
+  for folder in "$samples"/accepted/*/; do
+    run 4000 300 "$next" check "${folder%/}" --core "$core" --std "$std" || bad=1
+  done
+  run 4000 300 "$next" build "$samples/accepted/shop" --core "$core" --std "$std" --runtime "$runtime" -o "$out/shop" || return 1
+  "$out/shop" > "$out/shop.txt" 2>&1
+  diff -u "$samples/accepted/shop/expected.txt" "$out/shop.txt" || bad=1
+  for folder in "$samples"/refused/*/; do
+    folder=${folder%/}
+    if "$next" check "$folder/app" --core "$core" --std "$std" > "$out/refused.txt" 2>&1; then
+      echo "$(basename "$folder"): it is accepted"
+      bad=1
+    elif ! grep -qF "$(cat "$folder/expected.txt")" "$out/refused.txt"; then
+      echo "$(basename "$folder"): refused with another message"
+      cat "$out/refused.txt"
+      bad=1
+    fi
+  done
+  return $bad
 }
 
 # tests FOLDER [EXPECTED]: `next test` in the folder, through LLVM; against
@@ -149,6 +178,8 @@ for part in $parts; do
       for package in compiler-next; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"
       done ;;
+    packages)
+      step "packages with dependencies" packages ;;
     examples)
       for folder in "$root"/next/examples/run/*/; do
         folder=${folder%/}
@@ -168,7 +199,7 @@ for part in $parts; do
       step "test compiler-next" tests "$root/next/compiler-next" ;;
     store)
       step "the compiler from its module files" stored ;;
-    *) echo "check.sh: no part \`$part\` (check, examples, kernel, tests, store)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, kernel, tests, store)"; exit 2 ;;
   esac
 done
 exit $failed
