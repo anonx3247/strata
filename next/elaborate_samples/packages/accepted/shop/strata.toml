@@ -1,0 +1,6 @@
+[package]
+name = "shop"
+
+[dependencies]
+money = { path = "../money" }
+tax = { path = "../tax" }
