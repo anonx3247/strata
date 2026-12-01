@@ -1,14 +1,21 @@
 //! Reading a package folder: every `.st` file under it as a module's text.
 
-use core.interim.{read_file, list_folder, is_folder}
+use core.interim.{read_file, list_folder, is_folder, file_exists}
 
 use tree.{ModulePath}
+
+use program.{module_place}
 
 /// A package as read from a folder.
 pub type SourcePackage = { pub name: String, pub modules: List[SourceModule] }
 
-/// A module's text, its path in its package, and the file it was read from.
-pub type SourceModule = { pub path: ModulePath, pub file: String, pub text: String }
+/// A module's text, its path in its package, the folder its file sits in (from the package's folder), and the file it was read from.
+pub type SourceModule = {
+  pub path: ModulePath,
+  pub folder: List[String],
+  pub file: String,
+  pub text: String,
+}
 
 /// The package in `folder`: named `name`, or else by the `name` of its
 /// strata.toml.
@@ -68,7 +75,8 @@ fn without_spaces(_line: String) -> String {
 }
 
 /// Adds the modules of the `.st` files under `folder`, whose path in the
-/// package is `inside`. `depth` bounds how deep folders are read.
+/// package is `inside`; a folder with its own strata.toml is another package
+/// (SPEC.md 5.1). `depth` bounds how deep folders are read.
 fn read_folder(
   _package: String,
   _folder: String,
@@ -85,7 +93,7 @@ fn read_folder(
       continue
     }
     if is_folder(file) {
-      if _depth > 0 {
+      if _depth > 0 && !file_exists(file + "/strata.toml") {
         match read_folder(
           _package,
           file,
@@ -99,12 +107,17 @@ fn read_folder(
       }
     } else if ends_with(name, ".st") {
       match read_file(file) {
-        Ok(text) => mut _modules.push(
-          SourceModule { path: ModulePath {
-            package: _package,
-            path: _inside + [slice(name, 0, byte_len(name) - 3)],
-          }, file, text },
-        ),
+        Ok(text) => {
+          place := module_place(_inside + [slice(name, 0, byte_len(name) - 3)])
+          mut _modules.push(
+            SourceModule {
+              path: ModulePath { package: _package, path: place.path },
+              folder: place.folder,
+              file,
+              text,
+            },
+          )
+        },
         Err(problem) => return file + ": " + problem,
       }
     }
