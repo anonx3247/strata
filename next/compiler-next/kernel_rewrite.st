@@ -68,7 +68,7 @@ pub fn lowered(_term: Term, _depth: Natural, _inner: Natural) -> Option[Term] {
 }
 
 /// The values of a pattern's variables that make it `subject`, added to `bindings`; `None` when there are none. The pattern's `variables` variables come just above its own `inner` binders.
-fn matched(_pattern: Term, _subject: Term, _variables: Natural, _inner: Natural, _bindings: List[Option[Term]]) -> Option[List[Option[Term]]] {
+fn matched(_pattern: Term, _subject: Term, _variables: Natural, _inner: Natural, _domains: List[Term], _bindings: List[Option[Term]]) -> Option[List[Option[Term]]] {
   match _pattern {
     Variable(index) => {
       if index < _inner {
@@ -99,24 +99,30 @@ fn matched(_pattern: Term, _subject: Term, _variables: Natural, _inner: Natural,
     },
     Pi { domain, body } => match _subject {
       Pi { domain: subject_domain, body: subject_body } => {
-        bindings := matched(domain, subject_domain, _variables, _inner, _bindings)?
-        matched(body, subject_body, _variables, _inner + 1, bindings)
+        bindings := matched(domain, subject_domain, _variables, _inner, _domains, _bindings)?
+        matched(body, subject_body, _variables, _inner + 1, _domains + [subject_domain], bindings)
       },
       _ => None,
     },
     Lambda { domain, body } => match _subject {
       Lambda { domain: subject_domain, body: subject_body } => {
-        bindings := matched(domain, subject_domain, _variables, _inner, _bindings)?
-        matched(body, subject_body, _variables, _inner + 1, bindings)
+        bindings := matched(domain, subject_domain, _variables, _inner, _domains, _bindings)?
+        matched(body, subject_body, _variables, _inner + 1, _domains + [subject_domain], bindings)
       },
       _ => None,
     },
-    Apply { function, argument } => match _subject {
-      Apply { function: subject_function, argument: subject_argument } => {
-        bindings := matched(function, subject_function, _variables, _inner, _bindings)?
-        matched(argument, subject_argument, _variables, _inner, bindings)
-      },
-      _ => None,
+    Apply { function, argument } => {
+      first_order := match _subject {
+        Apply { function: subject_function, argument: subject_argument } => match matched(function, subject_function, _variables, _inner, _domains, _bindings) {
+          Some(bindings) => matched(argument, subject_argument, _variables, _inner, _domains, bindings),
+          None => None,
+        },
+        _ => None,
+      }
+      if first_order is Some {
+        return first_order
+      }
+      applied_to_binder(function, argument, _subject, _variables, _inner, _domains, _bindings)
     },
     _ => if _pattern == _subject {
       Some(_bindings)
@@ -126,13 +132,57 @@ fn matched(_pattern: Term, _subject: Term, _variables: Natural, _inner: Natural,
   }
 }
 
+/// A pattern's variable applied to a binder of the subject's (`f(x)` with `x` bound inside the pattern) matches any `subject`: the variable is the function of that binder `subject` is. Gives the bindings with that function, when the subject uses no other binder inside.
+fn applied_to_binder(_function: Term, _argument: Term, _subject: Term, _variables: Natural, _inner: Natural, _domains: List[Term], _bindings: List[Option[Term]]) -> Option[List[Option[Term]]] {
+  (index, binder) := match (_function, _argument) {
+    (Variable(index), Variable(binder)) => (index, binder),
+    _ => {
+      return None
+    },
+  }
+  if index < _inner || index >= _inner + _variables || binder >= _inner || _domains.len() != _inner {
+    return None
+  }
+  domain := lowered(_domains[_inner - 1 - binder], _inner - 1 - binder, 0)?
+  opened := replaced_variable(lift(_subject, 1, 0), binder + 1, Variable(0))
+  body := lowered(opened, _inner, 1)?
+  value := Lambda { domain, body }
+  match _bindings[index - _inner] {
+    Some(bound) => if bound == value {
+      Some(_bindings)
+    } else {
+      None
+    },
+    None => {
+      mut bindings := _bindings
+      mut bindings[index - _inner] = Some(value)
+      Some(bindings)
+    },
+  }
+}
+
+/// `term` with the variable `index` (counted at its top) replaced by `value`, under its binders.
+fn replaced_variable(_term: Term, _index: Natural, _value: Term) -> Term {
+  match _term {
+    Variable(found) => if found == _index {
+      _value
+    } else {
+      _term
+    },
+    Pi { domain, body } => Pi { domain: replaced_variable(domain, _index, _value), body: replaced_variable(body, _index + 1, lift(_value, 1, 0)) },
+    Lambda { domain, body } => Lambda { domain: replaced_variable(domain, _index, _value), body: replaced_variable(body, _index + 1, lift(_value, 1, 0)) },
+    Apply { function, argument } => Apply { function: replaced_variable(function, _index, _value), argument: replaced_variable(argument, _index, _value) },
+    _ => _term,
+  }
+}
+
 /// The arguments at which `pattern`'s left side is `subject`, in the order the law takes them.
 fn instance(_pattern: Pattern, _subject: Term) -> Option[List[Option[Term]]] {
   mut unbound: List[Option[Term]] = []
   for position in 0.._pattern.variables {
     mut unbound.push(None)
   }
-  bindings := matched(_pattern.left, _subject, _pattern.variables, 0, unbound)?
+  bindings := matched(_pattern.left, _subject, _pattern.variables, 0, [], unbound)?
   mut arguments: List[Option[Term]] = []
   for position in 0.._pattern.variables {
     mut arguments.push(bindings[_pattern.variables - 1 - position])
