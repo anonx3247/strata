@@ -76,7 +76,7 @@ fn lab_text(_loaded: LoadedProgram) -> Result[String, List[String]] {
 /// `output.lab.st` and `output_lab.strata`, then built by the lab's `strata`,
 /// run in the output's folder so that the file is a program of its own
 /// whatever package folder is around it.
-fn build_lab(_text: String, _output: String) -> Result[(), List[String]] {
+pub fn build_lab(_text: String, _output: String) -> Result[(), List[String]] {
   strata := environment_variable("NEXT_LAB_STRATA") or "strata"
   stored := _output + "_lab.strata"
   start := name_start(_output)

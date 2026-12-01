@@ -555,8 +555,10 @@ test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface {
   stored := edit(folder, None, [Change { module: proofs, text: proofs_text(), removals: [] }], [core], "")
   match stored {
     Ok(_) => (),
-    Err(messages) => for message in messages {
-      print_line(message)
+    Err(messages) => {
+      for message in messages {
+        print_line(message)
+      }
     },
   }
   assert stored is Ok(_)
