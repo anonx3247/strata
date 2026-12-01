@@ -958,14 +958,18 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
         mut parts.push(listed(opening: "(", items: options, closing: ")"))
       }
       mut parts.push(Words(" "))
-      mut parts.push(
-        operand(
-          site,
-          part: placed(written: task, start: next),
-          place: Place { ...place, argument: false, expected: None },
-          limit: 18,
-        ),
+      spawned_task := operand(
+        site,
+        part: placed(written: task, start: next),
+        place: Place {
+          ...place,
+          argument: false,
+          untyped: true,
+          expected: None,
+        },
+        limit: 18,
       )
+      mut parts.push(spawned_task)
       Sequence(parts)
     },
     Await { tasks } => Sequence(
@@ -1224,7 +1228,7 @@ fn lambda_form(
     }
     body_start = item.start + size(ParameterNode(item.parameter))
   }
-  head := if bare {
+  head: Document = if bare {
     Sequence(written)
   } else {
     listed(opening: "(", items: written, closing: ")")
@@ -4108,8 +4112,8 @@ fn hole_form(
     part: side,
     place: inside(place),
   ) for side in placed_in_order(items: choices, start: part.start)]
-  ours := sides.get(0) or Words("")
-  theirs := sides.get(1) or Words("")
+  ours: Document = sides.get(0) or Words("")
+  theirs: Document = sides.get(1) or Words("")
   if site.settings.conflict_blocks {
     mut entries: List[Document] = [
       Sequence([Words("ours: "), ours]),
