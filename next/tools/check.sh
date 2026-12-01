@@ -10,7 +10,8 @@
 #   kernel       next/tools/kernel-check.sh: the kernel's goals, the laws of
 #                next/examples/laws proven from their text, none of
 #                next/examples/laws-refused proven
-#   next test    where there are tests: the example `tested`, and
+#   next test    where there are tests: the examples with an
+#                expected-tests.txt, and
 #                compiler-next (the laws as tests: lexer, parser, elaborate,
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
@@ -81,16 +82,19 @@ example() {
   fi
 }
 
-# tests FOLDER [EXPECTED]: `next test` in the folder, through the lab backend
-# and its core; against the expected output when there is one.
+# tests FOLDER [EXPECTED]: `next test` in the folder, through LLVM; against
+# the expected lines (each test's, the count and the exit code) when there
+# are some.
 tests() {
   local folder=$1 expected=${2:-} code
   mkdir -p "$folder/.next"
-  (cd "$folder" && NEXT_CORE="$root/next/core" NEXT_STD="$root/next/std" run "$cap" 1800 "$next" test . > .next/tests.txt 2>&1)
+  (cd "$folder" && run "$cap" 900 "$next" test . --backend llvm --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
   code=$?
   if [ -n "$expected" ]; then
-    echo "exit $code" >> "$folder/.next/tests.txt"
-    diff -u "$expected" "$folder/.next/tests.txt"
+    # a failed test's own output (a panic and where it was) is left out
+    grep -v '^ ' "$folder/.next/tests.txt" > "$folder/.next/tests-lines.txt"
+    echo "exit $code" >> "$folder/.next/tests-lines.txt"
+    diff -u "$expected" "$folder/.next/tests-lines.txt"
   elif [ -f "$folder/known-failures.txt" ]; then
     # the tests that fail are those the folder lists as failing, no other
     grep -v '^ok ' "$folder/.next/tests.txt"
@@ -122,7 +126,10 @@ for part in $parts; do
     kernel)
       step "the kernel's goals and the laws" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
-      step "test the example tested" tests "$root/next/examples/run/tested" "$root/next/examples/run/tested/expected-tests.txt"
+      for expected in "$root"/next/examples/run/*/expected-tests.txt; do
+        folder=$(dirname "$expected")
+        step "test the example $(basename "$folder")" tests "$folder" "$expected"
+      done
       step "test compiler-next" tests "$root/next/compiler-next" ;;
     *) echo "check.sh: no part \`$part\` (check, examples, kernel, tests)"; exit 2 ;;
   esac
