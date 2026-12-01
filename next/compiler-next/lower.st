@@ -529,8 +529,8 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
 
 /// The kind of the values of a type: plain for a machine integer, a sum of atoms and the empty tuple; counted for everything held in a block, with the routine that releases it. A type lowering could not find is plain: its values are only passed on.
 fn kind_of(mut l: Lowering, given: Expression) -> Kind {
-  _type := without_names(index: l.index, type_: given)
-  match _type.form {
+  type_ := without_names(index: l.index, type_: given)
+  match type_.form {
     Hole { .. } => {
       return Plain
     },
@@ -539,14 +539,14 @@ fn kind_of(mut l: Lowering, given: Expression) -> Kind {
     },
     _ => {},
   }
-  key := type_key(_type)
+  key := type_key(type_)
   match l.kinds.get(key) {
     Some(found) => {
       return found
     },
     None => {},
   }
-  kind := find_kind(mut l, type_: _type)
+  kind := find_kind(mut l, type_: type_)
   mut l.kinds.insert(key, value: kind)
   kind
 }
@@ -841,8 +841,8 @@ fn hash_value(
   given: Expression,
   value: Int,
 ) -> Int {
-  _type := without_names(index: l.index, type_: given)
-  if is_core(l, type_: _type, module: "text", name: "String") {
+  type_ := without_names(index: l.index, type_: given)
+  if is_core(l, type_: type_, module: "text", name: "String") {
     return foreign_call(
       mut l,
       mut f,
@@ -850,7 +850,7 @@ fn hash_value(
       arguments: [value],
     )
   }
-  integer := match head_key(_type) {
+  integer := match head_key(type_) {
     Some(key) => key.module.package == "core"
       && integer_kind(name_of(index: l.index, key)) is Some,
     None => false,
@@ -864,7 +864,7 @@ fn hash_value(
       arguments: [seed, value],
     )
   }
-  if is_core(l, type_: _type, module: "numbers", name: "Int") {
+  if is_core(l, type_: type_, module: "numbers", name: "Int") {
     return foreign_call(
       mut l,
       mut f,
@@ -875,8 +875,8 @@ fn hash_value(
   routine := request_generated(
     mut l,
     stem: "strata$hash",
-    subject: _type,
-    kind: HashInstance { subject: _type },
+    subject: type_,
+    kind: HashInstance { subject: type_ },
   )
   word(
     b: mut f.builder,
@@ -1700,18 +1700,18 @@ fn method_target(
   name: String,
   given: Expression,
 ) -> MethodTarget {
-  _subject := without_names(index: l.index, type_: given)
+  subject := without_names(index: l.index, type_: given)
   for candidate in l.index.impls.get(key_text(implemented)) or [] {
     nodes := impl_type_parameters(candidate.home.top)
     mut found: Dict[Int, Expression] = Dict {}
     bind_type_parameters(
       nodes,
       declared: candidate.target,
-      actual: _subject,
+      actual: subject,
       mut found,
     )
     if type_key(substituted(bindings: found, type_: candidate.target))
-      == type_key(_subject) {
+      == type_key(subject) {
       match candidate.methods.get(name) {
         Some(method) => match entry_of(index: l.index, key: method) {
           Some(entry) => match entry {
@@ -1740,33 +1740,33 @@ fn method_target(
       }
     }
   }
-  match default_method(mut l, implemented, name, subject: _subject) {
+  match default_method(mut l, implemented, name, subject: subject) {
     Some(routine) => {
       return RoutineTarget { name: routine }
     },
     None => {},
   }
-  if name == "eq" && !(_subject.form is Hole) {
+  if name == "eq" && !(subject.form is Hole) {
     return RoutineTarget {
       name: request_generated(
         mut l,
         stem: "strata$equal",
-        subject: _subject,
-        kind: EqualInstance { subject: _subject },
+        subject: subject,
+        kind: EqualInstance { subject: subject },
       ),
     }
   }
-  if name == "debug" && !(_subject.form is Hole) {
+  if name == "debug" && !(subject.form is Hole) {
     // a type with no `Debug` of its own is shown by its `Display` when it has one (numbers, `Bool`), else by its structure, its parts by their `Debug`
     match core_key(index: l.index, module: "text", name: "Display") {
       Some(display) => {
         if key_text(display) != key_text(implemented)
-          && has_impl(l, implemented: display, subject: _subject) {
+          && has_impl(l, implemented: display, subject: subject) {
           return method_target(
             mut l,
             implemented: display,
             name: "text",
-            given: _subject,
+            given: subject,
           )
         }
       },
@@ -1776,25 +1776,25 @@ fn method_target(
       name: request_generated(
         mut l,
         stem: "strata$debug",
-        subject: _subject,
-        kind: TextInstance { subject: _subject, debug: true },
+        subject: subject,
+        kind: TextInstance { subject: subject, debug: true },
       ),
     }
   }
-  if name == "text" && !(_subject.form is Hole) {
+  if name == "text" && !(subject.form is Hole) {
     return RoutineTarget {
       name: request_generated(
         mut l,
         stem: "strata$text",
-        subject: _subject,
-        kind: TextInstance { subject: _subject, debug: false },
+        subject: subject,
+        kind: TextInstance { subject: subject, debug: false },
       ),
     }
   }
   trait_name := name_of(index: l.index, key: implemented)
   report(
     mut l,
-    message: f"no impl of `{trait_name}` gives `{name}` for the type {type_key(_subject)}",
+    message: f"no impl of `{trait_name}` gives `{name}` for the type {type_key(subject)}",
   )
   RoutineTarget { name: "strata$tag" }
 }
@@ -4402,7 +4402,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       store_place(mut l, mut f, place, slot)
       _ := take(mut l)
     },
-    While { condition, invariants, decreases_: _decreases, body } => {
+    While { condition, invariants, decreases_: decreases_, body } => {
       head := new_block(mut f.builder)
       inside := new_block(mut f.builder)
       after := new_block(mut f.builder)
@@ -4417,7 +4417,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       for clause in invariants {
         skip(mut l, node: ExpressionNode(clause))
       }
-      for measure in _decreases {
+      for measure in decreases_ {
         skip(mut l, node: ExpressionNode(measure))
       }
       mut f.loops.push(Loop { continue_to: head, break_to: after })
@@ -4426,13 +4426,13 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       end_block(b: mut f.builder, end: Jump { block: head }, next: after)
       _ := take(mut l)
     },
-    For { pattern, iterable, invariants, decreases_: _decreases, body, .. } => {
+    For { pattern, iterable, invariants, decreases_: decreases_, body, .. } => {
       lower_for(
         mut l,
         mut f,
         pattern,
         iterable,
-        clauses: invariants + _decreases,
+        clauses: invariants + decreases_,
         body,
       )
       _ := take(mut l)
