@@ -130,7 +130,8 @@ use tree.{
   Import,
   WholeModule,
   Names,
-  ImportedName,
+  ImportedDefinition,
+  ImportedModule,
   NodeKey,
   NodeIndex,
   Argument,
@@ -1160,13 +1161,13 @@ pub fn stored_with(
   }
   if chance(mut _source, 2) {
     mut imports.push(
-      Names { module: other_path(1), names: [ImportedName {
+      Names { module: other_path(1), names: [ImportedDefinition {
         key: Key { module: other_path(1), id: 7 },
         alias: None,
-      }, ImportedName {
+      }, ImportedDefinition {
         key: Key { module: other_path(1), id: 3 },
         alias: "plus",
-      }] },
+      }, ImportedModule { name: "below", alias: "under" }] },
     )
   }
   if chance(mut _source, 4) {
