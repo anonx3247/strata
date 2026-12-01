@@ -1,6 +1,6 @@
 //! Interim access to the outside world, until std's capabilities exist: each function calls the C runtime.
 
-use runtime.{word_of, value_of, runtime_print_line, runtime_last_error, runtime_read_file, runtime_write_file, runtime_argument_count, runtime_argument, runtime_is_folder, runtime_list_folder, runtime_folder_entry, runtime_run_argument, runtime_run, runtime_run_output, runtime_run_errors, runtime_run_folder, runtime_print_error_line, runtime_environment, runtime_file_exists, runtime_remove_file, runtime_make_folder, runtime_text_new, runtime_text_address, runtime_store_byte, int_word}
+use runtime.{word_of, owned_of, runtime_print_line, runtime_last_error, runtime_read_file, runtime_write_file, runtime_argument_count, runtime_argument, runtime_is_folder, runtime_list_folder, runtime_folder_entry, runtime_run_argument, runtime_run, runtime_run_output, runtime_run_errors, runtime_run_folder, runtime_print_error_line, runtime_environment, runtime_file_exists, runtime_remove_file, runtime_make_folder, runtime_text_new, runtime_text_address, runtime_store_byte, int_word}
 
 /// Writes `text` and a newline to standard output.
 pub fn print_line(_text: String) {
@@ -11,16 +11,16 @@ pub fn print_line(_text: String) {
 pub fn read_file(_path: String) -> Result[String, String] {
   text := runtime_read_file(word_of(_path))
   if text == 0 {
-    Err(value_of(runtime_last_error()))
+    Err(owned_of(runtime_last_error()))
   } else {
-    Ok(value_of(text))
+    Ok(owned_of(text))
   }
 }
 
 /// Replaces the file at `path` with `text`, creating it if needed.
 pub fn write_file(_path: String, _text: String) -> Result[(), String] {
   if runtime_write_file(word_of(_path), word_of(_text)) == 0 {
-    Err(value_of(runtime_last_error()))
+    Err(owned_of(runtime_last_error()))
   } else {
     Ok(())
   }
@@ -31,7 +31,7 @@ pub fn arguments() -> List[String] {
   mut given: List[String] = []
   mut at: s64 = 0
   while at < runtime_argument_count() {
-    mut given.push(value_of(runtime_argument(at)))
+    mut given.push(owned_of(runtime_argument(at)))
     at += 1
   }
   given
@@ -41,12 +41,12 @@ pub fn arguments() -> List[String] {
 pub fn list_folder(_path: String) -> Result[List[String], String] {
   count := runtime_list_folder(word_of(_path))
   if count < 0 {
-    return Err(value_of(runtime_last_error()))
+    return Err(owned_of(runtime_last_error()))
   }
   mut names: List[String] = []
   mut at: s64 = 0
   while at < count {
-    mut names.push(value_of(runtime_folder_entry(at)))
+    mut names.push(owned_of(runtime_folder_entry(at)))
     at += 1
   }
   Ok(names)
@@ -65,9 +65,9 @@ pub fn run_program(_program: String, _arguments: List[String], _input: String) -
   }
   code := runtime_run(word_of(_input))
   if code < 0 {
-    Err(value_of(runtime_last_error()))
+    Err(owned_of(runtime_last_error()))
   } else {
-    Ok((code, value_of(runtime_run_output()), value_of(runtime_run_errors())))
+    Ok((code, owned_of(runtime_run_output()), owned_of(runtime_run_errors())))
   }
 }
 
@@ -88,7 +88,7 @@ pub fn environment_variable(_name: String) -> Option[String] {
   if value == 0 {
     None
   } else {
-    Some(value_of(value))
+    Some(owned_of(value))
   }
 }
 
@@ -96,9 +96,9 @@ pub fn environment_variable(_name: String) -> Option[String] {
 pub fn read_bytes(_path: String) -> Result[List[u8], String] {
   text := runtime_read_file(word_of(_path))
   if text == 0 {
-    return Err(value_of(runtime_last_error()))
+    return Err(owned_of(runtime_last_error()))
   }
-  held: String = value_of(text)
+  held: String = owned_of(text)
   Ok(held.bytes())
 }
 
@@ -110,8 +110,9 @@ pub fn write_bytes(_path: String, _bytes: List[u8]) -> Result[(), String] {
     _ := runtime_store_byte(runtime_text_address(made), at, word_of(byte))
     at += 1
   }
-  if runtime_write_file(word_of(_path), made) == 0 {
-    Err(value_of(runtime_last_error()))
+  text: String = owned_of(made)
+  if runtime_write_file(word_of(_path), word_of(text)) == 0 {
+    Err(owned_of(runtime_last_error()))
   } else {
     Ok(())
   }
@@ -120,7 +121,7 @@ pub fn write_bytes(_path: String, _bytes: List[u8]) -> Result[(), String] {
 /// Removes the file at `path`.
 pub fn remove_file(_path: String) -> Result[(), String] {
   if runtime_remove_file(word_of(_path)) == 0 {
-    Err(value_of(runtime_last_error()))
+    Err(owned_of(runtime_last_error()))
   } else {
     Ok(())
   }
@@ -129,7 +130,7 @@ pub fn remove_file(_path: String) -> Result[(), String] {
 /// Makes the folder at `path` and the missing ones above it.
 pub fn make_folder(_path: String) -> Result[(), String] {
   if runtime_make_folder(word_of(_path)) == 0 {
-    Err(value_of(runtime_last_error()))
+    Err(owned_of(runtime_last_error()))
   } else {
     Ok(())
   }

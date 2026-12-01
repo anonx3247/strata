@@ -192,6 +192,9 @@ pub fn elaborate_package(
   }
   ordered := import_order(known, _written, mut problems)
   mut opening := base
+  for source in ordered {
+    _ := open_module(mut opening, _written.name, known, source)
+  }
   mut works: List[Work] = []
   for source in ordered {
     mut works.push(
@@ -284,9 +287,9 @@ fn problem(_path: ModulePath, _position: Int, _message: String) -> Problem {
   Problem { module: _path, position: _position, message: _message }
 }
 
-/// The package's modules in an order where each comes after those it imports
-/// (SPEC.md 5.7). An import that closes a cycle is reported with the modules
-/// on it.
+/// The package's modules in an order where each comes after those it imports,
+/// as far as their imports allow: the modules of one package may import each
+/// other.
 fn import_order(
   _known: List[ModulePath],
   _package: WrittenPackage,
@@ -327,17 +330,7 @@ fn visit(
     match import_module(_known, _package.name, written) {
       Some(target) => if target.package == _package.name {
         if target == _module.path || contains(_path, target) {
-          mut names: List[String] = []
-          for on_cycle in _path + [_module.path, target] {
-            mut names.push(module_text(on_cycle))
-          }
-          mut _problems.push(
-            problem(
-              _module.path,
-              written.position,
-              f"this import closes a cycle of modules: {join(names, " -> ")}",
-            ),
-          )
+          ()
         } else {
           for candidate in _package.modules {
             if candidate.path == target {
@@ -1220,27 +1213,6 @@ fn package_problems(
   _works: List[Work],
 ) -> List[Problem] {
   mut problems: List[Problem] = []
-  mut references: Dict[ModulePath, List[ModulePath]] = Dict {}
-  for work in _works {
-    mut within: List[ModulePath] = []
-    for module in referenced_modules(work.module) {
-      if module.package == work.path.package && module != work.path {
-        mut within.push(module)
-      }
-    }
-    mut references.insert(work.path, within)
-  }
-  for work in _works {
-    if reaches(references, work.path, work.path, []) {
-      mut problems.push(
-        problem(
-          work.path,
-          0,
-          f"module `{module_text(work.path)}` is on a cycle of modules: it refers to a module that refers back to it",
-        ),
-      )
-    }
-  }
   mut first := 0
   for left in _world.impls {
     mut second := 0

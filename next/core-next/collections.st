@@ -1,22 +1,26 @@
 //! `List`, `Dict`, `Set`, the ranges, `dict` and `set` (SPEC.md 12.6), written over the runtime's raw memory.
 //! A list is a buffer and a length. The buffer's first word counts the items written to it and its second is its room; a push writes in place when the list ends where the buffer's items end, and copies otherwise, so a list another list was pushed from keeps its items.
 //! A dict and a set keep their keys in a list, in the order they were added, and find one through a table of the keys' places, by the key's hash. The table is shared by the copies of a dict as a list's buffer is: a slot is only ever filled, and a place past a copy's own keys, or whose key differs, is not that copy's.
-//! Interim: the hash is the backend's structural one (`hash_of`), until `Hash` bounds are built; setting an item or a value copies its list (in place needs counting, at L2).
+//! Counts (SPEC.md 10.1) are kept by hand here and nowhere else: a buffer holds one count of each item written to it (`retain` where an item is stored, `release` where one is taken out, and the backend's release of a buffer lets go of them all); the backend counts the buffers and tables themselves, as the values of `Buffer`. An item is set, and a list's length changed, where it is when one place holds the list and one list the buffer (`held_once`); otherwise in a copy.
+//! Interim: the hash is the backend's structural one (`hash_of`), until `Hash` bounds are built.
 
-use runtime.{word_of, value_of, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words, hash_of, int_word, int_of, same_value}
+use runtime.{word_of, value_of, owned_of, retain, release, held_once, runtime_allocate, runtime_fail, runtime_load, runtime_store, runtime_copy_words, hash_of, int_word, int_of, same_value}
+
+/// The block a list keeps its items in: the count of items written, its room, then the items. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
+pub type Buffer[T] = { first: T }
 
 /// A list of values of one type.
-pub type List[T] = { buffer: s64, length: s64 }
+pub type List[T] = { buffer: Buffer[T], length: s64 }
 
 /// A dict from keys to values: the keys and the values, each at the same place in its list.
 pub type Dict[K, V] =
   | DictOf
-  with { held_keys: List[K], held_values: List[V], table: s64 }
+  with { held_keys: List[K], held_values: List[V], table: Buffer[s64] }
 
 /// A set of values, each once.
 pub type Set[T] =
   | SetOf
-  with { items: List[T], table: s64 }
+  with { items: List[T], table: Buffer[s64] }
 
 /// A list with at least one element.
 pub type NonEmpty[T] = List[T] where len(it) > 0
@@ -51,17 +55,17 @@ pub fn range_from[T](_start: T) -> RangeFrom[T] {
 
 /// The list of no items.
 pub fn empty_list[T]() -> List[T] {
-  List { buffer: 0, length: 0 }
+  List { buffer: value_of(0), length: 0 }
 }
 
 /// The list of the `count` items a block holds after its first two words, which give how many are written and its room: what the backend builds a list literal as.
-pub fn list_of_block[T](_block: s64, _count: s64) -> List[T] {
+pub fn list_of_block[T](_block: Buffer[T], _count: s64) -> List[T] {
   List { buffer: _block, length: _count }
 }
 
 /// The dict of these pairs; a later pair of a key replaces an earlier one.
 pub fn dict[K, V](_pairs: List[(K, V)]) -> Dict[K, V] {
-  mut made: Dict[K, V] = DictOf { held_keys: empty_list(), held_values: empty_list(), table: 0 }
+  mut made: Dict[K, V] = DictOf { held_keys: empty_list(), held_values: empty_list(), table: value_of(0) }
   for pair in _pairs {
     mut made.insert(pair.0, pair.1)
   }
@@ -70,7 +74,7 @@ pub fn dict[K, V](_pairs: List[(K, V)]) -> Dict[K, V] {
 
 /// The set of these items.
 pub fn set[T](_items: List[T]) -> Set[T] {
-  mut made: Set[T] = SetOf { items: empty_list(), table: 0 }
+  mut made: Set[T] = SetOf { items: empty_list(), table: value_of(0) }
   for item in _items {
     mut made.insert(item)
   }
@@ -82,33 +86,41 @@ fn copied[T](_list: List[T], _count: s64, _room: s64) -> List[T]
   requires _room >= 0 && _room <= 9223372036854775805 {
   buffer := runtime_allocate(_room + 2)
   if _count > 0 {
-    _ := runtime_copy_words(buffer + 16, _list.buffer + 16, _count)
+    _ := runtime_copy_words(buffer + 16, word_of(_list.buffer) + 16, _count)
   }
   _ := runtime_store(buffer, 0, _count)
   _ := runtime_store(buffer, 1, _room)
-  List { buffer: buffer, length: _count }
+  mut at: s64 = 0
+  while at < _count {
+    item: T = value_of(runtime_load(buffer, at + 2))
+    retain(item)
+    at += 1
+  }
+  List { buffer: owned_of(buffer), length: _count }
 }
 
 /// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
-fn fill_slot(_table: s64, _hash: s64, _index: s64)
-  requires _table != 0 {
-  room := runtime_load(_table, 0)
+fn fill_slot(_slots: Buffer[s64], _hash: s64, _index: s64)
+  requires word_of(_slots) != 0 {
+  table := word_of(_slots)
+  room := runtime_load(table, 0)
   mut at := _hash % room
-  while runtime_load(_table, at + 2) != 0 {
+  while runtime_load(table, at + 2) != 0 {
     at = (at + 1) % room
   }
-  _ := runtime_store(_table, at + 2, _index + 1)
-  _ := runtime_store(_table, 1, runtime_load(_table, 1) + 1)
+  _ := runtime_store(table, at + 2, _index + 1)
+  _ := runtime_store(table, 1, runtime_load(table, 1) + 1)
 }
 
 /// A new table of `room` slots holding the place of each of `keys`.
-fn table_of[T](_keys: List[T], _room: s64) -> s64
+fn table_of[T](_keys: List[T], _room: s64) -> Buffer[s64]
   requires _room >= 0 && _room <= 9223372036854775805 {
-  table := runtime_allocate(_room + 2)
-  _ := runtime_store(table, 0, _room)
+  made := runtime_allocate(_room + 2)
+  _ := runtime_store(made, 0, _room)
+  table: Buffer[s64] = owned_of(made)
   mut at: s64 = 0
   while at < _keys.length {
-    key: T = value_of(runtime_load(_keys.buffer, at + 2))
+    key: T = value_of(runtime_load(word_of(_keys.buffer), at + 2))
     fill_slot(table, hash_of(key), at)
     at += 1
   }
@@ -116,29 +128,30 @@ fn table_of[T](_keys: List[T], _room: s64) -> s64
 }
 
 /// The place of `key` among `keys` through their table, or -1.
-fn place_of[T](_keys: List[T], _table: s64, _key: T) -> s64 {
-  if _table == 0 {
+fn place_of[T](_keys: List[T], _slots: Buffer[s64], _key: T) -> s64 {
+  table := word_of(_slots)
+  if table == 0 {
     return -1
   }
-  room := runtime_load(_table, 0)
+  room := runtime_load(table, 0)
   mut at := hash_of(_key) % room
-  mut held := runtime_load(_table, at + 2)
+  mut held := runtime_load(table, at + 2)
   while held != 0 {
     if held <= _keys.length {
-      other: T = value_of(runtime_load(_keys.buffer, held + 1))
+      other: T = value_of(runtime_load(word_of(_keys.buffer), held + 1))
       if same_value(other, _key) {
         return held - 1
       }
     }
     at = (at + 1) % room
-    held = runtime_load(_table, at + 2)
+    held = runtime_load(table, at + 2)
   }
   -1
 }
 
 /// A table with a free slot for one more key than `keys`: `table` when under half of it is filled, else a new one of twice the room.
-fn table_with_room[T](_keys: List[T], _table: s64) -> s64 {
-  if _table != 0 && (runtime_load(_table, 1) + 1) * 2 <= runtime_load(_table, 0) {
+fn table_with_room[T](_keys: List[T], _table: Buffer[s64]) -> Buffer[s64] {
+  if word_of(_table) != 0 && (runtime_load(word_of(_table), 1) + 1) * 2 <= runtime_load(word_of(_table), 0) {
     return _table
   }
   room: s64 = if _keys.length < 4 {
@@ -160,12 +173,12 @@ impl[T] List[T] {
     if index < 0 || index >= self.length {
       _ := runtime_fail(1)
     }
-    value_of(runtime_load(self.buffer, index + 2))
+    value_of(runtime_load(word_of(self.buffer), index + 2))
   }
   /// Adds an item at the end.
   pub fn push(mut self, _item: T) {
     count := self.length
-    if count == 0 || runtime_load(self.buffer, 0) != count || runtime_load(self.buffer, 1) == count {
+    if count == 0 || runtime_load(word_of(self.buffer), 0) != count || runtime_load(word_of(self.buffer), 1) == count {
       room: s64 = if count < 4 {
         8
       } else {
@@ -173,18 +186,41 @@ impl[T] List[T] {
       }
       self = copied(self, count, room)
     }
-    _ := runtime_store(self.buffer, count + 2, word_of(_item))
-    _ := runtime_store(self.buffer, 0, count + 1)
-    self = List { buffer: self.buffer, length: count + 1 }
+    retain(_item)
+    _ := runtime_store(word_of(self.buffer), count + 2, word_of(_item))
+    _ := runtime_store(word_of(self.buffer), 0, count + 1)
+    mut self.length = count + 1
   }
   /// Takes the last item off, if there is one.
   pub fn pop(mut self) -> Option[T] {
     if self.length == 0 {
       return None
     }
-    last: T = value_of(runtime_load(self.buffer, self.length + 1))
-    self = List { buffer: self.buffer, length: self.length - 1 }
+    at := self.length - 1
+    if held_once(self) && held_once(self.buffer) && runtime_load(word_of(self.buffer), 0) == self.length {
+      taken: T = owned_of(runtime_load(word_of(self.buffer), at + 2))
+      _ := runtime_store(word_of(self.buffer), 0, at)
+      mut self.length = at
+      return Some(taken)
+    }
+    last: T = value_of(runtime_load(word_of(self.buffer), at + 2))
+    mut self.length = at
     Some(last)
+  }
+  /// Sets the item at an index inside the list: where it is when nothing else holds the list or its buffer, else in a copy.
+  pub fn put(mut self, _index: Int, _item: T) {
+    index: s64 = int_word(_index)
+    if index < 0 || index >= self.length {
+      _ := runtime_fail(1)
+    }
+    if held_once(self) && held_once(self.buffer) {
+      before: T = value_of(runtime_load(word_of(self.buffer), index + 2))
+      retain(_item)
+      _ := runtime_store(word_of(self.buffer), index + 2, word_of(_item))
+      release(before)
+    } else {
+      self = self.with_item(_index, _item)
+    }
   }
   /// Puts an item at an index, moving the items from there on up by one.
   pub fn insert(mut self, _index: Int, _item: T) {
@@ -198,7 +234,7 @@ impl[T] List[T] {
       if at == index {
         mut made.push(_item)
       }
-      mut made.push(value_of(runtime_load(self.buffer, at + 2)))
+      mut made.push(value_of(runtime_load(word_of(self.buffer), at + 2)))
       at += 1
     }
     if index == self.length {
@@ -216,7 +252,7 @@ impl[T] List[T] {
     mut at: s64 = 0
     while at < self.length {
       if at != index {
-        mut made.push(value_of(runtime_load(self.buffer, at + 2)))
+        mut made.push(value_of(runtime_load(word_of(self.buffer), at + 2)))
       }
       at += 1
     }
@@ -228,7 +264,7 @@ impl[T] List[T] {
     if index < 0 || index >= self.length {
       return None
     }
-    Some(value_of(runtime_load(self.buffer, index + 2)))
+    Some(value_of(runtime_load(word_of(self.buffer), index + 2)))
   }
   /// The list with one item set, in a buffer of its own.
   pub fn with_item(self, _index: Int, _item: T) -> List[T] {
@@ -237,7 +273,10 @@ impl[T] List[T] {
       _ := runtime_fail(1)
     }
     made := copied(self, self.length, self.length)
-    _ := runtime_store(made.buffer, index + 2, word_of(_item))
+    before: T = value_of(runtime_load(word_of(made.buffer), index + 2))
+    retain(_item)
+    _ := runtime_store(word_of(made.buffer), index + 2, word_of(_item))
+    release(before)
     made
   }
   /// Each item changed by a function.
@@ -332,14 +371,14 @@ impl[T] List[T] {
     if self.length == 0 {
       return None
     }
-    Some(value_of(runtime_load(self.buffer, self.length + 1)))
+    Some(value_of(runtime_load(word_of(self.buffer), self.length + 1)))
   }
   pub fn reversed(self) -> List[T] {
     mut made: List[T] = empty_list()
     mut at := self.length
     while at > 0 {
       at -= 1
-      mut made.push(value_of(runtime_load(self.buffer, at + 2)))
+      mut made.push(value_of(runtime_load(word_of(self.buffer), at + 2)))
     }
     made
   }
@@ -363,7 +402,7 @@ impl[T] List[T] {
     }
     mut made: List[T] = empty_list()
     while from < to {
-      mut made.push(value_of(runtime_load(self.buffer, from + 2)))
+      mut made.push(value_of(runtime_load(word_of(self.buffer), from + 2)))
       from += 1
     }
     made
@@ -408,7 +447,7 @@ impl[T] Index[Int, T] for List[T] {
     self.item(key)
   }
   fn set(mut self, key: Int, value: T) {
-    self = self.with_item(key, value)
+    mut self.put(key, value)
   }
 }
 
@@ -417,7 +456,7 @@ impl[T] Index[s8, T] for List[T] {
     self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: s8, value: T) {
-    self = self.with_item(int_of(word_of(key)), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
@@ -426,7 +465,7 @@ impl[T] Index[u8, T] for List[T] {
     self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u8, value: T) {
-    self = self.with_item(int_of(word_of(key)), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
@@ -435,7 +474,7 @@ impl[T] Index[s16, T] for List[T] {
     self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: s16, value: T) {
-    self = self.with_item(int_of(word_of(key)), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
@@ -444,7 +483,7 @@ impl[T] Index[u16, T] for List[T] {
     self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u16, value: T) {
-    self = self.with_item(int_of(word_of(key)), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
@@ -453,7 +492,7 @@ impl[T] Index[s32, T] for List[T] {
     self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: s32, value: T) {
-    self = self.with_item(int_of(word_of(key)), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
@@ -462,7 +501,7 @@ impl[T] Index[u32, T] for List[T] {
     self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u32, value: T) {
-    self = self.with_item(int_of(word_of(key)), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
@@ -471,7 +510,7 @@ impl[T] Index[s64, T] for List[T] {
     self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: s64, value: T) {
-    self = self.with_item(int_of(word_of(key)), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
@@ -480,7 +519,7 @@ impl[T] Index[u64, T] for List[T] {
     self.item(int_of(word_of(key)))
   }
   fn set(mut self, key: u64, value: T) {
-    self = self.with_item(int_of(word_of(key)), value)
+    mut self.put(int_of(word_of(key)), value)
   }
 }
 
@@ -522,15 +561,13 @@ impl[K, V] Dict[K, V] {
   pub fn insert(mut self, _key: K, _value: V) {
     at := self.place(_key)
     if at >= 0 {
-      self = DictOf { held_keys: self.held_keys, held_values: self.held_values.with_item(at, _value), table: self.table }
+      mut self.held_values.put(at, _value)
     } else {
-      mut keys := self.held_keys
-      mut values := self.held_values
-      table := table_with_room(keys, self.table)
-      fill_slot(table, hash_of(_key), keys.length)
-      mut keys.push(_key)
-      mut values.push(_value)
-      self = DictOf { held_keys: keys, held_values: values, table: table }
+      table := table_with_room(self.held_keys, self.table)
+      fill_slot(table, hash_of(_key), self.held_keys.length)
+      mut self.held_keys.push(_key)
+      mut self.held_values.push(_value)
+      mut self.table = table
     }
   }
   /// A copy with one entry set.
@@ -546,7 +583,7 @@ impl[K, V] Dict[K, V] {
       mut values := self.held_values
       mut keys.remove(at)
       mut values.remove(at)
-      self = DictOf { held_keys: keys, held_values: values, table: table_with_room(keys, 0) }
+      self = DictOf { held_keys: keys, held_values: values, table: table_with_room(keys, value_of(0)) }
     }
   }
   pub fn keys(self) -> List[K] {
@@ -582,11 +619,10 @@ impl[T] Set[T] {
   }
   pub fn insert(mut self, _item: T) {
     if place_of(self.items, self.table, _item) < 0 {
-      mut items := self.items
-      table := table_with_room(items, self.table)
-      fill_slot(table, hash_of(_item), items.length)
-      mut items.push(_item)
-      self = SetOf { items: items, table: table }
+      table := table_with_room(self.items, self.table)
+      fill_slot(table, hash_of(_item), self.items.length)
+      mut self.items.push(_item)
+      mut self.table = table
     }
   }
   pub fn remove(mut self, _item: T) {

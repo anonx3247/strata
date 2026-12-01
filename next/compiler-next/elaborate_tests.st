@@ -447,22 +447,18 @@ test a_private_definition_a_private_field_and_a_missing_module_are_refused {
     ))
 }
 
-/// a cycle of imports is refused, naming the modules on it
-test a_cycle_of_imports_is_refused_naming_the_modules_on_it {
-  first := "use second\n\npub fn f() -> s64 {\n  second.g()\n}\n"
-  second := "use first\n\npub fn g() -> s64 {\n  first.f()\n}\n"
+/// the modules of one package may import each other
+test the_modules_of_one_package_may_import_each_other {
+  first := "use second\nuse second.{Even}\n\npub type Odd =\n  | One\n  | After(Even)\n\npub fn f(_n: s64) -> s64 {\n  if _n <= 0 {\n    0\n  } else {\n    second.g(_n - 1)\n  }\n}\n"
+  second := "use first\nuse first.{Odd}\n\npub type Even =\n  | Zero\n  | Next(Odd)\n\npub fn g(_n: s64) -> s64 {\n  if _n <= 0 {\n    0\n  } else {\n    first.f(_n - 1)\n  }\n}\n"
   lines := package_lines([
     Source { path: ["first"], text: first },
     Source { path: ["second"], text: second },
   ])
-  assert any(
-    lines,
-    line ->
-      contains(
-        line,
-        "this import closes a cycle of modules: shop.first -> shop.second -> shop.first",
-      ),
-  )
+  for line in lines {
+    print_line(line)
+  }
+  assert len(lines) == 0
 }
 
 /// an import that brings in a name the module defines is refused

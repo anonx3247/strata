@@ -63,6 +63,8 @@ use tree.{
   Integer,
   Is,
   It,
+  Move,
+  SelfValue,
   Lambda,
   Large,
   Law,
@@ -1531,6 +1533,8 @@ fn print_form(mut _p: Printer, _expression: Expression) -> String {
     Race { .. } => unmapped(mut _p, "`race`"),
     Arena { .. } => unmapped(mut _p, "`arena`"),
     Frozen { .. } => unmapped(mut _p, "`frozen`"),
+    Move { .. } => unmapped(mut _p, "`move`"),
+    SelfValue => unmapped(mut _p, "`self` in a trait's own rule or an impl's ghost value"),
     Mock { .. } => unmapped(mut _p, "`mock`"),
   }
 }
@@ -2532,7 +2536,10 @@ fn print_statement(mut _p: Printer, _statement: Statement) -> String {
       ""
     },
     Assume { condition } => {
-      skip_expression(mut _p, condition)
+      match condition {
+        Some(given) => skip_expression(mut _p, given),
+        None => (),
+      }
       ""
     },
     Lemma { condition, proof } => {
