@@ -18,7 +18,7 @@ use tree.{
 
 use bytes.{Byte, as_buffer}
 
-use file_layout.{StoredModule, Check, ReferenceName, EntryHashes}
+use file_layout.{StoredModule, Check, ReferenceName, EntryHashes, Dependency}
 
 use hashes.{
   interface_hash,
@@ -635,16 +635,16 @@ test a_constants_file_byte_by_byte {
       name: "String",
     },
   ], checks: [Check {
-    dependencies: [Key { module: core, id: 2 }],
+    dependencies: [Dependency { key: Key { module: core, id: 2 }, on_body: false }],
     stamp: interface_hash(sample_path(), greeting),
   }] }
   bytes := encode_module(stored) except []
   assert decode_file(bytes, sample_path()) == Ok(stored)
   hashes := entry_hashes(sample_path(), greeting)
   mut expected: List[Byte] = [83, 84, 82, 65, 84, 65, 2, 0]
-  // the four offsets: interfaces at 123, bodies at 144, constants at 148, the texts' constants at 207
+  // the four offsets: interfaces at 124, bodies at 145, constants at 149, the texts' constants at 208
   expected += [
-    123,
+    124,
     0,
     0,
     0,
@@ -652,7 +652,7 @@ test a_constants_file_byte_by_byte {
     0,
     0,
     0,
-    144,
+    145,
     0,
     0,
     0,
@@ -660,7 +660,7 @@ test a_constants_file_byte_by_byte {
     0,
     0,
     0,
-    148,
+    149,
     0,
     0,
     0,
@@ -668,7 +668,7 @@ test a_constants_file_byte_by_byte {
     0,
     0,
     0,
-    207,
+    208,
     0,
     0,
     0,
@@ -683,12 +683,12 @@ test a_constants_file_byte_by_byte {
   expected += [1, 5, 0, 0, 0, 1, 1, 0]
   // refs: core's 1 named by constant 2, core's 2 named by constant 3
   expected += [2, 0, 1, 0, 0, 0, 2, 0, 2, 0, 0, 0, 3]
-  // the entry: definition 0, public, variant 8, the two hashes, one dependency (key 2), the stamp, the sizes 11, 2, 6
+  // the entry: definition 0, public, variant 8, the two hashes, one dependency (key 2, on its interface), the stamp, the sizes 11, 2, 6
   expected = expected
     + [1, 0, 1, 8]
     + hashes.interface_hash
     + hashes.code_hash
-    + [1, 2]
+    + [1, 2, 0]
     + interface_hash(sample_path(), greeting)
     + [11, 2, 6]
   // interfaces: two shared types, `Type` (Global, no type, key 1) and `String` (Global, type 1, key 2)
@@ -697,30 +697,30 @@ test a_constants_file_byte_by_byte {
   expected += [1, 0, 3, 20, 1, 2, 18, 2, 4, 8, 1, 0]
   // bodies: no further type; one part: no type of its own, no body
   expected += [0, 1, 0, 0]
-  // constants: six, their offsets from 173, then each
+  // constants: six, their offsets from 174, then each
   expected += [
     6,
-    173,
+    174,
     0,
     0,
     0,
-    179,
+    180,
     0,
     0,
     0,
-    189,
+    190,
     0,
     0,
     0,
-    195,
+    196,
     0,
     0,
     0,
-    203,
+    204,
     0,
     0,
     0,
-    207,
+    208,
     0,
     0,
     0,

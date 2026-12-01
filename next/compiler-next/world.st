@@ -484,3 +484,19 @@ pub fn same_module(_left: ModulePath, _right: ModulePath) -> Bool {
 pub fn module_text(_path: ModulePath) -> String {
   join([_path.package] + _path.path, ".")
 }
+
+/// Whether a path is a module, or a prefix of one: a folder that holds
+/// modules.
+pub fn module_or_prefix(_known: List[ModulePath], _path: ModulePath) -> Bool {
+  if contains(_known, _path) {
+    return true
+  }
+  for module in _known {
+    if module.package == _path.package
+      && len(module.path) > len(_path.path)
+      && take(module.path, len(_path.path)) == _path.path {
+      return true
+    }
+  }
+  false
+}

@@ -1,0 +1,1 @@
+this closes a cycle of folders: `a` (module `sample.a.x`) -> `a/b` (module `sample.a.b.y`) -> `a` (module `sample.a.x`)
