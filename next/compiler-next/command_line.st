@@ -6,7 +6,7 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use files.SourcePackage
+use files.{SourcePackage, package_name, package_dependencies}
 use program.{Package, Problem}
 use loading.load_package
 use print_scope.{Settings, default_settings}
@@ -305,12 +305,26 @@ pub fn usage() -> String {
   )
 }
 
-/// Core, then std when its folder is there: each loaded from its folder.
+/// What a package is loaded against: every package it reaches, each after
+/// those it uses (core first), with their sources; and the packages the
+/// package itself may name: core, std and its own `[dependencies]`.
+pub type Dependencies = {
+  pub sources: List[SourcePackage],
+  pub packages: List[Package],
+  pub direct: List[Package],
+}
+
+/// A dependency loaded: its folder, its name and its package.
+type Known = { folder: String, name: String, package: Package }
+
+/// Core, std when its folder is there, and the `[dependencies]` of the
+/// package in the command's folder (SPEC.md 5.1), each loaded once, a
+/// dependency before the package that uses it.
 pub fn load_dependencies(
   options: Options,
   cap disk: Files,
   cap process: Process,
-) -> Result[LoadedProgram, List[String]] {
+) -> Result[Dependencies, List[String]] {
   core_folder := options.core or {
     process.variable("NEXT_CORE") or "next/core"
   }
@@ -322,8 +336,8 @@ pub fn load_dependencies(
   )!
   mut sources := [core.source]
   mut packages := [core.package]
-  if options.command == "verify" && options.folder == core_folder {
-    return LoadedProgram { sources, packages }
+  if same_folder(left: options.folder, right: core_folder) {
+    return Dependencies { sources, packages, direct: packages }
   }
   std_folder := options.std or {
     process.variable("NEXT_STD") or beside(path: core_folder, name: "std")
@@ -337,11 +351,186 @@ pub fn load_dependencies(
     )!
     mut sources.push(std_package.source)
     mut packages.push(std_package.package)
-    if options.command == "verify" && options.folder == std_folder {
-      return LoadedProgram { sources, packages }
+    if same_folder(left: options.folder, right: std_folder) {
+      return Dependencies { sources, packages, direct: packages }
     }
   }
-  LoadedProgram { sources, packages }
+  given := packages
+  mut known: List[Known] = []
+  direct := load_listed(
+    folder: normal_path(options.folder),
+    given,
+    chain: [],
+    mut known,
+    mut sources,
+    mut packages,
+    cap disk,
+  )!
+  Dependencies { sources, packages, direct: given + direct }
+}
+
+/// Loads the packages the package in `folder` lists, those not loaded yet,
+/// each after its own; gives the listed ones. `chain` is the folders being
+/// loaded, from the command's package down: one met again is a cycle.
+fn load_listed(
+  folder: String,
+  given: List[Package],
+  chain: List[String],
+  mut known: List[Known],
+  mut sources: List[SourcePackage],
+  mut packages: List[Package],
+  cap disk: Files,
+) -> Result[List[Package], List[String]] {
+  file := folder + "/strata.toml"
+  toml := match disk.read(file) {
+    Ok(text) => text,
+    Err(problem) => return Err([file + ": " + problem.message]),
+  }
+  listed := package_dependencies(toml) except problem {
+    return Err([file + ": " + problem])
+  }
+  own := package_name(toml) or ""
+  chain_ := chain + [folder]
+  mut direct: List[Package] = []
+  for dependency in listed {
+    if dependency.name == "core" || dependency.name == "std" {
+      return Err(
+        [
+          file
+            + ": `"
+            + dependency.name
+            + "` is every package's: it is not listed",
+        ],
+      )
+    }
+    if dependency.name == own {
+      return Err([file + ": the package `" + own + "` lists itself"])
+    }
+    if disk.exists(folder + "/" + dependency.name + ".st")
+      || disk.exists(folder + "/" + dependency.name + ".strata")
+      || disk.is_folder(folder + "/" + dependency.name)
+        && !disk.exists(folder + "/" + dependency.name + "/strata.toml") {
+      return Err(
+        [
+          file
+            + ": the dependency `"
+            + dependency.name
+            + "` has the name of a module of this package: `use "
+            + dependency.name
+            + "` would name both",
+        ],
+      )
+    }
+    folder_ := normal_path(folder + "/" + dependency.path)
+    if chain_.contains(folder_) {
+      mut names: List[String] = []
+      for at in chain_ {
+        mut names.push(at)
+      }
+      return Err(
+        [
+          file
+            + ": the packages depend on each other in a cycle: "
+            + join(parts: names + [folder_], separator: " -> "),
+        ],
+      )
+    }
+    mut loaded: Option[Package] = None
+    for other in known {
+      if other.folder == folder_ {
+        loaded = Some(other.package)
+      } else if other.name == dependency.name {
+        return Err(
+          [
+            file
+              + ": two packages are named `"
+              + dependency.name
+              + "`: "
+              + other.folder
+              + " and "
+              + folder_,
+          ],
+        )
+      }
+    }
+    package := match loaded {
+      Some(found) => found,
+      None => {
+        if !disk.is_folder(folder_) {
+          return Err(
+            [
+              file
+                + ": the dependency `"
+                + dependency.name
+                + "` has no folder at "
+                + folder_,
+            ],
+          )
+        }
+        theirs := load_listed(
+          folder: folder_,
+          given,
+          chain: chain_,
+          mut known,
+          mut sources,
+          mut packages,
+          cap disk,
+        )!
+        made := load_package(
+          folder: folder_,
+          name: None,
+          dependencies: given + theirs,
+          cap disk,
+        )!
+        if made.package.name != dependency.name {
+          return Err(
+            [
+              file
+                + ": the dependency `"
+                + dependency.name
+                + "` is the package `"
+                + made.package.name
+                + "` ("
+                + folder_
+                + "/strata.toml)",
+            ],
+          )
+        }
+        mut sources.push(made.source)
+        mut packages.push(made.package)
+        mut known.push(
+          Known {
+            folder: folder_,
+            name: dependency.name,
+            package: made.package,
+          },
+        )
+        made.package
+      },
+    }
+    mut direct.push(package)
+  }
+  direct
+}
+
+/// A path without `.` parts, a part and the `..` after it, and a `/` at its end.
+pub fn normal_path(_path: String) -> String {
+  mut kept: List[String] = []
+  for part in _path.split("/") {
+    if part == "." || part == "" && kept.len() > 0 {
+      continue
+    }
+    last := kept.get(kept.len() - 1) or ""
+    if part == ".." && kept.len() > 0 && last != ".." && last != "" {
+      _ := mut kept.pop()
+    } else {
+      mut kept.push(part)
+    }
+  }
+  if kept.len() == 0 {
+    return "."
+  }
+  join(parts: kept, separator: "/")
 }
 
 /// The packages a command's folder is read against, and the folder's own
@@ -373,7 +562,7 @@ pub fn load_around(
     return Around { name: "std", packages: [core.package] }
   }
   dependencies := load_dependencies(options, cap disk, cap process)!
-  Around { name: None, packages: dependencies.packages }
+  Around { name: None, packages: dependencies.direct }
 }
 
 /// Whether two paths name one folder, a `/` at the end apart.
@@ -412,7 +601,7 @@ pub fn load(
   program := load_package(
     folder: options.folder,
     name: None,
-    dependencies: dependencies.packages,
+    dependencies: dependencies.direct,
     cap disk,
   )!
   LoadedProgram {

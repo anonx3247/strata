@@ -44,11 +44,16 @@ pub fn read_package(
   }
 }
 
-/// The value of `name = "…"` in a strata.toml's text.
+/// The package's name in a strata.toml's text: `name = "…"` of `[package]`,
+/// or before any section.
 pub fn package_name(_toml: String) -> Option[String] {
+  mut section := ""
   for line in _toml.split("\n") {
     entry := without_spaces(line)
-    if entry.starts_with("name") {
+    if entry.starts_with("[") {
+      section = entry
+    } else if (section == "" || section == "[package]")
+      && entry.starts_with("name") {
       rest := without_spaces(entry.slice(from: 4, to: entry.byte_len()))
       if rest.starts_with("=") {
         value := without_spaces(rest.slice(from: 1, to: rest.byte_len()))
@@ -61,6 +66,62 @@ pub fn package_name(_toml: String) -> Option[String] {
     }
   }
   None
+}
+
+/// A package another uses: its name, and the path to its folder as
+/// strata.toml writes it.
+pub type Dependency = { pub name: String, pub path: String }
+
+/// The `[dependencies]` of a strata.toml's text (SPEC.md 5.1): each
+/// `name = { path = "…" }`. Else what is wrong with a line of the section.
+pub fn package_dependencies(_toml: String) -> Result[List[Dependency], String] {
+  mut found: List[Dependency] = []
+  mut section := ""
+  for line in _toml.split("\n") {
+    entry := without_spaces(line)
+    if entry.starts_with("[") {
+      section = entry
+    } else if section == "[dependencies]"
+      && entry != ""
+      && !entry.starts_with("#") {
+      dependency := dependency_of(entry) or {
+        return "`"
+          + entry
+          + "`: a dependency is written `name = { path = \"folder\" }`"
+      }
+      for other in found {
+        if other.name == dependency.name {
+          return "the dependency `" + dependency.name + "` is listed twice"
+        }
+      }
+      mut found.push(dependency)
+    }
+  }
+  found
+}
+
+/// One line of `[dependencies]`: `name = { path = "…" }`.
+fn dependency_of(_entry: String) -> Option[Dependency] {
+  parts := _entry.split("=")
+  if parts.len() != 3 {
+    return None
+  }
+  name := without_spaces(parts[0])
+  opening := without_spaces(parts[1])
+  closing := without_spaces(parts[2])
+  if name == ""
+    || !opening.starts_with("{")
+    || without_spaces(opening.slice(from: 1, to: opening.byte_len())) != "path"
+    || !closing.ends_with("}") {
+    return None
+  }
+  quoted := without_spaces(closing.slice(from: 0, to: closing.byte_len() - 1))
+  if quoted.byte_len() < 2
+    || !quoted.starts_with("\"")
+    || !quoted.ends_with("\"") {
+    return None
+  }
+  Dependency { name, path: quoted.slice(from: 1, to: quoted.byte_len() - 1) }
 }
 
 /// `line` without the spaces and tabs around it.
@@ -139,4 +200,25 @@ test a_packages_name_is_read_from_its_strata_toml {
   assert package_name("# a program\nname = \"hello\"\n") == Some("hello")
   assert package_name("  name=\"a b\"  \nother = 1") == Some("a b")
   assert package_name("named = 3\n") == None
+}
+
+/// a package's name is read from `[package]`, and its dependencies from `[dependencies]`
+test a_packages_dependencies_are_read_from_its_strata_toml {
+  toml := "[package]\nname = \"shop\"\n\n[dependencies]\nmoney = { path = \"../money\" }\n# a note\ntax={path=\"tax\"}\n"
+  assert package_name(toml) == Some("shop")
+  assert package_dependencies(toml)
+    == Ok(
+      [
+        Dependency { name: "money", path: "../money" },
+        Dependency { name: "tax", path: "tax" },
+      ],
+    )
+  assert package_dependencies("name = \"hello\"\n") == Ok([])
+  assert package_dependencies(
+    "[dependencies]\nmoney = \"../money\"\n",
+  ) is Err(_)
+  assert package_dependencies(
+    "[dependencies]\na = { path = \"a\" }\na = { path = \"b\" }\n",
+  ) is Err(_)
+  assert package_name("[dependencies]\nname = { path = \"x\" }\n") == None
 }

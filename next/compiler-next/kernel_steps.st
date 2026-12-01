@@ -1196,7 +1196,7 @@ fn split(
       for member in 0..group.1 {
         match remaining {
           Pi { domain: motive_type, body } => {
-            given := if group.0 + member == id {
+            given: Term = if group.0 + member == id {
               Lambda { domain: subject_type, body: motive_body }
             } else {
               match motive_type {
@@ -1313,7 +1313,7 @@ fn chained(
       IsEqual => equal(level: 0, carrier, left: previous, right: value),
       IsLessEqual => less_equal(left: previous, right: value),
     }
-    steps := if link.proof.len() == 0 {
+    steps: List[Step] = if link.proof.len() == 0 {
       [Decide(Auto)]
     } else {
       link.proof

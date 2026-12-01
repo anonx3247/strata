@@ -585,7 +585,7 @@ fn definition_form(
           None => (),
         }
       }
-      inner := if implemented == None {
+      inner: Container = if implemented == None {
         InOwnImpl
       } else {
         InTraitImpl

@@ -67,7 +67,7 @@ pub fn read_options(_arguments: List[String]) -> Result[Options, String] {
   mut expecting := ""
   for argument in _arguments {
     if expecting == "--rung" {
-      rung := if argument == "static" {
+      rung: Rung = if argument == "static" {
         Static
       } else if argument == "z3" {
         Solver
