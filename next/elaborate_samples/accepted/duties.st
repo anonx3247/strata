@@ -90,3 +90,29 @@ fn kept() -> Int {
   other: Owned[List[Int]] = move buffer
   checksum(other)
 }
+
+/// A sender made outside a scope and captured by its one task: the capture is the block's last use, so the task has it.
+fn given_to_one_task() -> Int {
+  (tx, rx) := channel()
+  scope {
+    spawn {
+      _ := tx.send(1)
+    }
+  }
+  rx.recv() or 0
+}
+
+/// Each capture is a copy; the block closes its own after them.
+fn copied_to_two_tasks() -> Int {
+  (tx, rx) := channel()
+  scope {
+    spawn {
+      _ := tx.send(1)
+    }
+    spawn {
+      _ := tx.send(2)
+    }
+    tx.close()
+  }
+  (rx.recv() or 0) + (rx.recv() or 0)
+}
