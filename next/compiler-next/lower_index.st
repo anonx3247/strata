@@ -274,14 +274,14 @@ fn add_definition(
         }
       }
     },
-    Impl { trait_: _trait, target, methods, .. } => {
+    Impl { trait_: trait_, target, methods, .. } => {
       mut by_name: Dict[String, Key] = Dict {}
       target_name := match head_key(target) {
         Some(found) => index.names.get(key_text(found)) or "",
         None => "",
       }
       mut prefix := "." + target_name + "."
-      match _trait {
+      match trait_ {
         Some(implemented) => {
           trait_name := match head_key(implemented) {
             Some(found) => index.names.get(key_text(found)) or "",
@@ -325,7 +325,7 @@ fn add_definition(
               key: key_text(method_key),
               value: method_name,
             )
-            if _trait is None {
+            if trait_ is None {
               mut index.named.insert(
                 key: module_text(path) + "." + target_name + "." + method_name,
                 value: method_key,
@@ -345,7 +345,7 @@ fn add_definition(
           _ => {},
         }
       }
-      match _trait {
+      match trait_ {
         Some(implemented) => match head_key(implemented) {
           Some(trait_key) => {
             mut known := index.impls.get(key_text(trait_key)) or []

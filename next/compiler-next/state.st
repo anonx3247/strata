@@ -746,19 +746,14 @@ pub fn deferred_module() -> ModulePath {
   ModulePath { package: "", path: ["deferred"] }
 }
 
-/// Whether the rule on underscores is enforced: a leading `_` marks a positional parameter and nothing else, so a field or a local that has one is refused. Off until the tree's own fields are renamed (`_type` to `type_`): it would refuse today's sources.
-pub fn underscore_rule_is_on() -> Bool {
-  false
-}
 
-/// Reports a field or a local variable named with a leading `_`, when the rule is on. A trailing `_` escapes a keyword and means nothing else.
+/// Reports a field or a local variable named with a leading `_`. A trailing `_` escapes a keyword and means nothing else.
 pub fn require_no_leading_underscore(
   mut state: State,
   position: Int,
   what, name: String,
 ) {
-  if underscore_rule_is_on()
-    && name.byte_len() > 1
+  if name.byte_len() > 1
     && Int(name.byte_at(0)) == 95 {
     report(
       mut state,
