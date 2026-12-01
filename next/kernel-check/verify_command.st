@@ -1,0 +1,1 @@
+../compiler-next/verify_command.st

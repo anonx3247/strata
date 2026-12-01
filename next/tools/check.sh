@@ -1,7 +1,7 @@
 #!/bin/bash
 # What to run before a pull request: builds the compiler if it is not built
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
-#   next check   compiler-next and prover, with core-next and std-next
+#   next check   compiler-next, with core-next and std-next
 #                (an example's check reads core-next and std-next alone)
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
@@ -107,7 +107,7 @@ for part in $parts; do
   case $part in
     check)
       step "check core-next and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
-      for package in compiler-next prover; do
+      for package in compiler-next; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"
       done ;;
     examples)

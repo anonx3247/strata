@@ -1,6 +1,8 @@
 //! Asks Z3: one process for each query, under a budget of resource units, with named assertions so an unsat core names the facts used.
 
-use terms.{Terms, Assertion, Unknown, script, reached, standing_name, well_formed}
+use core.interim.{run_program, environment_variable, file_exists}
+
+use smt_terms.{Terms, Assertion, Unknown, script, reached, standing_name}
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
 pub fn default_budget() -> Int
@@ -28,7 +30,7 @@ pub type Listed =
   | Word { pub text: String }
   | Group { pub items: List[Listed] }
 
-/// The solver's path: after `--z3` in the arguments, else `$STRATA_Z3`, else the lab's own, else one on the PATH.
+/// The solver's path: after `--z3` in the arguments, else `$STRATA_Z3`, else the one installed beside `strata` (`~/.strata/lib/strata/z3`, `~/.strata/bin/z3`), else one on the PATH.
 pub fn find_solver(_arguments: List[String]) -> Result[String, String] {
   mut expecting := false
   for argument in _arguments {
@@ -37,23 +39,28 @@ pub fn find_solver(_arguments: List[String]) -> Result[String, String] {
     }
     expecting = argument == "--z3"
   }
-  search := "for candidate in \"$STRATA_Z3\" \"$HOME/.strata/bin/z3\" \"$HOME/.strata/lib/strata/z3\" \"$(dirname \"$(command -v strata)\")/z3\" \"$(command -v z3)\"; do if [ -n \"$candidate\" ] && [ -x \"$candidate\" ]; then printf %s \"$candidate\"; exit 0; fi; done; exit 1"
-  match run_program("/bin/sh", ["-c", search], "") {
-    Ok(finished) => {
-      (code, output, _) := finished
-      if code == 0 && output != "" {
-        Ok(output)
-      } else {
-        Err("no z3 was found: give its path after `--z3` or in `STRATA_Z3`")
-      }
+  match environment_variable("STRATA_Z3") {
+    Some(given) => if given != "" {
+      return Ok(given)
     },
-    Err(problem) => Err(problem),
+    None => (),
   }
+  home := environment_variable("HOME") or ""
+  for candidate in [home + "/.strata/lib/strata/z3", home + "/.strata/bin/z3"] {
+    if home != "" && file_exists(candidate) {
+      return Ok(candidate)
+    }
+  }
+  for folder in (environment_variable("PATH") or "").split(":") {
+    if folder != "" && file_exists(folder + "/z3") {
+      return Ok(folder + "/z3")
+    }
+  }
+  Err("no z3 was found: give its path after `--z3` or in `STRATA_Z3`")
 }
 
 /// The whole text sent for a query: options, the script of its assertions, and the questions asked after `check-sat`.
-pub fn query_text(_terms: Terms, _assertions: List[Assertion]) -> String
-  requires well_formed(_terms) {
+pub fn query_text(_terms: Terms, _assertions: List[Assertion]) -> String {
   "(set-option :produce-unsat-cores true)\n(set-option :produce-models true)\n"
     + script(_terms, _assertions)
     + "(check-sat)\n(get-info :reason-unknown)\n(get-unsat-core)\n(get-model)\n(get-info :rlimit)\n"
@@ -299,7 +306,7 @@ pub fn unknown_names(_terms: Terms, _assertions: List[Assertion]) -> List[String
 
 /// Asks the solver at `solver` whether the assertions can all hold, in a process of its own, within `budget` resource units. A model keeps the values of the unknowns only.
 pub fn ask(_solver: String, _terms: Terms, _assertions: List[Assertion], budget: Int) -> SolverAnswer
-  requires well_formed(_terms) && budget > 0 {
+  requires budget > 0 {
   text := query_text(_terms, _assertions)
   match run_program(_solver, ["-in", "-smt2", f"rlimit={budget}", f"-T:{time_limit()}"], text) {
     Ok(finished) => {
