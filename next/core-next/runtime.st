@@ -487,12 +487,22 @@ pub fn runtime_read_line() -> s64 {
   strata_read_line()
 }
 
+// Tasks (SPEC.md 9, 10.3 to 10.5): the runtime's side is next/runtime/tasks.c. None of these is `blocking`: a wait of the runtime is a park of the running task (9.11), never a call on a helper thread.
+
 extern c fn strata_task_carriers() -> s64
   ensures it >= 1
 
-/// The number of carriers.
+/// The number of carriers (SPEC.md 9.8): fixed when the program starts.
 pub fn runtime_task_carriers() -> s64 {
   strata_task_carriers()
+}
+
+extern c fn strata_task_yield() -> s64
+  ensures it == 0
+
+/// Lets the carrier's other ready tasks run.
+pub fn runtime_task_yield() -> s64 {
+  strata_task_yield()
 }
 
 extern c fn strata_scope_begin() -> s64
@@ -503,123 +513,147 @@ pub fn runtime_scope_begin() -> s64 {
   strata_scope_begin()
 }
 
-extern c blocking fn strata_scope_end(_scope: s64) -> s64
+extern c fn strata_scope_end(_scope: s64) -> s64
+  requires _scope != 0
+  ensures it == 0
 
-/// Waits until every task spawned in a scope has ended, and closes it.
+/// Waits until every task spawned in a scope has ended, and closes it (9.16 `scope_waits`). A park, never a helper thread's call.
 pub fn runtime_scope_end(_scope: s64) -> s64 {
   strata_scope_end(_scope)
 }
 
-extern c fn strata_task_spawn(_scope: s64, _body: s64, _captures: s64, _stack: s64, _placement: s64, _supervised: s64) -> s64
-  requires _scope != 0 && _stack >= 0
+extern c fn strata_task_spawn(_scope: s64, _closure: s64, _result_copy: s64, _result_release: s64, _on_panic: s64, _stack: s64, _placement: s64, _supervised: s64) -> s64
+  requires _closure != 0 && _stack >= 0 && _placement >= -3 && (_supervised == 0 || _supervised == 1)
   ensures it != 0
 
-/// Starts a task in a scope: `body` is the address of its code, `captures` the word of its captured values, `stack` its stack's size in bytes or 0 for the program's, `placement` -1 anywhere, -2 here, -3 a thread of its own, else a carrier's number, `supervised` 1 or 0. Gives the task's handle.
-pub fn runtime_task_spawn(_scope: s64, _body: s64, _captures: s64, _stack: s64, _placement: s64, _supervised: s64) -> s64 {
-  strata_task_spawn(_scope, _body, _captures, _stack, _placement, _supervised)
+/// Starts a task that calls a closure of no parameter, copied for it. `scope` is the scope's handle, or 0 for the innermost one the running task has open. `result_copy` and `result_release` are the routines of the result's type (0 for a plain type); `on_panic` makes a supervised task's `Err` from a message and a trace (0 when it is not supervised); `stack` is the stack's size in bytes or 0 for the program's; `placement` is -1 anywhere, -2 here, -3 a thread of its own, else a carrier's number. Gives the task's handle, good until its scope ends.
+pub fn runtime_task_spawn(_scope: s64, _closure: s64, _result_copy: s64, _result_release: s64, _on_panic: s64, _stack: s64, _placement: s64, _supervised: s64) -> s64 {
+  strata_task_spawn(_scope, _closure, _result_copy, _result_release, _on_panic, _stack, _placement, _supervised)
 }
 
-extern c blocking fn strata_task_await(_task: s64) -> s64
+extern c fn strata_task_await(_task: s64) -> s64
   requires _task != 0
 
-/// Waits for a task and gives its value's word, copied into the waiting task. For a supervised task: 1 when it panicked, else 0, its value or its panic then read with `runtime_task_result`.
+/// Waits for a task: the word of its value, lent by the task's record, which holds it until its scope ends.
 pub fn runtime_task_await(_task: s64) -> s64 {
   strata_task_await(_task)
 }
 
-extern c fn strata_task_result(_task: s64) -> s64
-  requires _task != 0
-
-/// The word of a supervised task's value, or of its panic's message, after `runtime_task_await`.
-pub fn runtime_task_result(_task: s64) -> s64 {
-  strata_task_result(_task)
-}
-
 extern c fn strata_task_cancel(_task: s64) -> s64
   requires _task != 0
+  ensures it == 0
 
-/// Asks a task to stop at its next cancellation point.
+/// Asks a task to stop at its next cancellation point (9.5).
 pub fn runtime_task_cancel(_task: s64) -> s64 {
   strata_task_cancel(_task)
 }
 
-extern c fn strata_channel_new(_capacity: s64) -> s64
-  requires _capacity >= 0
+extern c fn strata_race_begin() -> s64
   ensures it != 0
 
-/// A channel with room for `capacity` values: its handle, held once as a sender and once as a receiver.
-pub fn runtime_channel_new(_capacity: s64) -> s64 {
-  strata_channel_new(_capacity)
+/// Opens the scope of a `race`: its arms are numbered from 0 as they are added.
+pub fn runtime_race_begin() -> s64 {
+  strata_race_begin()
 }
 
-extern c blocking fn strata_channel_send(_channel: s64, _value: s64) -> s64
-  requires _channel != 0
+extern c fn strata_race_deadline(_scope: s64, _at: s64) -> s64
+  requires _scope != 0
+  ensures it == 0
+
+/// Adds an arm that wins at a time of the run's clock.
+pub fn runtime_race_deadline(_scope: s64, _at: s64) -> s64 {
+  strata_race_deadline(_scope, _at)
+}
+
+extern c fn strata_race_wait(_scope: s64) -> s64
+  requires _scope != 0
+  ensures it >= 0
+
+/// The number of the first arm to end. Every other arm was cancelled and has stopped (9.16 `race_waits`).
+pub fn runtime_race_wait(_scope: s64) -> s64 {
+  strata_race_wait(_scope)
+}
+
+extern c fn strata_channel_new(_capacity: s64, _reply: s64) -> s64
+  requires _capacity >= 0 && (_reply == 0 || _reply == 1)
+  ensures it != 0
+
+/// A channel with room for `capacity` values: its sender (a reply when `reply` is 1), held by the caller. Its receiver is `runtime_channel_receiver`'s.
+pub fn runtime_channel_new(_capacity: s64, _reply: s64) -> s64 {
+  strata_channel_new(_capacity, _reply)
+}
+
+extern c fn strata_channel_receiver() -> s64
+  ensures it != 0
+
+/// The receiver of the channel the running task just made, held by the caller.
+pub fn runtime_channel_receiver() -> s64 {
+  strata_channel_receiver()
+}
+
+extern c fn strata_channel_send(_sender: s64, _value: s64, _copy: s64) -> s64
+  requires _sender != 0
   ensures it == 0 || it == 1
 
-/// Waits until a value is taken or there is room: 0 when it was sent, 1 when no receiver is left.
-pub fn runtime_channel_send(_channel: s64, _value: s64) -> s64 {
-  strata_channel_send(_channel, _value)
+/// Waits until a value is taken or there is room: 0 when it was sent, 1 when no receiver is left (9.16 `send_no_receiver`). The value is copied by its type's routine `copy` (0 for a plain type).
+pub fn runtime_channel_send(_sender: s64, _value: s64, _copy: s64) -> s64 {
+  strata_channel_send(_sender, _value, _copy)
 }
 
-extern c blocking fn strata_channel_receive(_channel: s64) -> s64
-  requires _channel != 0
+extern c fn strata_channel_receive(_receiver: s64) -> s64
+  requires _receiver != 0
   ensures it == 0 || it == 1
 
-/// Waits for a value: 1 when one was taken, which `runtime_channel_received` gives, 0 when every sender is closed and nothing is left.
-pub fn runtime_channel_receive(_channel: s64) -> s64 {
-  strata_channel_receive(_channel)
+/// Waits for a value: 1 when one was taken, which `runtime_channel_received` gives; 0 when every sender is closed and nothing is left (9.16 `recv_none`).
+pub fn runtime_channel_receive(_receiver: s64) -> s64 {
+  strata_channel_receive(_receiver)
 }
 
-extern c fn strata_channel_received(_channel: s64) -> s64
-  requires _channel != 0
+extern c fn strata_channel_received() -> s64
 
-/// The word of the value the running task last took from a channel.
-pub fn runtime_channel_received(_channel: s64) -> s64 {
-  strata_channel_received(_channel)
+/// The word of the value the running task just took, held by the caller.
+pub fn runtime_channel_received() -> s64 {
+  strata_channel_received()
 }
 
-extern c fn strata_sender_close(_channel: s64) -> s64
-  requires _channel != 0
+extern c fn strata_sender_close(_sender: s64) -> s64
+  requires _sender != 0
+  ensures it == 0
 
-/// Closes the running task's copy of a channel's sender.
-pub fn runtime_sender_close(_channel: s64) -> s64 {
-  strata_sender_close(_channel)
+/// Closes this holder's copy of a sender.
+pub fn runtime_sender_close(_sender: s64) -> s64 {
+  strata_sender_close(_sender)
 }
 
 extern c fn strata_select_begin() -> s64
+  ensures it == 0
 
-/// Starts a `select` in the running task.
+/// Starts a `select` in the running task: until `runtime_select_wait`, a send or a receive of the task adds an arm, numbered from 0, and is not carried out.
 pub fn runtime_select_begin() -> s64 {
   strata_select_begin()
 }
 
-extern c fn strata_select_receive(_channel: s64) -> s64
-  requires _channel != 0
+extern c fn strata_select_arm(_number: s64) -> s64
+  requires _number >= 0
+  ensures it == 0
 
-/// Adds an arm that receives from a channel: the arm's number, from 0.
-pub fn runtime_select_receive(_channel: s64) -> s64 {
-  strata_select_receive(_channel)
-}
-
-extern c fn strata_select_send(_channel: s64, _value: s64) -> s64
-  requires _channel != 0
-
-/// Adds an arm that sends a value on a channel: the arm's number.
-pub fn runtime_select_send(_channel: s64, _value: s64) -> s64 {
-  strata_select_send(_channel, _value)
+/// Says the arm `number` was just added: a panic when the arm's operation was not one send, one receive or one deadline.
+pub fn runtime_select_arm(_number: s64) -> s64 {
+  strata_select_arm(_number)
 }
 
 extern c fn strata_select_deadline(_at: s64) -> s64
+  ensures it == 0
 
-/// Adds an arm that is ready at a time of its clock, in nanoseconds: the arm's number.
+/// Adds an arm that is ready at a time of the run's clock.
 pub fn runtime_select_deadline(_at: s64) -> s64 {
   strata_select_deadline(_at)
 }
 
-extern c blocking fn strata_select_wait() -> s64
+extern c fn strata_select_wait() -> s64
   ensures it >= 0
 
-/// Waits until an arm is ready and carries its operation out: the arm's number. A receive's value is read with `runtime_channel_received`, its end and a send's outcome with `runtime_select_outcome`.
+/// Waits until an arm is ready and carries out that one's operation, no other's (9.16 `select_one`): the arm's number.
 pub fn runtime_select_wait() -> s64 {
   strata_select_wait()
 }
@@ -632,41 +666,95 @@ pub fn runtime_select_outcome() -> s64 {
   strata_select_outcome()
 }
 
-extern c blocking fn strata_race_wait(_tasks: s64, _count: s64) -> s64
-  requires _count >= 1
-  ensures it >= 0 && it < _count
+extern c fn strata_time_now() -> s64
 
-/// Waits for the first of `count` tasks (their handles at `tasks`) to end, cancels the others and waits until each has stopped: the winner's place.
-pub fn runtime_race_wait(_tasks: s64, _count: s64) -> s64 {
-  strata_race_wait(_tasks, _count)
+/// The run's clock, in nanoseconds.
+pub fn runtime_time_now() -> s64 {
+  strata_time_now()
+}
+
+extern c fn strata_time_sleep(_until: s64) -> s64
+  ensures it == 0
+
+/// Waits until a time of the run's clock.
+pub fn runtime_time_sleep(_until: s64) -> s64 {
+  strata_time_sleep(_until)
+}
+
+extern c fn strata_time_virtual() -> s64
+  ensures it == 0
+
+/// Makes the run's clock virtual (9.7): it moves to the next deadline only when every task waits.
+pub fn runtime_time_virtual() -> s64 {
+  strata_time_virtual()
 }
 
 extern c fn strata_arena_begin() -> s64
   ensures it != 0
 
-/// Opens an arena in the running task: what is made until its end goes into it.
+/// Opens an arena in the running task (10.3): what the task makes until its end goes to a heap of its own.
 pub fn runtime_arena_begin() -> s64 {
   strata_arena_begin()
 }
 
-extern c fn strata_arena_end(_arena: s64, _result: s64) -> s64
+extern c fn strata_arena_copy(_arena: s64, _value: s64, _copy: s64) -> s64
   requires _arena != 0
 
-/// Ends an arena: its result's word copied out, and its region freed.
-pub fn runtime_arena_end(_arena: s64, _result: s64) -> s64 {
-  strata_arena_end(_arena, _result)
+/// A value copied to the heap around an arena, held by the caller: how a value leaves (10.8 `arenas_closed`).
+pub fn runtime_arena_copy(_arena: s64, _value: s64, _copy: s64) -> s64 {
+  strata_arena_copy(_arena, _value, _copy)
 }
 
-extern c fn strata_freeze(_value: s64) -> s64
+extern c fn strata_arena_end(_arena: s64) -> s64
+  requires _arena != 0
+  ensures it == 0
 
-/// A value's word copied once into a frozen region: the frozen word.
-pub fn runtime_freeze(_value: s64) -> s64 {
-  strata_freeze(_value)
+/// Frees an arena's heap. Nothing outside points into it.
+pub fn runtime_arena_end(_arena: s64) -> s64 {
+  strata_arena_end(_arena)
 }
 
-extern c fn strata_frozen_end(_value: s64) -> s64
+extern c fn strata_freeze(_value: s64, _copy: s64) -> s64
+  ensures it != 0
 
-/// Frees the frozen region of a frozen word.
-pub fn runtime_frozen_end(_value: s64) -> s64 {
-  strata_frozen_end(_value)
+/// Copies a value once into a frozen region, a block reached twice once (10.4): the region.
+pub fn runtime_freeze(_value: s64, _copy: s64) -> s64 {
+  strata_freeze(_value, _copy)
 }
+
+extern c fn strata_frozen_value(_region: s64) -> s64
+  requires _region != 0
+
+/// A frozen region's value: its blocks are never counted, and any task may read them.
+pub fn runtime_frozen_value(_region: s64) -> s64 {
+  strata_frozen_value(_region)
+}
+
+extern c fn strata_frozen_end(_region: s64) -> s64
+  requires _region != 0
+  ensures it == 0
+
+/// Frees a frozen region.
+pub fn runtime_frozen_end(_region: s64) -> s64 {
+  strata_frozen_end(_region)
+}
+
+extern c fn strata_blocking_call(_function: s64, _arguments: s64, _count: s64) -> s64
+  requires _function != 0 && _count >= 0 && _count <= 8
+
+/// Calls a C function with the `count` words at `arguments` on a helper thread while the running task is parked (9.13, 9.16 `blocking_frees_carrier`): its result.
+pub fn runtime_blocking_call(_function: s64, _arguments: s64, _count: s64) -> s64 {
+  strata_blocking_call(_function, _arguments, _count)
+}
+
+extern c fn strata_descriptor_wait(_descriptor: s64, _writing: s64, _until: s64) -> s64
+  requires _descriptor >= 0 && (_writing == 0 || _writing == 1)
+  ensures it == 0 || it == 1
+
+/// Waits until a descriptor can be read, or written, or until a time (-1: no time): 1 when it is ready, 0 when the time passed.
+pub fn runtime_descriptor_wait(_descriptor: s64, _writing: s64, _until: s64) -> s64 {
+  strata_descriptor_wait(_descriptor, _writing, _until)
+}
+
+/// The address of the routine that copies a value of a type for another task (SPEC.md 9.6), or 0 for a type whose values are plain words. The backend gives its code from the type of `value`.
+pub fn copy_routine_of[T](_value: T) -> s64 { ?primitive }

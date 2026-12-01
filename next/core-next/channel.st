@@ -1,15 +1,15 @@
-//! Channels (SPEC.md 9.3, 12.8), over the runtime's channels.
+//! Channels (SPEC.md 9.3, 12.8), over the runtime's channels. An end is a block the runtime makes: a copy for another task is another holder, and the last place to let go of an end closes it.
 
-use runtime.{word_of, value_of, int_word, runtime_channel_new, runtime_channel_send, runtime_channel_receive, runtime_channel_received, runtime_sender_close}
+use runtime.{word_of, owned_of, int_word, copy_routine_of, runtime_channel_new, runtime_channel_receiver, runtime_channel_send, runtime_channel_receive, runtime_channel_received, runtime_sender_close}
 
 /// The end of a channel that sends. It is a `Resource`: whoever holds one closes it.
-pub type Sender[T] = { channel: s64 }
+pub type Sender[T] = ?primitive
 
 /// The end of a channel that receives.
-pub type Receiver[T] = { channel: s64 }
+pub type Receiver[T] = ?primitive
 
 /// A sender for one answer. It carries no duty to close.
-pub type Reply[T] = { channel: s64 }
+pub type Reply[T] = ?primitive
 
 /// What `send` gives once no copy of the receiver is left.
 pub type ChannelEnded =
@@ -20,14 +20,22 @@ pub type Deadline = { pub at: s64 }
 
 /// A channel's two ends. With no capacity a `send` waits until a `recv` takes the value.
 pub fn channel[T](capacity: Natural = 0) -> (Sender[T], Receiver[T]) {
-  made := runtime_channel_new(int_word(capacity))
-  (Sender { channel: made }, Receiver { channel: made })
+  sender: Sender[T] = owned_of(runtime_channel_new(int_word(capacity), 0))
+  receiver: Receiver[T] = owned_of(runtime_channel_receiver())
+  (sender, receiver)
+}
+
+/// A channel for one answer: the `Reply` a request carries, and the receiver its asker keeps.
+pub fn reply_channel[T]() -> (Reply[T], Receiver[T]) {
+  reply: Reply[T] = owned_of(runtime_channel_new(1, 1))
+  receiver: Receiver[T] = owned_of(runtime_channel_receiver())
+  (reply, receiver)
 }
 
 impl[T] Sender[T] {
   /// Waits until the value is taken or there is room. `Err(NoReceiver)` once every copy of the receiver is gone.
   pub fn send(self, _value: T) -> Result[(), NoReceiver] {
-    if runtime_channel_send(self.channel, word_of(_value)) == 0 {
+    if runtime_channel_send(word_of(self), word_of(_value), copy_routine_of(_value)) == 0 {
       Ok(())
     } else {
       Err(NoReceiver)
@@ -37,15 +45,15 @@ impl[T] Sender[T] {
 
 impl[T] Resource for Sender[T] {
   fn close(self) {
-    _ := runtime_sender_close(self.channel)
+    _ := runtime_sender_close(word_of(self))
   }
 }
 
 impl[T] Receiver[T] {
   /// Waits for a value. `None` once every copy of the sender is closed and nothing is left.
   pub fn recv(self) -> Option[T] {
-    if runtime_channel_receive(self.channel) == 1 {
-      Some(value_of(runtime_channel_received(self.channel)))
+    if runtime_channel_receive(word_of(self)) == 1 {
+      Some(owned_of(runtime_channel_received()))
     } else {
       None
     }
@@ -59,9 +67,8 @@ impl[T] Iterator[T] for Receiver[T] {
 }
 
 impl[T] Reply[T] {
-  /// Gives the one answer. It takes the `Reply`: a second answer is a use after a move.
+  /// Gives the one answer. It takes the `Reply`: a second answer is a use after a move. An answer to an asker that has gone is dropped.
   pub fn send(self, _value: T) {
-    _ := runtime_channel_send(self.channel, word_of(_value))
-    _ := runtime_sender_close(self.channel)
+    _ := runtime_channel_send(word_of(self), word_of(_value), copy_routine_of(_value))
   }
 }

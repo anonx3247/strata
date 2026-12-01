@@ -66,7 +66,7 @@ seeds() {
   build test-plain
   local count=${SEEDS:-200}
   # with the virtual clock nothing waits on real time: each seed must replay the same schedule
-  for test in spawn_await pipeline supervised stress memory_regions virtual_clock; do
+  for test in spawn_await pipeline stress memory_regions virtual_clock; do
     for seed in $(seq 1 "$count"); do
       check "seed-$test" test-plain "$test" STRATA_SEED=$seed STRATA_VIRTUAL_CLOCK=1 ORDER=1 STRATA_SCHEDULE=1
       cat "$out/seed-$test.out" "$out/seed-$test.err" > "$out/seed-$test.first"
@@ -75,7 +75,7 @@ seeds() {
     done
   done
   # a task that never waits holds a virtual clock still: these run on the real one, seeded, without the replay
-  for test in race select; do
+  for test in race select supervised; do
     for seed in $(seq 1 $((count / 10 + 1))); do check "seed-$test" test-plain "$test" STRATA_SEED=$seed; done
   done
   echo "seeds: $count each"

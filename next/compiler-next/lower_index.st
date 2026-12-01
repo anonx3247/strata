@@ -12,7 +12,7 @@ pub type Entry =
   /// A function the backend gives the code of, by the name core declares it with: `word_of`, or `Add.s64.add` for an impl's method (trait, type, method; a conversion's is `Conversion.u8.s8.Result`: from, to, and what it gives).
   | PrimitiveEntry { pub name: String }
   /// A C function of the runtime, by its symbol.
-  | ForeignEntry { pub symbol: String, pub parameters: Int }
+  | ForeignEntry { pub symbol: String, pub parameters: Int, pub waits: Bool }
   /// A trait's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
   | TraitMethodEntry { pub implemented: Key, pub name: String, pub home: Home, pub has_body: Bool }
   /// A type definition. Its values hold `tag` when it is a record, a tuple or `distinct`.
@@ -112,9 +112,9 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
     Test { parameters, body } => {
       add_function(mut _index, _path, key, name, parameters, Some(body), Home { module: _path, top: _definition, method: 0 })
     },
-    Extern { parameters, .. } => {
+    Extern { parameters, _blocking: is_blocking, .. } => {
       mut _index.named.insert(qualified, key)
-      mut _index.entries.insert(key_text(key), ForeignEntry { symbol: name, parameters: parameters.len() })
+      mut _index.entries.insert(key_text(key), ForeignEntry { symbol: name, parameters: parameters.len(), waits: is_blocking })
     },
     TypeDefinition { value, .. } => {
       mut _index.named.insert(qualified, key)
