@@ -1,0 +1,4 @@
+supervised: the child gave up
+supervised gives -1, sibling gives 8
+supervised: the stack is too deep
+overflow gives -1

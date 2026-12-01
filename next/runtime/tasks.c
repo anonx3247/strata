@@ -120,6 +120,7 @@
 #ifdef STRATA_ASAN
 void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, size_t size);
 void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old, size_t *size_old);
+void __asan_unpoison_memory_region(void const volatile *address, size_t size);
 #endif
 #ifdef STRATA_TSAN
 void *__tsan_get_current_fiber(void);
@@ -131,6 +132,7 @@ void __tsan_switch_to_fiber(void *fiber, unsigned flags);
 // ---- switching (9.10): the registers a call must keep, saved on the stack being left ----
 
 void strata_switch(void **from, void *to);
+word strata_time_now(void);
 void strata_boot(void);
 
 #if defined(__APPLE__)
@@ -332,6 +334,7 @@ struct Task {
   int refs;
   int64_t deadline;
   int timer_at;
+  int timer_wanted;  // its park waits on a real timer: set by the task under its carrier's lock
   int timed_out;
   int in_virtual;
   const char *waits_on;
@@ -417,6 +420,9 @@ static size_t page_size, task_stack_size;
 static int seeded;
 static uint64_t seed_state, seed_given;
 static int ticker_started;
+static uint64_t schedule_hash = 1469598103934665603ull;  // under a seed: the order tasks ran in
+
+static void report_schedule(void) { fprintf(stderr, "schedule: %016llx\n", (unsigned long long)schedule_hash); }
 static int copies_on, stalls_on;
 static __thread Carrier *this_carrier;
 
@@ -544,7 +550,14 @@ static size_t stack_size_given(void) {
 
 // A mapping of a guard page and `size` bytes above it.
 static char *stack_new(Carrier *c, size_t size) {
-  if (size == task_stack_size && c && c->stack_count > 0) return c->stacks[--c->stack_count];
+  if (size == task_stack_size && c && c->stack_count > 0) {
+    char *kept = c->stacks[--c->stack_count];
+#ifdef STRATA_ASAN
+    // the frames of the task that ended on it never returned: their marks go
+    __asan_unpoison_memory_region(kept + page_size, size);
+#endif
+    return kept;
+  }
   int flags = MAP_PRIVATE | MAP_ANON;
 #ifdef MAP_NORESERVE
   flags |= MAP_NORESERVE;
@@ -668,7 +681,7 @@ static void settle(Carrier *c, Task *task) {
       ready_push(c, task);
     } else {
       task->state = PARKED;
-      if (task->deadline >= 0 && !task->in_virtual) timer_add(c, task);
+      if (task->timer_wanted) timer_add(c, task);
     }
     pthread_mutex_unlock(&c->lock);
   } else if (task->state == YIELDING) {
@@ -733,6 +746,7 @@ static void carrier_loop(void *given) {
     n->outside = task->outside;
     __atomic_store_n(&c->current, task, __ATOMIC_RELAXED);
     __atomic_add_fetch(&c->switches, 1, __ATOMIC_RELAXED);
+    if (seeded && !c->own) schedule_hash = (schedule_hash ^ (uint64_t)task->id) * 1099511628211ull;
 #ifdef STRATA_TSAN
     __tsan_switch_to_fiber(task->fiber, 0);
 #endif
@@ -874,6 +888,7 @@ static void park(Task *me, pthread_mutex_t **locks, int count, int run_held, int
   }
   me->state = PARKING;
   me->deadline = deadline;
+  me->timer_wanted = deadline >= 0 && !on_virtual;
   me->timed_out = 0;
   me->waits_on = what;
   me->waits_channel = on;
@@ -927,21 +942,10 @@ static void describe_wait(Task *task) {
     if (outer <= frame) break;
     frame = outer;
   }
-  char text[2048];
-  size_t length = 0;
-  text[0] = 0;
-  int listed = 0;
-  for (int at = 0; at < count && listed < 3; at++) {
-    Dl_info info;
-    if (!dladdr(frames[at], &info) || !info.dli_sname) continue;
-    if (strncmp(info.dli_sname, "strata_", 7) == 0 || strncmp(info.dli_sname, "core.", 5) == 0 || strncmp(info.dli_sname, "std.", 4) == 0) continue;
-    if (strcmp(info.dli_sname, "main") == 0 || strcmp(info.dli_sname, "start") == 0) break;
-    int put = snprintf(text + length, sizeof text - length, "%s%s", listed ? ", called by " : ", in ", info.dli_sname);
-    if (put < 0 || (size_t)put >= sizeof text - length) break;
-    length += (size_t)put;
-    listed++;
-  }
-  fprintf(stderr, "%s\n", text);
+  const char *names[3];
+  int found = program_frames(frames, count, names, 3);
+  for (int at = 0; at < found; at++) fprintf(stderr, "%s%s", at ? ", called by " : ", in ", names[at]);
+  fprintf(stderr, "\n");
 }
 
 // Every task of the run waits on something that cannot end on its own (under
@@ -975,15 +979,9 @@ static void stuck_run(void) {
         fprintf(stderr, "  task %lld%s waits on %s", (long long)task->id, task->spawn_site ? "" : " (the program's first)", task->waits_on);
         if (task->waits_channel) fprintf(stderr, " of a channel with %lld sender cop%s left", (long long)task->waits_channel->senders, task->waits_channel->senders == 1 ? "y" : "ies");
         void *frames[32];
-        int count = backtrace(frames, 32), listed = 0;
-        for (int at = 0; at < count && listed < 3; at++) {
-          Dl_info info;
-          if (!dladdr(frames[at], &info) || !info.dli_sname) continue;
-          if (strncmp(info.dli_sname, "strata_", 7) == 0 || strncmp(info.dli_sname, "core.", 5) == 0 || strncmp(info.dli_sname, "std.", 4) == 0) continue;
-          if (strcmp(info.dli_sname, "main") == 0 || strcmp(info.dli_sname, "start") == 0) break;
-          fprintf(stderr, "%s%s", listed ? ", called by " : ", in ", info.dli_sname);
-          listed++;
-        }
+        const char *names[3];
+        int found = program_frames(frames, backtrace(frames, 32), names, 3);
+        for (int at = 0; at < found; at++) fprintf(stderr, "%s%s", at ? ", called by " : ", in ", names[at]);
         fprintf(stderr, "\n");
       } else {
         describe_wait(task);
@@ -1082,14 +1080,8 @@ static pthread_mutex_t report_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // The name of the first routine among `frames` that is the program's own.
 static void place_of(void **frames, int count, char *place, size_t room) {
-  snprintf(place, room, "?");
-  for (int at = 0; at < count; at++) {
-    Dl_info info;
-    if (!dladdr(frames[at], &info) || !info.dli_sname) continue;
-    if (strncmp(info.dli_sname, "strata_", 7) == 0 || strncmp(info.dli_sname, "core.", 5) == 0) continue;
-    snprintf(place, room, "%s", info.dli_sname);
-    return;
-  }
+  const char *names[1];
+  snprintf(place, room, "%s", program_frames(frames, count, names, 1) ? names[0] : "?");
 }
 
 static void stall_note(Carrier *c, int64_t steps) {
@@ -2188,21 +2180,31 @@ static void outside_call(void (*work)(void *), void *argument) {
 }
 
 typedef struct {
-  word (*function)(word, word, word, word, word, word, word, word);
+  word function;
   word *arguments;
   word count, result;
 } Blocking;
 
+// Calls the function with as many words as it takes.
 static void blocking_work(void *given) {
   Blocking *call = given;
-  word a[8] = {0};
-  for (word at = 0; at < call->count && at < 8; at++) a[at] = call->arguments[at];
-  call->result = call->function(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+  word *a = call->arguments;
+  switch (call->count) {
+    case 0: call->result = ((word (*)(void))call->function)(); break;
+    case 1: call->result = ((word (*)(word))call->function)(a[0]); break;
+    case 2: call->result = ((word (*)(word, word))call->function)(a[0], a[1]); break;
+    case 3: call->result = ((word (*)(word, word, word))call->function)(a[0], a[1], a[2]); break;
+    case 4: call->result = ((word (*)(word, word, word, word))call->function)(a[0], a[1], a[2], a[3]); break;
+    case 5: call->result = ((word (*)(word, word, word, word, word))call->function)(a[0], a[1], a[2], a[3], a[4]); break;
+    case 6: call->result = ((word (*)(word, word, word, word, word, word))call->function)(a[0], a[1], a[2], a[3], a[4], a[5]); break;
+    case 7: call->result = ((word (*)(word, word, word, word, word, word, word))call->function)(a[0], a[1], a[2], a[3], a[4], a[5], a[6]); break;
+    default: call->result = ((word (*)(word, word, word, word, word, word, word, word))call->function)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]); break;
+  }
 }
 
 word strata_blocking_call(word function, word arguments, word count) {
   if (count > 8) fail("a blocking call with more than 8 arguments");
-  Blocking call = {.function = (word (*)(word, word, word, word, word, word, word, word))function, .arguments = (word *)arguments, .count = count};
+  Blocking call = {.function = function, .arguments = (word *)arguments, .count = count};
   outside_call(blocking_work, &call);
   Task *me = me_now();
   if (me && cancelled(me)) task_stop(me);
@@ -2319,6 +2321,7 @@ static void tasks_start(void) {
     if (!seed_state) seed_state = 1;
     cores = 1;
     strata_attention = 1;
+    if (getenv("STRATA_SCHEDULE")) atexit(report_schedule);
   }
   if (getenv("STRATA_VIRTUAL_CLOCK")) run.virtual_clock = 1;
   if (getenv("STRATA_COPIES")) {

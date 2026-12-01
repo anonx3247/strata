@@ -153,17 +153,40 @@ void strata_start(int argc, char **argv) {
 
 #include <dlfcn.h>
 
+// Whether a routine is the runtime's own, left out of a trace.
+static int runtime_routine(const char *name) {
+  static const char *const own[] = {"print_trace", "trace_text", "program_frames", "task_panic", "fail", "park", "switch_out", "arms_wait", "stuck_run", "describe_wait", "scope_drain", "outside_call", "yield_now", "task_stop", "message_of", "on_fault", "overflow_landing", "_sigtramp", NULL};
+  if (strncmp(name, "strata_", 7) == 0 || strncmp(name, "strata.", 7) == 0 || strncmp(name, "core.", 5) == 0) return 1;
+  for (int at = 0; own[at]; at++) {
+    if (strcmp(name, own[at]) == 0) return 1;
+  }
+  return 0;
+}
+
+// The names of the program's own routines among `frames`, the innermost first, up to the program's or the task's start: how many were put in `names`.
+static int program_frames(void **frames, int count, const char **names, int room) {
+  int found = 0;
+  for (int at = 0; at < count && found < room; at++) {
+    Dl_info info;
+    // a return address: the call is the instruction before it, in the same routine
+    if (!dladdr((char *)frames[at] - 1, &info) || !info.dli_sname) continue;
+    const char *name = info.dli_sname;
+    if (strcmp(name, "main") == 0 || strcmp(name, "start") == 0 || strcmp(name, "task_main") == 0 || strcmp(name, "strata_boot") == 0) break;
+    if (runtime_routine(name)) continue;
+    names[found++] = name;
+  }
+  return found;
+}
+
 // The calls that led here, the innermost first, by the names of their
-// routines: the runtime's own are left out.
+// routines, one a line.
 static size_t trace_text(char *text, size_t room, void **frames, int count) {
+  const char *names[48];
+  int found = program_frames(frames, count, names, 48);
   size_t length = 0;
   text[0] = 0;
-  for (int at = 0; at < count; at++) {
-    Dl_info info;
-    if (!dladdr(frames[at], &info) || !info.dli_sname) continue;
-    if (strncmp(info.dli_sname, "strata_", 7) == 0 || strncmp(info.dli_sname, "strata.", 7) == 0) continue;
-    if (strcmp(info.dli_sname, "main") == 0 || strcmp(info.dli_sname, "start") == 0) break;
-    int put = snprintf(text + length, room - length, "  in %s\n", info.dli_sname);
+  for (int at = 0; at < found; at++) {
+    int put = snprintf(text + length, room - length, "  in %s\n", names[at]);
     if (put < 0 || (size_t)put >= room - length) break;
     length += (size_t)put;
   }
@@ -399,7 +422,7 @@ word strata_allocate(word words) {
       heap->free_lists[size] = (word *)block[0];
       memset(block, 0, size * 8);
     } else {
-      if (heap->chunk_at + size + 2 > heap->chunk_end) {
+      if ((size_t)(heap->chunk_end - heap->chunk_at) < size + 2) {
         size_t room = heap->chunk_words;
         if (heap->chunk_words < CHUNK_WORDS) heap->chunk_words *= 2;
         word *chunk = calloc(room, 8);
@@ -567,13 +590,10 @@ word strata_drop_closure(word value) {
   return strata_free_last(value);
 }
 
-// One place fewer holds a value, by its type's release routine: what compiled code does at a `Drop`.
+// One place fewer holds a value, by its type's release routine (0: a plain type, nothing to do): what compiled code does at a `Drop`.
 static void drop_by(word value, word release) {
-  if (!is_block(value)) return;
-  word *count = (word *)value - 1;
-  if (*count > 1) --*count;
-  else if (release) ((word (*)(word))release)(value);
-  else strata_drop(value);
+  if (!release || !is_block(value)) return;
+  ((word (*)(word))release)(value);
 }
 
 // A block of its own with the words of another, held once.
