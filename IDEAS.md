@@ -310,6 +310,25 @@ fn start_cache(s: Scope) -> Cache {
 - Cost: one message hop per access on the green scheduler; batched requests or snapshots where that is too much. (user asked for the sketch, 2026-11-27; REBUILD.md L3)
 ## Tools
 
+### Structure-aware views and automatic generalization (user, 2026-12-01)
+Code that is the same shape copied over and over costs a reader time, and agents in particular write it without building the abstraction above it. Example: `map_statement`, one arm per member of `Statement`, each applying `through`, `through_all`, `through_optional` or `through_pattern` by field type, with one arm (`Calc`) that differs; and three `through_X_identity` laws that are one law and one proof over `(X, T)`.
+- **Finding the shape: anti-unification.** Sibling nodes (a `match`'s arms, a module's definitions, a block's statements) are hashed with names, literals and keys left out. Siblings whose hashes are equal or close give a template with holes, plus what fills each hole per instance. This runs on stored trees, comparing node tags and keys, never text.
+- **Generalize, in this order** (`strata fix --generalize`, offered from **two** alike instances; also suggested by `check`):
+  1. **a generic** with a bound, when the shape is the same over different types (the three laws become `law through_identity[T: Children](…)`, proven once). Easiest to reason about, so suggested first;
+  2. **a derive**, when the holes are a function of each member's or field's type (`map_statement` is `derive Children for Statement`). The derive's `comptime fn derived(T: Type) -> Impl` walks `T.members` and their `fields`. A method that has a usual implementation should have a derive for it;
+  3. **data and a loop**, when the holes are arbitrary constants (a table of codes and messages);
+  4. otherwise nothing: the view folds it.
+- **Safe by construction.** `fix` expands the suggested generic or `comptime` code and offers the rewrite only if the result is the stored tree again, exceptions kept as written. Behaviour can't change, and no proof is needed. It is shown as a diff and never applied on its own. Running it after an agent's work is automatic refactoring: the copies collapse into the abstraction it didn't write.
+- **Derive with exceptions.** `derive Children for Statement { Calc { first, steps } => … }`: the derive fills in the members not written by hand. (Alternative: a hook method the derive calls.)
+- **Exceptions stay visible.** Every abstraction hides its exceptions behind a promise, so bugs wait in them until someone inspects all the cases. To answer this, the tools mark where a call reaches something unusual: a call whose impl isn't the derived or usual one (`Calc`'s hand-written case, an impl that overrides a default, an impl unlike the other impls of its trait) is coloured differently. A reader sees "this one is different", and looks into it or moves on. `view` on a derive lists its exceptions; `refs` on a method can filter to unusual impls.
+- **Folded views** for code that shouldn't be generated (tests, proofs that only look alike, one-off code): `view` shows a group once, as its template plus a table of the fillings, with the outlier written in full; a reader setting `fold_similar`, `--unfold` to see the code as stored. **Diffs** fold by default: the same edit to 12 arms is shown once, as the before and after template, with the arms that differ in full.
+- **Writing through the template**: `edit` on a folded view changes the template, so every instance gets the change, in one `edit`.
+- Laws to keep: `unfold(fold(t)) == t`; an edit to the template equals the same edit to each instance; a `--generalize` rewrite expands back to the stored tree.
+- Open:
+  - the threshold for a group (how much of each member the template must cover);
+  - siblings only, or across modules (closer to a search);
+  - how the unusual mark shows outside a terminal (`--json`, the editor).
+
 ### Fuzzy pickers for people at a terminal (user, 2026-11-28; for the lab)
 Commands given no target, at a terminal, open a fuzzy picker; with a target, or not at a terminal (agents, scripts), they behave as now.
 - `strata` writes candidates as lines (`module.name  kind  first doc line`) and runs `fzf` with a preview of `strata view` on the highlighted line. fzf isn't shipped: without it on the PATH, a numbered list (or, later, our own matcher in Strata).
