@@ -8,7 +8,6 @@
 What a build leaves out:
 
 - A plain `next build` through the lab backend leaves out a test that reaches the outside world (the tests that read the samples).
-- `next test` without `--backend llvm`, `next emit` and `next dump` go through the lab backend and `next/core`; `next build --backend llvm` goes with `next/core-next` and `next/std-next`.
 
 Left from the lab's modules when the `.st` files became the source: the laws' `decreases` clauses (a law has none in SPEC.md 2.3), and the lab proofs of the laws the lab's prover had proven (the laws are stated here, with their proof holes; `verify` is not built yet).
 

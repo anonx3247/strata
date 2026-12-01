@@ -1,4 +1,4 @@
-//! The `next` command: checks a package of the new language, prints it as lab code, builds and runs it through the lab's `strata`, runs its tests, and writes its stored form.
+//! The `next` command: checks a package of the new language, builds and runs it through LLVM, runs its tests, proves it, and writes its stored form.
 
 use core.interim.{
   print_line,
@@ -6,11 +6,8 @@ use core.interim.{
   write_file,
   arguments,
   run_program,
-  run_program_in,
   environment_variable,
-  remove_file,
   make_folder,
-  file_exists,
   is_folder,
 }
 
@@ -24,8 +21,6 @@ use parse.{parse_module}
 
 use elaborate.{elaborate_package}
 
-use lab_backend.{emit, emit_tests}
-
 use backend.{build_llvm, build_tests_llvm}
 
 use verify_command.{verify_packages}
@@ -38,9 +33,7 @@ type Options = {
   output: Option[String],
   core: Option[String],
   std: Option[String],
-  /// `llvm` builds through the mid-level IR, LLVM and the C runtime; anything else through the lab backend.
-  backend: String,
-  /// The C runtime's source, for the LLVM backend.
+  /// The C runtime's source.
   runtime: Option[String],
   filter: String,
   /// Tests left out of a run: those whose names hold one of these.
@@ -62,17 +55,11 @@ fn main() -> Int {
   if options.command == "check" {
     return 0
   }
-  if options.command == "test" && options.backend == "llvm" {
-    return run_tests_llvm(options, loaded)
-  }
   if options.command == "test" {
     return run_tests(options, loaded)
   }
   if options.command == "verify" {
     return verify_packages(loaded.packages, options.folder, options.rest)
-  }
-  if options.backend == "llvm" && options.command != "dump" && options.command != "emit" {
-    return build_through_llvm(options, loaded)
   }
   if options.command == "dump" {
     return match write_file(options.output or "stored.txt", debug(loaded.packages)) {
@@ -80,53 +67,14 @@ fn main() -> Int {
       Err(problem) => failed([problem]),
     }
   }
-  text := lab_text(loaded) except messages {
-    return failed(messages)
-  }
-  if options.command == "emit" {
-    return match options.output {
-      Some(output) => match write_file(output, text) {
-        Ok(_) => 0,
-        Err(problem) => failed([problem]),
-      },
-      None => {
-        print_line(text)
-        0
-      },
-    }
-  }
-  if options.command != "build" && options.command != "run" {
-    return failed(["next: no command `" + options.command + "`", usage()])
-  }
-  output := options.output or {
-    match make_folder(options.folder + "/.next") {
-      Ok(_) => (),
-      Err(problem) => return failed([problem]),
-    }
-    options.folder + "/.next/program"
-  }
-  match build_lab(text, output) {
-    Ok(_) => (),
-    Err(messages) => return failed(messages),
-  }
-  if options.command == "build" {
-    return 0
-  }
-  match run_program(program_path(output), options.rest, "") {
-    Ok(finished) => {
-      print_lines(finished.1)
-      print_error_lines(finished.2)
-      exit_code(Int(finished.0))
-    },
-    Err(problem) => failed([program_path(output) + ": " + problem]),
-  }
+  build_and_run(options, loaded)
 }
 
-/// `next test FOLDER [FILTER]` through the LLVM backend: one program of the
+/// `next test FOLDER [FILTER]`: one program of the
 /// package's tests, run once for each test whose name holds FILTER; each
 /// test's name, the first line of its description, and `ok` or `failed`
 /// (with what the failed run printed). The exit code is 1 when a test failed.
-fn run_tests_llvm(_options: Options, _loaded: Loaded) -> Int {
+fn run_tests(_options: Options, _loaded: Loaded) -> Int {
   match make_folder(_options.folder + "/.next") {
     Ok(_) => (),
     Err(problem) => return failed([problem]),
@@ -185,10 +133,10 @@ fn run_tests_llvm(_options: Options, _loaded: Loaded) -> Int {
   }
 }
 
-/// `build` and `run` through the LLVM backend: the executable `output`, beside its LLVM IR `output.ll`.
-fn build_through_llvm(_options: Options, _loaded: Loaded) -> Int {
+/// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`.
+fn build_and_run(_options: Options, _loaded: Loaded) -> Int {
   if _options.command != "build" && _options.command != "run" {
-    return failed(["next: no command `" + _options.command + "` with the LLVM backend", usage()])
+    return failed(["next: no command `" + _options.command + "`", usage()])
   }
   output := _options.output or {
     match make_folder(_options.folder + "/.next") {
@@ -264,7 +212,6 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   mut output: Option[String] = None
   mut core: Option[String] = None
   mut std: Option[String] = None
-  mut backend := "lab"
   mut runtime: Option[String] = None
   mut filter := ""
   mut filtered := false
@@ -288,7 +235,9 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
       mut skip.push(argument)
       expecting = ""
     } else if expecting == "--backend" {
-      backend = argument
+      if argument != "llvm" {
+        return Err("the one backend is `llvm`, not `" + argument + "`")
+      }
       expecting = ""
     } else if expecting == "--runtime" {
       runtime = Some(argument)
@@ -321,7 +270,7 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   if command == "" || folder == "" {
     return Err("a command and a folder are needed")
   }
-  Ok(Options { command, folder, output, core, std, backend, runtime, filter, skip, rest })
+  Ok(Options { command, folder, output, core, std, runtime, filter, skip, rest })
 }
 
 /// Prints the messages on standard error; the exit code of a failure.
@@ -335,12 +284,11 @@ fn failed(_messages: List[String]) -> Int {
 fn usage() -> String {
   join(
     [
-      "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--std FOLDER] [--backend llvm] [-- ARGUMENTS]",
+      "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--std FOLDER] [-- ARGUMENTS]",
       "",
       "  check FOLDER            read the package in FOLDER (every .st file is a module, strata.toml names it),",
       "                          and print its problems as path:line:column: message",
-      "  emit FOLDER -o OUT.st   write the program as lab source text",
-      "  build FOLDER -o EXE     build an executable, through the lab's strata",
+      "  build FOLDER -o EXE     build an executable through LLVM and the C runtime (beside it EXE.ll, its LLVM text)",
       "  run FOLDER -- ARGS      build, then run with ARGS",
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",
@@ -349,12 +297,11 @@ fn usage() -> String {
       "                          prove the package's obligations, or those of the definitions SELECTOR names: a line",
       "                          for each with its verdict and rung, then the count for each verdict",
       "",
-      "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
-      "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
+      "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core-next)",
+      "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std-next` beside core); left out when it is not there",
       "  --skip NAME             with `test`: leave out the tests whose names hold NAME (may be given several times)",
-      "  --backend llvm          build through the mid-level IR, LLVM and the C runtime (with the core next/core-next)",
+      "  --backend llvm          the one backend, accepted for the scripts of older compilers",
       "  --runtime FILE          the C runtime's source (default: $NEXT_RUNTIME, else next/runtime/runtime.c)",
-      "  The lab's strata is $NEXT_LAB_STRATA, else `strata`.",
     ],
     "\n",
   )
@@ -363,7 +310,7 @@ fn usage() -> String {
 /// Reads and stores core, then std when its folder is there, then the
 /// program's package against them.
 fn load(_options: Options) -> Result[Loaded, List[String]] {
-  core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core" }
+  core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core-next" }
   core_source := read_package(core_folder, Some("core")) except problem {
     return Err([problem])
   }
@@ -374,7 +321,7 @@ fn load(_options: Options) -> Result[Loaded, List[String]] {
     return Ok(Loaded { sources, packages })
   }
   std_folder := _options.std or {
-    environment_variable("NEXT_STD") or beside(core_folder, "std")
+    environment_variable("NEXT_STD") or beside(core_folder, "std-next")
   }
   if is_folder(std_folder) {
     std_source := read_package(std_folder, Some("std")) except problem {
@@ -415,136 +362,6 @@ fn name_start(_path: String) -> Int {
     i += 1
   }
   start
-}
-
-/// `next test FOLDER [FILTER]`: builds a program of the package's tests,
-/// runs it once for each test whose name holds FILTER, and prints each
-/// test's name, the first line of its description, and `ok` or `failed`
-/// (with what the failed run printed). The exit code is 1 when a test
-/// failed.
-fn run_tests(_options: Options, _loaded: Loaded) -> Int {
-  tests := emit_tests(_loaded.packages, _options.filter) except problems {
-    return failed(problem_messages(_loaded, problems))
-  }
-  match make_folder(_options.folder + "/.next") {
-    Ok(_) => (),
-    Err(problem) => return failed([problem]),
-  }
-  output := _options.output or { _options.folder + "/.next/tests" }
-  match build_lab(tests.text, output) {
-    Ok(_) => (),
-    Err(messages) => return failed(messages),
-  }
-  mut passed := 0
-  mut failures := 0
-  mut position := 0
-  for case in tests.tests {
-    title := match get(case.description, 0) {
-      Some(line) => case.name + ": " + line,
-      None => case.name,
-    }
-    match run_program(program_path(output), [Display.text(position)], "") {
-      Ok(finished) => if finished.0 == 0 {
-        passed += 1
-        print_line("ok      " + title)
-      } else {
-        failures += 1
-        print_line("failed  " + title)
-        for line in split(finished.1 + finished.2, "\n") {
-          if line != "" {
-            print_line("          " + line)
-          }
-        }
-      },
-      Err(problem) => {
-        failures += 1
-        print_line("failed  " + title)
-        print_line("          " + problem)
-      },
-    }
-    position += 1
-  }
-  print_line(Display.text(passed) + " passed, " + Display.text(failures) + " failed")
-  if failures > 0 {
-    1
-  } else {
-    0
-  }
-}
-
-/// The backend's problems as messages, each after its module's file.
-fn problem_messages(_loaded: Loaded, _problems: List[Problem]) -> List[String] {
-  mut messages: List[String] = []
-  for problem in _problems {
-    mut found := join(problem.module.path, ".") + ": " + problem.message
-    for source in _loaded.sources {
-      for module in source.modules {
-        if module.path == problem.module {
-          found = module.file + ": " + problem.message
-        }
-      }
-    }
-    mut messages.push(found)
-  }
-  messages
-}
-
-/// The program's lab source text.
-fn lab_text(_loaded: Loaded) -> Result[String, List[String]] {
-  match emit(_loaded.packages) {
-    Ok(text) => Ok(text),
-    Err(problems) => Err(problem_messages(_loaded, problems)),
-  }
-}
-
-/// Builds the lab text into the executable `output`: stored beside it as
-/// `output.lab.st` and `output_lab.strata`, then built by the lab's `strata`,
-/// run in the output's folder so that the file is a program of its own
-/// whatever package folder is around it.
-fn build_lab(_text: String, _output: String) -> Result[(), List[String]] {
-  strata := environment_variable("NEXT_LAB_STRATA") or "strata"
-  stored := _output + "_lab.strata"
-  start := name_start(_output)
-  folder := slice(_output, 0, start)
-  name := slice(_output, start, byte_len(_output))
-  match write_file(_output + ".lab.st", _text) {
-    Ok(_) => (),
-    Err(problem) => return Err([problem]),
-  }
-  if file_exists(stored) {
-    match remove_file(stored) {
-      Ok(_) => (),
-      Err(problem) => return Err([problem]),
-    }
-  }
-  match run_program_in(
-    strata,
-    ["--file", name + "_lab.strata", "edit", "--as-given", "--no-search"],
-    _text,
-    folder,
-  ) {
-    Ok(finished) => if finished.0 != 0 || !file_exists(stored) {
-      return Err(["the lab refused the program's lab text ("
-        + _output
-        + ".lab.st):", without_warnings(finished.1 + finished.2)])
-    },
-    Err(problem) => return Err([strata + ": " + problem]),
-  }
-  match run_program_in(
-    strata,
-    ["--file", name + "_lab.strata", "build", "--no-verify", "-o", name],
-    "",
-    folder,
-  ) {
-    Ok(finished) => if finished.0 == 0 {
-      Ok(())
-    } else {
-      Err(["the lab did not build the program's lab text ("
-        + _output
-        + ".lab.st):", without_warnings(finished.1 + finished.2)])
-    },
-    Err(problem) => Err([strata + ": " + problem]),
-  }
 }
 
 /// The stored package of a package's texts: lexed, parsed and elaborated
@@ -611,15 +428,4 @@ fn problem_text(_source: SourcePackage, _problem: Problem) -> String {
     }
   }
   join(_problem.module.path, ".") + ": " + _problem.message
-}
-
-/// The lines of a lab compiler's output that are not warnings.
-fn without_warnings(_output: String) -> String {
-  mut kept: List[String] = []
-  for line in split(_output, "\n") {
-    if !starts_with(line, "warning") && line != "" {
-      mut kept.push(line)
-    }
-  }
-  join(kept, "\n")
 }
