@@ -1,0 +1,239 @@
+//! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--cache] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
+
+use core.interim.{print_line, print_error_line, run_program}
+
+use tree.{Key, Function, Extern, Impl, Requires, Ensures}
+
+use program.{Package}
+
+use lower_index.{name_of, key_text}
+
+use solver.{find_solver, default_budget}
+
+use smt_terms.{script}
+
+use facts.{assertions_of}
+
+use verdict.{Static, Refuted, Unknown, NotEncoded}
+
+use proof_cache.{empty_cache, prover_version, load, save}
+
+use ladder.{Settings, Outcome, NotAsked}
+
+use kernel_translate.{Translator, translator_for, prove_with}
+
+use obligations.{Stated, LawHolds}
+
+use prover_samples.{run_samples}
+
+use verify.{Line, read_options, verify_stated, counts_of, accepted, report}
+
+use obligation_walk.{Walk, Placed, start_walk, walk_function, provable, doubt_of, kernel_reason}
+
+/// The milliseconds since 1970, asked of `perl`: the interim world has no clock. 0 when it can't be asked.
+fn milliseconds() -> Int {
+  match run_program("/usr/bin/perl", ["-MTime::HiRes", "-e", "printf '%d', Time::HiRes::time() * 1000"], "") {
+    Ok(finished) => finished.1.trimmed().parse_int() or 0,
+    Err(_) => 0,
+  }
+}
+
+/// The name a placed function is shown by: its module's path and its own name.
+fn shown_name(_walk: Walk, _placed: Placed) -> String {
+  key := Key { module: _placed.module, id: _placed.function.id }
+  owner := if _placed.top.id == _placed.function.id {
+    ""
+  } else {
+    match _placed.top.form {
+      Impl { .. } => f"impl#{_placed.top.id}.",
+      _ => "",
+    }
+  }
+  f"{join(_placed.module.path, ".")}.{owner}{name_of(_walk.logic.index, key)}"
+}
+
+/// The selector among the arguments: the first that is neither a flag nor a flag's value.
+fn selector_of(_arguments: List[String]) -> Option[String] {
+  mut skip := false
+  for argument in _arguments {
+    if skip {
+      skip = false
+    } else if argument == "--rung" || argument == "--require" || argument == "--z3" {
+      skip = true
+    } else if !argument.starts_with("--") {
+      return Some(argument)
+    }
+  }
+  None
+}
+
+/// The arguments with a rung's number written as its name.
+fn with_rung_names(_arguments: List[String]) -> List[String] {
+  mut named: List[String] = []
+  mut after_rung := false
+  for argument in _arguments {
+    if after_rung && argument == "1" {
+      mut named.push("static")
+    } else if after_rung && argument == "2" {
+      mut named.push("z3")
+    } else if after_rung && argument == "3" {
+      mut named.push("kernel")
+    } else {
+      mut named.push(argument)
+    }
+    after_rung = argument == "--rung"
+  }
+  named
+}
+
+/// Each contract of the package that is trusted and never checked: an `assumed` one, and an extern's `ensures`.
+fn assumed_lines(_walk: Walk, _package: Package) -> List[String] {
+  mut lines: List[String] = []
+  for item in _package.modules {
+    for top in item.module.definitions {
+      name := f"{join(item.path.path, ".")}.{name_of(_walk.logic.index, Key { module: item.path, id: top.id })}"
+      match top.form {
+        Function { contracts, .. } => {
+          for contract in contracts {
+            if contract._assumed {
+              mut lines.push(f"{name}: an assumed contract")
+            }
+          }
+        },
+        Extern { contracts, .. } => {
+          for contract in contracts {
+            match contract.form {
+              Ensures { .. } => mut lines.push(f"{name}: an extern's `ensures`"),
+              Requires { .. } => if contract._assumed {
+                mut lines.push(f"{name}: an assumed contract")
+              },
+              _ => (),
+            }
+          }
+        },
+        _ => (),
+      }
+    }
+  }
+  lines
+}
+
+/// Verifies the last of the packages, the program's own, kept in `folder`. The exit code: 0 when `verify` accepts what it found.
+pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: List[String]) -> Int {
+  given := with_rung_names(_arguments)
+  if given.contains("--samples") {
+    return run_samples(given)
+  }
+  options := read_options(given) except problem {
+    print_error_line("next verify: " + problem)
+    return 1
+  }
+  package := _packages.last() or {
+    print_error_line("next verify: no package")
+    return 1
+  }
+  solver_path := find_solver(given) except problem {
+    if options.rung == Some(Static) {
+      ""
+    } else {
+      print_error_line("next verify: " + problem)
+      return 1
+    }
+  }
+  settings := Settings { solver: solver_path, budget: default_budget(), prover: prover_version(), only: options.rung }
+  timed := given.contains("--times")
+  selector := selector_of(given)
+  keeps := given.contains("--cache")
+  mut cache := if keeps { load(_folder, prover: prover_version()) } else { empty_cache(prover_version()) }
+  mut walk := start_walk(_packages, keeps)
+  if options.list_assumed {
+    for line in assumed_lines(walk, package) {
+      print_line(line)
+    }
+  }
+  mut lines: List[Line] = []
+  mut translator: Option[Translator] = None
+  for placed in provable(walk, package) {
+    name := shown_name(walk, placed)
+    wanted := match selector {
+      Some(text) => name == text || name.ends_with("." + text) || name.starts_with(text + "."),
+      None => true,
+    }
+    if wanted {
+      started := if timed { milliseconds() } else { 0 }
+      walk_function(mut walk, placed)
+      stated: List[Stated] = walk.stated
+      if given.contains("--scripts") {
+        for asked in stated {
+          mut store := walk.logic.terms
+          match assertions_of(mut store, asked.obligation.facts, goal: asked.obligation.goal) {
+            Ok(assertions) => print_line(f"; {name} node {asked.obligation.node}\n{script(store, assertions)}"),
+            Err(_) => print_line(f"; {name} node {asked.obligation.node}: no script"),
+          }
+        }
+      }
+      walked := if timed { milliseconds() } else { 0 }
+      reached := verify_stated(settings, mut walk.logic.terms, mut cache, stated)
+      mut decided: List[Line] = []
+      mut asked_at := 0
+      for line in reached {
+        doubt := match line.outcome.verdict {
+          Refuted { .. } => match stated.get(asked_at) {
+            Some(asked) => doubt_of(walk, asked.obligation),
+            None => None,
+          },
+          _ => None,
+        }
+        by_kernel := match stated.get(asked_at) {
+          Some(asked) => asked.kind == LawHolds && asked.blocked == Some(kernel_reason()),
+          None => false,
+        }
+        if by_kernel {
+          found: Option[Translator] = match translator {
+            Some(kept) => Some(kept),
+            None => match translator_for(_packages) {
+              Ok(begun) => Some(begun),
+              Err(_) => None,
+            },
+          }
+          match found {
+            Some(ready) => {
+              mut prover := ready
+              proven := prove_with(mut prover, Key { module: placed.module, id: placed.function.id })
+              translator = Some(prover)
+              mut decided.push(Line { ...line, outcome: Outcome { verdict: proven, how: NotAsked }, finding: None })
+            },
+            None => mut decided.push(line),
+          }
+          asked_at += 1
+          continue
+        }
+        match doubt {
+          Some(role) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason: f"no counterexample: it rests on {role}" } }, how: line.outcome.how }, finding: None }),
+          None => mut decided.push(line),
+        }
+        asked_at += 1
+      }
+      for line in decided {
+        mut lines.push(line)
+      }
+      text := report(decided)
+      for position in 0..text.len() - 1 {
+        print_line(text[position].replace(key_text(Key { module: placed.module, id: placed.function.id }), name))
+      }
+      if timed {
+        finished := milliseconds()
+        print_line(f"  {name}: {decided.len()} obligations, {walked - started} ms to state, {finished - walked} ms to decide")
+      }
+    }
+  }
+  if keeps {
+    match save(_folder, cache) {
+      Ok(_) => (),
+      Err(problem) => print_error_line("next verify: " + problem),
+    }
+  }
+  counts := counts_of(lines)
+  print_line(report(lines).last() or "")
+  if accepted(counts, options) { 0 } else { 1 }
+}

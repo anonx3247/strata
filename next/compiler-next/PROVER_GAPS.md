@@ -53,3 +53,15 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
    Instead: `proof_cache.read_text` decodes UTF-8 itself and builds the text with `String.from_code_point`.
 
 8. **`assert` and an assignment are no arm of a `match`.** `Some(x) => assert p,` and `None => found = true,` are refused ("expected an expression"). SPEC.md 2.5 makes an arm's body an expression, so this follows the grammar; the arms here are blocks.
+
+## Found while moving into the compiler (LLVM backend, core-next)
+
+9. **`old` in an `ensures` is not lowered.** "backend: a form the backend does not lower yet, in next:bytes.write_all": so nothing that reaches `bytes.write_all` builds, `hashes` among it. Instead: `interim_hashes`, and `strata.proofs` only under `--cache`.
+
+10. **A `mut` argument overlaps any other argument with the same root**, a different field too: `sort_of(mut walk.terms, walk.index, type)` is refused. SPEC.md 6.11 speaks of overlapping places. Instead: the two are fields of one record passed whole.
+
+11. **A contract is run at every call** in a built program: a `requires` that reads a whole store (`well_formed(terms)`) makes each call linear. The prover's hot functions state such conditions as laws only.
+
+12. **`mut xs[i] = v` copies the list** (`Index.set` is `self = self.with_item(…)`): 200 000 assignments into a list of 1 000 allocate 1.6 GB without the collector. `smt_terms.reached` and `static_rung.closed` do this.
+
+13. **`x or d` is refused on a `Result`** (`except` is its form), and a statement (`for`, an assignment, `assert`) is no arm of a `match`: both as the grammar says.

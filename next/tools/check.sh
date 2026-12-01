@@ -1,15 +1,17 @@
 #!/bin/bash
 # What to run before a pull request: builds the compiler if it is not built
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
-#   next check   compiler-next and prover, with core-next and std-next
+#   next check   compiler-next, with core-next and std-next
 #                (an example's check reads core-next and std-next alone)
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
-#                exit-code.txt
+#                exit-code.txt; then run with freed blocks poisoned: the same
+#                output, and no block left at the end
 #   kernel       next/tools/kernel-check.sh: the kernel's goals, the laws of
 #                next/examples/laws proven from their text, none of
 #                next/examples/laws-refused proven
-#   next test    where there are tests: the example `tested`, and
+#   next test    where there are tests: the examples with an
+#                expected-tests.txt, and
 #                compiler-next (the laws as tests: lexer, parser, elaborate,
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
@@ -69,18 +71,30 @@ example() {
     echo "it exits with $code, not $(cat "$folder/exit-code.txt")"
     return 1
   fi
+  # counting: run again with every freed block poisoned and kept: the same
+  # output, and no block left when the program ends (an exit inside it apart)
+  (cd "$folder" && STRATA_POISON=1 STRATA_MEMORY=1 perl -e 'alarm 120; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/memory.txt" 2>&1
+  grep -v '^memory: ' "$out/memory.txt" > "$out/poisoned.txt"
+  diff -u "$folder/expected.txt" "$out/poisoned.txt" || return 1
+  if ! grep -q '^memory: 0 blocks live\|^memory: .*an exit inside the program' "$out/memory.txt"; then
+    echo "blocks are left when it ends: $(grep '^memory: ' "$out/memory.txt")"
+    return 1
+  fi
 }
 
-# tests FOLDER [EXPECTED]: `next test` in the folder, through the lab backend
-# and its core; against the expected output when there is one.
+# tests FOLDER [EXPECTED]: `next test` in the folder, through LLVM; against
+# the expected lines (each test's, the count and the exit code) when there
+# are some.
 tests() {
   local folder=$1 expected=${2:-} code
   mkdir -p "$folder/.next"
-  (cd "$folder" && NEXT_CORE="$root/next/core" NEXT_STD="$root/next/std" run "$cap" 1800 "$next" test . > .next/tests.txt 2>&1)
+  (cd "$folder" && run "$cap" 900 "$next" test . --backend llvm --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
   code=$?
   if [ -n "$expected" ]; then
-    echo "exit $code" >> "$folder/.next/tests.txt"
-    diff -u "$expected" "$folder/.next/tests.txt"
+    # a failed test's own output (a panic and where it was) is left out
+    grep -v '^ ' "$folder/.next/tests.txt" > "$folder/.next/tests-lines.txt"
+    echo "exit $code" >> "$folder/.next/tests-lines.txt"
+    diff -u "$expected" "$folder/.next/tests-lines.txt"
   elif [ -f "$folder/known-failures.txt" ]; then
     # the tests that fail are those the folder lists as failing, no other
     grep -v '^ok ' "$folder/.next/tests.txt"
@@ -97,7 +111,7 @@ for part in $parts; do
   case $part in
     check)
       step "check core-next and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
-      for package in compiler-next prover; do
+      for package in compiler-next; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"
       done ;;
     examples)
@@ -112,7 +126,10 @@ for part in $parts; do
     kernel)
       step "the kernel's goals and the laws" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
-      step "test the example tested" tests "$root/next/examples/run/tested" "$root/next/examples/run/tested/expected-tests.txt"
+      for expected in "$root"/next/examples/run/*/expected-tests.txt; do
+        folder=$(dirname "$expected")
+        step "test the example $(basename "$folder")" tests "$folder" "$expected"
+      done
       step "test compiler-next" tests "$root/next/compiler-next" ;;
     *) echo "check.sh: no part \`$part\` (check, examples, kernel, tests)"; exit 2 ;;
   esac

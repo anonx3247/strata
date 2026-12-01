@@ -2623,9 +2623,9 @@ fn parse_proof_form(
   if accept_keyword(mut _p, "assume") {
     if starts_expression(_p) {
       condition := parse_step_expression(mut _p, _in_calc)!
-      return WrittenAssume { condition }
+      return WrittenAssume { condition: Some(condition) }
     }
-    return WrittenAssume { condition: core(position, CoreFalse) }
+    return WrittenAssume { condition: None }
   }
   if accept_keyword(mut _p, "lemma") {
     given := expect_identifier(mut _p, "a name for the lemma")!

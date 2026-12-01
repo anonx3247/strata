@@ -14,7 +14,9 @@ use elaborate.{elaborate_package}
 
 use dump.{lines_of}
 
-use kernel_translate.{KernelProven, KernelFailed, KernelUnknown, translator_for, prove_with, laws_of}
+use kernel_translate.{translator_for, prove_with, laws_of}
+
+use verdict.{Proven, FailedProof, Unknown, NotEncoded, verdict_text}
 
 use kernel_goals.{failures_of_all}
 
@@ -71,17 +73,21 @@ fn proved(_packages: List[Package], _filter: String) -> Int {
       continue
     }
     match prove_with(mut translator, stated.1) {
-      KernelProven { basis } => if len(basis) == 0 {
+      Proven { core: basis, .. } => if len(basis) == 0 {
         print_line(f"proven [kernel]  {stated.0}")
       } else {
         print_line(f"proven [kernel, with {join(basis, ", ")}]  {stated.0}")
       },
-      KernelFailed { step, goal, reason } => {
+      FailedProof { step, goal, reason } => {
         print_line(f"failed proof     {stated.0}: at `{step}`: {reason}; goal {goal}")
         open += 1
       },
-      KernelUnknown { reason } => {
+      Unknown { reason: NotEncoded { reason } } => {
         print_line(f"unknown          {stated.0}: {reason}")
+        open += 1
+      },
+      other => {
+        print_line(f"unknown          {stated.0}: {verdict_text(other)}")
         open += 1
       },
     }

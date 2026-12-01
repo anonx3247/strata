@@ -1,4 +1,4 @@
-// expect: needs a type that meets
+// expect: a record is no bound
 type Point = { x: Int }
 fn due[T: { total: Int, .. }](document: T) -> Int {
   document.total
