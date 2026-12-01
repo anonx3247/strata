@@ -1897,7 +1897,7 @@ fn run_loop(
     }
   }
   match _condition {
-    Some(_) => match before {
+    Some(looped) => match before {
       Some(start_value) => match _measures.first() {
         Some(measure) => {
           after := eval(mut _walk, mut _frame, measure, measure_start)
@@ -1909,7 +1909,29 @@ fn run_loop(
         },
         None => (),
       },
-      None => oblige_constant(mut _walk, _frame, Terminates, _node, false, Some("a `while` with no `decreases`")),
+      None => {
+        mut reader := Frame { ..._frame, emit: false }
+        again := eval(mut _walk, mut reader, looped, _head)
+        inferred := if continues(ExpressionNode(_body)) {
+          None
+        } else {
+          match (measure_of(mut _walk, tested), measure_of(mut _walk, again)) {
+            (Some(start_value), Some(after)) => Some((start_value, after)),
+            _ => None,
+          }
+        }
+        match inferred {
+          Some(found) => {
+            zero := integer(mut _walk.logic.terms, 0)
+            down := apply(mut _walk.logic.terms, smt_terms.Less, [found.1, found.0]) except _walk.no
+            bounded := apply(mut _walk.logic.terms, smt_terms.LessEqual, [zero, found.0]) except _walk.no
+            measured := both(mut _walk, down, bounded)
+            mut _walk.soft.insert(_walk.stated.len(), "the measure tried (from the loop's condition) does not go down: write a `decreases`")
+            oblige(mut _walk, _frame, Terminates, _node, measured, None)
+          },
+          None => oblige_constant(mut _walk, _frame, Terminates, _node, false, Some("a `while` with no `decreases`, and no measure found in its condition")),
+        }
+      },
     },
     None => (),
   }
@@ -1996,6 +2018,61 @@ fn take_item_facts(mut _walk: Walk, mut _frame: Frame, _iterated: Int, _item: In
       take_fact(mut _walk, mut _frame, origin, code, high)
     },
     _ => (),
+  }
+}
+
+/// A measure inferred from a loop's condition (SPEC.md 8.3): for `low < high` or `low <= high`, alone or the first such part of an `&&`, how far `low` is from passing `high`. It is at least zero wherever the condition holds.
+fn measure_of(mut _walk: Walk, _condition: Int) -> Option[Int] {
+  if !smt_terms.has_term(_walk.logic.terms, _condition) {
+    return None
+  }
+  match _walk.logic.terms.nodes[_condition].form {
+    Apply { operator, arguments } => {
+      if operator == smt_terms.And {
+        for argument in arguments {
+          match measure_of(mut _walk, argument) {
+            Some(found) => return Some(found),
+            None => (),
+          }
+        }
+        return None
+      }
+      if arguments.len() != 2 || sort_at(_walk, arguments[0]) != IntegerSort {
+        return None
+      }
+      if operator == smt_terms.Less {
+        Some(apply(mut _walk.logic.terms, smt_terms.Subtract, [arguments[1], arguments[0]]) except { return None })
+      } else if operator == smt_terms.Greater {
+        Some(apply(mut _walk.logic.terms, smt_terms.Subtract, [arguments[0], arguments[1]]) except { return None })
+      } else if operator == smt_terms.LessEqual {
+        gap := apply(mut _walk.logic.terms, smt_terms.Subtract, [arguments[1], arguments[0]]) except { return None }
+        one := integer(mut _walk.logic.terms, 1)
+        Some(apply(mut _walk.logic.terms, smt_terms.Add, [gap, one]) except { return None })
+      } else if operator == smt_terms.GreaterEqual {
+        gap := apply(mut _walk.logic.terms, smt_terms.Subtract, [arguments[0], arguments[1]]) except { return None }
+        one := integer(mut _walk.logic.terms, 1)
+        Some(apply(mut _walk.logic.terms, smt_terms.Add, [gap, one]) except { return None })
+      } else {
+        None
+      }
+    },
+    _ => None,
+  }
+}
+
+/// Whether a loop's body ends a pass by `continue`.
+fn continues(_node: Node) -> Bool {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      tree.Continue => true,
+      _ => children(_node).any(child -> continues(child)),
+    },
+    StatementNode(statement) => match statement {
+      While { .. } => false,
+      For { .. } => false,
+      _ => children(_node).any(child -> continues(child)),
+    },
+    _ => children(_node).any(child -> continues(child)),
   }
 }
 
