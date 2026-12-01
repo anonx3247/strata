@@ -32,9 +32,9 @@ use verify_command.{verify_packages}
 
 use convert_names.{converted}
 
-use print.{print_module}
+use print.{print_module_beside}
 
-use print_scope.{default_settings}
+use print_scope.{default_settings, module_scope}
 
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
@@ -194,8 +194,12 @@ fn rename_parameters(_options: Options) -> Int {
   result := converted(stored)
   program := renamed + [result.package]
   mut written := 0
+  first := get(result.package.modules, 0) or {
+    return failed([_options.folder + ": no module"])
+  }
+  site := module_scope(first, program, default_settings())
   for module in result.package.modules {
-    text := print_module(module, program, default_settings())
+    text := print_module_beside(site, module)
     for file in source.modules {
       if file.path == module.path {
         target := match _options.output {

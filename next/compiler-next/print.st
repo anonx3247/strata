@@ -57,6 +57,7 @@ use layout.{
 }
 
 use print_scope.{
+  module_site,
   keeping,
   with_self,
   Site,
@@ -116,6 +117,19 @@ pub fn print_module(
   _settings: Settings,
 ) -> String {
   site := module_scope(_module, _program, _settings)
+  first := module_text(site)
+  unused := unwritten_imports(site, first)
+  if len(unused) == 0 {
+    first
+  } else {
+    module_text(keeping(site, unused))
+  }
+}
+
+/// A stored module as text, at the site of a module of the same packages
+/// under the same settings.
+pub fn print_module_beside(_site: Site, _module: PackageModule) -> String {
+  site := module_site(_site, _module)
   first := module_text(site)
   unused := unwritten_imports(site, first)
   if len(unused) == 0 {

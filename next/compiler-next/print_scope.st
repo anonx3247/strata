@@ -187,6 +187,13 @@ pub fn module_scope(
   }
 }
 
+/// The site of another module of the packages a site was made for: what
+/// was read of them is kept, so a whole package prints without reading its
+/// modules once for each.
+pub fn module_site(_site: Site, _module: PackageModule) -> Site {
+  Site { ..._site, module: _module }
+}
+
 /// The site of one top-level definition of the module.
 pub fn definition_scope(_site: Site, _definition: Definition) -> Site {
   mut parameters: Dict[Int, String] = Dict {}
