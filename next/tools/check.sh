@@ -118,6 +118,24 @@ packages() {
   return $bad
 }
 
+# next/examples/holes: `next holes` prints its expected.txt, and `build` and
+# `test` refuse the program, naming a hole it reaches.
+holes() {
+  local folder="$root/next/examples/holes" out="$root/next/target/holes" bad=0
+  mkdir -p "$out"
+  "$next" holes "$folder" --core "$core" --std "$std" > "$out/holes.txt" 2>&1 || bad=1
+  diff -u "$folder/expected.txt" "$out/holes.txt" || bad=1
+  if "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" > "$out/build.txt" 2>&1; then
+    echo "build accepts a program that reaches a hole"; bad=1
+  fi
+  grep -q 'reaches the hole `?taxed`' "$out/build.txt" || { echo "build does not name the hole"; cat "$out/build.txt"; bad=1; }
+  if (cd "$folder" && "$next" test . --core "$core" --std "$std" --runtime "$runtime" -o "$out/tests" > "$out/test.txt" 2>&1); then
+    echo "test accepts tests that reach a hole"; bad=1
+  fi
+  grep -q 'reaches the hole `?taxed`' "$out/test.txt" || { echo "test does not name the hole"; cat "$out/test.txt"; bad=1; }
+  return $bad
+}
+
 # tests FOLDER [EXPECTED]: `next test` in the folder, through LLVM; against
 # the expected lines (each test's, the count and the exit code) when there
 # are some.
@@ -174,7 +192,8 @@ for part in $parts; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"
       done ;;
     packages)
-      step "packages with dependencies" packages ;;
+      step "packages with dependencies" packages
+      step "holes listed, and refused by build and test" holes ;;
     examples)
       for folder in "$root"/next/examples/run/*/; do
         folder=${folder%/}

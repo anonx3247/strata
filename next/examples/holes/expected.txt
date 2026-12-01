@@ -1,0 +1,11 @@
+main.total: ?taxed
+  goal: Int
+  in scope: prices: List[Int], rate: Int where …, sum: Int, price: Int
+  | /// The total of the prices, with tax.
+  | fn total(prices: List[Int], rate: Int where it >= 0) -> Int
+main.total: ?label
+  goal: String
+  in scope: prices: List[Int], rate: Int where …, sum: Int
+  | /// The total of the prices, with tax.
+  | fn total(prices: List[Int], rate: Int where it >= 0) -> Int
+2 holes

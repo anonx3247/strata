@@ -2652,7 +2652,13 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
     SumType { .. } => skip_type(mut l, mut f, expression),
     FunctionType { .. } => skip_type(mut l, mut f, expression),
     Hole { .. } => {
-      report(mut l, message: "the code reaches a hole")
+      hole := l.source.local_names.get(
+        NodeKey {
+          definition: l.definition,
+          node: l.next + size(ExpressionNode(expression)) - 1,
+        },
+      ) or ""
+      report(mut l, message: f"the code reaches the hole `?{hole}`")
       skip_type(mut l, mut f, expression)
     },
     _ => {
