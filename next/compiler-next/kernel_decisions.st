@@ -1,12 +1,32 @@
 //! The models of what core decides and computes, as kernel definitions with their lemmas: the order and equality of integers as `Bool` values, and core's `map`, `all` and `any` over a list. Untrusted: each definition and lemma is checked by `kernel_core` as it is added.
 
 use kernel_core.{Inductive, Recursor}
-
-use kernel_names.{NamedTerm, Name, Number, Applied, Exactly, Library, ProofError, call, for_all, function_of, implies, equals, with_definition}
-
-use kernel_integers.{full_library}
-
-use kernel_steps.{Step, Simplify, Fact, Match, ProofArm, Decide, Compute, proven}
+use kernel_names.{
+  NamedTerm,
+  Name,
+  Number,
+  Applied,
+  Exactly,
+  Library,
+  ProofError,
+  call,
+  for_all,
+  function_of,
+  implies,
+  equals,
+  with_definition,
+}
+use kernel_integers.full_library
+use kernel_steps.{
+  Step,
+  Simplify,
+  Fact,
+  Match,
+  ProofArm,
+  Decide,
+  Compute,
+  proven,
+}
 
 fn bool() -> NamedTerm {
   Name("Bool")
@@ -17,40 +37,55 @@ fn integer() -> NamedTerm {
 }
 
 fn is_true(_value: NamedTerm) -> NamedTerm {
-  equals(bool(), _value, Name("true"))
+  equals(carrier: bool(), left: _value, right: Name("true"))
 }
 
 fn is_false(_value: NamedTerm) -> NamedTerm {
-  equals(bool(), _value, Name("false"))
+  equals(carrier: bool(), left: _value, right: Name("false"))
 }
 
 /// `left <= right` as a `Bool`.
-pub fn at_most_value(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
-  call("Integer.at_most_value", [_left, _right])
+pub fn at_most_value(left, right: NamedTerm) -> NamedTerm {
+  call(function: "Integer.at_most_value", arguments: [left, right])
 }
 
 /// `left == right` of two integers as a `Bool`.
-pub fn same_value(_left: NamedTerm, _right: NamedTerm) -> NamedTerm {
-  call("Integer.same_value", [_left, _right])
+pub fn same_value(left, right: NamedTerm) -> NamedTerm {
+  call(function: "Integer.same_value", arguments: [left, right])
 }
 
-fn added(_library: Library, _name: String, _statement: NamedTerm, _steps: List[Step]) -> Result[Library, ProofError] {
-  result := proven(_library, _name, _statement, _steps)!
-  Ok(result.0)
+fn added(
+  library: Library,
+  name: String,
+  statement: NamedTerm,
+  steps: List[Step],
+) -> Result[Library, ProofError] {
+  result := proven(library, name, statement, steps)!
+  result.0
 }
 
 /// The proof of `goal` from a proof that `value` is both `true` and `false`.
-fn absurd(_goal: NamedTerm, _value: NamedTerm, _holds: NamedTerm, _fails: NamedTerm) -> NamedTerm {
+fn absurd(goal, value, holds_, fails: NamedTerm) -> NamedTerm {
   call(
-    "False.recursor",
-    [
-      function_of([("_", Name("False"))], _goal),
+    function: "False.recursor",
+    arguments: [
+      function_of(binders: [("_", Name("False"))], body: goal),
       call(
-        "Bool.distinct",
-        [
+        function: "Bool.distinct",
+        arguments: [
           call(
-            "equal_transitive",
-            [bool(), Name("true"), _value, Name("false"), call("equal_symmetric", [bool(), _value, Name("true"), _holds]), _fails],
+            function: "equal_transitive",
+            arguments: [
+              bool(),
+              Name("true"),
+              value,
+              Name("false"),
+              call(
+                function: "equal_symmetric",
+                arguments: [bool(), value, Name("true"), holds_],
+              ),
+              fails,
+            ],
           ),
         ],
       ),
@@ -63,25 +98,49 @@ fn with_bool_lemmas(_library: Library) -> Result[Library, ProofError] {
   bool_type := match _library.table.get("Bool") {
     Some(Inductive(id)) => id,
     _ => {
-      return Err(ProofError { step: "library", goal: "", reason: "the base library has no `Bool`" })
+      return ProofError {
+        step: "library",
+        goal: "",
+        reason: "the base library has no `Bool`",
+      }
     },
   }
   mut library := with_definition(
-    _library,
-    "Bool.distinct",
-    implies(equals(bool(), Name("true"), Name("false")), Name("False")),
-    function_of(
-      [("h", equals(bool(), Name("true"), Name("false")))],
-      call(
-        "Equal.recursor",
-        [
+    library: _library,
+    name: "Bool.distinct",
+    statement: implies(
+      condition: equals(
+        carrier: bool(),
+        left: Name("true"),
+        right: Name("false"),
+      ),
+      conclusion: Name("False"),
+    ),
+    value: function_of(
+      binders: [
+        ("h", equals(carrier: bool(), left: Name("true"), right: Name("false"))),
+      ],
+      body: call(
+        function: "Equal.recursor",
+        arguments: [
           bool(),
           Name("true"),
           function_of(
-            [("c", bool()), ("_", equals(bool(), Name("true"), Name("c")))],
-            Applied {
+            binders: [
+              ("c", bool()),
+              (
+                "_",
+                equals(carrier: bool(), left: Name("true"), right: Name("c")),
+              ),
+            ],
+            body: Applied {
               function: Exactly(Recursor { inductive: bool_type, level: 1 }),
-              arguments: [function_of([("_", bool())], Name("Type")), Name("True"), Name("False"), Name("c")],
+              arguments: [
+                function_of(binders: [("_", bool())], body: Name("Type")),
+                Name("True"),
+                Name("False"),
+                Name("c"),
+              ],
             },
           ),
           Name("trivial"),
@@ -93,40 +152,68 @@ fn with_bool_lemmas(_library: Library) -> Result[Library, ProofError] {
   )!
   x := Name("x")
   y := Name("y")
-  both := ("holds", is_true(call("Bool.and", [x, y])))
+  both := ("holds", is_true(call(function: "Bool.and", arguments: [x, y])))
   library = added(
     library,
-    "Bool.and_left",
-    for_all([("x", bool()), ("y", bool()), both], is_true(x)),
-    [
+    name: "Bool.and_left",
+    statement: for_all(
+      binders: [("x", bool()), ("y", bool()), both],
+      body: is_true(x),
+    ),
+    steps: [
       Match {
         subject: "x",
         arms: [
           ProofArm { names: [], proof: [Decide(Compute)] },
-          ProofArm { names: [], proof: [Fact { name: "known", proof: Name("holds") }] },
+          ProofArm {
+            names: [],
+            proof: [Fact { name: "known", proof: Name("holds") }],
+          },
         ],
       },
     ],
   )!
   added(
     library,
-    "Bool.and_right",
-    for_all([("x", bool()), ("y", bool()), both], is_true(y)),
-    [
+    name: "Bool.and_right",
+    statement: for_all(
+      binders: [("x", bool()), ("y", bool()), both],
+      body: is_true(y),
+    ),
+    steps: [
       Match {
         subject: "x",
         arms: [
-          ProofArm { names: [], proof: [Fact { name: "known", proof: Name("holds") }] },
+          ProofArm {
+            names: [],
+            proof: [Fact { name: "known", proof: Name("holds") }],
+          },
           ProofArm {
             names: [],
             proof: [
               Fact {
                 name: "known",
                 proof: call(
-                  "False.recursor",
-                  [
-                    function_of([("_", Name("False"))], is_true(y)),
-                    call("Bool.distinct", [call("equal_symmetric", [bool(), Name("false"), Name("true"), Name("holds")])]),
+                  function: "False.recursor",
+                  arguments: [
+                    function_of(
+                      binders: [("_", Name("False"))],
+                      body: is_true(y),
+                    ),
+                    call(
+                      function: "Bool.distinct",
+                      arguments: [
+                        call(
+                          function: "equal_symmetric",
+                          arguments: [
+                            bool(),
+                            Name("false"),
+                            Name("true"),
+                            Name("holds"),
+                          ],
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               },
@@ -143,37 +230,79 @@ fn with_integer_decisions(_library: Library) -> Result[Library, ProofError] {
   a := Name("a")
   b := Name("b")
   two := [("a", integer()), ("b", integer())]
-  below := call("Integer.less_equal", [a, b])
-  above := call("Integer.less_equal", [call("Integer.add", [b, Number(1)]), a])
+  below := call(function: "Integer.less_equal", arguments: [a, b])
+  above := call(
+    function: "Integer.less_equal",
+    arguments: [call(function: "Integer.add", arguments: [b, Number(1)]), a],
+  )
   mut library := with_definition(
-    _library,
-    "Integer.at_most_value",
-    implies(integer(), implies(integer(), bool())),
-    function_of(two, call("Integer.choose", [bool(), a, b, Name("true"), Name("false")])),
+    library: _library,
+    name: "Integer.at_most_value",
+    statement: implies(
+      condition: integer(),
+      conclusion: implies(condition: integer(), conclusion: bool()),
+    ),
+    value: function_of(
+      binders: two,
+      body: call(
+        function: "Integer.choose",
+        arguments: [bool(), a, b, Name("true"), Name("false")],
+      ),
+    ),
   )!
   library = with_definition(
     library,
-    "Integer.same_value",
-    implies(integer(), implies(integer(), bool())),
-    function_of(two, call("Bool.and", [at_most_value(a, b), at_most_value(b, a)])),
+    name: "Integer.same_value",
+    statement: implies(
+      condition: integer(),
+      conclusion: implies(condition: integer(), conclusion: bool()),
+    ),
+    value: function_of(
+      binders: two,
+      body: call(
+        function: "Bool.and",
+        arguments: [
+          at_most_value(left: a, right: b),
+          at_most_value(left: b, right: a),
+        ],
+      ),
+    ),
   )!
-  decided := at_most_value(a, b)
+  decided := at_most_value(left: a, right: b)
   library = with_definition(
     library,
-    "Integer.at_most_value_gives",
-    for_all(two, implies(is_true(decided), below)),
-    function_of(
-      two + [("holds", is_true(decided))],
-      call(
-        "Integer.less_equal_total",
-        [
+    name: "Integer.at_most_value_gives",
+    statement: for_all(
+      binders: two,
+      body: implies(condition: is_true(decided), conclusion: below),
+    ),
+    value: function_of(
+      binders: two + [("holds", is_true(decided))],
+      body: call(
+        function: "Integer.less_equal_total",
+        arguments: [
           a,
           b,
           below,
-          function_of([("k", below)], Name("k")),
+          function_of(binders: [("k", below)], body: Name("k")),
           function_of(
-            [("k", above)],
-            absurd(below, decided, Name("holds"), call("Integer.choose_above", [bool(), a, b, Name("true"), Name("false"), Name("k")])),
+            binders: [("k", above)],
+            body: absurd(
+              goal: below,
+              value: decided,
+              holds_: Name("holds"),
+              fails: call(
+                function: "Integer.choose_above",
+                arguments: [
+                  bool(),
+                  a,
+                  b,
+                  Name("true"),
+                  Name("false"),
+                  Name("k"),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -181,54 +310,108 @@ fn with_integer_decisions(_library: Library) -> Result[Library, ProofError] {
   )!
   library = with_definition(
     library,
-    "Integer.at_most_value_denies",
-    for_all(two, implies(is_false(decided), above)),
-    function_of(
-      two + [("fails", is_false(decided))],
-      call(
-        "Integer.less_equal_total",
-        [
+    name: "Integer.at_most_value_denies",
+    statement: for_all(
+      binders: two,
+      body: implies(condition: is_false(decided), conclusion: above),
+    ),
+    value: function_of(
+      binders: two + [("fails", is_false(decided))],
+      body: call(
+        function: "Integer.less_equal_total",
+        arguments: [
           a,
           b,
           above,
           function_of(
-            [("k", below)],
-            absurd(above, decided, call("Integer.choose_at_most", [bool(), a, b, Name("true"), Name("false"), Name("k")]), Name("fails")),
+            binders: [("k", below)],
+            body: absurd(
+              goal: above,
+              value: decided,
+              holds_: call(
+                function: "Integer.choose_at_most",
+                arguments: [
+                  bool(),
+                  a,
+                  b,
+                  Name("true"),
+                  Name("false"),
+                  Name("k"),
+                ],
+              ),
+              fails: Name("fails"),
+            ),
           ),
-          function_of([("k", above)], Name("k")),
+          function_of(binders: [("k", above)], body: Name("k")),
         ],
       ),
     ),
   )!
   library = added(
     library,
-    "Integer.same_value_reflexive",
-    for_all([("a", integer())], is_true(same_value(a, a))),
-    [
+    name: "Integer.same_value_reflexive",
+    statement: for_all(
+      binders: [("a", integer())],
+      body: is_true(same_value(left: a, right: a)),
+    ),
+    steps: [
       Fact {
         name: "below",
         proof: call(
-          "Integer.choose_at_most",
-          [bool(), a, a, Name("true"), Name("false"), call("Integer.less_equal_reflexive", [a])],
+          function: "Integer.choose_at_most",
+          arguments: [
+            bool(),
+            a,
+            a,
+            Name("true"),
+            Name("false"),
+            call(function: "Integer.less_equal_reflexive", arguments: [a]),
+          ],
         ),
       },
       Simplify { laws: [], once_only: false },
     ],
   )!
-  reversed := at_most_value(b, a)
+  reversed := at_most_value(left: b, right: a)
   with_definition(
     library,
-    "Integer.same_value_gives",
-    for_all(two, implies(is_true(same_value(a, b)), equals(integer(), a, b))),
-    function_of(
-      two + [("holds", is_true(same_value(a, b)))],
-      call(
-        "Integer.less_equal_antisymmetric",
-        [
+    name: "Integer.same_value_gives",
+    statement: for_all(
+      binders: two,
+      body: implies(
+        condition: is_true(same_value(left: a, right: b)),
+        conclusion: equals(carrier: integer(), left: a, right: b),
+      ),
+    ),
+    value: function_of(
+      binders: two + [("holds", is_true(same_value(left: a, right: b)))],
+      body: call(
+        function: "Integer.less_equal_antisymmetric",
+        arguments: [
           a,
           b,
-          call("Integer.at_most_value_gives", [a, b, call("Bool.and_left", [decided, reversed, Name("holds")])]),
-          call("Integer.at_most_value_gives", [b, a, call("Bool.and_right", [decided, reversed, Name("holds")])]),
+          call(
+            function: "Integer.at_most_value_gives",
+            arguments: [
+              a,
+              b,
+              call(
+                function: "Bool.and_left",
+                arguments: [decided, reversed, Name("holds")],
+              ),
+            ],
+          ),
+          call(
+            function: "Integer.at_most_value_gives",
+            arguments: [
+              b,
+              a,
+              call(
+                function: "Bool.and_right",
+                arguments: [decided, reversed, Name("holds")],
+              ),
+            ],
+          ),
         ],
       ),
     ),
@@ -239,25 +422,42 @@ fn with_integer_decisions(_library: Library) -> Result[Library, ProofError] {
 fn with_list_functions(_library: Library) -> Result[Library, ProofError] {
   item := ("item", Name("Type"))
   other := ("other", Name("Type"))
-  items := call("List", [Name("item")])
-  others := call("List", [Name("other")])
-  change := implies(Name("item"), Name("other"))
-  predicate := implies(Name("item"), bool())
+  items := call(function: "List", arguments: [Name("item")])
+  others := call(function: "List", arguments: [Name("other")])
+  change := implies(condition: Name("item"), conclusion: Name("other"))
+  predicate := implies(condition: Name("item"), conclusion: bool())
   mut library := with_definition(
-    _library,
-    "List.map",
-    for_all([item, other], implies(items, implies(change, others))),
-    function_of(
-      [item, other, ("xs", items), ("change", change)],
-      call(
-        "List.recursor",
-        [
+    library: _library,
+    name: "List.map",
+    statement: for_all(
+      binders: [item, other],
+      body: implies(
+        condition: items,
+        conclusion: implies(condition: change, conclusion: others),
+      ),
+    ),
+    value: function_of(
+      binders: [item, other, ("xs", items), ("change", change)],
+      body: call(
+        function: "List.recursor",
+        arguments: [
           Name("item"),
-          function_of([("_", items)], others),
-          call("empty", [Name("other")]),
+          function_of(binders: [("_", items)], body: others),
+          call(function: "empty", arguments: [Name("other")]),
           function_of(
-            [("head", Name("item")), ("tail", items), ("mapped", others)],
-            call("prepend", [Name("other"), call("change", [Name("head")]), Name("mapped")]),
+            binders: [
+              ("head", Name("item")),
+              ("tail", items),
+              ("mapped", others),
+            ],
+            body: call(
+              function: "prepend",
+              arguments: [
+                Name("other"),
+                call(function: "change", arguments: [Name("head")]),
+                Name("mapped"),
+              ],
+            ),
           ),
           Name("xs"),
         ],
@@ -266,19 +466,35 @@ fn with_list_functions(_library: Library) -> Result[Library, ProofError] {
   )!
   library = with_definition(
     library,
-    "List.all",
-    for_all([item], implies(items, implies(predicate, bool()))),
-    function_of(
-      [item, ("xs", items), ("holds_for", predicate)],
-      call(
-        "List.recursor",
-        [
+    name: "List.all",
+    statement: for_all(
+      binders: [item],
+      body: implies(
+        condition: items,
+        conclusion: implies(condition: predicate, conclusion: bool()),
+      ),
+    ),
+    value: function_of(
+      binders: [item, ("xs", items), ("holds_for", predicate)],
+      body: call(
+        function: "List.recursor",
+        arguments: [
           Name("item"),
-          function_of([("_", items)], bool()),
+          function_of(binders: [("_", items)], body: bool()),
           Name("true"),
           function_of(
-            [("head", Name("item")), ("tail", items), ("rest", bool())],
-            call("Bool.and", [call("holds_for", [Name("head")]), Name("rest")]),
+            binders: [
+              ("head", Name("item")),
+              ("tail", items),
+              ("rest", bool()),
+            ],
+            body: call(
+              function: "Bool.and",
+              arguments: [
+                call(function: "holds_for", arguments: [Name("head")]),
+                Name("rest"),
+              ],
+            ),
           ),
           Name("xs"),
         ],
@@ -287,19 +503,35 @@ fn with_list_functions(_library: Library) -> Result[Library, ProofError] {
   )!
   with_definition(
     library,
-    "List.any",
-    for_all([item], implies(items, implies(predicate, bool()))),
-    function_of(
-      [item, ("xs", items), ("holds_for", predicate)],
-      call(
-        "List.recursor",
-        [
+    name: "List.any",
+    statement: for_all(
+      binders: [item],
+      body: implies(
+        condition: items,
+        conclusion: implies(condition: predicate, conclusion: bool()),
+      ),
+    ),
+    value: function_of(
+      binders: [item, ("xs", items), ("holds_for", predicate)],
+      body: call(
+        function: "List.recursor",
+        arguments: [
           Name("item"),
-          function_of([("_", items)], bool()),
+          function_of(binders: [("_", items)], body: bool()),
           Name("false"),
           function_of(
-            [("head", Name("item")), ("tail", items), ("rest", bool())],
-            call("Bool.or", [call("holds_for", [Name("head")]), Name("rest")]),
+            binders: [
+              ("head", Name("item")),
+              ("tail", items),
+              ("rest", bool()),
+            ],
+            body: call(
+              function: "Bool.or",
+              arguments: [
+                call(function: "holds_for", arguments: [Name("head")]),
+                Name("rest"),
+              ],
+            ),
           ),
           Name("xs"),
         ],

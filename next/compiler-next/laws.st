@@ -1,7 +1,6 @@
 //! The laws of SPEC.md section 3 as checks of a stored package: what `elaborate` gives is tested against them.
 
 use tree
-
 use tree.{
   Module,
   ModulePath,
@@ -18,9 +17,7 @@ use tree.{
   Extern,
   Law,
 }
-
 use program.{Package, WrittenPackage}
-
 use walk.{
   Node,
   DefinitionNode,
@@ -34,12 +31,9 @@ use walk.{
   children,
   size,
 }
-
 use number.{nodes, own_index}
-
-use state.{deferred_module}
-
-use elaborate.{elaborate_package}
+use state.deferred_module
+use elaborate.elaborate_package
 
 /// What the checks look up in every package: the key of core's `Type`, each
 /// function's parameter ids in order, and each record's field ids in order.
@@ -50,17 +44,17 @@ type Known = {
 }
 
 /// The laws of SPEC.md section 3 hold of every package `elaborate` stores.
-law stored_keeps_laws(_written: WrittenPackage, _dependencies: List[Package])
-  holds elaborated_keeps_laws(_written, _dependencies)
+law stored_keeps_laws(written: WrittenPackage, dependencies: List[Package])
+  holds elaborated_keeps_laws(written, dependencies)
 
 /// Whether what `elaborate` gives for a package keeps the laws: true when it
 /// gives problems, since nothing is stored then.
 pub fn elaborated_keeps_laws(
-  _written: WrittenPackage,
-  _dependencies: List[Package],
+  written: WrittenPackage,
+  dependencies: List[Package],
 ) -> Bool {
-  match elaborate_package(_written, _dependencies) {
-    Ok(stored) => len(violations(_dependencies, stored)) == 0,
+  match elaborate_package(written, dependencies) {
+    Ok(stored) => violations(dependencies, stored).len() == 0,
     Err(_) => true,
   }
 }
@@ -70,18 +64,21 @@ pub fn elaborated_keeps_laws(
 /// `stored_has_no_markers`, `arguments_in_order`, `fields_in_order`,
 /// `ids_unique`, `every_id_named`, `every_binder_named`. `dependencies` are
 /// the packages its keys may name.
-pub fn violations(_dependencies: List[Package], _stored: Package) -> List[String] {
-  known := known_of(_dependencies + [_stored])
+pub fn violations(
+  dependencies: List[Package],
+  stored: Package,
+) -> List[String] {
+  known := known_of(dependencies + [stored])
   mut problems: List[String] = []
-  for module in _stored.modules {
-    for problem in id_problems(module.path, module.module) {
+  for module in stored.modules {
+    for problem in id_problems(path: module.path, module: module.module) {
       mut problems.push(problem)
     }
     for definition in module.module.definitions {
       for problem in definition_problems(
         known,
-        module.path,
-        module.module,
+        path: module.path,
+        module: module.module,
         definition,
       ) {
         mut problems.push(problem)
@@ -92,7 +89,10 @@ pub fn violations(_dependencies: List[Package], _stored: Package) -> List[String
 }
 
 fn known_of(_packages: List[Package]) -> Known {
-  mut type_of_types := Key { module: ModulePath { package: "", path: [] }, id: 1 }
+  mut type_of_types := Key {
+    module: ModulePath { package: "", path: [] },
+    id: 1,
+  }
   mut parameters: Dict[Key, List[Id]] = Dict {}
   mut fields: Dict[Key, List[Id]] = Dict {}
   for package in _packages {
@@ -108,21 +108,27 @@ fn known_of(_packages: List[Package]) -> Known {
           match node {
             DefinitionNode(inner) => match inner.form {
               Function { parameters: declared, .. } => mut parameters.insert(
-                Key { module: module.path, id: inner.id },
-                parameter_ids(declared),
+                key: Key { module: module.path, id: inner.id },
+                value: parameter_ids(declared),
               ),
               Extern { parameters: declared, .. } => mut parameters.insert(
-                Key { module: module.path, id: inner.id },
-                parameter_ids(declared),
+                key: Key { module: module.path, id: inner.id },
+                value: parameter_ids(declared),
               ),
               Law { parameters: declared, .. } => mut parameters.insert(
-                Key { module: module.path, id: inner.id },
-                parameter_ids(declared),
+                key: Key { module: module.path, id: inner.id },
+                value: parameter_ids(declared),
               ),
               TypeDefinition { value, .. } => match value.form {
-                tree.RecordType { fields: declared, .. } => mut fields.insert(key, field_ids(declared)),
+                tree.RecordType { fields: declared, .. } => mut fields.insert(
+                  key,
+                  value: field_ids(declared),
+                ),
                 tree.Refinement { base: refined, .. } => match refined.form {
-                  tree.RecordType { fields: declared, .. } => mut fields.insert(key, field_ids(declared)),
+                  tree.RecordType { fields: declared, .. } => mut fields.insert(
+                    key,
+                    value: field_ids(declared),
+                  ),
                   _ => (),
                 },
                 _ => (),
@@ -132,8 +138,8 @@ fn known_of(_packages: List[Package]) -> Known {
             ExpressionNode(expression) => match expression.form {
               tree.Named { id, inner } => match inner.form {
                 tree.RecordType { fields: declared, .. } => mut fields.insert(
-                  Key { module: module.path, id },
-                  field_ids(declared),
+                  key: Key { module: module.path, id },
+                  value: field_ids(declared),
                 ),
                 _ => (),
               },
@@ -167,17 +173,17 @@ fn field_ids(_declared: List[tree.Field]) -> List[Id] {
 /// `ids_unique` and `every_id_named` for one module: no id is drawn for two
 /// things (a shared field has one id in each member of its sum), and each has
 /// a name, an impl apart.
-fn id_problems(_path: ModulePath, _module: Module) -> List[String] {
+fn id_problems(path: ModulePath, module: Module) -> List[String] {
   mut problems: List[String] = []
   mut seen: List[Id] = []
-  for definition in _module.definitions {
+  for definition in module.definitions {
     mut fields_here: List[Id] = []
     for node in nodes(definition) {
       mut declared: Option[Id] = None
       mut needs_name := true
       match node {
         DefinitionNode(inner) => {
-          declared = inner.id
+          declared = Some(inner.id)
           needs_name = match inner.form {
             Impl { .. } => false,
             _ => true,
@@ -185,20 +191,21 @@ fn id_problems(_path: ModulePath, _module: Module) -> List[String] {
         },
         ParameterNode(parameter) => match parameter.id {
           Some(id) => if id < 2147483648 {
-            declared = id
+            declared = Some(id)
           },
           None => (),
         },
-        FieldNode(field) => if field.id < 2147483648 && !contains(fields_here, field.id) {
-          declared = field.id
+        FieldNode(field) => if field.id < 2147483648
+          && !fields_here.contains(field.id) {
+          declared = Some(field.id)
           mut fields_here.push(field.id)
         },
         ExpressionNode(expression) => match expression.form {
           tree.Named { id, .. } => {
-            declared = id
+            declared = Some(id)
           },
           tree.Atom { id } => {
-            declared = id
+            declared = Some(id)
           },
           _ => (),
         },
@@ -206,15 +213,15 @@ fn id_problems(_path: ModulePath, _module: Module) -> List[String] {
       }
       match declared {
         Some(id) => {
-          if contains(seen, id) {
+          if seen.contains(id) {
             mut problems.push(
-              f"{join(_path.path, ".")}: ids_unique: the id {id} is drawn twice",
+              f"{join(parts: path.path, separator: ".")}: ids_unique: the id {id} is drawn twice",
             )
           }
           mut seen.push(id)
-          if needs_name && !_module.names.contains(id) {
+          if needs_name && !module.names.contains(id) {
             mut problems.push(
-              f"{join(_path.path, ".")}: every_id_named: the id {id} has no name",
+              f"{join(parts: path.path, separator: ".")}: every_id_named: the id {id} has no name",
             )
           }
         },
@@ -226,19 +233,21 @@ fn id_problems(_path: ModulePath, _module: Module) -> List[String] {
 }
 
 fn definition_problems(
-  _known: Known,
-  _path: ModulePath,
-  _module: Module,
-  _definition: Definition,
+  known: Known,
+  path: ModulePath,
+  module: Module,
+  definition: Definition,
 ) -> List[String] {
   mut problems: List[String] = []
-  ordered := nodes(_definition)
-  own := own_index(_definition)
+  ordered := nodes(definition)
+  own := own_index(definition)
   mut index := 0
   for node in ordered {
     match node {
       DefinitionNode(inner) => match inner.form {
-        Function { body, .. } => if inner.id == _definition.id && body is Some(_) && index != own {
+        Function { body, .. } => if inner.id == definition.id
+          && body is Some(_)
+          && index != own {
           mut problems.push(
             "bodies_last: a function's own node is not the last of its interface",
           )
@@ -249,8 +258,8 @@ fn definition_problems(
         mut place := 0
         ends := child_indices(node, index)
         for child in children(node) {
-          expected := get(ends, place) or -1
-          if expected >= index || get(ordered, expected) != Some(child) {
+          expected := ends.get(place) or -1
+          if expected >= index || ordered.get(expected) != Some(child) {
             mut problems.push(
               f"children_first: node {index}'s child {place} is not at index {expected}",
             )
@@ -261,16 +270,16 @@ fn definition_problems(
     }
     match node {
       ExpressionNode(expression) => {
-        match expression._type {
+        match expression.type_ {
           Some(declared) => {
-            found := type_problem(_known, declared)
+            found := type_problem(known, declared)
             if found != "" {
               mut problems.push(f"node {index}: {found}")
             }
           },
           None => {
             is_kind := match expression.form {
-              tree.Global { key } => key == _known.type_of_types,
+              tree.Global { key } => key == known.type_of_types,
               _ => false,
             }
             if !is_kind {
@@ -282,7 +291,7 @@ fn definition_problems(
         }
         match expression.form {
           tree.Local { binder } => {
-            match get(ordered, binder) {
+            match ordered.get(binder) {
               Some(bound) => if !is_binder(bound) {
                 mut problems.push(
                   f"binder_in_scope: node {index} refers to node {binder}, which binds nothing",
@@ -310,11 +319,11 @@ fn definition_problems(
                   f"stored_has_no_markers: node {index} is a call with no target",
                 )
               }
-              match _known.parameters.get(called) {
+              match known.parameters.get(called) {
                 Some(ids) => {
                   mut last := -1
                   for argument in arguments {
-                    place := place_of(ids, argument.parameter.id)
+                    place := place_of(ids, id: argument.parameter.id)
                     if place <= last {
                       mut problems.push(
                         f"arguments_in_order: node {index}'s arguments are not in parameter order",
@@ -331,11 +340,11 @@ fn definition_problems(
             _ => (),
           },
           tree.Construct { named, value } => match value.form {
-            tree.RecordLiteral { fields, .. } => match _known.fields.get(named) {
+            tree.RecordLiteral { fields, .. } => match known.fields.get(named) {
               Some(ids) => {
                 mut last := -1
                 for field in fields {
-                  place := place_of(ids, field.field.id)
+                  place := place_of(ids, id: field.field.id)
                   if place <= last {
                     mut problems.push(
                       f"fields_in_order: node {index}'s fields are not in declared order",
@@ -352,8 +361,8 @@ fn definition_problems(
           },
           tree.Hole { .. } => if index >= 0
             && index < 4294967296
-            && !_module.local_names.contains(
-              NodeKey { definition: _definition.id, node: index },
+            && !module.local_names.contains(
+              NodeKey { definition: definition.id, node: index },
             ) {
             mut problems.push(
               f"every_binder_named: the hole at node {index} has no name",
@@ -362,9 +371,9 @@ fn definition_problems(
           _ => (),
         }
       },
-      PatternNode(pattern) => match pattern._type {
+      PatternNode(pattern) => match pattern.type_ {
         Some(declared) => {
-          found := type_problem(_known, declared)
+          found := type_problem(known, declared)
           if found != "" {
             mut problems.push(f"node {index}: {found}")
           }
@@ -372,15 +381,15 @@ fn definition_problems(
         None => mut problems.push(f"node {index}: a pattern has no type"),
       },
       TypeParameterNode(_) => {
-        is_self := match _definition.form {
+        is_self := match definition.form {
           Trait { .. } => index == 1,
           _ => false,
         }
         if !is_self
           && index >= 0
           && index < 4294967296
-          && !_module.local_names.contains(
-            NodeKey { definition: _definition.id, node: index },
+          && !module.local_names.contains(
+            NodeKey { definition: definition.id, node: index },
           ) {
           mut problems.push(
             f"every_binder_named: the type parameter at node {index} has no name",
@@ -391,9 +400,9 @@ fn definition_problems(
     }
     index += 1
   }
-  for key in keys(_module.local_names) {
-    if key.definition == _definition.id {
-      named_node := get(ordered, key.node)
+  for key in module.local_names.keys() {
+    if key.definition == definition.id {
+      named_node := ordered.get(key.node)
       valid := match named_node {
         Some(StatementNode(_)) => true,
         Some(PatternNode(_)) => true,
@@ -409,9 +418,9 @@ fn definition_problems(
       }
     }
   }
-  for key in keys(_module.docs) {
-    if key.definition == _definition.id {
-      valid := match get(ordered, key.node) {
+  for key in module.docs.keys() {
+    if key.definition == definition.id {
+      valid := match ordered.get(key.node) {
         Some(DefinitionNode(_)) => true,
         Some(FieldNode(_)) => true,
         Some(ParameterNode(_)) => true,
@@ -419,15 +428,13 @@ fn definition_problems(
         _ => false,
       }
       if !valid {
-        mut problems.push(
-          f"docs documents node {key.node}, which takes no doc",
-        )
+        mut problems.push(f"docs documents node {key.node}, which takes no doc")
       }
     }
   }
-  for key in keys(_module.comments) {
-    if key.definition == _definition.id {
-      valid := match get(ordered, key.node) {
+  for key in module.comments.keys() {
+    if key.definition == definition.id {
+      valid := match ordered.get(key.node) {
         Some(DefinitionNode(_)) => true,
         Some(FieldNode(_)) => true,
         Some(ParameterNode(_)) => true,
@@ -446,7 +453,7 @@ fn definition_problems(
   mut named: List[String] = []
   for problem in problems {
     mut named.push(
-      f"{join(_path.path, ".")}.{_module.names.get(_definition.id) or "impl"}: {problem}",
+      f"{join(parts: path.path, separator: ".")}.{module.names.get(definition.id) or "impl"}: {problem}",
     )
   }
   named
@@ -454,11 +461,11 @@ fn definition_problems(
 
 /// The index of each child of the node at `index`, when the node's subtree is
 /// numbered in postorder with the node last.
-fn child_indices(_node: Node, _index: Int) -> List[Int] {
+fn child_indices(node: Node, index: Int) -> List[Int] {
   mut ends: List[Int] = []
-  mut last := _index - 1
-  for child in reversed(children(_node)) {
-    mut ends.insert(0, last)
+  mut last := index - 1
+  for child in children(node).reversed() {
+    mut ends.insert(index: 0, item: last)
     last -= size(child)
   }
   ends
@@ -467,12 +474,12 @@ fn child_indices(_node: Node, _index: Int) -> List[Int] {
 /// `types_end` and `stored_has_no_markers` for one type: it is core's `Type`
 /// with no type, or it has a type that is core's `Type`, and it holds no
 /// slot, no unknown and no deferred key.
-fn type_problem(_known: Known, _declared: Expression) -> String {
-  is_kind := match _declared.form {
-    tree.Global { key } => key == _known.type_of_types,
+fn type_problem(known: Known, declared: Expression) -> String {
+  is_kind := match declared.form {
+    tree.Global { key } => key == known.type_of_types,
     _ => false,
   }
-  match _declared._type {
+  match declared.type_ {
     None => if is_kind {
       ""
     } else {
@@ -482,7 +489,7 @@ fn type_problem(_known: Known, _declared: Expression) -> String {
       if is_kind {
         return "`Type` has a type"
       }
-      match _declared.form {
+      match declared.form {
         tree.Atom { .. } => return "a slot is left where a type is",
         tree.Hole { .. } => return "a type was not found",
         tree.Global { key } => if key.module == deferred_module() {
@@ -491,7 +498,8 @@ fn type_problem(_known: Known, _declared: Expression) -> String {
         _ => (),
       }
       match kind.form {
-        tree.Global { key } => if key == _known.type_of_types && kind._type is None {
+        tree.Global { key } => if key == known.type_of_types
+          && kind.type_ is None {
           ""
         } else {
           "a type's type is not `Type`"
@@ -518,10 +526,10 @@ fn is_binder(_node: Node) -> Bool {
   }
 }
 
-fn place_of(_ids: List[Id], _id: Id) -> Int {
+fn place_of(ids: List[Id], id: Id) -> Int {
   mut place := 0
-  for candidate in _ids {
-    if candidate == _id {
+  for candidate in ids {
+    if candidate == id {
       return place
     }
     place += 1

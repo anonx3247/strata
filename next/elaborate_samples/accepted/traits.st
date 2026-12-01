@@ -29,7 +29,7 @@ impl Money {
     self.cents == 0
   }
   fn raise(mut self, amount: Int) {
-    mut self.cents = self.cents + amount
+    mut self.cents += amount
   }
 }
 
@@ -42,9 +42,9 @@ impl Priced for Item {
 }
 
 fn bill(items: List[Item]) -> Money {
-  mut sum := Money.zero()
+  mut sum: Money = Money.zero()
   for item in items {
-    sum = sum + item.price() * 2
+    sum += item.price() * 2
   }
   mut sum.raise(amount: 1)
   sum

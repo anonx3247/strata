@@ -1,21 +1,21 @@
 //! Laws over what the kernel decides and computes: the order of integers as a value, tuples, texts, patterns inside patterns, core's list methods, and a type's own `==`.
 
-fn larger(_a: Int, _b: Int) -> Int {
-  if _a <= _b {
-    _b
+fn larger(a, b: Int) -> Int {
+  if a <= b {
+    b
   } else {
-    _a
+    a
   }
 }
 
 law larger_of_literals(_a: Int)
-  holds larger(3, 5) == 5
+  holds larger(a: 3, b: 5) == 5
   by compute
 
-law larger_is_at_least(_a: Int, _b: Int)
-  holds _a <= larger(_a, _b)
+law larger_is_at_least(a, b: Int)
+  holds a <= larger(a, b)
   by {
-    if _a <= _b {
+    if a <= b {
       simplify
       arithmetic
     } else {
@@ -33,16 +33,16 @@ fn swapped(_pair: (Int, Int)) -> (Int, Int) {
   (second, first)
 }
 
-law swapped_twice(_a: Int, _b: Int)
-  holds swapped(swapped((_a, _b))) == (_a, _b)
+law swapped_twice(a, b: Int)
+  holds swapped(swapped((a, b))) == (a, b)
   by compute
 
 fn second_of(_items: List[Int]) -> Option[Int] {
-  get(_items, 1)
+  _items.get(1)
 }
 
-law second_of_three(_a: Int, _b: Int, _c: Int)
-  holds second_of([_a, _b, _c]) == Some(_b)
+law second_of_three(a, b, c: Int)
+  holds second_of([a, b, c]) == Some(b)
   by compute
 
 law second_of_one(_a: Int)
@@ -54,19 +54,19 @@ type Shape =
   | Square(Int)
   | Empty
 
-fn both_circles(_a: Shape, _b: Shape) -> Bool {
-  match (_a, _b) {
+fn both_circles(a, b: Shape) -> Bool {
+  match (a, b) {
     (Circle(_), Circle(_)) => true,
     _ => false,
   }
 }
 
-law circles_are_circles(_r: Int, _s: Int)
-  holds both_circles(Circle(_r), Circle(_s))
+law circles_are_circles(r, s: Int)
+  holds both_circles(a: Circle(r), b: Circle(s))
   by compute
 
 law empty_is_no_circle(_a: Shape)
-  holds both_circles(Empty, _a) == false
+  holds both_circles(a: Empty, b: _a) == false
   by compute
 
 fn greeting() -> String {
@@ -77,16 +77,16 @@ law greeting_is_hello(_a: Int)
   holds greeting() == "hello"
   by compute
 
-fn is_same(_a: Shape, _b: Shape) -> Bool {
-  _a == _b
+fn is_same(a, b: Shape) -> Bool {
+  a == b
 }
 
 law same_as_itself(_a: Shape)
-  holds is_same(_a, _a)
+  holds is_same(a: _a, b: _a)
   by simplify
 
-law mapped_pair[T, U](_a: T, _b: T, _change: (T) -> U)
-  holds map([_a, _b], _change) == [_change(_a), _change(_b)]
+law mapped_pair[T, U](a, b: T, change: (T) -> U)
+  holds [a, b].map(change) == [change(a), change(b)]
   by compute
 
 fn total(_items: List[Int]) -> Int {
@@ -97,8 +97,8 @@ fn total(_items: List[Int]) -> Int {
   sum
 }
 
-law total_of_three(_a: Int, _b: Int, _c: Int)
-  holds total([_a, _b, _c]) == _a + _b + _c
+law total_of_three(a, b, c: Int)
+  holds total([a, b, c]) == a + b + c
   by {
     simplify
     arithmetic
@@ -114,12 +114,12 @@ fn sum_and_count(_items: List[Int]) -> (Int, Int) {
   (sum, count)
 }
 
-law count_of_two(_a: Int, _b: Int)
-  holds sum_and_count([_a, _b]).1 == 2
+law count_of_two(a, b: Int)
+  holds sum_and_count([a, b]).1 == 2
   by compute
 
-law sum_of_two(_a: Int, _b: Int)
-  holds sum_and_count([_a, _b]).0 == _a + _b
+law sum_of_two(a, b: Int)
+  holds sum_and_count([a, b]).0 == a + b
   by {
     simplify
     arithmetic

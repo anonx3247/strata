@@ -1,8 +1,37 @@
 //! Types as lowering reads them: a type with its parameters put in, a type's text in a function's name, the fields of a record's block, the tags a type's values hold, and the type arguments a call gives.
 
-use tree.{Module, ModulePath, Key, Id, Expression, Parameter, Field, TypeDefinition, Local, Global, TypeApplication, TupleType, FunctionType, Refinement, RecordType, SumType, Named, Atom, Hole}
-use lower_index.{Index, TypeEntry, MemberEntry, AtomEntry, key_text, module_text, entry_of, head_key}
-use lower_layout.{type_definition_parameters}
+use tree.{
+  Module,
+  ModulePath,
+  Key,
+  Id,
+  Expression,
+  Parameter,
+  Field,
+  TypeDefinition,
+  Local,
+  Global,
+  TypeApplication,
+  TupleType,
+  FunctionType,
+  Refinement,
+  RecordType,
+  SumType,
+  Named,
+  Atom,
+  Hole,
+}
+use lower_index.{
+  Index,
+  TypeEntry,
+  MemberEntry,
+  AtomEntry,
+  key_text,
+  module_text,
+  entry_of,
+  head_key,
+}
+use lower_layout.type_definition_parameters
 
 /// A type without the refinements around it.
 pub fn unrefined(_type: Expression) -> Expression {
@@ -14,40 +43,81 @@ pub fn unrefined(_type: Expression) -> Expression {
 
 /// The type of what lowering could not find the type of.
 pub fn unknown_type() -> Expression {
-  Expression { _type: None, form: Hole { choices: [] } }
+  Expression { type_: None, form: Hole { choices: [] } }
 }
 
-fn substituted_all(_bindings: Dict[Int, Expression], _types: List[Expression]) -> List[Expression] {
+fn substituted_all(
+  bindings: Dict[Int, Expression],
+  types: List[Expression],
+) -> List[Expression] {
   mut changed: List[Expression] = []
-  for item in _types {
-    mut changed.push(substituted(_bindings, item))
+  for item in types {
+    mut changed.push(substituted(bindings, type_: item))
   }
   changed
 }
 
 /// `type` with each type parameter replaced by what `bindings` gives its node, and each refinement by its base.
-pub fn substituted(_bindings: Dict[Int, Expression], _type: Expression) -> Expression {
-  match _type.form {
-    Local { binder } => _bindings.get(binder) or unknown_type(),
-    TypeApplication { generic, arguments } => Expression { _type: _type._type, form: TypeApplication { generic, arguments: substituted_all(_bindings, arguments) } },
-    TupleType { elements } => Expression { _type: _type._type, form: TupleType { elements: substituted_all(_bindings, elements) } },
-    SumType { members } => Expression { _type: _type._type, form: SumType { members: substituted_all(_bindings, members) } },
+pub fn substituted(
+  bindings: Dict[Int, Expression],
+  type_: Expression,
+) -> Expression {
+  match type_.form {
+    Local { binder } => bindings.get(binder) or unknown_type(),
+    TypeApplication { generic, arguments } => Expression {
+      type_: type_.type_,
+      form: TypeApplication {
+        generic,
+        arguments: substituted_all(bindings, types: arguments),
+      },
+    },
+    TupleType { elements } => Expression {
+      type_: type_.type_,
+      form: TupleType { elements: substituted_all(bindings, types: elements) },
+    },
+    SumType { members } => Expression {
+      type_: type_.type_,
+      form: SumType { members: substituted_all(bindings, types: members) },
+    },
     FunctionType { parameters, result } => {
       mut changed: List[Parameter] = []
       for parameter in parameters {
-        mut changed.push(Parameter { id: parameter.id, _type: substituted(_bindings, parameter._type), mode: parameter.mode, default: parameter.default })
+        mut changed.push(
+          Parameter {
+            id: parameter.id,
+            type_: substituted(bindings, type_: parameter.type_),
+            mode: parameter.mode,
+            default: parameter.default,
+          },
+        )
       }
-      Expression { _type: _type._type, form: FunctionType { parameters: changed, result: substituted(_bindings, result) } }
+      Expression {
+        type_: type_.type_,
+        form: FunctionType {
+          parameters: changed,
+          result: substituted(bindings, type_: result),
+        },
+      }
     },
     RecordType { fields, open } => {
       mut changed: List[Field] = []
       for field in fields {
-        mut changed.push(Field { id: field.id, public: field.public, _type: substituted(_bindings, field._type), default: field.default })
+        mut changed.push(
+          Field {
+            id: field.id,
+            public: field.public,
+            type_: substituted(bindings, type_: field.type_),
+            default: field.default,
+          },
+        )
       }
-      Expression { _type: _type._type, form: RecordType { fields: changed, open } }
+      Expression {
+        type_: type_.type_,
+        form: RecordType { fields: changed, open },
+      }
     },
-    Refinement { base, .. } => substituted(_bindings, base),
-    _ => _type,
+    Refinement { base, .. } => substituted(bindings, type_: base),
+    _ => type_,
   }
 }
 
@@ -56,29 +126,32 @@ fn joined_keys(_types: List[Expression]) -> String {
   for item in _types {
     mut parts.push(type_key(item))
   }
-  join(parts, ",")
+  join(parts, separator: ",")
 }
 
 /// A type as text, the same for the same type: part of the name of a function compiled for it.
 pub fn type_key(_type: Expression) -> String {
   match _type.form {
     Global { key } => key_text(key),
-    TypeApplication { generic, arguments } => type_key(generic) + "<" + joined_keys(arguments) + ">",
+    TypeApplication { generic, arguments } => type_key(generic)
+      + "<"
+      + joined_keys(arguments)
+      + ">",
     TupleType { elements } => "(" + joined_keys(elements) + ")",
     SumType { members } => "sum(" + joined_keys(members) + ")",
     FunctionType { parameters, result } => {
       mut taken: List[Expression] = []
       for parameter in parameters {
-        mut taken.push(parameter._type)
+        mut taken.push(parameter.type_)
       }
       "fn(" + joined_keys(taken) + ")" + type_key(result)
     },
     RecordType { fields, .. } => {
       mut parts: List[String] = []
       for field in fields {
-        mut parts.push(f"{field.id}=" + type_key(field._type))
+        mut parts.push(f"{field.id}=" + type_key(field.type_))
       }
-      "record(" + join(parts, ",") + ")"
+      "record(" + join(parts, separator: ",") + ")"
     },
     Refinement { base, .. } => type_key(base),
     Local { binder } => f"parameter{binder}",
@@ -96,13 +169,16 @@ pub fn type_arguments(_type: Expression) -> List[Expression] {
 }
 
 /// What `bindings` of a definition's type parameters a type's arguments give.
-fn bindings_of(_nodes: List[Int], _arguments: List[Expression]) -> Dict[Int, Expression] {
+fn bindings_of(
+  nodes: List[Int],
+  arguments: List[Expression],
+) -> Dict[Int, Expression] {
   mut bindings: Dict[Int, Expression] = Dict {}
   mut position := 0
-  for node in _nodes {
-    match _arguments.get(position) {
+  for node in nodes {
+    match arguments.get(position) {
       Some(argument) => {
-        mut bindings.insert(node, argument)
+        mut bindings.insert(key: node, value: argument)
       },
       None => {},
     }
@@ -112,12 +188,26 @@ fn bindings_of(_nodes: List[Int], _arguments: List[Expression]) -> Dict[Int, Exp
 }
 
 /// A field of a record's block: the word after the block's first holds the first field.
-pub type RecordField = { pub id: Id, pub name: String, pub declared: Expression }
+pub type RecordField = {
+  pub id: Id,
+  pub name: String,
+  pub declared: Expression,
+}
 
-fn fields_of(_names: Dict[Id, String], _bindings: Dict[Int, Expression], _fields: List[Field]) -> List[RecordField] {
+fn fields_of(
+  names: Dict[Id, String],
+  bindings: Dict[Int, Expression],
+  fields: List[Field],
+) -> List[RecordField] {
   mut found: List[RecordField] = []
-  for field in _fields {
-    mut found.push(RecordField { id: field.id, name: _names.get(field.id) or "", declared: substituted(_bindings, field._type) })
+  for field in fields {
+    mut found.push(
+      RecordField {
+        id: field.id,
+        name: names.get(field.id) or "",
+        declared: substituted(bindings, type_: field.type_),
+      },
+    )
   }
   found
 }
@@ -143,33 +233,42 @@ fn by_name(_fields: List[RecordField]) -> List[RecordField] {
   sorted
 }
 
-fn names_of(_index: Index, _module: ModulePath) -> Dict[Id, String] {
-  match _index.modules.get(module_text(_module)) {
+fn names_of(index: Index, module: ModulePath) -> Dict[Id, String] {
+  match index.modules.get(module_text(module)) {
     Some(found) => found.names,
     None => Dict {},
   }
 }
 
 /// The fields of the record a type's values are, in the order their block holds them. A sum gives the fields of its first record member, where its shared fields sit as in every member. `source` is the module the type is read in, which names a structural record's fields.
-pub fn record_fields(_index: Index, _source: Module, _type: Expression) -> List[RecordField]? {
-  match _type.form {
-    Refinement { base, .. } => record_fields(_index, _source, base),
-    RecordType { fields, .. } => Some(by_name(fields_of(_source.names, Dict {}, fields))),
-    _ => match head_key(_type) {
-      Some(key) => match entry_of(_index, key) {
+pub fn record_fields(
+  index: Index,
+  source: Module,
+  type_: Expression,
+) -> Option[List[RecordField]] {
+  match type_.form {
+    Refinement { base, .. } => record_fields(index, source, type_: base),
+    RecordType { fields, .. } => by_name(
+      fields_of(names: source.names, bindings: Dict {}, fields),
+    ),
+    _ => match head_key(type_) {
+      Some(key) => match entry_of(index, key) {
         Some(entry) => match entry {
           TypeEntry { module, definition, .. } => match definition.form {
             TypeDefinition { value, .. } => {
-              bindings := bindings_of(type_definition_parameters(definition), type_arguments(_type))
-              names := names_of(_index, module)
+              bindings := bindings_of(
+                nodes: type_definition_parameters(definition),
+                arguments: type_arguments(type_),
+              )
+              names := names_of(index, module)
               match unrefined(value).form {
-                RecordType { fields, .. } => Some(fields_of(names, bindings, fields)),
+                RecordType { fields, .. } => fields_of(names, bindings, fields),
                 SumType { members } => {
                   for member in members {
                     match member.form {
                       Named { inner, .. } => match inner.form {
                         RecordType { fields, .. } => {
-                          return Some(fields_of(names, bindings, fields))
+                          return fields_of(names, bindings, fields)
                         },
                         _ => {},
                       },
@@ -184,7 +283,14 @@ pub fn record_fields(_index: Index, _source: Module, _type: Expression) -> List[
             _ => None,
           },
           MemberEntry { module, owner, inner, .. } => match inner.form {
-            RecordType { fields, .. } => Some(fields_of(names_of(_index, module), bindings_of(type_definition_parameters(owner), type_arguments(_type)), fields)),
+            RecordType { fields, .. } => fields_of(
+              names: names_of(index, module),
+              bindings: bindings_of(
+                nodes: type_definition_parameters(owner),
+                arguments: type_arguments(type_),
+              ),
+              fields,
+            ),
             _ => None,
           },
           _ => None,
@@ -197,12 +303,17 @@ pub fn record_fields(_index: Index, _source: Module, _type: Expression) -> List[
 }
 
 /// The word of a record's block that holds the field `field`, counted from the block's first word.
-pub fn field_offset(_index: Index, _source: Module, _type: Expression, _field: Key) -> Int? {
-  fields := record_fields(_index, _source, _type)?
+pub fn field_offset(
+  index: Index,
+  source: Module,
+  type_: Expression,
+  field: Key,
+) -> Option[Int] {
+  fields := record_fields(index, source, type_)?
   mut position := 1
-  for field in fields {
-    if field.id == _field.id {
-      return Some(position)
+  for field_ in fields {
+    if field_.id == field.id {
+      return position
     }
     position += 1
   }
@@ -210,12 +321,28 @@ pub fn field_offset(_index: Index, _source: Module, _type: Expression, _field: K
 }
 
 /// What a member's or a type's values hold after their tag, with the type's own arguments put in: the type a wrapper wraps, a tuple's elements, a record's fields.
-pub fn payload_type(_index: Index, _type: Expression, _key: Key) -> Expression? {
-  match entry_of(_index, _key) {
+pub fn payload_type(
+  index: Index,
+  type_: Expression,
+  key: Key,
+) -> Option[Expression] {
+  match entry_of(index, key) {
     Some(entry) => match entry {
-      MemberEntry { owner, inner, .. } => Some(substituted(bindings_of(type_definition_parameters(owner), type_arguments(_type)), inner)),
+      MemberEntry { owner, inner, .. } => substituted(
+        bindings: bindings_of(
+          nodes: type_definition_parameters(owner),
+          arguments: type_arguments(type_),
+        ),
+        type_: inner,
+      ),
       TypeEntry { definition, .. } => match definition.form {
-        TypeDefinition { value, .. } => Some(substituted(bindings_of(type_definition_parameters(definition), type_arguments(_type)), value)),
+        TypeDefinition { value, .. } => substituted(
+          bindings: bindings_of(
+            nodes: type_definition_parameters(definition),
+            arguments: type_arguments(type_),
+          ),
+          type_: value,
+        ),
         _ => None,
       },
       _ => None,
@@ -225,23 +352,23 @@ pub fn payload_type(_index: Index, _type: Expression, _key: Key) -> Expression? 
 }
 
 /// The tags the values of a type hold: a member's or an atom's own, a record's, or those of each member of a sum. None for a type whose values hold no tag.
-pub fn tags_of(_index: Index, _type: Expression) -> List[Int] {
-  match _type.form {
-    Refinement { base, .. } => tags_of(_index, base),
+pub fn tags_of(index: Index, type_: Expression) -> List[Int] {
+  match type_.form {
+    Refinement { base, .. } => tags_of(index, type_: base),
     SumType { members } => {
       mut tags: List[Int] = []
       for member in members {
-        tags = tags + tags_of(_index, member)
+        tags += tags_of(index, type_: member)
       }
       tags
     },
-    _ => match head_key(_type) {
-      Some(key) => match entry_of(_index, key) {
+    _ => match head_key(type_) {
+      Some(key) => match entry_of(index, key) {
         Some(entry) => match entry {
           MemberEntry { tag, .. } => [tag],
           AtomEntry { tag } => [tag],
           TypeEntry { module, definition, tag } => match definition.form {
-            TypeDefinition { is_distinct, value, .. } => {
+            TypeDefinition { distinct_: is_distinct, value, .. } => {
               if is_distinct {
                 return [tag]
               }
@@ -251,20 +378,32 @@ pub fn tags_of(_index: Index, _type: Expression) -> List[Int] {
                 Refinement { base, .. } => match base.form {
                   RecordType { .. } => [tag],
                   TupleType { .. } => [tag],
-                  _ => tags_of(_index, base),
+                  _ => tags_of(index, type_: base),
                 },
                 SumType { members } => {
                   mut tags: List[Int] = []
                   for member in members {
                     match member.form {
                       Named { id, .. } => {
-                        tags = tags + tags_of(_index, Expression { _type: None, form: Global { key: Key { module, id } } })
+                        tags += tags_of(
+                          index,
+                          type_: Expression {
+                            type_: None,
+                            form: Global { key: Key { module, id } },
+                          },
+                        )
                       },
                       Atom { id } => {
-                        tags = tags + tags_of(_index, Expression { _type: None, form: Global { key: Key { module, id } } })
+                        tags += tags_of(
+                          index,
+                          type_: Expression {
+                            type_: None,
+                            form: Global { key: Key { module, id } },
+                          },
+                        )
                       },
                       _ => {
-                        tags = tags + tags_of(_index, member)
+                        tags += tags_of(index, type_: member)
                       },
                     }
                   }
@@ -285,36 +424,62 @@ pub fn tags_of(_index: Index, _type: Expression) -> List[Int] {
 }
 
 /// Adds to `found` what the type parameters `nodes` of a callee must be for its `declared` type to take a value of the type `actual`.
-pub fn bind_type_parameters(_nodes: List[Int], _declared: Expression, _actual: Expression, mut _found: Dict[Int, Expression]) {
-  match _declared.form {
+pub fn bind_type_parameters(
+  nodes: List[Int],
+  declared, actual: Expression,
+  mut found: Dict[Int, Expression],
+) {
+  match declared.form {
     Local { binder } => {
-      if _nodes.contains(binder) && !_found.contains(binder) && !(_actual.form is Hole) {
-        mut _found.insert(binder, _actual)
+      if nodes.contains(binder)
+        && !found.contains(binder)
+        && !(actual.form is Hole) {
+        mut found.insert(key: binder, value: actual)
       }
     },
-    Refinement { base, .. } => bind_type_parameters(_nodes, base, _actual, mut _found),
-    TypeApplication { generic, arguments } => match _actual.form {
+    Refinement { base, .. } => bind_type_parameters(
+      nodes,
+      declared: base,
+      actual,
+      mut found,
+    ),
+    TypeApplication { generic, arguments } => match actual.form {
       TypeApplication { generic: given, arguments: given_arguments } => {
         if type_key(generic) == type_key(given) {
           mut position := 0
           for argument in arguments {
             match given_arguments.get(position) {
-              Some(other) => bind_type_parameters(_nodes, argument, other, mut _found),
+              Some(other) => bind_type_parameters(
+                nodes,
+                declared: argument,
+                actual: other,
+                mut found,
+              ),
               None => {},
             }
             position += 1
           }
         }
       },
-      Refinement { base, .. } => bind_type_parameters(_nodes, _declared, base, mut _found),
+      Refinement { base, .. } => bind_type_parameters(
+        nodes,
+        declared,
+        actual: base,
+        mut found,
+      ),
       _ => {},
     },
-    TupleType { elements } => match _actual.form {
+    TupleType { elements } => match actual.form {
       TupleType { elements: given } => {
         mut position := 0
         for element in elements {
           match given.get(position) {
-            Some(other) => bind_type_parameters(_nodes, element, other, mut _found),
+            Some(other) => bind_type_parameters(
+              nodes,
+              declared: element,
+              actual: other,
+              mut found,
+            ),
             None => {},
           }
           position += 1
@@ -322,17 +487,27 @@ pub fn bind_type_parameters(_nodes: List[Int], _declared: Expression, _actual: E
       },
       _ => {},
     },
-    FunctionType { parameters, result } => match _actual.form {
+    FunctionType { parameters, result } => match actual.form {
       FunctionType { parameters: given, result: given_result } => {
         mut position := 0
         for parameter in parameters {
           match given.get(position) {
-            Some(other) => bind_type_parameters(_nodes, parameter._type, other._type, mut _found),
+            Some(other) => bind_type_parameters(
+              nodes,
+              declared: parameter.type_,
+              actual: other.type_,
+              mut found,
+            ),
             None => {},
           }
           position += 1
         }
-        bind_type_parameters(_nodes, result, given_result, mut _found)
+        bind_type_parameters(
+          nodes,
+          declared: result,
+          actual: given_result,
+          mut found,
+        )
       },
       _ => {},
     },
@@ -341,13 +516,13 @@ pub fn bind_type_parameters(_nodes: List[Int], _declared: Expression, _actual: E
 }
 
 /// A type with the names of refinements at its top replaced by what they refine: `Int` for `Natural`, `List[T]` for a `NonEmpty[T]`. A record or a tuple declared with a `where` is a type of its own and stays.
-pub fn without_names(_index: Index, _type: Expression) -> Expression {
-  plain := unrefined(_type)
+pub fn without_names(index: Index, type_: Expression) -> Expression {
+  plain := unrefined(type_)
   match head_key(plain) {
-    Some(key) => match entry_of(_index, key) {
+    Some(key) => match entry_of(index, key) {
       Some(entry) => match entry {
         TypeEntry { definition, .. } => match definition.form {
-          TypeDefinition { is_distinct, value, .. } => {
+          TypeDefinition { distinct_: is_distinct, value, .. } => {
             if is_distinct || !(value.form is Refinement) {
               return plain
             }
@@ -356,7 +531,16 @@ pub fn without_names(_index: Index, _type: Expression) -> Expression {
               RecordType { .. } => plain,
               TupleType { .. } => plain,
               SumType { .. } => plain,
-              _ => without_names(_index, substituted(bindings_of(type_definition_parameters(definition), type_arguments(plain)), base)),
+              _ => without_names(
+                index,
+                type_: substituted(
+                  bindings: bindings_of(
+                    nodes: type_definition_parameters(definition),
+                    arguments: type_arguments(plain),
+                  ),
+                  type_: base,
+                ),
+              ),
             }
           },
           _ => plain,

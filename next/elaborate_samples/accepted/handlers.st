@@ -5,16 +5,16 @@ type Failure =
   | Denied
   | TimedOut(Int)
 
-fn load(path: String) -> String ! Failure {
-  if byte_len(path) == 0 {
+fn load(path: String) -> Result[String, Failure] {
+  if path.byte_len() == 0 {
     return NotFound { path }
   }
   path
 }
 
-fn size(path: String) -> Int ! Failure {
+fn size(path: String) -> Result[Int, Failure] {
   text := load(path)!
-  byte_len(text)
+  text.byte_len()
 }
 
 fn size_or_zero(path: String) -> Int {
@@ -31,13 +31,13 @@ fn described(path: String) -> String {
   }
 }
 
-fn found(path: String) -> String ! Denied | TimedOut {
+fn found(path: String) -> Result[String, Denied | TimedOut] {
   load(path) except {
     NotFound { path: missing } => missing,
   }
 }
 
-fn found_or_late(path: String) -> String ! TimedOut {
+fn found_or_late(path: String) -> Result[String, TimedOut] {
   text := found(path) except {
     Denied => "denied",
   }

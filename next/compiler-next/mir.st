@@ -47,9 +47,17 @@ pub type Operation =
   /// The address of the function `function`.
   | FunctionAddress { pub function: String }
   /// WordArithmetic on two words that keeps the low 64 bits.
-  | WordArithmetic { pub operator: ArithmeticOperator, pub left: ValueIndex, pub right: ValueIndex }
+  | WordArithmetic {
+    pub operator: ArithmeticOperator,
+    pub left: ValueIndex,
+    pub right: ValueIndex,
+  }
   /// A comparison of two words, a bit.
-  | Compare { pub comparison: Comparison, pub left: ValueIndex, pub right: ValueIndex }
+  | Compare {
+    pub comparison: Comparison,
+    pub left: ValueIndex,
+    pub right: ValueIndex,
+  }
   /// A bit as the word 1 or 0.
   | BitWord { pub bit: ValueIndex }
   /// The word at `address` plus `offset` words.
@@ -88,18 +96,29 @@ pub type Operation =
   | Release { pub value: ValueIndex, pub release: String }
 
 /// An instruction: the value it defines, that value's type, and what it does.
-pub type Instruction = { pub defines: ValueIndex, pub gives: ValueType, pub operation: Operation }
+pub type Instruction = {
+  pub defines: ValueIndex,
+  pub gives: ValueType,
+  pub operation: Operation,
+}
 
 /// How a block ends.
 pub type Terminator =
   | Jump { pub block: BlockIndex }
-  | Branch { pub condition: ValueIndex, pub then: BlockIndex, pub otherwise: BlockIndex }
+  | Branch {
+    pub condition: ValueIndex,
+    pub then: BlockIndex,
+    pub otherwise: BlockIndex,
+  }
   | ReturnValue { pub value: ValueIndex }
   | ReturnNothing
   /// After a call that never returns.
   | Unreachable
 
-pub type BasicBlock = { pub instructions: List[Instruction], pub end: Terminator }
+pub type BasicBlock = {
+  pub instructions: List[Instruction],
+  pub end: Terminator,
+}
 
 pub type Routine = {
   pub name: String,
@@ -120,7 +139,11 @@ pub type Routine = {
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`.
-pub type ForeignFunction = { pub name: String, pub parameters: List[ValueType], pub result: ValueType }
+pub type ForeignFunction = {
+  pub name: String,
+  pub parameters: List[ValueType],
+  pub result: ValueType,
+}
 
 /// A whole program. `entry` names the function `main` runs: it takes nothing and gives a word, the exit code.
 pub type Program = {
@@ -131,41 +154,58 @@ pub type Program = {
 }
 
 /// What a callee takes and gives.
-pub type Signature = { pub parameters: List[ValueType], pub result: ValueType, pub result_kind: Kind }
+pub type Signature = {
+  pub parameters: List[ValueType],
+  pub result: ValueType,
+  pub result_kind: Kind,
+}
 
 pub fn is_counted(_kind: Kind) -> Bool {
   _kind is Counted
 }
 
 /// The kind of a routine's value.
-pub fn value_kind(_routine: Routine, _value: ValueIndex) -> Kind {
-  _routine.value_kinds.get(_value) or Plain
+pub fn value_kind(routine: Routine, value: ValueIndex) -> Kind {
+  routine.value_kinds.get(value) or Plain
 }
 
 /// The kind of a routine's slot.
-pub fn slot_kind(_routine: Routine, _slot: SlotIndex) -> Kind {
-  _routine.slot_kinds.get(_slot) or Plain
+pub fn slot_kind(routine: Routine, slot: SlotIndex) -> Kind {
+  routine.slot_kinds.get(slot) or Plain
 }
 
 /// The signature of the function or extern named `name`.
-pub fn signature_of(_program: Program, name: String) -> Signature? {
-  for function in _program.functions {
+pub fn signature_of(program: Program, name: String) -> Option[Signature] {
+  for function in program.functions {
     if function.name == name {
-      return Some(Signature { parameters: function.parameters, result: function.result, result_kind: function.result_kind })
+      return Signature {
+        parameters: function.parameters,
+        result: function.result,
+        result_kind: function.result_kind,
+      }
     }
   }
-  for declared in _program.externs {
+  for declared in program.externs {
     if declared.name == name {
-      return Some(Signature { parameters: declared.parameters, result: declared.result, result_kind: Plain })
+      return Signature {
+        parameters: declared.parameters,
+        result: declared.result,
+        result_kind: Plain,
+      }
     }
   }
   None
 }
 
 /// Whether the value at `index` is a parameter or defined in the current block before the instruction using it (`defined` holds those and their types), and has the type `wanted`.
-fn usable(_function: Routine, defined: Dict[Int, ValueType], index: ValueIndex, wanted: ValueType) -> Bool {
-  if index < _function.parameters.len() {
-    return (_function.parameters.get(index) or Nothing) == wanted
+fn usable(
+  function: Routine,
+  defined: Dict[Int, ValueType],
+  index: ValueIndex,
+  wanted: ValueType,
+) -> Bool {
+  if index < function.parameters.len() {
+    return (function.parameters.get(index) or Nothing) == wanted
   }
   match defined.get(index) {
     Some(found) => found == wanted,
@@ -173,7 +213,12 @@ fn usable(_function: Routine, defined: Dict[Int, ValueType], index: ValueIndex, 
   }
 }
 
-fn all_usable(_function: Routine, defined: Dict[Int, ValueType], indices: List[ValueIndex], wanted: List[ValueType]) -> Bool {
+fn all_usable(
+  function: Routine,
+  defined: Dict[Int, ValueType],
+  indices: List[ValueIndex],
+  wanted: List[ValueType],
+) -> Bool {
   if indices.len() != wanted.len() {
     return false
   }
@@ -181,7 +226,7 @@ fn all_usable(_function: Routine, defined: Dict[Int, ValueType], indices: List[V
   for index in indices {
     match wanted.get(position) {
       Some(expected) => {
-        if !usable(_function, defined, index, wanted: expected) {
+        if !usable(function, defined, index, wanted: expected) {
           return false
         }
       },
@@ -203,60 +248,124 @@ fn words(_count: Int) -> List[ValueType] {
 }
 
 /// Whether an instruction's operands are defined before it, in its block or as parameters, with the types its operation takes, and whether it gives the type its operation gives.
-fn instruction_fits(_program: Program, _signatures: Dict[String, Signature], _function: Routine, defined: Dict[Int, ValueType], instruction: Instruction) -> Bool {
+fn instruction_fits(
+  program: Program,
+  signatures: Dict[String, Signature],
+  function: Routine,
+  defined: Dict[Int, ValueType],
+  instruction: Instruction,
+) -> Bool {
   match instruction.operation {
     WordConstant { .. } => instruction.gives == Word,
-    TextAddress { text } => instruction.gives == Word && 0 <= text && text < _program.texts.len(),
-    FunctionAddress { function } => instruction.gives == Word && _signatures.contains(function),
-    WordArithmetic { left, right, .. } => instruction.gives == Word && usable(_function, defined, index: left, wanted: Word) && usable(_function, defined, index: right, wanted: Word),
-    Compare { left, right, .. } => instruction.gives == Bit && usable(_function, defined, index: left, wanted: Word) && usable(_function, defined, index: right, wanted: Word),
-    BitWord { bit } => instruction.gives == Word && usable(_function, defined, index: bit, wanted: Bit),
-    Load { address, .. } => instruction.gives == Word && usable(_function, defined, index: address, wanted: Word),
-    Store { address, value, .. } => instruction.gives == Nothing && usable(_function, defined, index: address, wanted: Word) && usable(_function, defined, index: value, wanted: Word),
-    Replace { address, value, .. } => instruction.gives == Word && usable(_function, defined, index: address, wanted: Word) && usable(_function, defined, index: value, wanted: Word),
-    PartAddress { block, .. } => instruction.gives == Word && usable(_function, defined, index: block, wanted: Word),
-    ReadSlot { slot } => instruction.gives == Word && slot < _function.slots,
-    WriteSlot { slot, value } => instruction.gives == Nothing && slot < _function.slots && usable(_function, defined, index: value, wanted: Word),
-    SwapSlot { slot, value } => instruction.gives == Word && slot < _function.slots && usable(_function, defined, index: value, wanted: Word),
-    SlotAddress { slot } => instruction.gives == Word && slot < _function.slots,
-    Same { value } => instruction.gives == Word && usable(_function, defined, index: value, wanted: Word),
-    Take { value } => instruction.gives == Word && usable(_function, defined, index: value, wanted: Word),
-    Unique { value, copy } => instruction.gives == Word && usable(_function, defined, index: value, wanted: Word) && takes_one_word(_signatures, copy),
-    CallNamed { function, arguments } => match _signatures.get(function) {
-      Some(signature) => instruction.gives == signature.result && all_usable(_function, defined, indices: arguments, wanted: signature.parameters) && (!is_counted(signature.result_kind) || is_counted(value_kind(_function, instruction.defines))),
+    TextAddress { text } => instruction.gives == Word
+      && 0 <= text
+      && text < program.texts.len(),
+    FunctionAddress { function: function_ } => instruction.gives == Word
+      && signatures.contains(function_),
+    WordArithmetic { left, right, .. } => instruction.gives == Word
+      && usable(function, defined, index: left, wanted: Word)
+      && usable(function, defined, index: right, wanted: Word),
+    Compare { left, right, .. } => instruction.gives == Bit
+      && usable(function, defined, index: left, wanted: Word)
+      && usable(function, defined, index: right, wanted: Word),
+    BitWord { bit } => instruction.gives == Word
+      && usable(function, defined, index: bit, wanted: Bit),
+    Load { address, .. } => instruction.gives == Word
+      && usable(function, defined, index: address, wanted: Word),
+    Store { address, value, .. } => instruction.gives == Nothing
+      && usable(function, defined, index: address, wanted: Word)
+      && usable(function, defined, index: value, wanted: Word),
+    Replace { address, value, .. } => instruction.gives == Word
+      && usable(function, defined, index: address, wanted: Word)
+      && usable(function, defined, index: value, wanted: Word),
+    PartAddress { block, .. } => instruction.gives == Word
+      && usable(function, defined, index: block, wanted: Word),
+    ReadSlot { slot } => instruction.gives == Word && slot < function.slots,
+    WriteSlot { slot, value } => instruction.gives == Nothing
+      && slot < function.slots
+      && usable(function, defined, index: value, wanted: Word),
+    SwapSlot { slot, value } => instruction.gives == Word
+      && slot < function.slots
+      && usable(function, defined, index: value, wanted: Word),
+    SlotAddress { slot } => instruction.gives == Word && slot < function.slots,
+    Same { value } => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Word),
+    Take { value } => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Word),
+    Unique { value, copy } => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Word)
+      && takes_one_word(signatures, name: copy),
+    CallNamed { function: function_, arguments } => match signatures.get(
+      function_,
+    ) {
+      Some(signature) => instruction.gives == signature.result
+        && all_usable(
+          function,
+          defined,
+          indices: arguments,
+          wanted: signature.parameters,
+        )
+        && (!is_counted(signature.result_kind)
+          || is_counted(
+            value_kind(routine: function, value: instruction.defines),
+          )),
       None => false,
     },
-    CallAddress { address, arguments } => instruction.gives == Word && usable(_function, defined, index: address, wanted: Word) && all_usable(_function, defined, indices: arguments, wanted: words(arguments.len())),
-    Dup { value } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word) && is_counted(value_kind(_function, value)),
-    Drop { value, release } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word) && is_counted(value_kind(_function, value)) && takes_one_word(_signatures, release),
-    Retain { value } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word),
-    Release { value, release } => instruction.gives == Nothing && usable(_function, defined, index: value, wanted: Word) && takes_one_word(_signatures, release),
+    CallAddress { address, arguments } => instruction.gives == Word
+      && usable(function, defined, index: address, wanted: Word)
+      && all_usable(
+        function,
+        defined,
+        indices: arguments,
+        wanted: words(arguments.len()),
+      ),
+    Dup { value } => instruction.gives == Nothing
+      && usable(function, defined, index: value, wanted: Word)
+      && is_counted(value_kind(routine: function, value)),
+    Drop { value, release } => instruction.gives == Nothing
+      && usable(function, defined, index: value, wanted: Word)
+      && is_counted(value_kind(routine: function, value))
+      && takes_one_word(signatures, name: release),
+    Retain { value } => instruction.gives == Nothing
+      && usable(function, defined, index: value, wanted: Word),
+    Release { value, release } => instruction.gives == Nothing
+      && usable(function, defined, index: value, wanted: Word)
+      && takes_one_word(signatures, name: release),
   }
 }
 
 /// Whether `name` is a routine or a foreign function of one word that gives a word: what a release routine and a copy routine are.
-fn takes_one_word(_signatures: Dict[String, Signature], _name: String) -> Bool {
-  match _signatures.get(_name) {
-    Some(signature) => signature.result == Word && signature.parameters.len() == 1 && (signature.parameters.get(0) or Nothing) == Word,
+fn takes_one_word(signatures: Dict[String, Signature], name: String) -> Bool {
+  match signatures.get(name) {
+    Some(signature) => signature.result == Word
+      && signature.parameters.len() == 1
+      && (signature.parameters.get(0) or Nothing) == Word,
     None => false,
   }
 }
 
 /// Whether a block's end names blocks of the function and values of the block with the types it takes.
-fn end_fits(_function: Routine, defined: Dict[Int, ValueType], end: Terminator) -> Bool {
-  blocks := _function.blocks.len()
+fn end_fits(
+  function: Routine,
+  defined: Dict[Int, ValueType],
+  end: Terminator,
+) -> Bool {
+  blocks := function.blocks.len()
   match end {
     Jump { block } => block < blocks,
-    Branch { condition, then, otherwise } => then < blocks && otherwise < blocks && usable(_function, defined, index: condition, wanted: Bit),
-    ReturnValue { value } => _function.result != Nothing && usable(_function, defined, index: value, wanted: _function.result),
-    ReturnNothing => _function.result == Nothing,
+    Branch { condition, then, otherwise } => then < blocks
+      && otherwise < blocks
+      && usable(function, defined, index: condition, wanted: Bit),
+    ReturnValue { value } => function.result != Nothing
+      && usable(function, defined, index: value, wanted: function.result),
+    ReturnNothing => function.result == Nothing,
     Unreachable => true,
   }
 }
 
 /// Whether every block of a function fits: each instruction defines a value of its own after the parameters, uses values of its block defined before it, and each end fits.
-pub fn function_fits(_program: Program, _function: Routine) -> Bool {
-  fits_among(_program, signatures_of(_program), _function)
+pub fn function_fits(program: Program, function: Routine) -> Bool {
+  fits_among(program, signatures: signatures_of(program), function)
 }
 
 /// The signature of each routine and foreign function of a program, by name.
@@ -264,37 +373,63 @@ pub fn signatures_of(_program: Program) -> Dict[String, Signature] {
   mut signatures: Dict[String, Signature] = Dict {}
   for function in _program.functions {
     if !signatures.contains(function.name) {
-      mut signatures.insert(function.name, Signature { parameters: function.parameters, result: function.result, result_kind: function.result_kind })
+      mut signatures.insert(
+        key: function.name,
+        value: Signature {
+          parameters: function.parameters,
+          result: function.result,
+          result_kind: function.result_kind,
+        },
+      )
     }
   }
   for declared in _program.externs {
     if !signatures.contains(declared.name) {
-      mut signatures.insert(declared.name, Signature { parameters: declared.parameters, result: declared.result, result_kind: Plain })
+      mut signatures.insert(
+        key: declared.name,
+        value: Signature {
+          parameters: declared.parameters,
+          result: declared.result,
+          result_kind: Plain,
+        },
+      )
     }
   }
   signatures
 }
 
 /// `function_fits`, with the program's signatures already by name.
-fn fits_among(_program: Program, _signatures: Dict[String, Signature], _function: Routine) -> Bool {
-  if _function.blocks.len() == 0 {
+fn fits_among(
+  program: Program,
+  signatures: Dict[String, Signature],
+  function: Routine,
+) -> Bool {
+  if function.blocks.len() == 0 {
     return false
   }
   mut taken: Set[Int] = Set {}
-  for block in _function.blocks {
+  for block in function.blocks {
     mut defined: Dict[Int, ValueType] = Dict {}
     for instruction in block.instructions {
-      if !instruction_fits(_program, _signatures, _function, defined, instruction) {
+      if !instruction_fits(
+        program,
+        signatures,
+        function,
+        defined,
+        instruction,
+      ) {
         return false
       }
       own := instruction.defines
-      if own < _function.parameters.len() || own >= _function.values || taken.contains(own) {
+      if own < function.parameters.len()
+        || own >= function.values
+        || taken.contains(own) {
         return false
       }
       mut taken.insert(own)
-      mut defined.insert(own, instruction.gives)
+      mut defined.insert(key: own, value: instruction.gives)
     }
-    if !end_fits(_function, defined, end: block.end) {
+    if !end_fits(function, defined, end: block.end) {
       return false
     }
   }
@@ -302,8 +437,8 @@ fn fits_among(_program: Program, _signatures: Dict[String, Signature], _function
 }
 
 /// Whether a slot is among those that may hold a value at a point of a routine: the ones `held` gives `true`.
-pub fn may_hold(_held: Dict[Int, Bool], _slot: SlotIndex) -> Bool {
-  _held.get(_slot) or false
+pub fn may_hold(held: Dict[Int, Bool], slot: SlotIndex) -> Bool {
+  held.get(slot) or false
 }
 
 /// The blocks a block's end goes to.
@@ -316,24 +451,29 @@ pub fn successors(_end: Terminator) -> List[BlockIndex] {
 }
 
 /// What one instruction does to the slots that may hold a value: a counted value written to a counted slot is held, a plain one leaves the slot holding nothing, and a slot whose address is taken may be given a value by whoever has the address.
-fn held_step(_routine: Routine, mut _held: Dict[Int, Bool], _operation: Operation) {
-  match _operation {
+fn held_step(
+  routine: Routine,
+  mut held: Dict[Int, Bool],
+  operation: Operation,
+) {
+  match operation {
     WriteSlot { slot, value } => {
-      if is_counted(slot_kind(_routine, slot)) && is_counted(value_kind(_routine, value)) {
-        mut _held.insert(slot, true)
+      if is_counted(slot_kind(routine, slot))
+        && is_counted(value_kind(routine, value)) {
+        mut held.insert(key: slot, value: true)
       }
     },
     SwapSlot { slot, value } => {
-      if is_counted(slot_kind(_routine, slot)) {
-        now := is_counted(value_kind(_routine, value))
-        if may_hold(_held, slot) != now {
-          mut _held.insert(slot, now)
+      if is_counted(slot_kind(routine, slot)) {
+        now := is_counted(value_kind(routine, value))
+        if may_hold(held, slot) != now {
+          mut held.insert(key: slot, value: now)
         }
       }
     },
     SlotAddress { slot } => {
-      if is_counted(slot_kind(_routine, slot)) && !may_hold(_held, slot) {
-        mut _held.insert(slot, true)
+      if is_counted(slot_kind(routine, slot)) && !may_hold(held, slot) {
+        mut held.insert(key: slot, value: true)
       }
     },
     _ => {},
@@ -351,16 +491,16 @@ fn held_at_starts(_routine: Routine) -> List[Dict[Int, Bool]] {
     changed = false
     mut index := 0
     for block in _routine.blocks {
-      mut held := starts.get(index) or Dict {}
+      mut held: Dict[Int, Bool] = starts.get(index) or { Dict {} }
       for instruction in block.instructions {
-        held_step(_routine, mut held, instruction.operation)
+        held_step(routine: _routine, mut held, operation: instruction.operation)
       }
       for target in successors(block.end) {
-        mut known := starts.get(target) or Dict {}
+        mut known: Dict[Int, Bool] = starts.get(target) or { Dict {} }
         mut grew := false
         for slot in held.keys() {
-          if may_hold(held, slot) && !may_hold(known, slot) {
-            mut known.insert(slot, true)
+          if may_hold(held, slot) && !may_hold(held: known, slot) {
+            mut known.insert(key: slot, value: true)
             grew = true
           }
         }
@@ -376,82 +516,92 @@ fn held_at_starts(_routine: Routine) -> List[Dict[Int, Bool]] {
 }
 
 /// Adds `change` to the holders a block has of a counted value.
-fn credit(_routine: Routine, mut _credits: Dict[Int, Int], _value: ValueIndex, _change: Int) {
-  if is_counted(value_kind(_routine, _value)) {
-    now := (_credits.get(_value) or 0) + _change
-    mut _credits.insert(_value, now)
+fn credit(
+  routine: Routine,
+  mut credits: Dict[Int, Int],
+  value: ValueIndex,
+  change: Int,
+) {
+  if is_counted(value_kind(routine, value)) {
+    now := (credits.get(value) or 0) + change
+    mut credits.insert(key: value, value: now)
   }
 }
 
 /// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds. Each counted value has a number of holders the block owes: one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block, a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
-fn block_balances(_owning: Set[String], _routine: Routine, _block: BasicBlock, _start: Dict[Int, Bool]) -> Bool {
-  mut held := _start
+fn block_balances(
+  owning: Set[String],
+  routine: Routine,
+  block: BasicBlock,
+  start: Dict[Int, Bool],
+) -> Bool {
+  mut held := start
   mut credits: Dict[Int, Int] = Dict {}
   mut unique: Set[Int] = Set {}
   mut dropping := false
-  for instruction in _block.instructions {
+  for instruction in block.instructions {
     own := instruction.defines
     if dropping && !(instruction.operation is Drop) {
       return false
     }
     match instruction.operation {
-      Store { value, .. } => credit(_routine, mut credits, value, -1),
+      Store { value, .. } => credit(routine, mut credits, value, change: -1),
       Replace { address, offset, value } => {
         if offset != 0 && !unique.contains(address) {
           return false
         }
-        credit(_routine, mut credits, value, -1)
-        credit(_routine, mut credits, own, 1)
+        credit(routine, mut credits, value, change: -1)
+        credit(routine, mut credits, value: own, change: 1)
       },
-      PartAddress { block, .. } => {
-        if !unique.contains(block) {
+      PartAddress { block: block_, .. } => {
+        if !unique.contains(block_) {
           return false
         }
       },
       WriteSlot { slot, value } => {
-        if is_counted(slot_kind(_routine, slot)) {
+        if is_counted(slot_kind(routine, slot)) {
           if may_hold(held, slot) {
             return false
           }
-          credit(_routine, mut credits, value, -1)
+          credit(routine, mut credits, value, change: -1)
         }
       },
       SwapSlot { slot, value } => {
-        if is_counted(slot_kind(_routine, slot)) {
-          credit(_routine, mut credits, value, -1)
-          credit(_routine, mut credits, own, 1)
+        if is_counted(slot_kind(routine, slot)) {
+          credit(routine, mut credits, value, change: -1)
+          credit(routine, mut credits, value: own, change: 1)
         }
       },
-      Take { .. } => credit(_routine, mut credits, own, 1),
+      Take { .. } => credit(routine, mut credits, value: own, change: 1),
       Unique { value, .. } => {
-        credit(_routine, mut credits, value, -1)
-        credit(_routine, mut credits, own, 1)
+        credit(routine, mut credits, value, change: -1)
+        credit(routine, mut credits, value: own, change: 1)
         mut unique.insert(own)
       },
       CallNamed { function, .. } => {
-        if _owning.contains(function) {
-          credit(_routine, mut credits, own, 1)
+        if owning.contains(function) {
+          credit(routine, mut credits, value: own, change: 1)
         }
       },
-      CallAddress { .. } => credit(_routine, mut credits, own, 1),
-      Dup { value } => credit(_routine, mut credits, value, 1),
+      CallAddress { .. } => credit(routine, mut credits, value: own, change: 1),
+      Dup { value } => credit(routine, mut credits, value, change: 1),
       Drop { value, .. } => {
         dropping = true
-        credit(_routine, mut credits, value, -1)
+        credit(routine, mut credits, value, change: -1)
       },
       _ => {},
     }
-    held_step(_routine, mut held, instruction.operation)
+    held_step(routine, mut held, operation: instruction.operation)
   }
   mut returns := false
-  match _block.end {
+  match block.end {
     Unreachable => {
       return true
     },
     ReturnValue { value } => {
-      if is_counted(_routine.result_kind) {
-        credit(_routine, mut credits, value, -1)
-      } else if is_counted(value_kind(_routine, value)) {
+      if is_counted(routine.result_kind) {
+        credit(routine, mut credits, value, change: -1)
+      } else if is_counted(value_kind(routine, value)) {
         return false
       }
       returns = true
@@ -488,14 +638,19 @@ pub fn owning_routines(_program: Program) -> Set[String] {
 }
 
 /// Whether a routine's counts balance along every path of its blocks (`block_balances`, with the slots that may hold a value where each block starts). A routine whose counts are written by hand is taken as it is.
-pub fn counts_balance(_owning: Set[String], _routine: Routine) -> Bool {
-  if _routine.by_hand {
+pub fn counts_balance(owning: Set[String], routine: Routine) -> Bool {
+  if routine.by_hand {
     return true
   }
-  starts := held_at_starts(_routine)
+  starts := held_at_starts(routine)
   mut index := 0
-  for block in _routine.blocks {
-    if !block_balances(_owning, _routine, block, starts.get(index) or Dict {}) {
+  for block in routine.blocks {
+    if !block_balances(
+      owning,
+      routine,
+      block,
+      start: starts.get(index) or { Dict {} },
+    ) {
       return false
     }
     index += 1
@@ -513,7 +668,8 @@ pub fn well_formed(_program: Program) -> Bool {
       return false
     }
     mut names.insert(function.name)
-    if !fits_among(_program, signatures, function) || !counts_balance(owning, function) {
+    if !fits_among(program: _program, signatures, function)
+      || !counts_balance(owning, routine: function) {
       return false
     }
   }
@@ -523,22 +679,23 @@ pub fn well_formed(_program: Program) -> Bool {
     }
     mut names.insert(declared.name)
   }
-  match signature_of(_program, name: _program.entry) {
-    Some(signature) => signature.parameters.len() == 0 && signature.result == Word,
+  match signature_of(program: _program, name: _program.entry) {
+    Some(signature) => signature.parameters.len() == 0
+      && signature.result == Word,
     None => false,
   }
 }
 
 /// The name of the first function of a program that doesn't fit, for a message.
-pub fn first_misfit(_program: Program) -> String? {
+pub fn first_misfit(_program: Program) -> Option[String] {
   owning := owning_routines(_program)
   signatures := signatures_of(_program)
   for function in _program.functions {
-    if !fits_among(_program, signatures, function) {
-      return Some(function.name)
+    if !fits_among(program: _program, signatures, function) {
+      return function.name
     }
-    if !counts_balance(owning, function) {
-      return Some(function.name + " (its counts do not balance)")
+    if !counts_balance(owning, routine: function) {
+      return function.name + " (its counts do not balance)"
     }
   }
   None
@@ -573,16 +730,21 @@ pub fn called_names(_routine: Routine) -> List[String] {
 }
 
 /// Every name a well-formed program calls is one of its routines or foreign functions: so the LLVM text of it names only what it defines or declares.
-law calls_are_defined(_program: Program where well_formed(it), _routine: Routine, _name: String)
-  requires _program.functions.contains(_routine) && called_names(_routine).contains(_name)
-  holds signature_of(_program, name: _name) is Some
+law calls_are_defined(
+  program: Program where well_formed(it),
+  routine: Routine,
+  name: String,
+)
+  requires program.functions.contains(routine)
+    && called_names(routine).contains(name)
+  holds signature_of(program, name) is Some
 
 /// In a well-formed program every routine fits: each value is defined once, before its uses in its block, with the type each use takes, and each block ends in one terminator that names blocks of the routine.
-law routines_fit(_program: Program where well_formed(it), _routine: Routine)
-  requires _program.functions.contains(_routine)
-  holds function_fits(_program, _routine)
+law routines_fit(program: Program where well_formed(it), routine: Routine)
+  requires program.functions.contains(routine)
+  holds function_fits(program, function: routine)
 
 /// In a well-formed program the counts of every routine balance: on every path to a return each value the routine came to hold (a call's result, a word taken out of a place) is given to one place or dropped once, each value given to a place it did not hold is first given one more holder, and no slot is left holding a value. So no block is freed while a slot or a block holds it, and none is left with a holder that is gone.
-law routines_balance(_program: Program where well_formed(it), _routine: Routine)
-  requires _program.functions.contains(_routine)
-  holds counts_balance(owning_routines(_program), _routine)
+law routines_balance(program: Program where well_formed(it), routine: Routine)
+  requires program.functions.contains(routine)
+  holds counts_balance(owning: owning_routines(program), routine)

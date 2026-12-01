@@ -1,7 +1,29 @@
 //! What each key of a program names, for lowering: where each function is, each type's and member's tag, the impls of each trait, and core's definitions the backend itself calls, found by name once, here.
 
-use tree.{Module, ModulePath, Key, Definition, Expression, Parameter, Function, Extern, TypeDefinition, Trait, Impl, Constant, Test, Global, TypeApplication, Named, Atom, SumType, Hole, Block, Refinement}
-use program.{Package}
+use tree.{
+  Module,
+  ModulePath,
+  Key,
+  Definition,
+  Expression,
+  Parameter,
+  Function,
+  Extern,
+  TypeDefinition,
+  Trait,
+  Impl,
+  Constant,
+  Test,
+  Global,
+  TypeApplication,
+  Named,
+  Atom,
+  SumType,
+  Hole,
+  Block,
+  Refinement,
+}
+use program.Package
 
 /// Where a function is: its module, the top-level definition holding it, and its place among an impl's methods (0 for a function of its own).
 pub type Home = { pub module: ModulePath, pub top: Definition, pub method: Int }
@@ -14,16 +36,34 @@ pub type Entry =
   /// A C function of the runtime, by its symbol.
   | ForeignEntry { pub symbol: String, pub parameters: Int }
   /// A trait's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
-  | TraitMethodEntry { pub implemented: Key, pub name: String, pub home: Home, pub has_body: Bool }
+  | TraitMethodEntry {
+    pub implemented: Key,
+    pub name: String,
+    pub home: Home,
+    pub has_body: Bool,
+  }
   /// A type definition. Its values hold `tag` when it is a record, a tuple or `distinct`.
-  | TypeEntry { pub module: ModulePath, pub definition: Definition, pub tag: Int }
+  | TypeEntry {
+    pub module: ModulePath,
+    pub definition: Definition,
+    pub tag: Int,
+  }
   /// A member a sum declares over `inner`.
-  | MemberEntry { pub module: ModulePath, pub owner: Definition, pub inner: Expression, pub tag: Int }
+  | MemberEntry {
+    pub module: ModulePath,
+    pub owner: Definition,
+    pub inner: Expression,
+    pub tag: Int,
+  }
   | AtomEntry { pub tag: Int }
   | ConstantEntry { pub home: Home }
 
 /// An impl of a trait: the type it is for and its methods by name.
-pub type ImplEntry = { pub home: Home, pub target: Expression, pub methods: Dict[String, Key] }
+pub type ImplEntry = {
+  pub home: Home,
+  pub target: Expression,
+  pub methods: Dict[String, Key],
+}
 
 pub type Index = {
   pub entries: Dict[String, Entry],
@@ -37,7 +77,7 @@ pub type Index = {
 }
 
 pub fn module_text(_path: ModulePath) -> String {
-  _path.package + ":" + join(_path.path, ".")
+  _path.package + ":" + join(parts: _path.path, separator: ".")
 }
 
 pub fn key_text(_key: Key) -> String {
@@ -50,20 +90,21 @@ pub fn tag_limit() -> Int {
 }
 
 /// The key of the type or trait an expression starts with: `List` for `List[T]`.
-pub fn head_key(_type: Expression) -> Key? {
+pub fn head_key(_type: Expression) -> Option[Key] {
   match _type.form {
-    Global { key } => Some(key),
+    Global { key } => key,
     TypeApplication { generic, .. } => head_key(generic),
     Refinement { base, .. } => head_key(base),
     _ => None,
   }
 }
 
-fn hole_body(_body: Expression?) -> Bool {
+fn hole_body(_body: Option[Expression]) -> Bool {
   match _body {
     Some(expression) => match expression.form {
       Hole { .. } => true,
-      Block { statements, result } => statements.len() == 0 && result.form is Hole,
+      Block { statements, result } => statements.len() == 0
+        && result.form is Hole,
       _ => false,
     },
     None => true,
@@ -79,63 +120,124 @@ fn next_tag(mut _tags: Tags) -> Int {
 }
 
 /// The tag of a member or an atom: core's `False` is 0 and `True` is 1, so a truth value is a C `bool`.
-fn member_tag(mut _tags: Tags, _core: Bool, _name: String) -> Int {
-  if _core && _name == "False" {
+fn member_tag(mut tags: Tags, core: Bool, name: String) -> Int {
+  if core && name == "False" {
     0
-  } else if _core && _name == "True" {
+  } else if core && name == "True" {
     1
   } else {
-    next_tag(mut _tags)
+    next_tag(mut tags)
   }
 }
 
-fn add_function(mut _index: Index, _path: ModulePath, _key: Key, _name: String, _parameters: List[Parameter], _body: Expression?, _home: Home) {
-  entry := if !hole_body(_body) {
-    FunctionEntry { home: _home }
+fn add_function(
+  mut index: Index,
+  path: ModulePath,
+  key: Key,
+  name: String,
+  parameters: List[Parameter],
+  body: Option[Expression],
+  home: Home,
+) {
+  entry := if !hole_body(body) {
+    FunctionEntry { home }
   } else {
-    PrimitiveEntry { name: _name }
+    PrimitiveEntry { name }
   }
-  mut _index.entries.insert(key_text(_key), entry)
+  mut index.entries.insert(key: key_text(key), value: entry)
 }
 
-fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source: Module, _definition: Definition) {
-  name := _source.names.get(_definition.id) or ""
-  key := Key { module: _path, id: _definition.id }
-  qualified := module_text(_path) + "." + name
-  core := _path.package == "core"
-  mut _index.names.insert(key_text(key), name)
-  match _definition.form {
+fn add_definition(
+  mut index: Index,
+  mut tags: Tags,
+  path: ModulePath,
+  source: Module,
+  definition: Definition,
+) {
+  name := source.names.get(definition.id) or ""
+  key := Key { module: path, id: definition.id }
+  qualified := module_text(path) + "." + name
+  core := path.package == "core"
+  mut index.names.insert(key: key_text(key), value: name)
+  match definition.form {
     Function { parameters, body, .. } => {
-      mut _index.named.insert(qualified, key)
-      add_function(mut _index, _path, key, name, parameters, body, Home { module: _path, top: _definition, method: 0 })
+      mut index.named.insert(key: qualified, value: key)
+      add_function(
+        mut index,
+        path,
+        key,
+        name,
+        parameters,
+        body,
+        home: Home { module: path, top: definition, method: 0 },
+      )
     },
     Test { parameters, body } => {
-      add_function(mut _index, _path, key, name, parameters, Some(body), Home { module: _path, top: _definition, method: 0 })
+      add_function(
+        mut index,
+        path,
+        key,
+        name,
+        parameters,
+        body: body,
+        home: Home { module: path, top: definition, method: 0 },
+      )
     },
     Extern { parameters, .. } => {
-      mut _index.named.insert(qualified, key)
-      mut _index.entries.insert(key_text(key), ForeignEntry { symbol: name, parameters: parameters.len() })
+      mut index.named.insert(key: qualified, value: key)
+      mut index.entries.insert(
+        key: key_text(key),
+        value: ForeignEntry { symbol: name, parameters: parameters.len() },
+      )
     },
     TypeDefinition { value, .. } => {
-      mut _index.named.insert(qualified, key)
-      mut _index.entries.insert(key_text(key), TypeEntry { module: _path, definition: _definition, tag: next_tag(mut _tags) })
+      mut index.named.insert(key: qualified, value: key)
+      mut index.entries.insert(
+        key: key_text(key),
+        value: TypeEntry { module: path, definition, tag: next_tag(mut tags) },
+      )
       match value.form {
         SumType { members } => {
           for member in members {
             match member.form {
               Named { id, inner } => {
-                member_name := _source.names.get(id) or ""
-                member_key := Key { module: _path, id }
-                mut _index.named.insert(module_text(_path) + "." + member_name, member_key)
-                mut _index.names.insert(key_text(member_key), member_name)
-                mut _index.entries.insert(key_text(member_key), MemberEntry { module: _path, owner: _definition, inner, tag: member_tag(mut _tags, core, member_name) })
+                member_name := source.names.get(id) or ""
+                member_key := Key { module: path, id }
+                mut index.named.insert(
+                  key: module_text(path) + "." + member_name,
+                  value: member_key,
+                )
+                mut index.names.insert(
+                  key: key_text(member_key),
+                  value: member_name,
+                )
+                mut index.entries.insert(
+                  key: key_text(member_key),
+                  value: MemberEntry {
+                    module: path,
+                    owner: definition,
+                    inner,
+                    tag: member_tag(mut tags, core, name: member_name),
+                  },
+                )
               },
               Atom { id } => {
-                member_name := _source.names.get(id) or ""
-                member_key := Key { module: _path, id }
-                mut _index.named.insert(module_text(_path) + "." + member_name, member_key)
-                mut _index.names.insert(key_text(member_key), member_name)
-                mut _index.entries.insert(key_text(member_key), AtomEntry { tag: member_tag(mut _tags, core, member_name) })
+                member_name := source.names.get(id) or ""
+                member_key := Key { module: path, id }
+                mut index.named.insert(
+                  key: module_text(path) + "." + member_name,
+                  value: member_key,
+                )
+                mut index.names.insert(
+                  key: key_text(member_key),
+                  value: member_name,
+                )
+                mut index.entries.insert(
+                  key: key_text(member_key),
+                  value: AtomEntry {
+                    tag: member_tag(mut tags, core, name: member_name),
+                  },
+                )
               },
               _ => {},
             }
@@ -145,37 +247,40 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
       }
     },
     Trait { methods, .. } => {
-      mut _index.named.insert(qualified, key)
+      mut index.named.insert(key: qualified, value: key)
       mut position := 0
       for method in methods {
-        method_name := _source.names.get(method.id) or ""
-        method_key := Key { module: _path, id: method.id }
-        mut _index.names.insert(key_text(method_key), method_name)
+        method_name := source.names.get(method.id) or ""
+        method_key := Key { module: path, id: method.id }
+        mut index.names.insert(key: key_text(method_key), value: method_name)
         match method.form {
           Function { body, .. } => {
-            mut _index.entries.insert(key_text(method_key), TraitMethodEntry {
-              implemented: key,
-              name: method_name,
-              home: Home { module: _path, top: _definition, method: position },
-              has_body: !hole_body(body),
-            })
+            mut index.entries.insert(
+              key: key_text(method_key),
+              value: TraitMethodEntry {
+                implemented: key,
+                name: method_name,
+                home: Home { module: path, top: definition, method: position },
+                has_body: !hole_body(body),
+              },
+            )
             position += 1
           },
           _ => {},
         }
       }
     },
-    Impl { _trait, target, methods, .. } => {
+    Impl { trait_: _trait, target, methods, .. } => {
       mut by_name: Dict[String, Key] = Dict {}
       target_name := match head_key(target) {
-        Some(found) => _index.names.get(key_text(found)) or "",
+        Some(found) => index.names.get(key_text(found)) or "",
         None => "",
       }
       mut prefix := "." + target_name + "."
       match _trait {
         Some(implemented) => {
           trait_name := match head_key(implemented) {
-            Some(found) => _index.names.get(key_text(found)) or "",
+            Some(found) => index.names.get(key_text(found)) or "",
             None => "",
           }
           prefix = trait_name + "." + target_name + "."
@@ -186,12 +291,18 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
                 for argument in arguments {
                   match head_key(argument) {
                     Some(found) => {
-                      mut heads.push(_index.names.get(key_text(found)) or "")
+                      mut heads.push(index.names.get(key_text(found)) or "")
                     },
                     None => {},
                   }
                 }
-                prefix = "Conversion." + (heads.get(0) or "") + "." + target_name + "." + (heads.get(1) or "") + "."
+                prefix = "Conversion."
+                  + (heads.get(0) or "")
+                  + "."
+                  + target_name
+                  + "."
+                  + (heads.get(1) or "")
+                  + "."
               },
               _ => {},
             }
@@ -203,14 +314,28 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
       for method in methods {
         match method.form {
           Function { parameters, body, .. } => {
-            method_name := _source.names.get(method.id) or ""
-            method_key := Key { module: _path, id: method.id }
-            mut by_name.insert(method_name, method_key)
-            mut _index.names.insert(key_text(method_key), method_name)
+            method_name := source.names.get(method.id) or ""
+            method_key := Key { module: path, id: method.id }
+            mut by_name.insert(key: method_name, value: method_key)
+            mut index.names.insert(
+              key: key_text(method_key),
+              value: method_name,
+            )
             if _trait is None {
-              mut _index.named.insert(module_text(_path) + "." + target_name + "." + method_name, method_key)
+              mut index.named.insert(
+                key: module_text(path) + "." + target_name + "." + method_name,
+                value: method_key,
+              )
             }
-            add_function(mut _index, _path, method_key, prefix + method_name, parameters, body, Home { module: _path, top: _definition, method: position })
+            add_function(
+              mut index,
+              path,
+              key: method_key,
+              name: prefix + method_name,
+              parameters,
+              body,
+              home: Home { module: path, top: definition, method: position },
+            )
             position += 1
           },
           _ => {},
@@ -219,9 +344,15 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
       match _trait {
         Some(implemented) => match head_key(implemented) {
           Some(trait_key) => {
-            mut known := _index.impls.get(key_text(trait_key)) or []
-            mut known.push(ImplEntry { home: Home { module: _path, top: _definition, method: 0 }, target, methods: by_name })
-            mut _index.impls.insert(key_text(trait_key), known)
+            mut known := index.impls.get(key_text(trait_key)) or []
+            mut known.push(
+              ImplEntry {
+                home: Home { module: path, top: definition, method: 0 },
+                target,
+                methods: by_name,
+              },
+            )
+            mut index.impls.insert(key: key_text(trait_key), value: known)
           },
           None => {},
         },
@@ -229,8 +360,13 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
       }
     },
     Constant { .. } => {
-      mut _index.named.insert(qualified, key)
-      mut _index.entries.insert(key_text(key), ConstantEntry { home: Home { module: _path, top: _definition, method: 0 } })
+      mut index.named.insert(key: qualified, value: key)
+      mut index.entries.insert(
+        key: key_text(key),
+        value: ConstantEntry {
+          home: Home { module: path, top: definition, method: 0 },
+        },
+      )
     },
     _ => {},
   }
@@ -238,11 +374,17 @@ fn add_definition(mut _index: Index, mut _tags: Tags, _path: ModulePath, _source
 
 /// The index of a program's packages.
 pub fn build_index(_packages: List[Package]) -> Index {
-  mut index := Index { entries: Dict {}, modules: Dict {}, impls: Dict {}, named: Dict {}, names: Dict {} }
+  mut index := Index {
+    entries: Dict {},
+    modules: Dict {},
+    impls: Dict {},
+    named: Dict {},
+    names: Dict {},
+  }
   mut tags := Tags { next: 2 }
   for package in _packages {
     for item in package.modules {
-      mut index.modules.insert(module_text(item.path), item.module)
+      mut index.modules.insert(key: module_text(item.path), value: item.module)
     }
   }
   for package in _packages {
@@ -250,7 +392,13 @@ pub fn build_index(_packages: List[Package]) -> Index {
       for definition in item.module.definitions {
         match definition.form {
           Impl { .. } => {},
-          _ => add_definition(mut index, mut tags, item.path, item.module, definition),
+          _ => add_definition(
+            mut index,
+            mut tags,
+            path: item.path,
+            source: item.module,
+            definition,
+          ),
         }
       }
     }
@@ -259,7 +407,13 @@ pub fn build_index(_packages: List[Package]) -> Index {
     for item in package.modules {
       for definition in item.module.definitions {
         match definition.form {
-          Impl { .. } => add_definition(mut index, mut tags, item.path, item.module, definition),
+          Impl { .. } => add_definition(
+            mut index,
+            mut tags,
+            path: item.path,
+            source: item.module,
+            definition,
+          ),
           _ => {},
         }
       }
@@ -269,14 +423,14 @@ pub fn build_index(_packages: List[Package]) -> Index {
 }
 
 /// The key core declares `name` with in its module `module`: `core_key(index, "collections", "List.push")`.
-pub fn core_key(_index: Index, _module: String, _name: String) -> Key? {
-  _index.named.get("core:" + _module + "." + _name)
+pub fn core_key(index: Index, module, name: String) -> Option[Key] {
+  index.named.get("core:" + module + "." + name)
 }
 
-pub fn entry_of(_index: Index, _key: Key) -> Entry? {
-  _index.entries.get(key_text(_key))
+pub fn entry_of(index: Index, key: Key) -> Option[Entry] {
+  index.entries.get(key_text(key))
 }
 
-pub fn name_of(_index: Index, _key: Key) -> String {
-  _index.names.get(key_text(_key)) or key_text(_key)
+pub fn name_of(index: Index, key: Key) -> String {
+  index.names.get(key_text(key)) or key_text(key)
 }

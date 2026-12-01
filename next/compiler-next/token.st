@@ -1,13 +1,17 @@
 //! The tokens of SPEC.md section 1, as the lexer gives them to the parser.
 
-use tree.{LiteralNumber}
+use tree.LiteralNumber
 
 /// The first error in a text, at its byte offset.
 pub type LexError = { pub position: Int, pub message: String }
 
 /// A token: what it is, the byte offset where it starts, and whether space, a
 /// newline or a comment comes directly before it.
-pub type Token = { pub kind: TokenKind, pub position: Int, pub space_before: Bool }
+pub type Token = {
+  pub kind: TokenKind,
+  pub position: Int,
+  pub space_before: Bool,
+}
 
 pub type TokenKind =
   | Identifier(String)

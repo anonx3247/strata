@@ -13,24 +13,24 @@ type Settings = { host: String, port: Int = 80, retries: Int = 3 }
 
 type Counter = { count: Int, label: String }
 
-fn report(_line: String, cap console: Console) {
-  console.print(_line)
+fn report(line: String, cap console: Console) {
+  mut console.print(line)
 }
 
 fn run(cap console: Console) {
-  report("started", cap console)
+  report(line: "started", cap console)
 }
 
 fn connect(host: String, port: Int, retries: Int = 1) -> Int {
-  port + retries + byte_len(host)
+  port + retries + host.byte_len()
 }
 
 fn connect_with(settings: Settings) -> Int {
-  connect(...settings)
+  connect(host: settings.host, port: settings.port, retries: settings.retries)
 }
 
 fn connect_default(host: String) -> Int {
-  port: Int = 8080
+  port := 8080
   connect(host, port)
 }
 
@@ -45,7 +45,11 @@ fn explain(failure: Failure) -> String {
 fn code(failure: Failure) -> Int {
   match failure as whole {
     NotFound { .. } => 404,
-    Denied | TimedOut(_) => if whole is Denied { 403 } else { 408 },
+    Denied | TimedOut(_) => if whole is Denied {
+      403
+    } else {
+      408
+    },
   }
 }
 
@@ -58,7 +62,7 @@ fn sign(number: Int) -> Int {
 }
 
 fn bump(mut counter: Counter) {
-  mut counter.count = counter.count + 1
+  mut counter.count += 1
   mut counter.count += 1
 }
 
@@ -71,23 +75,24 @@ fn tally(words: List[String]) -> Dict[String, Int] {
   for word in words {
     seen := counts.get(word) or 0
     mut counts[word] = seen + 1
+    ()
   }
   counts
 }
 
 fn pairs(counts: Dict[String, Int]) -> Int {
-  mut sum: Int = 0
+  mut sum := 0
   for (word, count) in counts {
-    sum += count + byte_len(word)
+    sum += count + word.byte_len()
   }
   sum
 }
 
 fn nested(grid: List[List[Int]]) -> Int {
-  grid[0][1] + len(grid[0][0..1])
+  grid[0][1] + grid[0][0..1].len()
 }
 
-fn either(left: Option[Int], right: Option[Int]) -> Option[Int] {
+fn either(left, right: Option[Int]) -> Option[Int] {
   if left is Some(value) {
     value
   } else {
@@ -96,7 +101,7 @@ fn either(left: Option[Int], right: Option[Int]) -> Option[Int] {
 }
 
 fn count_some(values: List[Option[Int]]) -> Int {
-  mut found: Int = 0
+  mut found := 0
   for value in values {
     if value is None {
       continue
@@ -106,8 +111,8 @@ fn count_some(values: List[Option[Int]]) -> Int {
   found
 }
 
-fn try_all(values: List[Result[Int, Failure]]) -> Int ! Failure {
-  mut sum: Int = 0
+fn try_all(values: List[Result[Int, Failure]]) -> Result[Int, Failure] {
+  mut sum := 0
   for value in values {
     sum += value!
   }
@@ -115,9 +120,7 @@ fn try_all(values: List[Result[Int, Failure]]) -> Int ! Failure {
 }
 
 fn recover(value: Result[Int, Failure]) -> Int {
-  value except failure {
-    code(failure)
-  }
+  value except failure { code(failure) }
 }
 
 fn label(value: Result[Int, Failure]) -> String {
@@ -129,7 +132,7 @@ fn label(value: Result[Int, Failure]) -> String {
   f"fine: {number}"
 }
 
-fn compose(first: (Int) -> Int, second: (Int) -> Int) -> (Int) -> Int {
+fn compose(first, second: (Int) -> Int) -> (Int) -> Int {
   value -> second(first(value))
 }
 

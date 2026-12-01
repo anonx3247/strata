@@ -3,13 +3,13 @@
 fn count(words: List[String]) -> Int {
   mut total := 0
   for word in words {
-    total += byte_len(word)
+    total += word.byte_len()
   }
   total
 }
 
 fn first_or_empty(words: List[String]) -> String {
-  if len(words) > 0 {
+  if words.len() > 0 {
     words[0]
   } else {
     ""
@@ -21,7 +21,7 @@ fn indexed(numbers: List[Int], small: u8, wide: s64) -> Int {
 }
 
 fn halves(numbers: List[Int]) -> List[Int] {
-  numbers[0..len(numbers) / 2]
+  numbers[0..numbers.len() / 2]
 }
 
 fn up_to(limit: Int) -> Int {
@@ -40,7 +40,7 @@ fn positive(value: Positive, other: NonZero) -> Int {
   value + other - 1
 }
 
-fn machine(value: Int) -> s64 ! OutOfRange {
+fn machine(value: Int) -> Result[s64, OutOfRange] {
   s64(value)
 }
 
@@ -53,7 +53,7 @@ fn mixed(left: Int, right: s64) -> Int {
 }
 
 fn non_empty(words: NonEmpty[String], name: NonEmptyString) -> Int {
-  len(words) + byte_len(name)
+  words.len() + name.byte_len()
 }
 
 fn literals() -> (Int, List[Int], Option[Int]) {
@@ -63,6 +63,6 @@ fn literals() -> (Int, List[Int], Option[Int]) {
   (big, list, maybe)
 }
 
-fn minimum(left: Int, right: Int) -> Int {
+fn minimum(left, right: Int) -> Int {
   left.min(right).max(0)
 }

@@ -44,7 +44,7 @@ fn shown(shape: Drawable) -> String {
 }
 
 fn all(shapes: List[Drawable]) -> List[String] {
-  shapes.map(shape -> shape.draw())
+  [shape.draw() for shape in shapes]
 }
 
 fn pictures() -> List[String] {
