@@ -271,7 +271,7 @@ fn parse_definition_form(mut _p: Parser) -> Result[Named, ParseError] {
     Named { name: given, form: WrittenTest { parameters, body } }
   } else if at_keyword(_p, "extern") {
     parse_extern(mut _p)
-  } else if at_keyword(_p, "law") {
+  } else if at_keyword(_p, "law") || at_keyword(_p, "lemma") {
     parse_law(mut _p)
   } else if at_keyword(_p, "let") {
     parse_constant(mut _p)
@@ -613,6 +613,9 @@ fn parse_trait(mut _p: Parser) -> Result[Named, ParseError] {
         "a method, ghost state or a law after the doc comment",
       )
     } else if accept_keyword(mut _p, "ensures") {
+      if len(methods) > 0 {
+        return ParseError { position, message: "a trait's own `ensures` comes before its methods" }
+      }
       condition := parse_expression_here(mut _p)!
       mut contracts.push(
         WrittenContract {
@@ -643,9 +646,11 @@ fn parse_trait(mut _p: Parser) -> Result[Named, ParseError] {
   } }
 }
 
-/// `law name[T](parameters) requires … holds … by …`.
+/// `law name[T](parameters) requires … holds … by …`; a top-level `lemma` is a law.
 fn parse_law(mut _p: Parser) -> Result[Named, ParseError] {
-  pass_keyword(mut _p, "law")!
+  if !accept_keyword(mut _p, "lemma") {
+    pass_keyword(mut _p, "law")!
+  }
   given := expect_identifier(mut _p, "a law's name")!
   type_parameters := parse_type_parameters(mut _p)!
   parameters := parse_parameters(mut _p)!

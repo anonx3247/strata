@@ -197,7 +197,7 @@ pub type WrittenStatementForm =
   | WrittenFact { pub _law: WrittenExpression }
   | WrittenUnfold { pub functions: List[WrittenExpression] }
   | WrittenWitness { pub value: WrittenExpression }
-  | WrittenAssume { pub condition: WrittenExpression }
+  | WrittenAssume { pub condition: Option[WrittenExpression] }
   | WrittenLemma { pub name: String, pub condition: WrittenExpression, pub proof: WrittenExpression }
   | WrittenCalc { pub first: WrittenExpression, pub steps: List[WrittenCalcStep] }
   | WrittenDecide { pub procedure: Procedure }

@@ -62,6 +62,8 @@ use tree.{
   Integer,
   Is,
   It,
+  Move,
+  SelfValue,
   Lambda,
   Law,
   Lemma,
@@ -809,11 +811,14 @@ fn map_expression(
       Race { arms: changed }
     },
     Arena { body } => Arena { body: through(_change, body) },
-    Frozen { value, body } => Frozen {
+    Frozen { value, binding, body } => Frozen {
       value: through(_change, value),
+      binding: through_pattern(_change, binding),
       body: through(_change, body),
     },
+    Move { value } => Move { value: through(_change, value) },
     It => It,
+    SelfValue => SelfValue,
     Mock { mocked, behaviour } => Mock { mocked: through(_change, mocked), behaviour },
     Old { value } => Old { value: through(_change, value) },
     Comptime { value } => Comptime { value: through(_change, value) },
@@ -932,7 +937,7 @@ fn map_statement(_statement: Statement, _change: (Node) -> Node) -> Statement {
     Fact { _law: used } => Fact { _law: through(_change, used) },
     Unfold { functions } => Unfold { functions },
     Witness { value } => Witness { value: through(_change, value) },
-    Assume { condition } => Assume { condition: through(_change, condition) },
+    Assume { condition } => Assume { condition: through_optional(_change, condition) },
     Lemma { condition, proof } => Lemma {
       condition: through(_change, condition),
       proof: through(_change, proof),
@@ -1155,8 +1160,10 @@ fn expression_children(_expression: Expression) -> List[Node] {
       nodes
     },
     Arena { body } => [ExpressionNode(body)],
-    Frozen { value, body } => [ExpressionNode(value), ExpressionNode(body)],
+    Frozen { value, binding, body } => [ExpressionNode(value), PatternNode(binding), ExpressionNode(body)],
+    Move { value } => [ExpressionNode(value)],
     It => [],
+    SelfValue => [],
     Mock { mocked, .. } => [ExpressionNode(mocked)],
     Old { value } => [ExpressionNode(value)],
     Comptime { value } => [ExpressionNode(value)],
@@ -1232,7 +1239,7 @@ fn statement_children(_statement: Statement) -> List[Node] {
     Fact { _law: used } => [ExpressionNode(used)],
     Unfold { .. } => [],
     Witness { value } => [ExpressionNode(value)],
-    Assume { condition } => [ExpressionNode(condition)],
+    Assume { condition } => optional(condition),
     Lemma { condition, proof } => [ExpressionNode(condition), ExpressionNode(proof)],
     Calc { first, steps } => {
       mut nodes: List[Node] = [ExpressionNode(first)]
