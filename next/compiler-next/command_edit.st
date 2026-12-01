@@ -25,7 +25,7 @@ use print_scope.{default_settings}
 
 use file_layout.{StoredModule}
 
-use store.{PackageFiles, read_files, write_modules, module_file}
+use store.{PackageFiles, read_files, write_modules, module_file, lock_package, unlock_package}
 
 use command_line.{Options, load_around, failed, mistaken}
 
@@ -83,11 +83,54 @@ pub fn edit(
   _seed: String,
   cap disk: Files,
 ) -> Result[Planned, List[String]] {
+  edit_once(_folder, _name, _changes, _dependencies, _seed, false, cap disk)
+}
+
+/// `edit` under the package's lock (SPEC.md 14.3): one runs at a time in a
+/// package, so what one reads is what its plan changes. With
+/// `removing_text`, the same write removes the text file of each module
+/// changed: a module still text becomes its module file alone.
+pub fn edit_under_lock(
+  folder: String,
+  name: Option[String],
+  changes: List[Change],
+  dependencies: List[Package],
+  seed: String,
+  removing_text: Bool,
+  cap disk: Files,
+  cap process: Process,
+) -> Result[Planned, List[String]] {
+  lock := lock_package(folder, cap disk, cap process) except problem {
+    return Err([problem])
+  }
+  done := edit_once(folder, name, changes, dependencies, seed, removing_text, cap disk)
+  unlock_package(lock, cap disk, cap process)
+  done
+}
+
+/// One edit: read, planned, written.
+fn edit_once(
+  _folder: String,
+  _name: Option[String],
+  _changes: List[Change],
+  _dependencies: List[Package],
+  _seed: String,
+  _removing_text: Bool,
+  cap disk: Files,
+) -> Result[Planned, List[String]] {
   files := read_files(_folder, _name, cap disk) except problem {
     return Err([problem])
   }
   planned := plan(files, _changes, [], _dependencies, _seed)!
-  match write_modules(_folder, planned.modules, [], cap disk) {
+  mut texts: List[String] = []
+  if _removing_text {
+    for source in files.texts {
+      if is_changed(_changes, source.path) {
+        mut texts.push(source.file)
+      }
+    }
+  }
+  match write_modules(_folder, planned.modules, texts, cap disk) {
     Ok(_) => Ok(planned),
     Err(problem) => Err([problem]),
   }
@@ -619,6 +662,7 @@ pub fn run_edit(
   _json: Bool,
   cap console: Console,
   cap disk: Files,
+  cap process: Process,
 ) -> Int {
   files := read_files(_folder, _name, cap disk) except problem {
     console.print_error(problem)
@@ -637,7 +681,17 @@ pub fn run_edit(
     text,
     removals: _removals,
   }
-  report(_folder, edit(_folder, _name, [change], _dependencies, _seed, cap disk), _json, cap console, cap disk)
+  done := edit_under_lock(
+    folder: _folder,
+    name: _name,
+    changes: [change],
+    dependencies: _dependencies,
+    seed: _seed,
+    removing_text: false,
+    cap disk,
+    cap process,
+  )
+  report(_folder, done, _json, cap console, cap disk)
 }
 
 /// `next edit FOLDER MODULE [--rm NAME]… [--seed SEED] [--json] < text`.
@@ -658,5 +712,6 @@ pub fn command(_options: Options, cap console: Console, cap disk: Files, cap pro
     contains(_options.flags, "--json"),
     cap console,
     cap disk,
+    cap process,
   )
 }

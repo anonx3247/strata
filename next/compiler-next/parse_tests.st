@@ -382,6 +382,19 @@ test comments_and_docs_go_to_the_node_they_are_about {
   assert problem_of("// alone\n") != ""
 }
 
+/// a comment after a comma is the item's before it, a comment line above an item that item's
+test a_comment_after_a_comma_belongs_to_the_item_before_it {
+  shown := module_shape(
+    "type Pair = {\n  // above left\n  left: s64, // after left\n  // above right\n  right: s64,\n}\n",
+  )
+  assert contains(shown, "comments: [\"above left\", \"after left\"]")
+  assert contains(shown, "comments: [\"above right\"]")
+  members := module_shape(
+    "type Shape =\n  | Circle { r: f64 }\n  // above square\n  | Square(f64)\n",
+  )
+  assert contains(members, "name: \"Square\", doc: [], comments: [\"above square\"]")
+}
+
 /// errors name what was expected and what was found
 test errors_name_what_was_expected_and_what_was_found {
   assert problem_of("fn f( {") == "1:7: expected a parameter's name, found `{`"
