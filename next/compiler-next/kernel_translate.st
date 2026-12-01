@@ -1,6 +1,6 @@
 //! The translation from the stored tree to the kernel (SPEC.md section 8.5): type definitions to inductive types, terminating functions to definitions through recursors, laws to statements, written proofs to the kernel's steps. Untrusted: every type, definition and proof it makes is checked by `kernel_core` as it is added, and a law is proven only when `kernel_core.prove` gives its theorem.
 
-use tree.{Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern, Statement, Arm, Parameter, TypeParameter, Argument, Function, TypeDefinition, Trait, Law, Integer, Small, Local, Global, SelfType, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral, FieldAccess, Block, If, Match, And, Or, Implies, Iff, Not, It, RecordType, TupleType, Named, Atom, SumType, FunctionType, Refinement, TypeApplication, Static, Bound, Value, Bind, Evaluate, Simplify, Fact, Unfold, Witness, Assume, Lemma, Calc, Decide, Arithmetic, Nonlinear, Bits, Compute, Auto, Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, ListPattern, TuplePattern, For}
+use tree.{Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern, Statement, Arm, Parameter, TypeParameter, Argument, Function, TypeDefinition, Trait, Law, Integer, Small, Local, Global, SelfType, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral, FieldAccess, TupleElement, Text, Large, Block, If, Match, And, Or, Implies, Iff, Not, It, RecordType, TupleType, Named, Atom, SumType, FunctionType, Refinement, TypeApplication, Static, Bound, Value, Bind, Evaluate, Simplify, Fact, Unfold, Witness, Assume, Lemma, Calc, Decide, Arithmetic, Nonlinear, Bits, Compute, Auto, Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, ListPattern, TuplePattern, For}
 
 use program.{Package}
 
@@ -14,10 +14,10 @@ use kernel_core.{Theorem, basis_of, check, statement_of, proof_of, default_fuel}
 
 use kernel_names.{
   NamedTerm, Name, Number, Applied, FunctionOf, MatchOn, NamedArm, Library, ProofError, call, for_all,
-  function_of, implies, equals, with_definition, with_declaration, with_inductive, with_inductive_group,
+  function_of, implies, equals, with_definition, with_admitted, with_inductive, with_inductive_group,
 }
 
-use kernel_integers.{full_library}
+use kernel_decisions.{decision_library, at_most_value}
 
 use kernel_steps.{
   Step, CalcLink, ProofArm, proven, step_simplify, step_fact, step_unfold, step_witness, step_assume, step_lemma,
@@ -48,6 +48,8 @@ pub type Translator = {
   together: List[String],
   /// The library name of each container at a type of its own group: `List<key>` for a `List[T]` held inside `T`'s group.
   specialized: Dict[String, String],
+  /// The `Bool`-valued equality of each type it was asked at: the type's text, and the library name of the function.
+  sames: Dict[String, String],
 }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
@@ -91,7 +93,7 @@ fn frame_of(_module: Module, _path: ModulePath, _definition: Id) -> Frame {
 
 /// The translator for some stored packages, core among them, starting from the base library.
 pub fn translator_for(_packages: List[Package]) -> Result[Translator, ProofError] {
-  library := full_library()!
+  library := decision_library()!
   index := build_index(_packages)
   mut types: Dict[String, TypeInfo] = Dict {}
   mut members: Dict[String, MemberInfo] = Dict {}
@@ -137,7 +139,7 @@ pub fn translator_for(_packages: List[Package]) -> Result[Translator, ProofError
     },
     None => {},
   }
-  Ok(Translator { library, index, types, members, functions: Dict {}, laws: Dict {}, busy: [], making: [], together: [], specialized: Dict {} })
+  Ok(Translator { library, index, types, members, functions: Dict {}, laws: Dict {}, busy: [], making: [], together: [], specialized: Dict {}, sames: Dict {} })
 }
 
 fn qualified(_t: Translator, _key: Key) -> String {
@@ -206,9 +208,9 @@ fn named_type(mut _t: Translator, _key: Key) -> Result[NamedTerm, ProofError] {
     None => {},
   }
   if name == "core:text.String" {
-    library := with_declaration(_t.library, "String", Name("Type"))!
+    library := with_inductive(_t.library, "String", [], 0, [("String.of", [("bytes", call("List", [Name("Integer")]))])])!
     mut _t.library = library
-    mut _t.types.insert(text, TypeInfo { name: "String", constructors: [] })
+    mut _t.types.insert(text, TypeInfo { name: "String", constructors: [ConstructorInfo { name: "String.of", fields: ["bytes"], recursive: [false] }] })
     return Ok(Name("String"))
   }
   looked := top_definition(_t, _key)
@@ -690,10 +692,108 @@ fn type_term(mut _t: Translator, _frame: Frame, _type: Expression) -> Result[Nam
     TupleType { elements } => if len(elements) == 0 {
       Ok(Name("True"))
     } else {
-      Err(unsupported("a tuple type"))
+      info := tuple_info(mut _t, len(elements))!
+      mut resolved: List[NamedTerm] = []
+      for element in elements {
+        one := type_term(mut _t, _frame, element)!
+        mut resolved.push(one)
+      }
+      Ok(Applied { function: Name(info.name), arguments: resolved })
     },
     _ => Err(unsupported("this form of type")),
   }
+}
+
+/// The tuples of `count` elements as an inductive type with one constructor, made when first asked for.
+fn tuple_info(mut _t: Translator, _count: Int) -> Result[TypeInfo, ProofError] {
+  name := f"Tuple{_count}"
+  match _t.types.get(name) {
+    Some(info) => {
+      return Ok(info)
+    },
+    None => {},
+  }
+  mut parameters: List[(String, NamedTerm)] = []
+  mut fields: List[(String, NamedTerm)] = []
+  mut names: List[String] = []
+  mut recursive: List[Bool] = []
+  for position in 0.._count {
+    mut parameters.push((f"type{position}", Name("Type")))
+    mut fields.push((f"item{position}", Name(f"type{position}")))
+    mut names.push(f"item{position}")
+    mut recursive.push(false)
+  }
+  library := with_inductive(_t.library, name, parameters, 0, [(f"{name}.make", fields)])!
+  mut _t.library = library
+  info := TypeInfo { name, constructors: [ConstructorInfo { name: f"{name}.make", fields: names, recursive }] }
+  mut _t.types.insert(name, info)
+  Ok(info)
+}
+
+/// The `Bool`-valued `==` of a type: the integers' own, or a function taken on the word of the compiler's structural equality, which decides equality (named in the basis of every theorem that uses it).
+fn same_at(mut _t: Translator, _frame: Frame, _type: Expression) -> Result[NamedTerm, ProofError] {
+  carrier := type_term(mut _t, _frame, _type)!
+  if carrier == Name("Integer") {
+    return Ok(Name("Integer.same_value"))
+  }
+  text := term_text(carrier) or {
+    return Err(unsupported("`==` as a value on this type"))
+  }
+  match _t.sames.get(text) {
+    Some(name) => {
+      return Ok(Name(name))
+    },
+    None => {},
+  }
+  name := f"{text}.same"
+  oracle := "structural equality"
+  a := Name("a")
+  b := Name("b")
+  first := with_admitted(_t.library, oracle, name, implies(carrier, implies(carrier, Name("Bool")))) except error {
+    return Err(unsupported("`==` as a value on a type that is not closed"))
+  }
+  second := with_admitted(
+    first,
+    oracle,
+    f"{name}_reflexive",
+    for_all([("a", carrier)], equals(Name("Bool"), call(name, [a, a]), Name("true"))),
+  )!
+  third := with_admitted(
+    second,
+    oracle,
+    f"{name}_gives",
+    for_all([("a", carrier), ("b", carrier)], implies(equals(Name("Bool"), call(name, [a, b]), Name("true")), equals(carrier, a, b))),
+  )!
+  mut _t.library = third
+  mut _t.sames.insert(text, name)
+  Ok(Name(name))
+}
+
+/// A type's kernel term as text, when it is a name or a name applied to such types.
+fn term_text(_term: NamedTerm) -> Option[String] {
+  match _term {
+    Name(name) => Some(name),
+    Applied { function, arguments } => {
+      mut text := term_text(function)? + "["
+      for position in 0..len(arguments) {
+        if position > 0 {
+          text += ", "
+        }
+        text += term_text(arguments[position])?
+      }
+      Some(text + "]")
+    },
+    _ => None,
+  }
+}
+
+/// The rewrites every `simplify` knows: each `Bool`-valued equality of a value with itself is `true`.
+fn known_rewrites(_t: Translator) -> List[NamedTerm] {
+  mut found: List[NamedTerm] = [Name("Integer.same_value_reflexive")]
+  for name in _t.sames.values() {
+    mut found.push(Name(f"{name}_reflexive"))
+  }
+  found
 }
 
 /// The type arguments a stored type is applied to.
@@ -712,6 +812,14 @@ fn type_arguments(mut _t: Translator, _frame: Frame, _type: Option[Expression]) 
         Ok(resolved)
       },
       Refinement { base, .. } => type_arguments(mut _t, _frame, Some(base)),
+      TupleType { elements } => {
+        mut resolved: List[NamedTerm] = []
+        for element in elements {
+          one := type_term(mut _t, _frame, element)!
+          mut resolved.push(one)
+        }
+        Ok(resolved)
+      },
       _ => Ok([]),
     },
     None => Ok([]),
@@ -724,6 +832,14 @@ fn type_info(mut _t: Translator, _frame: Frame, _type: Option[Expression]) -> Re
     return Err(unsupported("a value with no type"))
   }
   _ := type_term(mut _t, _frame, given)!
+  match stripped(given).form {
+    TupleType { elements } => {
+      if len(elements) > 0 {
+        return tuple_info(mut _t, len(elements))
+      }
+    },
+    _ => {},
+  }
   match container_of(_t, given) {
     Some(usage) => match _t.types.get(special_key(usage.0, usage.1)) {
       Some(info) => {
@@ -945,6 +1061,24 @@ fn operation(mut _t: Translator, mut _f: Frame, _operator: String, _arguments: L
       return Ok(call("Integer.multiply", [Number(-1), operands[0]]))
     }
   }
+  if is_integer(mut _t, _f, first) && len(operands) == 2 {
+    if _operator == "le" {
+      return Ok(at_most_value(operands[0], operands[1]))
+    }
+    if _operator == "lt" {
+      return Ok(at_most_value(plus(operands[0], Number(1)), operands[1]))
+    }
+    if _operator == "ge" {
+      return Ok(at_most_value(operands[1], operands[0]))
+    }
+    if _operator == "gt" {
+      return Ok(at_most_value(plus(operands[1], Number(1)), operands[0]))
+    }
+  }
+  if _operator == "eq" && len(operands) == 2 {
+    same := same_at(mut _t, _f, first or _arguments[0].value)!
+    return Ok(Applied { function: same, arguments: operands })
+  }
   if is_list(_t, first) && _operator == "add" && len(operands) == 2 {
     if is_specialized(_t, first or _arguments[0].value) {
       return Err(unsupported("`+` on a list held inside its own type"))
@@ -955,11 +1089,172 @@ fn operation(mut _t: Translator, mut _f: Frame, _operator: String, _arguments: L
   Err(unsupported(f"the operator `{_operator}` as a value on this type"))
 }
 
+/// The name of core's list method a key is, among those the library has a model of, or "".
+fn list_method(_t: Translator, _key: Key) -> String {
+  for name in ["get", "map", "all", "any", "contains"] {
+    if Some(_key) == core_key(_t.index, "collections", f"List.{name}") {
+      return name
+    }
+  }
+  ""
+}
+
+/// A call of one of core's list methods, as its model: `map`, `all` and `any` the library's, `contains` an `any` with the items' equality, `get` by recursion on the list with the index counted down.
+fn list_call(mut _t: Translator, mut _f: Frame, _method: String, _arguments: List[Argument], _type: Option[Expression]) -> Result[NamedTerm, ProofError] {
+  listed := _arguments[0].value._type
+  items := type_arguments(mut _t, _f, listed)!
+  special := is_specialized(_t, listed or _arguments[0].value)
+  operands := values(mut _t, mut _f, _arguments)!
+  if _method == "get" && len(operands) == 2 {
+    from := type_info(mut _t, _f, listed)!
+    into := type_info(mut _t, _f, _type)!
+    domain := type_term(mut _t, _f, listed or _arguments[0].value)!
+    result := type_term(mut _t, _f, _type or _arguments[0].value)!
+    into_items := type_arguments(mut _t, _f, _type)!
+    mut some := -1
+    mut none := -1
+    for position in 0..len(into.constructors) {
+      if len(into.constructors[position].fields) == 1 {
+        some = position
+      } else {
+        none = position
+      }
+    }
+    found := constructor_of(into, some)!
+    missing := constructor_of(into, none)!
+    taken := constructor_of(from, 1)!
+    mut names := ["get.head", "_"]
+    if len(taken.recursive) > 0 && taken.recursive[0] {
+      mut names.push("_")
+    }
+    mut names.push("get.rest")
+    index := Name("get.index")
+    nothing := call(missing.name, into_items)
+    return Ok(
+      Applied {
+        function: MatchOn {
+          inductive: from.name,
+          parameters: items,
+          motive: function_of([("_", domain)], implies(Name("Integer"), result)),
+          subject: operands[0],
+          arms: [
+            NamedArm { names: [], body: function_of([("get.index", Name("Integer"))], nothing) },
+            NamedArm {
+              names,
+              body: function_of(
+                [("get.index", Name("Integer"))],
+                call(
+                  "Integer.choose",
+                  [
+                    result,
+                    index,
+                    Number(-1),
+                    nothing,
+                    call(
+                      "Integer.choose",
+                      [
+                        result,
+                        index,
+                        Number(0),
+                        call(found.name, into_items + [Name("get.head")]),
+                        call("get.rest", [plus(index, Number(-1))]),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            },
+          ],
+        },
+        arguments: [operands[1]],
+      },
+    )
+  }
+  if _method == "map" && len(operands) == 2 {
+    into_items := type_arguments(mut _t, _f, _type)!
+    if !special && !is_specialized(_t, _type or _arguments[0].value) {
+      return Ok(call("List.map", items + into_items + operands))
+    }
+    from := type_info(mut _t, _f, listed)!
+    into := type_info(mut _t, _f, _type)!
+    domain := type_term(mut _t, _f, listed or _arguments[0].value)!
+    result := type_term(mut _t, _f, _type or _arguments[0].value)!
+    taken := constructor_of(from, 1)!
+    nothing := constructor_of(into, 0)!
+    more := constructor_of(into, 1)!
+    mut names := ["map.head", "_"]
+    if len(taken.recursive) > 0 && taken.recursive[0] {
+      mut names.push("_")
+    }
+    mut names.push("map.rest")
+    return Ok(
+      MatchOn {
+        inductive: from.name,
+        parameters: items,
+        motive: function_of([("_", domain)], result),
+        subject: operands[0],
+        arms: [
+          NamedArm { names: [], body: call(nothing.name, into_items) },
+          NamedArm {
+            names,
+            body: call(more.name, into_items + [Applied { function: operands[1], arguments: [Name("map.head")] }, Name("map.rest")]),
+          },
+        ],
+      },
+    )
+  }
+  if special {
+    return Err(unsupported(f"`{_method}` of a list held inside its own type"))
+  }
+  if (_method == "all" || _method == "any") && len(operands) == 2 {
+    return Ok(call(f"List.{_method}", items + operands))
+  }
+  if _method == "contains" && len(operands) == 2 && len(items) == 1 {
+    item_type := match (listed or _arguments[0].value).form {
+      TypeApplication { arguments: given, .. } => if len(given) == 1 {
+        given[0]
+      } else {
+        return Err(unsupported("`contains` of this list"))
+      },
+      _ => {
+        return Err(unsupported("`contains` of this list"))
+      },
+    }
+    same := same_at(mut _t, _f, item_type)!
+    return Ok(
+      call(
+        "List.any",
+        items + [operands[0], function_of([("contains.item", items[0])], Applied { function: same, arguments: [Name("contains.item"), operands[1]] })],
+      ),
+    )
+  }
+  Err(unsupported(f"the list method `{_method}` with these arguments"))
+}
+
 fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[NamedTerm, ProofError] {
   match _e.form {
     Integer { value: number } => match number {
       Small(small) => Ok(Number(small)),
-      _ => Err(unsupported("a literal past 2^64")),
+      Large(bytes) => {
+        mut total := 0
+        for byte in bytes.reversed() {
+          total = total * 256 + byte
+        }
+        Ok(Number(total))
+      },
+    },
+    Text { value: text } => {
+      string_key := core_key(_t.index, "text", "String") or {
+        return Err(unsupported("a text with no `String` in core"))
+      }
+      _ := named_type(mut _t, string_key)!
+      mut bytes := call("empty", [Name("Integer")])
+      mut position := byte_len(text) - 1
+      while position >= 0 {
+        bytes = call("prepend", [Name("Integer"), Number(Int(byte_at(text, position))), bytes])
+        position -= 1
+      }
+      Ok(call("String.of", [bytes]))
     },
     Local { binder } => Ok(Name(bound_name(_f, binder))),
     It => Ok(Name(_f.it_name)),
@@ -1005,6 +1300,10 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
           }
           operands := values(mut _t, mut _f, arguments)!
           return Ok(call("List.count", items + operands))
+        }
+        method := list_method(_t, definition)
+        if method != "" && len(arguments) > 0 {
+          return list_call(mut _t, mut _f, method, arguments, _e._type)
         }
         if key_text(definition) == _f.own && _f.subject >= 0 {
           operands := values(mut _t, mut _f, arguments)!
@@ -1173,6 +1472,7 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
     },
     Block { statements, result } => {
       mut bound: List[(String, NamedTerm, NamedTerm)] = []
+      mut apart: List[Option[(TypeInfo, List[NamedTerm], List[String])]] = []
       mut position := 0
       while position < len(statements) {
         mut taken := false
@@ -1190,6 +1490,7 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
               mut _f.binders.insert(start, name)
               domain := type_term(mut _t, _f, made_type)!
               mut bound.push((name, domain, term))
+              mut apart.push(None)
               mut _f.next = after
               position += 2
               taken = true
@@ -1209,10 +1510,18 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
                 domain := type_term(mut _t, _f, pattern._type or (given._type or given))!
                 one := value(mut _t, mut _f, given)!
                 mut bound.push((name, domain, one))
+                mut apart.push(None)
                 mut _f.next = _f.next + 1
               },
               _ => {
-                return Err(unsupported("a binding that takes a value apart"))
+                info := type_info(mut _t, _f, pattern._type)!
+                items := type_arguments(mut _t, _f, pattern._type)!
+                shape := shape_of(_t, mut _f, info, pattern)!
+                domain := type_term(mut _t, _f, pattern._type or (given._type or given))!
+                one := value(mut _t, mut _f, given)!
+                mut bound.push(("_", domain, one))
+                mut apart.push(Some((info, items, shape.names)))
+                mut _f.next = _f.next + 1
               },
             },
             _ => {
@@ -1223,8 +1532,25 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
         }
       }
       mut inner := value(mut _t, mut _f, result)!
-      for binding in bound.reversed() {
-        inner = Applied { function: FunctionOf { name: binding.0, domain: binding.1, body: inner }, arguments: [binding.2] }
+      whole := if len(apart) > 0 {
+        type_term(mut _t, _f, _e._type or result)!
+      } else {
+        Name("True")
+      }
+      mut place := len(bound) - 1
+      while place >= 0 {
+        binding := bound[place]
+        inner = match apart[place] {
+          Some(parts) => MatchOn {
+            inductive: parts.0.name,
+            parameters: parts.1,
+            motive: function_of([("_", binding.1)], whole),
+            subject: binding.2,
+            arms: [NamedArm { names: parts.2, body: inner }],
+          },
+          None => Applied { function: FunctionOf { name: binding.0, domain: binding.1, body: inner }, arguments: [binding.2] },
+        }
+        place -= 1
       }
       Ok(inner)
     },
@@ -1252,8 +1578,31 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
       domain := type_term(mut _t, _f, subject._type or subject)!
       result := type_term(mut _t, _f, _e._type or _e)!
       items := type_arguments(mut _t, _f, subject._type)!
-      translated := arms_of(mut _t, mut _f, info, arms, [])!
-      Ok(MatchOn { inductive: info.name, parameters: items, motive: function_of([("_", domain)], result), subject: matched, arms: translated })
+      saved := _f
+      match arms_of(mut _t, mut _f, info, arms, []) {
+        Ok(translated) => Ok(MatchOn { inductive: info.name, parameters: items, motive: function_of([("_", domain)], result), subject: matched, arms: translated }),
+        Err(_) => {
+          _f = saved
+          mut read: List[(Tested, NamedTerm)] = []
+          for arm in arms {
+            if arm.condition is Some(_) {
+              return Err(unsupported("an arm with a condition"))
+            }
+            tested := read_pattern(mut _t, mut _f, arm.pattern)!
+            body := value(mut _t, mut _f, arm.body)!
+            mut read.push((tested, body))
+            mut _f.next = _f.next + 1
+          }
+          match matched {
+            Name(root) => decided(_t, [], root, read, 0, result),
+            _ => {
+              root := f"matched{_f.next}"
+              tree := decided(_t, [], root, read, 0, result)!
+              Ok(Applied { function: FunctionOf { name: root, domain, body: tree }, arguments: [matched] })
+            },
+          }
+        },
+      }
     },
     Not { value: inner } => {
       one := value(mut _t, mut _f, inner)!
@@ -1288,7 +1637,35 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
     Tuple { elements } => if len(elements) == 0 {
       Ok(Name("trivial"))
     } else {
-      Err(unsupported("a tuple"))
+      info := tuple_info(mut _t, len(elements))!
+      items := type_arguments(mut _t, _f, _e._type)!
+      mut parts: List[NamedTerm] = []
+      for element in elements {
+        one := value(mut _t, mut _f, element)!
+        mut parts.push(one)
+      }
+      Ok(call(info.constructors[0].name, items + parts))
+    },
+    TupleElement { tuple, index } => {
+      subject := value(mut _t, mut _f, tuple)!
+      info := type_info(mut _t, _f, tuple._type)!
+      items := type_arguments(mut _t, _f, tuple._type)!
+      domain := type_term(mut _t, _f, tuple._type or tuple)!
+      result := type_term(mut _t, _f, _e._type or _e)!
+      constructor := constructor_of(info, 0)!
+      mut names: List[String] = []
+      for position in 0..len(constructor.fields) {
+        mut names.push(f"field{position}")
+      }
+      Ok(
+        MatchOn {
+          inductive: info.name,
+          parameters: items,
+          motive: function_of([("_", domain)], result),
+          subject,
+          arms: [NamedArm { names, body: Name(f"field{index}") }],
+        },
+      )
     },
     _ => Err(unsupported("this form of expression")),
   }
@@ -1504,6 +1881,12 @@ fn shape_of(_t: Translator, mut _f: Frame, _info: TypeInfo, _pattern: Pattern) -
         bound_field(mut _f, field.pattern, position, mut shape)!
       }
     },
+    TuplePattern { elements } => {
+      shape = Shape { position: 0, names: elements.map(element -> "_"), nodes: elements.map(element -> -1) }
+      for index in 0..len(elements) {
+        bound_field(mut _f, elements[index], index, mut shape)!
+      }
+    },
     ListPattern { elements, rest } => {
       if len(elements) == 0 && rest is None {
         shape = Shape { position: 0, names: [], nodes: [] }
@@ -1528,6 +1911,221 @@ fn shape_of(_t: Translator, mut _f: Frame, _info: TypeInfo, _pattern: Pattern) -
   }
   mut _f.next = end
   Ok(shape)
+}
+
+/// A pattern as a test of a value: anything, a name for it, or a constructor with a test for each field.
+type Tested =
+  | Anything
+  | Taken { name: String, domain: NamedTerm }
+  | Made { info: TypeInfo, items: List[NamedTerm], domain: NamedTerm, position: Int, parts: List[Tested] }
+
+/// What is known of a variable on one path of a match: its constructor, and the names of its fields.
+type Known = { name: String, position: Int, fields: List[String] }
+
+fn made_of(mut _t: Translator, _f: Frame, _pattern: Pattern, _position: Int, _parts: List[Tested]) -> Result[Tested, ProofError] {
+  info := type_info(mut _t, _f, _pattern._type)!
+  items := type_arguments(mut _t, _f, _pattern._type)!
+  given := _pattern._type or {
+    return Err(unsupported("a pattern with no type"))
+  }
+  domain := type_term(mut _t, _f, given)!
+  constructor := constructor_of(info, _position)!
+  mut parts := _parts
+  while len(parts) < len(constructor.fields) {
+    mut parts.push(Anything)
+  }
+  Ok(Made { info, items, domain, position: _position, parts })
+}
+
+fn field_place(_constructor: ConstructorInfo, _wanted: String) -> Int {
+  mut position := -1
+  for index in 0..len(_constructor.fields) {
+    if _constructor.fields[index] == _wanted {
+      position = index
+    }
+  }
+  position
+}
+
+/// Reads a pattern of any depth. The frame moves past the pattern's nodes.
+fn read_pattern(mut _t: Translator, mut _f: Frame, _pattern: Pattern) -> Result[Tested, ProofError] {
+  end := _f.next + size(PatternNode(_pattern))
+  result := read_pattern_inside(mut _t, mut _f, _pattern)
+  mut _f.next = end
+  result
+}
+
+fn read_pattern_inside(mut _t: Translator, mut _f: Frame, _pattern: Pattern) -> Result[Tested, ProofError] {
+  match _pattern.form {
+    Wildcard => Ok(Anything),
+    Binding { .. } => {
+      name := local_name(_f, _f.next)
+      mut _f.binders.insert(_f.next, name)
+      given := _pattern._type or {
+        return Err(unsupported("a binding with no type"))
+      }
+      domain := type_term(mut _t, _f, given)!
+      Ok(Taken { name, domain })
+    },
+    LiteralPattern { value: literal } => match literal.form {
+      Global { key } => {
+        _ := type_info(mut _t, _f, _pattern._type)!
+        member := _t.members.get(key_text(key)) or {
+          return Err(unsupported("a pattern that is a constant"))
+        }
+        made_of(mut _t, _f, _pattern, member.position, [])
+      },
+      _ => Err(unsupported("a literal pattern")),
+    },
+    NamedPattern { named, inner } => {
+      info := type_info(mut _t, _f, _pattern._type)!
+      member := _t.members.get(key_text(named)) or {
+        return Err(unsupported("a pattern of this member"))
+      }
+      constructor := constructor_of(info, member.position)!
+      mut parts: List[Tested] = constructor.fields.map(field -> Anything)
+      match inner.form {
+        RecordPattern { fields, .. } => {
+          for field in fields {
+            one := read_pattern(mut _t, mut _f, field.pattern)!
+            place := field_place(constructor, field_name(_t, field.field))
+            if place >= 0 {
+              mut parts[place] = one
+            }
+          }
+        },
+        TuplePattern { elements } => {
+          for index in 0..len(elements) {
+            one := read_pattern(mut _t, mut _f, elements[index])!
+            if index < len(parts) {
+              mut parts[index] = one
+            }
+          }
+        },
+        _ => {
+          one := read_pattern(mut _t, mut _f, inner)!
+          if len(parts) > 0 {
+            mut parts[0] = one
+          }
+        },
+      }
+      made_of(mut _t, _f, _pattern, member.position, parts)
+    },
+    RecordPattern { fields, .. } => {
+      info := type_info(mut _t, _f, _pattern._type)!
+      constructor := constructor_of(info, 0)!
+      mut parts: List[Tested] = constructor.fields.map(field -> Anything)
+      for field in fields {
+        one := read_pattern(mut _t, mut _f, field.pattern)!
+        place := field_place(constructor, field_name(_t, field.field))
+        if place >= 0 {
+          mut parts[place] = one
+        }
+      }
+      made_of(mut _t, _f, _pattern, 0, parts)
+    },
+    TuplePattern { elements } => {
+      mut parts: List[Tested] = []
+      for element in elements {
+        one := read_pattern(mut _t, mut _f, element)!
+        mut parts.push(one)
+      }
+      made_of(mut _t, _f, _pattern, 0, parts)
+    },
+    ListPattern { elements, rest } => {
+      if len(elements) == 0 && rest is None {
+        return made_of(mut _t, _f, _pattern, 0, [])
+      }
+      if len(elements) != 1 {
+        return Err(unsupported("a list pattern of more than a head and the rest"))
+      }
+      head := read_pattern(mut _t, mut _f, elements[0])!
+      match rest {
+        Some(tail_pattern) => {
+          tail := read_pattern(mut _t, mut _f, tail_pattern)!
+          made_of(mut _t, _f, _pattern, 1, [head, tail])
+        },
+        None => Err(unsupported("a list pattern of a fixed length")),
+      }
+    },
+    _ => Err(unsupported("this form of pattern")),
+  }
+}
+
+/// The value of a match from its arm `from` on: the first arm whose pattern the variable `root` meets gives its body.
+fn decided(_t: Translator, _known: List[Known], _root: String, _arms: List[(Tested, NamedTerm)], _from: Int, _result: NamedTerm) -> Result[NamedTerm, ProofError] {
+  if _from >= len(_arms) {
+    return Err(unsupported("a match with no arm for a value"))
+  }
+  tested(_t, _known, [(_root, _arms[_from].0)], _root, _arms, _from, _result)
+}
+
+/// The value of arm `from` once the tests in `work` pass, each a variable and the pattern it must meet; the arms after it where one fails.
+fn tested(
+  _t: Translator,
+  _known: List[Known],
+  _work: List[(String, Tested)],
+  _root: String,
+  _arms: List[(Tested, NamedTerm)],
+  _from: Int,
+  _result: NamedTerm,
+) -> Result[NamedTerm, ProofError] {
+  if len(_work) == 0 {
+    return Ok(_arms[_from].1)
+  }
+  subject := _work[0].0
+  rest := _work.drop(1)
+  match _work[0].1 {
+    Anything => tested(_t, _known, rest, _root, _arms, _from, _result),
+    Taken { name, domain } => {
+      inner := tested(_t, _known, rest, _root, _arms, _from, _result)!
+      Ok(Applied { function: FunctionOf { name, domain, body: inner }, arguments: [Name(subject)] })
+    },
+    Made { info, items, domain, position, parts } => {
+      for fact in _known {
+        if fact.name == subject {
+          if fact.position != position {
+            return decided(_t, _known, _root, _arms, _from + 1, _result)
+          }
+          mut more: List[(String, Tested)] = []
+          for index in 0..len(parts) {
+            if index < len(fact.fields) {
+              mut more.push((fact.fields[index], parts[index]))
+            }
+          }
+          return tested(_t, _known, more + rest, _root, _arms, _from, _result)
+        }
+      }
+      mut cases: List[NamedArm] = []
+      for index in 0..len(info.constructors) {
+        constructor := info.constructors[index]
+        mut fields: List[String] = []
+        for place in 0..len(constructor.fields) {
+          mut fields.push(f"{subject}.{place}")
+        }
+        mut names := fields
+        for flag in constructor.recursive {
+          if flag {
+            mut names.push("_")
+          }
+        }
+        known := _known + [Known { name: subject, position: index, fields }]
+        body := if index == position {
+          mut more: List[(String, Tested)] = []
+          for place in 0..len(parts) {
+            if place < len(fields) {
+              mut more.push((fields[place], parts[place]))
+            }
+          }
+          tested(_t, known, more + rest, _root, _arms, _from, _result)!
+        } else {
+          decided(_t, known, _root, _arms, _from + 1, _result)!
+        }
+        mut cases.push(NamedArm { names, body })
+      }
+      Ok(MatchOn { inductive: info.name, parameters: items, motive: function_of([("_", domain)], _result), subject: Name(subject), arms: cases })
+    },
+  }
 }
 
 /// The names an arm gives a constructor's binders: its fields, then the induction hypothesis of each recursive field, recorded in the frame for the calls and facts that usage it.
@@ -2079,6 +2677,9 @@ fn statement_inside(mut _t: Translator, mut _f: Frame, _statement: Statement, _o
       for used in laws {
         one := fact_term(mut _t, mut _f, used)!
         mut facts.push(one)
+      }
+      if !once_only {
+        facts += known_rewrites(_t)
       }
       Ok([step_simplify(facts, once_only)])
     },
