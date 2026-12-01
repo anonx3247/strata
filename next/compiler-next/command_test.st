@@ -5,6 +5,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use backend.build_tests_llvm
+use merge.{conflict_messages}
 use command_line.{Options, LoadedProgram, load, failed, program_path}
 use command_edit.json_text
 
@@ -110,6 +111,10 @@ pub fn command(
 ) -> Int {
   loaded := load(options, cap disk, cap process) except messages {
     return failed(messages, cap console)
+  }
+  held := conflict_messages(loaded.packages)
+  if held.len() > 0 {
+    return failed(messages: held, cap console)
   }
   run_tests_llvm(options, loaded, cap console, cap disk, cap process)
 }

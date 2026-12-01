@@ -1,0 +1,2 @@
+pipeline: 3000 values, total 80568, stage saw 3000
+send with no receiver: 1

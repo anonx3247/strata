@@ -181,7 +181,7 @@ pub fn kind_of(_definition: Definition) -> String {
 
 /// A definition with each body left out: a function's, a law's proof, the
 /// bodies of a trait's and an impl's methods.
-fn interface_of(_definition: Definition) -> Definition {
+pub fn interface_of(_definition: Definition) -> Definition {
   form := match _definition.form {
     Function { type_parameters, parameters, result, contracts, .. } => Function {
       type_parameters,

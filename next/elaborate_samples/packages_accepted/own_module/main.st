@@ -4,9 +4,9 @@ use mem
 use mem.{pool as region}
 
 fn f() -> s64 {
-  mem.total() + mem.pool.size(mem.pool.empty())
+  mem.total() + region.size(region.empty())
 }
 
-fn g(held: mem.pool.Pool) -> s64 {
+fn g(held: region.Pool) -> s64 {
   held.used
 }
