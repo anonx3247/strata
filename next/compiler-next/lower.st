@@ -9,10 +9,10 @@ use tree.{
   Static, Value, Bound, Dynamic, Small, Large, Mutable, SelfType, Impl, Trait,
   Bind, Assign, While, For, Assert, Evaluate,
   Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, TuplePattern, TypeTest, Alternatives, ListPattern,
-  Requires, Ensures, Test, NodeKey, Old,
+  Requires, Ensures, Test, NodeKey, Old, Mock, DoesNothing,
 }
 use program.{Package, Problem}
-use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode}
+use walk.{Node, size, children, ExpressionNode, PatternNode, StatementNode, ParameterNode}
 use mir.{
   Program, Routine, ForeignFunction, ValueType, Word, Bit, well_formed,
   TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, ReadSlot, WriteSlot, SlotAddress, CallNamed, CallAddress,
@@ -58,9 +58,11 @@ type InstanceKind =
   /// The structural hash of the type `subject`.
   | HashInstance { subject: Expression }
   /// The structural text of the type `subject`.
-  | TextInstance { subject: Expression }
+  | TextInstance { subject: Expression, debug: Bool }
   /// `<` of the type `subject` as a function value's routine.
   | LessInstance { subject: Expression }
+  /// `Debug.debug` of the type `subject` as a function value's routine.
+  | ShowInstance { subject: Expression }
   /// A trait's method called on a trait value: the impl of the value's own type, found by its tag.
   | DynamicInstance { implemented: Key, method: String }
 
@@ -479,6 +481,30 @@ fn lower_dynamic_instance(mut _l: Lowering, _instance: Instance, _implemented: K
   for position in 0..count {
     mut arguments.push(position)
   }
+  mocked := tag_of(mut f, 0)
+  mock_value := constant(mut f.builder, mock_tag())
+  is_mock := emit(mut f.builder, Bit, Compare { comparison: Equal, left: mocked, right: mock_value })
+  nothing := new_block(mut f.builder)
+  real := new_block(mut f.builder)
+  end_block(mut f.builder, Branch { condition: is_mock, then: nothing, otherwise: real }, nothing)
+  given := match interface_at(_instance.home) {
+    Some(interface) => {
+      wanted_type := without_names(_l.index, interface.result)
+      zero_value(mut _l, mut f, wanted_type)
+    },
+    None => None,
+  }
+  nothing_value := match given {
+    Some(zero) => zero,
+    None => {
+      report(mut _l, f"a mock's `{_method}`: its result type has no zero for a do-nothing method to give")
+      constant(mut f.builder, 0)
+    },
+  }
+  result_slot := f.result_slot
+  exit_block := f.exit_block
+  effect(mut f.builder, WriteSlot { slot: result_slot, value: nothing_value })
+  end_block(mut f.builder, Jump { block: exit_block }, real)
   for candidate in _l.index.impls.get(key_text(_implemented)) or [] {
     subject := substituted(Dict {}, candidate.target)
     for tag in tags_of(_l.index, subject) {
@@ -499,6 +525,69 @@ fn lower_dynamic_instance(mut _l: Lowering, _instance: Instance, _implemented: K
   zero := constant(mut f.builder, 0)
   finish_frame(mut _l, mut f, zero)
   return_frame(mut _l, mut f)
+}
+
+/// The tag of a do-nothing mock: a value of any trait, whose methods give zeros (SPEC.md 6.10).
+fn mock_tag() -> Int {
+  tag_limit() - 1
+}
+
+/// What a do-nothing method gives for a result type (SPEC.md 6.10): `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""`, a record of zeros. `None` for a type with no zero the backend makes.
+fn zero_value(mut _l: Lowering, mut _f: Frame, _type: Expression) -> Int? {
+  match _type.form {
+    TupleType { elements } => {
+      if elements.len() == 0 {
+        return Some(constant(mut _f.builder, 0))
+      }
+      return None
+    },
+    _ => {},
+  }
+  if is_core(_l, _type, "types", "Option") {
+    tag := core_tag(mut _l, "types", "None")
+    return Some(constant(mut _f.builder, tag))
+  }
+  if is_core(_l, _type, "types", "Bool") {
+    return Some(constant(mut _f.builder, 0))
+  }
+  if is_core(_l, _type, "types", "Result") {
+    parts := type_arguments(_type)
+    held := parts.get(0) or unknown_type()
+    unit := match held.form {
+      TupleType { elements } => elements.len() == 0,
+      _ => false,
+    }
+    if unit {
+      tag := core_tag(mut _l, "types", "Ok")
+      nothing := constant(mut _f.builder, 0)
+      return Some(make_block(mut _l, mut _f, tag, [nothing]))
+    }
+    failure := without_names(_l.index, parts.get(1) or unknown_type())
+    problem := zero_value(mut _l, mut _f, failure)?
+    tag := core_tag(mut _l, "types", "Err")
+    return Some(make_block(mut _l, mut _f, tag, [problem]))
+  }
+  if is_core(_l, _type, "text", "String") {
+    return Some(text_address(mut _l, mut _f, ""))
+  }
+  if is_core(_l, _type, "numbers", "Int") {
+    zero := constant(mut _f.builder, 0)
+    one := constant(mut _f.builder, 1)
+    return Some(foreign_call(mut _l, mut _f, "strata_int_from_word", [zero, one]))
+  }
+  for name in ["s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64"] {
+    if is_core(_l, _type, "numbers", name) {
+      return Some(constant(mut _f.builder, 0))
+    }
+  }
+  fields := record_fields(_l.index, _l.source, _type)?
+  mut values: List[Int] = []
+  for field in fields {
+    declared := without_names(_l.index, field.declared)
+    mut values.push(zero_value(mut _l, mut _f, declared)?)
+  }
+  tag := tags_of(_l.index, _type).get(0) or 0
+  Some(make_block(mut _l, mut _f, tag, values))
 }
 
 /// The value the runtime gives for a capability parameter of `main` or of a test: the one value of std's type that implements the trait.
@@ -553,17 +642,27 @@ fn add_literal(mut _l: Lowering, mut _f: Frame, _total: Int, _text: String) {
 }
 
 /// Adds the text of the word at `offset` of the routine's parameter, a value of `type`.
-fn add_part_text(mut _l: Lowering, mut _f: Frame, _total: Int, _type: Expression, _offset: Int) {
+fn add_part_text(mut _l: Lowering, mut _f: Frame, _total: Int, _type: Expression, _offset: Int, _debug: Bool) {
   held := word(mut _f.builder, Load { address: 0, offset: _offset })
-  piece := match core_key(_l.index, "text", "Display") {
-    Some(key) => call_method(mut _l, mut _f, key, "text", _type, [held]),
+  shown := if _debug {
+    core_key(_l.index, "text", "Debug")
+  } else {
+    core_key(_l.index, "text", "Display")
+  }
+  method := if _debug {
+    "debug"
+  } else {
+    "text"
+  }
+  piece := match shown {
+    Some(key) => call_method(mut _l, mut _f, key, method, _type, [held]),
     None => held,
   }
   add_text(mut _l, mut _f, _total, piece)
 }
 
 /// Adds what a value holds after its tag: ` { name: value, … }` for a record, `(a, b)` for a tuple or a wrapper.
-fn add_payload_text(mut _l: Lowering, mut _f: Frame, _total: Int, _payload: Expression, _fields: List[RecordField]) {
+fn add_payload_text(mut _l: Lowering, mut _f: Frame, _total: Int, _payload: Expression, _fields: List[RecordField], _debug: Bool) {
   match _payload.form {
     RecordType { .. } => {
       add_literal(mut _l, mut _f, _total, " { ")
@@ -573,7 +672,7 @@ fn add_payload_text(mut _l: Lowering, mut _f: Frame, _total: Int, _payload: Expr
           add_literal(mut _l, mut _f, _total, ", ")
         }
         add_literal(mut _l, mut _f, _total, field.name + ": ")
-        add_part_text(mut _l, mut _f, _total, field.declared, offset)
+        add_part_text(mut _l, mut _f, _total, field.declared, offset, _debug)
         offset += 1
       }
       add_literal(mut _l, mut _f, _total, " }")
@@ -585,23 +684,85 @@ fn add_payload_text(mut _l: Lowering, mut _f: Frame, _total: Int, _payload: Expr
         if offset > 1 {
           add_literal(mut _l, mut _f, _total, ", ")
         }
-        add_part_text(mut _l, mut _f, _total, element, offset)
+        add_part_text(mut _l, mut _f, _total, element, offset, _debug)
         offset += 1
       }
       add_literal(mut _l, mut _f, _total, ")")
     },
     _ => {
       add_literal(mut _l, mut _f, _total, "(")
-      add_part_text(mut _l, mut _f, _total, _payload, 1)
+      add_part_text(mut _l, mut _f, _total, _payload, 1, _debug)
       add_literal(mut _l, mut _f, _total, ")")
     },
   }
 }
 
+/// `Debug.debug` of a type as the routine of a function value: it takes the closure's block and the value.
+fn lower_show_instance(mut _l: Lowering, _instance: Instance, _subject: Expression) {
+  enter(mut _l, _instance)
+  mut f := new_frame(_instance.name, 2)
+  result := match core_key(_l.index, "text", "Debug") {
+    Some(key) => call_method(mut _l, mut f, key, "debug", _subject, [1]),
+    None => {
+      report(mut _l, "core declares no trait `text.Debug`")
+      constant(mut f.builder, 0)
+    },
+  }
+  finish_frame(mut _l, mut f, result)
+  return_frame(mut _l, mut f)
+}
+
+/// A function value that shows a value of a type by its `Debug`.
+fn show_value(mut _l: Lowering, mut _f: Frame, _subject: Expression) -> Int {
+  show := request_generated(mut _l, "strata$show", _subject, ShowInstance { subject: _subject })
+  address := word(mut _f.builder, FunctionAddress { function: show })
+  make_block(mut _l, mut _f, 0, [address])
+}
+
+/// The `Debug` text of one of core's collections, as its literal: core's function for it, given how to show its elements. `None` for any other type.
+fn collection_text(mut _l: Lowering, mut _f: Frame, _subject: Expression) -> Int? {
+  parts := type_arguments(_subject)
+  function := if is_core(_l, _subject, "collections", "List") {
+    "shown_list"
+  } else if is_core(_l, _subject, "collections", "Dict") {
+    "shown_dict"
+  } else if is_core(_l, _subject, "collections", "Set") {
+    "shown_set"
+  } else {
+    return None
+  }
+  mut arguments: List[Int] = [0]
+  for part in parts {
+    mut arguments.push(show_value(mut _l, mut _f, part))
+  }
+  routine := core_routine(mut _l, "text", function, parts)
+  Some(word(mut _f.builder, CallNamed { function: routine, arguments }))
+}
+
+/// A member's name as a value of it is written: core's `True` and `False` are `true` and `false`.
+fn shown_member(mut _l: Lowering, _shape: MemberShape) -> String {
+  if _shape.name == "True" && _shape.tag == core_tag(mut _l, "types", "True") {
+    return "true"
+  }
+  if _shape.name == "False" && _shape.tag == core_tag(mut _l, "types", "False") {
+    return "false"
+  }
+  _shape.name
+}
+
 /// The structural text of a type: a value as it is written, `Name { field: value }`, `Name(value)`, `Name`, `(a, b)`.
-fn lower_text_instance(mut _l: Lowering, _instance: Instance, _subject: Expression) {
+fn lower_text_instance(mut _l: Lowering, _instance: Instance, _subject: Expression, _debug: Bool) {
   enter(mut _l, _instance)
   mut f := new_frame(_instance.name, 1)
+  if _debug {
+    match collection_text(mut _l, mut f, _subject) {
+      Some(shown) => {
+        finish_frame(mut _l, mut f, shown)
+        return return_frame(mut _l, mut f)
+      },
+      None => {},
+    }
+  }
   empty := text_address(mut _l, mut f, "")
   total := kept(mut f, empty)
   match _subject.form {
@@ -609,12 +770,12 @@ fn lower_text_instance(mut _l: Lowering, _instance: Instance, _subject: Expressi
       if elements.len() == 0 {
         add_literal(mut _l, mut f, total, "()")
       } else {
-        add_payload_text(mut _l, mut f, total, _subject, [])
+        add_payload_text(mut _l, mut f, total, _subject, [], _debug)
       }
     },
     RecordType { .. } => {
       fields := record_fields(_l.index, _l.source, _subject) or []
-      add_payload_text(mut _l, mut f, total, _subject, fields)
+      add_payload_text(mut _l, mut f, total, _subject, fields, _debug)
     },
     _ => {
       mut shapes: List[MemberShape] = []
@@ -630,9 +791,10 @@ fn lower_text_instance(mut _l: Lowering, _instance: Instance, _subject: Expressi
         here := new_block(mut f.builder)
         other := new_block(mut f.builder)
         end_block(mut f.builder, Branch { condition: bit, then: here, otherwise: other }, here)
-        add_literal(mut _l, mut f, total, shape.name)
+        shown := shown_member(mut _l, shape)
+        add_literal(mut _l, mut f, total, shown)
         match shape.payload {
-          Some(payload) => add_payload_text(mut _l, mut f, total, payload, shape.fields),
+          Some(payload) => add_payload_text(mut _l, mut f, total, payload, shape.fields, _debug),
           None => {},
         }
         end_block(mut f.builder, Jump { block: after }, other)
@@ -698,6 +860,19 @@ fn call_method(mut _l: Lowering, mut _f: Frame, _implemented: Key, _name: String
   }
 }
 
+/// Whether an impl of the trait is for the type `subject`.
+fn has_impl(_l: Lowering, _implemented: Key, _subject: Expression) -> Bool {
+  for candidate in _l.index.impls.get(key_text(_implemented)) or [] {
+    nodes := impl_type_parameters(candidate.home.top)
+    mut found: Dict[Int, Expression] = Dict {}
+    bind_type_parameters(nodes, candidate.target, _subject, mut found)
+    if type_key(substituted(found, candidate.target)) == type_key(_subject) {
+      return true
+    }
+  }
+  false
+}
+
 /// What a trait's method is for the type `subject`: an impl's method, or the generated structural `==`.
 fn method_target(mut _l: Lowering, _implemented: Key, _name: String, _given: Expression) -> MethodTarget {
   _subject := without_names(_l.index, _given)
@@ -741,18 +916,20 @@ fn method_target(mut _l: Lowering, _implemented: Key, _name: String, _given: Exp
   if _name == "eq" && !(_subject.form is Hole) {
     return RoutineTarget { name: request_generated(mut _l, "strata$equal", _subject, EqualInstance { subject: _subject }) }
   }
-  if _name == "debug" {
+  if _name == "debug" && !(_subject.form is Hole) {
+    // a type with no `Debug` of its own is shown by its `Display` when it has one (numbers, `Bool`), else by its structure, its parts by their `Debug`
     match core_key(_l.index, "text", "Display") {
       Some(display) => {
-        if key_text(display) != key_text(_implemented) {
+        if key_text(display) != key_text(_implemented) && has_impl(_l, display, _subject) {
           return method_target(mut _l, display, "text", _subject)
         }
       },
       None => {},
     }
+    return RoutineTarget { name: request_generated(mut _l, "strata$debug", _subject, TextInstance { subject: _subject, debug: true }) }
   }
-  if (_name == "text" || _name == "debug") && !(_subject.form is Hole) {
-    return RoutineTarget { name: request_generated(mut _l, "strata$text", _subject, TextInstance { subject: _subject }) }
+  if _name == "text" && !(_subject.form is Hole) {
+    return RoutineTarget { name: request_generated(mut _l, "strata$text", _subject, TextInstance { subject: _subject, debug: false }) }
   }
   trait_name := name_of(_l.index, _implemented)
   report(mut _l, f"no impl of `{trait_name}` gives `{_name}` for the type {type_key(_subject)}")
@@ -1199,6 +1376,13 @@ fn lower_form(mut _l: Lowering, mut _f: Frame, _expression: Expression) -> Int {
       }
     },
     Comptime { value } => lower_expression(mut _l, mut _f, value),
+    Mock { mocked, behaviour } => {
+      skip(mut _l, ExpressionNode(mocked))
+      if !(behaviour is DoesNothing) {
+        report(mut _l, "a mock `with Ghost` or `with Generated`, which is not built")
+      }
+      constant(mut _f.builder, mock_tag())
+    },
     Old { value } => {
       start := _l.next
       match _f.olds.get(start) {
@@ -2767,8 +2951,9 @@ fn lower_pending(mut _l: Lowering) {
         FunctionInstance => lower_function_instance(mut _l, instance),
         RefinementInstance => lower_refinement_instance(mut _l, instance),
         HashInstance { subject } => lower_hash_instance(mut _l, instance, subject),
-        TextInstance { subject } => lower_text_instance(mut _l, instance, subject),
+        TextInstance { subject, debug } => lower_text_instance(mut _l, instance, subject, debug),
         LessInstance { subject } => lower_less_instance(mut _l, instance, subject),
+        ShowInstance { subject } => lower_show_instance(mut _l, instance, subject),
         DynamicInstance { implemented, method } => lower_dynamic_instance(mut _l, instance, implemented, method),
         ConstantInstance => lower_constant_instance(mut _l, instance),
         EqualInstance { subject } => lower_equal_instance(mut _l, instance, subject),
@@ -2856,6 +3041,7 @@ pub fn lower_tests(_packages: List[Package], _filter: String) -> Result[TestProg
   mut homes: List[Home] = []
   mut keys: List[Key] = []
   mut tests: List[LoweredTest] = []
+  mut counts: List[Int] = []
   mut first: Module? = None
   for package in own {
     for item in package.modules {
@@ -2867,14 +3053,16 @@ pub fn lower_tests(_packages: List[Package], _filter: String) -> Result[TestProg
         match definition.form {
           Test { parameters, .. } => {
             if name.contains(_filter) {
-              if parameters.len() > 0 {
-                return Err([Problem { module: item.path, position: 0, message: f"backend: the test `{name}` takes a capability, and mocks are not built" }])
+              mut counts.push(parameters.len())
+              mut own_node := 0
+              for parameter in parameters {
+                own_node += size(ParameterNode(parameter))
               }
               mut homes.push(Home { module: item.path, top: definition, method: 0 })
               mut keys.push(Key { module: item.path, id: definition.id })
               mut tests.push(LoweredTest {
                 name: join(item.path.path, ".") + "." + name,
-                description: item.module.docs.get(NodeKey { definition: definition.id, node: 0 }) or [],
+                description: item.module.docs.get(NodeKey { definition: definition.id, node: own_node }) or [],
               })
             }
           },
@@ -2928,7 +3116,11 @@ pub fn lower_tests(_packages: List[Package], _filter: String) -> Result[TestProg
     here := new_block(mut f.builder)
     other := new_block(mut f.builder)
     end_block(mut f.builder, Branch { condition: same, then: here, otherwise: other }, here)
-    _ := word(mut f.builder, CallNamed { function: routine, arguments: [] })
+    mut mocks: List[Int] = []
+    for _ in 0..(counts.get(position) or 0) {
+      mut mocks.push(constant(mut f.builder, mock_tag()))
+    }
+    _ := word(mut f.builder, CallNamed { function: routine, arguments: mocks })
     end_block(mut f.builder, Jump { block: other }, other)
     position += 1
   }

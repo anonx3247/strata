@@ -24,6 +24,107 @@ impl Display for String {
   }
 }
 
+/// A text as its string literal: quoted, with `"`, `\\` and control characters escaped.
+impl Debug for String {
+  fn debug(self) -> String {
+    mut out := "\""
+    mut start := 0
+    mut at := 0
+    count := self.byte_len()
+    while at < count {
+      byte := Int(self.byte_at(at))
+      escape := if byte == 34 {
+        "\\\""
+      } else if byte == 92 {
+        "\\\\"
+      } else if byte == 10 {
+        "\\n"
+      } else if byte == 9 {
+        "\\t"
+      } else if byte == 13 {
+        "\\r"
+      } else if byte == 0 {
+        "\\0"
+      } else if byte < 32 || byte == 127 {
+        "\\u\{" + hexadecimal(byte) + "\}"
+      } else {
+        ""
+      }
+      if escape != "" {
+        out = out + self.slice(start, at) + escape
+        start = at + 1
+      }
+      at += 1
+    }
+    out + self.slice(start, count) + "\""
+  }
+}
+
+/// A number below 256 in lowercase hexadecimal, without a leading zero.
+fn hexadecimal(_value: Int) -> String {
+  digits := "0123456789abcdef"
+  low := digits.slice(_value % 16, _value % 16 + 1)
+  if _value < 16 {
+    low
+  } else {
+    digits.slice(_value / 16, _value / 16 + 1) + low
+  }
+}
+
+/// A list as its literal, `[a, b]`, each element shown by `show`.
+pub fn shown_list[T](_items: List[T], _show: (T) -> String) -> String {
+  mut out := "["
+  mut first := true
+  for item in _items {
+    if !first {
+      out = out + ", "
+    }
+    out = out + _show(item)
+    first = false
+  }
+  out + "]"
+}
+
+/// A dict as its literal, `Dict { key: value }` or `Dict {}`.
+pub fn shown_dict[K, V](_entries: Dict[K, V], _show_key: (K) -> String, _show_value: (V) -> String) -> String {
+  mut out := "Dict {"
+  mut first := true
+  for entry in _entries.items() {
+    if first {
+      out = out + " "
+    } else {
+      out = out + ", "
+    }
+    out = out + _show_key(entry.0) + ": " + _show_value(entry.1)
+    first = false
+  }
+  if first {
+    out + "}"
+  } else {
+    out + " }"
+  }
+}
+
+/// A set as its literal, `Set { a, b }` or `Set {}`.
+pub fn shown_set[T](_items: Set[T], _show: (T) -> String) -> String {
+  mut out := "Set {"
+  mut first := true
+  for item in _items.to_list() {
+    if first {
+      out = out + " "
+    } else {
+      out = out + ", "
+    }
+    out = out + _show(item)
+    first = false
+  }
+  if first {
+    out + "}"
+  } else {
+    out + " }"
+  }
+}
+
 impl Display for Bool {
   fn text(self) -> String {
     if self {
