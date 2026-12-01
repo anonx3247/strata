@@ -34,7 +34,15 @@ pub type LogicKeys = {
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
-pub type Logic = { pub index: Index, pub keys: LogicKeys, pub terms: Terms }
+pub type Logic = { pub index: Index, pub keys: LogicKeys, pub terms: Terms, pub range_name: String, pub range_inclusive_name: String }
+
+/// The start of the name of each datatype made from core's generic type of a name: its key and the bracket that opens its arguments. A text no name starts with when core has no such type.
+pub fn generic_name_start(_index: Index, _module: String, _name: String) -> String {
+  match core_key(_index, _module, _name) {
+    Some(key) => type_key(Expression { _type: None, form: Global { key } }) + "<",
+    None => "no such type",
+  }
+}
 
 /// The keys, read from a program's index.
 pub fn find_logic_keys(_index: Index) -> LogicKeys {
