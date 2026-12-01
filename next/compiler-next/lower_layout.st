@@ -2,7 +2,7 @@
 
 use tree.{
   Definition, Expression, Parameter, TypeParameter, Contract,
-  Function, Impl, Trait, Law, TypeDefinition, Constant,
+  Function, Impl, Trait, Law, TypeDefinition, Constant, Test,
   RecordType, SumType, Named, Refinement,
 }
 use walk.{size, ExpressionNode, ParameterNode, TypeParameterNode, ContractNode, FieldNode}
@@ -89,6 +89,7 @@ fn methods_interfaces(_methods: List[Definition]) -> List[Interface] {
 pub fn interfaces(_top: Definition) -> List[Interface] {
   match _top.form {
     Function { type_parameters, parameters, result, contracts, body } => [Interface { type_parameters, parameters, result, contracts, body }],
+    Test { parameters, body } => [Interface { type_parameters: [], parameters, result: body._type or body, contracts: [], body: Some(body) }],
     Trait { methods, .. } => methods_interfaces(methods),
     Impl { methods, .. } => {
       mut found: List[Interface] = []
@@ -106,8 +107,29 @@ pub fn interfaces(_top: Definition) -> List[Interface] {
   }
 }
 
+/// A test laid out as a function: its parameters, the test's own node, then its body. It has no result node.
+fn test_layout(_parameters: List[Parameter]) -> FunctionLayout {
+  mut next := 0
+  mut parameters: List[Int] = []
+  mut parameter_types: List[Int] = []
+  mut defaults: List[Int] = []
+  for parameter in _parameters {
+    mut parameter_types.push(next)
+    mut defaults.push(-1)
+    next += size(ParameterNode(parameter))
+    mut parameters.push(next - 1)
+  }
+  FunctionLayout { type_parameters: [], parameters, parameter_types, result: -1, defaults, contracts: [], body: next + 1 }
+}
+
 /// The layout of each function a definition holds, in the order of `interfaces`.
 pub fn function_layouts(_top: Definition) -> List[FunctionLayout] {
+  match _top.form {
+    Test { parameters, .. } => {
+      return [test_layout(parameters)]
+    },
+    _ => {},
+  }
   mut drafts: List[FunctionLayout] = []
   mut next := 0
   mut proofs := 0

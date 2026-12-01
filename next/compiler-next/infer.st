@@ -276,6 +276,7 @@ use patterns.{
 use state.{
   FrozenName,
   Linear,
+  require_no_leading_underscore,
   State,
   LocalBinding,
   Fact,
@@ -1685,7 +1686,7 @@ fn infer_form(
       if name == "self" && _state.self_as_it {
         match _state.it_type {
           Some(declared) => return Typed {
-            expression: make(mut _state, position, declared, It),
+            expression: make(mut _state, position, declared, tree.SelfValue),
             _type: declared,
           },
           None => (),
@@ -1769,7 +1770,7 @@ fn infer_form(
     WrittenMarked { mark, value } => match value.form {
       WrittenApply { function, arguments } => {
         if mark == MarkedMove {
-          not_built(mut _state, position, "`move`")
+          return moved_value(mut _state, position, value, _expected)
         }
         apply(
           mut _state,
@@ -1782,16 +1783,13 @@ fn infer_form(
       },
       _ => {
         if mark == MarkedMove {
-          typed := infer(mut _state, value, _expected)
-          moved(mut _state, position, value)
-          typed
-        } else {
-          refuse(
-            mut _state,
-            position,
-            "a `mut` mark stands before a call that changes its receiver, or before an argument",
-          )
+          return moved_value(mut _state, position, value, _expected)
         }
+        refuse(
+          mut _state,
+          position,
+          "a `mut` mark stands before a call that changes its receiver, or before an argument",
+        )
       },
     },
     WrittenLambda { parameters, body } => lambda(mut _state, position, parameters, body, _expected),
@@ -3012,12 +3010,16 @@ fn call_function(
             },
             None => (),
           }
-          mut values.push(
-            Argument {
-              parameter: parameter.key,
-              value: check(mut _state, argument.value, declared),
-            },
-          )
+          checked := check(mut _state, argument.value, declared)
+          if argument.mark == MarkedMove {
+            moved(mut _state, argument.position, argument.value)
+          }
+          given_value := if argument.mark == MarkedMove {
+            make(mut _state, argument.position, declared, tree.Move { value: checked })
+          } else {
+            checked
+          }
+          mut values.push(Argument { parameter: parameter.key, value: given_value })
         },
         None => {
           mut spread_value: Option[Expression] = None
@@ -3537,9 +3539,7 @@ fn check_mark(
       None
     },
     Plain => {
-      if _mark == MarkedMove {
-        moved(mut _state, _position, _value)
-      } else if _mark != Unmarked {
+      if _mark != Unmarked && _mark != MarkedMove {
         report(
           mut _state,
           _position,
@@ -5610,7 +5610,9 @@ fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
         Some(annotation) => annotation_type(mut _state, annotation),
         None => element_type(mut _state, iterable.position, source._type),
       }
+      locals_before_pattern := len(_state.locals)
       stored_pattern := late_pattern(mut _state, pattern, element, base, size)
+      each_closed := loop_duty(mut _state, locals_before_pattern, iterable)
       mut stored_invariants: List[Expression] = []
       for invariant_ in invariants {
         expected_2 := boolean(_state)
@@ -5633,6 +5635,7 @@ fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
         looped,
         "the loop's body",
       )
+      loop_closed(mut _state, each_closed, iterable, position)
       leave_scope(mut _state, mark)
       For {
         pattern: stored_pattern,
@@ -5706,7 +5709,10 @@ fn statement_node(mut _state: State, _written: WrittenStatement) -> Statement {
     },
     WrittenWitness { value } => Witness { value: infer(mut _state, value, None).expression },
     WrittenAssume { condition: condition_written } => Assume {
-      condition: logic(mut _state, condition_written).expression,
+      condition: match condition_written {
+        Some(given) => Some(logic(mut _state, given).expression),
+        None => None,
+      },
     },
     WrittenLemma { name, condition: condition_written, proof } => {
       tested := logic(mut _state, condition_written).expression
@@ -6532,6 +6538,7 @@ fn binding_pattern(
   _expected: Type,
 ) -> PatternResult {
   made := make_pattern(mut _state, _position, _expected, Binding { mutable: _mutable })
+  require_no_leading_underscore(mut _state, _position, "a variable", _name)
   bind_local(
     mut _state,
     _position,
@@ -7700,16 +7707,15 @@ fn frozen_stays(mut _state: State, _written: WrittenExpression, _how: String) {
   }
 }
 
-/// `frozen e as name { body }` (SPEC.md 10.4): the body with `name` bound to a frozen copy of `e`'s value, which any task may read and nothing takes out of the block. The node that binds `name` is the value's.
+/// `frozen e as name { body }` (SPEC.md 10.4): the body with `name` bound to a frozen copy of `e`'s value, which any task may read and nothing takes out of the block.
 fn frozen_block(mut _state: State, _position: Int, _value: WrittenExpression, _name: String, _body: WrittenExpression, _expected: Option[Type]) -> Typed {
   value := infer(mut _state, _value, None)
   if type_holds(_state, value._type, _state.core.sender) || type_holds(_state, value._type, _state.core.receiver) || type_holds(_state, value._type, _state.core.task) {
     report(mut _state, _value.position, "a value that holds a channel's end or a task's handle can't be frozen")
   }
-  binder := _state.next_node - 1
   mark := len(_state.locals)
-  bind_local(mut _state, _position, _name, binder, value._type, false, false)
-  name_node(mut _state, binder, _name)
+  bound := binding_pattern(mut _state, _position, _name, false, value._type)
+  binder := _state.next_node - 1
   mut _state.frozen_names.push(FrozenName { binder, scopes: _state.scopes })
   typed := infer(mut _state, _body, _expected)
   body := match _expected {
@@ -7722,7 +7728,7 @@ fn frozen_block(mut _state: State, _position: Int, _value: WrittenExpression, _n
   }
   leave_scope(mut _state, mark)
   mut _state.frozen_names = take(_state.frozen_names, len(_state.frozen_names) - 1)
-  Typed { expression: make(mut _state, _position, declared, tree.Frozen { value: value.expression, body }), _type: declared }
+  Typed { expression: make(mut _state, _position, declared, tree.Frozen { value: value.expression, binding: bound.pattern, body }), _type: declared }
 }
 
 
@@ -7868,6 +7874,18 @@ fn after_call(mut _state: State, _position: Int, _info: FunctionInfo, _instantia
         _ => (),
       },
       None => (),
+    }
+  }
+  stores := match get(_info.parameters, 0) {
+    Some(first_parameter) => first_parameter.mode == Mutable && _receiver is Some(_),
+    None => false,
+  }
+  if stores {
+    for stored_value in drop(_values, 1) {
+      match stored_value.value.form {
+        Local { binder } => give_up(mut _state, binder, _position),
+        _ => (),
+      }
     }
   }
   match _receiver {
@@ -8138,3 +8156,58 @@ law no_branch_changes_nothing(before: List[Linear])
 /// SPEC.md 9.16 `no_sender_in_messages`: a type that holds no `Sender` is one a message may have, and `Sender` itself is never one.
 law sender_holds_sender(state: State, arguments: List[Type])
   holds type_holds(state, TypeNamed { key: state.core.sender, arguments }, state.core.sender)
+
+/// `move e` (SPEC.md 10.7, to try): the value given away, stored as a `Move` node; `e` is an `Owned` variable, which nothing uses after.
+fn moved_value(mut _state: State, _position: Int, _value: WrittenExpression, _expected: Option[Type]) -> Typed {
+  typed := infer(mut _state, _value, _expected)
+  moved(mut _state, _position, _value)
+  Typed { expression: make(mut _state, _position, typed._type, tree.Move { value: typed.expression }), _type: typed._type }
+}
+
+
+/// For a loop over a variable that holds things to close: starts following the loop's variable, so that a body that closes each is seen (SPEC.md 9.3: `for tx in senders { tx.close() }`). Gives that variable's binder.
+fn loop_duty(mut _state: State, _locals_before: Int, _iterable: WrittenExpression) -> Option[Int] {
+  held := match _iterable.form {
+    WrittenName { name } => match find_local(_state, name) {
+      Some(binding) => any(_state.linear, entry -> entry.binder == binding.binder && entry.duty && entry.gone is None),
+      None => false,
+    },
+    _ => false,
+  }
+  if !held {
+    return None
+  }
+  mut place := _locals_before
+  for binding in drop(_state.locals, _locals_before) {
+    if has_duty(_state, binding._type) {
+      mut _state.linear.push(Linear { binder: binding.binder, name: binding.name, duty: false, gone: None, loops: _state.loops + 1, local: place })
+      return Some(binding.binder)
+    }
+    place += 1
+  }
+  None
+}
+
+/// After such a loop: when its body closed each one, the variable looped over has met its duty.
+fn loop_closed(mut _state: State, _each: Option[Int], _iterable: WrittenExpression, _position: Int) {
+  each := _each or {
+    return
+  }
+  closed := any(_state.linear, entry -> entry.binder == each && entry.gone is Some(_))
+  mut kept: List[Linear] = []
+  for entry in _state.linear {
+    if entry.binder != each {
+      mut kept.push(entry)
+    }
+  }
+  mut _state.linear = kept
+  if closed {
+    match _iterable.form {
+      WrittenName { name } => match find_local(_state, name) {
+        Some(binding) => give_up(mut _state, binding.binder, _position),
+        None => (),
+      },
+      _ => (),
+    }
+  }
+}

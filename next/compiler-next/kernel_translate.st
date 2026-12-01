@@ -1,6 +1,6 @@
 //! The translation from the stored tree to the kernel (SPEC.md section 8.5): type definitions to inductive types, terminating functions to definitions through recursors, laws to statements, written proofs to the kernel's steps. Untrusted: every type, definition and proof it makes is checked by `kernel_core` as it is added, and a law is proven only when `kernel_core.prove` gives its theorem.
 
-use tree.{Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern, Statement, Arm, Parameter, TypeParameter, Argument, Function, TypeDefinition, Trait, Law, Integer, Small, Local, Global, SelfType, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral, FieldAccess, Block, If, Match, And, Or, Implies, Iff, Not, It, RecordType, TupleType, Named, Atom, SumType, FunctionType, Refinement, TypeApplication, Static, Bound, Value, Bind, Evaluate, Simplify, Fact, Unfold, Witness, Assume, Lemma, Calc, Decide, Arithmetic, Nonlinear, Bits, Compute, Auto, Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, ListPattern, TuplePattern, For}
+use tree.{SelfValue, Move, Module, ModulePath, Key, Id, NodeKey, Definition, Expression, Pattern, Statement, Arm, Parameter, TypeParameter, Argument, Function, TypeDefinition, Trait, Law, Integer, Small, Local, Global, SelfType, Call, Lambda, Construct, RecordLiteral, Tuple, ListLiteral, FieldAccess, Block, If, Match, And, Or, Implies, Iff, Not, It, RecordType, TupleType, Named, Atom, SumType, FunctionType, Refinement, TypeApplication, Static, Bound, Value, Bind, Evaluate, Simplify, Fact, Unfold, Witness, Assume, Lemma, Calc, Decide, Arithmetic, Nonlinear, Bits, Compute, Auto, Wildcard, Binding, LiteralPattern, NamedPattern, RecordPattern, ListPattern, TuplePattern, For}
 
 use program.{Package}
 
@@ -960,6 +960,8 @@ fn value_inside(mut _t: Translator, mut _f: Frame, _e: Expression) -> Result[Nam
     },
     Local { binder } => Ok(Name(bound_name(_f, binder))),
     It => Ok(Name(_f.it_name)),
+    SelfValue => Err(unsupported("`self` in a trait's own rule or a ghost value")),
+    Move { value: moved } => value_inside(mut _t, mut _f, moved),
     Global { key } => {
       match _t.members.get(key_text(key)) {
         Some(member) => {
@@ -2097,9 +2099,12 @@ fn statement_inside(mut _t: Translator, mut _f: Frame, _statement: Statement, _o
       one := value(mut _t, mut _f, given)!
       Ok([step_witness(one)])
     },
-    Assume { condition } => {
-      one := proposition(mut _t, mut _f, condition)!
-      Ok([step_assume(f"assumed{_own}", one)])
+    Assume { condition } => match condition {
+      Some(given) => {
+        one := proposition(mut _t, mut _f, given)!
+        Ok([step_assume(f"assumed{_own}", one)])
+      },
+      None => Err(unsupported("a bare `assume`, which trusts the goal as it stands")),
     },
     Lemma { condition, proof } => {
       stated := _f.next + size(ExpressionNode(condition)) - 1

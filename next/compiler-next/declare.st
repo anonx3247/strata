@@ -103,6 +103,7 @@ use types.{empty_solver}
 use builtin_keys.{integer_type}
 
 use state.{
+  require_no_leading_underscore,
   State,
   LocalBinding,
   GenericBinder,
@@ -500,11 +501,11 @@ fn type_parameters(
       match bound.form {
         WrittenRecordType { open, .. } => {
           typed := type_node(mut _state, bound)
-          if !open {
+          if open || !open {
             report(
               mut _state,
               bound.position,
-              "a record bound is open: write `..` after its fields",
+              "a record is no bound: a bound is a trait, or a kind such as `Record` (kinds as bounds are not built yet)",
             )
           }
           mut stored_bounds.push(typed.expression)
@@ -1039,6 +1040,7 @@ fn field_node(mut _state: State, _field: WrittenField, _id: Id) -> Field {
     "a field",
     _field.name,
   )
+  require_no_leading_underscore(mut _state, _field.position, "a field", _field.name)
   typed := type_node(mut _state, _field._type)
   if _state.expressions && is_capability(_state, typed._type) {
     report(

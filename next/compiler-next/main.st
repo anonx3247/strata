@@ -26,7 +26,7 @@ use elaborate.{elaborate_package}
 
 use lab_backend.{emit, emit_tests}
 
-use backend.{build_llvm}
+use backend.{build_llvm, build_tests_llvm}
 
 use verify_command.{verify_packages}
 
@@ -43,6 +43,8 @@ type Options = {
   /// The C runtime's source, for the LLVM backend.
   runtime: Option[String],
   filter: String,
+  /// Tests left out of a run: those whose names hold one of these.
+  skip: List[String],
   rest: List[String],
 }
 
@@ -60,13 +62,16 @@ fn main() -> Int {
   if options.command == "check" {
     return 0
   }
+  if options.command == "test" && options.backend == "llvm" {
+    return run_tests_llvm(options, loaded)
+  }
   if options.command == "test" {
     return run_tests(options, loaded)
   }
   if options.command == "verify" {
     return verify_packages(loaded.packages, options.folder, options.rest)
   }
-  if options.backend == "llvm" && options.command != "test" && options.command != "dump" && options.command != "emit" {
+  if options.backend == "llvm" && options.command != "dump" && options.command != "emit" {
     return build_through_llvm(options, loaded)
   }
   if options.command == "dump" {
@@ -114,6 +119,69 @@ fn main() -> Int {
       exit_code(Int(finished.0))
     },
     Err(problem) => failed([program_path(output) + ": " + problem]),
+  }
+}
+
+/// `next test FOLDER [FILTER]` through the LLVM backend: one program of the
+/// package's tests, run once for each test whose name holds FILTER; each
+/// test's name, the first line of its description, and `ok` or `failed`
+/// (with what the failed run printed). The exit code is 1 when a test failed.
+fn run_tests_llvm(_options: Options, _loaded: Loaded) -> Int {
+  match make_folder(_options.folder + "/.next") {
+    Ok(_) => (),
+    Err(problem) => return failed([problem]),
+  }
+  output := _options.output or { _options.folder + "/.next/tests" }
+  runtime := _options.runtime or { environment_variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
+  tests := build_tests_llvm(_loaded.packages, _options.filter, runtime, output) except messages {
+    return failed(messages)
+  }
+  mut passed := 0
+  mut failures := 0
+  mut skipped := 0
+  mut position := 0
+  for case in tests {
+    title := match get(case.description, 0) {
+      Some(line) => case.name + ": " + line,
+      None => case.name,
+    }
+    if _options.skip.any(part -> contains(case.name, part)) {
+      skipped += 1
+      print_line("skipped " + title)
+      position += 1
+      continue
+    }
+    match run_program(program_path(output), [Display.text(position)], "") {
+      Ok(finished) => if finished.0 == 0 {
+        passed += 1
+        print_line("ok      " + title)
+      } else {
+        failures += 1
+        print_line("failed  " + title)
+        for line in split(finished.1 + finished.2, "\n") {
+          if line != "" {
+            print_line("          " + line)
+          }
+        }
+      },
+      Err(problem) => {
+        failures += 1
+        print_line("failed  " + title)
+        print_line("          " + problem)
+      },
+    }
+    position += 1
+  }
+  summary := Display.text(passed) + " passed, " + Display.text(failures) + " failed"
+  if skipped > 0 {
+    print_line(summary + ", " + Display.text(skipped) + " skipped")
+  } else {
+    print_line(summary)
+  }
+  if failures > 0 {
+    1
+  } else {
+    0
   }
 }
 
@@ -200,6 +268,7 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   mut runtime: Option[String] = None
   mut filter := ""
   mut filtered := false
+  mut skip: List[String] = []
   mut rest: List[String] = []
   mut expecting := ""
   mut after_dashes := false
@@ -215,6 +284,9 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
     } else if expecting == "--std" {
       std = Some(argument)
       expecting = ""
+    } else if expecting == "--skip" {
+      mut skip.push(argument)
+      expecting = ""
     } else if expecting == "--backend" {
       backend = argument
       expecting = ""
@@ -227,6 +299,7 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
       || argument == "--core"
       || argument == "--std"
       || argument == "--backend"
+      || argument == "--skip"
       || argument == "--runtime" {
       expecting = argument
     } else if command == "" {
@@ -248,7 +321,7 @@ fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   if command == "" || folder == "" {
     return Err("a command and a folder are needed")
   }
-  Ok(Options { command, folder, output, core, std, backend, runtime, filter, rest })
+  Ok(Options { command, folder, output, core, std, backend, runtime, filter, skip, rest })
 }
 
 /// Prints the messages on standard error; the exit code of a failure.
@@ -278,6 +351,7 @@ fn usage() -> String {
       "",
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
       "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
+      "  --skip NAME             with `test`: leave out the tests whose names hold NAME (may be given several times)",
       "  --backend llvm          build through the mid-level IR, LLVM and the C runtime (with the core next/core-next)",
       "  --runtime FILE          the C runtime's source (default: $NEXT_RUNTIME, else next/runtime/runtime.c)",
       "  The lab's strata is $NEXT_LAB_STRATA, else `strata`.",

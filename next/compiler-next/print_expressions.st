@@ -41,6 +41,8 @@ use tree.{
   Arena,
   Frozen,
   It,
+  Move,
+  SelfValue,
   Mock,
   Old,
   Comptime,
@@ -742,7 +744,7 @@ fn plain_form(_site: Site, _part: Placed, _place: Place) -> Document {
         operand(
           _site,
           placed(task, next),
-          Place { ..._place, argument: false, expected: None },
+          Place { ..._place, argument: false, untyped: true, expected: None },
           18,
         ),
       )
@@ -833,17 +835,24 @@ fn plain_form(_site: Site, _part: Placed, _place: Place) -> Document {
         true,
       ),
     ]),
-    Frozen { value, body } => Sequence([Words("frozen "), operand(
+    Frozen { value, body, .. } => Sequence([Words("frozen "), operand(
       _site,
       placed(value, _part.start),
       before_block(of_operand(_place)),
       17,
-    ), Words(" as " + binder_name(_site, node_index(_part)) + " "), block_form(
+    ), Words(" as " + binder_name(_site, _part.start + expression_size(value)) + " "), block_form(
       _site,
-      placed(body, _part.start + expression_size(value)),
+      placed(body, _part.start + expression_size(value) + 1),
       inside(_place),
       true,
     )]),
+    Move { value } => Sequence([Words("move "), operand(
+      _site,
+      placed(value, _part.start),
+      of_operand(_place),
+      4,
+    )]),
+    SelfValue => Words("self"),
     Mock { mocked, behaviour } => Sequence([Words("mock "), type_operand(
       _site,
       placed(mocked, _part.start),
@@ -2166,10 +2175,13 @@ fn bare_statement(
       Words("witness "),
       expression(_site, placed(value, _start), around),
     ]),
-    Assume { condition } => Sequence([
-      Words("assume "),
-      expression(_site, placed(condition, _start), around),
-    ]),
+    Assume { condition } => match condition {
+      Some(given) => Sequence([
+        Words("assume "),
+        expression(_site, placed(given, _start), around),
+      ]),
+      None => Words("assume"),
+    },
     Lemma { condition, proof } => Sequence([Words("lemma "
       + binder_name(_site, _start + statement_size(_statement) - 1)
       + ": "), operand(
