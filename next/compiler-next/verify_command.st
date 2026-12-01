@@ -1,5 +1,11 @@
 //! `next verify DIR [SELECTOR] [--rung static|z3|kernel|1|2|3] [--require proven] [--assumed] [--cache] [--times] [--scripts] [--z3 PATH]`, and `--samples` for the prover's parts on sample terms (SPEC.md 14.4): walks each function and law of the package, sends each obligation up the ladder, prints a line for each as it is decided, then the count for each verdict. Interim: `strata.proofs` is read and written only under `--cache`, while `interim_hashes` stands in for the real hashes.
 
+use std.fs.{Files}
+
+use std.process.{Process}
+
+use std.io.{Console}
+
 use core.interim.{print_line, print_error_line, run_program}
 
 use tree.{Key, Function, Extern, Impl, Requires, Ensures}
@@ -183,9 +189,15 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
       mut asked_at := 0
       for line in reached {
         doubt := match line.outcome.verdict {
-          Refuted { .. } => match stated.get(asked_at) {
-            Some(asked) => doubt_of(walk, asked.obligation),
-            None => None,
+          Refuted { .. } => match walk.soft.get(asked_at) {
+            Some(reason) => Some(reason),
+            None => match stated.get(asked_at) {
+              Some(asked) => match doubt_of(walk, asked.obligation) {
+                Some(role) => Some(f"no counterexample: it rests on {role}"),
+                None => None,
+              },
+              None => None,
+            },
           },
           _ => None,
         }
@@ -214,7 +226,7 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
           continue
         }
         match doubt {
-          Some(role) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason: f"no counterexample: it rests on {role}" } }, how: line.outcome.how }, finding: None }),
+          Some(reason) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: line.outcome.how }, finding: None }),
           None => mut decided.push(line),
         }
         asked_at += 1
@@ -261,9 +273,9 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
 }
 
 /// `next verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.
-pub fn command(_options: command_line.Options) -> Int {
-  loaded := command_line.load(_options) except messages {
-    return command_line.failed(messages)
+pub fn command(_options: command_line.Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  loaded := command_line.load(_options, cap disk, cap process) except messages {
+    return command_line.failed(messages, cap console)
   }
   verify_packages(loaded.packages, _options.folder, _options.rest)
 }

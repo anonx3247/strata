@@ -198,12 +198,6 @@ use world.{
   Type,
   TypeNamed,
   TypeGeneric,
-  TypeRecord,
-  TypeTuple,
-  TypeSum,
-  TypeFunction,
-  TypeRefined,
-  TypeVariable,
   FieldInfo,
   DistinctShape,
   SumShape,
@@ -2320,7 +2314,7 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
       key := named_key(target) or { return false }
       signature := signature_of(_site, key) or { return false }
       if signature.generic {
-        if len(arguments) == 0 || !arguments_give_generics(_site, callee: key) {
+        if len(arguments) == 0 || signature.settled_by_context {
           return false
         }
         for argument in arguments {
@@ -2397,37 +2391,6 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
     Old { value } => synthesizes(_site, value),
     Mock { .. } => true,
     _ => false,
-  }
-}
-
-/// Whether each type parameter of a callee is in the type of one of its
-/// parameters: the arguments of a call then give them all.
-fn arguments_give_generics(_site: Site, callee: Key) -> Bool {
-  match get(_site.world.functions, callee) {
-    Some(known) => {
-      for index in 0..known.generics {
-        if !known.parameters.any(parameter -> names_generic(inside: parameter._type, index)) {
-          return false
-        }
-      }
-      true
-    },
-    None => false,
-  }
-}
-
-/// Whether a type names the type parameter at `index`.
-fn names_generic(inside: Type, index: Int) -> Bool {
-  match inside {
-    TypeNamed { arguments, .. } => arguments.any(argument -> names_generic(inside: argument, index)),
-    TypeRecord { fields, .. } => fields.any(field -> names_generic(inside: field._type, index)),
-    TypeTuple { elements } => elements.any(element -> names_generic(inside: element, index)),
-    TypeSum { members } => members.any(member -> names_generic(inside: member, index)),
-    TypeFunction { parameters, result } => names_generic(inside: result, index)
-      || parameters.any(parameter -> names_generic(inside: parameter._type, index)),
-    TypeRefined { base, .. } => names_generic(inside: base, index),
-    TypeGeneric { index: found } => found == index,
-    TypeVariable { .. } => false,
   }
 }
 

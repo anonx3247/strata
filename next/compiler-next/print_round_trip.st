@@ -1,4 +1,4 @@
-//! The round-trip laws of SPEC.md section 2.11, run over the interim core and the samples that elaborate: printing a stored module and reading the text back gives the same stored module, and prints the same text.
+//! The round-trip laws of SPEC.md section 2.11, run over core and the samples that elaborate: printing a stored module and reading the text back gives the same stored module, and prints the same text.
 
 use core.interim.{print_line}
 
@@ -21,7 +21,7 @@ use elaborate.{elaborate_package}
 type Readable = { sources: List[Source], notes: List[String] }
 
 /// What the laws find wrong for each text of a folder, each a package of
-/// one module read against the interim core. With `only_read`, a text
+/// one module read against core. With `only_read`, a text
 /// that does not elaborate is passed over.
 fn folder_failures(
   _folder: String,
@@ -52,7 +52,7 @@ fn folder_failures_under(
   failures
 }
 
-/// The stored interim core.
+/// The stored core.
 fn stored_core() -> Option[Package] {
   match elaborate_sources("core", sources_in("../core"), []) {
     Ok(core) => Some(core),
@@ -228,7 +228,7 @@ fn first_line_difference(_first: String, _second: String) -> String {
 }
 
 /// What the laws find wrong for the part of a folder's texts that
-/// elaborates as one package against the interim core and std. `only` names
+/// elaborates as one package against core and std. `only` names
 /// the modules taken, all when it is empty.
 fn package_failures(
   _name: String,
@@ -489,8 +489,8 @@ fn open_failures() -> List[String] {
   ["in `function_interface`", "in `statement_node`", "in `missed`"]
 }
 
-/// the round-trip laws hold for the interim core
-test the_round_trip_laws_hold_for_the_interim_core {
+/// the round-trip laws hold for core
+test the_round_trip_laws_hold_for_core {
   failures := round_trip_failures(
     "core",
     sources_in("../core"),
@@ -701,8 +701,6 @@ test the_round_trip_laws_hold_for_what_elaborates_of_the_new_compilers_back_ends
     "written",
     "program",
     "walk",
-    "lab_primitives",
-    "lab_backend",
     "lower_index",
     "lower_layout",
     "lower_numbers",

@@ -3,7 +3,11 @@
 //! 14.1): 0, 1 for findings, 2 for a mistake in the command, 4 when `run`
 //! can't build its program.
 
-use core.interim.{print_line, print_error_line, environment_variable, is_folder}
+use std.io.{Console}
+
+use std.fs.{Files}
+
+use std.process.{Process}
 
 use files.{SourcePackage}
 
@@ -21,9 +25,7 @@ pub type Options = {
   pub output: Option[String],
   pub core: Option[String],
   pub std: Option[String],
-  /// `llvm` builds through the mid-level IR, LLVM and the C runtime; anything else through the lab backend.
-  pub backend: String,
-  /// The C runtime's source, for the LLVM backend.
+  /// The C runtime's source.
   pub runtime: Option[String],
   pub filter: String,
   /// What follows the folder: a module, a selector.
@@ -63,24 +65,24 @@ pub fn exit_code(_code: Int) -> Int {
 
 /// Prints a captured output, line by line, without the empty line after its
 /// last newline.
-pub fn print_lines(_output: String) {
+pub fn print_lines(_output: String, cap console: Console) {
   lines := split(_output, "\n")
   mut index := 0
   while index < len(lines) {
     if index + 1 < len(lines) || lines[index] != "" {
-      print_line(lines[index])
+      console.print(lines[index])
     }
     index += 1
   }
 }
 
 /// `print_lines` on standard error.
-pub fn print_error_lines(_output: String) {
+pub fn print_error_lines(_output: String, cap console: Console) {
   lines := split(_output, "\n")
   mut index := 0
   while index < len(lines) {
     if index + 1 < len(lines) || lines[index] != "" {
-      print_error_line(lines[index])
+      console.print_error(lines[index])
     }
     index += 1
   }
@@ -92,7 +94,6 @@ pub fn parse_options(_arguments: List[String]) -> Result[Options, String] {
   mut output: Option[String] = None
   mut core: Option[String] = None
   mut std: Option[String] = None
-  mut backend := "lab"
   mut runtime: Option[String] = None
   mut extras: List[String] = []
   mut removals: List[String] = []
@@ -118,7 +119,9 @@ pub fn parse_options(_arguments: List[String]) -> Result[Options, String] {
       mut skip.push(argument)
       expecting = ""
     } else if expecting == "--backend" {
-      backend = argument
+      if argument != "llvm" {
+        return Err("the one backend is `llvm`, not `" + argument + "`")
+      }
       expecting = ""
     } else if expecting == "--runtime" {
       runtime = Some(argument)
@@ -167,7 +170,6 @@ pub fn parse_options(_arguments: List[String]) -> Result[Options, String] {
     output,
     core,
     std,
-    backend,
     runtime,
     filter: get(extras, 0) or "",
     extras,
@@ -242,17 +244,17 @@ pub fn plain_flags() -> List[String] {
 
 /// Prints the messages on standard error; the exit code of a mistake in the
 /// command itself.
-pub fn mistaken(_messages: List[String]) -> Int {
+pub fn mistaken(_messages: List[String], cap console: Console) -> Int {
   for message in _messages {
-    print_error_line(message)
+    console.print_error(message)
   }
   2
 }
 
 /// Prints the messages on standard error; the exit code of a failure.
-pub fn failed(_messages: List[String]) -> Int {
+pub fn failed(_messages: List[String], cap console: Console) -> Int {
   for message in _messages {
-    print_error_line(message)
+    console.print_error(message)
   }
   1
 }
@@ -260,7 +262,7 @@ pub fn failed(_messages: List[String]) -> Int {
 pub fn usage() -> String {
   join(
     [
-      "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--std FOLDER] [--backend llvm] [-- ARGUMENTS]",
+      "USAGE: next COMMAND FOLDER [-o OUTPUT] [--core FOLDER] [--std FOLDER] [-- ARGUMENTS]",
       "",
       "  check FOLDER [--full]   read the package in FOLDER (each module from NAME.strata, or NAME.st where there",
       "                          is none) and print its problems as path:line:column: message; a stored module is",
@@ -272,8 +274,7 @@ pub fn usage() -> String {
       "                          --rm NAME removes a definition, --rm 'use a.b' an import; nothing is written",
       "                          when the result doesn't check",
       "  store FOLDER            store every module that is still text as its module file, as one edit",
-      "  emit FOLDER -o OUT.st   write the program as lab source text",
-      "  build FOLDER -o EXE     build an executable, through the lab's strata",
+      "  build FOLDER -o EXE     build an executable through LLVM and the C runtime (beside it EXE.ll, its LLVM text)",
       "  run FOLDER -- ARGS      build, then run with ARGS",
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",
@@ -288,28 +289,27 @@ pub fn usage() -> String {
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
       "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
       "  --skip NAME             with `test`: leave out the tests whose names hold NAME (may be given several times)",
-      "  --backend llvm          build through the mid-level IR, LLVM and the C runtime (with the core next/core-next)",
+      "  --backend llvm          the one backend, accepted for the scripts of older compilers",
       "  --runtime FILE          the C runtime's source (default: $NEXT_RUNTIME, else next/runtime/runtime.c)",
-      "  The lab's strata is $NEXT_LAB_STRATA, else `strata`.",
     ],
     "\n",
   )
 }
 
 /// Core, then std when its folder is there: each loaded from its folder.
-pub fn load_dependencies(_options: Options) -> Result[LoadedProgram, List[String]] {
-  core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core" }
-  core := load_package(core_folder, Some("core"), [])!
+pub fn load_dependencies(_options: Options, cap disk: Files, cap process: Process) -> Result[LoadedProgram, List[String]] {
+  core_folder := _options.core or { process.variable("NEXT_CORE") or "next/core" }
+  core := load_package(core_folder, Some("core"), [], cap disk)!
   mut sources: List[SourcePackage] = [core.source]
   mut packages: List[Package] = [core.package]
   if _options.command == "verify" && _options.folder == core_folder {
     return Ok(LoadedProgram { sources, packages })
   }
   std_folder := _options.std or {
-    environment_variable("NEXT_STD") or beside(core_folder, "std")
+    process.variable("NEXT_STD") or beside(core_folder, "std")
   }
-  if is_folder(std_folder) {
-    std_package := load_package(std_folder, Some("std"), packages)!
+  if disk.is_folder(std_folder) {
+    std_package := load_package(std_folder, Some("std"), packages, cap disk)!
     mut sources.push(std_package.source)
     mut packages.push(std_package.package)
     if _options.command == "verify" && _options.folder == std_folder {
@@ -324,19 +324,19 @@ pub fn load_dependencies(_options: Options) -> Result[LoadedProgram, List[String
 /// for core, core for std, both for any other.
 pub type Around = { pub name: Option[String], pub packages: List[Package] }
 
-pub fn load_around(_options: Options) -> Result[Around, List[String]] {
-  core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core" }
+pub fn load_around(_options: Options, cap disk: Files, cap process: Process) -> Result[Around, List[String]] {
+  core_folder := _options.core or { process.variable("NEXT_CORE") or "next/core" }
   if same_folder(_options.folder, core_folder) {
     return Ok(Around { name: Some("core"), packages: [] })
   }
-  core := load_package(core_folder, Some("core"), [])!
+  core := load_package(core_folder, Some("core"), [], cap disk)!
   std_folder := _options.std or {
-    environment_variable("NEXT_STD") or beside(core_folder, "std")
+    process.variable("NEXT_STD") or beside(core_folder, "std")
   }
   if same_folder(_options.folder, std_folder) {
     return Ok(Around { name: Some("std"), packages: [core.package] })
   }
-  dependencies := load_dependencies(_options)!
+  dependencies := load_dependencies(_options, cap disk, cap process)!
   Ok(Around { name: None, packages: dependencies.packages })
 }
 
@@ -354,14 +354,14 @@ pub fn without_slash(_path: String) -> String {
 }
 
 /// Core and std, then the program's package against them.
-pub fn load(_options: Options) -> Result[LoadedProgram, List[String]] {
-  around := load_around(_options)!
+pub fn load(_options: Options, cap disk: Files, cap process: Process) -> Result[LoadedProgram, List[String]] {
+  around := load_around(_options, cap disk, cap process)!
   if around.name is Some(_) {
-    program := load_package(_options.folder, around.name, around.packages)!
+    program := load_package(_options.folder, around.name, around.packages, cap disk)!
     return Ok(LoadedProgram { sources: [program.source], packages: around.packages + [program.package] })
   }
-  dependencies := load_dependencies(_options)!
-  program := load_package(_options.folder, None, dependencies.packages)!
+  dependencies := load_dependencies(_options, cap disk, cap process)!
+  program := load_package(_options.folder, None, dependencies.packages, cap disk)!
   Ok(LoadedProgram {
     sources: dependencies.sources + [program.source],
     packages: dependencies.packages + [program.package],

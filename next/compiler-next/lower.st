@@ -3775,6 +3775,14 @@ law lowering_is_well_formed(_packages: List[Package])
     Err(_) => true,
   }
 
+/// Whether a test's capability is std's `Files`: a test gets the real one, in the folder it runs in, where every other capability is a do-nothing mock (SPEC.md 13.1; the temporary folder is owed).
+fn is_test_files(_l: Lowering, _type: Expression) -> Bool {
+  match head_key(_type) {
+    Some(key) => key.module.package == "std" && name_of(_l.index, key) == "Files",
+    None => false,
+  }
+}
+
 /// A test of the program's own package: its name after its module's, and its description.
 pub type LoweredTest = { pub name: String, pub description: List[String] }
 
@@ -3792,7 +3800,7 @@ pub fn lower_tests(_packages: List[Package], _filter: String) -> Result[TestProg
   mut homes: List[Home] = []
   mut keys: List[Key] = []
   mut tests: List[LoweredTest] = []
-  mut counts: List[Int] = []
+  mut wanted_capabilities: List[List[Expression]] = []
   mut first: Module? = None
   for package in own {
     for item in package.modules {
@@ -3804,7 +3812,11 @@ pub fn lower_tests(_packages: List[Package], _filter: String) -> Result[TestProg
         match definition.form {
           Test { parameters, .. } => {
             if name.contains(_filter) {
-              mut counts.push(parameters.len())
+              mut wanted: List[Expression] = []
+              for parameter in parameters {
+                mut wanted.push(parameter._type)
+              }
+              mut wanted_capabilities.push(wanted)
               mut own_node := 0
               for parameter in parameters {
                 own_node += size(ParameterNode(parameter))
@@ -3878,8 +3890,12 @@ pub fn lower_tests(_packages: List[Package], _filter: String) -> Result[TestProg
     other := new_block(mut f.builder)
     end_block(mut f.builder, Branch { condition: same, then: here, otherwise: other }, here)
     mut mocks: List[Int] = []
-    for _ in 0..(counts.get(position) or 0) {
-      mut mocks.push(constant(mut f.builder, mock_tag()))
+    for asked in wanted_capabilities.get(position) or [] {
+      if is_test_files(l, asked) {
+        mut mocks.push(capability_value(mut l, mut f, asked))
+      } else {
+        mut mocks.push(constant(mut f.builder, mock_tag()))
+      }
     }
     _ := word(mut f.builder, CallNamed { function: routine, arguments: mocks })
     end_block(mut f.builder, Jump { block: other }, other)

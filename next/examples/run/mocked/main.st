@@ -1,4 +1,4 @@
-//! Tests that take capabilities: each gets a do-nothing mock (SPEC.md 6.10).
+//! Tests that take capabilities: each gets a do-nothing mock (SPEC.md 6.10), but `Files`, which is the real one.
 
 use std.io.{Console}
 
@@ -26,7 +26,8 @@ test greets_a_mock(cap console: Console) {
 }
 
 /// A mocked `Files` writes nothing and says it did; it reads nothing, and says so with an error of zeros.
-test files_do_nothing(cap files: Files) {
+test files_do_nothing {
+  files := mock Files
   assert saved("nowhere.txt", cap files)
   assert !files.exists("nowhere.txt")
   message := match files.read("nowhere.txt") {
@@ -34,6 +35,12 @@ test files_do_nothing(cap files: Files) {
     Err(problem) => problem.message,
   }
   assert message == ""
+}
+
+/// A test's own `Files` is the real one, in the folder the test runs in.
+test files_are_real(cap files: Files) {
+  assert files.exists("strata.toml")
+  assert !files.exists("nowhere.txt")
 }
 
 /// `mock T` makes one in a test's body.

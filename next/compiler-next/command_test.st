@@ -1,15 +1,15 @@
 //! `test` (SPEC.md 14.4): the package's tests built as one program, run
-//! once for each test, through LLVM or the lab backend.
+//! once for each test.
 
-use core.interim.{print_line, run_program, environment_variable, make_folder}
+use std.io.{Console}
 
-use lab_backend.{emit_tests}
+use std.fs.{Files}
+
+use std.process.{Process}
 
 use backend.{build_tests_llvm}
 
-use command_line.{Options, LoadedProgram, load, failed, program_path, problem_messages}
-
-use command_build.{build_lab}
+use command_line.{Options, LoadedProgram, load, failed, program_path}
 
 use command_edit.{json_text}
 
@@ -17,15 +17,15 @@ use command_edit.{json_text}
 /// package's tests, run once for each test whose name holds FILTER; each
 /// test's name, the first line of its description, and `ok` or `failed`
 /// (with what the failed run printed). The exit code is 1 when a test failed.
-fn run_tests_llvm(_options: Options, _loaded: LoadedProgram) -> Int {
-  match make_folder(_options.folder + "/.next") {
+fn run_tests_llvm(_options: Options, _loaded: LoadedProgram, cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  match disk.make_folder(_options.folder + "/.next") {
     Ok(_) => (),
-    Err(problem) => return failed([problem]),
+    Err(problem) => return failed([problem.message], cap console),
   }
   output := _options.output or { _options.folder + "/.next/tests" }
-  runtime := _options.runtime or { environment_variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
-  tests := build_tests_llvm(_loaded.packages, _options.filter, runtime, output) except messages {
-    return failed(messages)
+  runtime := _options.runtime or { process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c" }
+  tests := build_tests_llvm(_loaded.packages, _options.filter, runtime, output, cap disk, cap process) except messages {
+    return failed(messages, cap console)
   }
   mut passed := 0
   mut failures := 0
@@ -34,26 +34,26 @@ fn run_tests_llvm(_options: Options, _loaded: LoadedProgram) -> Int {
   for case in tests {
     if _options.skip.any(part -> contains(case.name, part)) {
       skipped += 1
-      say_test(_options, "skipped", case.name, case.description, [])
+      say_test(_options, "skipped", case.name, case.description, [], cap console)
       position += 1
       continue
     }
-    match run_program(program_path(output), [Display.text(position)], "") {
-      Ok(finished) => if finished.0 == 0 {
+    match process.run(program_path(output), [Display.text(position)], "") {
+      Ok(finished) => if finished.code == 0 {
         passed += 1
-        say_test(_options, "ok", case.name, case.description, [])
+        say_test(_options, "ok", case.name, case.description, [], cap console)
       } else {
         failures += 1
-        say_test(_options, "failed", case.name, case.description, split(finished.1 + finished.2, "\n"))
+        say_test(_options, "failed", case.name, case.description, split(finished.output + finished.errors, "\n"), cap console)
       },
       Err(problem) => {
         failures += 1
-        say_test(_options, "failed", case.name, case.description, [problem])
+        say_test(_options, "failed", case.name, case.description, [problem.message], cap console)
       },
     }
     position += 1
   }
-  say_summary(_options, passed, failures, skipped)
+  say_summary(_options, passed, failures, skipped, cap console)
   if failures > 0 {
     1
   } else {
@@ -61,66 +61,17 @@ fn run_tests_llvm(_options: Options, _loaded: LoadedProgram) -> Int {
   }
 }
 
-/// `next test FOLDER [FILTER]`: builds a program of the package's tests,
-/// runs it once for each test whose name holds FILTER, and prints each
-/// test's name, the first line of its description, and `ok` or `failed`
-/// (with what the failed run printed). The exit code is 1 when a test
-/// failed.
-fn run_tests(_options: Options, _loaded: LoadedProgram) -> Int {
-  tests := emit_tests(_loaded.packages, _options.filter) except problems {
-    return failed(problem_messages(_loaded, problems))
+/// `next test FOLDER [FILTER]`: the package's tests.
+pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  loaded := load(_options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
   }
-  match make_folder(_options.folder + "/.next") {
-    Ok(_) => (),
-    Err(problem) => return failed([problem]),
-  }
-  output := _options.output or { _options.folder + "/.next/tests" }
-  match build_lab(tests.text, output) {
-    Ok(_) => (),
-    Err(messages) => return failed(messages),
-  }
-  mut passed := 0
-  mut failures := 0
-  mut position := 0
-  for case in tests.tests {
-    match run_program(program_path(output), [Display.text(position)], "") {
-      Ok(finished) => if finished.0 == 0 {
-        passed += 1
-        say_test(_options, "ok", case.name, case.description, [])
-      } else {
-        failures += 1
-        say_test(_options, "failed", case.name, case.description, split(finished.1 + finished.2, "\n"))
-      },
-      Err(problem) => {
-        failures += 1
-        say_test(_options, "failed", case.name, case.description, [problem])
-      },
-    }
-    position += 1
-  }
-  say_summary(_options, passed, failures, 0)
-  if failures > 0 {
-    1
-  } else {
-    0
-  }
-}
-
-/// `next test FOLDER [FILTER]`: the package's tests, through LLVM with
-/// `--backend llvm`, else through the lab backend.
-pub fn command(_options: Options) -> Int {
-  loaded := load(_options) except messages {
-    return failed(messages)
-  }
-  if _options.backend == "llvm" {
-    return run_tests_llvm(_options, loaded)
-  }
-  run_tests(_options, loaded)
+  run_tests_llvm(_options, loaded, cap console, cap disk, cap process)
 }
 
 /// Says how a test went: its name, the first line of its description and
 /// its verdict, then what a failed run printed; with `--json`, one object.
-fn say_test(_options: Options, _verdict: String, _name: String, _description: List[String], _output: List[String]) {
+fn say_test(_options: Options, _verdict: String, _name: String, _description: List[String], _output: List[String], cap console: Console) {
   mut lines: List[String] = []
   for line in _output {
     if line != "" {
@@ -132,7 +83,7 @@ fn say_test(_options: Options, _verdict: String, _name: String, _description: Li
     for line in lines {
       mut texts.push(json_text(line))
     }
-    print_line(
+    console.print(
       "{\"test\": "
         + json_text(_name)
         + ", \"description\": "
@@ -156,16 +107,16 @@ fn say_test(_options: Options, _verdict: String, _name: String, _description: Li
   } else {
     "skipped "
   }
-  print_line(shown + title)
+  console.print(shown + title)
   for line in lines {
-    print_line("          " + line)
+    console.print("          " + line)
   }
 }
 
 /// The counts of a run.
-fn say_summary(_options: Options, _passed: Int, _failures: Int, _skipped: Int) {
+fn say_summary(_options: Options, _passed: Int, _failures: Int, _skipped: Int, cap console: Console) {
   if contains(_options.flags, "--json") {
-    print_line(
+    console.print(
       "{\"passed\": "
         + Display.text(_passed)
         + ", \"failed\": "
@@ -178,8 +129,8 @@ fn say_summary(_options: Options, _passed: Int, _failures: Int, _skipped: Int) {
   }
   summary := Display.text(_passed) + " passed, " + Display.text(_failures) + " failed"
   if _skipped > 0 {
-    print_line(summary + ", " + Display.text(_skipped) + " skipped")
+    console.print(summary + ", " + Display.text(_skipped) + " skipped")
   } else {
-    print_line(summary)
+    console.print(summary)
   }
 }

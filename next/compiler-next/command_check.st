@@ -5,7 +5,11 @@
 //! `--full` does that for every stored module, and compares each entry's
 //! hashes with its definition's.
 
-use core.interim.{print_line}
+use std.io.{Console}
+
+use std.fs.{Files}
+
+use std.process.{Process}
 
 use tree.{ModulePath, Module}
 
@@ -167,38 +171,40 @@ pub fn run_check(
   _dependencies: List[Package],
   _full: Bool,
   _json: Bool,
+  cap console: Console,
+  cap disk: Files,
 ) -> Int {
-  files := read_files(_folder, _name) except problem {
-    say_problems([problem], _json)
+  files := read_files(_folder, _name, cap disk) except problem {
+    say_problems([problem], _json, cap console)
     return 1
   }
   match check_package(files, _dependencies, _full) {
     Ok(again) => {
       if _json {
-        print_line(
+        console.print(
           "{\"package\": "
             + json_text(files.name)
             + f", \"modules\": {len(files.stored) + len(files.texts)}, \"stored\": {len(files.stored)}, \"checked_again\": {again}"
             + "}",
         )
       } else if len(files.stored) > 0 {
-        print_line(
+        console.print(
           f"ok: {len(files.stored) + len(files.texts)} modules, {len(files.stored)} stored, {again} checked again",
         )
       }
       0
     },
     Err(problems) => {
-      say_problems(problems, _json)
+      say_problems(problems, _json, cap console)
       1
     },
   }
 }
 
 /// `next check FOLDER [--full] [--json]`.
-pub fn command(_options: Options) -> Int {
-  around := load_around(_options) except messages {
-    return failed(messages)
+pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  around := load_around(_options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
   }
-  run_check(_options.folder, around.name, around.packages, contains(_options.flags, "--full"), contains(_options.flags, "--json"))
+  run_check(_options.folder, around.name, around.packages, contains(_options.flags, "--full"), contains(_options.flags, "--json"), cap console, cap disk)
 }

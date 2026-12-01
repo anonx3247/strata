@@ -2,7 +2,11 @@
 //! sources): every module of a package that is still text is stored as its
 //! module file, through `edit`'s one write path, as one edit.
 
-use core.interim.{print_error_line}
+use std.io.{Console}
+
+use std.fs.{Files}
+
+use std.process.{Process}
 
 use program.{Package}
 
@@ -10,21 +14,24 @@ use store.{read_files}
 
 use command_line.{Options, load_around, failed}
 
-use command_edit.{Change, edit, edit_removing_text, report, seed_of}
+use command_edit.{Change, edit_under_lock, report, seed_of}
 
 /// `next store FOLDER [--seed SEED] [--remove-text] [--json]`: with
 /// `--remove-text` the same write removes each module's `.st` file.
-pub fn command(_options: Options) -> Int {
-  around := load_around(_options) except messages {
-    return failed(messages)
+pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  around := load_around(_options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
   }
   run_store(
     _options.folder,
     around.name,
-    seed_of(_options.values.get("--seed")),
+    seed_of(_options.values.get("--seed"), cap process),
     around.packages,
     contains(_options.flags, "--json"),
     contains(_options.flags, "--remove-text"),
+    cap console,
+    cap disk,
+    cap process,
   )
 }
 
@@ -36,19 +43,27 @@ pub fn run_store(
   _dependencies: List[Package],
   _json: Bool,
   _removing_text: Bool,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
 ) -> Int {
-  files := read_files(_folder, _name) except problem {
-    print_error_line(problem)
+  files := read_files(_folder, _name, cap disk) except problem {
+    console.print_error(problem)
     return 1
   }
   mut changes: List[Change] = []
   for source in files.texts {
     mut changes.push(Change { module: source.path, text: "", removals: [] })
   }
-  stored := if _removing_text {
-    edit_removing_text(folder: _folder, name: _name, changes, dependencies: _dependencies, seed: _seed)
-  } else {
-    edit(_folder, _name, changes, _dependencies, _seed)
-  }
-  report(_folder, stored, _json)
+  stored := edit_under_lock(
+    folder: _folder,
+    name: _name,
+    changes,
+    dependencies: _dependencies,
+    seed: _seed,
+    removing_text: _removing_text,
+    cap disk,
+    cap process,
+  )
+  report(_folder, stored, _json, cap console, cap disk)
 }
