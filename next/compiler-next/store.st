@@ -77,13 +77,16 @@ fn read_folder(
       continue
     }
     if is_folder(file) {
-      if _depth > 0 {
+      if contains(names, name + ".strata") || contains(names, name + ".st") {
+        return Err(f"{file}: a module `{name}` beside a folder `{name}`: the folder's own module is `{name}/module.strata`")
+      }
+      if _depth > 0 && !file_exists(file + "/strata.toml") {
         read_folder(file, _inside + [name], _depth - 1, mut _files)!
       }
     } else if ends_with(name, ".strata") {
       path := ModulePath {
         package: _files.name,
-        path: _inside + [slice(name, 0, byte_len(name) - 7)],
+        path: module_path(_inside, slice(name, 0, byte_len(name) - 7)),
       }
       mut _files.stored.push(read_module_file(file, path)!)
     } else if ends_with(name, ".st") {
@@ -92,7 +95,7 @@ fn read_folder(
         match read_file(file) {
           Ok(text) => mut _files.texts.push(
             SourceModule {
-              path: ModulePath { package: _files.name, path: _inside + [stem] },
+              path: ModulePath { package: _files.name, path: module_path(_inside, stem) },
               file,
               text,
             },
@@ -103,6 +106,17 @@ fn read_folder(
     }
   }
   Ok(())
+}
+
+/// The path of the module a file named `stem` holds in the folder at
+/// `inside`: the folder's own module for `module` (SPEC.md 5.1), else the
+/// folder's path and the name.
+fn module_path(_inside: List[String], _stem: String) -> List[String] {
+  if _stem == "module" {
+    _inside
+  } else {
+    _inside + [_stem]
+  }
 }
 
 /// The module a module file holds, read at `path`.
@@ -120,9 +134,18 @@ pub fn read_module_file(_file: String, _path: ModulePath) -> Result[ModuleFile, 
   }
 }
 
-/// The file of a module of the package in `folder`.
+/// The file of a module of the package in `folder`: `NAME.strata`, or
+/// `module.strata` in the folder of its name when there is one, and for the
+/// package's root module.
 pub fn module_file(_folder: String, _path: ModulePath) -> String {
-  _folder + "/" + join(_path.path, "/") + ".strata"
+  own := _folder + "/" + join(_path.path, "/")
+  if len(_path.path) == 0 {
+    _folder + "/module.strata"
+  } else if is_folder(own) {
+    own + "/module.strata"
+  } else {
+    own + ".strata"
+  }
 }
 
 /// Where an edit of the package in `folder` lists the files it is writing.
