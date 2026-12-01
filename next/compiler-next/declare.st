@@ -136,6 +136,7 @@ use infer.{
   unit,
   is_capability,
   close_unknowns,
+  type_holds,
 }
 
 use settle.{SettleContext, settle_node, settle_type}
@@ -1047,6 +1048,13 @@ fn field_node(mut _state: State, _field: WrittenField, _id: Id) -> Field {
       mut _state,
       _field.position,
       f"`{_field.name}` is a capability: a named record can't hold one (capabilities are held in parameters and variables)",
+    )
+  }
+  if _state.expressions && type_holds(_state, typed._type, _state.core.owned) {
+    not_built(
+      mut _state,
+      _field.position,
+      f"`{_field.name}` holds an `Owned`, which goes only into a type declared owned (how a type is declared owned is not settled)",
     )
   }
   default := match _field.default {

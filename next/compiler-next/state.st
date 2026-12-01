@@ -92,10 +92,17 @@ pub type State = {
   pub lambda_scopes: Int,
   pub lambda_spawns: Bool,
   pub argument_lambda: Bool,
+  // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
+  pub task_serial: Int,
+  pub current_task: Int,
+  pub lent: List[Lent],
 }
 
 /// A name a `frozen` block binds: it can't leave the block.
 pub type FrozenName = { pub binder: Int, pub scopes: Int }
+
+/// A capability lent to a task: its binder, the task, and the scopes open where the task took it.
+pub type Lent = { pub binder: Int, pub task: Int, pub scopes: Int }
 
 /// A variable whose value is given up once (SPEC.md 9.3, 10.7): one with the duty to close it, or an `Owned` one. `gone` is the byte offset where it was closed, moved or given to a task.
 pub type Linear = {
@@ -232,6 +239,9 @@ pub fn new_state(_world: World, _core: CoreKeys, _module_scope: ModuleScope) -> 
     lambda_scopes: 0,
     lambda_spawns: false,
     argument_lambda: false,
+    task_serial: 0,
+    current_task: 0,
+    lent: [],
   }
 }
 
@@ -273,6 +283,9 @@ pub fn begin_definition(mut _state: State, _id: Id) {
   mut _state.lambda_scopes = 0
   mut _state.lambda_spawns = false
   mut _state.argument_lambda = false
+  mut _state.task_serial = 0
+  mut _state.current_task = 0
+  mut _state.lent = []
 }
 
 /// Reports something the language has and this compiler does not build yet.

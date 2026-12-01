@@ -124,3 +124,23 @@ fn shared_routes(routes: List[String], connections: List[Int]) -> Int {
     }
   }
 }
+
+trait Ledger: Capability {
+  fn add(mut self, _amount: Int)
+}
+
+trait Sky: Capability {
+  fn height(self) -> Int
+}
+
+/// A capability that changes state of its own goes to one task of a scope; one that changes none goes to several.
+fn lends(cap ledger: Ledger, cap sky: Sky) -> Int {
+  total := scope {
+    spawn ledger.add(1)
+    first := spawn sky.height()
+    second := spawn sky.height()
+    await first + await second
+  }
+  ledger.add(total)
+  sky.height()
+}

@@ -966,14 +966,20 @@ fn parse_jump(mut _p: Parser) -> Result[WrittenExpression, ParseError] {
   }
 }
 
-/// `spawn e`, `supervised spawn e`, `spawn(stack: s, on: p) e`.
+/// `spawn e`, `supervised spawn e`, `spawn(stack: s, on: p) e`. A `(` starts the options when `stack:` or `on:` follows it; else it starts the task.
 fn parse_spawn(mut _p: Parser) -> Result[WrittenExpression, ParseError] {
   position := here(_p)
   supervised_ := accept_keyword(mut _p, "supervised")
   pass_keyword(mut _p, "spawn")!
   mut stack: Option[WrittenExpression] = None
   mut on: Option[WrittenExpression] = None
-  if accept_punctuation(mut _p, "(") {
+  options_follow := at_punctuation(_p, "(")
+    && punctuation_ahead(_p, 2, ":")
+    && match peek_at(_p, 1).kind {
+      Identifier(word) => word == "stack" || word == "on",
+      _ => false,
+    }
+  if options_follow && accept_punctuation(mut _p, "(") {
     was := enter(mut _p)
     while !at_punctuation(_p, ")") {
       at := here(_p)

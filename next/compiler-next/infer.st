@@ -276,6 +276,7 @@ use patterns.{
 use state.{
   FrozenName,
   Linear,
+  Lent,
   require_no_leading_underscore,
   State,
   LocalBinding,
@@ -2122,6 +2123,9 @@ fn local_value(
   }
   if _binding.task < _state.task_depth {
     captured_by_task(mut _state, _position, _binding)
+  }
+  if _binding.capability {
+    capability_used(mut _state, _position, _binding)
   }
   used_linear(mut _state, _position, _binding)
   form := if _binding.binder >= 0 && _binding.binder < 4294967296 {
@@ -7372,7 +7376,7 @@ fn matching(
 
 
 /// Whether a type holds a value of the type with a key: itself, a type argument, a field, an element or a member's contents.
-fn type_holds(_state: State, _declared: Type, _key: Key) -> Bool {
+pub fn type_holds(_state: State, _declared: Type, _key: Key) -> Bool {
   mut seen: List[Key] = []
   holds_key(_state, _declared, _key, mut seen)
 }
@@ -7460,6 +7464,13 @@ fn scope_block(mut _state: State, _position: Int, _body: WrittenExpression, _exp
   }
   declared := _expected or typed._type
   mut _state.scopes -= 1
+  mut still_lent: List[Lent] = []
+  for entry in _state.lent {
+    if entry.scopes <= _state.scopes {
+      mut still_lent.push(entry)
+    }
+  }
+  mut _state.lent = still_lent
   if type_holds(_state, declared, _state.core.task) {
     report(mut _state, _position, "a task's handle can't leave its scope: this scope's value holds a `Task`")
   }
@@ -7478,7 +7489,11 @@ fn task_body(mut _state: State, _task: WrittenExpression) -> Typed {
   mut _state.loops = 0
   mut _state.arenas = 0
   mut _state.task_depth += 1
+  saved_task := _state.current_task
+  mut _state.task_serial += 1
+  mut _state.current_task = _state.task_serial
   given := infer(mut _state, _task, None)
+  mut _state.current_task = saved_task
   typed := if unify(mut _state, returned, given._type) {
     given
   } else {
@@ -8258,5 +8273,80 @@ fn stored_outside(mut _state: State, _position: Int, _binding: LocalBinding) {
       _position,
       f"a task's handle can't be stored outside its scope: `{_binding.name}` holds a `Task` and was made outside this `scope`",
     )
+  }
+}
+
+
+/// Whether a capability changes state of its own (SPEC.md 6.9): one of the methods of its trait, or of a capability trait its type implements, takes `mut self`.
+fn changes_own_state(_state: State, _declared: Type) -> Bool {
+  match top(_state, _declared) {
+    TypeNamed { key, arguments } => {
+      if key == _state.core.option || key == _state.core.result {
+        return any(arguments, argument -> changes_own_state(_state, argument))
+      }
+      mut traits: List[Key] = [key]
+      for implementation in _state.world.impls {
+        match implementation._trait {
+          Some(implemented) => match implementation.target {
+            TypeNamed { key: target_key, .. } => if target_key == key && !contains(traits, implemented) {
+              mut traits.push(implemented)
+            },
+            _ => (),
+          },
+          None => (),
+        }
+      }
+      mut place := 0
+      while place < len(traits) {
+        current := get(traits, place) or key
+        match _state.world.traits.get(current) {
+          Some(info) => {
+            for method in info.methods {
+              match _state.world.functions.get(method.key) {
+                Some(function) => match get(function.parameters, 0) {
+                  Some(first) => if first.mode == Mutable {
+                    return true
+                  },
+                  None => (),
+                },
+                None => (),
+              }
+            }
+            for parent in info.supertraits {
+              if !contains(traits, parent) {
+                mut traits.push(parent)
+              }
+            }
+          },
+          None => (),
+        }
+        place += 1
+      }
+      false
+    },
+    TypeRecord { fields, .. } => any(fields, field -> changes_own_state(_state, field._type)),
+    _ => false,
+  }
+}
+
+/// A use of a capability (SPEC.md 6.9, capabilities and tasks): one that changes state of its own is lent to the first task of a scope that uses it, and nothing else uses it until that scope ends.
+fn capability_used(mut _state: State, _position: Int, _binding: LocalBinding) {
+  if !changes_own_state(_state, _binding._type) {
+    return
+  }
+  for entry in _state.lent {
+    if entry.binder == _binding.binder {
+      if entry.task != _state.current_task {
+        report(
+          mut _state,
+          _position,
+          f"`{_binding.name}` is lent to a task: a capability that changes state of its own is used by one task at a time, here until the task's scope ends (until the task is awaited: not built yet)",
+        )
+      }
+      return
+    }
+  }
+  if _binding.task < _state.task_depth {
+    mut _state.lent.push(Lent { binder: _binding.binder, task: _state.current_task, scopes: _state.scopes })
   }
 }
