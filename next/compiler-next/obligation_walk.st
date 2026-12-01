@@ -18,7 +18,7 @@ use program.{Package}
 
 use walk.{size, children, Node, ExpressionNode, PatternNode, StatementNode, ParameterNode, TypeParameterNode, ContractNode, ArmNode}
 
-use lower_index.{PrimitiveEntry, TraitMethodEntry, entry_of, key_text, build_index, head_key}
+use lower_index.{PrimitiveEntry, TraitMethodEntry, entry_of, key_text, build_index, head_key, name_of}
 
 use lower_types.{unrefined, type_arguments}
 
@@ -348,8 +348,12 @@ fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort)
     "the state of a loop: an invariant is missing"
   } else if of_a_loop {
     "a loop in a callee's body"
-  } else if _role == "call" || _role.starts_with("after ") {
-    "a callee known by its contract alone"
+  } else if _role.starts_with("call of ") {
+    f"the {_role}, known by its contract alone"
+  } else if _role == "call" {
+    "a call of a function value"
+  } else if _role.starts_with("after ") {
+    "a `mut` argument after a call"
   } else {
     f"a form the encoder does not read ({_role})"
   }
@@ -971,6 +975,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     },
   }
   name := key_text(definition)
+  call_role := "call of " + name_of(_walk.logic.index, definition)
   match entry_of(_walk.logic.index, definition) {
     Some(PrimitiveEntry { name: primitive }) => {
       match integer_operator(primitive) {
@@ -1061,7 +1066,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   }
   placed := _walk.places.get(name) or {
     havoc_arguments(mut _walk, mut _frame, _target, _arguments, node)
-    result := unread(mut _walk, _frame, _expression, node, "call")
+    result := unread(mut _walk, _frame, _expression, node, call_role)
     match _expression._type {
       Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, result),
       None => (),
@@ -1069,7 +1074,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     return result
   }
   signature := signature_of(placed.function) or {
-    return unread(mut _walk, _frame, _expression, node, "call")
+    return unread(mut _walk, _frame, _expression, node, call_role)
   }
   layout := layout_of(placed)
   stamp := interface_stamp(mut _walk, name)
@@ -1128,7 +1133,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
       None => (),
     }
   }
-  mut result := result_unknown(mut _walk, _frame, _expression, node, "call")
+  mut result := result_unknown(mut _walk, _frame, _expression, node, call_role)
   mut asking: List[String] = []
   all_plain := signature.parameters.all(parameter -> parameter.mode != Mutable)
   match signature.body {
@@ -2145,11 +2150,12 @@ pub fn doubt_of(_walk: Walk, _obligation: Obligation) -> Option[String] {
     mut roots.push(fact.term)
   }
   marks := smt_terms.reached(_walk.logic.terms, roots)
+  mut roles: List[String] = []
   for entry in _walk.gaps.items() {
     (term, role) := entry
-    if term >= 0 && term < marks.len() && marks[term] {
-      return Some(role)
+    if term >= 0 && term < marks.len() && marks[term] && !roles.contains(role) {
+      mut roles.push(role)
     }
   }
-  None
+  if roles.len() == 0 { None } else { Some(join(roles.sorted(), "; ")) }
 }
