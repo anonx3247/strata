@@ -5,38 +5,33 @@
 //! `--full` does that for every stored module, and compares each entry's
 //! hashes with its definition's.
 
-use std.io.{Console}
-
-use std.fs.{Files}
-
-use std.process.{Process}
-
+use std.io.Console
+use std.fs.Files
+use std.process.Process
 use tree.{ModulePath, Module}
-
-use program.{Package}
-
-use hashes.{module_hashes}
-
+use program.Package
+use hashes.module_hashes
 use store.{PackageFiles, read_files}
-
 use loading.{Loaded, load_files, stamps_over, trust_entries, checks_of}
-
 use command_edit.{plan, say_problems, json_text}
-
 use command_line.{Options, load_around, failed}
 
 /// The stored modules to check again: those with a definition whose stamp
 /// differs from the hash of its dependencies' interface hashes now.
-pub fn stale_modules(_files: PackageFiles, _loaded: Loaded, _dependencies: List[Package]) -> List[ModulePath] {
-  mut stamps := stamps_over(_dependencies + [_loaded.package])
+pub fn stale_modules(
+  files: PackageFiles,
+  loaded: Loaded,
+  dependencies: List[Package],
+) -> List[ModulePath] {
+  mut stamps := stamps_over(dependencies + [loaded.package])
   mut stored: List[ModulePath] = []
-  for file in _files.stored {
+  for file in files.stored {
     mut stored.push(file.stored.path)
   }
-  trust_entries(mut stamps, _files, stored)
+  trust_entries(mut stamps, files, unchanged: stored)
   mut stale: List[ModulePath] = []
-  for file in _files.stored {
-    for member in _loaded.package.modules {
+  for file in files.stored {
+    for member in loaded.package.modules {
       if member.path == file.stored.path {
         if checks_of(mut stamps, member) != file.stored.checks {
           mut stale.push(member.path)
@@ -49,16 +44,16 @@ pub fn stale_modules(_files: PackageFiles, _loaded: Loaded, _dependencies: List[
 
 /// Whether a stored module has a stamp that no longer holds.
 pub fn stamps_differ(
-  _files: PackageFiles,
-  _loaded: Loaded,
-  _dependencies: List[Package],
-  _module: ModulePath,
+  files: PackageFiles,
+  loaded: Loaded,
+  dependencies: List[Package],
+  module: ModulePath,
 ) -> Bool {
-  mut stamps := stamps_over(_dependencies + [_loaded.package])
-  for file in _files.stored {
-    if file.stored.path == _module {
-      for member in _loaded.package.modules {
-        if member.path == _module {
+  mut stamps := stamps_over(dependencies + [loaded.package])
+  for file in files.stored {
+    if file.stored.path == module {
+      for member in loaded.package.modules {
+        if member.path == module {
           return checks_of(mut stamps, member) != file.stored.checks
         }
       }
@@ -69,7 +64,7 @@ pub fn stamps_differ(
 
 /// What differs between a module as held and as read again from its text:
 /// its tables, and each definition by name.
-pub fn differences(held: Module, read: Module) -> List[String] {
+pub fn differences(held, read: Module) -> List[String] {
   mut found: List[String] = []
   if held.doc != read.doc {
     mut found.push("its doc")
@@ -89,16 +84,21 @@ pub fn differences(held: Module, read: Module) -> List[String] {
   if held.comments != read.comments {
     mut found.push("its comments")
   }
-  if len(held.definitions) != len(read.definitions) {
-    mut found.push(f"{len(held.definitions)} definitions, read as {len(read.definitions)}")
+  if held.definitions.len() != read.definitions.len() {
+    mut found.push(
+      f"{held.definitions.len()} definitions, read as {read.definitions.len()}",
+    )
   }
-  for index in 0..min(len(held.definitions), len(read.definitions)) {
+  for index in 0..held.definitions.len().min(read.definitions.len()) {
     before := held.definitions[index]
     after := read.definitions[index]
     if before != after {
       mut found.push(
-        "`" + (held.names.get(before.id) or f"definition {index + 1}") + "` ("
-          + first_difference(held: debug(before), read: debug(after)) + ")",
+        "`"
+          + (held.names.get(before.id) or f"definition {index + 1}")
+          + "` ("
+          + first_difference(held: before.debug(), read: after.debug())
+          + ")",
       )
     }
   }
@@ -106,45 +106,65 @@ pub fn differences(held: Module, read: Module) -> List[String] {
 }
 
 /// Where two trees shown as text first differ: some of each from there.
-fn first_difference(held: String, read: String) -> String {
-  shared := min(byte_len(held), byte_len(read))
+fn first_difference(held, read: String) -> String {
+  shared := held.byte_len().min(read.byte_len())
   mut at := 0
-  while at < shared && slice(held, at, at + 1) == slice(read, at, at + 1) {
+  while at < shared
+    && held.slice(from: at, to: at + 1) == read.slice(from: at, to: at + 1) {
     at += 1
   }
-  from := max(at - 160, 0)
-  "after `" + slice(held, from, at) + "` it holds `" + slice(held, at, min(at + 120, byte_len(held)))
-    + "`, read as `" + slice(read, at, min(at + 120, byte_len(read))) + "`"
+  from := (at - 160).max(0)
+  "after `"
+    + held.slice(from, to: at)
+    + "` it holds `"
+    + held.slice(from: at, to: (at + 120).min(held.byte_len()))
+    + "`, read as `"
+    + read.slice(from: at, to: (at + 120).min(read.byte_len()))
+    + "`"
 }
 
 /// The problems of the package in `folder`, and how many stored modules
 /// were checked again. With `full`, every stored module is.
 pub fn check_package(
-  _files: PackageFiles,
-  _dependencies: List[Package],
-  _full: Bool,
+  files: PackageFiles,
+  dependencies: List[Package],
+  full: Bool,
 ) -> Result[Int, List[String]] {
-  loaded := load_files(_files, _dependencies)!
+  loaded := load_files(files, dependencies)!
   mut problems: List[String] = []
-  mut again := stale_modules(_files, loaded, _dependencies)
-  if _full {
+  mut again := stale_modules(files, loaded, dependencies)
+  if full {
     again = []
-    for file in _files.stored {
+    for file in files.stored {
       mut again.push(file.stored.path)
-      if file.hashes != module_hashes(file.stored.path, file.stored.module.definitions) {
-        mut problems.push(file.file + ": the hashes its entries hold are not its definitions'")
+      if file.hashes
+        != module_hashes(
+          own: file.stored.path,
+          definitions: file.stored.module.definitions,
+        ) {
+        mut problems.push(
+          file.file + ": the hashes its entries hold are not its definitions'",
+        )
       }
     }
   }
-  if len(again) > 0 {
-    match plan(_files, [], again, _dependencies, "") {
-      Ok(planned) => if _full {
+  if again.len() > 0 {
+    match plan(files, changes: [], also: again, dependencies, seed: "") {
+      Ok(planned) => if full {
         for stored in planned.modules {
-          for file in _files.stored {
-            if file.stored.path == stored.path && file.stored.module != stored.module {
+          for file in files.stored {
+            if file.stored.path == stored.path
+              && file.stored.module != stored.module {
               mut problems.push(
-                file.file + ": its text read again is not the tree it holds: "
-                  + join(differences(held: file.stored.module, read: stored.module), ", "),
+                file.file
+                  + ": its text read again is not the tree it holds: "
+                  + join(
+                    parts: differences(
+                      held: file.stored.module,
+                      read: stored.module,
+                    ),
+                    separator: ", ",
+                  ),
               )
             }
           }
@@ -157,54 +177,66 @@ pub fn check_package(
       },
     }
   }
-  if len(problems) > 0 {
-    return Err(problems)
+  if problems.len() > 0 {
+    return problems
   }
-  Ok(len(again))
+  again.len()
 }
 
 /// `next check FOLDER [--full]`: prints each problem at its place; the
 /// exit code is 1 when there is one.
 pub fn run_check(
-  _folder: String,
-  _name: Option[String],
-  _dependencies: List[Package],
-  _full: Bool,
-  _json: Bool,
+  folder: String,
+  name: Option[String],
+  dependencies: List[Package],
+  full, json: Bool,
   cap console: Console,
   cap disk: Files,
 ) -> Int {
-  files := read_files(_folder, _name, cap disk) except problem {
-    say_problems([problem], _json, cap console)
+  files := read_files(folder, name, cap disk) except problem {
+    say_problems(messages: [problem], json, cap console)
     return 1
   }
-  match check_package(files, _dependencies, _full) {
+  match check_package(files, dependencies, full) {
     Ok(again) => {
-      if _json {
+      if json {
         console.print(
           "{\"package\": "
             + json_text(files.name)
-            + f", \"modules\": {len(files.stored) + len(files.texts)}, \"stored\": {len(files.stored)}, \"checked_again\": {again}"
+            + f", \"modules\": {files.stored.len() + files.texts.len()}, \"stored\": {files.stored.len()}, \"checked_again\": {again}"
             + "}",
         )
-      } else if len(files.stored) > 0 {
+      } else if files.stored.len() > 0 {
         console.print(
-          f"ok: {len(files.stored) + len(files.texts)} modules, {len(files.stored)} stored, {again} checked again",
+          f"ok: {files.stored.len() + files.texts.len()} modules, {files.stored.len()} stored, {again} checked again",
         )
       }
       0
     },
     Err(problems) => {
-      say_problems(problems, _json, cap console)
+      say_problems(messages: problems, json, cap console)
       1
     },
   }
 }
 
 /// `next check FOLDER [--full] [--json]`.
-pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
-  around := load_around(_options, cap disk, cap process) except messages {
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
     return failed(messages, cap console)
   }
-  run_check(_options.folder, around.name, around.packages, contains(_options.flags, "--full"), contains(_options.flags, "--json"), cap console, cap disk)
+  run_check(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    full: options.flags.contains("--full"),
+    json: options.flags.contains("--json"),
+    cap console,
+    cap disk,
+  )
 }

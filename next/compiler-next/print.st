@@ -1,7 +1,6 @@
 //! The printer: a stored module written back as text under a reader's settings (SPEC.md section 2.10).
 
 use tree
-
 use tree.{
   Module,
   Key,
@@ -38,11 +37,8 @@ use tree.{
   Python,
   TypeScript,
 }
-
 use program.{Package, PackageModule}
-
 use walk.{DefinitionNode, ParameterNode, TypeParameterNode, ContractNode, size}
-
 use layout.{
   Document,
   Words,
@@ -57,7 +53,6 @@ use layout.{
   render,
   flat_width,
 }
-
 use print_scope.{
   module_site,
   keeping,
@@ -82,9 +77,7 @@ use print_scope.{
   body_starts,
   expression_size,
 }
-
 use sugar_readers.{Placed, placed, placed_in_order}
-
 use print_expressions.{
   Place,
   anywhere,
@@ -114,30 +107,30 @@ type Container =
 
 /// A stored module as text.
 pub fn print_module(
-  _module: PackageModule,
-  _program: List[Package],
-  _settings: Settings,
+  module: PackageModule,
+  program: List[Package],
+  settings: Settings,
 ) -> String {
-  site := module_scope(_module, _program, _settings)
+  site := module_scope(module, program, settings)
   first := module_text(site)
-  unused := unwritten_imports(site, first)
-  if len(unused) == 0 {
+  unused := unwritten_imports(site, text: first)
+  if unused.len() == 0 {
     first
   } else {
-    module_text(keeping(site, unused))
+    module_text(keeping(site, kept: unused))
   }
 }
 
 /// A stored module as text, at the site of a module of the same packages
 /// under the same settings.
-pub fn print_module_beside(_site: Site, _module: PackageModule) -> String {
-  site := module_site(_site, _module)
-  first := module_text(site)
-  unused := unwritten_imports(site, first)
-  if len(unused) == 0 {
+pub fn print_module_beside(site: Site, module: PackageModule) -> String {
+  site_ := module_site(site, module)
+  first := module_text(site_)
+  unused := unwritten_imports(site: site_, text: first)
+  if unused.len() == 0 {
     first
   } else {
-    module_text(keeping(site, unused))
+    module_text(keeping(site: site_, kept: unused))
   }
 }
 
@@ -147,32 +140,35 @@ fn module_text(_site: Site) -> String {
   settings := _site.settings
   mut parts: List[Document] = []
   for line in module.module.doc {
-    parts += [Words(marked_line("//!", line)), Forced]
+    parts += [Words(marked_line(marker: "//!", text: line)), Forced]
   }
-  if len(module.module.doc) > 0
-    && (len(module.module.imports) > 0
-      || len(module.module.definitions) > 0) {
+  if module.module.doc.len() > 0
+    && (module.module.imports.len() > 0
+      || module.module.definitions.len() > 0) {
     mut parts.push(Blank)
   }
   for imported in module.module.imports {
-    parts += [import_form(_site, imported), Forced]
+    parts += [import_form(site: _site, imported), Forced]
   }
-  if len(module.module.imports) > 0
-    && len(module.module.definitions) > 0 {
+  if module.module.imports.len() > 0 && module.module.definitions.len() > 0 {
     mut parts.push(Blank)
   }
   mut written := 0
   for definition in module.module.definitions {
-    if !is_shown_as_derive(module.module, definition) {
+    if !is_shown_as_derive(module: module.module, definition) {
       if written > 0 {
         mut parts.push(Blank)
       }
-      mut parts.push(top_level_form(_site, definition))
+      mut parts.push(top_level_form(site: _site, definition))
       mut parts.push(Forced)
       written += 1
     }
   }
-  text := render(Sequence(parts), settings.width, settings.indentation)
+  text := render(
+    document: Sequence(parts),
+    width: settings.width,
+    indentation: settings.indentation,
+  )
   if text == "" {
     ""
   } else {
@@ -182,18 +178,20 @@ fn module_text(_site: Site) -> String {
 
 /// An import: `use a.b`, `use a.b as c`, `use a.b.x`, `use a.b.{x, y as z}`,
 /// the names one per line when they don't fit on one.
-fn import_form(_site: Site, _imported: Import) -> Document {
-  match _imported {
+fn import_form(site: Site, imported: Import) -> Document {
+  match imported {
     WholeModule { module, alias } => match alias {
-      Some(name) => Words("use " + path_text(_site, module) + " as " + name),
-      None => Words("use " + path_text(_site, module)),
+      Some(name) => Words(
+        "use " + path_text(site, path: module) + " as " + name,
+      ),
+      None => Words("use " + path_text(site, path: module)),
     },
     Names { module, names } => {
       mut items: List[Document] = []
-      mut plain := len(names) == 1
+      mut plain := names.len() == 1
       for entry in names {
         (written_name, given_alias) := match entry {
-          ImportedDefinition { key, alias } => (name_of_key(_site, key), alias),
+          ImportedDefinition { key, alias } => (name_of_key(site, key), alias),
           ImportedModule { name: below, alias } => (below, alias),
         }
         match given_alias {
@@ -205,9 +203,16 @@ fn import_form(_site: Site, _imported: Import) -> Document {
         }
       }
       if plain {
-        Sequence([Words("use " + path_text(_site, module) + "."), Sequence(items)])
+        Sequence(
+          [Words("use " + path_text(site, path: module) + "."), Sequence(items)],
+        )
       } else {
-        Sequence([Words("use " + path_text(_site, module) + "."), listed("{", items, "}")])
+        Sequence(
+          [
+            Words("use " + path_text(site, path: module) + "."),
+            listed(opening: "{", items, closing: "}"),
+          ],
+        )
       }
     },
   }
@@ -215,18 +220,18 @@ fn import_form(_site: Site, _imported: Import) -> Document {
 
 /// Whether a definition is an impl a `derive` gave for a type of the
 /// module: it is written as the `derive … for` line above that type.
-fn is_shown_as_derive(_module: Module, _definition: Definition) -> Bool {
-  match _definition.form {
-    Impl { derived, target, _trait: implemented, .. } => derived != None
+fn is_shown_as_derive(module: Module, definition: Definition) -> Bool {
+  match definition.form {
+    Impl { derived, target, trait_: implemented, .. } => derived != None
       && implemented != None
-      && target_definition(_module, target) != None,
+      && target_definition(module, target) != None,
     _ => false,
   }
 }
 
 /// The id of the type definition of the module an impl's target names.
-fn target_definition(_module: Module, _target: Expression) -> Option[Id] {
-  key := match _target.form {
+fn target_definition(module: Module, target: Expression) -> Option[Id] {
+  key := match target.form {
     Global { key } => key,
     TypeApplication { generic, .. } => match generic.form {
       Global { key } => key,
@@ -234,7 +239,7 @@ fn target_definition(_module: Module, _target: Expression) -> Option[Id] {
     },
     _ => return None,
   }
-  for definition in _module.definitions {
+  for definition in module.definitions {
     match definition.form {
       TypeDefinition { .. } => if definition.id == key.id {
         return definition.id
@@ -246,15 +251,15 @@ fn target_definition(_module: Module, _target: Expression) -> Option[Id] {
 }
 
 /// A top-level definition, its nodes numbered from 0.
-fn top_level_form(_site: Site, _definition: Definition) -> Document {
-  inner := definition_scope(_site, _definition)
+fn top_level_form(site: Site, definition: Definition) -> Document {
+  inner := definition_scope(site, definition)
   definition_form(
-    inner,
-    _definition,
-    0,
-    0,
-    body_starts(_definition),
-    AtTopLevel,
+    site: inner,
+    definition,
+    start: 0,
+    ordinal: 0,
+    starts: body_starts(definition),
+    container: AtTopLevel,
   )
 }
 
@@ -262,21 +267,20 @@ fn top_level_form(_site: Site, _definition: Definition) -> Document {
 /// index of its first interface node, `ordinal` the number of its first
 /// body among those of the top-level definition, which start at `starts`.
 fn definition_form(
-  _site: Site,
-  _definition: Definition,
-  _start: Int,
-  _ordinal: Int,
-  _starts: List[Int],
-  _container: Container,
+  site: Site,
+  definition: Definition,
+  start, ordinal: Int,
+  starts: List[Int],
+  container: Container,
 ) -> Document {
-  index := _start + span(DefinitionNode(_definition)) - 1
+  index := start + span(DefinitionNode(definition)) - 1
   mut parts: List[Document] = []
-  for doc in docs_of(_site, index) {
-    parts += [Words(marked_line("///", doc)), Forced]
+  for doc in docs_of(site, index) {
+    parts += [Words(marked_line(marker: "///", text: doc)), Forced]
   }
-  parts += comment_lines(comments_of(_site, index))
-  shown_public := _definition.public
-    && match _container {
+  parts += comment_lines(comments_of(site, index))
+  shown_public := definition.public
+    && match container {
       AtTopLevel => true,
       InOwnImpl => true,
       _ => false,
@@ -286,49 +290,61 @@ fn definition_form(
   } else {
     ""
   }
-  name := name_of_id(_site, _definition.id)
-  match _definition.form {
+  name := name_of_id(site, id: definition.id)
+  match definition.form {
     Function { type_parameters, parameters, result, contracts, body } => {
-      mut next := _start
-      generics := type_parameters_form(_site, type_parameters, next, 0)
+      mut next := start
+      generics := type_parameters_form(
+        site,
+        type_parameters,
+        start: next,
+        skipped: 0,
+      )
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
       }
-      listed_parameters := placed_parameters(parameters, next)
+      listed_parameters := placed_parameters(parameters, start: next)
       for parameter in parameters {
         next += size(ParameterNode(parameter))
       }
-      result_part := placed(result, next)
-      names := result_names(_site, result_part)
+      result_part := placed(written: result, start: next)
+      names := result_names(site, result: result_part)
       next += expression_size(result)
       parts += [
         Words(visibility + "fn " + name),
         generics,
-        parameters_form(_site, listed_parameters),
-        result_form(_site, result_part, names),
-        contracts_form(with_results(_site, names), contracts, next),
+        parameters_form(site, parameters: listed_parameters),
+        result_form(site, result: result_part, names),
+        contracts_form(
+          site: with_results(site, results: names),
+          contracts,
+          start: next,
+        ),
       ]
       match body {
         Some(written) => {
           returns := closed_type(result)
-          parts += [Words(" "), block_form(
-            with_returns(_site, returns),
-            placed(written, body_start(_starts, _ordinal)),
-            Place {
-              ...anywhere(),
-              argument: match result.form {
-                tree.FunctionType { .. } => true,
-                _ => false,
+          parts += [
+            Words(" "),
+            block_form(
+              site: with_returns(site, returns),
+              part: placed(written, start: body_start(starts, ordinal)),
+              place: Place {
+                ...anywhere(),
+                argument: match result.form {
+                  tree.FunctionType { .. } => true,
+                  _ => false,
+                },
+                expected: returns,
               },
-              expected: returns,
-            },
-            true,
-          )]
+              lined: true,
+            ),
+          ]
         },
         None => (),
       }
     },
-    Extern { language, _blocking: blocking_, _pure: is_pure, parameters, result, contracts } => {
+    Extern { language, blocking_, pure_: is_pure, parameters, result, contracts } => {
       mut text := visibility
         + "extern "
         + match language {
@@ -343,30 +359,29 @@ fn definition_form(
       if is_pure {
         text += " pure"
       }
-      listed_parameters := placed_parameters(parameters, _start)
-      mut next := _start
+      listed_parameters := placed_parameters(parameters, start)
+      mut next := start
       for parameter in parameters {
         next += size(ParameterNode(parameter))
       }
-      result_part := placed(result, next)
+      result_part := placed(written: result, start: next)
       parts += [
         Words(text + " fn " + name),
-        parameters_form(_site, listed_parameters),
-        result_form(_site, result_part, []),
-        contracts_form(
-          _site,
-          contracts,
-          next + expression_size(result),
-        ),
+        parameters_form(site, parameters: listed_parameters),
+        result_form(site, result: result_part, names: []),
+        contracts_form(site, contracts, start: next + expression_size(result)),
       ]
     },
-    TypeDefinition { is_distinct, type_parameters, value } => {
-      derives := derived_for(_site, _definition.id)
+    TypeDefinition { distinct_: is_distinct, type_parameters, value } => {
+      derives := derived_for(site, id: definition.id)
       mut text := visibility
-      if len(derives) > 0 && !_site.settings.core {
+      if derives.len() > 0 && !site.settings.core {
         parts += [
           Words(
-            visibility + "derive " + join(derives, ", ") + " for",
+            visibility
+              + "derive "
+              + join(parts: derives, separator: ", ")
+              + " for",
           ),
           Forced,
         ]
@@ -375,16 +390,16 @@ fn definition_form(
       if is_distinct {
         text += "distinct "
       }
-      mut next := _start
+      mut next := start
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
       }
       parts += [
         Words(text + "type " + name),
-        type_parameters_form(_site, type_parameters, _start, 0),
+        type_parameters_form(site, type_parameters, start, skipped: 0),
         Words(" ="),
       ]
-      value_part := placed(value, next)
+      value_part := placed(written: value, start: next)
       declared := match value.form {
         SumType { members } => declares_members(members),
         _ => false,
@@ -392,41 +407,45 @@ fn definition_form(
       if declared {
         mut parts.push(
           type_form(
-            _site,
-            value_part,
-            Place { ...anywhere(), in_type: true },
-            true,
+            site,
+            part: value_part,
+            place: Place { ...anywhere(), in_type: true },
+            value: true,
           ),
         )
       } else {
-        parts += [Words(" "), type_form(
-          _site,
-          value_part,
-          Place { ...anywhere(), in_type: true },
-          true,
-        )]
+        parts += [
+          Words(" "),
+          type_form(
+            site,
+            part: value_part,
+            place: Place { ...anywhere(), in_type: true },
+            value: true,
+          ),
+        ]
       }
     },
     Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
-      mut next := _start
+      mut next := start
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
       }
       parts += [
         Words(visibility + "trait " + name),
-        type_parameters_form(_site, type_parameters, _start, 1),
+        type_parameters_form(site, type_parameters, start, skipped: 1),
       ]
-      if len(supertraits) > 0 {
+      if supertraits.len() > 0 {
         mut parts.push(Words(": "))
         mut parts.push(
-          joined(placed_in_order(supertraits, next).map(
-            bound -> type_operand(
-              _site,
-              bound,
-              Place { ...before_block(anywhere()), in_type: true },
-              0,
-            ),
-          ), " + "),
+          joined(
+            items: [type_operand(
+              site,
+              part: bound,
+              place: Place { ...before_block(anywhere()), in_type: true },
+              limit: 0,
+            ) for bound in placed_in_order(items: supertraits, start: next)],
+            separator: " + ",
+          ),
         )
       }
       for bound in supertraits {
@@ -435,110 +454,138 @@ fn definition_form(
       mut lines: List[Document] = []
       for model_declaration in models {
         mut lines.push(
-          Sequence([Words(
-            "ghost " + name_of_id(_site, model_declaration.id) + ": ",
-          ), type_document(
-            _site,
-            placed(model_declaration._type, next),
-            anywhere(),
-          )]),
+          Sequence(
+            [
+              Words(
+                "ghost " + name_of_id(site, id: model_declaration.id) + ": ",
+              ),
+              type_document(
+                site,
+                part: placed(written: model_declaration.type_, start: next),
+                place: anywhere(),
+              ),
+            ],
+          ),
         )
-        next += expression_size(model_declaration._type)
+        next += expression_size(model_declaration.type_)
       }
       for contract in contracts {
-        mut lines.push(contract_form(with_self(_site), contract, next))
+        mut lines.push(
+          contract_form(site: with_self(site), contract, start: next),
+        )
         next += size(ContractNode(contract))
       }
-      mut body_ordinal := _ordinal
+      mut body_ordinal := ordinal
       for stated in laws {
         mut lines.push(
           definition_form(
-            _site,
-            stated,
-            next,
-            body_ordinal,
-            _starts,
-            InTrait,
+            site,
+            definition: stated,
+            start: next,
+            ordinal: body_ordinal,
+            starts,
+            container: InTrait,
           ),
         )
         next += span(DefinitionNode(stated))
-        body_ordinal += len(bodies_of(stated))
+        body_ordinal += bodies_of(stated).len()
       }
       for method in methods {
         mut lines.push(
           definition_form(
-            _site,
-            method,
-            next,
-            body_ordinal,
-            _starts,
-            InTrait,
+            site,
+            definition: method,
+            start: next,
+            ordinal: body_ordinal,
+            starts,
+            container: InTrait,
           ),
         )
         next += span(DefinitionNode(method))
-        body_ordinal += len(bodies_of(method))
+        body_ordinal += bodies_of(method).len()
       }
       parts += [Words(" "), braced_lines(lines)]
     },
-    Impl { type_parameters, _trait: implemented, target, models, laws, methods, .. } => {
-      mut next := _start
+    Impl { type_parameters, trait_: implemented, target, models, laws, methods, .. } => {
+      mut next := start
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
       }
       parts += [
         Words("impl"),
-        type_parameters_form(_site, type_parameters, _start, 0),
+        type_parameters_form(site, type_parameters, start, skipped: 0),
         Words(" "),
       ]
       head := Place { ...before_block(anywhere()), in_type: true }
       match implemented {
         Some(implemented_trait) => {
-          parts += [type_operand(
-            _site,
-            placed(implemented_trait, next),
-            head,
-            0,
-          ), Words(" for ")]
+          parts += [
+            type_operand(
+              site,
+              part: placed(written: implemented_trait, start: next),
+              place: head,
+              limit: 0,
+            ),
+            Words(" for "),
+          ]
           next += expression_size(implemented_trait)
         },
         None => (),
       }
-      mut parts.push(type_operand(_site, placed(target, next), head, 4))
+      mut parts.push(
+        type_operand(
+          site,
+          part: placed(written: target, start: next),
+          place: head,
+          limit: 4,
+        ),
+      )
       next += expression_size(target)
       mut lines: List[Document] = []
       for model_value in models {
         mut lines.push(
-          Sequence([Words(
-            "ghost " + name_of_key(_site, model_value.model) + " = ",
-          ), expression(
-            with_self(_site),
-            placed(model_value.value, next),
-            anywhere(),
-          )]),
+          Sequence(
+            [
+              Words(
+                "ghost " + name_of_key(site, key: model_value.model) + " = ",
+              ),
+              expression(
+                site: with_self(site),
+                part: placed(written: model_value.value, start: next),
+                place: anywhere(),
+              ),
+            ],
+          ),
         )
         next += expression_size(model_value.value)
       }
-      mut body_ordinal := _ordinal
+      mut body_ordinal := ordinal
       for law_proof in laws {
         match law_proof.proof {
           Some(given) => {
             mut lines.push(
-              Sequence([Words(
-                "law "
-                  + name_of_key(_site, law_proof._law)
-                  + " by ",
-              ), proof_form(
-                _site,
-                placed(given, body_start(_starts, body_ordinal)),
-                anywhere(),
-              )]),
+              Sequence(
+                [
+                  Words(
+                    "law " + name_of_key(site, key: law_proof.law_) + " by ",
+                  ),
+                  proof_form(
+                    site,
+                    part: placed(
+                      written: given,
+                      start: body_start(starts, ordinal: body_ordinal),
+                    ),
+                    place: anywhere(),
+                  ),
+                ],
+              ),
             )
             body_ordinal += 1
           },
           None => (),
         }
       }
-      inner := if implemented == None {
+      inner: Container = if implemented == None {
         InOwnImpl
       } else {
         InTraitImpl
@@ -546,122 +593,149 @@ fn definition_form(
       for method in methods {
         mut lines.push(
           definition_form(
-            _site,
-            method,
-            next,
-            body_ordinal,
-            _starts,
-            inner,
+            site,
+            definition: method,
+            start: next,
+            ordinal: body_ordinal,
+            starts,
+            container: inner,
           ),
         )
         next += span(DefinitionNode(method))
-        body_ordinal += len(bodies_of(method))
+        body_ordinal += bodies_of(method).len()
       }
-      if len(lines) > 0 {
+      if lines.len() > 0 {
         parts += [Words(" "), braced_lines(lines)]
       }
     },
     Test { parameters, body } => {
       mut parts_of_head: List[Document] = [Words("test " + name)]
-      if len(parameters) > 0 {
+      if parameters.len() > 0 {
         mut parts_of_head.push(
           parameters_form(
-            _site,
-            placed_parameters(parameters, _start),
+            site,
+            parameters: placed_parameters(parameters, start),
           ),
         )
       }
       parts += parts_of_head
-      parts += [Words(" "), block_form(
-        _site,
-        placed(body, body_start(_starts, _ordinal)),
-        anywhere(),
-        true,
-      )]
+      parts += [
+        Words(" "),
+        block_form(
+          site,
+          part: placed(written: body, start: body_start(starts, ordinal)),
+          place: anywhere(),
+          lined: true,
+        ),
+      ]
     },
     Conflict { ours, theirs } => {
       parts += [
         AtMargin("<<<<<<< ours"),
         Forced,
         definition_form(
-          _site,
-          ours,
-          _start,
-          _ordinal,
-          _starts,
-          _container,
+          site,
+          definition: ours,
+          start,
+          ordinal,
+          starts,
+          container,
         ),
         AtMargin("======="),
         Forced,
         definition_form(
-          _site,
-          theirs,
-          _start + span(DefinitionNode(ours)),
-          _ordinal + len(bodies_of(ours)),
-          _starts,
-          _container,
+          site,
+          definition: theirs,
+          start: start + span(DefinitionNode(ours)),
+          ordinal: ordinal + bodies_of(ours).len(),
+          starts,
+          container,
         ),
         AtMargin(">>>>>>> theirs"),
       ]
     },
-    Constant { _type: declared, value } => {
+    Constant { type_: declared, value } => {
       parts += [
         Words(visibility + "let " + name + ": "),
-        type_document(_site, placed(declared, _start), anywhere()),
+        type_document(
+          site,
+          part: placed(written: declared, start),
+          place: anywhere(),
+        ),
         Words(" = "),
         expression(
-          _site,
-          placed(value, _start + expression_size(declared)),
-          Place { ...anywhere(), untyped: true },
+          site,
+          part: placed(
+            written: value,
+            start: start + expression_size(declared),
+          ),
+          place: Place { ...anywhere(), untyped: true },
         ),
       ]
     },
-    Law { type_parameters, parameters, _requires: required, _holds: held, proof } => {
-      mut next := _start
+    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
+      mut next := start
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
       }
-      listed_parameters := placed_parameters(parameters, next)
+      listed_parameters := placed_parameters(parameters, start: next)
       for parameter in parameters {
         next += size(ParameterNode(parameter))
       }
       mut clauses: List[Document] = []
       match required {
         Some(condition) => {
-          clauses += [Forced, Words("requires "), operand(
-            _site,
-            placed(condition, next),
-            Place { ...anywhere(), chained: false },
-            17,
-          )]
+          clauses += [
+            Forced,
+            Words("requires "),
+            operand(
+              site,
+              part: placed(written: condition, start: next),
+              place: Place { ...anywhere(), chained: false },
+              limit: 17,
+            ),
+          ]
           next += expression_size(condition)
         },
         None => (),
       }
-      held_part := placed(held, next)
-      clauses += [Forced, Words("holds "), match held.form {
-        Block { .. } => block_form(_site, held_part, anywhere(), true),
-        _ => operand(
-          _site,
-          held_part,
-          Place { ...anywhere(), chained: false },
-          17,
-        ),
-      }]
+      held_part := placed(written: held, start: next)
+      clauses += [
+        Forced,
+        Words("holds "),
+        match held.form {
+          Block { .. } => block_form(
+            site,
+            part: held_part,
+            place: anywhere(),
+            lined: true,
+          ),
+          _ => operand(
+            site,
+            part: held_part,
+            place: Place { ...anywhere(), chained: false },
+            limit: 17,
+          ),
+        },
+      ]
       match proof {
         Some(given) => {
-          clauses += [Forced, Words("by "), proof_form(
-            _site,
-            placed(given, body_start(_starts, _ordinal)),
-            anywhere(),
-          )]
+          clauses += [
+            Forced,
+            Words("by "),
+            proof_form(
+              site,
+              part: placed(written: given, start: body_start(starts, ordinal)),
+              place: anywhere(),
+            ),
+          ]
         },
         None => (),
       }
       parts += [
         Words(visibility + "law " + name),
-        type_parameters_form(_site, type_parameters, _start, 0),
-        parameters_form(_site, listed_parameters),
+        type_parameters_form(site, type_parameters, start, skipped: 0),
+        parameters_form(site, parameters: listed_parameters),
         Nested(Sequence(clauses)),
       ]
     },
@@ -672,54 +746,54 @@ fn definition_form(
 /// `[T: A + B = D, N: s64]`; the first `skipped` are not written (a
 /// trait's `Self`).
 fn type_parameters_form(
-  _site: Site,
-  _type_parameters: List[TypeParameter],
-  _start: Int,
-  _skipped: Int,
+  site: Site,
+  type_parameters: List[TypeParameter],
+  start, skipped: Int,
 ) -> Document {
   mut items: List[Document] = []
-  mut next := _start
+  mut next := start
   mut position := 0
-  for type_parameter in _type_parameters {
+  for type_parameter in type_parameters {
     index := next + size(TypeParameterNode(type_parameter)) - 1
-    if position >= _skipped {
-      mut parts: List[Document] = [Words(binder_name(_site, index))]
+    if position >= skipped {
+      mut parts: List[Document] = [Words(binder_name(site, index))]
       mut bounds: List[Document] = []
-      if !is_core_global(_site, type_parameter._type, "Type") {
+      if !is_core_global(site, written: type_parameter.type_, name: "Type") {
         mut bounds.push(
           type_operand(
-            _site,
-            placed(type_parameter._type, next),
-            Place { ...anywhere(), in_type: true },
-            0,
+            site,
+            part: placed(written: type_parameter.type_, start: next),
+            place: Place { ...anywhere(), in_type: true },
+            limit: 0,
           ),
         )
       }
-      bounds += placed_in_order(
-        type_parameter.bounds,
-        next + expression_size(type_parameter._type),
-      ).map(
-        bound -> type_operand(
-          _site,
-          bound,
-          Place { ...anywhere(), in_type: true },
-          0,
-        ),
-      )
-      if len(bounds) > 0 {
-        parts += [Words(": "), joined(bounds, " + ")]
+      bounds += [type_operand(
+        site,
+        part: bound,
+        place: Place { ...anywhere(), in_type: true },
+        limit: 0,
+      ) for bound in placed_in_order(
+        items: type_parameter.bounds,
+        start: next + expression_size(type_parameter.type_),
+      )]
+      if bounds.len() > 0 {
+        parts += [Words(": "), joined(items: bounds, separator: " + ")]
       }
       match type_parameter.default {
         Some(default) => {
-          mut default_start := next + expression_size(type_parameter._type)
+          mut default_start := next + expression_size(type_parameter.type_)
           for bound in type_parameter.bounds {
             default_start += expression_size(bound)
           }
-          parts += [Words(" = "), type_document(
-            _site,
-            placed(default, default_start),
-            anywhere(),
-          )]
+          parts += [
+            Words(" = "),
+            type_document(
+              site,
+              part: placed(written: default, start: default_start),
+              place: anywhere(),
+            ),
+          ]
         },
         None => (),
       }
@@ -728,26 +802,26 @@ fn type_parameters_form(
     next += size(TypeParameterNode(type_parameter))
     position += 1
   }
-  if len(items) == 0 {
+  if items.len() == 0 {
     Words("")
   } else {
-    listed("[", items, "]")
+    listed(opening: "[", items, closing: "]")
   }
 }
 
 /// The names of a function's results, when its result is a tuple type whose
 /// elements are all named.
-fn result_names(_site: Site, _result: Placed) -> List[String] {
-  match _result.written.form {
+fn result_names(site: Site, result: Placed) -> List[String] {
+  match result.written.form {
     TupleType { elements } => {
-      if len(elements) < 2 {
+      if elements.len() < 2 {
         return []
       }
       mut names: List[String] = []
-      mut next := _result.start
+      mut next := result.start
       for element in elements {
         next += expression_size(element)
-        match local_name(_site, next - 1) {
+        match local_name(site, index: next - 1) {
           Some(name) => mut names.push(name),
           None => return [],
         }
@@ -761,29 +835,29 @@ fn result_names(_site: Site, _result: Placed) -> List[String] {
 /// A definition's parameters between parentheses: grouped where they share
 /// a type, `self` with no type, one per line when any has a doc or a
 /// comment, the comment at the end of its line.
-fn parameters_form(_site: Site, _parameters: List[PlacedParameter]) -> Document {
+fn parameters_form(site: Site, parameters: List[PlacedParameter]) -> Document {
   mut items: List[Document] = []
   mut lined := false
   mut names: List[String] = []
   mut trailing: List[Document] = []
   mut index := 0
-  for item in _parameters {
-    mut names.push(parameter_name(_site, item))
-    grouped_with_next := match get(_parameters, index + 1) {
-      Some(following) => joins_group(_site, item, following),
+  for item in parameters {
+    mut names.push(parameter_name(site, item))
+    grouped_with_next := match parameters.get(index + 1) {
+      Some(following) => joins_group(site, earlier: item, later: following),
       None => false,
     }
     if !grouped_with_next {
       own_index := parameter_index(item)
       mut parts: List[Document] = []
-      for doc in docs_of(_site, own_index) {
-        parts += [Words(marked_line("///", doc)), Forced]
+      for doc in docs_of(site, index: own_index) {
+        parts += [Words(marked_line(marker: "///", text: doc)), Forced]
         lined = true
       }
-      name := join(names, ", ")
+      name := join(parts: names, separator: ", ")
       is_self := name == "self"
       plain_self := is_self
-        && match item.parameter._type.form {
+        && match item.parameter.type_.form {
           Refinement { .. } => false,
           _ => true,
         }
@@ -793,29 +867,36 @@ fn parameters_form(_site: Site, _parameters: List[PlacedParameter]) -> Document 
         parts += [
           Words(mode_mark(item.parameter.mode) + name + ": "),
           type_document(
-            _site,
-            placed(item.parameter._type, item.start),
-            anywhere(),
+            site,
+            part: placed(written: item.parameter.type_, start: item.start),
+            place: anywhere(),
           ),
         ]
       }
       match item.parameter.default {
         Some(default) => {
-          parts += [Words(" = "), expression(_site, placed(
-            default,
-            item.start + expression_size(item.parameter._type),
-          ), anywhere())]
+          parts += [
+            Words(" = "),
+            expression(
+              site,
+              part: placed(
+                written: default,
+                start: item.start + expression_size(item.parameter.type_),
+              ),
+              place: anywhere(),
+            ),
+          ]
         },
         None => (),
       }
-      comments := comments_of(_site, own_index)
-      if len(comments) > 0 {
+      comments := comments_of(site, index: own_index)
+      if comments.len() > 0 {
         lined = true
       }
-      match get(comments, 0) {
-        Some(only) => if len(comments) == 1 {
+      match comments.get(0) {
+        Some(only) => if comments.len() == 1 {
           mut items.push(Sequence(parts))
-          mut trailing.push(Words(", " + marked_line("//", only)))
+          mut trailing.push(Words(", " + marked_line(marker: "//", text: only)))
         } else {
           mut items.push(Sequence(comment_lines(comments) + parts))
           mut trailing.push(Words(","))
@@ -833,73 +914,72 @@ fn parameters_form(_site: Site, _parameters: List[PlacedParameter]) -> Document 
     mut lines: List[Document] = []
     mut position := 0
     for item in items {
-      lines += [Forced, item, get(trailing, position) or Words(",")]
+      lines += [Forced, item, trailing.get(position) or Words(",")]
       position += 1
     }
-    Sequence(
-      [Words("("), Nested(Sequence(lines)), Forced, Words(")")],
-    )
+    Sequence([Words("("), Nested(Sequence(lines)), Forced, Words(")")])
   } else {
-    listed("(", items, ")")
+    listed(opening: "(", items, closing: ")")
   }
 }
 
 /// A parameter's name.
-fn parameter_name(_site: Site, _item: PlacedParameter) -> String {
-  match _item.parameter.id {
-    Some(id) => name_of_id(_site, id),
-    None => binder_name(_site, parameter_index(_item)),
+fn parameter_name(site: Site, item: PlacedParameter) -> String {
+  match item.parameter.id {
+    Some(id) => name_of_id(site, id),
+    None => binder_name(site, index: parameter_index(item)),
   }
 }
 
 /// Whether a parameter is written with the one before it, `a, b: T`: the
 /// same mode and type, no default, no doc and no comment on either.
-fn joins_group(
-  _site: Site,
-  _earlier: PlacedParameter,
-  _later: PlacedParameter,
-) -> Bool {
-  !_site.settings.core
-    && _earlier.parameter.mode == _later.parameter.mode
-    && _earlier.parameter._type == _later.parameter._type
-    && _earlier.parameter.default == None
-    && _later.parameter.default == None
-    && len(docs_of(_site, parameter_index(_earlier))) == 0
-    && len(comments_of(_site, parameter_index(_earlier))) == 0
-    && len(docs_of(_site, parameter_index(_later))) == 0
-    && len(comments_of(_site, parameter_index(_later))) == 0
-    && parameter_name(_site, _earlier) != "self"
+fn joins_group(site: Site, earlier, later: PlacedParameter) -> Bool {
+  !site.settings.core
+    && earlier.parameter.mode == later.parameter.mode
+    && earlier.parameter.type_ == later.parameter.type_
+    && earlier.parameter.default == None
+    && later.parameter.default == None
+    && docs_of(site, index: parameter_index(earlier)).len() == 0
+    && comments_of(site, index: parameter_index(earlier)).len() == 0
+    && docs_of(site, index: parameter_index(later)).len() == 0
+    && comments_of(site, index: parameter_index(later)).len() == 0
+    && parameter_name(site, item: earlier) != "self"
 }
 
 /// ` -> type`, nothing for `()`, ` -> (a: A, b: B)` for named results.
-fn result_form(_site: Site, _result: Placed, _names: List[String]) -> Document {
+fn result_form(site: Site, result: Placed, names: List[String]) -> Document {
   head := before_block(anywhere())
-  match _result.written.form {
+  match result.written.form {
     TupleType { elements } => {
-      if len(elements) == 0 {
+      if elements.len() == 0 {
         return Words("")
       }
-      if len(_names) == len(elements) && !_site.settings.core {
+      if names.len() == elements.len() && !site.settings.core {
         mut items: List[Document] = []
         mut index := 0
-        for element in placed_in_order(elements, _result.start) {
+        for element in placed_in_order(items: elements, start: result.start) {
           mut items.push(
-            Sequence([
-              Words((get(_names, index) or "") + ": "),
-              type_document(_site, element, anywhere()),
-            ]),
+            Sequence(
+              [
+                Words((names.get(index) or "") + ": "),
+                type_document(site, part: element, place: anywhere()),
+              ],
+            ),
           )
           index += 1
         }
         return Sequence(
-          [Words(" -> "), on_one_line(listed("(", items, ")"))],
+          [
+            Words(" -> "),
+            on_one_line(listed(opening: "(", items, closing: ")")),
+          ],
         )
       }
     },
     _ => (),
   }
   Sequence(
-    [Words(" -> "), on_one_line(type_document(_site, _result, head))],
+    [Words(" -> "), on_one_line(type_document(site, part: result, place: head))],
   )
 }
 
@@ -908,7 +988,7 @@ fn result_form(_site: Site, _result: Placed, _names: List[String]) -> Document {
 fn on_one_line(_document: Document) -> Document {
   match flat_width(_document) {
     Some(needed) => if needed <= 60 {
-      Words(render(_document, 1000000, 2))
+      Words(render(document: _document, width: 1000000, indentation: 2))
     } else {
       _document
     },
@@ -918,14 +998,14 @@ fn on_one_line(_document: Document) -> Document {
 
 /// A function's contracts, each on a line of its own after the signature.
 fn contracts_form(
-  _site: Site,
-  _contracts: List[Contract],
-  _start: Int,
+  site: Site,
+  contracts: List[Contract],
+  start: Int,
 ) -> Document {
   mut lines: List[Document] = []
-  mut next := _start
-  for contract in _contracts {
-    lines += [Forced, contract_form(_site, contract, next)]
+  mut next := start
+  for contract in contracts {
+    lines += [Forced, contract_form(site, contract, start: next)]
     next += size(ContractNode(contract))
   }
   Nested(Sequence(lines))
@@ -933,50 +1013,76 @@ fn contracts_form(
 
 /// One contract: `requires e`, `ensures e`, `decreases a, b`, after
 /// `assumed` when it is.
-fn contract_form(_site: Site, _contract: Contract, _start: Int) -> Document {
+fn contract_form(site: Site, contract: Contract, start: Int) -> Document {
   head := before_block(Place { ...anywhere(), chained: false })
-  prefix := if _contract._assumed {
+  prefix := if contract.assumed_ {
     "assumed "
   } else {
     ""
   }
-  match _contract.form {
-    Requires { condition } => Sequence([
-      Words(prefix + "requires "),
-      operand(_site, placed(condition, _start), head, 17),
-    ]),
-    Ensures { condition } => Sequence([
-      Words(prefix + "ensures "),
-      operand(_site, placed(condition, _start), head, 17),
-    ]),
-    Decreases { measures } => Sequence([
-      Words(prefix + "decreases "),
-      joined(placed_in_order(measures, _start).map(
-        measure -> operand(_site, measure, head, 17),
-      ), ", "),
-    ]),
+  match contract.form {
+    Requires { condition } => Sequence(
+      [
+        Words(prefix + "requires "),
+        operand(
+          site,
+          part: placed(written: condition, start),
+          place: head,
+          limit: 17,
+        ),
+      ],
+    ),
+    Ensures { condition } => Sequence(
+      [
+        Words(prefix + "ensures "),
+        operand(
+          site,
+          part: placed(written: condition, start),
+          place: head,
+          limit: 17,
+        ),
+      ],
+    ),
+    Decreases { measures } => Sequence(
+      [
+        Words(prefix + "decreases "),
+        joined(
+          items: [operand(
+            site,
+            part: measure,
+            place: head,
+            limit: 17,
+          ) for measure in placed_in_order(items: measures, start)],
+          separator: ", ",
+        ),
+      ],
+    ),
   }
 }
 
 /// The index of the first node of a definition's body number `ordinal`.
-fn body_start(_starts: List[Int], _ordinal: Int) -> Int {
-  get(_starts, _ordinal) or 0
+fn body_start(starts: List[Int], ordinal: Int) -> Int {
+  starts.get(ordinal) or 0
 }
 
 /// The traits derived for a type definition, in the order of their impls.
-fn derived_for(_site: Site, _id: Id) -> List[String] {
+fn derived_for(site: Site, id: Id) -> List[String] {
   mut traits: List[String] = []
-  for definition in _site.module.module.definitions {
+  for definition in site.module.module.definitions {
     match definition.form {
-      Impl { derived, target, _trait: implemented, .. } => if derived != None
-        && target_definition(_site.module.module, target) == Some(_id) {
+      Impl { derived, target, trait_: implemented, .. } => if derived != None
+        && target_definition(module: site.module.module, target) == Some(id) {
         match implemented {
           Some(implemented_trait) => mut traits.push(
-            render(type_document(
-              _site,
-              placed(implemented_trait, 0),
-              anywhere(),
-            ), 1000000, 2),
+            render(
+              document: type_document(
+                site,
+                part: placed(written: implemented_trait, start: 0),
+                place: anywhere(),
+              ),
+              width: 1000000,
+              indentation: 2,
+            ),
           ),
           None => (),
         }
@@ -990,27 +1096,27 @@ fn derived_for(_site: Site, _id: Id) -> List[String] {
 /// The imported names a module's text never writes after its imports. A
 /// type, a constructor or a function's name left out may be the one use of
 /// an import, and an import used nowhere is refused (SPEC.md section 5.2).
-fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
+fn unwritten_imports(site: Site, text: String) -> List[Key] {
   mut unused: List[Key] = []
   mut body := ""
   mut in_import := false
-  for line in split(_text, "\n") {
-    if starts_with(line, "use ") {
-      in_import = ends_with(line, "{")
+  for line in text.split("\n") {
+    if line.starts_with("use ") {
+      in_import = line.ends_with("{")
     } else if in_import {
       in_import = line != "}"
     } else {
       body += code_of(line) + "\n"
     }
   }
-  for imported in _site.module.module.imports {
+  for imported in site.module.module.imports {
     match imported {
       Names { names, .. } => {
         for entry in names {
           match entry {
             ImportedDefinition { key, alias } => {
-              name := alias or name_of_key(_site, key)
-              if !has_word(body, name) {
+              name := alias or name_of_key(site, key)
+              if !has_word(text: body, word: name) {
                 mut unused.push(key)
               }
             },
@@ -1027,50 +1133,50 @@ fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
 /// A line's code: nothing for a comment line, and no string's text.
 fn code_of(_line: String) -> String {
   mut start := 0
-  while start < byte_len(_line) && Int(byte_at(_line, start)) == 32 {
+  while start < _line.byte_len() && Int(_line.byte_at(start)) == 32 {
     start += 1
   }
-  if start + 1 < byte_len(_line)
-    && Int(byte_at(_line, start)) == 47
-    && Int(byte_at(_line, start + 1)) == 47 {
+  if start + 1 < _line.byte_len()
+    && Int(_line.byte_at(start)) == 47
+    && Int(_line.byte_at(start + 1)) == 47 {
     return ""
   }
   mut code := ""
   mut index := 0
   mut from := 0
   mut in_string := false
-  while index < byte_len(_line) {
-    byte := Int(byte_at(_line, index))
+  while index < _line.byte_len() {
+    byte := Int(_line.byte_at(index))
     if in_string && byte == 92 {
       index += 1
     } else if byte == 34 {
       if in_string {
         from = index
       } else {
-        code += slice(_line, from, index)
+        code += _line.slice(from, to: index)
       }
       in_string = !in_string
     }
     index += 1
   }
   if !in_string {
-    code += slice(_line, from, byte_len(_line))
+    code += _line.slice(from, to: _line.byte_len())
   }
   code
 }
 
 /// Whether a text holds a word: the name with no letter, digit or `_`
 /// against it.
-fn has_word(_text: String, _word: String) -> Bool {
-  parts := split(_text, _word)
+fn has_word(text, word: String) -> Bool {
+  parts := text.split(word)
   mut index := 0
   for part in parts {
-    if index + 1 < len(parts) {
-      following := get(parts, index + 1) or ""
-      before_ok := byte_len(part) == 0
-        || !is_word_byte(Int(byte_at(part, byte_len(part) - 1)))
-      after_ok := byte_len(following) == 0
-        || !is_word_byte(Int(byte_at(following, 0)))
+    if index + 1 < parts.len() {
+      following := parts.get(index + 1) or ""
+      before_ok := part.byte_len() == 0
+        || !is_word_byte(Int(part.byte_at(part.byte_len() - 1)))
+      after_ok := following.byte_len() == 0
+        || !is_word_byte(Int(following.byte_at(0)))
       if before_ok && after_ok {
         return true
       }
@@ -1089,15 +1195,15 @@ fn is_word_byte(_byte: Int) -> Bool {
 
 /// One definition of a module as text.
 pub fn print_definition(
-  _module: PackageModule,
-  _program: List[Package],
-  _settings: Settings,
-  _definition: Definition,
+  module: PackageModule,
+  program: List[Package],
+  settings: Settings,
+  definition: Definition,
 ) -> String {
-  site := module_scope(_module, _program, _settings)
+  site := module_scope(module, program, settings)
   render(
-    top_level_form(site, _definition),
-    _settings.width,
-    _settings.indentation,
+    document: top_level_form(site, definition),
+    width: settings.width,
+    indentation: settings.indentation,
   )
 }

@@ -1,7 +1,26 @@
 //! `String`, `Display`, `concat` and the string functions (SPEC.md 12.5), written over the runtime's bytes. A `String` is the address of a block the runtime knows: its length in bytes, then the bytes.
 //! Interim: case changes only ASCII letters.
 
-use runtime.{word_of, value_of, owned_of, runtime_fail, runtime_load_byte, runtime_store_byte, runtime_copy_bytes, runtime_integer_text, runtime_text_address, runtime_text_length, runtime_text_new, runtime_text_equal, runtime_text_compare, runtime_text_find, int_word, int_of, runtime_int_text, runtime_utf8_fault}
+use runtime.{
+  word_of,
+  value_of,
+  owned_of,
+  runtime_fail,
+  runtime_load_byte,
+  runtime_store_byte,
+  runtime_copy_bytes,
+  runtime_integer_text,
+  runtime_text_address,
+  runtime_text_length,
+  runtime_text_new,
+  runtime_text_equal,
+  runtime_text_compare,
+  runtime_text_find,
+  int_word,
+  int_of,
+  runtime_int_text,
+  runtime_utf8_fault,
+}
 
 pub type String = ?primitive
 
@@ -46,56 +65,60 @@ impl Debug for String {
       } else if byte == 0 {
         "\\0"
       } else if byte < 32 || byte == 127 {
-        "\\u\{" + hexadecimal(byte) + "\}"
+        "\\u{" + hexadecimal(byte) + "}"
       } else {
         ""
       }
       if escape != "" {
-        out = out + self.slice(start, at) + escape
+        out = out + self.slice(from: start, to: at) + escape
         start = at + 1
       }
       at += 1
     }
-    out + self.slice(start, count) + "\""
+    out + self.slice(from: start, to: count) + "\""
   }
 }
 
 /// A number below 256 in lowercase hexadecimal, without a leading zero.
 fn hexadecimal(_value: Int) -> String {
   digits := "0123456789abcdef"
-  low := digits.slice(_value % 16, _value % 16 + 1)
+  low := digits.slice(from: _value % 16, to: _value % 16 + 1)
   if _value < 16 {
     low
   } else {
-    digits.slice(_value / 16, _value / 16 + 1) + low
+    digits.slice(from: _value / 16, to: _value / 16 + 1) + low
   }
 }
 
 /// A list as its literal, `[a, b]`, each element shown by `show`.
-pub fn shown_list[T](_items: List[T], _show: (T) -> String) -> String {
+pub fn shown_list[T](items: List[T], show: (T) -> String) -> String {
   mut out := "["
   mut first := true
-  for item in _items {
+  for item in items {
     if !first {
-      out = out + ", "
+      out += ", "
     }
-    out = out + _show(item)
+    out += show(item)
     first = false
   }
   out + "]"
 }
 
 /// A dict as its literal, `Dict { key: value }` or `Dict {}`.
-pub fn shown_dict[K, V](_entries: Dict[K, V], _show_key: (K) -> String, _show_value: (V) -> String) -> String {
+pub fn shown_dict[K, V](
+  entries: Dict[K, V],
+  show_key: (K) -> String,
+  show_value: (V) -> String,
+) -> String {
   mut out := "Dict {"
   mut first := true
-  for entry in _entries.items() {
+  for entry in entries.items() {
     if first {
-      out = out + " "
+      out += " "
     } else {
-      out = out + ", "
+      out += ", "
     }
-    out = out + _show_key(entry.0) + ": " + _show_value(entry.1)
+    out = out + show_key(entry.0) + ": " + show_value(entry.1)
     first = false
   }
   if first {
@@ -106,16 +129,16 @@ pub fn shown_dict[K, V](_entries: Dict[K, V], _show_key: (K) -> String, _show_va
 }
 
 /// A set as its literal, `Set { a, b }` or `Set {}`.
-pub fn shown_set[T](_items: Set[T], _show: (T) -> String) -> String {
+pub fn shown_set[T](items: Set[T], show: (T) -> String) -> String {
   mut out := "Set {"
   mut first := true
-  for item in _items.to_list() {
+  for item in items.to_list() {
     if first {
-      out = out + " "
+      out += " "
     } else {
-      out = out + ", "
+      out += ", "
     }
-    out = out + _show(item)
+    out += show(item)
     first = false
   }
   if first {
@@ -137,7 +160,7 @@ impl Display for Bool {
 
 impl Eq for String {
   fn eq(self, other: String) -> Bool {
-    value_of(runtime_text_equal(word_of(self), word_of(other)))
+    value_of(runtime_text_equal(left: word_of(self), right: word_of(other)))
   }
 }
 
@@ -152,37 +175,49 @@ fn bytes_of(_text: String) -> s64 {
 }
 
 /// The bytes of `text` from `from` up to `to`, as a new text.
-fn part(_text: String, _from: s64, _to: s64) -> String
-  requires 0 <= _from && _from <= _to && _to <= length_of(_text) {
-  copy := runtime_text_new(_to - _from)
-  _ := runtime_copy_bytes(runtime_text_address(copy), bytes_of(_text) + _from, _to - _from)
+fn part(text: String, from: s64 where 0 <= it, to: s64) -> String
+  requires from <= to <= length_of(text) {
+  copy := runtime_text_new(to - from)
+  _ := runtime_copy_bytes(
+    to: runtime_text_address(copy),
+    from: bytes_of(text) + from,
+    count: to - from,
+  )
   owned_of(copy)
 }
 
 /// A text with at least one byte.
-pub type NonEmptyString = String where byte_len(it) > 0
+pub type NonEmptyString = String where it.byte_len() > 0
 
 /// Two texts, one after the other: what the backend builds a value's structural text with.
-pub fn joined_pair(_first: String, _second: String) -> String {
-  first := length_of(_first)
-  second := length_of(_second)
-  joined := runtime_text_new(first + second)
-  _ := runtime_copy_bytes(runtime_text_address(joined), bytes_of(_first), first)
-  _ := runtime_copy_bytes(runtime_text_address(joined) + first, bytes_of(_second), second)
+pub fn joined_pair(first, second: String) -> String {
+  first_ := length_of(first)
+  second_ := length_of(second)
+  joined := runtime_text_new(first_ + second_)
+  _ := runtime_copy_bytes(
+    to: runtime_text_address(joined),
+    from: bytes_of(first),
+    count: first_,
+  )
+  _ := runtime_copy_bytes(
+    to: runtime_text_address(joined) + first_,
+    from: bytes_of(second),
+    count: second_,
+  )
   owned_of(joined)
 }
 
 /// Every part, one after the other.
 pub fn concat(_parts: List[String]) -> String {
-  join(_parts, "")
+  join(parts: _parts, separator: "")
 }
 
 /// The parts with `separator` between each two.
-pub fn join(_parts: List[String], _separator: String) -> String {
-  between := length_of(_separator)
+pub fn join(parts: List[String], separator: String) -> String {
+  between := length_of(separator)
   mut total: s64 = 0
   mut first := true
-  for item in _parts {
+  for item in parts {
     if !first {
       total += between
     }
@@ -192,12 +227,16 @@ pub fn join(_parts: List[String], _separator: String) -> String {
   joined := runtime_text_new(total)
   mut at := runtime_text_address(joined)
   first = true
-  for item in _parts {
+  for item in parts {
     if !first {
-      _ := runtime_copy_bytes(at, bytes_of(_separator), between)
+      _ := runtime_copy_bytes(to: at, from: bytes_of(separator), count: between)
       at += between
     }
-    _ := runtime_copy_bytes(at, bytes_of(item), length_of(item))
+    _ := runtime_copy_bytes(
+      to: at,
+      from: bytes_of(item),
+      count: length_of(item),
+    )
     at += length_of(item)
     first = false
   }
@@ -206,19 +245,23 @@ pub fn join(_parts: List[String], _separator: String) -> String {
 
 /// The text these bytes are.
 pub fn text_of_bytes(_bytes: List[u8]) -> Result[String, InvalidUtf8] {
-  count: s64 = int_word(_bytes.len())
+  count := int_word(_bytes.len())
   made := runtime_text_new(count)
   mut at: s64 = 0
   for byte in _bytes {
-    _ := runtime_store_byte(runtime_text_address(made), at, word_of(byte))
+    _ := runtime_store_byte(
+      address: runtime_text_address(made),
+      offset: at,
+      value: word_of(byte),
+    )
     at += 1
   }
   text: String = owned_of(made)
   bad := runtime_utf8_fault(made)
   if bad >= 0 {
-    Err(InvalidUtf8 { at: int_of(bad) })
+    InvalidUtf8 { at: int_of(bad) }
   } else {
-    Ok(text)
+    text
   }
 }
 
@@ -229,38 +272,47 @@ impl String {
   }
   /// The byte at an offset inside the text.
   pub fn byte_at(self, _offset: Int) -> u8 {
-    offset: s64 = int_word(_offset)
+    offset := int_word(_offset)
     if offset < 0 || offset >= length_of(self) {
       _ := runtime_fail(2)
     }
-    value_of(runtime_load_byte(bytes_of(self), offset))
+    value_of(runtime_load_byte(address: bytes_of(self), offset))
   }
   pub fn bytes(self) -> List[u8] {
     mut found: List[u8] = []
     mut at: s64 = 0
     while at < length_of(self) {
-      mut found.push(value_of(runtime_load_byte(bytes_of(self), at)))
+      mut found.push(
+        value_of(runtime_load_byte(address: bytes_of(self), offset: at)),
+      )
       at += 1
     }
     found
   }
   /// The bytes from `from` up to `to`.
-  pub fn slice(self, _from: Int, _to: Int) -> String {
-    from: s64 = int_word(_from)
-    to: s64 = int_word(_to)
-    if from < 0 || to < from || to > length_of(self) {
+  pub fn slice(self, from, to: Int) -> String {
+    from_ := int_word(from)
+    to_ := int_word(to)
+    if from_ < 0 || to_ < from_ || to_ > length_of(self) {
       _ := runtime_fail(3)
     }
-    part(self, from, to)
+    part(text: self, from: from_, to: to_)
   }
   pub fn contains(self, _part: String) -> Bool {
-    runtime_text_find(word_of(self), word_of(_part), 0) >= 0
+    runtime_text_find(text: word_of(self), part: word_of(_part), from: 0) >= 0
   }
   pub fn starts_with(self, _part: String) -> Bool {
-    length_of(_part) <= length_of(self) && part(self, 0, length_of(_part)) == _part
+    length_of(_part) <= length_of(self)
+      && part(text: self, from: 0, to: length_of(_part)) == _part
   }
   pub fn ends_with(self, _part: String) -> Bool {
-    length_of(_part) <= length_of(self) && part(self, length_of(self) - length_of(_part), length_of(self)) == _part
+    length_of(_part) <= length_of(self)
+      && part(
+        text: self,
+        from: length_of(self) - length_of(_part),
+        to: length_of(self),
+      )
+        == _part
   }
   /// The parts between each two `separator`s.
   pub fn split(self, _separator: String) -> List[String] {
@@ -269,36 +321,46 @@ impl String {
       mut parts.push(self)
       return parts
     }
-    mut from: s64 = 0
-    mut found := runtime_text_find(word_of(self), word_of(_separator), from)
+    mut from_: s64 = 0
+    mut found := runtime_text_find(
+      text: word_of(self),
+      part: word_of(_separator),
+      from: from_,
+    )
     while found >= 0 {
-      mut parts.push(part(self, from, found))
-      from = found + length_of(_separator)
-      found = runtime_text_find(word_of(self), word_of(_separator), from)
+      mut parts.push(part(text: self, from: from_, to: found))
+      from_ = found + length_of(_separator)
+      found = runtime_text_find(
+        text: word_of(self),
+        part: word_of(_separator),
+        from: from_,
+      )
     }
-    mut parts.push(part(self, from, length_of(self)))
+    mut parts.push(part(text: self, from: from_, to: length_of(self)))
     parts
   }
   /// Without the spaces, tabs and line ends around it.
   pub fn trimmed(self) -> String {
-    mut from: s64 = 0
-    mut to := length_of(self)
-    while from < to && is_space(runtime_load_byte(bytes_of(self), from)) {
-      from += 1
+    mut from_: s64 = 0
+    mut to_ := length_of(self)
+    while from_ < to_
+      && is_space(runtime_load_byte(address: bytes_of(self), offset: from_)) {
+      from_ += 1
     }
-    while to > from && is_space(runtime_load_byte(bytes_of(self), to - 1)) {
-      to -= 1
+    while to_ > from_
+      && is_space(runtime_load_byte(address: bytes_of(self), offset: to_ - 1)) {
+      to_ -= 1
     }
-    part(self, from, to)
+    part(text: self, from: from_, to: to_)
   }
   pub fn lowercase(self) -> String {
-    shifted(self, 65, 90, 32)
+    shifted(text: self, low: 65, high: 90, shift: 32)
   }
   pub fn uppercase(self) -> String {
-    shifted(self, 97, 122, -32)
+    shifted(text: self, low: 97, high: 122, shift: -32)
   }
-  pub fn replace(self, _old: String, _new: String) -> String {
-    join(self.split(_old), _new)
+  pub fn replace(self, old_, new: String) -> String {
+    join(parts: self.split(old_), separator: new)
   }
   /// The text `_count` times over.
   pub fn repeat(self, _count: Int) -> String {
@@ -306,16 +368,16 @@ impl String {
     for _ in 0.._count {
       mut parts.push(self)
     }
-    join(parts, "")
+    join(parts, separator: "")
   }
   /// -1, 0 or 1: the order of two texts by their bytes.
   pub fn compare(self, _other: String) -> Int {
-    int_of(runtime_text_compare(word_of(self), word_of(_other)))
+    int_of(runtime_text_compare(left: word_of(self), right: word_of(_other)))
   }
   /// The text of one code point.
   pub fn from_code_point(_point: Int) -> Option[String] {
-    point: s64 = int_word(_point)
-    if point < 0 || point > 1114111 || (point >= 55296 && point <= 57343) {
+    point := int_word(_point)
+    if point < 0 || point > 1114111 || point >= 55296 && point <= 57343 {
       return None
     }
     mut bytes: List[u8] = []
@@ -335,7 +397,7 @@ impl String {
       mut bytes.push(value_of(128 + point % 64))
     }
     match text_of_bytes(bytes) {
-      Ok(made) => Some(made),
+      Ok(made) => made,
       Err(_) => None,
     }
   }
@@ -344,7 +406,8 @@ impl String {
     count := length_of(self)
     mut at: s64 = 0
     mut negative := false
-    if count > 0 && runtime_load_byte(bytes_of(self), 0) == 45 {
+    if count > 0
+      && runtime_load_byte(address: bytes_of(self), offset: 0) == 45 {
       negative = true
       at = 1
     }
@@ -353,7 +416,7 @@ impl String {
     }
     mut total: s64 = 0
     while at < count {
-      digit := runtime_load_byte(bytes_of(self), at) - 48
+      digit := runtime_load_byte(address: bytes_of(self), offset: at) - 48
       if digit < 0 || digit > 9 {
         return None
       }
@@ -361,9 +424,9 @@ impl String {
       at += 1
     }
     if negative {
-      Some(int_of(-total))
+      int_of(-total)
     } else {
-      Some(int_of(total))
+      int_of(total)
     }
   }
 }
@@ -373,16 +436,24 @@ fn is_space(_byte: s64) -> Bool {
 }
 
 /// `text` with each byte from `low` to `high` moved by `shift`.
-fn shifted(_text: String, _low: s64, _high: s64, _shift: s64) -> String {
-  count := length_of(_text)
+fn shifted(text: String, low, high, shift: s64) -> String {
+  count := length_of(text)
   copy := runtime_text_new(count)
   mut at: s64 = 0
   while at < count {
-    byte := runtime_load_byte(bytes_of(_text), at)
-    if byte >= _low && byte <= _high {
-      _ := runtime_store_byte(runtime_text_address(copy), at, byte + _shift)
+    byte := runtime_load_byte(address: bytes_of(text), offset: at)
+    if byte >= low && byte <= high {
+      _ := runtime_store_byte(
+        address: runtime_text_address(copy),
+        offset: at,
+        value: byte + shift,
+      )
     } else {
-      _ := runtime_store_byte(runtime_text_address(copy), at, byte)
+      _ := runtime_store_byte(
+        address: runtime_text_address(copy),
+        offset: at,
+        value: byte,
+      )
     }
     at += 1
   }
@@ -391,75 +462,75 @@ fn shifted(_text: String, _low: s64, _high: s64, _shift: s64) -> String {
 
 impl Add for String {
   fn add(self, other: String) -> String {
-    joined_pair(self, other)
+    joined_pair(first: self, second: other)
   }
 }
 
 impl Ord for String {
   fn lt(self, other: String) -> Bool {
-    runtime_text_compare(word_of(self), word_of(other)) < 0
+    runtime_text_compare(left: word_of(self), right: word_of(other)) < 0
   }
   fn le(self, other: String) -> Bool {
-    runtime_text_compare(word_of(self), word_of(other)) <= 0
+    runtime_text_compare(left: word_of(self), right: word_of(other)) <= 0
   }
   fn gt(self, other: String) -> Bool {
-    runtime_text_compare(word_of(self), word_of(other)) > 0
+    runtime_text_compare(left: word_of(self), right: word_of(other)) > 0
   }
   fn ge(self, other: String) -> Bool {
-    runtime_text_compare(word_of(self), word_of(other)) >= 0
+    runtime_text_compare(left: word_of(self), right: word_of(other)) >= 0
   }
 }
 
 impl Display for Int {
   fn text(self) -> String {
-    owned_of(runtime_int_text(word_of(self)))
+    word_of(self) |> runtime_int_text |> owned_of
   }
 }
 
 impl Display for s8 {
   fn text(self) -> String {
-    owned_of(runtime_integer_text(word_of(self), 1))
+    owned_of(runtime_integer_text(value: word_of(self), signed: 1))
   }
 }
 
 impl Display for u8 {
   fn text(self) -> String {
-    owned_of(runtime_integer_text(word_of(self), 0))
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
   }
 }
 
 impl Display for s16 {
   fn text(self) -> String {
-    owned_of(runtime_integer_text(word_of(self), 1))
+    owned_of(runtime_integer_text(value: word_of(self), signed: 1))
   }
 }
 
 impl Display for u16 {
   fn text(self) -> String {
-    owned_of(runtime_integer_text(word_of(self), 0))
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
   }
 }
 
 impl Display for s32 {
   fn text(self) -> String {
-    owned_of(runtime_integer_text(word_of(self), 1))
+    owned_of(runtime_integer_text(value: word_of(self), signed: 1))
   }
 }
 
 impl Display for u32 {
   fn text(self) -> String {
-    owned_of(runtime_integer_text(word_of(self), 0))
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
   }
 }
 
 impl Display for s64 {
   fn text(self) -> String {
-    owned_of(runtime_integer_text(word_of(self), 1))
+    owned_of(runtime_integer_text(value: word_of(self), signed: 1))
   }
 }
 
 impl Display for u64 {
   fn text(self) -> String {
-    owned_of(runtime_integer_text(word_of(self), 0))
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
   }
 }

@@ -4,23 +4,23 @@
 pub type IntegerKind = { pub width: Int, pub signed: Int }
 
 /// The machine integer type core names `name`. `Int` is none: it has any size, and the runtime holds it its own way.
-pub fn integer_kind(_name: String) -> IntegerKind? {
+pub fn integer_kind(_name: String) -> Option[IntegerKind] {
   if _name == "s64" {
-    Some(IntegerKind { width: 64, signed: 1 })
+    IntegerKind { width: 64, signed: 1 }
   } else if _name == "u64" {
-    Some(IntegerKind { width: 64, signed: 0 })
+    IntegerKind { width: 64, signed: 0 }
   } else if _name == "s32" {
-    Some(IntegerKind { width: 32, signed: 1 })
+    IntegerKind { width: 32, signed: 1 }
   } else if _name == "u32" {
-    Some(IntegerKind { width: 32, signed: 0 })
+    IntegerKind { width: 32, signed: 0 }
   } else if _name == "s16" {
-    Some(IntegerKind { width: 16, signed: 1 })
+    IntegerKind { width: 16, signed: 1 }
   } else if _name == "u16" {
-    Some(IntegerKind { width: 16, signed: 0 })
+    IntegerKind { width: 16, signed: 0 }
   } else if _name == "s8" {
-    Some(IntegerKind { width: 8, signed: 1 })
+    IntegerKind { width: 8, signed: 1 }
   } else if _name == "u8" {
-    Some(IntegerKind { width: 8, signed: 0 })
+    IntegerKind { width: 8, signed: 0 }
   } else {
     None
   }
@@ -28,7 +28,11 @@ pub fn integer_kind(_name: String) -> IntegerKind? {
 
 pub type IntegerCall =
   /// A call of the runtime's `symbol` with the operands, swapped or not, then `constants`.
-  | RuntimeCall { pub symbol: String, pub swapped: Bool, pub constants: List[Int] }
+  | RuntimeCall {
+    pub symbol: String,
+    pub swapped: Bool,
+    pub constants: List[Int],
+  }
   /// The operand itself: a conversion every value fits.
   | SameWord
   /// A conversion that gives `Ok` of the operand when it fits the type, and `Err(OutOfRange)` otherwise.
@@ -36,36 +40,48 @@ pub type IntegerCall =
   /// A conversion from `Int` that gives `Ok` of the operand's word when it fits the type, and `Err(OutOfRange)` otherwise.
   | CheckedFromInt { pub width: Int, pub signed: Int }
 
-fn sized(_symbol: String, _kind: IntegerKind) -> IntegerCall? {
-  Some(RuntimeCall { symbol: _symbol, swapped: false, constants: [_kind.width, _kind.signed] })
+fn sized(symbol: String, kind: IntegerKind) -> Option[IntegerCall] {
+  RuntimeCall { symbol, swapped: false, constants: [kind.width, kind.signed] }
 }
 
-fn compared(_symbol: String, _swapped: Bool, _kind: IntegerKind) -> IntegerCall? {
-  Some(RuntimeCall { symbol: _symbol, swapped: _swapped, constants: [_kind.signed] })
+fn compared(
+  symbol: String,
+  swapped: Bool,
+  kind: IntegerKind,
+) -> Option[IntegerCall] {
+  RuntimeCall { symbol, swapped, constants: [kind.signed] }
 }
 
-fn plain(_symbol: String) -> IntegerCall? {
-  Some(RuntimeCall { symbol: _symbol, swapped: false, constants: [] })
+fn plain(_symbol: String) -> Option[IntegerCall] {
+  RuntimeCall { symbol: _symbol, swapped: false, constants: [] }
 }
 
 /// What the primitive named `name` lowers to, when it is one of the integers': `Add.s64.add`, `.u8.wrapping_add`, `Conversion.u8.s8.Result.convert`.
-pub fn integer_primitive(_name: String) -> IntegerCall? {
+pub fn integer_primitive(_name: String) -> Option[IntegerCall] {
   parts := _name.split(".")
   if parts.len() == 5 {
     if (parts.get(2) or "") == "Int" {
       source := integer_kind(parts.get(1) or "")?
-      return Some(RuntimeCall { symbol: "strata_int_from_word", swapped: false, constants: [source.signed] })
+      return RuntimeCall {
+        symbol: "strata_int_from_word",
+        swapped: false,
+        constants: [source.signed],
+      }
     }
     if (parts.get(1) or "") == "Int" {
       target := integer_kind(parts.get(2) or "")?
-      return Some(CheckedFromInt { width: target.width, signed: target.signed })
+      return CheckedFromInt { width: target.width, signed: target.signed }
     }
     from := integer_kind(parts.get(1) or "")?
     to := integer_kind(parts.get(2) or "")?
     return if (parts.get(3) or "") == "Result" {
-      Some(CheckedConversion { from_signed: from.signed, width: to.width, signed: to.signed })
+      CheckedConversion {
+        from_signed: from.signed,
+        width: to.width,
+        signed: to.signed,
+      }
     } else {
-      Some(SameWord)
+      SameWord
     }
   }
   if parts.len() != 3 {
@@ -77,31 +93,31 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
   }
   kind := integer_kind(parts.get(1) or "")?
   if method == "add" {
-    sized("strata_integer_add", kind)
+    sized(symbol: "strata_integer_add", kind)
   } else if method == "sub" {
-    sized("strata_integer_sub", kind)
+    sized(symbol: "strata_integer_sub", kind)
   } else if method == "mul" {
-    sized("strata_integer_mul", kind)
+    sized(symbol: "strata_integer_mul", kind)
   } else if method == "div" {
-    sized("strata_integer_div", kind)
+    sized(symbol: "strata_integer_div", kind)
   } else if method == "rem" {
-    sized("strata_integer_rem", kind)
+    sized(symbol: "strata_integer_rem", kind)
   } else if method == "pow" {
-    sized("strata_integer_pow", kind)
+    sized(symbol: "strata_integer_pow", kind)
   } else if method == "neg" {
-    sized("strata_integer_neg", kind)
+    sized(symbol: "strata_integer_neg", kind)
   } else if method == "shl" {
-    sized("strata_integer_shl", kind)
+    sized(symbol: "strata_integer_shl", kind)
   } else if method == "shr" {
-    sized("strata_integer_shr", kind)
+    sized(symbol: "strata_integer_shr", kind)
   } else if method == "abs" {
-    sized("strata_integer_abs", kind)
+    sized(symbol: "strata_integer_abs", kind)
   } else if method == "wrapping_add" {
-    sized("strata_integer_wrapping_add", kind)
+    sized(symbol: "strata_integer_wrapping_add", kind)
   } else if method == "wrapping_sub" {
-    sized("strata_integer_wrapping_sub", kind)
+    sized(symbol: "strata_integer_wrapping_sub", kind)
   } else if method == "wrapping_mul" {
-    sized("strata_integer_wrapping_mul", kind)
+    sized(symbol: "strata_integer_wrapping_mul", kind)
   } else if method == "bit_and" {
     plain("strata_integer_and")
   } else if method == "bit_or" {
@@ -111,28 +127,28 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
   } else if method == "eq" {
     plain("strata_equal_words")
   } else if method == "lt" {
-    compared("strata_integer_less", false, kind)
+    compared(symbol: "strata_integer_less", swapped: false, kind)
   } else if method == "le" {
-    compared("strata_integer_less_or_equal", false, kind)
+    compared(symbol: "strata_integer_less_or_equal", swapped: false, kind)
   } else if method == "gt" {
-    compared("strata_integer_less", true, kind)
+    compared(symbol: "strata_integer_less", swapped: true, kind)
   } else if method == "ge" {
-    compared("strata_integer_less_or_equal", true, kind)
+    compared(symbol: "strata_integer_less_or_equal", swapped: true, kind)
   } else if method == "min" {
-    compared("strata_integer_min", false, kind)
+    compared(symbol: "strata_integer_min", swapped: false, kind)
   } else if method == "max" {
-    compared("strata_integer_max", false, kind)
+    compared(symbol: "strata_integer_max", swapped: false, kind)
   } else {
     None
   }
 }
 
-fn swapped(_symbol: String) -> IntegerCall? {
-  Some(RuntimeCall { symbol: _symbol, swapped: true, constants: [] })
+fn swapped(_symbol: String) -> Option[IntegerCall] {
+  RuntimeCall { symbol: _symbol, swapped: true, constants: [] }
 }
 
 /// What a method of `Int` lowers to.
-fn int_primitive(_method: String) -> IntegerCall? {
+fn int_primitive(_method: String) -> Option[IntegerCall] {
   if _method == "add" {
     plain("strata_int_add")
   } else if _method == "sub" {

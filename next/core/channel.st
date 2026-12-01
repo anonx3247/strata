@@ -1,6 +1,15 @@
 //! Channels (SPEC.md 9.3, 12.8), over the runtime's channels.
 
-use runtime.{word_of, value_of, int_word, runtime_channel_new, runtime_channel_send, runtime_channel_receive, runtime_channel_received, runtime_sender_close}
+use runtime.{
+  word_of,
+  value_of,
+  int_word,
+  runtime_channel_new,
+  runtime_channel_send,
+  runtime_channel_receive,
+  runtime_channel_received,
+  runtime_sender_close,
+}
 
 /// The end of a channel that sends. It is a `Resource`: whoever holds one closes it.
 pub type Sender[T] = { channel: s64 }
@@ -27,10 +36,11 @@ pub fn channel[T](capacity: Natural = 0) -> (Sender[T], Receiver[T]) {
 impl[T] Sender[T] {
   /// Waits until the value is taken or there is room. `Err(NoReceiver)` once every copy of the receiver is gone.
   pub fn send(self, _value: T) -> Result[(), NoReceiver] {
-    if runtime_channel_send(self.channel, word_of(_value)) == 0 {
-      Ok(())
+    if runtime_channel_send(channel: self.channel, value: word_of(_value))
+      == 0 {
+      ()
     } else {
-      Err(NoReceiver)
+      NoReceiver
     }
   }
 }
@@ -61,7 +71,7 @@ impl[T] Iterator[T] for Receiver[T] {
 impl[T] Reply[T] {
   /// Gives the one answer. It takes the `Reply`: a second answer is a use after a move.
   pub fn send(self, _value: T) {
-    _ := runtime_channel_send(self.channel, word_of(_value))
+    _ := runtime_channel_send(channel: self.channel, value: word_of(_value))
     _ := runtime_sender_close(self.channel)
   }
 }

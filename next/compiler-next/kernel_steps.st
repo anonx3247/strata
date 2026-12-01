@@ -1,8 +1,68 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
-use kernel_core.{Term, Variable, Pi, Lambda, Apply, Constant, Inductive, Recursor, Reflexive, EqualRecursor, Integer, IntegerLiteral, IntegerChoose, Axiom, LessEqualTransitive, ChooseAtMost, ChooseAbove, add, Theorem, weak_head, infer, check, convertible, sort_of, spine, apply, pis, lambdas, lift, equal, less_equal, prove, constructor_count, constant_value, default_fuel, statement_of, proof_of, group_of, instantiate}
-use kernel_names.{NamedTerm, ForAll, Library, ProofError, Goal, resolve, show, failed, refused_goal, with_constant}
-use kernel_rewrite.{Rewrite, simplified, rewritten, rewrite_with, normalize, equality_sides, abstracted}
-use linear_arithmetic.{linear}
+
+use kernel_core.{
+  Term,
+  Variable,
+  Pi,
+  Lambda,
+  Apply,
+  Constant,
+  Inductive,
+  Recursor,
+  Reflexive,
+  EqualRecursor,
+  Integer,
+  IntegerLiteral,
+  IntegerChoose,
+  Axiom,
+  LessEqualTransitive,
+  ChooseAtMost,
+  ChooseAbove,
+  add,
+  Theorem,
+  weak_head,
+  infer,
+  check,
+  convertible,
+  sort_of,
+  spine,
+  apply,
+  pis,
+  lambdas,
+  lift,
+  equal,
+  less_equal,
+  prove,
+  constructor_count,
+  constant_value,
+  default_fuel,
+  statement_of,
+  proof_of,
+  group_of,
+  instantiate,
+}
+use kernel_names.{
+  NamedTerm,
+  ForAll,
+  Library,
+  ProofError,
+  Goal,
+  resolve,
+  show,
+  failed,
+  refused_goal,
+  with_constant,
+}
+use kernel_rewrite.{
+  Rewrite,
+  simplified,
+  rewritten,
+  rewrite_with,
+  normalize,
+  equality_sides,
+  abstracted,
+}
+use linear_arithmetic.linear
 
 /// One line of a proof.
 pub type Step =
@@ -25,7 +85,12 @@ pub type Step =
   /// A decision procedure.
   | Decide(Procedure)
   /// Splits on the `Bool` value `condition`: `name` is the hypothesis that it is `true` in the first proof and `false` in the second.
-  | Cases { pub condition: NamedTerm, pub name: String, pub holds_proof: List[Step], pub fails_proof: List[Step] }
+  | Cases {
+    pub condition: NamedTerm,
+    pub name: String,
+    pub holds_proof: List[Step],
+    pub fails_proof: List[Step],
+  }
   /// Takes the variable `subject` apart by its type's constructors, one arm per constructor. A recursive field brings its induction hypothesis.
   | Match { pub subject: String, pub arms: List[ProofArm] }
   /// Takes the value `subject` apart as `Match` does a variable: the goal is first stated for every value in its place.
@@ -35,7 +100,11 @@ pub type Step =
 pub type ProofArm = { pub names: List[String], pub proof: List[Step] }
 
 /// One link of a `Calc`: the relation to the value before, the next value, and the link's proof (none: `Auto`).
-pub type CalcLink = { pub relation: Relation, pub value: NamedTerm, pub proof: List[Step] }
+pub type CalcLink = {
+  pub relation: Relation,
+  pub value: NamedTerm,
+  pub proof: List[Step],
+}
 
 /// The relations a `Calc` chains.
 pub type Relation =
@@ -50,28 +119,37 @@ pub type Procedure =
   | Compute
   | Auto
 
-fn library_term(_library: Library, _name: String, _goal: Goal) -> Result[Term, ProofError] {
-  match _library.table.get(_name) {
-    Some(term) => Ok(term),
-    None => Err(failed(_library, "library", _goal, f"the base library has no `{_name}`")),
+fn library_term(
+  library: Library,
+  name: String,
+  goal: Goal,
+) -> Result[Term, ProofError] {
+  match library.table.get(name) {
+    Some(term) => term,
+    None => failed(
+      library,
+      step: "library",
+      goal,
+      reason: f"the base library has no `{name}`",
+    ),
   }
 }
 
 /// `goal` with one more hypothesis.
-fn extended(_goal: Goal, _name: String, _statement: Term) -> Goal {
+fn extended(goal: Goal, name: String, statement: Term) -> Goal {
   Goal {
-    context: _goal.context + [_statement],
-    names: _goal.names + [_name],
-    statement: lift(_goal.statement, 1, 0),
+    context: goal.context + [statement],
+    names: goal.names + [name],
+    statement: lift(term: goal.statement, amount: 1, cutoff: 0),
   }
 }
 
 /// The leading `Pi`s of `term`, at most `limit` of them, and what is under them.
-fn peeled(_term: Term, _limit: Int) -> (List[Term], Term) {
+fn peeled(term: Term, limit: Int) -> (List[Term], Term) {
   mut domains: List[Term] = []
-  mut body := _term
+  mut body := term
   mut going := true
-  while going && domains.len() < _limit {
+  while going && domains.len() < limit {
     match body {
       Pi { domain, body: inner } => {
         mut domains.push(domain)
@@ -109,62 +187,90 @@ fn binder_names(_named: NamedTerm) -> List[String] {
 }
 
 /// The proof of a goal that holds by evaluation: an equality whose sides are equal by definition, or `True`.
-fn computed(_library: Library, _goal: Goal, _step: String) -> Result[Term, ProofError] {
-  environment := _library.environment
-  reduced := weak_head(environment, _goal.statement, default_fuel) except error {
-    return Err(refused_goal(_library, _step, _goal, error))
-  }
+fn computed(
+  library: Library,
+  goal: Goal,
+  step: String,
+) -> Result[Term, ProofError] {
+  environment := library.environment
+  reduced := weak_head(
+    environment,
+    term: goal.statement,
+    fuel: default_fuel,
+  ) except error { return refused_goal(library, step, goal, error) }
   match equality_sides(reduced) {
     Some(sides) => {
-      same := convertible(environment, sides.1, sides.2, default_fuel) except error {
-        return Err(refused_goal(_library, _step, _goal, error))
-      }
+      same := convertible(
+        environment,
+        left: sides.1,
+        right: sides.2,
+        fuel: default_fuel,
+      ) except error { return refused_goal(library, step, goal, error) }
       if same {
-        Ok(apply(Reflexive(0), [sides.0, sides.1]))
+        apply(function: Reflexive(0), arguments: [sides.0, sides.1])
       } else {
-        Err(failed(_library, _step, _goal, "the two sides are not equal by evaluation"))
+        failed(
+          library,
+          step,
+          goal,
+          reason: "the two sides are not equal by evaluation",
+        )
       }
     },
     None => {
-      truth := library_term(_library, "True", _goal)!
+      truth := library_term(library, name: "True", goal)!
       if reduced == truth {
-        library_term(_library, "trivial", _goal)
+        library_term(library, name: "trivial", goal)
       } else {
-        Err(failed(_library, _step, _goal, "the goal is still open"))
+        failed(library, step, goal, reason: "the goal is still open")
       }
     },
   }
 }
 
 /// The term `named` stands for in `goal`'s scope, and its type.
-fn typed(_library: Library, _goal: Goal, _step: String, _named: NamedTerm) -> Result[(Term, Term), ProofError] {
-  term := resolve(_library, _goal.names, _named)!
-  match infer(_library.environment, _goal.context, term, default_fuel) {
-    Ok(statement) => Ok((term, statement)),
-    Err(error) => Err(refused_goal(_library, _step, _goal, error)),
+fn typed(
+  library: Library,
+  goal: Goal,
+  step: String,
+  named: NamedTerm,
+) -> Result[(Term, Term), ProofError] {
+  term := resolve(library, scope_: goal.names, named)!
+  match infer(
+    environment: library.environment,
+    context: goal.context,
+    term,
+    fuel: default_fuel,
+  ) {
+    Ok(statement) => (term, statement),
+    Err(error) => refused_goal(library, step, goal, error),
   }
 }
 
 /// The proof term of `goal` that `steps` build. The last step closes the goal; with none, the goal holds by evaluation.
-pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, ProofError] {
-  if _steps.len() == 0 {
-    return computed(_library, _goal, "the end of the proof")
+pub fn run(
+  library: Library,
+  goal: Goal,
+  steps: List[Step],
+) -> Result[Term, ProofError] {
+  if steps.len() == 0 {
+    return computed(library, goal, step: "the end of the proof")
   }
-  environment := _library.environment
-  rest := _steps.drop(1)
-  match _steps[0] {
+  environment := library.environment
+  rest := steps.drop(1)
+  match steps[0] {
     Simplify { laws, once_only } => {
-      facts := bool_facts(_library, _goal)
+      facts := bool_facts(library, goal)
       if facts.len() > 0 {
-        inner := run(_library, with_facts(_goal, facts), _steps)!
-        return Ok(using_facts(facts, inner))
+        inner := run(library, goal: with_facts(goal, facts), steps)!
+        return using_facts(facts, inner)
       }
       mut proofs: List[Term] = []
       for given_law in laws {
-        resolved := typed(_library, _goal, "simplify", given_law)!
+        resolved := typed(library, goal, step: "simplify", named: given_law)!
         mut proofs.push(resolved.0)
       }
-      result := simplified(_library, _goal, proofs, once_only)!
+      result := simplified(library, goal, laws: proofs, once_only)!
       mut statement := result.0
       mut rewrites := result.1
       mut rounds := 0
@@ -172,15 +278,29 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
       while deciding && rounds < 40 {
         deciding = false
         rounds += 1
-        match decided_choice(_library, Goal { ..._goal, statement }, statement) {
+        match decided_choice(
+          library,
+          goal: Goal { ...goal, statement },
+          term: statement,
+        ) {
           Some(equation) => {
-            level := sort_of(environment, _goal.context, _goal.statement, default_fuel) except error {
-              return Err(refused_goal(_library, "simplify", _goal, error))
+            level := sort_of(
+              environment,
+              context: goal.context,
+              term: goal.statement,
+              fuel: default_fuel,
+            ) except error {
+              return refused_goal(library, step: "simplify", goal, error)
             }
-            match rewrite_with(_library, _goal, statement, equation, level)! {
+            match rewrite_with(library, goal, statement, equation, level)! {
               Some(step) => {
                 mut rewrites.push(step.1)
-                again := simplified(_library, Goal { ..._goal, statement: step.0 }, proofs, once_only)!
+                again := simplified(
+                  library,
+                  goal: Goal { ...goal, statement: step.0 },
+                  laws: proofs,
+                  once_only,
+                )!
                 statement = again.0
                 rewrites += again.1
                 deciding = true
@@ -191,217 +311,395 @@ pub fn run(_library: Library, _goal: Goal, _steps: List[Step]) -> Result[Term, P
           None => {},
         }
       }
-      inner := run(_library, Goal { ..._goal, statement }, rest)!
-      symmetric := library_term(_library, "equal_symmetric", _goal)!
-      Ok(rewritten(rewrites, inner, symmetric))
+      inner := run(library, goal: Goal { ...goal, statement }, steps: rest)!
+      symmetric := library_term(library, name: "equal_symmetric", goal)!
+      rewritten(rewrites, proof: inner, symmetric)
     },
     Fact { name, proof } => {
-      resolved := typed(_library, _goal, "a fact", proof)!
+      resolved := typed(library, goal, step: "a fact", named: proof)!
       if rest.len() == 0 {
-        same := convertible(environment, resolved.1, _goal.statement, default_fuel) except error {
-          return Err(refused_goal(_library, "a fact", _goal, error))
+        same := convertible(
+          environment,
+          left: resolved.1,
+          right: goal.statement,
+          fuel: default_fuel,
+        ) except error {
+          return refused_goal(library, step: "a fact", goal, error)
         }
         if !same {
-          return Err(
-            failed(_library, "a fact", _goal, f"the fact states `{show(_library, _goal.names, resolved.1)}`, which is not the goal"),
+          return failed(
+            library,
+            step: "a fact",
+            goal,
+            reason: f"the fact states `{show(library, scope_: goal.names, term: resolved.1)}`, which is not the goal",
           )
         }
-        return Ok(resolved.0)
+        return resolved.0
       }
-      inner := run(_library, extended(_goal, name, resolved.1), rest)!
-      Ok(Apply { function: Lambda { domain: resolved.1, body: inner }, argument: resolved.0 })
+      inner := run(
+        library,
+        goal: extended(goal, name, statement: resolved.1),
+        steps: rest,
+      )!
+      Apply {
+        function: Lambda { domain: resolved.1, body: inner },
+        argument: resolved.0,
+      }
     },
     Unfold { functions } => {
-      mut statement := _goal.statement
+      mut statement := goal.statement
       for function in functions {
-        constant := library_term(_library, function, _goal)!
+        constant := library_term(library, name: function, goal)!
         match constant {
           Constant(id) => {
             value := constant_value(environment, id) except error {
-              return Err(refused_goal(_library, "unfold", _goal, error))
+              return refused_goal(library, step: "unfold", goal, error)
             }
             match value {
               Some(body) => {
-                statement = replaced(statement, constant, body)
+                statement = replaced(
+                  term: statement,
+                  target: constant,
+                  value: body,
+                )
               },
               None => {
-                return Err(failed(_library, "unfold", _goal, f"`{function}` has no body"))
+                return failed(
+                  library,
+                  step: "unfold",
+                  goal,
+                  reason: f"`{function}` has no body",
+                )
               },
             }
           },
           _ => {
-            return Err(failed(_library, "unfold", _goal, f"`{function}` is not a defined function"))
+            return failed(
+              library,
+              step: "unfold",
+              goal,
+              reason: f"`{function}` is not a defined function",
+            )
           },
         }
       }
-      run(_library, Goal { ..._goal, statement }, rest)
+      run(library, goal: Goal { ...goal, statement }, steps: rest)
     },
     Witness { value } => {
-      reduced := weak_head(environment, _goal.statement, default_fuel) except error {
-        return Err(refused_goal(_library, "witness", _goal, error))
+      reduced := weak_head(
+        environment,
+        term: goal.statement,
+        fuel: default_fuel,
+      ) except error {
+        return refused_goal(library, step: "witness", goal, error)
       }
       (head, arguments) := spine(reduced)
-      exists := library_term(_library, "Exists", _goal)!
+      exists := library_term(library, name: "Exists", goal)!
       if head != exists || arguments.len() != 2 {
-        return Err(failed(_library, "witness", _goal, "the goal is not an `Exists`"))
+        return failed(
+          library,
+          step: "witness",
+          goal,
+          reason: "the goal is not an `Exists`",
+        )
       }
-      given := resolve(_library, _goal.names, value)!
-      inner := run(_library, Goal { ..._goal, statement: Apply { function: arguments[1], argument: given } }, rest)!
-      witnessed := library_term(_library, "witnessed", _goal)!
-      Ok(apply(witnessed, [arguments[0], arguments[1], given, inner]))
+      given := resolve(library, scope_: goal.names, named: value)!
+      inner := run(
+        library,
+        goal: Goal {
+          ...goal,
+          statement: Apply { function: arguments[1], argument: given },
+        },
+        steps: rest,
+      )!
+      witnessed := library_term(library, name: "witnessed", goal)!
+      apply(
+        function: witnessed,
+        arguments: [arguments[0], arguments[1], given, inner],
+      )
     },
     Assume { name, condition } => {
-      reduced := weak_head(environment, _goal.statement, default_fuel) except error {
-        return Err(refused_goal(_library, "assume", _goal, error))
+      reduced := weak_head(
+        environment,
+        term: goal.statement,
+        fuel: default_fuel,
+      ) except error {
+        return refused_goal(library, step: "assume", goal, error)
       }
-      given := resolve(_library, _goal.names, condition)!
+      given := resolve(library, scope_: goal.names, named: condition)!
       match reduced {
         Pi { domain, body } => {
-          same := convertible(environment, domain, given, default_fuel) except error {
-            return Err(refused_goal(_library, "assume", _goal, error))
+          same := convertible(
+            environment,
+            left: domain,
+            right: given,
+            fuel: default_fuel,
+          ) except error {
+            return refused_goal(library, step: "assume", goal, error)
           }
           if !same {
-            return Err(failed(_library, "assume", _goal, "the goal's condition is another one"))
+            return failed(
+              library,
+              step: "assume",
+              goal,
+              reason: "the goal's condition is another one",
+            )
           }
           inner := run(
-            _library,
-            Goal { context: _goal.context + [domain], names: _goal.names + [name], statement: body },
-            rest,
+            library,
+            goal: Goal {
+              context: goal.context + [domain],
+              names: goal.names + [name],
+              statement: body,
+            },
+            steps: rest,
           )!
-          Ok(Lambda { domain, body: inner })
+          Lambda { domain, body: inner }
         },
-        _ => Err(failed(_library, "assume", _goal, "the goal has no condition to assume")),
+        _ => failed(
+          library,
+          step: "assume",
+          goal,
+          reason: "the goal has no condition to assume",
+        ),
       }
     },
-    Trust => Err(failed(_library, "assume", _goal, "a goal is trusted only in capability code; the kernel proves nothing by trust")),
+    Trust => failed(
+      library,
+      step: "assume",
+      goal,
+      reason: "a goal is trusted only in capability code; the kernel proves nothing by trust",
+    ),
     Lemma { name, statement, proof } => {
-      resolved := resolve(_library, _goal.names, statement)!
+      resolved := resolve(library, scope_: goal.names, named: statement)!
       lemma_proof := introduced(
-        _library,
-        Goal { ..._goal, statement: resolved },
-        binder_names(statement),
-        proof,
+        library,
+        goal: Goal { ...goal, statement: resolved },
+        binders: binder_names(statement),
+        steps: proof,
       )!
-      inner := run(_library, extended(_goal, name, resolved), rest)!
-      Ok(Apply { function: Lambda { domain: resolved, body: inner }, argument: lemma_proof })
+      inner := run(
+        library,
+        goal: extended(goal, name, statement: resolved),
+        steps: rest,
+      )!
+      Apply {
+        function: Lambda { domain: resolved, body: inner },
+        argument: lemma_proof,
+      }
     },
     Calc { first, links } => {
-      chain := chained(_library, _goal, first, links)!
+      chain := chained(library, goal, first, links)!
       if rest.len() == 0 {
-        same := convertible(environment, chain.1, _goal.statement, default_fuel) except error {
-          return Err(refused_goal(_library, "calc", _goal, error))
+        same := convertible(
+          environment,
+          left: chain.1,
+          right: goal.statement,
+          fuel: default_fuel,
+        ) except error {
+          return refused_goal(library, step: "calc", goal, error)
         }
         if !same {
-          return Err(
-            failed(_library, "calc", _goal, f"the chain gives `{show(_library, _goal.names, chain.1)}`, which is not the goal"),
+          return failed(
+            library,
+            step: "calc",
+            goal,
+            reason: f"the chain gives `{show(library, scope_: goal.names, term: chain.1)}`, which is not the goal",
           )
         }
-        return Ok(chain.0)
+        return chain.0
       }
-      inner := run(_library, extended(_goal, "_", chain.1), rest)!
-      Ok(Apply { function: Lambda { domain: chain.1, body: inner }, argument: chain.0 })
+      inner := run(
+        library,
+        goal: extended(goal, name: "_", statement: chain.1),
+        steps: rest,
+      )!
+      Apply {
+        function: Lambda { domain: chain.1, body: inner },
+        argument: chain.0,
+      }
     },
     Decide(procedure) => match procedure {
-      Compute => computed(_library, _goal, "compute"),
+      Compute => computed(library, goal, step: "compute"),
       Arithmetic => {
-        facts := bool_facts(_library, _goal)
+        facts := bool_facts(library, goal)
         if facts.len() > 0 {
-          inner := run(_library, with_facts(_goal, facts), _steps)!
-          return Ok(using_facts(facts, inner))
+          inner := run(library, goal: with_facts(goal, facts), steps)!
+          return using_facts(facts, inner)
         }
-        direct := linear(_library, _goal)
+        direct := linear(library, goal)
         if direct is Ok {
           return direct
         }
-        match alike(_library, _goal) {
-          Some(proof) => Ok(proof),
+        match alike(library, goal) {
+          Some(proof) => proof,
           None => direct,
         }
       },
-      Nonlinear => Err(failed(_library, "nonlinear", _goal, "the Z3 oracle is not connected to this kernel yet")),
-      Bits => Err(failed(_library, "bits", _goal, "the Z3 oracle is not connected to this kernel yet")),
+      Nonlinear => failed(
+        library,
+        step: "nonlinear",
+        goal,
+        reason: "the Z3 oracle is not connected to this kernel yet",
+      ),
+      Bits => failed(
+        library,
+        step: "bits",
+        goal,
+        reason: "the Z3 oracle is not connected to this kernel yet",
+      ),
       Auto => {
-        by_evaluation := computed(_library, _goal, "auto")
+        by_evaluation := computed(library, goal, step: "auto")
         if by_evaluation is Ok {
           return by_evaluation
         }
-        by_rewriting := run(_library, _goal, [Simplify { laws: [], once_only: false }])
+        by_rewriting := run(
+          library,
+          goal,
+          steps: [Simplify { laws: [], once_only: false }],
+        )
         if by_rewriting is Ok {
           return by_rewriting
         }
-        by_arithmetic := linear(_library, _goal)
+        by_arithmetic := linear(library, goal)
         if by_arithmetic is Ok {
           return by_arithmetic
         }
-        for index in 0.._goal.context.len() {
-          position := _goal.context.len() - 1 - index
-          by_cases := split_alike(_library, _goal, _goal.names[position], [Simplify { laws: [], once_only: false }])
+        for index in 0..goal.context.len() {
+          position := goal.context.len() - 1 - index
+          by_cases := split_alike(
+            library,
+            goal,
+            subject: goal.names[position],
+            steps: [Simplify { laws: [], once_only: false }],
+          )
           if by_cases is Ok {
             return by_cases
           }
         }
-        Err(failed(_library, "auto", _goal, "evaluation, rewriting with the hypotheses, linear arithmetic and one split of a variable all leave the goal open"))
+        failed(
+          library,
+          step: "auto",
+          goal,
+          reason: "evaluation, rewriting with the hypotheses, linear arithmetic and one split of a variable all leave the goal open",
+        )
       },
     },
-    Match { subject, arms } => split(_library, _goal, subject, arms),
+    Match { subject, arms } => split(library, goal, subject, arms),
     MatchValue { subject, arms } => {
-      resolved := typed(_library, _goal, "match", subject)!
-      normal_goal := normalize(environment, _goal.statement, 1000) except error {
-        return Err(refused_goal(_library, "match", _goal, error))
+      resolved := typed(library, goal, step: "match", named: subject)!
+      normal_goal := normalize(
+        environment,
+        term: goal.statement,
+        fuel: 1000,
+      ) except error {
+        return refused_goal(library, step: "match", goal, error)
       }
-      normal_subject := normalize(environment, resolved.0, 1000) except error {
-        return Err(refused_goal(_library, "match", _goal, error))
+      normal_subject := normalize(
+        environment,
+        term: resolved.0,
+        fuel: 1000,
+      ) except error {
+        return refused_goal(library, step: "match", goal, error)
       }
-      generalized := Pi { domain: resolved.1, body: abstracted(normal_goal, normal_subject, 0) }
-      name := f"matched.{_goal.context.len()}"
-      inner := introduced(_library, Goal { ..._goal, statement: generalized }, [name], [Match { subject: name, arms }])!
-      Ok(Apply { function: inner, argument: resolved.0 })
+      generalized := Pi {
+        domain: resolved.1,
+        body: abstracted(term: normal_goal, target: normal_subject, depth: 0),
+      }
+      name := f"matched.{goal.context.len()}"
+      inner := introduced(
+        library,
+        goal: Goal { ...goal, statement: generalized },
+        binders: [name],
+        steps: [Match { subject: name, arms }],
+      )!
+      Apply { function: inner, argument: resolved.0 }
     },
     Cases { condition, name, holds_proof, fails_proof } => {
-      resolved := typed(_library, _goal, "if", condition)!
-      bool := library_term(_library, "Bool", _goal)!
-      recursor := library_term(_library, "Bool.recursor", _goal)!
-      level := sort_of(environment, _goal.context, _goal.statement, default_fuel) except error {
-        return Err(refused_goal(_library, "if", _goal, error))
-      }
+      resolved := typed(library, goal, step: "if", named: condition)!
+      bool := library_term(library, name: "Bool", goal)!
+      recursor := library_term(library, name: "Bool.recursor", goal)!
+      level := sort_of(
+        environment,
+        context: goal.context,
+        term: goal.statement,
+        fuel: default_fuel,
+      ) except error { return refused_goal(library, step: "if", goal, error) }
       mut cases: List[Term] = []
       for value in ["true", "false"] {
-        constructor := library_term(_library, value, _goal)!
-        hypothesis := equal(0, bool, resolved.0, constructor)
-        steps := if value == "true" {
+        constructor := library_term(library, name: value, goal)!
+        hypothesis := equal(
+          level: 0,
+          carrier: bool,
+          left: resolved.0,
+          right: constructor,
+        )
+        steps_ := if value == "true" {
           holds_proof
         } else {
           fails_proof
         }
-        inner := run(_library, extended(_goal, name, hypothesis), steps)!
+        inner := run(
+          library,
+          goal: extended(goal, name, statement: hypothesis),
+          steps: steps_,
+        )!
         mut cases.push(Lambda { domain: hypothesis, body: inner })
       }
       motive := Lambda {
         domain: bool,
-        body: Pi { domain: equal(0, bool, lift(resolved.0, 1, 0), Variable(0)), body: lift(_goal.statement, 2, 0) },
+        body: Pi {
+          domain: equal(
+            level: 0,
+            carrier: bool,
+            left: lift(term: resolved.0, amount: 1, cutoff: 0),
+            right: Variable(0),
+          ),
+          body: lift(term: goal.statement, amount: 2, cutoff: 0),
+        },
       }
       leveled := match recursor {
         Recursor { inductive, .. } => Recursor { inductive, level },
         _ => recursor,
       }
-      Ok(apply(leveled, [motive, cases[0], cases[1], resolved.0, apply(Reflexive(0), [bool, resolved.0])]))
+      apply(
+        function: leveled,
+        arguments: [
+          motive,
+          cases[0],
+          cases[1],
+          resolved.0,
+          apply(function: Reflexive(0), arguments: [bool, resolved.0]),
+        ],
+      )
     },
   }
 }
 
 /// What the goal's `Bool` hypotheses say, one fact each: `Bool.and(x, y) == true` gives `x == true` and `y == true`, and a decided order of two integers its inequality. Gives each new fact's statement and proof in the goal's context.
-fn bool_facts(_library: Library, _goal: Goal) -> List[(Term, Term)] {
+fn bool_facts(library: Library, goal: Goal) -> List[(Term, Term)] {
   mut found: List[(Term, Term)] = []
-  size := _goal.context.len()
+  size := goal.context.len()
   for position in 0..size {
-    statement := lift(_goal.context[position], size - position, 0)
-    found += facts_of(_library, _goal, statement, Variable(size - 1 - position), 8)
+    statement := lift(
+      term: goal.context[position],
+      amount: size - position,
+      cutoff: 0,
+    )
+    found += facts_of(
+      library,
+      goal,
+      statement,
+      proof: Variable(size - 1 - position),
+      depth: 8,
+    )
   }
   mut fresh: List[(Term, Term)] = []
   for fact in found {
     mut known := false
     for position in 0..size {
-      if lift(_goal.context[position], size - position, 0) == fact.0 {
+      if lift(term: goal.context[position], amount: size - position, cutoff: 0)
+        == fact.0 {
         known = true
       }
     }
@@ -418,66 +716,100 @@ fn bool_facts(_library: Library, _goal: Goal) -> List[(Term, Term)] {
 }
 
 /// The facts `proof` of `statement` gives apart, `depth` levels down.
-fn facts_of(_library: Library, _goal: Goal, _statement: Term, _proof: Term, _depth: Int) -> List[(Term, Term)] {
-  if _depth <= 0 {
+fn facts_of(
+  library: Library,
+  goal: Goal,
+  statement, proof: Term,
+  depth: Int,
+) -> List[(Term, Term)] {
+  if depth <= 0 {
     return []
   }
-  table := _library.table
-  bool := table.get("Bool") or {
-    return []
-  }
-  truth := table.get("true") or {
-    return []
-  }
-  falsity := table.get("false") or {
-    return []
-  }
-  written := equality_sides(_statement) or {
-    return []
-  }
+  table := library.table
+  bool := table.get("Bool") or { return [] }
+  truth := table.get("true") or { return [] }
+  falsity := table.get("false") or { return [] }
+  written := equality_sides(statement) or { return [] }
   if written.0 != bool {
     return []
   }
-  normal := match normalize(_library.environment, _statement, 1000) {
+  normal := match normalize(
+    environment: library.environment,
+    term: statement,
+    fuel: 1000,
+  ) {
     Ok(term) => term,
     Err(_) => {
       return []
     },
   }
-  sides := equality_sides(normal) or {
-    return []
-  }
+  sides := equality_sides(normal) or { return [] }
   (head, arguments) := spine(sides.1)
   mut found: List[(Term, Term)] = []
   match head {
     Recursor { inductive, .. } => {
-      if Inductive(inductive) == bool && arguments.len() == 4 && arguments[2] == falsity && sides.2 == truth {
-        left := table.get("Bool.and_left") or {
-          return []
-        }
-        right := table.get("Bool.and_right") or {
-          return []
-        }
-        first := (equal(0, bool, arguments[3], truth), apply(left, [arguments[3], arguments[1], _proof]))
-        second := (equal(0, bool, arguments[1], truth), apply(right, [arguments[3], arguments[1], _proof]))
+      if Inductive(inductive) == bool
+        && arguments.len() == 4
+        && arguments[2] == falsity
+        && sides.2 == truth {
+        left := table.get("Bool.and_left") or { return [] }
+        right := table.get("Bool.and_right") or { return [] }
+        first := (
+          equal(level: 0, carrier: bool, left: arguments[3], right: truth),
+          apply(function: left, arguments: [arguments[3], arguments[1], proof]),
+        )
+        second := (
+          equal(level: 0, carrier: bool, left: arguments[1], right: truth),
+          apply(function: right, arguments: [arguments[3], arguments[1], proof]),
+        )
         mut found.push(first)
         mut found.push(second)
-        found += facts_of(_library, _goal, first.0, first.1, _depth - 1)
-        found += facts_of(_library, _goal, second.0, second.1, _depth - 1)
+        found += facts_of(
+          library,
+          goal,
+          statement: first.0,
+          proof: first.1,
+          depth: depth - 1,
+        )
+        found += facts_of(
+          library,
+          goal,
+          statement: second.0,
+          proof: second.1,
+          depth: depth - 1,
+        )
       }
     },
     IntegerChoose => {
-      if arguments.len() == 5 && arguments[0] == bool && arguments[3] == truth && arguments[4] == falsity {
+      if arguments.len() == 5
+        && arguments[0] == bool
+        && arguments[3] == truth
+        && arguments[4] == falsity {
         if sides.2 == truth {
-          gives := table.get("Integer.at_most_value_gives") or {
-            return []
-          }
-          mut found.push((less_equal(arguments[1], arguments[2]), apply(gives, [arguments[1], arguments[2], _proof])))
+          gives := table.get("Integer.at_most_value_gives") or { return [] }
+          mut found.push(
+            (
+              less_equal(left: arguments[1], right: arguments[2]),
+              apply(
+                function: gives,
+                arguments: [arguments[1], arguments[2], proof],
+              ),
+            ),
+          )
         } else if sides.2 == falsity {
-          denies := table.get("Integer.at_most_value_denies") or {
-            return []
-          }
-          mut found.push((less_equal(add(arguments[2], IntegerLiteral(1)), arguments[1]), apply(denies, [arguments[1], arguments[2], _proof])))
+          denies := table.get("Integer.at_most_value_denies") or { return [] }
+          mut found.push(
+            (
+              less_equal(
+                left: add(left: arguments[2], right: IntegerLiteral(1)),
+                right: arguments[1],
+              ),
+              apply(
+                function: denies,
+                arguments: [arguments[1], arguments[2], proof],
+              ),
+            ),
+          )
         }
       }
     },
@@ -487,94 +819,152 @@ fn facts_of(_library: Library, _goal: Goal, _statement: Term, _proof: Term, _dep
 }
 
 /// `goal` with `facts` as hypotheses after its own.
-fn with_facts(_goal: Goal, _facts: List[(Term, Term)]) -> Goal {
-  mut goal := _goal
-  for index in 0.._facts.len() {
-    goal = extended(goal, f"known.{_goal.context.len() + index}", lift(_facts[index].0, index, 0))
+fn with_facts(goal: Goal, facts: List[(Term, Term)]) -> Goal {
+  mut goal_ := goal
+  for index in 0..facts.len() {
+    goal_ = extended(
+      goal: goal_,
+      name: f"known.{goal.context.len() + index}",
+      statement: lift(term: facts[index].0, amount: index, cutoff: 0),
+    )
   }
-  goal
+  goal_
 }
 
 /// The proof of a goal from `inner`, the proof of the goal `with_facts` made.
-fn using_facts(_facts: List[(Term, Term)], _inner: Term) -> Term {
-  mut proof := _inner
-  for step in 0.._facts.len() {
-    index := _facts.len() - 1 - step
-    proof = Apply { function: Lambda { domain: lift(_facts[index].0, index, 0), body: proof }, argument: lift(_facts[index].1, index, 0) }
+fn using_facts(facts: List[(Term, Term)], inner: Term) -> Term {
+  mut proof := inner
+  for step in 0..facts.len() {
+    index := facts.len() - 1 - step
+    proof = Apply {
+      function: Lambda {
+        domain: lift(term: facts[index].0, amount: index, cutoff: 0),
+        body: proof,
+      },
+      argument: lift(term: facts[index].1, amount: index, cutoff: 0),
+    }
   }
   proof
 }
 
 /// The first choice between two integers in `term`, outside every binder, that linear arithmetic decides from the goal's hypotheses: the equation that replaces the choice by the value chosen.
-fn decided_choice(_library: Library, _goal: Goal, _term: Term) -> Option[Term] {
-  (head, arguments) := spine(_term)
+fn decided_choice(library: Library, goal: Goal, term: Term) -> Option[Term] {
+  (head, arguments) := spine(term)
   if head == IntegerChoose && arguments.len() >= 5 {
-    below := linear(_library, Goal { ..._goal, statement: less_equal(arguments[1], arguments[2]) })
+    below := linear(
+      library,
+      goal: Goal {
+        ...goal,
+        statement: less_equal(left: arguments[1], right: arguments[2]),
+      },
+    )
     match below {
       Ok(proof) => {
-        return Some(apply(Axiom(ChooseAtMost), arguments.take(5) + [proof]))
+        return apply(
+          function: Axiom(ChooseAtMost),
+          arguments: arguments.take(5) + [proof],
+        )
       },
       Err(_) => {},
     }
-    above := linear(_library, Goal { ..._goal, statement: less_equal(add(arguments[2], IntegerLiteral(1)), arguments[1]) })
+    above := linear(
+      library,
+      goal: Goal {
+        ...goal,
+        statement: less_equal(
+          left: add(left: arguments[2], right: IntegerLiteral(1)),
+          right: arguments[1],
+        ),
+      },
+    )
     match above {
       Ok(proof) => {
-        return Some(apply(Axiom(ChooseAbove), arguments.take(5) + [proof]))
+        return apply(
+          function: Axiom(ChooseAbove),
+          arguments: arguments.take(5) + [proof],
+        )
       },
       Err(_) => {},
     }
   }
-  match _term {
+  match term {
     Apply { function, argument } => {
-      inside := decided_choice(_library, _goal, function)
+      inside := decided_choice(library, goal, term: function)
       if inside is Some {
         return inside
       }
-      decided_choice(_library, _goal, argument)
+      decided_choice(library, goal, term: argument)
     },
     _ => None,
   }
 }
 
 /// Where two terms of one shape differ in integers: each pair of integers that must be equal for the terms to be. `None` when they differ elsewhere.
-fn differences(_library: Library, _goal: Goal, _left: Term, _right: Term, _found: List[(Term, Term)]) -> Option[List[(Term, Term)]] {
-  if _left == _right {
-    return Some(_found)
+fn differences(
+  library: Library,
+  goal: Goal,
+  left, right: Term,
+  found: List[(Term, Term)],
+) -> Option[List[(Term, Term)]] {
+  if left == right {
+    return found
   }
-  match infer(_library.environment, _goal.context, _left, default_fuel) {
+  match infer(
+    environment: library.environment,
+    context: goal.context,
+    term: left,
+    fuel: default_fuel,
+  ) {
     Ok(found_type) => {
       if found_type == Integer {
-        return Some(_found + [(_left, _right)])
+        return found + [(left, right)]
       }
     },
     Err(_) => {
       return None
     },
   }
-  (left_head, left_arguments) := spine(_left)
-  (right_head, right_arguments) := spine(_right)
-  if left_head != right_head || left_arguments.len() != right_arguments.len() || left_arguments.len() == 0 {
+  (left_head, left_arguments) := spine(left)
+  (right_head, right_arguments) := spine(right)
+  if left_head != right_head
+    || left_arguments.len() != right_arguments.len()
+    || left_arguments.len() == 0 {
     return None
   }
-  mut found := _found
+  mut found_ := found
   for index in 0..left_arguments.len() {
-    found = differences(_library, _goal, left_arguments[index], right_arguments[index], found)?
+    found_ = differences(
+      library,
+      goal,
+      left: left_arguments[index],
+      right: right_arguments[index],
+      found: found_,
+    )?
   }
-  Some(found)
+  found_
 }
 
 /// The proof of an equality of two values made alike, whose integers linear arithmetic proves equal one pair at a time.
-fn alike(_library: Library, _goal: Goal) -> Option[Term] {
-  environment := _library.environment
-  mut statement := match normalize(environment, _goal.statement, 1000) {
+fn alike(library: Library, goal: Goal) -> Option[Term] {
+  environment := library.environment
+  mut statement := match normalize(
+    environment,
+    term: goal.statement,
+    fuel: 1000,
+  ) {
     Ok(normal) => normal,
     Err(_) => {
       return None
     },
   }
   sides := equality_sides(statement)?
-  pairs := differences(_library, _goal, sides.1, sides.2, [])?
-  level := match sort_of(environment, _goal.context, _goal.statement, default_fuel) {
+  pairs := differences(library, goal, left: sides.1, right: sides.2, found: [])?
+  level := match sort_of(
+    environment,
+    context: goal.context,
+    term: goal.statement,
+    fuel: default_fuel,
+  ) {
     Ok(found) => found,
     Err(_) => {
       return None
@@ -582,13 +972,24 @@ fn alike(_library: Library, _goal: Goal) -> Option[Term] {
   }
   mut rewrites: List[Rewrite] = []
   for pair in pairs {
-    equation := match linear(_library, Goal { ..._goal, statement: equal(0, Integer, pair.0, pair.1) }) {
+    equation := match linear(
+      library,
+      goal: Goal {
+        ...goal,
+        statement: equal(
+          level: 0,
+          carrier: Integer,
+          left: pair.0,
+          right: pair.1,
+        ),
+      },
+    ) {
       Ok(proof) => proof,
       Err(_) => {
         return None
       },
     }
-    match rewrite_with(_library, _goal, statement, equation, level) {
+    match rewrite_with(library, goal, statement, equation, level) {
       Ok(Some(step)) => {
         statement = step.0
         mut rewrites.push(step.1)
@@ -596,126 +997,198 @@ fn alike(_library: Library, _goal: Goal) -> Option[Term] {
       _ => {},
     }
   }
-  inner := match computed(_library, Goal { ..._goal, statement }, "arithmetic") {
+  inner := match computed(
+    library,
+    goal: Goal { ...goal, statement },
+    step: "arithmetic",
+  ) {
     Ok(proof) => proof,
     Err(_) => {
       return None
     },
   }
-  symmetric := _library.table.get("equal_symmetric")?
-  Some(rewritten(rewrites, inner, symmetric))
+  symmetric := library.table.get("equal_symmetric")?
+  rewritten(rewrites, proof: inner, symmetric)
 }
 
 /// The proof of `goal` by cases on the variable `subject`, every case by the same `steps`.
-fn split_alike(_library: Library, _goal: Goal, _subject: String, _steps: List[Step]) -> Result[Term, ProofError] {
+fn split_alike(
+  library: Library,
+  goal: Goal,
+  subject: String,
+  steps: List[Step],
+) -> Result[Term, ProofError] {
   mut position := -1
-  for index in 0.._goal.names.len() {
-    if _goal.names[index] == _subject {
+  for index in 0..goal.names.len() {
+    if goal.names[index] == subject {
       position = index
     }
   }
   if position < 0 {
-    return Err(failed(_library, "match", _goal, f"no `{_subject}` is in scope"))
+    return failed(
+      library,
+      step: "match",
+      goal,
+      reason: f"no `{subject}` is in scope",
+    )
   }
-  reduced := weak_head(_library.environment, _goal.context[position], default_fuel) except error {
-    return Err(refused_goal(_library, "match", _goal, error))
-  }
+  reduced := weak_head(
+    environment: library.environment,
+    term: goal.context[position],
+    fuel: default_fuel,
+  ) except error { return refused_goal(library, step: "match", goal, error) }
   (head, _) := spine(reduced)
   match head {
     Inductive(id) => {
-      count := constructor_count(_library.environment, id) except error {
-        return Err(refused_goal(_library, "match", _goal, error))
+      count := constructor_count(
+        environment: library.environment,
+        id,
+      ) except error {
+        return refused_goal(library, step: "match", goal, error)
       }
       mut arms: List[ProofArm] = []
       for index in 0..count {
-        mut arms.push(ProofArm { names: [], proof: _steps })
+        mut arms.push(ProofArm { names: [], proof: steps })
       }
-      split(_library, _goal, _subject, arms)
+      split(library, goal, subject, arms)
     },
-    _ => Err(failed(_library, "match", _goal, f"`{_subject}` is not of an inductive type")),
+    _ => failed(
+      library,
+      step: "match",
+      goal,
+      reason: f"`{subject}` is not of an inductive type",
+    ),
   }
 }
 
 /// `term` with every `target` replaced by the closed term `value`.
-fn replaced(_term: Term, _target: Term, _value: Term) -> Term {
-  if _term == _target {
-    return _value
+fn replaced(term, target, value: Term) -> Term {
+  if term == target {
+    return value
   }
-  match _term {
-    Pi { domain, body } => Pi { domain: replaced(domain, _target, _value), body: replaced(body, _target, _value) },
-    Lambda { domain, body } => Lambda { domain: replaced(domain, _target, _value), body: replaced(body, _target, _value) },
-    Apply { function, argument } => Apply { function: replaced(function, _target, _value), argument: replaced(argument, _target, _value) },
-    _ => _term,
+  match term {
+    Pi { domain, body } => Pi {
+      domain: replaced(term: domain, target, value),
+      body: replaced(term: body, target, value),
+    },
+    Lambda { domain, body } => Lambda {
+      domain: replaced(term: domain, target, value),
+      body: replaced(term: body, target, value),
+    },
+    Apply { function, argument } => Apply {
+      function: replaced(term: function, target, value),
+      argument: replaced(term: argument, target, value),
+    },
+    _ => term,
   }
 }
 
 /// The proof of `goal` whose leading binders become variables and hypotheses, named by `binders`, before `steps` run.
-fn introduced(_library: Library, _goal: Goal, _binders: List[String], _steps: List[Step]) -> Result[Term, ProofError] {
-  (domains, body) := peeled(_goal.statement, _binders.len())
+fn introduced(
+  library: Library,
+  goal: Goal,
+  binders: List[String],
+  steps: List[Step],
+) -> Result[Term, ProofError] {
+  (domains, body) := peeled(term: goal.statement, limit: binders.len())
   inner := run(
-    _library,
-    Goal { context: _goal.context + domains, names: _goal.names + _binders.take(domains.len()), statement: body },
-    _steps,
+    library,
+    goal: Goal {
+      context: goal.context + domains,
+      names: goal.names + binders.take(domains.len()),
+      statement: body,
+    },
+    steps,
   )!
-  Ok(lambdas(domains, inner))
+  lambdas(domains, body: inner)
 }
 
 /// `names` cut or filled with `_` to `count` names.
-fn padded(_names: List[String], _count: Int) -> List[String] {
-  mut result := _names.take(_count)
-  while result.len() < _count {
+fn padded(names: List[String], count: Int) -> List[String] {
+  mut result := names.take(count)
+  while result.len() < count {
     mut result.push("_")
   }
   result
 }
 
 /// The proof of `goal` by cases on the variable `subject`: the recursor of its type, at the motive that takes the variable and every hypothesis after it, with one case per arm.
-fn split(_library: Library, _goal: Goal, _subject: String, _arms: List[ProofArm]) -> Result[Term, ProofError] {
-  environment := _library.environment
-  size := _goal.context.len()
+fn split(
+  library: Library,
+  goal: Goal,
+  subject: String,
+  arms: List[ProofArm],
+) -> Result[Term, ProofError] {
+  environment := library.environment
+  size := goal.context.len()
   mut position := -1
   for index in 0..size {
-    if _goal.names[index] == _subject {
+    if goal.names[index] == subject {
       position = index
     }
   }
   if position < 0 {
-    return Err(failed(_library, "match", _goal, f"no `{_subject}` is in scope"))
+    return failed(
+      library,
+      step: "match",
+      goal,
+      reason: f"no `{subject}` is in scope",
+    )
   }
-  outer := _goal.context.take(position)
-  outer_names := _goal.names.take(position)
-  subject_type := _goal.context[position]
-  later := _goal.context.drop(position + 1)
-  later_names := _goal.names.drop(position + 1)
-  reduced := weak_head(environment, subject_type, default_fuel) except error {
-    return Err(refused_goal(_library, "match", _goal, error))
-  }
+  outer := goal.context.take(position)
+  outer_names := goal.names.take(position)
+  subject_type := goal.context[position]
+  later := goal.context.drop(position + 1)
+  later_names := goal.names.drop(position + 1)
+  reduced := weak_head(
+    environment,
+    term: subject_type,
+    fuel: default_fuel,
+  ) except error { return refused_goal(library, step: "match", goal, error) }
   (head, parameters) := spine(reduced)
   match head {
     Inductive(id) => {
       count := constructor_count(environment, id) except error {
-        return Err(refused_goal(_library, "match", _goal, error))
+        return refused_goal(library, step: "match", goal, error)
       }
-      if _arms.len() != count {
-        return Err(failed(_library, "match", _goal, f"`{_subject}`'s type has {count} constructors, and the match has {_arms.len()} arms"))
+      if arms.len() != count {
+        return failed(
+          library,
+          step: "match",
+          goal,
+          reason: f"`{subject}`'s type has {count} constructors, and the match has {arms.len()} arms",
+        )
       }
-      motive_body := pis(later, _goal.statement)
-      level := sort_of(environment, outer + [subject_type], motive_body, default_fuel) except error {
-        return Err(refused_goal(_library, "match", _goal, error))
+      motive_body := pis(domains: later, body: goal.statement)
+      level := sort_of(
+        environment,
+        context: outer + [subject_type],
+        term: motive_body,
+        fuel: default_fuel,
+      ) except error {
+        return refused_goal(library, step: "match", goal, error)
       }
       group := group_of(environment, id) except error {
-        return Err(refused_goal(_library, "match", _goal, error))
+        return refused_goal(library, step: "match", goal, error)
       }
-      truth := library_term(_library, "True", _goal)!
-      trivially := library_term(_library, "trivial", _goal)!
-      mut recursor := apply(Recursor { inductive: id, level }, parameters)
-      mut remaining := infer(environment, [], Recursor { inductive: id, level }, default_fuel) except error {
-        return Err(refused_goal(_library, "match", _goal, error))
+      truth := library_term(library, name: "True", goal)!
+      trivially := library_term(library, name: "trivial", goal)!
+      mut recursor := apply(
+        function: Recursor { inductive: id, level },
+        arguments: parameters,
+      )
+      mut remaining := infer(
+        environment,
+        context: [],
+        term: Recursor { inductive: id, level },
+        fuel: default_fuel,
+      ) except error {
+        return refused_goal(library, step: "match", goal, error)
       }
       for parameter in parameters {
         match remaining {
           Pi { body, .. } => {
-            remaining = instantiate(body, parameter, 0)
+            remaining = instantiate(body, value: parameter, depth: 0)
           },
           _ => {},
         }
@@ -723,86 +1196,133 @@ fn split(_library: Library, _goal: Goal, _subject: String, _arms: List[ProofArm]
       for member in 0..group.1 {
         match remaining {
           Pi { domain: motive_type, body } => {
-            given := if group.0 + member == id {
+            given: Term = if group.0 + member == id {
               Lambda { domain: subject_type, body: motive_body }
             } else {
               match motive_type {
-                Pi { domain: carrier, .. } => Lambda { domain: carrier, body: truth },
+                Pi { domain: carrier, .. } => Lambda {
+                  domain: carrier,
+                  body: truth,
+                },
                 _ => truth,
               }
             }
-            remaining = instantiate(body, given, 0)
+            remaining = instantiate(body, value: given, depth: 0)
             recursor = Apply { function: recursor, argument: given }
           },
           _ => {
-            return Err(failed(_library, "match", _goal, "the recursor takes no motive here"))
+            return failed(
+              library,
+              step: "match",
+              goal,
+              reason: "the recursor takes no motive here",
+            )
           },
         }
       }
       for member in 0..group.1 {
         own := group.0 + member == id
-        cases := constructor_count(environment, group.0 + member) except error {
-          return Err(refused_goal(_library, "match", _goal, error))
+        cases := constructor_count(
+          environment,
+          id: group.0 + member,
+        ) except error {
+          return refused_goal(library, step: "match", goal, error)
         }
         for index in 0..cases {
           match remaining {
             Pi { domain, body } => {
-              (binders, conclusion) := peeled(domain, 1000000)
-              mut built := lambdas(binders, trivially)
+              (binders, conclusion) := peeled(term: domain, limit: 1000000)
+              mut built := lambdas(domains: binders, body: trivially)
               if own {
-                names := padded(_arms[index].names, binders.len())
-                opened := weak_head(environment, conclusion, default_fuel) except error {
-                  return Err(refused_goal(_library, "match", _goal, error))
+                names := padded(names: arms[index].names, count: binders.len())
+                opened := weak_head(
+                  environment,
+                  term: conclusion,
+                  fuel: default_fuel,
+                ) except error {
+                  return refused_goal(library, step: "match", goal, error)
                 }
-                (later_binders, statement) := peeled(opened, later.len())
+                (later_binders, statement) := peeled(
+                  term: opened,
+                  limit: later.len(),
+                )
                 arm_goal := Goal {
                   context: outer + binders + later_binders,
                   names: outer_names + names + later_names,
                   statement,
                 }
-                arm_proof := run(_library, arm_goal, _arms[index].proof)!
-                built = lambdas(binders + later_binders, arm_proof)
+                arm_proof := run(
+                  library,
+                  goal: arm_goal,
+                  steps: arms[index].proof,
+                )!
+                built = lambdas(
+                  domains: binders + later_binders,
+                  body: arm_proof,
+                )
               }
-              remaining = instantiate(body, built, 0)
+              remaining = instantiate(body, value: built, depth: 0)
               recursor = Apply { function: recursor, argument: built }
             },
             _ => {
-              return Err(failed(_library, "match", _goal, "the recursor takes no case here"))
+              return failed(
+                library,
+                step: "match",
+                goal,
+                reason: "the recursor takes no case here",
+              )
             },
           }
         }
       }
-      mut result := lift(recursor, size - position, 0)
+      mut result := lift(term: recursor, amount: size - position, cutoff: 0)
       for index in position..size {
-        result = Apply { function: result, argument: Variable(size - 1 - index) }
+        result = Apply {
+          function: result,
+          argument: Variable(size - 1 - index),
+        }
       }
-      Ok(result)
+      result
     },
-    _ => Err(failed(_library, "match", _goal, f"`{_subject}` is not of an inductive type")),
+    _ => failed(
+      library,
+      step: "match",
+      goal,
+      reason: f"`{subject}` is not of an inductive type",
+    ),
   }
 }
 
 /// The proof and the statement of a chain: `first`, related to each link's value in turn.
-fn chained(_library: Library, _goal: Goal, _first: NamedTerm, _links: List[CalcLink]) -> Result[(Term, Term), ProofError] {
-  start := typed(_library, _goal, "calc", _first)!
+fn chained(
+  library: Library,
+  goal: Goal,
+  first: NamedTerm,
+  links: List[CalcLink],
+) -> Result[(Term, Term), ProofError] {
+  start := typed(library, goal, step: "calc", named: first)!
   carrier := start.1
-  symmetric := library_term(_library, "equal_symmetric", _goal)!
-  transitive := library_term(_library, "equal_transitive", _goal)!
+  symmetric := library_term(library, name: "equal_symmetric", goal)!
+  transitive := library_term(library, name: "equal_transitive", goal)!
   mut previous := start.0
-  mut proof := apply(Reflexive(0), [carrier, start.0])
+  mut proof := apply(function: Reflexive(0), arguments: [carrier, start.0])
   mut strict := false
-  for link in _links {
-    value := resolve(_library, _goal.names, link.value)!
+  for link in links {
+    value := resolve(library, scope_: goal.names, named: link.value)!
     link_statement := match link.relation {
-      IsEqual => equal(0, carrier, previous, value),
-      IsLessEqual => less_equal(previous, value),
+      IsEqual => equal(level: 0, carrier, left: previous, right: value),
+      IsLessEqual => less_equal(left: previous, right: value),
     }
-    steps := if link.proof.len() == 0 {
+    steps: List[Step] = if link.proof.len() == 0 {
       [Decide(Auto)]
     } else {
       link.proof
     }
-    link_proof := run(_library, Goal { ..._goal, statement: link_statement }, steps)!
+    link_proof := run(
+      library,
+      goal: Goal { ...goal, statement: link_statement },
+      steps,
+    )!
     match link.relation {
       IsEqual => {
         if strict {
@@ -810,30 +1330,65 @@ fn chained(_library: Library, _goal: Goal, _first: NamedTerm, _links: List[CalcL
           motive := Lambda {
             domain: Integer,
             body: Lambda {
-              domain: equal(0, Integer, lift(previous, 1, 0), Variable(0)),
-              body: less_equal(lift(start.0, 2, 0), Variable(1)),
+              domain: equal(
+                level: 0,
+                carrier: Integer,
+                left: lift(term: previous, amount: 1, cutoff: 0),
+                right: Variable(0),
+              ),
+              body: less_equal(
+                left: lift(term: start.0, amount: 2, cutoff: 0),
+                right: Variable(1),
+              ),
             },
           }
-          proof = apply(EqualRecursor { level: 0, motive_level: 0 }, [Integer, previous, motive, proof, value, link_proof])
+          proof = apply(
+            function: EqualRecursor { level: 0, motive_level: 0 },
+            arguments: [Integer, previous, motive, proof, value, link_proof],
+          )
         } else {
-          proof = apply(transitive, [carrier, start.0, previous, value, proof, link_proof])
+          proof = apply(
+            function: transitive,
+            arguments: [carrier, start.0, previous, value, proof, link_proof],
+          )
         }
       },
       IsLessEqual => {
         if strict {
-          proof = apply(Axiom(LessEqualTransitive), [start.0, previous, value, proof, link_proof])
+          proof = apply(
+            function: Axiom(LessEqualTransitive),
+            arguments: [start.0, previous, value, proof, link_proof],
+          )
         } else {
           // start == previous and previous <= value
           motive := Lambda {
             domain: Integer,
             body: Lambda {
-              domain: equal(0, Integer, lift(previous, 1, 0), Variable(0)),
-              body: less_equal(Variable(1), lift(value, 2, 0)),
+              domain: equal(
+                level: 0,
+                carrier: Integer,
+                left: lift(term: previous, amount: 1, cutoff: 0),
+                right: Variable(0),
+              ),
+              body: less_equal(
+                left: Variable(1),
+                right: lift(term: value, amount: 2, cutoff: 0),
+              ),
             },
           }
           proof = apply(
-            EqualRecursor { level: 0, motive_level: 0 },
-            [Integer, previous, motive, link_proof, start.0, apply(symmetric, [Integer, start.0, previous, proof])],
+            function: EqualRecursor { level: 0, motive_level: 0 },
+            arguments: [
+              Integer,
+              previous,
+              motive,
+              link_proof,
+              start.0,
+              apply(
+                function: symmetric,
+                arguments: [Integer, start.0, previous, proof],
+              ),
+            ],
           )
           strict = true
         }
@@ -842,44 +1397,89 @@ fn chained(_library: Library, _goal: Goal, _first: NamedTerm, _links: List[CalcL
     previous = value
   }
   if strict {
-    Ok((proof, less_equal(start.0, previous)))
+    (proof, less_equal(left: start.0, right: previous))
   } else {
-    Ok((proof, equal(0, carrier, start.0, previous)))
+    (proof, equal(level: 0, carrier, left: start.0, right: previous))
   }
 }
 
 /// The library with the law `name`: `statement`, proven by `steps` with its leading binders as the variables and hypotheses, checked by `kernel_core.prove`, and added as a constant by `define`. Gives the theorem too.
-pub fn proven(_library: Library, _name: String, _statement: NamedTerm, _steps: List[Step]) -> Result[(Library, Theorem), ProofError] {
-  statement := resolve(_library, [], _statement)!
-  whole := Goal { context: [], names: [], statement }
-  proof := introduced(_library, whole, binder_names(_statement), _steps)!
-  match prove(_library.environment, statement, proof) {
+pub fn proven(
+  library: Library,
+  name: String,
+  statement: NamedTerm,
+  steps: List[Step],
+) -> Result[(Library, Theorem), ProofError] {
+  statement_ := resolve(library, scope_: [], named: statement)!
+  whole := Goal { context: [], names: [], statement: statement_ }
+  proof := introduced(
+    library,
+    goal: whole,
+    binders: binder_names(statement),
+    steps,
+  )!
+  match prove(environment: library.environment, statement: statement_, proof) {
     Ok(theorem) => {
-      library := with_constant(_library, _name, statement_of(theorem), proof_of(theorem))!
-      Ok((library, theorem))
+      library_ := with_constant(
+        library,
+        name,
+        statement: statement_of(theorem),
+        value: proof_of(theorem),
+      )!
+      (library_, theorem)
     },
-    Err(error) => Err(refused_goal(_library, f"the kernel's check of {_name}", whole, error)),
+    Err(error) => refused_goal(
+      library,
+      step: f"the kernel's check of {name}",
+      goal: whole,
+      error,
+    ),
   }
 }
 
 /// A law `proven` gives is one `kernel_core.prove` gives for the same statement: no step makes a theorem of its own.
-law steps_agree_with_kernel(library, larger: Library, name: String, statement: NamedTerm, steps: List[Step], theorem: Theorem, resolved: Term)
-  requires proven(library, name, statement, steps) == Ok((larger, theorem)) && resolve(library, [], statement) == Ok(resolved)
+law steps_agree_with_kernel(
+  library, larger: Library,
+  name: String,
+  statement: NamedTerm,
+  steps: List[Step],
+  theorem: Theorem,
+  resolved: Term,
+)
+  requires proven(library, name, statement, steps) == Ok((larger, theorem))
+    && resolve(library, scope_: [], named: statement) == Ok(resolved)
   holds statement_of(theorem) == resolved
-    && prove(library.environment, resolved, proof_of(theorem)) == Ok(theorem)
+    && prove(
+      environment: library.environment,
+      statement: resolved,
+      proof: proof_of(theorem),
+    )
+      == Ok(theorem)
 
 /// A proof term `run` gives is checked before it counts: where `proven` succeeds, the kernel accepts the term for the statement.
-law run_is_checked(library, larger: Library, name: String, statement: NamedTerm, steps: List[Step], theorem: Theorem)
+law run_is_checked(
+  library, larger: Library,
+  name: String,
+  statement: NamedTerm,
+  steps: List[Step],
+  theorem: Theorem,
+)
   requires proven(library, name, statement, steps) == Ok((larger, theorem))
-  holds check(library.environment, [], proof_of(theorem), statement_of(theorem), default_fuel) is Ok
+  holds check(
+    environment: library.environment,
+    context: [],
+    term: proof_of(theorem),
+    expected: statement_of(theorem),
+    fuel: default_fuel,
+  ) is Ok
 
 /// The steps by name, for a module that also reads the stored tree's proof statements of the same names.
-pub fn step_simplify(_laws: List[NamedTerm], _once_only: Bool) -> Step {
-  Simplify { laws: _laws, once_only: _once_only }
+pub fn step_simplify(laws: List[NamedTerm], once_only: Bool) -> Step {
+  Simplify { laws, once_only }
 }
 
-pub fn step_fact(_name: String, _proof: NamedTerm) -> Step {
-  Fact { name: _name, proof: _proof }
+pub fn step_fact(name: String, proof: NamedTerm) -> Step {
+  Fact { name, proof }
 }
 
 pub fn step_unfold(_functions: List[String]) -> Step {
@@ -890,24 +1490,32 @@ pub fn step_witness(_value: NamedTerm) -> Step {
   Witness { value: _value }
 }
 
-pub fn step_assume(_name: String, _condition: NamedTerm) -> Step {
-  Assume { name: _name, condition: _condition }
+pub fn step_assume(name: String, condition: NamedTerm) -> Step {
+  Assume { name, condition }
 }
 
-pub fn step_lemma(_name: String, _statement: NamedTerm, _proof: List[Step]) -> Step {
-  Lemma { name: _name, statement: _statement, proof: _proof }
+pub fn step_lemma(
+  name: String,
+  statement: NamedTerm,
+  proof: List[Step],
+) -> Step {
+  Lemma { name, statement, proof }
 }
 
-pub fn step_calc(_first: NamedTerm, _links: List[CalcLink]) -> Step {
-  Calc { first: _first, links: _links }
+pub fn step_calc(first: NamedTerm, links: List[CalcLink]) -> Step {
+  Calc { first, links }
 }
 
 /// A link of a chain: `==` when `is_equal`, else `<=`.
-pub fn calc_link(_is_equal: Bool, _value: NamedTerm, _proof: List[Step]) -> CalcLink {
-  if _is_equal {
-    CalcLink { relation: IsEqual, value: _value, proof: _proof }
+pub fn calc_link(
+  is_equal: Bool,
+  value: NamedTerm,
+  proof: List[Step],
+) -> CalcLink {
+  if is_equal {
+    CalcLink { relation: IsEqual, value, proof }
   } else {
-    CalcLink { relation: IsLessEqual, value: _value, proof: _proof }
+    CalcLink { relation: IsLessEqual, value, proof }
   }
 }
 
@@ -926,18 +1534,22 @@ pub fn step_decide(_procedure: Int) -> Step {
   }
 }
 
-pub fn step_match(_subject: String, _arms: List[ProofArm]) -> Step {
-  Match { subject: _subject, arms: _arms }
+pub fn step_match(subject: String, arms: List[ProofArm]) -> Step {
+  Match { subject, arms }
 }
 
-pub fn step_match_value(_subject: NamedTerm, _arms: List[ProofArm]) -> Step {
-  MatchValue { subject: _subject, arms: _arms }
+pub fn step_match_value(subject: NamedTerm, arms: List[ProofArm]) -> Step {
+  MatchValue { subject, arms }
 }
 
-pub fn step_arm(_names: List[String], _proof: List[Step]) -> ProofArm {
-  ProofArm { names: _names, proof: _proof }
+pub fn step_arm(names: List[String], proof: List[Step]) -> ProofArm {
+  ProofArm { names, proof }
 }
 
-pub fn step_cases(_condition: NamedTerm, _name: String, _holds_proof: List[Step], _fails_proof: List[Step]) -> Step {
-  Cases { condition: _condition, name: _name, holds_proof: _holds_proof, fails_proof: _fails_proof }
+pub fn step_cases(
+  condition: NamedTerm,
+  name: String,
+  holds_proof, fails_proof: List[Step],
+) -> Step {
+  Cases { condition, name, holds_proof, fails_proof }
 }

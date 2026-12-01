@@ -1,7 +1,6 @@
 //! The lexer of SPEC.md section 1: a text's tokens, and the printer that writes tokens back as text.
 
 use core.interim.{list_folder, read_bytes}
-
 use token.{
   Token,
   TokenKind,
@@ -25,11 +24,13 @@ use token.{
   StringToken,
   WildcardToken,
 }
-
 use tree.{LiteralNumber, Large, Small}
 
 /// A place in a text for messages: both from 1, the column in code points.
-pub type LineColumn = { pub line: Int where it >= 1, pub column: Int where it >= 1 }
+pub type LineColumn = {
+  pub line: Int where it >= 1,
+  pub column: Int where it >= 1,
+}
 
 /// A code point read from a text and the bytes it took. `code` is -1 for
 /// bytes that are no UTF-8 sequence.
@@ -46,11 +47,10 @@ pub type Scan = {
   pub starts: List[Int],
   pub ends: List[Int],
   pub end: Int,
-}
-  where len(it.ends) == len(it.starts)
-    && len(it.tokens) == len(it.starts)
-    && all(0..len(it.starts), i -> it.starts[i] <= it.ends[i])
-    && all(1..len(it.starts), i -> it.ends[i - 1] <= it.starts[i])
+} where it.ends.len() == it.starts.len()
+  && it.tokens.len() == it.starts.len()
+  && (0..it.starts.len()).all(i -> it.starts[i] <= it.ends[i])
+  && (1..it.starts.len()).all(i -> it.ends[i - 1] <= it.starts[i])
 
 /// A run of digits, each as its value, and the offset after the run.
 type Digits = { values: List[Int], end: Int }
@@ -59,25 +59,24 @@ type Digits = { values: List[Int], end: Int }
 type Division = { quotient: List[Int], remainder: Int }
 
 /// A value from 0 to 15.
-pub type HexDigit = Int
-  where it >= 0 && it < 16
+pub type HexDigit = Int where it >= 0 && it < 16
 
 /// A run of an f-string's text, and what ends it at `end`: the closing
 /// quote, or the `{` of an interpolation.
 type TextRun = { text: String, end: Int, closes: Bool }
 
 /// The line and column of a byte offset of `text`.
-pub fn line_column(_text: String, _position: Int) -> LineColumn {
+pub fn line_column(text: String, position: Int) -> LineColumn {
   mut line := 1
   mut column := 1
   mut index := 0
-  limit := if _position < byte_len(_text) {
-    _position
+  limit: Int = if position < text.byte_len() {
+    position
   } else {
-    byte_len(_text)
+    text.byte_len()
   }
   while index < limit {
-    byte := Int(byte_at(_text, index))
+    byte := Int(text.byte_at(index))
     if byte == 10 {
       line += 1
       column = 1
@@ -145,25 +144,25 @@ pub fn lex(_text: String) -> Result[List[Token], LexError] {
 /// `lex` on a text given as its bytes, which need not be valid UTF-8.
 pub fn lex_bytes(_bytes: List[Int]) -> Result[List[Token], LexError] {
   scanned := scan_text(_bytes)!
-  keep_marked(scanned.tokens, layout_keeps(scanned.tokens))
+  keep_marked(tokens: scanned.tokens, keeps: layout_keeps(scanned.tokens))
 }
 
 /// The tokens of a text before layout drops newlines, with each token's end.
 pub fn scan_text(_bytes: List[Int]) -> Result[Scan, LexError] {
-  start := if byte_or_end(_bytes, 0) == 239
-    && byte_or_end(_bytes, 1) == 187
-    && byte_or_end(_bytes, 2) == 191 {
+  start := if byte_or_end(bytes: _bytes, position: 0) == 239
+    && byte_or_end(bytes: _bytes, position: 1) == 187
+    && byte_or_end(bytes: _bytes, position: 2) == 191 {
     3
   } else {
     0
   }
-  scan(_bytes, start, -1)
+  scan(bytes: _bytes, start, opening: -1)
 }
 
 /// The byte at a position, or -1 outside the text.
-fn byte_or_end(_bytes: List[Int], _position: Int) -> Int {
-  if _position >= 0 && _position < len(_bytes) {
-    _bytes[_position]
+fn byte_or_end(bytes: List[Int], position: Int) -> Int {
+  if position >= 0 && position < bytes.len() {
+    bytes[position]
   } else {
     -1
   }
@@ -173,45 +172,43 @@ fn byte_or_end(_bytes: List[Int], _position: Int) -> Int {
 /// text, and adds `End`. Else `opening` is the `{` of an interpolation, and
 /// the tokens end before the `}` that matches it.
 fn scan(
-  _bytes: List[Int],
-  _start: Int where it >= 0,
-  _opening: Int,
+  bytes: List[Int],
+  start: Int where it >= 0,
+  opening: Int,
 ) -> Result[Scan, LexError]
-  decreases len(_bytes) - _start {
+  decreases bytes.len() - start {
   mut tokens: List[Token] = []
   mut starts: List[Int] = []
   mut ends: List[Int] = []
-  mut position := _start
-  mut space := _opening < 0
+  mut position := start
+  mut space := opening < 0
   mut depth := 0
   mut module_doc_allowed := true
   mut after_dot := false
-  while position < len(_bytes)
-    invariant position >= _start
-    invariant len(ends) == len(starts)
-    invariant len(tokens) == len(starts)
-    invariant all(0..len(starts), i -> starts[i] <= ends[i])
-    invariant all(1..len(starts), i -> ends[i - 1] <= starts[i])
-    invariant len(starts) > 0 ==> ends[len(starts) - 1] <= position {
-    byte := byte_or_end(_bytes, position)
+  while position < bytes.len()
+    invariant position >= start
+    invariant ends.len() == starts.len()
+    invariant tokens.len() == starts.len()
+    invariant (0..starts.len()).all(i -> starts[i] <= ends[i])
+    invariant (1..starts.len()).all(i -> ends[i - 1] <= starts[i])
+    invariant starts.len() > 0 ==> ends[starts.len() - 1] <= position {
+    byte := byte_or_end(bytes, position)
     if byte == 32 || byte == 9 {
       position += 1
       space = true
       continue
     }
     if byte == 10
-      || byte == 13 && byte_or_end(_bytes, position + 1) == 10 {
-      if _opening >= 0 {
-        return failure(_opening, "an unclosed interpolation")
+      || byte == 13 && byte_or_end(bytes, position: position + 1) == 10 {
+      if opening >= 0 {
+        return failure(position: opening, message: "an unclosed interpolation")
       }
       size := if byte == 10 {
         1
       } else {
         2
       }
-      mut tokens.push(
-        Token { kind: Newline, position, space_before: space },
-      )
+      mut tokens.push(Token { kind: Newline, position, space_before: space })
       mut starts.push(position)
       mut ends.push(position + size)
       position += size
@@ -219,25 +216,30 @@ fn scan(
       after_dot = false
       continue
     }
-    if _opening >= 0 && byte == 125 && depth == 0 {
-      if len(tokens) == 0 {
-        return failure(_opening, "an empty interpolation")
+    if opening >= 0 && byte == 125 && depth == 0 {
+      if tokens.len() == 0 {
+        return failure(position: opening, message: "an empty interpolation")
       }
       return Scan { tokens, starts, ends, end: position + 1 }
     }
-    mut kind: TokenKind = End
+    mut kind := End
     mut end := position
-    if byte == 102 && byte_or_end(_bytes, position + 1) == 34 {
+    if byte == 102 && byte_or_end(bytes, position: position + 1) == 34 {
       mut parts: List[FormatPart] = []
       mut cursor := position + 2
       mut closed := false
-      while cursor < len(_bytes)
+      while cursor < bytes.len()
         invariant cursor >= position + 2 {
-        run := read_format_text(_bytes, position, cursor) except error {
-          return within(_opening, error)
-        }
-        if run.end < cursor || run.end >= len(_bytes) {
-          return within(_opening, failure(position, unclosed_string()))
+        run := read_format_text(
+          bytes,
+          start: position,
+          position: cursor,
+        ) except error { return within(opening, error) }
+        if run.end < cursor || run.end >= bytes.len() {
+          return within(
+            opening,
+            error: failure(position, message: unclosed_string()),
+          )
         }
         if run.text != "" {
           mut parts.push(FormatText(run.text))
@@ -247,21 +249,27 @@ fn scan(
           cursor = run.end + 1
           break
         }
-        inner := scan(_bytes, run.end + 1, run.end)!
+        inner := scan(bytes, start: run.end + 1, opening: run.end)!
         if inner.end <= run.end {
-          return failure(run.end, "an unclosed interpolation")
+          return failure(
+            position: run.end,
+            message: "an unclosed interpolation",
+          )
         }
         mut parts.push(Interpolation(inner.tokens))
         cursor = inner.end
       }
       if !closed {
-        return within(_opening, failure(position, unclosed_string()))
+        return within(
+          opening,
+          error: failure(position, message: unclosed_string()),
+        )
       }
       kind = FormatStringToken(parts)
       end = cursor
     } else {
-      read := read_token(_bytes, position, after_dot) except error {
-        return within(_opening, error)
+      read := read_token(bytes, position, after_dot) except error {
+        return within(opening, error)
       }
       kind = read.kind
       end = read.end
@@ -269,22 +277,22 @@ fn scan(
     if end <= position {
       return failure(
         position,
-        "a character not allowed outside strings and comments",
+        message: "a character not allowed outside strings and comments",
       )
     }
     if is_comment(kind) {
-      if _opening >= 0 {
-        return failure(position, "a comment in an interpolation")
+      if opening >= 0 {
+        return failure(position, message: "a comment in an interpolation")
       }
       if kind is ModuleDocToken(_) && !module_doc_allowed {
-        return failure(position, "`//!` after the first token")
+        return failure(position, message: "`//!` after the first token")
       }
     } else {
       module_doc_allowed = false
     }
     if kind == Punctuation("{") {
-      if _opening >= 0 && position == _opening + 1 {
-        return failure(_opening, "`{{` in an f-string")
+      if opening >= 0 && position == opening + 1 {
+        return failure(position: opening, message: "`{{` in an f-string")
       }
       depth += 1
     }
@@ -298,8 +306,8 @@ fn scan(
     after_dot = kind == Punctuation(".")
     position = end
   }
-  if _opening >= 0 {
-    return failure(_opening, "an unclosed interpolation")
+  if opening >= 0 {
+    return failure(position: opening, message: "an unclosed interpolation")
   }
   mut tokens.push(Token { kind: End, position, space_before: space })
   mut starts.push(position)
@@ -307,49 +315,54 @@ fn scan(
   Scan { tokens, starts, ends, end: position }
 }
 
-fn failure(_position: Int, _message: String) -> LexError {
-  LexError { position: _position, message: _message }
+fn failure(position: Int, message: String) -> LexError {
+  LexError { position, message }
 }
 
 /// Reads an f-string's text from `position` up to its closing quote or its
 /// next interpolation. `start` is the f-string's.
 fn read_format_text(
-  _bytes: List[Int],
-  _start: Int,
-  _position: Int,
+  bytes: List[Int],
+  start, position: Int,
 ) -> Result[TextRun, LexError] {
   mut text := ""
-  mut index := _position
-  while index < len(_bytes) {
-    byte := byte_or_end(_bytes, index)
+  mut index := position
+  while index < bytes.len() {
+    byte := byte_or_end(bytes, position: index)
     if byte == 34 || byte == 123 {
       return TextRun { text, end: index, closes: byte == 34 }
     }
     if byte == 125 {
-      return failure(index, "`}` alone in an f-string's text")
+      return failure(
+        position: index,
+        message: "`}` alone in an f-string's text",
+      )
     }
     if byte == 92 {
-      escape := read_escape(_bytes, index)!
+      escape := read_escape(bytes, position: index)!
       text += character_text(escape.code)
       index += escape.size
       continue
     }
-    character := read_character(_bytes, index)!
+    character := read_character(bytes, position: index)!
     if character.code == 10 {
-      return failure(_start, unclosed_string())
+      return failure(position: start, message: unclosed_string())
     }
     if is_control(character.code) {
-      return failure(index, "a control character in a string")
+      return failure(
+        position: index,
+        message: "a control character in a string",
+      )
     }
     text += character_text(character.code)
     index += character.size
   }
-  failure(_start, unclosed_string())
+  failure(position: start, message: unclosed_string())
 }
 
 /// Reads an escape from its `\`: the code point it stands for and its size.
-fn read_escape(_bytes: List[Int], _position: Int) -> Result[Character, LexError] {
-  next := byte_or_end(_bytes, _position + 1)
+fn read_escape(bytes: List[Int], position: Int) -> Result[Character, LexError] {
+  next := byte_or_end(bytes, position: position + 1)
   simple := if next == 110 {
     10
   } else if next == 116 {
@@ -366,14 +379,14 @@ fn read_escape(_bytes: List[Int], _position: Int) -> Result[Character, LexError]
   if simple >= 0 {
     return Character { code: simple, size: 2 }
   }
-  if next != 117 || byte_or_end(_bytes, _position + 2) != 123 {
-    return failure(_position, "an unknown escape")
+  if next != 117 || byte_or_end(bytes, position: position + 2) != 123 {
+    return failure(position, message: "an unknown escape")
   }
   mut code := 0
   mut count := 0
-  mut index := _position + 3
-  while index < len(_bytes) && count < 7 {
-    match hex_digit_value(byte_or_end(_bytes, index)) {
+  mut index := position + 3
+  while index < bytes.len() && count < 7 {
+    match hex_digit_value(byte_or_end(bytes, position: index)) {
       Some(value) => {
         code = code * 16 + value
         count += 1
@@ -384,16 +397,16 @@ fn read_escape(_bytes: List[Int], _position: Int) -> Result[Character, LexError]
       },
     }
   }
-  if count == 0 || byte_or_end(_bytes, index) != 125 {
-    return failure(_position, "an unknown escape")
+  if count == 0 || byte_or_end(bytes, position: index) != 125 {
+    return failure(position, message: "an unknown escape")
   }
   if count > 6 || !is_scalar_value(code) {
     return failure(
-      _position,
-      "an escape `\\u{…}` out of range or a surrogate",
+      position,
+      message: "an escape `\\u{…}` out of range or a surrogate",
     )
   }
-  Character { code, size: index + 1 - _position }
+  Character { code, size: index + 1 - position }
 }
 
 fn is_scalar_value(_code: Int) -> Bool {
@@ -412,31 +425,31 @@ fn character_text(_code: Int) -> String {
 /// The character at a position under the rules of section 1.1: a CR LF pair
 /// reads as one LF.
 fn read_character(
-  _bytes: List[Int],
-  _position: Int,
+  bytes: List[Int],
+  position: Int,
 ) -> Result[Character, LexError] {
-  character := decode(_bytes, _position)
+  character := decode(bytes, position)
   if character.code < 0 {
-    return failure(_position, "invalid UTF-8")
+    return failure(position, message: "invalid UTF-8")
   }
   if character.code == 65279 {
-    return failure(_position, "a byte order mark not at the start")
+    return failure(position, message: "a byte order mark not at the start")
   }
   if character.code == 13 {
-    if byte_or_end(_bytes, _position + 1) == 10 {
+    if byte_or_end(bytes, position: position + 1) == 10 {
       return Character { code: 10, size: 2 }
     }
-    return failure(_position, "a CR not followed by LF")
+    return failure(position, message: "a CR not followed by LF")
   }
   character
 }
 
 /// The UTF-8 sequence at a position, decoded.
-fn decode(_bytes: List[Int], _position: Int) -> Character {
-  first := byte_or_end(_bytes, _position)
-  second := byte_or_end(_bytes, _position + 1)
-  third := byte_or_end(_bytes, _position + 2)
-  fourth := byte_or_end(_bytes, _position + 3)
+fn decode(bytes: List[Int], position: Int) -> Character {
+  first := byte_or_end(bytes, position)
+  second := byte_or_end(bytes, position: position + 1)
+  third := byte_or_end(bytes, position: position + 2)
+  fourth := byte_or_end(bytes, position: position + 3)
   invalid := Character { code: -1, size: 1 }
   if first < 128 {
     return Character { code: first, size: 1 }
@@ -491,11 +504,11 @@ fn is_control(_code: Int) -> Bool {
 /// An error found inside the interpolation that opens at `opening` (none
 /// when negative): a string its line doesn't close leaves the interpolation
 /// unclosed.
-fn within(_opening: Int, _error: LexError) -> LexError {
-  if _opening >= 0 && _error.message == unclosed_string() {
-    failure(_opening, "an unclosed interpolation")
+fn within(opening: Int, error: LexError) -> LexError {
+  if opening >= 0 && error.message == unclosed_string() {
+    failure(position: opening, message: "an unclosed interpolation")
   } else {
-    _error
+    error
   }
 }
 
@@ -503,96 +516,99 @@ fn within(_opening: Int, _error: LexError) -> LexError {
 /// line end and no f-string. `after_dot` says the token before is the
 /// punctuation `.`.
 fn read_token(
-  _bytes: List[Int],
-  _position: Int,
-  _after_dot: Bool,
+  bytes: List[Int],
+  position: Int,
+  after_dot: Bool,
 ) -> Result[Read, LexError] {
-  byte := byte_or_end(_bytes, _position)
-  next := byte_or_end(_bytes, _position + 1)
+  byte := byte_or_end(bytes, position)
+  next := byte_or_end(bytes, position: position + 1)
   if byte == 34 {
-    return read_string(_bytes, _position)
+    return read_string(bytes, start: position)
   }
   if byte == 114 && next == 34 {
-    return read_raw_string(_bytes, _position)
+    return read_raw_string(bytes, start: position)
   }
   if is_word_start(byte) {
-    end := word_end(_bytes, _position)
-    return Read { kind: word_kind(ascii_text(_bytes, _position, end)), end }
+    end := word_end(bytes, start: position)
+    return Read {
+      kind: word_kind(ascii_text(bytes, start: position, end)),
+      end,
+    }
   }
   if is_decimal_digit(byte) {
-    return read_number(_bytes, _position, _after_dot)
+    return read_number(bytes, start: position, integer_only: after_dot)
   }
   if byte == 47 && next == 47 {
-    return read_comment(_bytes, _position)
+    return read_comment(bytes, start: position)
   }
   if byte == 63 && is_word_start(next) {
-    end := word_end(_bytes, _position + 1)
-    name := ascii_text(_bytes, _position + 1, end)
+    end := word_end(bytes, start: position + 1)
+    name := ascii_text(bytes, start: position + 1, end)
     if word_kind(name) is Identifier(_) {
       return Read { kind: HoleToken(name), end }
     }
   }
-  punctuation := punctuation_at(_bytes, _position)
+  punctuation := punctuation_at(bytes, position)
   if punctuation != "" {
     return Read {
       kind: Punctuation(punctuation),
-      end: _position + byte_len(punctuation),
+      end: position + punctuation.byte_len(),
     }
   }
-  _ := read_character(_bytes, _position)!
+  _ := read_character(bytes, position)!
   failure(
-    _position,
-    "a character not allowed outside strings and comments",
+    position,
+    message: "a character not allowed outside strings and comments",
   )
 }
 
 /// Reads a string literal from its opening quote.
-fn read_string(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
+fn read_string(bytes: List[Int], start: Int) -> Result[Read, LexError] {
   mut value := ""
-  mut position := _start + 1
-  while position < len(_bytes) {
-    byte := byte_or_end(_bytes, position)
+  mut position := start + 1
+  while position < bytes.len() {
+    byte := byte_or_end(bytes, position)
     if byte == 34 {
       return Read { kind: StringToken(value), end: position + 1 }
     }
     if byte == 92 {
-      escape := read_escape(_bytes, position)!
+      escape := read_escape(bytes, position)!
       value += character_text(escape.code)
       position += escape.size
       continue
     }
-    character := read_character(_bytes, position)!
+    character := read_character(bytes, position)!
     if character.code == 10 {
-      return failure(_start, unclosed_string())
+      return failure(position: start, message: unclosed_string())
     }
     if is_control(character.code) {
-      return failure(position, "a control character in a string")
+      return failure(position, message: "a control character in a string")
     }
     value += character_text(character.code)
     position += character.size
   }
-  failure(_start, unclosed_string())
+  failure(position: start, message: unclosed_string())
 }
 
 /// Reads a raw string from its `r`.
-fn read_raw_string(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
+fn read_raw_string(bytes: List[Int], start: Int) -> Result[Read, LexError] {
   mut value := ""
-  mut position := _start + 2
-  while position < len(_bytes) {
-    if byte_or_end(_bytes, position) == 34 {
+  mut position := start + 2
+  while position < bytes.len() {
+    if byte_or_end(bytes, position) == 34 {
       return Read { kind: RawStringToken(value), end: position + 1 }
     }
-    character := read_character(_bytes, position)!
+    character := read_character(bytes, position)!
     if character.code == 10 {
-      return failure(_start, unclosed_string())
+      return failure(position: start, message: unclosed_string())
     }
     if is_control(character.code) {
-      return failure(position, "a control character in a string")
+      return failure(position, message: "a control character in a string")
     }
     value += character_text(character.code)
     position += character.size
   }
-  failure(_start, unclosed_string())
+  failure(position: start, message: unclosed_string())
 }
 
 /// A byte that can start an identifier.
@@ -605,10 +621,10 @@ fn is_letter(_byte: Int) -> Bool {
 }
 
 /// The offset after the word that starts at `start`.
-fn word_end(_bytes: List[Int], _start: Int) -> Int
-  ensures it >= _start {
-  mut end := _start
-  while end < len(_bytes) && is_word_byte(byte_or_end(_bytes, end)) {
+fn word_end(bytes: List[Int], start: Int) -> Int
+  ensures it >= start {
+  mut end := start
+  while end < bytes.len() && is_word_byte(byte_or_end(bytes, position: end)) {
     end += 1
   }
   end
@@ -625,7 +641,8 @@ fn is_decimal_digit(_byte: Int) -> Bool {
 
 /// The token a word is: the wildcard, a keyword or an identifier.
 fn word_kind(_text: String) -> TokenKind
-  ensures it is Identifier(_) ==> it == Identifier(_text) && !is_keyword(_text) {
+  ensures it is Identifier(_)
+    ==> it == Identifier(_text) && !is_keyword(_text) {
   if _text == "_" {
     WildcardToken
   } else if is_keyword(_text) {
@@ -636,7 +653,7 @@ fn word_kind(_text: String) -> TokenKind
 }
 
 pub fn is_keyword(_text: String) -> Bool {
-  contains(keywords(), _text)
+  keywords().contains(_text)
 }
 
 /// The keywords of section 1.3.
@@ -717,11 +734,11 @@ pub fn keywords() -> List[String] {
 }
 
 /// The text of the ASCII bytes from `start` to `end`.
-fn ascii_text(_bytes: List[Int], _start: Int, _end: Int) -> String {
+fn ascii_text(bytes: List[Int], start, end: Int) -> String {
   mut text := ""
-  mut index := _start
-  while index < _end && index < len(_bytes) {
-    text += character_text(byte_or_end(_bytes, index))
+  mut index := start
+  while index < end && index < bytes.len() {
+    text += character_text(byte_or_end(bytes, position: index))
     index += 1
   }
   text
@@ -730,57 +747,61 @@ fn ascii_text(_bytes: List[Int], _start: Int, _end: Int) -> String {
 /// Reads a number literal from its first digit. With `integer_only`, the
 /// literal has no fraction and no exponent.
 fn read_number(
-  _bytes: List[Int],
-  _start: Int,
-  _integer_only: Bool,
+  bytes: List[Int],
+  start: Int,
+  integer_only: Bool,
 ) -> Result[Read, LexError] {
-  malformed := failure(_start, "a malformed number")
-  second := byte_or_end(_bytes, _start + 1)
-  if byte_or_end(_bytes, _start) == 48 && (second == 120 || second == 98) {
+  malformed := failure(position: start, message: "a malformed number")
+  second := byte_or_end(bytes, position: start + 1)
+  if byte_or_end(bytes, position: start) == 48
+    && (second == 120 || second == 98) {
     base := if second == 120 {
       16
     } else {
       2
     }
-    digits := read_digits(_bytes, _start + 2, base)
-    if len(digits.values) == 0
-      || is_word_byte(byte_or_end(_bytes, digits.end)) {
+    digits := read_digits(bytes, start: start + 2, base)
+    if digits.values.len() == 0
+      || is_word_byte(byte_or_end(bytes, position: digits.end)) {
       return malformed
     }
-    return Read { kind: IntegerToken(
-      number_of_bytes(natural_of_digits(digits.values, base)),
-    ), end: digits.end }
+    return Read {
+      kind: IntegerToken(
+        number_of_bytes(natural_of_digits(digits: digits.values, base)),
+      ),
+      end: digits.end,
+    }
   }
-  whole := read_digits(_bytes, _start, 10)
-  if byte_or_end(_bytes, _start) == 48 && len(whole.values) > 1 {
+  whole := read_digits(bytes, start, base: 10)
+  if byte_or_end(bytes, position: start) == 48 && whole.values.len() > 1 {
     return malformed
   }
   mut position := whole.end
   mut values := whole.values
   mut exponent := 0
   mut is_decimal := false
-  if !_integer_only {
-    if byte_or_end(_bytes, position) == 46
-      && is_decimal_digit(byte_or_end(_bytes, position + 1)) {
-      fraction := read_digits(_bytes, position + 1, 10)
+  if !integer_only {
+    if byte_or_end(bytes, position) == 46
+      && is_decimal_digit(byte_or_end(bytes, position: position + 1)) {
+      fraction := read_digits(bytes, start: position + 1, base: 10)
       values += fraction.values
-      exponent = 0 - len(fraction.values)
+      exponent = 0 - fraction.values.len()
       position = fraction.end
       is_decimal = true
     }
-    mark := byte_or_end(_bytes, position)
+    mark := byte_or_end(bytes, position)
     if mark == 101 || mark == 69 {
-      sign := byte_or_end(_bytes, position + 1)
+      sign := byte_or_end(bytes, position: position + 1)
       mut index := if sign == 43 || sign == 45 {
         position + 2
       } else {
         position + 1
       }
-      if is_decimal_digit(byte_or_end(_bytes, index)) {
+      if is_decimal_digit(byte_or_end(bytes, position: index)) {
         mut written := 0
-        while index < len(_bytes)
-          && is_decimal_digit(byte_or_end(_bytes, index)) {
-          written = written * 10 + (byte_or_end(_bytes, index) - 48)
+        while index < bytes.len()
+          && is_decimal_digit(byte_or_end(bytes, position: index)) {
+          written = written * 10 + (byte_or_end(bytes, position: index) - 48)
           if written > exponent_limit() {
             return malformed
           }
@@ -796,16 +817,18 @@ fn read_number(
       }
     }
   }
-  if is_word_byte(byte_or_end(_bytes, position)) {
+  if is_word_byte(byte_or_end(bytes, position)) {
     return malformed
   }
   if !is_decimal {
     return Read {
-      kind: IntegerToken(number_of_bytes(natural_of_digits(values, 10))),
+      kind: IntegerToken(
+        number_of_bytes(natural_of_digits(digits: values, base: 10)),
+      ),
       end: position,
     }
   }
-  mut count := len(values)
+  mut count := values.len()
   while count > 0 && values[count - 1] == 0 {
     count -= 1
     exponent += 1
@@ -819,25 +842,31 @@ fn read_number(
   if exponent > exponent_limit() || exponent < 0 - exponent_limit() {
     return malformed
   }
-  Read { kind: DecimalToken {
-    digits: number_of_bytes(natural_of_digits(values[0..count], 10)),
-    exponent,
-  }, end: position }
+  Read {
+    kind: DecimalToken {
+      digits: number_of_bytes(
+        natural_of_digits(digits: values[0..count], base: 10),
+      ),
+      exponent,
+    },
+    end: position,
+  }
 }
 
 /// Reads `digit { [ "_" ] digit }` in a base; no digits when none starts
 /// at `start`.
-fn read_digits(_bytes: List[Int], _start: Int, _base: Int) -> Digits {
+fn read_digits(bytes: List[Int], start, base: Int) -> Digits {
   mut values: List[Int] = []
-  mut position := _start
-  while position < len(_bytes) {
-    value := digit_value(byte_or_end(_bytes, position), _base)
+  mut position := start
+  while position < bytes.len() {
+    value := digit_value(byte: byte_or_end(bytes, position), base)
     if value >= 0 {
       mut values.push(value)
       position += 1
-    } else if byte_or_end(_bytes, position) == 95
-      && len(values) > 0
-      && digit_value(byte_or_end(_bytes, position + 1), _base) >= 0 {
+    } else if byte_or_end(bytes, position) == 95
+      && values.len() > 0
+      && digit_value(byte: byte_or_end(bytes, position: position + 1), base)
+        >= 0 {
       position += 1
     } else {
       break
@@ -848,9 +877,9 @@ fn read_digits(_bytes: List[Int], _start: Int, _base: Int) -> Digits {
 
 /// The value of a digit in a base (2, 10 or 16), or -1 for a byte that is
 /// no digit of it.
-fn digit_value(_byte: Int, _base: Int) -> Int where it >= -1 && it < 16 {
-  match hex_digit_value(_byte) {
-    Some(value) => if value < _base {
+fn digit_value(byte, base: Int) -> Int where it >= -1 && it < 16 {
+  match hex_digit_value(byte) {
+    Some(value) => if value < base {
       value
     } else {
       -1
@@ -863,11 +892,11 @@ fn digit_value(_byte: Int, _base: Int) -> Int where it >= -1 && it < 16 {
 /// that builds an integer of up to 64 bits.
 fn number_of_bytes(_natural: List[Int]) -> LiteralNumber {
   bytes := without_high_zeros(_natural)
-  if len(bytes) > 8 {
+  if bytes.len() > 8 {
     return Large(bytes)
   }
   mut value := 0
-  mut index := len(bytes)
+  mut index := bytes.len()
   while index > 0 {
     index -= 1
     value = value * 256 + bytes[index]
@@ -877,7 +906,7 @@ fn number_of_bytes(_natural: List[Int]) -> LiteralNumber {
 
 /// A natural number's bytes without zero bytes at the most significant end.
 fn without_high_zeros(_natural: List[Int]) -> List[Int] {
-  mut count := len(_natural)
+  mut count := _natural.len()
   while count > 0 && _natural[count - 1] == 0 {
     count -= 1
   }
@@ -886,21 +915,21 @@ fn without_high_zeros(_natural: List[Int]) -> List[Int] {
 
 /// The natural number that digits write in a base, most significant first,
 /// as bytes.
-fn natural_of_digits(_digits: List[Int], _base: Int) -> List[Int] {
+fn natural_of_digits(digits: List[Int], base: Int) -> List[Int] {
   mut natural: List[Int] = []
-  for digit in _digits {
-    natural = multiply_add(natural, _base, digit)
+  for digit in digits {
+    natural = multiply_add(natural, factor: base, addend: digit)
   }
   natural
 }
 
 /// `natural * factor + addend` on a natural number written as bytes, least
 /// significant first, with no zero byte at the end.
-fn multiply_add(_natural: List[Int], _factor: Int, _addend: Int) -> List[Int] {
+fn multiply_add(natural: List[Int], factor, addend: Int) -> List[Int] {
   mut result: List[Int] = []
-  mut carry := _addend
-  for byte in _natural {
-    total := byte * _factor + carry
+  mut carry := addend
+  for byte in natural {
+    total := byte * factor + carry
     mut result.push(total % 256)
     carry = total / 256
   }
@@ -917,23 +946,23 @@ fn exponent_limit() -> Int {
 }
 
 /// Reads a comment of any kind from its `//`, up to the end of its line.
-fn read_comment(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
-  third := byte_or_end(_bytes, _start + 2)
-  fourth := byte_or_end(_bytes, _start + 3)
+fn read_comment(bytes: List[Int], start: Int) -> Result[Read, LexError] {
+  third := byte_or_end(bytes, position: start + 2)
+  fourth := byte_or_end(bytes, position: start + 3)
   is_module_doc := third == 33
   is_doc := third == 47 && fourth != 47
   mut position := if is_module_doc || is_doc {
-    _start + 3
+    start + 3
   } else {
-    _start + 2
+    start + 2
   }
-  if byte_or_end(_bytes, position) == 32 {
+  if byte_or_end(bytes, position) == 32 {
     position += 1
   }
   mut text := ""
   mut blanks := ""
-  while position < len(_bytes) {
-    character := read_character(_bytes, position)!
+  while position < bytes.len() {
+    character := read_character(bytes, position)!
     if character.code == 10 {
       break
     }
@@ -945,7 +974,7 @@ fn read_comment(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
     }
     position += character.size
   }
-  kind := if is_module_doc {
+  kind: TokenKind = if is_module_doc {
     ModuleDocToken(text)
   } else if is_doc {
     DocCommentToken(text)
@@ -956,17 +985,17 @@ fn read_comment(_bytes: List[Int], _start: Int) -> Result[Read, LexError] {
 }
 
 /// The longest punctuation that starts at a position; empty when none does.
-fn punctuation_at(_bytes: List[Int], _position: Int) -> String {
-  three := ascii_text(_bytes, _position, _position + 3)
-  if contains(punctuation_of_three(), three) {
+fn punctuation_at(bytes: List[Int], position: Int) -> String {
+  three := ascii_text(bytes, start: position, end: position + 3)
+  if punctuation_of_three().contains(three) {
     return three
   }
-  two := ascii_text(_bytes, _position, _position + 2)
-  if contains(punctuation_of_two(), two) {
+  two := ascii_text(bytes, start: position, end: position + 2)
+  if punctuation_of_two().contains(two) {
     return two
   }
-  one := ascii_text(_bytes, _position, _position + 1)
-  if contains(punctuation_of_one(), one) {
+  one := ascii_text(bytes, start: position, end: position + 1)
+  if punctuation_of_one().contains(one) {
     return one
   }
   ""
@@ -1038,12 +1067,12 @@ fn is_comment(_kind: TokenKind) -> Bool {
 }
 
 /// The tokens whose mark is true.
-fn keep_marked(_tokens: List[Token], _keeps: List[Bool]) -> List[Token] {
+fn keep_marked(tokens: List[Token], keeps: List[Bool]) -> List[Token] {
   mut kept: List[Token] = []
   mut index := 0
-  while index < len(_tokens) && index < len(_keeps) {
-    if _keeps[index] {
-      mut kept.push(_tokens[index])
+  while index < tokens.len() && index < keeps.len() {
+    if keeps[index] {
+      mut kept.push(tokens[index])
     }
     index += 1
   }
@@ -1055,30 +1084,30 @@ fn keep_marked(_tokens: List[Token], _keeps: List[Bool]) -> List[Token] {
 /// says the comment starts a line of its own, and the parser sets it aside
 /// with the comment when the newline after the comment was dropped.
 fn layout_keeps(_tokens: List[Token]) -> List[Bool]
-  ensures len(it) == len(_tokens) {
+  ensures it.len() == _tokens.len() {
   mut keeps: List[Bool] = []
   mut brackets: List[String] = []
   mut previous := -1
   mut index := 0
-  while index < len(_tokens)
+  while index < _tokens.len()
     invariant previous <= index
-    invariant len(keeps) == index {
+    invariant keeps.len() == index {
     match _tokens[index].kind {
       Newline => {
-        innermost := if len(brackets) > 0 {
-          brackets[len(brackets) - 1]
+        innermost := if brackets.len() > 0 {
+          brackets[brackets.len() - 1]
         } else {
           ""
         }
-        next := next_significant(_tokens, index)
+        next := next_significant(tokens: _tokens, index)
         dropped := innermost == "("
           || innermost == "["
           || previous >= 0
-            && previous < len(_tokens)
-            && continues_after(_tokens, previous)
-          || next < len(_tokens) && continues_before(_tokens[next].kind)
-        before_comment := index + 1 < len(_tokens)
-          && (_tokens[index + 1].kind is CommentToken(_))
+            && previous < _tokens.len()
+            && continues_after(tokens: _tokens, index: previous)
+          || next < _tokens.len() && continues_before(_tokens[next].kind)
+        before_comment := index + 1 < _tokens.len()
+          && _tokens[index + 1].kind is CommentToken(_)
         mut keeps.push(!dropped || before_comment)
       },
       CommentToken(_) => mut keeps.push(true),
@@ -1086,9 +1115,8 @@ fn layout_keeps(_tokens: List[Token]) -> List[Bool]
         if text == "(" || text == "[" || text == "{" {
           mut brackets.push(text)
         }
-        if (text == ")" || text == "]" || text == "}")
-          && len(brackets) > 0 {
-          brackets = brackets[0..len(brackets) - 1]
+        if (text == ")" || text == "]" || text == "}") && brackets.len() > 0 {
+          brackets = brackets[0..brackets.len() - 1]
         }
         previous = index
         mut keeps.push(true)
@@ -1105,11 +1133,11 @@ fn layout_keeps(_tokens: List[Token]) -> List[Bool]
 
 /// The index of the first token after `index` that is no newline and no
 /// plain comment; the list's length when there is none.
-fn next_significant(_tokens: List[Token], _index: Int where it >= -1) -> Int
-  ensures it > _index {
-  mut next := _index + 1
-  while next < len(_tokens) {
-    match _tokens[next].kind {
+fn next_significant(tokens: List[Token], index: Int where it >= -1) -> Int
+  ensures it > index {
+  mut next := index + 1
+  while next < tokens.len() {
+    match tokens[next].kind {
       Newline => (),
       CommentToken(_) => (),
       _ => return next,
@@ -1120,18 +1148,20 @@ fn next_significant(_tokens: List[Token], _index: Int where it >= -1) -> Int
 }
 
 /// Whether a newline after the token at `index` is dropped (rule 2).
-fn continues_after(_tokens: List[Token], _index: Int) -> Bool
-  requires 0 <= _index && _index < len(_tokens) {
-  match _tokens[_index].kind {
-    Punctuation(text) => text == "{" || text == "," || is_continuing_operator(text),
-    Keyword(text) => text == "for" && ends_derive_line(_tokens, _index),
+fn continues_after(tokens: List[Token], index: Int where 0 <= it) -> Bool
+  requires index < tokens.len() {
+  match tokens[index].kind {
+    Punctuation(text) => text == "{"
+      || text == ","
+      || is_continuing_operator(text),
+    Keyword(text) => text == "for" && ends_derive_line(tokens, index),
     _ => false,
   }
 }
 
 /// The operators that continue a line across a newline (section 1.10).
 fn is_continuing_operator(_text: String) -> Bool {
-  contains([
+  [
     "<=>",
     "==>",
     "|>",
@@ -1164,17 +1194,17 @@ fn is_continuing_operator(_text: String) -> Bool {
     "|",
     "&",
     "^",
-  ], _text)
+  ].contains(_text)
 }
 
 /// Whether the line that ends with the `for` at `index` holds a `derive`
 /// before it.
-fn ends_derive_line(_tokens: List[Token], _index: Int) -> Bool
-  requires _index <= len(_tokens) {
-  mut before := _index
+fn ends_derive_line(tokens: List[Token], index: Int) -> Bool
+  requires index <= tokens.len() {
+  mut before := index
   while before > 0 {
     before -= 1
-    kind := _tokens[before].kind
+    kind := tokens[before].kind
     if kind is Newline {
       return false
     }
@@ -1200,7 +1230,7 @@ fn continues_before(_kind: TokenKind) -> Bool {
 
 /// The keywords that continue the line before them (section 1.10).
 fn is_continuing_keyword(_text: String) -> Bool {
-  contains([
+  [
     "else",
     "or",
     "except",
@@ -1213,15 +1243,15 @@ fn is_continuing_keyword(_text: String) -> Bool {
     "invariant",
     "by",
     "as",
-  ], _text)
+  ].contains(_text)
 }
 
 /// The bytes of a text.
 fn text_bytes(_text: String) -> List[Int] {
   mut bytes: List[Int] = []
   mut index := 0
-  while index < byte_len(_text) {
-    mut bytes.push(Int(byte_at(_text, index)))
+  while index < _text.byte_len() {
+    mut bytes.push(Int(_text.byte_at(index)))
     index += 1
   }
   bytes
@@ -1232,7 +1262,7 @@ fn text_bytes(_text: String) -> List[Int] {
 pub fn forces_some_space(_tokens: List[Token]) -> Bool {
   mut index := 0
   for token in _tokens {
-    if forces_space(_tokens, index) {
+    if forces_space(tokens: _tokens, index) {
       return true
     }
     match token.kind {
@@ -1255,23 +1285,21 @@ pub fn forces_some_space(_tokens: List[Token]) -> Bool {
 
 /// Whether `render` must write a space before the token at `index` that
 /// its `space_before` doesn't ask for.
-fn forces_space(_tokens: List[Token], _index: Int) -> Bool {
-  if _index < 1 || _index >= len(_tokens) {
+fn forces_space(tokens: List[Token], index: Int) -> Bool {
+  if index < 1 || index >= tokens.len() {
     return false
   }
-  previous := _tokens[_index - 1].kind
-  kind := _tokens[_index].kind
-  if is_comment(previous)
-    || previous is Newline
-    || _tokens[_index].space_before {
+  previous := tokens[index - 1].kind
+  kind := tokens[index].kind
+  if is_comment(previous) || previous is Newline || tokens[index].space_before {
     return false
   }
-  reads_as_fraction(_tokens, _index)
+  reads_as_fraction(tokens, index)
     || would_join(
       previous,
-      render_token(previous),
+      previous_text: render_token(previous),
       kind,
-      render_token(kind),
+      text: render_token(kind),
     )
 }
 
@@ -1279,57 +1307,58 @@ fn forces_space(_tokens: List[Token], _index: Int) -> Bool {
 /// touch it, and would read with them as one decimal number: `render` writes
 /// a space before it. After a `.` a number is digits only, so the integer
 /// that follows one (`t.0.1`) starts no decimal.
-fn reads_as_fraction(_tokens: List[Token], _index: Int) -> Bool {
-  if _index < 1 || _index + 1 >= len(_tokens) {
+fn reads_as_fraction(tokens: List[Token], index: Int) -> Bool {
+  if index < 1 || index + 1 >= tokens.len() {
     return false
   }
-  if _tokens[_index].kind != Punctuation(".") {
+  if tokens[index].kind != Punctuation(".") {
     return false
   }
-  if !(_tokens[_index - 1].kind is IntegerToken(_)) {
+  if !(tokens[index - 1].kind is IntegerToken(_)) {
     return false
   }
-  if !(_tokens[_index + 1].kind is IntegerToken(_))
-    && !(_tokens[_index + 1].kind is (DecimalToken { .. })) {
+  if !(tokens[index + 1].kind is IntegerToken(_))
+    && !(tokens[index + 1].kind is DecimalToken { .. }) {
     return false
   }
-  if _tokens[_index + 1].space_before {
+  if tokens[index + 1].space_before {
     return false
   }
-  !(_index >= 2 && _tokens[_index - 2].kind == Punctuation("."))
+  !(index >= 2 && tokens[index - 2].kind == Punctuation("."))
 }
 
 /// Whether two tokens written with nothing between them would read as
 /// other tokens, given their texts.
 fn would_join(
-  _previous: TokenKind,
-  _previous_text: String,
-  _kind: TokenKind,
-  _text: String,
+  previous: TokenKind,
+  previous_text: String,
+  kind: TokenKind,
+  text: String,
 ) -> Bool {
-  if _previous_text == "" || _text == "" {
+  if previous_text == "" || text == "" {
     return false
   }
-  last := Int(byte_at(_previous_text, byte_len(_previous_text) - 1))
-  first := Int(byte_at(_text, 0))
+  last := Int(previous_text.byte_at(previous_text.byte_len() - 1))
+  first := Int(text.byte_at(0))
   if is_word_byte(last) && is_word_byte(first) {
     return true
   }
-  if (_previous_text == "r" || _previous_text == "f") && first == 34 {
+  if (previous_text == "r" || previous_text == "f") && first == 34 {
     return true
   }
   if last == 47 && first == 47 {
     return true
   }
-  if _previous is Punctuation(_) {
+  if previous is Punctuation(_) {
     if last == 63
       && is_word_start(first)
-      && !(_kind is Keyword(_))
-      && !(_kind is WildcardToken) {
+      && !(kind is Keyword(_))
+      && !(kind is WildcardToken) {
       return true
     }
-    if _kind is Punctuation(_)
-      && punctuation_at(text_bytes(_previous_text + _text), 0) != _previous_text {
+    if kind is Punctuation(_)
+      && punctuation_at(bytes: text_bytes(previous_text + text), position: 0)
+        != previous_text {
       return true
     }
   }
@@ -1339,30 +1368,30 @@ fn would_join(
 /// One token in its canonical form.
 fn render_token(_kind: TokenKind) -> String {
   render_tokens(
-    [Token { kind: _kind, position: 0, space_before: false }],
-    false,
+    tokens: [Token { kind: _kind, position: 0, space_before: false }],
+    leading: false,
   )
 }
 
 /// Tokens as text. With `leading`, a space is written before the first
 /// token when it has one.
-fn render_tokens(_tokens: List[Token], _leading: Bool) -> String {
+fn render_tokens(tokens: List[Token], leading: Bool) -> String {
   mut text := ""
   mut previous_text := ""
-  mut previous: TokenKind = Newline
+  mut previous := Newline
   mut index := 0
-  for token in _tokens {
+  for token in tokens {
     piece := match token.kind {
       FormatStringToken(parts) => {
         mut written := "f\""
         for part in parts {
           match part {
             FormatText(value) => {
-              written += render_text(value, true)
+              written += render_text(value, escape_braces: true)
             },
             Interpolation(inner) => {
               written += character_text(123)
-                + render_tokens(inner, true)
+                + render_tokens(tokens: inner, leading: true)
                 + character_text(125)
             },
           }
@@ -1372,8 +1401,7 @@ fn render_tokens(_tokens: List[Token], _leading: Bool) -> String {
       other => render_plain(other),
     }
     if index == 0 {
-      if _leading
-        && (token.space_before || token.kind == Punctuation("{")) {
+      if leading && (token.space_before || token.kind == Punctuation("{")) {
         text += " "
       }
     } else if is_comment(previous) {
@@ -1382,8 +1410,8 @@ fn render_tokens(_tokens: List[Token], _leading: Bool) -> String {
       }
     } else if !(previous is Newline)
       && (token.space_before
-        || reads_as_fraction(_tokens, index)
-        || would_join(previous, previous_text, token.kind, piece)) {
+        || reads_as_fraction(tokens, index)
+        || would_join(previous, previous_text, kind: token.kind, text: piece)) {
       text += " "
     }
     text += piece
@@ -1395,13 +1423,13 @@ fn render_tokens(_tokens: List[Token], _leading: Bool) -> String {
 }
 
 /// The characters of a string value as written between quotes.
-fn render_text(_value: String, _escape_braces: Bool) -> String {
-  bytes := text_bytes(_value)
+fn render_text(value: String, escape_braces: Bool) -> String {
+  bytes := text_bytes(value)
   mut text := ""
   mut position := 0
-  while position < len(bytes) {
+  while position < bytes.len() {
     character := decode(bytes, position)
-    text += render_character(character.code, _escape_braces)
+    text += render_character(code: character.code, escape_braces)
     position += character.size
   }
   text
@@ -1409,47 +1437,44 @@ fn render_text(_value: String, _escape_braces: Bool) -> String {
 
 /// A code point as it is written inside a string literal. With
 /// `escape_braces`, as inside an f-string's text.
-fn render_character(_code: Int, _escape_braces: Bool) -> String {
-  if _code == 34 {
+fn render_character(code: Int, escape_braces: Bool) -> String {
+  if code == 34 {
     return "\\\""
   }
-  if _code == 92 {
+  if code == 92 {
     return "\\\\"
   }
-  if _code == 10 {
+  if code == 10 {
     return "\\n"
   }
-  if _code == 9 {
+  if code == 9 {
     return "\\t"
   }
-  if _code == 13 {
+  if code == 13 {
     return "\\r"
   }
-  if _code == 0 {
+  if code == 0 {
     return "\\0"
   }
-  if is_control(_code) || _code == 65279 {
-    return "\\u"
-      + character_text(123)
-      + hexadecimal(_code)
-      + character_text(125)
+  if is_control(code) || code == 65279 {
+    return "\\u" + character_text(123) + hexadecimal(code) + character_text(125)
   }
-  if _escape_braces && (_code == 123 || _code == 125) {
-    return "\\" + character_text(_code)
+  if escape_braces && (code == 123 || code == 125) {
+    return "\\" + character_text(code)
   }
-  character_text(_code)
+  character_text(code)
 }
 
 /// A code point as lowercase hexadecimal.
 fn hexadecimal(_code: Int) -> String {
-  mut low_first: List[Int] = [_code % 16]
+  mut low_first := [_code % 16]
   mut rest := _code / 16
   while rest > 0 {
     mut low_first.push(rest % 16)
     rest /= 16
   }
   mut text := ""
-  mut count := len(low_first)
+  mut count := low_first.len()
   while count > 0 {
     count -= 1
     text += character_text(hex_digit_byte(low_first[count] % 16))
@@ -1469,9 +1494,9 @@ fn render_plain(_kind: TokenKind) -> String {
     StringToken(value) => render_string(value),
     RawStringToken(value) => "r\"" + value + "\"",
     FormatStringToken(_) => "",
-    ModuleDocToken(text) => render_comment("//!", text),
-    DocCommentToken(text) => render_comment("///", text),
-    CommentToken(text) => render_comment("//", text),
+    ModuleDocToken(text) => render_comment(marker: "//!", text),
+    DocCommentToken(text) => render_comment(marker: "///", text),
+    CommentToken(text) => render_comment(marker: "//", text),
     Punctuation(text) => text,
     Newline => "\n",
     End => "",
@@ -1480,7 +1505,7 @@ fn render_plain(_kind: TokenKind) -> String {
 
 /// An integer literal in its canonical form: decimal, without `_`.
 pub fn render_number(_number: LiteralNumber) -> String {
-  digits_text(decimal_digits(number_bytes(_number)))
+  number_bytes(_number) |> decimal_digits |> digits_text
 }
 
 /// The text of digits, each a value below 10.
@@ -1496,18 +1521,18 @@ fn digits_text(_digits: List[Int]) -> String {
 fn decimal_digits(_natural: List[Int]) -> List[Int] {
   mut low_first: List[Int] = []
   mut rest := without_high_zeros(_natural)
-  mut bound := 3 * len(rest)
-  while len(rest) > 0 && bound > 0 {
-    division := divide(rest, 10)
+  mut bound := 3 * rest.len()
+  while rest.len() > 0 && bound > 0 {
+    division := divide(natural: rest, divisor: 10)
     mut low_first.push(division.remainder)
     rest = division.quotient
     bound -= 1
   }
-  if len(low_first) == 0 {
+  if low_first.len() == 0 {
     return [0]
   }
   mut digits: List[Int] = []
-  mut count := len(low_first)
+  mut count := low_first.len()
   while count > 0 {
     count -= 1
     mut digits.push(low_first[count])
@@ -1516,18 +1541,18 @@ fn decimal_digits(_natural: List[Int]) -> List[Int] {
 }
 
 /// A natural number divided by a small divisor.
-fn divide(_natural: List[Int], _divisor: Int where it > 0) -> Division {
+fn divide(natural: List[Int], divisor: Int where it > 0) -> Division {
   mut high_first: List[Int] = []
   mut remainder := 0
-  mut index := len(_natural)
+  mut index := natural.len()
   while index > 0 {
     index -= 1
-    current := remainder * 256 + _natural[index]
-    mut high_first.push(current / _divisor)
-    remainder = current % _divisor
+    current := remainder * 256 + natural[index]
+    mut high_first.push(current / divisor)
+    remainder = current % divisor
   }
   mut quotient: List[Int] = []
-  mut count := len(high_first)
+  mut count := high_first.len()
   while count > 0 {
     count -= 1
     mut quotient.push(high_first[count])
@@ -1554,10 +1579,10 @@ fn number_bytes(_number: LiteralNumber) -> List[Int] {
 
 /// A decimal literal in its canonical form: the shortest text that writes
 /// `digits * 10 ** exponent`, without an exponent on a tie.
-pub fn render_decimal(_digits: LiteralNumber, _exponent: Int) -> String {
-  written := decimal_digits(number_bytes(_digits))
-  mut count := len(written)
-  mut scale := _exponent
+pub fn render_decimal(digits: LiteralNumber, exponent: Int) -> String {
+  written := decimal_digits(number_bytes(digits))
+  mut count := written.len()
+  mut scale := exponent
   while count > 1 && written[count - 1] == 0 {
     count -= 1
     scale += 1
@@ -1580,10 +1605,7 @@ pub fn render_decimal(_digits: LiteralNumber, _exponent: Int) -> String {
     } else {
       0
     }
-    length := count
-      + point
-      + 1
-      + byte_len(integer_text(scale + count - split))
+    length := count + point + 1 + integer_text(scale + count - split).byte_len()
     if length < best_length {
       best_length = length
       best_split = split
@@ -1597,13 +1619,12 @@ pub fn render_decimal(_digits: LiteralNumber, _exponent: Int) -> String {
     } else {
       ""
     }
-    return whole
-      + fraction
-      + "e"
-      + integer_text(scale + count - best_split)
+    return whole + fraction + "e" + integer_text(scale + count - best_split)
   }
   if scale >= 0 {
-    return digits_text(written[0..count]) + repeated("0", scale) + ".0"
+    return digits_text(written[0..count])
+      + repeated(text: "0", count: scale)
+      + ".0"
   }
   if 0 - scale < count {
     return digits_text(written[0..count + scale])
@@ -1611,7 +1632,7 @@ pub fn render_decimal(_digits: LiteralNumber, _exponent: Int) -> String {
       + digits_text(written[count + scale..count])
   }
   "0."
-    + repeated("0", 0 - scale - count)
+    + repeated(text: "0", count: 0 - scale - count)
     + digits_text(written[0..count])
 }
 
@@ -1620,14 +1641,14 @@ fn integer_text(_value: Int) -> String {
   if _value < 0 {
     return "-" + integer_text(0 - _value)
   }
-  mut low_first: List[Int] = [_value % 10]
+  mut low_first := [_value % 10]
   mut rest := _value / 10
   while rest > 0 {
     mut low_first.push(rest % 10)
     rest /= 10
   }
   mut text := ""
-  mut count := len(low_first)
+  mut count := low_first.len()
   while count > 0 {
     count -= 1
     text += character_text(48 + low_first[count])
@@ -1636,11 +1657,11 @@ fn integer_text(_value: Int) -> String {
 }
 
 /// `text` written `count` times.
-fn repeated(_text: String, _count: Int) -> String {
+fn repeated(text: String, count: Int) -> String {
   mut result := ""
   mut index := 0
-  while index < _count {
-    result += _text
+  while index < count {
+    result += text
     index += 1
   }
   result
@@ -1648,15 +1669,15 @@ fn repeated(_text: String, _count: Int) -> String {
 
 /// A string literal in its canonical form.
 pub fn render_string(_value: String) -> String {
-  "\"" + render_text(_value, false) + "\""
+  "\"" + render_text(value: _value, escape_braces: false) + "\""
 }
 
 /// A comment's text after its marker.
-fn render_comment(_marker: String, _text: String) -> String {
-  if _text == "" {
-    _marker
+fn render_comment(marker, text: String) -> String {
+  if text == "" {
+    marker
   } else {
-    _marker + " " + _text
+    marker + " " + text
   }
 }
 
@@ -1674,7 +1695,7 @@ pub fn renders_back(_bytes: List[Int]) -> Bool {
 
 /// The canonical text of tokens (section 1.11).
 pub fn render(_tokens: List[Token]) -> String {
-  render_tokens(_tokens, false)
+  render_tokens(tokens: _tokens, leading: false)
 }
 
 /// Tokens with every position set to 0, inside f-strings too: equal lists
@@ -1682,13 +1703,15 @@ pub fn render(_tokens: List[Token]) -> String {
 pub fn without_positions(_tokens: List[Token]) -> List[Token] {
   mut result: List[Token] = []
   for token in _tokens {
-    kind := match token.kind {
+    kind: TokenKind = match token.kind {
       FormatStringToken(parts) => {
         mut cleared: List[FormatPart] = []
         for part in parts {
           match part {
             FormatText(text) => mut cleared.push(FormatText(text)),
-            Interpolation(inner) => mut cleared.push(Interpolation(without_positions(inner))),
+            Interpolation(inner) => mut cleared.push(
+              Interpolation(without_positions(inner)),
+            ),
           }
         }
         FormatStringToken(cleared)
@@ -1703,10 +1726,11 @@ pub fn without_positions(_tokens: List[Token]) -> List[Token] {
 }
 
 /// Section 1.11: tokens come in the order of the text, and never overlap.
-pub law tokens_in_order(_bytes: List[Int], _index: Int where it >= 0)
-  holds match scan_text(_bytes) {
-    Ok(scanned) => _index + 1 < len(scanned.starts) ==> scanned.starts[_index] <= scanned.ends[_index]
-      && scanned.ends[_index] <= scanned.starts[_index + 1],
+pub law tokens_in_order(bytes: List[Int], index: Int where it >= 0)
+  holds match scan_text(bytes) {
+    Ok(scanned) => index + 1 < scanned.starts.len()
+      ==> scanned.starts[index] <= scanned.ends[index]
+        && scanned.ends[index] <= scanned.starts[index + 1],
     Err(_) => true,
   }
 
@@ -1737,12 +1761,12 @@ pub law strings_round_trip(_value: String)
 /// literal.
 pub fn string_value(_text: String) -> Option[String] {
   bytes := text_bytes(_text)
-  if byte_or_end(bytes, 0) != 34 {
+  if byte_or_end(bytes, position: 0) != 34 {
     return None
   }
-  match read_string(bytes, 0) {
+  match read_string(bytes, start: 0) {
     Ok(read) => match read.kind {
-      StringToken(value) => if read.end == len(bytes) {
+      StringToken(value) => if read.end == bytes.len() {
         value
       } else {
         None
@@ -1764,9 +1788,9 @@ pub law numbers_round_trip(_number: LiteralNumber)
 pub fn is_canonical_number(_number: LiteralNumber) -> Bool {
   match _number {
     Small(value) => value >= 0 && value < 18446744073709551616,
-    Large(bytes) => len(bytes) > 8
-      && bytes[len(bytes) - 1] != 0
-      && all(bytes, byte -> byte >= 0 && byte < 256),
+    Large(bytes) => bytes.len() > 8
+      && bytes[bytes.len() - 1] != 0
+      && bytes.all(byte -> byte >= 0 && byte < 256),
   }
 }
 
@@ -1774,12 +1798,12 @@ pub fn is_canonical_number(_number: LiteralNumber) -> Bool {
 /// integer literal.
 pub fn literal_value(_text: String) -> Option[LiteralNumber] {
   bytes := text_bytes(_text)
-  if !is_decimal_digit(byte_or_end(bytes, 0)) {
+  if !is_decimal_digit(byte_or_end(bytes, position: 0)) {
     return None
   }
-  match read_number(bytes, 0, true) {
+  match read_number(bytes, start: 0, integer_only: true) {
     Ok(read) => match read.kind {
-      IntegerToken(number) => if read.end == len(bytes) {
+      IntegerToken(number) => if read.end == bytes.len() {
         number
       } else {
         None
@@ -1808,7 +1832,7 @@ pub fn without_newlines(_tokens: List[Token]) -> List[Token] {
 
 /// Tokens after the newline rules of section 1.10.
 pub fn layout(_tokens: List[Token]) -> List[Token] {
-  keep_marked(_tokens, layout_keeps(_tokens))
+  keep_marked(tokens: _tokens, keeps: layout_keeps(_tokens))
 }
 
 /// How many newline tokens `lex` keeps in a text.
@@ -1858,13 +1882,13 @@ pub fn in_order(_bytes: List[Int]) -> Bool {
     Err(_) => true,
     Ok(scanned) => {
       mut index := 0
-      while index < len(scanned.tokens)
-        && index < len(scanned.starts)
-        && index < len(scanned.ends) {
+      while index < scanned.tokens.len()
+        && index < scanned.starts.len()
+        && index < scanned.ends.len() {
         if scanned.tokens[index].position != scanned.starts[index] {
           return false
         }
-        if index + 1 < len(scanned.tokens)
+        if index + 1 < scanned.tokens.len()
           && scanned.ends[index] <= scanned.starts[index] {
           return false
         }
@@ -1879,7 +1903,8 @@ pub fn in_order(_bytes: List[Int]) -> Bool {
 fn layout_only_drops_newlines(_bytes: List[Int]) -> Bool {
   match scan_text(_bytes) {
     Err(_) => true,
-    Ok(scanned) => without_newlines(layout(scanned.tokens)) == without_newlines(scanned.tokens),
+    Ok(scanned) => without_newlines(layout(scanned.tokens))
+      == without_newlines(scanned.tokens),
   }
 }
 
@@ -1909,11 +1934,13 @@ fn no_identifier_is_keyword(_tokens: List[Token]) -> Bool {
 /// the laws of section 1.11 hold over the examples
 test the_laws_of_section_1_11_hold_over_the_examples {
   names := list_folder("../examples") except []
-  assert len(names) >= 6
+  assert names.len() >= 6
   for name in names {
-    if ends_with(name, ".st") {
-      bytes := map(read_bytes("../examples/" + name) except [], byte -> Int(byte))
-      assert len(bytes) > 0
+    if name.ends_with(".st") {
+      bytes := [Int(byte) for byte in read_bytes(
+        "../examples/" + name,
+      ) except []]
+      assert bytes.len() > 0
       assert lex_bytes(bytes) is Ok(_)
       assert renders_back(bytes)
       assert in_order(bytes)
@@ -1958,183 +1985,182 @@ test the_laws_of_section_1_11_hold_over_short_texts {
 
 /// punctuation is read by longest match
 test punctuation_is_read_by_longest_match {
-  assert kinds_of("a!=b") == [Identifier("a"), Punctuation("!="), Identifier("b"), End]
-  assert kinds_of("x..=y") == [Identifier("x"), Punctuation("..="), Identifier("y"), End]
-  assert kinds_of("x**2") == [Identifier("x"), Punctuation("**"), IntegerToken(Small(2)), End]
-  assert kinds_of("a<=>b==>c...d") == [
-    Identifier("a"),
-    Punctuation("<=>"),
-    Identifier("b"),
-    Punctuation("==>"),
-    Identifier("c"),
-    Punctuation("..."),
-    Identifier("d"),
-    End,
-  ]
-  assert kinds_of("a|>f") == [Identifier("a"), Punctuation("|>"), Identifier("f"), End]
+  assert kinds_of("a!=b")
+    == [Identifier("a"), Punctuation("!="), Identifier("b"), End]
+  assert kinds_of("x..=y")
+    == [Identifier("x"), Punctuation("..="), Identifier("y"), End]
+  assert kinds_of("x**2")
+    == [Identifier("x"), Punctuation("**"), IntegerToken(Small(2)), End]
+  assert kinds_of("a<=>b==>c...d")
+    == [
+      Identifier("a"),
+      Punctuation("<=>"),
+      Identifier("b"),
+      Punctuation("==>"),
+      Identifier("c"),
+      Punctuation("..."),
+      Identifier("d"),
+      End,
+    ]
+  assert kinds_of("a|>f")
+    == [Identifier("a"), Punctuation("|>"), Identifier("f"), End]
 }
 
 /// words are identifiers, keywords, the wildcard or holes
 test words_are_identifiers_keywords_the_wildcard_or_holes {
-  assert kinds_of("total Point _x s12 _") == [
-    Identifier("total"),
-    Identifier("Point"),
-    Identifier("_x"),
-    Identifier("s12"),
-    WildcardToken,
-    End,
-  ]
-  assert kinds_of("fn Self self debug dbg") == [
-    Keyword("fn"),
-    Keyword("Self"),
-    Keyword("self"),
-    Identifier("debug"),
-    Keyword("dbg"),
-    End,
-  ]
-  assert kinds_of("?body ?conflict_1 x?") == [
-    HoleToken("body"),
-    HoleToken("conflict_1"),
-    Identifier("x"),
-    Punctuation("?"),
-    End,
-  ]
-  assert kinds_of("x ?or y") == [
-    Identifier("x"),
-    Punctuation("?"),
-    Keyword("or"),
-    Identifier("y"),
-    End,
-  ]
+  assert kinds_of("total Point _x s12 _")
+    == [
+      Identifier("total"),
+      Identifier("Point"),
+      Identifier("_x"),
+      Identifier("s12"),
+      WildcardToken,
+      End,
+    ]
+  assert kinds_of("fn Self self debug dbg")
+    == [
+      Keyword("fn"),
+      Keyword("Self"),
+      Keyword("self"),
+      Identifier("debug"),
+      Keyword("dbg"),
+      End,
+    ]
+  assert kinds_of("?body ?conflict_1 x?")
+    == [
+      HoleToken("body"),
+      HoleToken("conflict_1"),
+      Identifier("x"),
+      Punctuation("?"),
+      End,
+    ]
+  assert kinds_of("x ?or y")
+    == [Identifier("x"), Punctuation("?"), Keyword("or"), Identifier("y"), End]
   assert kinds_of("for\"x\"") == [Keyword("for"), StringToken("x"), End]
-  assert len(keywords()) == 71
+  assert keywords().len() == 71
 }
 
 /// number literals have their values
 test number_literals_have_their_values {
-  assert kinds_of("0 1_000 0xff 0b1010") == [
-    IntegerToken(Small(0)),
-    IntegerToken(Small(1000)),
-    IntegerToken(Small(255)),
-    IntegerToken(Small(10)),
-    End,
-  ]
-  assert kinds_of("1.5 0.000_1 6.02e23 1e-3") == [
-    DecimalToken { digits: Small(15), exponent: -1 },
-    DecimalToken { digits: Small(1), exponent: -4 },
-    DecimalToken { digits: Small(602), exponent: 21 },
-    DecimalToken { digits: Small(1), exponent: -3 },
-    End,
-  ]
-  assert kinds_of("1.50 0.0 100e0 1E+2") == [
-    DecimalToken { digits: Small(15), exponent: -1 },
-    DecimalToken { digits: Small(0), exponent: 0 },
-    DecimalToken { digits: Small(1), exponent: 2 },
-    DecimalToken { digits: Small(1), exponent: 2 },
-    End,
-  ]
-  assert kinds_of("18446744073709551615") == [IntegerToken(Small(18446744073709551615)), End]
-  assert kinds_of("18446744073709551616") == [IntegerToken(Large([0, 0, 0, 0, 0, 0, 0, 0, 1])), End]
-  assert kinds_of("0x1_0000_0000_0000_00ff") == [IntegerToken(Large([255, 0, 0, 0, 0, 0, 0, 0, 1])), End]
-  assert kinds_of("pair.0.1") == [
-    Identifier("pair"),
-    Punctuation("."),
-    IntegerToken(Small(0)),
-    Punctuation("."),
-    IntegerToken(Small(1)),
-    End,
-  ]
-  assert kinds_of("1..n") == [IntegerToken(Small(1)), Punctuation(".."), Identifier("n"), End]
-  assert kinds_of("1.x") == [IntegerToken(Small(1)), Punctuation("."), Identifier("x"), End]
+  assert kinds_of("0 1_000 0xff 0b1010")
+    == [
+      IntegerToken(Small(0)),
+      IntegerToken(Small(1000)),
+      IntegerToken(Small(255)),
+      IntegerToken(Small(10)),
+      End,
+    ]
+  assert kinds_of("1.5 0.000_1 6.02e23 1e-3")
+    == [
+      DecimalToken { digits: Small(15), exponent: -1 },
+      DecimalToken { digits: Small(1), exponent: -4 },
+      DecimalToken { digits: Small(602), exponent: 21 },
+      DecimalToken { digits: Small(1), exponent: -3 },
+      End,
+    ]
+  assert kinds_of("1.50 0.0 100e0 1E+2")
+    == [
+      DecimalToken { digits: Small(15), exponent: -1 },
+      DecimalToken { digits: Small(0), exponent: 0 },
+      DecimalToken { digits: Small(1), exponent: 2 },
+      DecimalToken { digits: Small(1), exponent: 2 },
+      End,
+    ]
+  assert kinds_of("18446744073709551615")
+    == [IntegerToken(Small(18446744073709551615)), End]
+  assert kinds_of("18446744073709551616")
+    == [IntegerToken(Large([0, 0, 0, 0, 0, 0, 0, 0, 1])), End]
+  assert kinds_of("0x1_0000_0000_0000_00ff")
+    == [IntegerToken(Large([255, 0, 0, 0, 0, 0, 0, 0, 1])), End]
+  assert kinds_of("pair.0.1")
+    == [
+      Identifier("pair"),
+      Punctuation("."),
+      IntegerToken(Small(0)),
+      Punctuation("."),
+      IntegerToken(Small(1)),
+      End,
+    ]
+  assert kinds_of("1..n")
+    == [IntegerToken(Small(1)), Punctuation(".."), Identifier("n"), End]
+  assert kinds_of("1.x")
+    == [IntegerToken(Small(1)), Punctuation("."), Identifier("x"), End]
 }
 
 /// string literals have their values
 test string_literals_have_their_values {
   assert kinds_of("\"total: 3\\n\"") == [StringToken("total: 3\n"), End]
-  assert kinds_of(
-    "\"tab\\there\" \"\\u{e9}\" \"\\{x\\}\" \"\\0\\r\\\\\\\"\"",
-  ) == [
-    StringToken("tab\there"),
-    StringToken("é"),
-    StringToken("{x}"),
-    StringToken("\0\r\\\""),
-    End,
-  ]
+  assert kinds_of("\"tab\\there\" \"\\u{e9}\" \"\\{x\\}\" \"\\0\\r\\\\\\\"\"")
+    == [
+      StringToken("tab\there"),
+      StringToken("é"),
+      StringToken("{x}"),
+      StringToken("\0\r\\\""),
+      End,
+    ]
   assert kinds_of("r\"\\d+\\.\\d+\"") == [RawStringToken("\\d+\\.\\d+"), End]
   assert kinds_of("r \"a\"") == [Identifier("r"), StringToken("a"), End]
 }
 
 /// an f-string is its texts and the tokens of its interpolations
 test an_f_string_is_its_texts_and_the_tokens_of_its_interpolations {
-  name := Token {
-    kind: Identifier("name"),
-    position: 0,
-    space_before: false,
-  }
+  name := Token { kind: Identifier("name"), position: 0, space_before: false }
   call := [
-    Token {
-      kind: Identifier("len"),
-      position: 0,
-      space_before: false,
-    },
-    Token {
-      kind: Punctuation("("),
-      position: 0,
-      space_before: false,
-    },
-    Token {
-      kind: Identifier("xs"),
-      position: 0,
-      space_before: false,
-    },
-    Token {
-      kind: Punctuation(")"),
-      position: 0,
-      space_before: false,
-    },
+    Token { kind: Identifier("len"), position: 0, space_before: false },
+    Token { kind: Punctuation("("), position: 0, space_before: false },
+    Token { kind: Identifier("xs"), position: 0, space_before: false },
+    Token { kind: Punctuation(")"), position: 0, space_before: false },
   ]
   expected := [
-    Token { kind: FormatStringToken([
-      Interpolation([name]),
-      FormatText(" has "),
-      Interpolation(call),
-      FormatText(" items"),
-    ]), position: 0, space_before: true },
+    Token {
+      kind: FormatStringToken(
+        [
+          Interpolation([name]),
+          FormatText(" has "),
+          Interpolation(call),
+          FormatText(" items"),
+        ],
+      ),
+      position: 0,
+      space_before: true,
+    },
     Token { kind: End, position: 0, space_before: false },
   ]
-  assert without_positions(
-    lex("f\"{name} has {len(xs)} items\"") except [],
-  ) == expected
-  assert kinds_of("f\"\\{literal braces\\}\"") == [FormatStringToken([FormatText("{literal braces}")]), End]
+  assert without_positions(lex("f\"{name} has {len(xs)} items\"") except [])
+    == expected
+  assert kinds_of("f\"\\{literal braces\\}\"")
+    == [FormatStringToken([FormatText("{literal braces}")]), End]
   assert kinds_of("f\"\"") == [FormatStringToken([]), End]
-  assert render(lex("f\"a{ {x} }{\"}\"}\\{\"") except []) == "f\"a{ {x}}{\"}\"}\\{\""
+  assert render(lex("f\"a{ {x} }{\"}\"}\\{\"") except [])
+    == "f\"a{ {x}}{\"}\"}\\{\""
 }
 
 /// comments keep their text
 test comments_keep_their_text {
   assert kinds_of(
     "//! Totals.\n/// The sum.\nx // note  \n////four\n//  two\n//",
-  ) == [
-    ModuleDocToken("Totals."),
-    Newline,
-    DocCommentToken("The sum."),
-    Newline,
-    Identifier("x"),
-    CommentToken("note"),
-    Newline,
-    CommentToken("//four"),
-    Newline,
-    CommentToken(" two"),
-    Newline,
-    CommentToken(""),
-    End,
-  ]
+  )
+    == [
+      ModuleDocToken("Totals."),
+      Newline,
+      DocCommentToken("The sum."),
+      Newline,
+      Identifier("x"),
+      CommentToken("note"),
+      Newline,
+      CommentToken("//four"),
+      Newline,
+      CommentToken(" two"),
+      Newline,
+      CommentToken(""),
+      End,
+    ]
 }
 
 /// space_before marks space, newlines and comments
 test space_before_marks_space_newlines_and_comments {
   spaced := lex("f (x)\ny") except []
-  assert len(spaced) == 7
+  assert spaced.len() == 7
   assert spaced[0].space_before
     && spaced[1].space_before
     && !spaced[2].space_before
@@ -2144,7 +2170,7 @@ test space_before_marks_space_newlines_and_comments {
     && !spaced[6].space_before
   assert spaced[5].position == 6
   after_comment := lex("x// c") except []
-  assert len(after_comment) == 3
+  assert after_comment.len() == 3
     && !after_comment[1].space_before
     && after_comment[2].space_before
 }
@@ -2169,41 +2195,40 @@ test newlines_are_dropped_by_the_rules_of_section_1_10 {
   assert newlines_kept("{ (a) \n b \n\n c }") == 3
   assert newlines_kept("[ { a\n b } ]") == 1
   assert newlines_kept("fn f()\n  requires x\n  ensures y\n{\n}") == 1
-  assert kinds_of("a + // why\n  b") == [
-    Identifier("a"),
-    Punctuation("+"),
-    CommentToken("why"),
-    Identifier("b"),
-    End,
-  ]
+  assert kinds_of("a + // why\n  b")
+    == [
+      Identifier("a"),
+      Punctuation("+"),
+      CommentToken("why"),
+      Identifier("b"),
+      End,
+    ]
 }
 
 /// render writes each token in its canonical form
 test render_writes_each_token_in_its_canonical_form {
-  assert render(lex("x  :=  0x1F+1_000 // hi") except []) == "x := 31+1000 // hi"
+  assert render(lex("x  :=  0x1F+1_000 // hi") except [])
+    == "x := 31+1000 // hi"
   assert render(lex("f(a, // c\n b)\n///x") except []) == "f(a, // c\nb)\n/// x"
-  assert render(lex("\"a\\u{41}\\u{7F}\\u{FEFF}\\{\"") except []) == "\"aA\\u{7f}\\u{feff}{\""
-  assert render_decimal(Small(15), -1) == "1.5"
-  assert render_decimal(Small(1), 2) == "1e2"
-  assert render_decimal(Small(1), 0) == "1.0"
-  assert render_decimal(Small(0), 0) == "0.0"
-  assert render_decimal(Small(5), -1) == "0.5"
-  assert render_decimal(Small(1), -4) == "1e-4"
-  assert render_decimal(Small(602), 21) == "602e21"
-  assert render_decimal(Small(12345), -2) == "123.45"
-  assert render_decimal(Small(12), -3) == "0.012"
-  assert render_decimal(Small(12), -4) == "12e-4"
+  assert render(lex("\"a\\u{41}\\u{7F}\\u{FEFF}\\{\"") except [])
+    == "\"aA\\u{7f}\\u{feff}{\""
+  assert render_decimal(digits: Small(15), exponent: -1) == "1.5"
+  assert render_decimal(digits: Small(1), exponent: 2) == "1e2"
+  assert render_decimal(digits: Small(1), exponent: 0) == "1.0"
+  assert render_decimal(digits: Small(0), exponent: 0) == "0.0"
+  assert render_decimal(digits: Small(5), exponent: -1) == "0.5"
+  assert render_decimal(digits: Small(1), exponent: -4) == "1e-4"
+  assert render_decimal(digits: Small(602), exponent: 21) == "602e21"
+  assert render_decimal(digits: Small(12345), exponent: -2) == "123.45"
+  assert render_decimal(digits: Small(12), exponent: -3) == "0.012"
+  assert render_decimal(digits: Small(12), exponent: -4) == "12e-4"
 }
 
 /// render parts an integer from a fraction it never had
 test render_parts_an_integer_from_a_fraction_it_never_had {
   tokens := lex("0x1.5") except []
-  assert kinds_of("0x1.5") == [
-    IntegerToken(Small(1)),
-    Punctuation("."),
-    IntegerToken(Small(5)),
-    End,
-  ]
+  assert kinds_of("0x1.5")
+    == [IntegerToken(Small(1)), Punctuation("."), IntegerToken(Small(5)), End]
   assert forces_some_space(tokens)
   assert render(tokens) == "1 .5"
 }
@@ -2229,7 +2254,7 @@ test a_strings_value_survives_rendering {
 
 /// a number literal's value survives rendering
 test a_number_literals_value_survives_rendering {
-  numbers := [
+  numbers: List[LiteralNumber] = [
     Small(0),
     Small(1),
     Small(255),
@@ -2238,52 +2263,36 @@ test a_number_literals_value_survives_rendering {
     Small(4611686018427387904),
     Small(18446744073709551615),
     Large([0, 0, 0, 0, 0, 0, 0, 0, 1]),
-    Large([
-      1,
-      2,
-      3,
-      4,
-      5,
-      6,
-      7,
-      8,
-      9,
-      10,
-      11,
-      12,
-      13,
-      14,
-      15,
-      16,
-      17,
-      18,
-      19,
-      20,
-    ]),
-    Large([
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-      255,
-    ]),
+    Large(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+    ),
+    Large(
+      [
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+      ],
+    ),
   ]
   for number in numbers {
     assert is_canonical_number(number)
     assert literal_value(render_number(number)) == Some(number)
   }
-  assert render_number(Large([0, 0, 0, 0, 0, 0, 0, 0, 1])) == "18446744073709551616"
+  assert render_number(Large([0, 0, 0, 0, 0, 0, 0, 0, 1]))
+    == "18446744073709551616"
   decimals := [
     "1.5",
     "1e2",
@@ -2303,9 +2312,12 @@ test a_number_literals_value_survives_rendering {
 
 /// line_column counts lines and code points from 1
 test line_column_counts_lines_and_code_points_from_1 {
-  assert line_column("ab\ncé d", 0) == LineColumn { line: 1, column: 1 }
-  assert line_column("ab\ncé d", 7) == LineColumn { line: 2, column: 4 }
-  assert line_column("ab\ncé d", 3) == LineColumn { line: 2, column: 1 }
+  assert line_column(text: "ab\ncé d", position: 0)
+    == LineColumn { line: 1, column: 1 }
+  assert line_column(text: "ab\ncé d", position: 7)
+    == LineColumn { line: 2, column: 4 }
+  assert line_column(text: "ab\ncé d", position: 3)
+    == LineColumn { line: 2, column: 1 }
 }
 
 /// each error of section 1.12 is reported at its position
@@ -2316,15 +2328,31 @@ test each_error_of_section_1_12_is_reported_at_its_position {
   assert error_of([237, 160, 128]) == "0: invalid UTF-8"
   assert error_of([47, 47, 32, 255]) == "3: invalid UTF-8"
   assert error_of([34, 255, 34]) == "1: invalid UTF-8"
-  assert error_of(text_bytes("x\u{feff}")) == "1: a byte order mark not at the start"
-  assert error_of(text_bytes("\"\u{feff}\"")) == "1: a byte order mark not at the start"
-  assert error_of(text_bytes("// \u{feff}")) == "3: a byte order mark not at the start"
+  assert error_of(text_bytes("x\u{feff}"))
+    == "1: a byte order mark not at the start"
+  assert error_of(text_bytes("\"\u{feff}\""))
+    == "1: a byte order mark not at the start"
+  assert error_of(text_bytes("// \u{feff}"))
+    == "3: a byte order mark not at the start"
   assert error_of(text_bytes("\u{feff}x")) == ""
   assert error_of(text_bytes("a\rb")) == "1: a CR not followed by LF"
   assert error_of(text_bytes("// a\rb")) == "4: a CR not followed by LF"
   assert error_of(text_bytes("a\r\nb")) == ""
-  for text in ["é", "$", ";", "@", "#", "~", "`", "'", "\\", "\u{1}", "\u{7f}"] {
-    assert error_of(text_bytes("ab " + text)) == "3: a character not allowed outside strings and comments"
+  for text in [
+    "é",
+    "$",
+    ";",
+    "@",
+    "#",
+    "~",
+    "`",
+    "'",
+    "\\",
+    "\u{1}",
+    "\u{7f}",
+  ] {
+    assert error_of(text_bytes("ab " + text))
+      == "3: a character not allowed outside strings and comments"
   }
   for text in [
     "007",
@@ -2349,23 +2377,31 @@ test each_error_of_section_1_12_is_reported_at_its_position {
   }
   assert error_of(text_bytes("\"\\d\"")) == "1: an unknown escape"
   assert error_of(text_bytes("\"\\u{}\"")) == "1: an unknown escape"
-  assert error_of(text_bytes("\"a\\u{d800}\"")) == "2: an escape `\\u{…}` out of range or a surrogate"
-  assert error_of(text_bytes("\"\\u{110000}\"")) == "1: an escape `\\u{…}` out of range or a surrogate"
-  assert error_of(text_bytes("\"\\u{0000041}\"")) == "1: an escape `\\u{…}` out of range or a surrogate"
-  assert error_of(text_bytes("\"a\tb\"")) == "2: a control character in a string"
-  assert error_of(text_bytes("r\"a\u{7f}b\"")) == "3: a control character in a string"
+  assert error_of(text_bytes("\"a\\u{d800}\""))
+    == "2: an escape `\\u{…}` out of range or a surrogate"
+  assert error_of(text_bytes("\"\\u{110000}\""))
+    == "1: an escape `\\u{…}` out of range or a surrogate"
+  assert error_of(text_bytes("\"\\u{0000041}\""))
+    == "1: an escape `\\u{…}` out of range or a surrogate"
+  assert error_of(text_bytes("\"a\tb\""))
+    == "2: a control character in a string"
+  assert error_of(text_bytes("r\"a\u{7f}b\""))
+    == "3: a control character in a string"
   assert error_of(text_bytes("x \"abc")) == "2: a string not closed on its line"
-  assert error_of(text_bytes("\"abc\nd\"")) == "0: a string not closed on its line"
+  assert error_of(text_bytes("\"abc\nd\""))
+    == "0: a string not closed on its line"
   assert error_of(text_bytes("r\"abc")) == "0: a string not closed on its line"
   assert error_of(text_bytes("f\"abc")) == "0: a string not closed on its line"
-  assert error_of(text_bytes("f\"a}b\"")) == "3: `}` alone in an f-string's text"
+  assert error_of(text_bytes("f\"a}b\""))
+    == "3: `}` alone in an f-string's text"
   assert error_of(text_bytes("f\"{}\"")) == "2: an empty interpolation"
   assert error_of(text_bytes("f\"{ }\"")) == "2: an empty interpolation"
   assert error_of(text_bytes("f\"{x\"")) == "2: an unclosed interpolation"
   assert error_of(text_bytes("f\"{x")) == "2: an unclosed interpolation"
   assert error_of(text_bytes("f\"{x\n}\"")) == "2: an unclosed interpolation"
   assert error_of(text_bytes("f\"a{{x}}\"")) == "3: `{{` in an f-string"
-  assert error_of(text_bytes("f\"{x // c}\"")) == "5: a comment in an interpolation"
+  assert error_of(text_bytes("f\"{x // c}\""))
+    == "5: a comment in an interpolation"
   assert error_of(text_bytes("x\n//! doc")) == "2: `//!` after the first token"
   assert error_of(text_bytes("// c\n//! doc\nx")) == ""
 }

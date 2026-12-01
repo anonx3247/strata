@@ -39,16 +39,16 @@ fn borrowed(results: Sender[Int]) {
   _ := results.send(1)
 }
 
-fn early_exit(text: String) -> Int ! String {
+fn early_exit(text: String) -> Result[Int, String] {
   (tx, rx) := channel()
   size := measured(text)!
   _ := tx.send(size)
   tx.close()
-  rx.recv() or 0
+  rx.recv() or Ok(0)
 }
 
-fn measured(_text: String) -> Int ! String {
-  byte_len(_text)
+fn measured(_text: String) -> Result[Int, String] {
+  _text.byte_len()
 }
 
 fn answered(reply: Reply[Int]) {
@@ -60,7 +60,7 @@ fn each_gets_a_copy(urls: List[String]) -> Int {
   scope {
     for url in urls {
       spawn {
-        tx.send(byte_len(url)) except return
+        tx.send(url.byte_len()) except return
       }
     }
     tx.close()
@@ -73,10 +73,13 @@ fn each_gets_a_copy(urls: List[String]) -> Int {
 }
 
 fn checksum(_buffer: Owned[List[Int]]) -> Int {
-  len(_buffer.held())
+  _buffer.held().len()
 }
 
-fn handed_on(buffer: Owned[List[Int]], results: Sender[Owned[List[Int]]]) -> Int {
+fn handed_on(
+  buffer: Owned[List[Int]],
+  results: Sender[Owned[List[Int]]],
+) -> Int {
   total := checksum(buffer)
   _ := results.send(move buffer)
   total
@@ -84,6 +87,6 @@ fn handed_on(buffer: Owned[List[Int]], results: Sender[Owned[List[Int]]]) -> Int
 
 fn kept() -> Int {
   buffer := owned([1, 2, 3])
-  other := move buffer
+  other: Owned[List[Int]] = move buffer
   checksum(other)
 }

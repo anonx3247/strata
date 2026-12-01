@@ -9,7 +9,7 @@ impl Iterator[Int] for Steps {
     if self.left <= 0 {
       return None
     }
-    mut self.left = self.left - 1
+    mut self.left -= 1
     self.left
   }
 }
@@ -36,16 +36,20 @@ fn sum(countdown: Countdown) -> Int {
   total
 }
 
-fn all_kinds(numbers: List[Int], names: Set[String], ages: Dict[String, Int]) -> Int {
+fn all_kinds(
+  numbers: List[Int],
+  names: Set[String],
+  ages: Dict[String, Int],
+) -> Int {
   mut total := 0
   for number in numbers {
     total += number
   }
   for name in names {
-    total += byte_len(name)
+    total += name.byte_len()
   }
   for (name, age) in ages {
-    total += age + byte_len(name)
+    total += age + name.byte_len()
   }
   for index in 0..3 {
     total += index
@@ -57,9 +61,9 @@ fn all_kinds(numbers: List[Int], names: Set[String], ages: Dict[String, Int]) ->
 }
 
 fn lazy(numbers: List[Int]) -> List[Int] {
-  doubled := mapped(numbers.iter(), number -> number * 2)
-  large := filtered(doubled, number -> number > 2)
-  mut first := taken(large, 3)
+  doubled := mapped(source: numbers.iter(), change: number -> number * 2)
+  large := filtered(source: doubled, keep: number -> number > 2)
+  mut first := taken(source: large, count: 3)
   collected(mut first)
 }
 
@@ -77,7 +81,7 @@ fn hashed(shape: Shape, name: String) -> u64 {
 /// A mock of a trait does nothing.
 test mocked {
   mut steps := mock Iterator[Int]
-  assert (mut steps.next()) == None
+  assert mut steps.next() == None
 }
 
 trait Sink {

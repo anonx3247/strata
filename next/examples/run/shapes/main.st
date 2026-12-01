@@ -27,13 +27,13 @@ fn size[T](_tree: Tree[T]) -> Int {
   }
 }
 
-fn insert(_tree: Tree[Int], _value: Int) -> Tree[Int] {
-  match _tree {
-    Leaf => Node { left: Leaf, value: _value, right: Leaf },
-    Node { left, value, right } => if _value < value {
-      Node { left: insert(left, _value), value, right }
+fn insert(tree: Tree[Int], value: Int) -> Tree[Int] {
+  match tree {
+    Leaf => Node { left: Leaf, value, right: Leaf },
+    Node { left, value: value_, right } => if value < value_ {
+      Node { left: insert(tree: left, value), value: value_, right }
     } else {
-      Node { left, value, right: insert(right, _value) }
+      Node { left, value: value_, right: insert(tree: right, value) }
     },
   }
 }
@@ -45,8 +45,8 @@ fn total(_tree: Tree[Int]) -> Int {
   }
 }
 
-fn apply_twice(_change: (Int) -> Int, _start: Int) -> Int {
-  _change(_change(_start))
+fn apply_twice(change: (Int) -> Int, start: Int) -> Int {
+  change(change(start))
 }
 
 fn moved(_point: Point, step: Int = 1) -> Point {
@@ -54,7 +54,7 @@ fn moved(_point: Point, step: Int = 1) -> Point {
 }
 
 fn main() {
-  shapes := [
+  shapes: List[Shape] = [
     Circle { label: "circle", radius: 2 },
     Rectangle { label: "rectangle", width: 3, height: 4 },
     Dot { label: "dot" },
@@ -69,7 +69,7 @@ fn main() {
   print_line(f"size {size(tree)}, total {total(tree)}")
   offset := 10
   add := (n: Int) -> n + offset
-  print_line(f"{apply_twice(add, 1)}")
+  print_line(f"{apply_twice(change: add, start: 1)}")
   point := moved(moved(Point { x: 1, y: 2 }), step: 5)
   print_line(f"{point.x}, {point.y}")
   if shapes[0] is Circle {

@@ -15,11 +15,8 @@ use tree.{
   Conflict,
   Expression,
 }
-
-use bytes.{Byte}
-
+use bytes.Byte
 use walk.{Node, DefinitionNode, ExpressionNode}
-
 use nodes.{
   interface_children,
   bodies,
@@ -68,26 +65,25 @@ pub fn dependency_keys(_dependencies: List[Dependency]) -> List[Key] {
 pub fn module_ids(_module: Module) -> IdTable {
   mut table := id_table(_module.definitions)
   mut others: List[Int] = []
-  for (id, _) in items(_module.names) {
+  for (id, _) in _module.names.items() {
     if !table.positions.contains(id) {
-      mut at := len(others)
-      while at > 0 && (get(others, at - 1) or 0) > id {
+      mut at := others.len()
+      while at > 0 && (others.get(at - 1) or 0) > id {
         at -= 1
       }
-      mut others.insert(at, id)
+      mut others.insert(index: at, item: id)
     }
   }
   for id in others {
-    mut table.positions.insert(id, len(table.ids))
-    mut table.owners.push(len(table.ids))
+    mut table.positions.insert(key: id, value: table.ids.len())
+    mut table.owners.push(table.ids.len())
     mut table.ids.push(id)
   }
   table
 }
 
 /// The first 16 bytes of a SHA-256 digest.
-pub type Hash = List[Byte]
-  where len(it) == 16
+pub type Hash = List[Byte] where it.len() == 16
 
 /// The two hashes an entry stores.
 pub type EntryHashes = { pub interface_hash: Hash, pub code_hash: Hash }
@@ -115,7 +111,7 @@ pub type References = { pub modules: List[ModulePath], pub keys: List[Key] }
 /// this module names an id nothing declares.
 type KeyCollector = {
   own: ModulePath,
-  _type: Dict[Int, Int],
+  type_: Dict[Int, Int],
   found: Dict[Key, Bool],
   keys: List[Key],
   seen_types: Dict[Expression, Bool],
@@ -133,7 +129,10 @@ pub type TypeLists = {
 }
 
 /// The types one definition alone stores: those that refer to its nodes.
-pub type LocalTypes = { pub interface: List[Expression], pub bodies: List[Expression] }
+pub type LocalTypes = {
+  pub interface: List[Expression],
+  pub bodies: List[Expression],
+}
 
 /// What collecting types keeps while it walks the nodes in written order.
 type TypeCollector = {
@@ -159,9 +158,9 @@ pub type NodeLines = { pub node: Int, pub lines: List[String] }
 /// Whether keys are sorted by `key_order`, each once.
 pub fn keys_increase(_keys: List[Key]) -> Bool {
   mut index := 1
-  while index < len(_keys)
+  while index < _keys.len()
     invariant index >= 1 {
-    if key_order(_keys[index - 1], _keys[index]) >= 0 {
+    if key_order(left: _keys[index - 1], right: _keys[index]) >= 0 {
       return false
     }
     index += 1
@@ -170,13 +169,13 @@ pub fn keys_increase(_keys: List[Key]) -> Bool {
 }
 
 /// The order of keys: by module path, then by id.
-pub fn key_order(_left: Key, _right: Key) -> Int {
-  by_path := path_order(_left.module, _right.module)
+pub fn key_order(left, right: Key) -> Int {
+  by_path := path_order(left: left.module, right: right.module)
   if by_path != 0 {
     by_path
-  } else if _left.id < _right.id {
+  } else if left.id < right.id {
     -1
-  } else if _left.id > _right.id {
+  } else if left.id > right.id {
     1
   } else {
     0
@@ -185,23 +184,23 @@ pub fn key_order(_left: Key, _right: Key) -> Int {
 
 /// The order of module paths: by package, then by path, part by part, a
 /// path before the longer ones it starts.
-pub fn path_order(_left: ModulePath, _right: ModulePath) -> Int {
-  by_package := text_order(_left.package, _right.package)
+pub fn path_order(left, right: ModulePath) -> Int {
+  by_package := text_order(left: left.package, right: right.package)
   if by_package != 0 {
     return by_package
   }
   mut index := 0
-  while index < len(_left.path) && index < len(_right.path)
+  while index < left.path.len() && index < right.path.len()
     invariant index >= 0 {
-    by_part := text_order(_left.path[index], _right.path[index])
+    by_part := text_order(left: left.path[index], right: right.path[index])
     if by_part != 0 {
       return by_part
     }
     index += 1
   }
-  if len(_left.path) < len(_right.path) {
+  if left.path.len() < right.path.len() {
     -1
-  } else if len(_left.path) > len(_right.path) {
+  } else if left.path.len() > right.path.len() {
     1
   } else {
     0
@@ -209,21 +208,21 @@ pub fn path_order(_left: ModulePath, _right: ModulePath) -> Int {
 }
 
 /// -1, 0 or 1 as `left` sorts before, with or after `right`, comparing bytes.
-pub fn text_order(_left: String, _right: String) -> Int {
+pub fn text_order(left, right: String) -> Int {
   mut index := 0
-  while index < byte_len(_left) && index < byte_len(_right)
+  while index < left.byte_len() && index < right.byte_len()
     invariant index >= 0 {
-    if Int(byte_at(_left, index)) < Int(byte_at(_right, index)) {
+    if Int(left.byte_at(index)) < Int(right.byte_at(index)) {
       return -1
     }
-    if Int(byte_at(_left, index)) > Int(byte_at(_right, index)) {
+    if Int(left.byte_at(index)) > Int(right.byte_at(index)) {
       return 1
     }
     index += 1
   }
-  if byte_len(_left) < byte_len(_right) {
+  if left.byte_len() < right.byte_len() {
     -1
-  } else if byte_len(_left) > byte_len(_right) {
+  } else if left.byte_len() > right.byte_len() {
     1
   } else {
     0
@@ -242,40 +241,40 @@ pub fn id_table(_definitions: List[Definition]) -> IdTable {
     seen_types: Dict {},
   }
   for definition in _definitions {
-    owner := table.positions.get(definition.id) or len(table.ids)
-    add_id(mut table, definition.id, owner)
-    add_ids(mut table, DefinitionNode(definition), owner)
+    owner: Int = table.positions.get(definition.id) or table.ids.len()
+    add_id(mut table, id: definition.id, owner)
+    add_ids(mut table, node: DefinitionNode(definition), owner)
     for body in bodies(definition) {
-      add_ids(mut table, ExpressionNode(body), owner)
+      add_ids(mut table, node: ExpressionNode(body), owner)
     }
   }
   table
 }
 
 /// Adds an id at its first declaration.
-fn add_id(mut _table: IdTable, _id: Int, _owner: Int) {
-  if !_table.positions.contains(_id) {
-    value := len(_table.ids)
-    mut _table.positions.insert(_id, value)
-    mut _table.ids.push(_id)
-    mut _table.owners.push(_owner)
+fn add_id(mut table: IdTable, id, owner: Int) {
+  if !table.positions.contains(id) {
+    value := table.ids.len()
+    mut table.positions.insert(key: id, value)
+    mut table.ids.push(id)
+    mut table.owners.push(owner)
   }
 }
 
 /// Adds the ids declared at and below a node, and in their types.
-fn add_ids(mut _table: IdTable, _node: Node, _owner: Int) {
-  for child in interface_children(_node) {
-    add_ids(mut _table, child, _owner)
+fn add_ids(mut table: IdTable, node: Node, owner: Int) {
+  for child in interface_children(node) {
+    add_ids(mut table, node: child, owner)
   }
-  match stored_type(_node) {
-    Some(stored) => if !_table.seen_types.contains(stored) {
-      mut _table.seen_types.insert(stored, true)
-      add_ids(mut _table, ExpressionNode(stored), _owner)
+  match stored_type(node) {
+    Some(stored) => if !table.seen_types.contains(stored) {
+      mut table.seen_types.insert(key: stored, value: true)
+      add_ids(mut table, node: ExpressionNode(stored), owner)
     },
     None => (),
   }
-  for id in declared_ids(_node) {
-    add_id(mut _table, id, _owner)
+  for id in declared_ids(node) {
+    add_id(mut table, id, owner)
   }
 }
 
@@ -289,12 +288,12 @@ pub fn impl_ids(_definitions: List[Definition]) -> Dict[Int, Bool] {
 }
 
 /// Adds the id of a definition that is an impl, and of those in a conflict.
-fn add_impl_ids(mut _found: Dict[Int, Bool], _definition: Definition) {
-  match _definition.form {
-    Impl { .. } => mut _found.insert(_definition.id, true),
+fn add_impl_ids(mut found: Dict[Int, Bool], definition: Definition) {
+  match definition.form {
+    Impl { .. } => mut found.insert(key: definition.id, value: true),
     Conflict { ours, theirs } => {
-      add_impl_ids(mut _found, ours)
-      add_impl_ids(mut _found, theirs)
+      add_impl_ids(mut found, definition: ours)
+      add_impl_ids(mut found, definition: theirs)
     },
     _ => (),
   }
@@ -304,21 +303,21 @@ fn add_impl_ids(mut _found: Dict[Int, Bool], _definition: Definition) {
 /// imports, nodes, types and checks use. An error when a key of this module
 /// names an id outside `declared`, or an import names this module.
 pub fn references(
-  _own: ModulePath,
-  _module: Module,
-  _checks: List[Check],
-  _declared: Dict[Int, Int],
+  own: ModulePath,
+  module: Module,
+  checks: List[Check],
+  declared: Dict[Int, Int],
 ) -> Result[References, EncodeError] {
   mut collector := KeyCollector {
-    own: _own,
-    _type: _declared,
+    own,
+    type_: declared,
     found: Dict {},
     keys: [],
     seen_types: Dict {},
     dangling: false,
   }
   mut paths: List[ModulePath] = []
-  for imported in _module.imports {
+  for imported in module.imports {
     match imported {
       WholeModule { module: path, .. } => mut paths.push(path),
       Names { module: path, names } => {
@@ -332,15 +331,15 @@ pub fn references(
       },
     }
   }
-  for definition in _module.definitions {
-    add_keys(mut collector, DefinitionNode(definition))
+  for definition in module.definitions {
+    add_keys(mut collector, node: DefinitionNode(definition))
     for body in bodies(definition) {
-      add_keys(mut collector, ExpressionNode(body))
+      add_keys(mut collector, node: ExpressionNode(body))
     }
   }
-  for check in _checks {
+  for check in checks {
     for dependency in check.dependencies {
-      add_key(mut collector, dependency.key)
+      add_key(mut collector, key: dependency.key)
     }
   }
   if collector.dangling {
@@ -353,7 +352,7 @@ pub fn references(
   }
   modules := sorted_paths(paths)
   for path in modules {
-    if path == _own {
+    if path == own {
       return EncodeError { message: "the module imports itself" }
     }
   }
@@ -361,31 +360,31 @@ pub fn references(
 }
 
 /// Adds a key the file uses.
-fn add_key(mut _collector: KeyCollector, _key: Key) {
-  if _key.module == _collector.own {
-    if !_collector._type.contains(_key.id) {
-      mut _collector.dangling = true
+fn add_key(mut collector: KeyCollector, key: Key) {
+  if key.module == collector.own {
+    if !collector.type_.contains(key.id) {
+      mut collector.dangling = true
     }
-  } else if !_collector.found.contains(_key) {
-    mut _collector.found.insert(_key, true)
-    mut _collector.keys.push(_key)
+  } else if !collector.found.contains(key) {
+    mut collector.found.insert(key, value: true)
+    mut collector.keys.push(key)
   }
 }
 
 /// Adds the keys used at and below a node, and in their types.
-fn add_keys(mut _collector: KeyCollector, _node: Node) {
-  for child in interface_children(_node) {
-    add_keys(mut _collector, child)
+fn add_keys(mut collector: KeyCollector, node: Node) {
+  for child in interface_children(node) {
+    add_keys(mut collector, node: child)
   }
-  match stored_type(_node) {
-    Some(stored) => if !_collector.seen_types.contains(stored) {
-      mut _collector.seen_types.insert(stored, true)
-      add_keys(mut _collector, ExpressionNode(stored))
+  match stored_type(node) {
+    Some(stored) => if !collector.seen_types.contains(stored) {
+      mut collector.seen_types.insert(key: stored, value: true)
+      add_keys(mut collector, node: ExpressionNode(stored))
     },
     None => (),
   }
-  for key in own_keys(_node) {
-    add_key(mut _collector, key)
+  for key in own_keys(node) {
+    add_key(mut collector, key)
   }
 }
 
@@ -393,12 +392,12 @@ fn add_keys(mut _collector: KeyCollector, _node: Node) {
 fn sorted_paths(_paths: List[ModulePath]) -> List[ModulePath] {
   mut sorted: List[ModulePath] = []
   for path in _paths {
-    mut at := len(sorted)
+    mut at := sorted.len()
     mut found := false
     mut index := 0
-    while index < len(sorted)
+    while index < sorted.len()
       invariant index >= 0 {
-      order := path_order(path, sorted[index])
+      order := path_order(left: path, right: sorted[index])
       if order == 0 {
         found = true
         break
@@ -409,8 +408,8 @@ fn sorted_paths(_paths: List[ModulePath]) -> List[ModulePath] {
       }
       index += 1
     }
-    if !found && at >= 0 && at <= len(sorted) {
-      mut sorted.insert(at, path)
+    if !found && at >= 0 && at <= sorted.len() {
+      mut sorted.insert(index: at, item: path)
     }
   }
   sorted
@@ -418,23 +417,23 @@ fn sorted_paths(_paths: List[ModulePath]) -> List[ModulePath] {
 
 /// Keys sorted by `key_order`.
 pub fn sorted_keys(_keys: List[Key]) -> List[Key]
-  decreases len(_keys) {
-  if len(_keys) < 2 {
+  decreases _keys.len() {
+  if _keys.len() < 2 {
     return _keys
   }
-  middle := len(_keys) / 2
+  middle := _keys.len() / 2
   left := sorted_keys(_keys[0..middle])
-  right := sorted_keys(_keys[middle..len(_keys)])
+  right := sorted_keys(_keys[middle.._keys.len()])
   mut merged: List[Key] = []
   mut from_left := 0
   mut from_right := 0
-  while from_left < len(left) || from_right < len(right)
+  while from_left < left.len() || from_right < right.len()
     invariant from_left >= 0 && from_right >= 0
-    decreases len(left) - from_left + len(right) - from_right {
-    if from_right >= len(right)
-      || from_left < len(left)
-        && key_order(left[from_left], right[from_right]) <= 0 {
-      if from_left < len(left) {
+    decreases left.len() - from_left + right.len() - from_right {
+    if from_right >= right.len()
+      || from_left < left.len()
+        && key_order(left: left[from_left], right: right[from_right]) <= 0 {
+      if from_left < left.len() {
         mut merged.push(left[from_left])
       }
       from_left += 1
@@ -458,14 +457,14 @@ pub fn type_lists(_definitions: List[Definition]) -> TypeLists {
   for definition in _definitions {
     mut collector.local = []
     mut collector.local_index = Dict {}
-    collect_types(mut collector, DefinitionNode(definition))
+    collect_types(mut collector, node: DefinitionNode(definition))
     mut of_interfaces.push(collector.local)
   }
   interfaces := collector.shared
   mut locals: List[LocalTypes] = []
   mut index := 0
   for definition in _definitions {
-    interface := if index < len(of_interfaces) {
+    interface := if index < of_interfaces.len() {
       of_interfaces[index]
     } else {
       []
@@ -473,50 +472,50 @@ pub fn type_lists(_definitions: List[Definition]) -> TypeLists {
     mut collector.local = interface
     mut collector.local_index = positions_of(interface)
     for body in bodies(definition) {
-      collect_types(mut collector, ExpressionNode(body))
+      collect_types(mut collector, node: ExpressionNode(body))
     }
     mut locals.push(
       LocalTypes {
         interface,
-        bodies: collector.local[len(interface)..len(collector.local)],
+        bodies: collector.local[interface.len()..collector.local.len()],
       },
     )
     index += 1
   }
   TypeLists {
     interfaces,
-    bodies: collector.shared[len(interfaces)..len(collector.shared)],
+    bodies: collector.shared[interfaces.len()..collector.shared.len()],
     locals,
     shared: collector.shared_index,
   }
 }
 
 /// Enters the types the nodes at and below `node` need, in postorder.
-fn collect_types(mut _collector: TypeCollector, _node: Node) {
-  for child in interface_children(_node) {
-    collect_types(mut _collector, child)
+fn collect_types(mut collector: TypeCollector, node: Node) {
+  for child in interface_children(node) {
+    collect_types(mut collector, node: child)
   }
-  match stored_type(_node) {
-    Some(stored) => need_type(mut _collector, stored),
+  match stored_type(node) {
+    Some(stored) => need_type(mut collector, stored),
     None => (),
   }
 }
 
 /// Enters a type at its first need, after the types its own nodes need.
-fn need_type(mut _collector: TypeCollector, _stored: Expression) {
-  if _collector.shared_index.contains(_stored)
-    || _collector.local_index.contains(_stored) {
+fn need_type(mut collector: TypeCollector, stored: Expression) {
+  if collector.shared_index.contains(stored)
+    || collector.local_index.contains(stored) {
     return
   }
-  collect_types(mut _collector, ExpressionNode(_stored))
-  if is_local_type(_stored) {
-    value := len(_collector.local)
-    mut _collector.local_index.insert(_stored, value)
-    mut _collector.local.push(_stored)
+  collect_types(mut collector, node: ExpressionNode(stored))
+  if is_local_type(stored) {
+    value := collector.local.len()
+    mut collector.local_index.insert(key: stored, value)
+    mut collector.local.push(stored)
   } else {
-    value_2 := len(_collector.shared)
-    mut _collector.shared_index.insert(_stored, value_2)
-    mut _collector.shared.push(_stored)
+    value_2 := collector.shared.len()
+    mut collector.shared_index.insert(key: stored, value: value_2)
+    mut collector.shared.push(stored)
   }
 }
 
@@ -525,7 +524,7 @@ pub fn positions_of(_types: List[Expression]) -> Dict[Expression, Int] {
   mut positions: Dict[Expression, Int] = Dict {}
   mut index := 0
   for stored in _types {
-    mut positions.insert(stored, index)
+    mut positions.insert(key: stored, value: index)
     index += 1
   }
   positions
@@ -533,7 +532,9 @@ pub fn positions_of(_types: List[Expression]) -> Dict[Expression, Int] {
 
 /// Each definition's texts, from the module's tables. An error when a table
 /// names a node no definition has, or two definitions have one id.
-pub fn module_texts(_module: Module) -> Result[List[DefinitionTexts], EncodeError] {
+pub fn module_texts(
+  _module: Module,
+) -> Result[List[DefinitionTexts], EncodeError] {
   mut places: Dict[Int, Int] = Dict {}
   mut counts: List[Int] = []
   mut texts: List[DefinitionTexts] = []
@@ -541,71 +542,81 @@ pub fn module_texts(_module: Module) -> Result[List[DefinitionTexts], EncodeErro
     if places.contains(definition.id) {
       return EncodeError { message: "two definitions have one id" }
     }
-    mut places.insert(definition.id, len(texts))
+    mut places.insert(key: definition.id, value: texts.len())
     mut counts.push(definition_node_count(definition))
-    mut texts.push(
-      DefinitionTexts { local_names: [], docs: [], comments: [] },
-    )
+    mut texts.push(DefinitionTexts { local_names: [], docs: [], comments: [] })
   }
   unknown := EncodeError {
     message: "a name, doc or comment is of a node no definition has",
   }
-  for (key, name) in items(_module.local_names) {
+  for (key, name) in _module.local_names.items() {
     place := places.get(key.definition) or -1
     if place < 0
-      || place >= len(texts)
-      || place >= len(counts)
+      || place >= texts.len()
+      || place >= counts.len()
       || key.node >= counts[place] {
       return unknown
     }
-    mut texts[place] = DefinitionTexts { ...texts[place], local_names: with_name(
-      texts[place].local_names,
-      NodeName { node: key.node, name },
-    ) }
+    mut texts[place] = DefinitionTexts {
+      ...texts[place],
+      local_names: with_name(
+        names: texts[place].local_names,
+        added: NodeName { node: key.node, name },
+      ),
+    }
+    ()
   }
-  for (key, lines) in items(_module.docs) {
+  for (key, lines) in _module.docs.items() {
     place := places.get(key.definition) or -1
     if place < 0
-      || place >= len(texts)
-      || place >= len(counts)
+      || place >= texts.len()
+      || place >= counts.len()
       || key.node >= counts[place] {
       return unknown
     }
-    mut texts[place] = DefinitionTexts { ...texts[place], docs: with_lines(
-      texts[place].docs,
-      NodeLines { node: key.node, lines },
-    ) }
+    mut texts[place] = DefinitionTexts {
+      ...texts[place],
+      docs: with_lines(
+        all: texts[place].docs,
+        added: NodeLines { node: key.node, lines },
+      ),
+    }
+    ()
   }
-  for (key, lines) in items(_module.comments) {
+  for (key, lines) in _module.comments.items() {
     place := places.get(key.definition) or -1
     if place < 0
-      || place >= len(texts)
-      || place >= len(counts)
+      || place >= texts.len()
+      || place >= counts.len()
       || key.node >= counts[place] {
       return unknown
     }
-    mut texts[place] = DefinitionTexts { ...texts[place], comments: with_lines(
-      texts[place].comments,
-      NodeLines { node: key.node, lines },
-    ) }
+    mut texts[place] = DefinitionTexts {
+      ...texts[place],
+      comments: with_lines(
+        all: texts[place].comments,
+        added: NodeLines { node: key.node, lines },
+      ),
+    }
+    ()
   }
   texts
 }
 
 /// A sorted list of names with one more, at its place by node index.
-fn with_name(_names: List[NodeName], _added: NodeName) -> List[NodeName] {
-  mut at := len(_names)
-  while at > 0 && _names[at - 1].node > _added.node {
+fn with_name(names: List[NodeName], added: NodeName) -> List[NodeName] {
+  mut at := names.len()
+  while at > 0 && names[at - 1].node > added.node {
     at -= 1
   }
-  _names[0..at] + [_added] + _names[at..len(_names)]
+  names[0..at] + [added] + names[at..names.len()]
 }
 
 /// A sorted list of lines with one more, at its place by node index.
-fn with_lines(_all: List[NodeLines], _added: NodeLines) -> List[NodeLines] {
-  mut at := len(_all)
-  while at > 0 && _all[at - 1].node > _added.node {
+fn with_lines(all: List[NodeLines], added: NodeLines) -> List[NodeLines] {
+  mut at := all.len()
+  while at > 0 && all[at - 1].node > added.node {
     at -= 1
   }
-  _all[0..at] + [_added] + _all[at..len(_all)]
+  all[0..at] + [added] + all[at..all.len()]
 }

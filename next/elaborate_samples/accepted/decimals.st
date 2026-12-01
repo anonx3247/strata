@@ -15,7 +15,7 @@ fn exact() -> Real {
   third + 0.25
 }
 
-fn closer(left: f64, right: f64) -> Bool {
+fn closer(left, right: f64) -> Bool {
   left < right && -left <= 0.0
 }
 
@@ -23,7 +23,7 @@ fn rounded(value: Int) -> f64 {
   f64(value) / 2.0
 }
 
-fn narrowed(value: f64) -> f32 ! OutOfRange {
+fn narrowed(value: f64) -> Result[f32, OutOfRange] {
   f32(value)
 }
 

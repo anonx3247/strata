@@ -46,11 +46,11 @@ fn told[T: Shape](_shape: T) -> String {
   _shape.describe("told")
 }
 
-fn smaller[T: Ord](_left: T, _right: T) -> T {
-  if _left < _right {
-    _left
+fn smaller[T: Ord](left, right: T) -> T {
+  if left < right {
+    left
   } else {
-    _right
+    right
   }
 }
 
@@ -61,5 +61,5 @@ fn main() {
   print_line(Stack { items: [1, 2, 3] }.describe("shape"))
   print_line(f"{total([Circle { radius: 1 }, Circle { radius: 2 }])}")
   print_line(told(Square { side: 3 }))
-  print_line(f"{smaller(4, 3)} {smaller("a", "b")}")
+  print_line(f"{smaller(left: 4, right: 3)} {smaller(left: "a", right: "b")}")
 }

@@ -1,6 +1,12 @@
 //! Standard input, output and error (SPEC.md 13.1), over the runtime.
 
-use core.runtime.{word_of, owned_of, runtime_print_line, runtime_print_error_line, runtime_read_line}
+use core.runtime.{
+  word_of,
+  owned_of,
+  runtime_print_line,
+  runtime_print_error_line,
+  runtime_read_line,
+}
 
 /// Why the outside world refused something.
 pub type IoError = { pub code: Int, pub message: String }

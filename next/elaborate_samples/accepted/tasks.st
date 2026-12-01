@@ -5,51 +5,53 @@ type Request =
   | Get(Reply[Int])
 
 fn sum(_numbers: List[Int]) -> Int {
-  _numbers.fold(0, (total, number) -> total + number)
+  _numbers.fold(start: 0, combine: (total, number) -> total + number)
 }
 
-fn both(left: List[Int], right: List[Int]) -> Int {
+fn both(left, right: List[Int]) -> Int {
   scope {
-    first := spawn sum(left)
-    second := spawn sum(right)
+    first: Task[Int] = spawn sum(left)
+    second: Task[Int] = spawn sum(right)
     await first + await second
   }
 }
 
 fn all(parts: List[List[Int]]) -> List[Int] {
   scope {
-    tasks := parts.map(part -> spawn sum(part))
+    tasks: List[Task[Int]] = [(spawn sum(part)) for part in parts]
     await tasks
   }
 }
 
-fn pair(left: List[Int], right: List[Int]) -> (Int, Int) {
+fn pair(left, right: List[Int]) -> (Int, Int) {
   scope {
-    first := spawn(stack: mebibytes(1), on: Here) sum(left)
-    second := spawn(on: Carrier(1)) sum(right)
+    first: Task[Int] = spawn(stack: mebibytes(1), on: Here) sum(left)
+    second: Task[Int] = spawn(on: Carrier(1)) sum(right)
     await (first, second)
   }
 }
 
 fn guarded(numbers: List[Int]) -> Int {
   scope {
-    task := supervised spawn sum(numbers)
+    task: Task[Result[Int, Panic]] = supervised spawn sum(numbers)
     match await task {
       Ok(total) => total,
-      Err(failure) => byte_len(failure.message),
+      Err(failure) => failure.message.byte_len(),
     }
   }
 }
 
 fn early(numbers: List[Int]) -> Int {
   scope {
-    task := spawn {
-      if len(numbers) == 0 {
-        return Some(0)
-      }
-      first := numbers.first()?
-      first + 1
-    }
+    task: Task[Option[Int]] = spawn Some(
+      {
+        if numbers.len() == 0 {
+          return Some(0)
+        }
+        first := numbers.first()?
+        first + 1
+      },
+    )
     (await task) or 0
   }
 }
@@ -59,7 +61,7 @@ fn produce(urls: List[String]) -> Int {
   scope {
     for url in urls {
       spawn {
-        tx.send(byte_len(url)) except return
+        tx.send(url.byte_len()) except return
       }
     }
     tx.close()
@@ -84,7 +86,12 @@ fn serve(requests: Receiver[Request]) -> Int {
   count
 }
 
-fn choose(jobs: Receiver[Int], results: Sender[Int], timeout: Deadline, last: Int) -> Int {
+fn choose(
+  jobs: Receiver[Int],
+  results: Sender[Int],
+  timeout: Deadline,
+  last: Int,
+) -> Int {
   select {
     jobs.recv() as job => job or 0,
     results.send(last) as sent => {
@@ -95,7 +102,7 @@ fn choose(jobs: Receiver[Int], results: Sender[Int], timeout: Deadline, last: In
   }
 }
 
-fn fastest(primary: List[Int], mirror: List[Int], timeout: Deadline) -> Int {
+fn fastest(primary, mirror: List[Int], timeout: Deadline) -> Int {
   race {
     sum(primary) as total => total,
     supervised sum(mirror) as attempt => attempt except 0,
@@ -107,7 +114,7 @@ fn in_arena(requests: List[List[Int]]) -> Int {
   mut served := 0
   for request in requests {
     arena {
-      if len(request) == 0 {
+      if request.len() == 0 {
         continue
       }
       served += sum(request)
@@ -119,7 +126,8 @@ fn in_arena(requests: List[List[Int]]) -> Int {
 fn shared_routes(routes: List[String], connections: List[Int]) -> Int {
   frozen routes as shared {
     scope {
-      tasks := connections.map(connection -> spawn connection + len(shared))
+      tasks: List[Task[Int]] = [(spawn connection
+        + shared.len()) for connection in connections]
       sum(await tasks)
     }
   }
@@ -135,12 +143,12 @@ trait Sky: Capability {
 
 /// A capability that changes state of its own goes to one task of a scope; one that changes none goes to several.
 fn lends(cap ledger: Ledger, cap sky: Sky) -> Int {
-  total := scope {
-    spawn ledger.add(1)
-    first := spawn sky.height()
-    second := spawn sky.height()
+  total: Int = scope {
+    spawn mut ledger.add(1)
+    first: Task[Int] = spawn sky.height()
+    second: Task[Int] = spawn sky.height()
     await first + await second
   }
-  ledger.add(total)
+  mut ledger.add(total)
   sky.height()
 }

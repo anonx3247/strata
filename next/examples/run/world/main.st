@@ -1,7 +1,7 @@
 //! The interim outside world: arguments and files, reached through functions and a closure.
 
-fn saved(_path: String, _text: String) -> Bool {
-  match write_file(_path, _text) {
+fn saved(path, text: String) -> Bool {
+  match write_file(path, text) {
     Ok(_) => true,
     Err(_) => false,
   }
@@ -20,7 +20,7 @@ fn main() -> Int {
   for argument in given {
     print_line(argument)
   }
-  if !saved(".next/world.txt", "hello\n") {
+  if !saved(path: ".next/world.txt", text: "hello\n") {
     return 1
   }
   measure := (_path: String) -> length_of_file(_path)
