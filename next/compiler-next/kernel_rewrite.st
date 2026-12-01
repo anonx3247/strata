@@ -301,12 +301,17 @@ fn found(_pattern: Pattern, _term: Term, _depth: Natural) -> Option[List[Option[
 
 /// `term` under one more binder, with every occurrence of `target` replaced by that binder's variable.
 pub fn abstracted(_term: Term, _target: Term, _depth: Natural) -> Term {
-  abstracted_at(_term, lift(_target, _depth, 0), _depth)
+  mut lifted: List[Term] = []
+  abstracted_at(_term, _target, mut lifted, _depth)
 }
 
-/// `abstracted`, with `lifted` the target as it reads under the `depth` binders passed.
-fn abstracted_at(_term: Term, _lifted: Term, _depth: Natural) -> Term {
-  if _term == _lifted {
+/// `abstracted`, with `lifted` holding the target as it reads under each number of binders asked for so far.
+fn abstracted_at(_term: Term, _target: Term, mut _lifted: List[Term], _depth: Natural) -> Term {
+  while _lifted.len() <= _depth {
+    place := _lifted.len()
+    mut _lifted.push(lift(_target, place, 0))
+  }
+  if _term == _lifted[_depth] {
     return Variable(_depth)
   }
   match _term {
@@ -315,9 +320,21 @@ fn abstracted_at(_term: Term, _lifted: Term, _depth: Natural) -> Term {
     } else {
       _term
     },
-    Pi { domain, body } => Pi { domain: abstracted_at(domain, _lifted, _depth), body: abstracted_at(body, lift(_lifted, 1, 0), _depth + 1) },
-    Lambda { domain, body } => Lambda { domain: abstracted_at(domain, _lifted, _depth), body: abstracted_at(body, lift(_lifted, 1, 0), _depth + 1) },
-    Apply { function, argument } => Apply { function: abstracted_at(function, _lifted, _depth), argument: abstracted_at(argument, _lifted, _depth) },
+    Pi { domain, body } => {
+      changed_domain := abstracted_at(domain, _target, mut _lifted, _depth)
+      changed_body := abstracted_at(body, _target, mut _lifted, _depth + 1)
+      Pi { domain: changed_domain, body: changed_body }
+    },
+    Lambda { domain, body } => {
+      changed_domain := abstracted_at(domain, _target, mut _lifted, _depth)
+      changed_body := abstracted_at(body, _target, mut _lifted, _depth + 1)
+      Lambda { domain: changed_domain, body: changed_body }
+    },
+    Apply { function, argument } => {
+      changed_function := abstracted_at(function, _target, mut _lifted, _depth)
+      changed_argument := abstracted_at(argument, _target, mut _lifted, _depth)
+      Apply { function: changed_function, argument: changed_argument }
+    },
     _ => _term,
   }
 }
@@ -390,15 +407,8 @@ pub fn simplified(_library: Library, _goal: Goal, _laws: List[Term], _once_only:
     return Err(refused_goal(_library, "simplify", _goal, error))
   }
   mut hypotheses: List[(Term, Term)] = []
+  mut hypotheses_read := false
   size := _goal.context.len()
-  for position in 0..size {
-    match normalize(environment, lift(_goal.context[position], size - position, 0), 1000) {
-      Ok(normal) => {
-        mut hypotheses.push((normal, Variable(size - 1 - position)))
-      },
-      Err(_) => {},
-    }
-  }
   mut rewrites: List[Rewrite] = []
   mut changed := true
   mut rounds := 0
@@ -412,6 +422,17 @@ pub fn simplified(_library: Library, _goal: Goal, _laws: List[Term], _once_only:
       if !changed {
         match found(pattern, statement, 0) {
           Some(partial) => {
+            if !hypotheses_read && partial.any(one -> one is None) {
+              hypotheses_read = true
+              for position in 0..size {
+                match normalize(environment, lift(_goal.context[position], size - position, 0), 1000) {
+                  Ok(normal) => {
+                    mut hypotheses.push((normal, Variable(size - 1 - position)))
+                  },
+                  Err(_) => {},
+                }
+              }
+            }
             arguments := discharged(environment, pattern, partial, hypotheses) or {
               continue
             }

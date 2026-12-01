@@ -1352,7 +1352,9 @@ law map_children_maps(_node: Node, _change: (Node) -> Node)
   requires all(children(_node), child -> kind(_change(child)) == kind(child))
   holds children(map_children(_node, _change)) == map(children(_node), _change)
   by {
-    simplify by children_map_kept, map_kept_agrees
+    children_map_kept(_change, _node)
+    map_kept_agrees(children(_node), _change)
+    simplify
   }
 
 /// A node's children: its node-valued fields in the order SPEC.md section 3

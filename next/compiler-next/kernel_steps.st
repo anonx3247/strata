@@ -432,6 +432,12 @@ fn facts_of(_library: Library, _goal: Goal, _statement: Term, _proof: Term, _dep
   falsity := table.get("false") or {
     return []
   }
+  written := equality_sides(_statement) or {
+    return []
+  }
+  if written.0 != bool {
+    return []
+  }
   normal := match normalize(_library.environment, _statement, 1000) {
     Ok(term) => term,
     Err(_) => {
@@ -439,9 +445,6 @@ fn facts_of(_library: Library, _goal: Goal, _statement: Term, _proof: Term, _dep
     },
   }
   sides := equality_sides(normal) or {
-    return []
-  }
-  if sides.0 != bool {
     return []
   }
   (head, arguments) := spine(sides.1)

@@ -93,3 +93,7 @@ A condition in code is a `Bool` value (`Integer.at_most_value(a, b)`, a type's `
 ### 10. A proof can't name a loop
 
 A `for` in a function's body is a fold in the kernel, but a law can only speak of whole functions: a fact about a loop needs the loop moved into a function of its own (as round 4 did in `walk.st`), or the loop's `invariant` clauses read as the fold's induction, which is not built.
+
+### 11. After `map_children_maps` (same round)
+
+Items 8 and 9 are built: `simplify` and `arithmetic` take `Bool.and(p, q) == true` and a decided order apart into facts, a law with a `requires` rewrites when the goal's hypotheses hold its conditions, and a proof may `match` on a value that is no variable. Item 10 was met by moving the 12 loops of `children` into functions of their own. The whole yardstick now takes 191 s, of which `walk`'s laws are nearly all: item 7's fix (unfold a definition only when it then computes) is what the time needs.
