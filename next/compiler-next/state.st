@@ -124,6 +124,8 @@ pub type ModuleScope = {
   pub _law: List[Int],
   // the names brought in by imports that were used
   pub used_names: List[String] = [],
+  // the modules a name before a `.` reached, each with where it was written
+  pub reached: List[(ModulePath, Int)] = [],
 }
 
 /// A name an import brings in, and the import it came from.
@@ -677,6 +679,9 @@ pub fn find_module(mut _state: State, _name: String) -> Option[ModulePath] {
     Some(alias) => {
       if alias.source >= 0 {
         mut _state.module_scope._law.push(alias.source)
+        if !contains(_state.module_scope.used_names, _name) {
+          mut _state.module_scope.used_names.push(_name)
+        }
       }
       alias.module
     },

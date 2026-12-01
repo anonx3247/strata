@@ -16,7 +16,15 @@
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
 #                known-failures.txt, no more and no fewer.
-# A name given runs that part only: check, examples, kernel, tests. Heavy commands
+#   store        core-next, std-next and compiler-next copied to
+#                next/target/stored, each stored as module files by one
+#                `next store`, their text removed, each checked from its
+#                files, and the compiler built from them: its LLVM text must
+#                be next/target/next.ll, the build from text; then
+#                `check --full` on each: the modules whose text does not
+#                read back as the stored tree are those of
+#                compiler-next/known-round-trips.txt
+# A name given runs that part only: check, examples, kernel, tests, store. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
 set -u
@@ -36,7 +44,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check examples kernel tests}
+parts=${*:-check examples kernel tests store}
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
@@ -107,6 +115,33 @@ tests() {
   fi
 }
 
+# stored: the compiler and its libraries as module files alone build the
+# same compiler.
+stored() {
+  local trial="$root/next/target/stored" package
+  rm -rf "$trial"
+  mkdir -p "$trial/out"
+  cp -R "$core" "$trial/core-next" && cp -R "$std" "$trial/std-next" && cp -R "$root/next/compiler-next" "$trial/compiler-next" || return 1
+  rm -rf "$trial/compiler-next/.next"
+  for package in core-next std-next compiler-next; do
+    NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 900 "$next" store "$trial/$package" --seed '' > "$trial/$package.txt" || { cat "$trial/$package.txt"; return 1; }
+  done
+  find "$trial" -name '*.st' -delete
+  for package in core-next std-next compiler-next; do
+    NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 600 "$next" check "$trial/$package" || return 1
+  done
+  NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 900 "$next" build "$trial/compiler-next" \
+    --backend llvm --runtime "$runtime" -o "$trial/out/next" || return 1
+  cmp "$trial/out/next.ll" "$root/next/target/next.ll" || return 1
+  # every stored module read again from its printed text (SPEC.md 2.11): the
+  # modules that do not round-trip are those of known-round-trips.txt
+  for package in core-next std-next compiler-next; do
+    NEXT_CORE="$trial/core-next" NEXT_STD="$trial/std-next" run "$cap" 600 "$next" check "$trial/$package" --full 2>&1 \
+      | sed -E -e 's/^([A-Za-z0-9_.]+) \(as stored\):.*/\1/' -e 's|^.*/([^/]+)\.strata:.*|\1|' | sed "s/^/$package /"
+  done | sort -u > "$trial/round-trips.txt"
+  diff -u <(grep -v '^#' "$root/next/compiler-next/known-round-trips.txt" | sort -u) "$trial/round-trips.txt"
+}
+
 for part in $parts; do
   case $part in
     check)
@@ -131,7 +166,9 @@ for part in $parts; do
         step "test the example $(basename "$folder")" tests "$folder" "$expected"
       done
       step "test compiler-next" tests "$root/next/compiler-next" ;;
-    *) echo "check.sh: no part \`$part\` (check, examples, kernel, tests)"; exit 2 ;;
+    store)
+      step "the compiler from its module files" stored ;;
+    *) echo "check.sh: no part \`$part\` (check, examples, kernel, tests, store)"; exit 2 ;;
   esac
 done
 exit $failed

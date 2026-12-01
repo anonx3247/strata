@@ -8,6 +8,8 @@ use tree.{
   NodeKey,
   WholeModule,
   Names,
+  ImportedDefinition,
+  ImportedModule,
   Definition,
   Function,
   Extern,
@@ -626,8 +628,11 @@ pub fn written_name(_site: Site, _key: Key) -> String {
     match imported {
       Names { names, .. } => {
         for entry in names {
-          if entry.key == _key {
-            return entry.alias or name
+          match entry {
+            ImportedDefinition { key, alias } => if key == _key {
+              return alias or name
+            },
+            ImportedModule { .. } => (),
           }
         }
       },
@@ -636,13 +641,42 @@ pub fn written_name(_site: Site, _key: Key) -> String {
   }
   for imported in _site.module.module.imports {
     match imported {
-      WholeModule { module, alias } => if module == _key.module {
-        return (alias or last_part(module)) + "." + name
+      WholeModule { module, alias } => match path_below(module, _key.module) {
+        Some(rest) => return (alias or last_part(module)) + rest + "." + name,
+        None => (),
       },
-      Names { .. } => (),
+      Names { module, names } => {
+        for entry in names {
+          match entry {
+            ImportedModule { name: below, alias } => match path_below(
+              ModulePath { package: module.package, path: module.path + [below] },
+              _key.module,
+            ) {
+              Some(rest) => return (alias or below) + rest + "." + name,
+              None => (),
+            },
+            ImportedDefinition { .. } => (),
+          }
+        }
+      },
     }
   }
   path_text(_site, _key.module) + "." + name
+}
+
+/// When `inner` is `outer` or a module below it, the parts below it, each
+/// after a `.`: `outer` may be a folder that is only a prefix (SPEC.md 5.1).
+fn path_below(_outer: ModulePath, _inner: ModulePath) -> Option[String] {
+  if _outer.package != _inner.package
+    || len(_inner.path) < len(_outer.path)
+    || take(_inner.path, len(_outer.path)) != _outer.path {
+    return None
+  }
+  mut rest := ""
+  for part in drop(_inner.path, len(_outer.path)) {
+    rest += "." + part
+  }
+  rest
 }
 
 /// The name a module is used by: the last part of its path.

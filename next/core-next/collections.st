@@ -82,7 +82,8 @@ pub fn set[T](_items: List[T]) -> Set[T] {
 }
 
 /// A list of the first `count` items of `list` in a buffer of its own with room for `room`.
-fn copied[T](_list: List[T], _count: s64, _room: s64) -> List[T] {
+fn copied[T](_list: List[T], _count: s64, _room: s64) -> List[T]
+  requires _room >= 0 && _room <= 9223372036854775805 {
   buffer := runtime_allocate(_room + 2)
   if _count > 0 {
     _ := runtime_copy_words(buffer + 16, word_of(_list.buffer) + 16, _count)
@@ -99,7 +100,8 @@ fn copied[T](_list: List[T], _count: s64, _room: s64) -> List[T] {
 }
 
 /// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
-fn fill_slot(_slots: Buffer[s64], _hash: s64, _index: s64) {
+fn fill_slot(_slots: Buffer[s64], _hash: s64, _index: s64)
+  requires word_of(_slots) != 0 {
   table := word_of(_slots)
   room := runtime_load(table, 0)
   mut at := _hash % room
@@ -111,7 +113,8 @@ fn fill_slot(_slots: Buffer[s64], _hash: s64, _index: s64) {
 }
 
 /// A new table of `room` slots holding the place of each of `keys`.
-fn table_of[T](_keys: List[T], _room: s64) -> Buffer[s64] {
+fn table_of[T](_keys: List[T], _room: s64) -> Buffer[s64]
+  requires _room >= 0 && _room <= 9223372036854775805 {
   made := runtime_allocate(_room + 2)
   _ := runtime_store(made, 0, _room)
   table: Buffer[s64] = owned_of(made)

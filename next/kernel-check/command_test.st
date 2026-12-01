@@ -1,0 +1,1 @@
+../compiler-next/command_test.st

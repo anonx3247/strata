@@ -6,6 +6,8 @@ use tree.{Key, Function, Extern, Impl, Requires, Ensures}
 
 use program.{Package}
 
+use command_line
+
 use lower_index.{name_of, key_text}
 
 use solver.{find_solver, default_budget}
@@ -178,9 +180,15 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
       mut asked_at := 0
       for line in reached {
         doubt := match line.outcome.verdict {
-          Refuted { .. } => match stated.get(asked_at) {
-            Some(asked) => doubt_of(walk, asked.obligation),
-            None => None,
+          Refuted { .. } => match walk.soft.get(asked_at) {
+            Some(reason) => Some(reason),
+            None => match stated.get(asked_at) {
+              Some(asked) => match doubt_of(walk, asked.obligation) {
+                Some(role) => Some(f"no counterexample: it rests on {role}"),
+                None => None,
+              },
+              None => None,
+            },
           },
           _ => None,
         }
@@ -209,7 +217,7 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
           continue
         }
         match doubt {
-          Some(role) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason: f"no counterexample: it rests on {role}" } }, how: line.outcome.how }, finding: None }),
+          Some(reason) => mut decided.push(Line { ...line, outcome: Outcome { verdict: Unknown { reason: NotEncoded { reason } }, how: line.outcome.how }, finding: None }),
           None => mut decided.push(line),
         }
         asked_at += 1
@@ -236,4 +244,12 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
   counts := counts_of(lines)
   print_line(report(lines).last() or "")
   if accepted(counts, options) { 0 } else { 1 }
+}
+
+/// `next verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.
+pub fn command(_options: command_line.Options) -> Int {
+  loaded := command_line.load(_options) except messages {
+    return command_line.failed(messages)
+  }
+  verify_packages(loaded.packages, _options.folder, _options.rest)
 }
