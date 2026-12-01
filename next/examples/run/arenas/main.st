@@ -1,4 +1,4 @@
-//! Arenas (SPEC.md 10.3): a `return` out of an arena inside a loop copies its value out; a `break` and a `continue` leave one; an outer `mut` variable the body only reads is not copied at the arena's end, and one it changes is.
+//! Arenas inside each other (SPEC.md 10.3): a `return` that leaves two arenas at once copies its value out of both; a `break` and a `continue` leave one; an outer `mut` variable the body only reads is not copied at the arena's end, and one it changes is.
 
 use std.io.Console
 
@@ -6,9 +6,11 @@ fn first_above(rows: List[List[Int]], limit: Int) -> List[Int] {
   for row in rows {
     arena {
       for cell in row {
-        squares := [cell * cell, cell]
-        if squares[0] > limit {
-          return squares
+        arena {
+          squares := [cell * cell, cell]
+          if squares[0] > limit {
+            return squares
+          }
         }
       }
     }
