@@ -7,6 +7,8 @@ use tree.{
   ModulePath,
   WholeModule,
   Names,
+  ImportedDefinition,
+  ImportedModule,
   Key,
   Definition,
   Impl,
@@ -41,9 +43,47 @@ pub type StoredModule = {
 /// The name another module gave one of its ids when the file was written.
 pub type ReferenceName = { pub key: Key, pub name: String }
 
-/// What a definition's last check relied on: the keys whose interfaces it
-/// read, sorted by key, and the hash of their hashes then.
-pub type Check = { pub dependencies: List[Key], pub stamp: Hash }
+/// What a definition's last check relied on: its dependencies, sorted by
+/// key, each key once, and the hash of their hashes then.
+pub type Check = { pub dependencies: List[Dependency], pub stamp: Hash }
+
+/// A definition a check relied on: on its interface, whose hash is then in
+/// the stamp, or `on_body`, on its body too, and its code hash is.
+pub type Dependency = { pub key: Key, pub on_body: Bool }
+
+/// The keys of dependencies, in their order.
+pub fn dependency_keys(_dependencies: List[Dependency]) -> List[Key] {
+  mut keys: List[Key] = []
+  for dependency in _dependencies {
+    mut keys.push(dependency.key)
+  }
+  keys
+}
+
+/// A module's id table: the ids its definitions' nodes declare, as
+/// `id_table` gives them, then the ids its `names` names and no node
+/// declares (the ids of structural fields and of function types'
+/// parameters, which follow from their names), in increasing order, each
+/// its own owner.
+pub fn module_ids(_module: Module) -> IdTable {
+  mut table := id_table(_module.definitions)
+  mut others: List[Int] = []
+  for (id, _) in items(_module.names) {
+    if !table.positions.contains(id) {
+      mut at := len(others)
+      while at > 0 && (get(others, at - 1) or 0) > id {
+        at -= 1
+      }
+      mut others.insert(at, id)
+    }
+  }
+  for id in others {
+    mut table.positions.insert(id, len(table.ids))
+    mut table.owners.push(len(table.ids))
+    mut table.ids.push(id)
+  }
+  table
+}
 
 /// The first 16 bytes of a SHA-256 digest.
 pub type Hash = List[Byte]
@@ -284,7 +324,10 @@ pub fn references(
       Names { module: path, names } => {
         mut paths.push(path)
         for name in names {
-          add_key(mut collector, name.key)
+          match name {
+            ImportedDefinition { key, .. } => add_key(mut collector, key),
+            ImportedModule { .. } => (),
+          }
         }
       },
     }
@@ -296,8 +339,8 @@ pub fn references(
     }
   }
   for check in _checks {
-    for key in check.dependencies {
-      add_key(mut collector, key)
+    for dependency in check.dependencies {
+      add_key(mut collector, dependency.key)
     }
   }
   if collector.dangling {

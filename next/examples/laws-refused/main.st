@@ -101,3 +101,26 @@ law broken_chain(_x: Int)
 
 fn main() {
 }
+
+fn larger(_a: Int, _b: Int) -> Int {
+  if _a <= _b {
+    _b
+  } else {
+    _a
+  }
+}
+
+/// False: the larger of two numbers is not always the first.
+law larger_is_the_first(_a: Int, _b: Int)
+  holds larger(_a, _b) == _a
+  by simplify
+
+/// False: the second item is not the first.
+law second_is_the_first(_a: Int, _b: Int)
+  holds get([_a, _b], 1) == Some(_a)
+  by compute
+
+/// False: two shapes are not always the same.
+law any_two_are_same(_a: Option[Int], _b: Option[Int])
+  holds _a == _b
+  by simplify

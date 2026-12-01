@@ -19,7 +19,10 @@ pub type Import =
 /// A module's package and its path within it.
 pub type ModulePath = { pub package: String, pub path: List[String] }
 
-pub type ImportedName = { pub key: Key, pub alias: Option[String] }
+/// A name an import lists: a definition of the module, or a module below it.
+pub type ImportedName =
+  | ImportedDefinition { pub key: Key, pub alias: Option[String] }
+  | ImportedModule { pub name: String, pub alias: Option[String] }
 
 /// What an id names, in any module.
 pub type Key = { pub module: ModulePath, pub id: Id }

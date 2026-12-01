@@ -1,3 +1,19 @@
+proven [kernel]  larger_of_literals
+proven [kernel]  larger_is_at_least
+proven [kernel]  literal_past_a_word
+proven [kernel]  swapped_twice
+proven [kernel]  second_of_three
+proven [kernel]  second_of_one
+proven [kernel]  circles_are_circles
+proven [kernel]  empty_is_no_circle
+proven [kernel]  greeting_is_hello
+proven [kernel, with structural equality]  same_as_itself
+proven [kernel]  mapped_pair
+proven [kernel]  total_of_three
+proven [kernel]  count_of_two
+proven [kernel]  sum_of_two
+proven [kernel]  positives_of_three
+proven [kernel]  with_doubles_of_two
 proven [kernel]  mirror_twice
 proven [kernel]  map_identity
 proven [kernel]  mirror_keeps_size

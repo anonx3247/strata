@@ -16,8 +16,8 @@ guard=${GUARD:-$root/.claude/guard.sh}
 [ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
 run() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 next="$root/next/target/next"
-core="$root/next/core-next"
-std="$root/next/std-next"
+core="$root/next/core"
+std="$root/next/std"
 runtime="$root/next/runtime/runtime.c"
 out="$root/next/target/tasks-check"
 mkdir -p "$out"

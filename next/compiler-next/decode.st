@@ -139,6 +139,8 @@ use tree.{
   WholeModule,
   Names,
   ImportedName,
+  ImportedDefinition,
+  ImportedModule,
   NodeKey,
   NodeIndex,
   Argument,
@@ -180,7 +182,7 @@ use walk.{
 
 use node_writer.{PoolConstant, TextConstant, NumberConstant, is_large}
 
-use file_layout.{Hash, Check, ReferenceName, StoredModule, EntryHashes}
+use file_layout.{Hash, Check, ReferenceName, StoredModule, EntryHashes, Dependency}
 
 use encode.{encode_buffer, preamble_length}
 
@@ -225,8 +227,10 @@ pub type HeaderImport = {
   pub names: List[HeaderName],
 }
 
-/// An imported name: `key` is an index into the id table.
-pub type HeaderName = { pub key: Int, pub alias: Option[String] }
+/// An imported name: a definition, `key` an index into the id table, or a module below the import's.
+pub type HeaderName =
+  | HeaderDefinition { pub key: Int, pub alias: Option[String] }
+  | HeaderModule { pub name: String, pub alias: Option[String] }
 
 /// An id of the module, its name, and the index of the definition that
 /// declares it.
@@ -234,6 +238,9 @@ pub type Declared = { pub id: Id, pub name: Option[String], pub owner: Int }
 
 /// A key of another module: `module` is an index into `modules`.
 pub type Ref = { pub module: Int, pub id: Id, pub name: String }
+
+/// A dependency of an entry: `key` is an index into the id table.
+pub type EntryDependency = { pub key: Int, pub on_body: Bool }
 
 /// A definition's entry: `definition` and each dependency are indices into
 /// the id table.
@@ -243,7 +250,7 @@ pub type Entry = {
   pub variant: Int,
   pub interface_hash: Hash,
   pub code_hash: Hash,
-  pub dependencies: List[Int],
+  pub dependencies: List[EntryDependency],
   pub stamp: Hash,
   pub interface_size: Int,
   pub body_size: Int,
@@ -421,9 +428,21 @@ fn read_header_fields(
       mut names: List[HeaderName] = []
       mut place := 0
       while place < name_count {
-        key := take(mut _reader)!
-        alias := take_optional_text(mut _reader)!
-        mut names.push(HeaderName { key, alias })
+        kind := take(mut _reader)!
+        if kind == 0 {
+          key := take(mut _reader)!
+          alias := take_optional_text(mut _reader)!
+          mut names.push(HeaderDefinition { key, alias })
+        } else if kind == 1 {
+          below := take_text(mut _reader)!
+          alias := take_optional_text(mut _reader)!
+          mut names.push(HeaderModule { name: below, alias })
+        } else {
+          return refused(
+            _reader,
+            "an imported name is neither a definition nor a module",
+          )
+        }
         place += 1
       }
       mut imports.push(
@@ -476,10 +495,12 @@ fn read_header_fields(
     interface_hash := take_hash(mut _reader)!
     code_hash := take_hash(mut _reader)!
     dependency_count := take(mut _reader)!
-    mut dependencies: List[Int] = []
+    mut dependencies: List[EntryDependency] = []
     mut place := 0
     while place < dependency_count {
-      mut dependencies.push(take(mut _reader)!)
+      key := take(mut _reader)!
+      on_body := take_bool(mut _reader)!
+      mut dependencies.push(EntryDependency { key, on_body })
       place += 1
     }
     stamp := take_hash(mut _reader)!
@@ -657,12 +678,14 @@ fn parse_file(
     } else {
       mut imported_names: List[ImportedName] = []
       for name in imported.names {
-        mut imported_names.push(
-          ImportedName {
-            key: key_at(keys, name.key, start)!,
-            alias: name.alias,
-          },
-        )
+        match name {
+          HeaderDefinition { key: at, alias } => mut imported_names.push(
+            ImportedDefinition { key: key_at(keys, at, start)!, alias },
+          ),
+          HeaderModule { name: below, alias } => mut imported_names.push(
+            ImportedModule { name: below, alias },
+          ),
+        }
       }
       mut imports.push(Names { module, names: imported_names })
     }
@@ -670,9 +693,9 @@ fn parse_file(
   mut checks: List[Check] = []
   mut hashes: List[EntryHashes] = []
   for entry in header.entries {
-    mut dependencies: List[Key] = []
-    for index in entry.dependencies {
-      mut dependencies.push(key_at(keys, index, start)!)
+    mut dependencies: List[Dependency] = []
+    for relied in entry.dependencies {
+      mut dependencies.push(Dependency { key: key_at(keys, relied.key, start)!, on_body: relied.on_body })
     }
     mut checks.push(Check { dependencies, stamp: entry.stamp })
     mut hashes.push(

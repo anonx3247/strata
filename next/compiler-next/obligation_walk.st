@@ -18,9 +18,11 @@ use program.{Package}
 
 use walk.{size, children, Node, ExpressionNode, PatternNode, StatementNode, ParameterNode, TypeParameterNode, ContractNode, ArmNode}
 
-use lower_index.{PrimitiveEntry, TraitMethodEntry, entry_of, key_text, build_index}
+use lower_index.{PrimitiveEntry, TraitMethodEntry, entry_of, key_text, build_index, head_key, name_of}
 
-use lower_numbers.{integer_kind}
+use lower_types.{unrefined, type_arguments}
+
+use lower_numbers.{IntegerKind, integer_kind}
 
 use interim_hashes.{interim_code_hash, interim_interface_hash, interim_stamp}
 
@@ -38,7 +40,7 @@ use obligations.{
   LawHolds, IntegerInRange, DivisorNotZero, IndexInRange, PanicUnreachable, Terminates, RequiresCanBeMet,
 }
 
-use logic_sorts.{Logic, find_logic_keys, sort_of, machine_integer, integer_range, whole_constructor, type_definition_of}
+use logic_sorts.{Logic, generic_name_start, find_logic_keys, sort_of, machine_integer, integer_range, whole_constructor, type_definition_of}
 
 /// A function among a program's definitions: its module, the top-level definition that holds it, the function itself, and where it starts among the top's nodes.
 pub type Placed = { pub module: ModulePath, pub top: Definition, pub function: Definition, pub start: Int }
@@ -54,6 +56,7 @@ pub type Walk = {
   pub first_of_definition: Int,
   pub made_unknowns: Int,
   pub gaps: Dict[Int, String],
+  pub soft: Dict[Int, String],
   pub hashing: Bool,
   pub yes: Int,
   pub no: Int,
@@ -118,7 +121,13 @@ pub fn start_walk(_packages: List[Package], _hashing: Bool) -> Walk {
     }
   }
   Walk {
-    logic: Logic { index, keys: find_logic_keys(index), terms },
+    logic: Logic {
+      index,
+      keys: find_logic_keys(index),
+      terms,
+      range_name: generic_name_start(index, "collections", "Range"),
+      range_inclusive_name: generic_name_start(index, "collections", "RangeInclusive"),
+    },
     places,
     stated: [],
     interface_hashes: Dict {},
@@ -127,6 +136,7 @@ pub fn start_walk(_packages: List[Package], _hashing: Bool) -> Walk {
     first_of_definition: 0,
     made_unknowns: 0,
     gaps: Dict {},
+    soft: Dict {},
     hashing: _hashing,
     yes,
     no,
@@ -317,7 +327,7 @@ fn sort_at(_walk: Walk, _term: Int) -> Sort {
   if smt_terms.has_term(_walk.logic.terms, _term) { _walk.logic.terms.nodes[_term].sort } else { BooleanSort }
 }
 
-/// An unknown that stands for a node's part in a frame. Each but a parameter and a loop's state in the definition's own code is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
+/// An unknown that stands for a node's part in a frame. Each but a parameter and a loop's item in the definition's own code is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
 fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort) -> Int {
   mut role := _frame.prefix + _role
   if _role != "parameter" {
@@ -329,14 +339,23 @@ fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort)
     Ok(found) => found,
     Err(_) => _walk.yes,
   }
-  of_a_loop := _role.starts_with("in pass") || _role.starts_with("after the loop") || _role == "item" || _role == "more items" || _role == "left the loop"
-  if _role == "parameter" || (of_a_loop && _frame.depth == 0) {
+  of_an_item := _role == "item" || _role == "more items" || _role == "item place"
+  of_a_loop := of_an_item || _role.starts_with("in pass") || _role.starts_with("after the loop") || _role == "left the loop"
+  if _role == "parameter" || (of_an_item && _frame.depth == 0) {
     return term
   }
-  doubt := if of_a_loop {
+  doubt := if of_a_loop && _frame.depth == 0 {
+    "the state of a loop: an invariant is missing"
+  } else if of_a_loop {
     "a loop in a callee's body"
-  } else if _role == "call" || _role.starts_with("after ") {
-    "a callee known by its contract alone"
+  } else if _role.starts_with("call of ") {
+    f"the {_role}, known by its contract alone"
+  } else if _role.starts_with("result of ") {
+    f"the {_role}, known by its contract alone"
+  } else if _role == "call" {
+    "a call of a function value"
+  } else if _role.starts_with("after ") {
+    "a `mut` argument after a call"
   } else {
     f"a form the encoder does not read ({_role})"
   }
@@ -948,7 +967,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   definition := match _target {
     Static { definition: called_key, .. } => called_key,
     _ => {
-      havoc_arguments(mut _walk, mut _frame, _target, _arguments, node)
+      havoc_arguments(mut _walk, mut _frame, _target, _arguments, node, false)
       result := unread(mut _walk, _frame, _expression, node, "call")
       match _expression._type {
         Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, result),
@@ -958,6 +977,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     },
   }
   name := key_text(definition)
+  call_role := "call of " + name_of(_walk.logic.index, definition)
   match entry_of(_walk.logic.index, definition) {
     Some(PrimitiveEntry { name: primitive }) => {
       match integer_operator(primitive) {
@@ -978,6 +998,14 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
           }
         },
         None => (),
+      }
+      if (primitive == "word_of" || primitive == "value_of") && values.len() == 1 {
+        match (machine_integer_of(_walk, _arguments[0].value), machine_integer_of(_walk, _expression)) {
+          (Some(from), Some(to)) => if (from.width < 64 || from.signed == 1) && to.width == 64 && to.signed == 1 {
+            return values[0]
+          },
+          _ => (),
+        }
       }
       if primitive.starts_with("Conversion.") && values.len() == 1 && sort_at(_walk, values[0]) == IntegerSort {
         match _expression._type {
@@ -1047,8 +1075,8 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     }
   }
   placed := _walk.places.get(name) or {
-    havoc_arguments(mut _walk, mut _frame, _target, _arguments, node)
-    result := unread(mut _walk, _frame, _expression, node, "call")
+    havoc_arguments(mut _walk, mut _frame, _target, _arguments, node, false)
+    result := unread(mut _walk, _frame, _expression, node, call_role)
     match _expression._type {
       Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, result),
       None => (),
@@ -1056,7 +1084,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     return result
   }
   signature := signature_of(placed.function) or {
-    return unread(mut _walk, _frame, _expression, node, "call")
+    return unread(mut _walk, _frame, _expression, node, call_role)
   }
   layout := layout_of(placed)
   stamp := interface_stamp(mut _walk, name)
@@ -1115,7 +1143,26 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
       None => (),
     }
   }
-  mut result := result_unknown(mut _walk, _frame, _expression, node, "call")
+  by_contract := match signature.body {
+    Some(body) => is_primitive(body),
+    None => true,
+  }
+  shown_role := if by_contract { "result of " + name_of(_walk.logic.index, definition) } else { call_role }
+  mut result := result_unknown(mut _walk, _frame, _expression, node, shown_role)
+  pure_callee := match placed.function.form {
+    Extern { _pure: pure_extern, .. } => pure_extern,
+    _ => by_contract,
+  }
+  if by_contract && pure_callee && signature.type_parameters.len() == 0 && signature.parameters.all(parameter -> parameter.mode != Mutable && parameter.mode != tree.Capability) {
+    result_sort := sort_at(_walk, result)
+    match applied(mut _walk, name, values, result_sort) {
+      Some(term) => {
+        mut _walk.gaps.insert(term, f"the {shown_role}, known by its contract alone")
+        result = term
+      },
+      None => (),
+    }
+  }
   mut asking: List[String] = []
   all_plain := signature.parameters.all(parameter -> parameter.mode != Mutable)
   match signature.body {
@@ -1143,7 +1190,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     },
     None => (),
   }
-  havoc_arguments(mut _walk, mut _frame, _target, _arguments, node)
+  havoc_arguments(mut _walk, mut _frame, _target, _arguments, node, by_contract)
   place = 0
   for parameter in signature.parameters {
     if parameter.mode == Mutable && place < layout.parameters.len() {
@@ -1198,6 +1245,33 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   result
 }
 
+/// A pure callee with no body to read and no type parameter, applied to its arguments: one function of the logic for each callee and sorts, so two calls with equal arguments give equal results (SPEC.md 8.3). None when its sorts can't be declared.
+fn applied(mut _walk: Walk, _callee: String, _arguments: List[Int], _result: Sort) -> Option[Int] {
+  sorts := _arguments.map(argument -> sort_at(_walk, argument))
+  function := f"{_callee}({join(sorts.map(sort -> smt_terms.sort_text(sort).replace("|", "")), ",")})"
+  if !smt_terms.is_symbol_text(function) {
+    return None
+  }
+  match smt_terms.function_named(_walk.logic.terms, function) {
+    Some(declared) => if declared.result != _result {
+      return None
+    },
+    None => match smt_terms.declare_function(mut _walk.logic.terms, smt_terms.FunctionDeclaration { name: function, parameters: sorts, result: _result }) {
+      Ok(_) => (),
+      Err(_) => return None,
+    },
+  }
+  match apply(mut _walk.logic.terms, smt_terms.Call { function }, _arguments) {
+    Ok(term) => Some(term),
+    Err(_) => None,
+  }
+}
+
+/// The machine integer type of an expression, when it has one. A word holds a value of a signed type, or of an unsigned one under 64 bits, as itself: `word_of` from such a type to `s64`, and `value_of` to `s64`, are the value.
+fn machine_integer_of(_walk: Walk, _expression: Expression) -> Option[IntegerKind] {
+  machine_integer(_walk.logic.index, head_key(unrefined(_expression._type?))?)
+}
+
 /// A term that holds where the frame's guard does.
 fn guarded(mut _walk: Walk, _frame: Frame, _term: Int) -> Int {
   if _frame.guard == _walk.yes {
@@ -1215,8 +1289,8 @@ fn root_of_argument(_arguments: List[Argument], _place: Int) -> Option[Int] {
   }
 }
 
-/// Gives each local passed to a `mut` parameter a value nothing is known of.
-fn havoc_arguments(mut _walk: Walk, mut _frame: Frame, _target: Target, _arguments: List[Argument], _node: Int) {
+/// Gives each local passed to a `mut` parameter a value nothing is known of. With `by_contract` the callee has no body to read (an extern, a `?primitive`).
+fn havoc_arguments(mut _walk: Walk, mut _frame: Frame, _target: Target, _arguments: List[Argument], _node: Int, _by_contract: Bool) {
   mut place := 0
   for argument in _arguments {
     if takes_mutably(_walk, _target, argument.parameter) {
@@ -1224,7 +1298,7 @@ fn havoc_arguments(mut _walk: Walk, mut _frame: Frame, _target: Target, _argumen
         Some(binder) => match _frame.env.get(binder) {
           Some(current) => {
             sort := sort_at(_walk, current)
-            after := fresh(mut _walk, _frame, _node, f"after {place}", sort)
+            after := fresh(mut _walk, _frame, _node, if _by_contract { f"result of {place}" } else { f"after {place}" }, sort)
             mut _frame.env.insert(binder, after)
           },
           None => (),
@@ -1283,6 +1357,7 @@ fn state_decrease(mut _walk: Walk, _frame: Frame, _own: Placed, _signature: Sign
           down := apply(mut _walk.logic.terms, smt_terms.Less, [given, whole]) except _walk.no
           bounded := apply(mut _walk.logic.terms, smt_terms.LessEqual, [zero, given]) except _walk.no
           measured := both(mut _walk, down, bounded)
+          mut _walk.soft.insert(_walk.stated.len(), "the measure tried (the first integer parameter) does not go down: write a `decreases`")
           oblige(mut _walk, _frame, Terminates, _node, measured, None)
           return
         },
@@ -1710,12 +1785,16 @@ fn run(mut _walk: Walk, mut _frame: Frame, _statement: Statement, _start: Int) {
     },
     Debug { .. } => (),
     While { condition, invariants, _decreases: measures, body } => {
-      run_loop(mut _walk, mut _frame, _statement, _start, Some(condition), invariants, measures, body, _start, node)
+      run_loop(mut _walk, mut _frame, _statement, _start, Some(condition), invariants, measures, body, _start, node, -1, None)
     },
     For { pattern, iterable, invariants, _decreases: measures, body, .. } => {
-      _ := eval(mut _walk, mut _frame, iterable, if _start < 0 { -1 } else { _start + size(PatternNode(pattern)) })
+      iterated := eval(mut _walk, mut _frame, iterable, if _start < 0 { -1 } else { _start + size(PatternNode(pattern)) })
       after_head := if _start < 0 { -1 } else { _start + size(PatternNode(pattern)) + size(ExpressionNode(iterable)) }
-      run_loop(mut _walk, mut _frame, _statement, _start, None, invariants, measures, body, after_head, node)
+      element := match iterable._type {
+        Some(declared) => if head_key(unrefined(declared)) == _walk.logic.keys.list { type_arguments(unrefined(declared)).first() } else { None },
+        None => None,
+      }
+      run_loop(mut _walk, mut _frame, _statement, _start, None, invariants, measures, body, after_head, node, iterated, element)
     },
     _ => (),
   }
@@ -1733,6 +1812,8 @@ fn run_loop(
   _body: Expression,
   _head: Int,
   _node: Int,
+  _iterated: Int,
+  _element: Option[Expression],
 ) {
   mut invariant_start := match _condition {
     Some(condition) => if _head < 0 { -1 } else { _head + size(ExpressionNode(condition)) },
@@ -1772,6 +1853,15 @@ fn run_loop(
         None => BooleanSort,
       }
       item := fresh(mut _walk, _frame, _node, "item", sort)
+      take_item_facts(mut _walk, mut _frame, _iterated, item, _node)
+      match pattern._type {
+        Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, item),
+        None => (),
+      }
+      match _element {
+        Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, item),
+        None => (),
+      }
       _ := matches(mut _walk, mut _frame, pattern, _start, item)
     },
     _ => (),
@@ -1807,7 +1897,7 @@ fn run_loop(
     }
   }
   match _condition {
-    Some(_) => match before {
+    Some(looped) => match before {
       Some(start_value) => match _measures.first() {
         Some(measure) => {
           after := eval(mut _walk, mut _frame, measure, measure_start)
@@ -1819,7 +1909,29 @@ fn run_loop(
         },
         None => (),
       },
-      None => oblige_constant(mut _walk, _frame, Terminates, _node, false, Some("a `while` with no `decreases`")),
+      None => {
+        mut reader := Frame { ..._frame, emit: false }
+        again := eval(mut _walk, mut reader, looped, _head)
+        inferred := if continues(ExpressionNode(_body)) {
+          None
+        } else {
+          match (measure_of(mut _walk, tested), measure_of(mut _walk, again)) {
+            (Some(start_value), Some(after)) => Some((start_value, after)),
+            _ => None,
+          }
+        }
+        match inferred {
+          Some(found) => {
+            zero := integer(mut _walk.logic.terms, 0)
+            down := apply(mut _walk.logic.terms, smt_terms.Less, [found.1, found.0]) except _walk.no
+            bounded := apply(mut _walk.logic.terms, smt_terms.LessEqual, [zero, found.0]) except _walk.no
+            measured := both(mut _walk, down, bounded)
+            mut _walk.soft.insert(_walk.stated.len(), "the measure tried (from the loop's condition) does not go down: write a `decreases`")
+            oblige(mut _walk, _frame, Terminates, _node, measured, None)
+          },
+          None => oblige_constant(mut _walk, _frame, Terminates, _node, false, Some("a `while` with no `decreases`, and no measure found in its condition")),
+        }
+      },
     },
     None => (),
   }
@@ -1864,6 +1976,106 @@ fn run_loop(
   }
 }
 
+/// What a loop's item is known to be from what the loop goes through (an instance the encoder makes, SPEC.md 8.2): an item of a list is the list's value at some place in range; an item of a range of integers lies in the range.
+fn take_item_facts(mut _walk: Walk, mut _frame: Frame, _iterated: Int, _item: Int, _node: Int) {
+  if _iterated < 0 {
+    return
+  }
+  origin := origin_at(_frame, _node)
+  code := _frame.code
+  match sort_at(_walk, _iterated) {
+    SequenceSort { element } => if element == sort_at(_walk, _item) {
+      place := fresh(mut _walk, _frame, _node, "item place", IntegerSort)
+      zero := integer(mut _walk.logic.terms, 0)
+      length := apply(mut _walk.logic.terms, smt_terms.SequenceLength, [_iterated]) except zero
+      low := apply(mut _walk.logic.terms, smt_terms.LessEqual, [zero, place]) except _walk.yes
+      high := apply(mut _walk.logic.terms, smt_terms.Less, [place, length]) except _walk.yes
+      at_place := apply(mut _walk.logic.terms, smt_terms.SequenceAt, [_iterated, place]) except _item
+      same := apply(mut _walk.logic.terms, smt_terms.Equal, [_item, at_place]) except _walk.yes
+      take_fact(mut _walk, mut _frame, origin, code, low)
+      take_fact(mut _walk, mut _frame, origin, code, high)
+      take_fact(mut _walk, mut _frame, origin, code, same)
+    },
+    DatatypeSort { name: datatype } => {
+      inclusive := datatype.starts_with(_walk.logic.range_inclusive_name)
+      if sort_at(_walk, _item) != IntegerSort || !(inclusive || datatype.starts_with(_walk.logic.range_name)) {
+        return
+      }
+      declaration := datatype_named(_walk.logic.terms, datatype) or {
+        return
+      }
+      whole := declaration.constructors.first() or {
+        return
+      }
+      if whole.fields.len() != 2 {
+        return
+      }
+      first := apply(mut _walk.logic.terms, smt_terms.FieldOf { datatype, constructor: whole.name, field: whole.fields[0].name }, [_iterated]) except _item
+      second := apply(mut _walk.logic.terms, smt_terms.FieldOf { datatype, constructor: whole.name, field: whole.fields[1].name }, [_iterated]) except _item
+      low := apply(mut _walk.logic.terms, smt_terms.LessEqual, [first, _item]) except _walk.yes
+      high := apply(mut _walk.logic.terms, if inclusive { smt_terms.LessEqual } else { smt_terms.Less }, [_item, second]) except _walk.yes
+      take_fact(mut _walk, mut _frame, origin, code, low)
+      take_fact(mut _walk, mut _frame, origin, code, high)
+    },
+    _ => (),
+  }
+}
+
+/// A measure inferred from a loop's condition (SPEC.md 8.3): for `low < high` or `low <= high`, alone or the first such part of an `&&`, how far `low` is from passing `high`. It is at least zero wherever the condition holds.
+fn measure_of(mut _walk: Walk, _condition: Int) -> Option[Int] {
+  if !smt_terms.has_term(_walk.logic.terms, _condition) {
+    return None
+  }
+  match _walk.logic.terms.nodes[_condition].form {
+    Apply { operator, arguments } => {
+      if operator == smt_terms.And {
+        for argument in arguments {
+          match measure_of(mut _walk, argument) {
+            Some(found) => return Some(found),
+            None => (),
+          }
+        }
+        return None
+      }
+      if arguments.len() != 2 || sort_at(_walk, arguments[0]) != IntegerSort {
+        return None
+      }
+      if operator == smt_terms.Less {
+        Some(apply(mut _walk.logic.terms, smt_terms.Subtract, [arguments[1], arguments[0]]) except { return None })
+      } else if operator == smt_terms.Greater {
+        Some(apply(mut _walk.logic.terms, smt_terms.Subtract, [arguments[0], arguments[1]]) except { return None })
+      } else if operator == smt_terms.LessEqual {
+        gap := apply(mut _walk.logic.terms, smt_terms.Subtract, [arguments[1], arguments[0]]) except { return None }
+        one := integer(mut _walk.logic.terms, 1)
+        Some(apply(mut _walk.logic.terms, smt_terms.Add, [gap, one]) except { return None })
+      } else if operator == smt_terms.GreaterEqual {
+        gap := apply(mut _walk.logic.terms, smt_terms.Subtract, [arguments[0], arguments[1]]) except { return None }
+        one := integer(mut _walk.logic.terms, 1)
+        Some(apply(mut _walk.logic.terms, smt_terms.Add, [gap, one]) except { return None })
+      } else {
+        None
+      }
+    },
+    _ => None,
+  }
+}
+
+/// Whether a loop's body ends a pass by `continue`.
+fn continues(_node: Node) -> Bool {
+  match _node {
+    ExpressionNode(expression) => match expression.form {
+      tree.Continue => true,
+      _ => children(_node).any(child -> continues(child)),
+    },
+    StatementNode(statement) => match statement {
+      While { .. } => false,
+      For { .. } => false,
+      _ => children(_node).any(child -> continues(child)),
+    },
+    _ => children(_node).any(child -> continues(child)),
+  }
+}
+
 /// Whether the nodes at and below `node` return from the function.
 fn returns(_node: Node) -> Bool {
   match _node {
@@ -1875,7 +2087,7 @@ fn returns(_node: Node) -> Bool {
   }
 }
 
-/// States what the function being walked promises of a value it returns: its result type's refinements and each `ensures`.
+/// States what the function being walked promises of a value it returns: its result type's refinements and each `ensures` but an `assumed` one, which is trusted and never checked (SPEC.md 8.1).
 fn state_ensures(mut _walk: Walk, mut _frame: Frame, _value: Int, _node: Int) {
   if !_frame.emit {
     return
@@ -1902,7 +2114,7 @@ fn state_ensures(mut _walk: Walk, mut _frame: Frame, _value: Int, _node: Int) {
   mut place := 0
   for contract in signature.contracts {
     match contract.form {
-      Ensures { condition } => if place < layout.contracts.len() {
+      Ensures { condition } => if place < layout.contracts.len() && !contract._assumed {
         mut reader := Frame { ..._frame, emit: false }
         goal := eval(mut _walk, mut reader, condition, layout.contracts[place])
         oblige(mut _walk, _frame, EnsuresAtReturn, _node, goal, None)
@@ -1916,6 +2128,9 @@ fn state_ensures(mut _walk: Walk, mut _frame: Frame, _value: Int, _node: Int) {
 
 /// The obligations of one placed function or law (none for a function whose body is `?primitive`: it is known by its contracts, which nothing checks): the walk's terms and obligations start anew, and hold this definition's alone afterwards. Its parameters are unknowns that meet their types; its `requires` are facts; a law's statement is its goal.
 pub fn walk_function(mut _walk: Walk, _placed: Placed) {
+  mut _walk.stated = []
+  mut _walk.gaps = Dict {}
+  mut _walk.soft = Dict {}
   signature := signature_of(_placed.function) or {
     return
   }
@@ -2068,11 +2283,12 @@ pub fn doubt_of(_walk: Walk, _obligation: Obligation) -> Option[String] {
     mut roots.push(fact.term)
   }
   marks := smt_terms.reached(_walk.logic.terms, roots)
+  mut roles: List[String] = []
   for entry in _walk.gaps.items() {
     (term, role) := entry
-    if term >= 0 && term < marks.len() && marks[term] {
-      return Some(role)
+    if term >= 0 && term < marks.len() && marks[term] && !roles.contains(role) {
+      mut roles.push(role)
     }
   }
-  None
+  if roles.len() == 0 { None } else { Some(join(roles.sorted(), "; ")) }
 }
