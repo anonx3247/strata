@@ -99,7 +99,7 @@ fn word_end(_text: String, start: Int) -> Int
   at
 }
 
-/// The solver's output as its top-level pieces, or nothing when its parentheses don't match.
+/// The solver's output as its top-level pieces, or nothing when its parentheses don't match. A `;` outside a word starts a comment, to the end of its line.
 pub fn read_listed(_text: String) -> Option[List[Listed]] {
   length := _text.byte_len()
   mut open: List[List[Listed]] = []
@@ -119,6 +119,11 @@ pub fn read_listed(_text: String) -> Option[List[Listed]] {
       at += 1
     } else if ends_word(byte) {
       at += 1
+    } else if byte == 59 {
+      while at < length && _text.byte_at(at) != 10
+        decreases length - at {
+        at += 1
+      }
     } else {
       end := word_end(_text, start: at)
       mut current.push(Word { text: _text.slice(at, end) })

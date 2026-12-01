@@ -327,7 +327,7 @@ fn sort_at(_walk: Walk, _term: Int) -> Sort {
   if smt_terms.has_term(_walk.logic.terms, _term) { _walk.logic.terms.nodes[_term].sort } else { BooleanSort }
 }
 
-/// An unknown that stands for a node's part in a frame. Each but a parameter and a loop's state in the definition's own code is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
+/// An unknown that stands for a node's part in a frame. Each but a parameter, a loop's state in the definition's own code and what a callee with no body to read gives (its contract is all the logic means by it, SPEC.md 8.3) is recorded with what it leaves out, so a refutation that rests on it is no counterexample. A parameter's is named by its node alone. Any other also takes its place among the unknowns made for the definition: one node read in two states gives two unknowns, so nothing is assumed equal across a change.
 fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort) -> Int {
   mut role := _frame.prefix + _role
   if _role != "parameter" {
@@ -341,7 +341,7 @@ fn fresh(mut _walk: Walk, _frame: Frame, _node: Int, _role: String, _sort: Sort)
   }
   of_an_item := _role == "item" || _role == "more items" || _role == "item place"
   of_a_loop := of_an_item || _role.starts_with("in pass") || _role.starts_with("after the loop") || _role == "left the loop"
-  if _role == "parameter" || (of_an_item && _frame.depth == 0) {
+  if _role == "parameter" || _role.starts_with("result of ") || (of_an_item && _frame.depth == 0) {
     return term
   }
   doubt := if of_a_loop && _frame.depth == 0 {
@@ -965,7 +965,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   definition := match _target {
     Static { definition: called_key, .. } => called_key,
     _ => {
-      havoc_arguments(mut _walk, mut _frame, _target, _arguments, node)
+      havoc_arguments(mut _walk, mut _frame, _target, _arguments, node, false)
       result := unread(mut _walk, _frame, _expression, node, "call")
       match _expression._type {
         Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, result),
@@ -996,6 +996,9 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
           }
         },
         None => (),
+      }
+      if (primitive == "word_of" || primitive == "value_of") && values.len() == 1 && holds_machine_integer(_walk, _arguments[0].value) && holds_machine_integer(_walk, _expression) {
+        return values[0]
       }
       if primitive.starts_with("Conversion.") && values.len() == 1 && sort_at(_walk, values[0]) == IntegerSort {
         match _expression._type {
@@ -1065,7 +1068,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     }
   }
   placed := _walk.places.get(name) or {
-    havoc_arguments(mut _walk, mut _frame, _target, _arguments, node)
+    havoc_arguments(mut _walk, mut _frame, _target, _arguments, node, false)
     result := unread(mut _walk, _frame, _expression, node, call_role)
     match _expression._type {
       Some(declared) => take_type_facts(mut _walk, mut _frame, declared, -1, result),
@@ -1133,7 +1136,25 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
       None => (),
     }
   }
-  mut result := result_unknown(mut _walk, _frame, _expression, node, call_role)
+  by_contract := match signature.body {
+    Some(body) => is_primitive(body),
+    None => true,
+  }
+  shown_role := if by_contract { "result of " + name_of(_walk.logic.index, definition) } else { call_role }
+  mut result := result_unknown(mut _walk, _frame, _expression, node, shown_role)
+  pure_callee := match placed.function.form {
+    Extern { _pure: pure_extern, .. } => pure_extern,
+    _ => by_contract,
+  }
+  if by_contract && pure_callee && signature.parameters.all(parameter -> parameter.mode != Mutable) {
+    result_sort := sort_at(_walk, result)
+    match applied(mut _walk, name, values, result_sort) {
+      Some(term) => {
+        result = term
+      },
+      None => (),
+    }
+  }
   mut asking: List[String] = []
   all_plain := signature.parameters.all(parameter -> parameter.mode != Mutable)
   match signature.body {
@@ -1161,7 +1182,7 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
     },
     None => (),
   }
-  havoc_arguments(mut _walk, mut _frame, _target, _arguments, node)
+  havoc_arguments(mut _walk, mut _frame, _target, _arguments, node, by_contract)
   place = 0
   for parameter in signature.parameters {
     if parameter.mode == Mutable && place < layout.parameters.len() {
@@ -1216,6 +1237,39 @@ fn eval_call(mut _walk: Walk, mut _frame: Frame, _expression: Expression, _start
   result
 }
 
+/// A pure callee with no body to read, applied to its arguments: one function of the logic for each callee and sorts, so two calls with equal arguments give equal results (SPEC.md 8.3). None when its sorts can't be declared.
+fn applied(mut _walk: Walk, _callee: String, _arguments: List[Int], _result: Sort) -> Option[Int] {
+  sorts := _arguments.map(argument -> sort_at(_walk, argument))
+  function := f"{_callee}({join(sorts.map(sort -> smt_terms.sort_text(sort).replace("|", "")), ",")})"
+  if !smt_terms.is_symbol_text(function) {
+    return None
+  }
+  match smt_terms.function_named(_walk.logic.terms, function) {
+    Some(declared) => if declared.result != _result {
+      return None
+    },
+    None => match smt_terms.declare_function(mut _walk.logic.terms, smt_terms.FunctionDeclaration { name: function, parameters: sorts, result: _result }) {
+      Ok(_) => (),
+      Err(_) => return None,
+    },
+  }
+  match apply(mut _walk.logic.terms, smt_terms.Call { function }, _arguments) {
+    Ok(term) => Some(term),
+    Err(_) => None,
+  }
+}
+
+/// Whether an expression's type is a machine integer (`s64`, `u8`, …): a word holds such a value as itself, so `word_of` and `value_of` between two of them are the value.
+fn holds_machine_integer(_walk: Walk, _expression: Expression) -> Bool {
+  match _expression._type {
+    Some(declared) => match head_key(unrefined(declared)) {
+      Some(key) => machine_integer(_walk.logic.index, key) is Some(_),
+      None => false,
+    },
+    None => false,
+  }
+}
+
 /// A term that holds where the frame's guard does.
 fn guarded(mut _walk: Walk, _frame: Frame, _term: Int) -> Int {
   if _frame.guard == _walk.yes {
@@ -1233,8 +1287,8 @@ fn root_of_argument(_arguments: List[Argument], _place: Int) -> Option[Int] {
   }
 }
 
-/// Gives each local passed to a `mut` parameter a value nothing is known of.
-fn havoc_arguments(mut _walk: Walk, mut _frame: Frame, _target: Target, _arguments: List[Argument], _node: Int) {
+/// Gives each local passed to a `mut` parameter a value nothing is known of. With `by_contract` the callee has no body to read (an extern, a `?primitive`): its contract is all the logic means by it (SPEC.md 8.3), so that value is no gap.
+fn havoc_arguments(mut _walk: Walk, mut _frame: Frame, _target: Target, _arguments: List[Argument], _node: Int, _by_contract: Bool) {
   mut place := 0
   for argument in _arguments {
     if takes_mutably(_walk, _target, argument.parameter) {
@@ -1242,7 +1296,7 @@ fn havoc_arguments(mut _walk: Walk, mut _frame: Frame, _target: Target, _argumen
         Some(binder) => match _frame.env.get(binder) {
           Some(current) => {
             sort := sort_at(_walk, current)
-            after := fresh(mut _walk, _frame, _node, f"after {place}", sort)
+            after := fresh(mut _walk, _frame, _node, if _by_contract { f"result of {place}" } else { f"after {place}" }, sort)
             mut _frame.env.insert(binder, after)
           },
           None => (),
@@ -1954,7 +2008,7 @@ fn returns(_node: Node) -> Bool {
   }
 }
 
-/// States what the function being walked promises of a value it returns: its result type's refinements and each `ensures`.
+/// States what the function being walked promises of a value it returns: its result type's refinements and each `ensures` but an `assumed` one, which is trusted and never checked (SPEC.md 8.1).
 fn state_ensures(mut _walk: Walk, mut _frame: Frame, _value: Int, _node: Int) {
   if !_frame.emit {
     return
@@ -1981,7 +2035,7 @@ fn state_ensures(mut _walk: Walk, mut _frame: Frame, _value: Int, _node: Int) {
   mut place := 0
   for contract in signature.contracts {
     match contract.form {
-      Ensures { condition } => if place < layout.contracts.len() {
+      Ensures { condition } => if place < layout.contracts.len() && !contract._assumed {
         mut reader := Frame { ..._frame, emit: false }
         goal := eval(mut _walk, mut reader, condition, layout.contracts[place])
         oblige(mut _walk, _frame, EnsuresAtReturn, _node, goal, None)
