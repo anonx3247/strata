@@ -954,11 +954,24 @@ word strata_int_mul(word left, word right) {
 }
 
 word strata_int_div(word left, word right) {
+  if ((left & right & 1) && (right >> 1) != 0) {
+    // both fit a word: Euclidean division on machine integers
+    wide over = left >> 1, under = right >> 1;
+    wide quotient = over / under;
+    if (over % under < 0) quotient += under > 0 ? -1 : 1;
+    return int_of_wide(quotient);
+  }
   uint32_t a[2], b[2];
   return divide_numbers(number_of(left, a), number_of(right, b), 0);
 }
 
 word strata_int_rem(word left, word right) {
+  if ((left & right & 1) && (right >> 1) != 0) {
+    wide over = left >> 1, under = right >> 1;
+    wide rest = over % under;
+    if (rest < 0) rest += under > 0 ? under : -under;
+    return int_of_wide(rest);
+  }
   uint32_t a[2], b[2];
   return divide_numbers(number_of(left, a), number_of(right, b), 1);
 }
@@ -1005,6 +1018,7 @@ word strata_int_xor(word left, word right) { return int_of_wide((wide)(strata_in
 word strata_int_shl(word value, word count) {
   word places = strata_int_word(count);
   if (places < 0) return 1;
+  if ((value & 1) && places < 60) return int_of_wide((wide)(value >> 1) << places);
   word result = value;
   for (word at = 0; at < places; at++) result = strata_int_add(result, result);
   return result;
@@ -1012,6 +1026,8 @@ word strata_int_shl(word value, word count) {
 
 word strata_int_shr(word value, word count) {
   word places = strata_int_word(count);
+  // a number that fits a word: the machine's shift rounds down too
+  if ((value & 1) && places >= 0) return int_of_wide((wide)((value >> 1) >> (places > 62 ? 62 : places)));
   word result = value;
   for (word at = 0; at < places && result != 1; at++) {
     uint32_t a[2], two_limb = 2;
