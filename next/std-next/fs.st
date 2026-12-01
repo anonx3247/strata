@@ -1,6 +1,6 @@
 //! Files and folders (SPEC.md 13.1), over the runtime.
 
-use core.runtime.{word_of, value_of, runtime_read_file, runtime_write_file, runtime_last_error, runtime_list_folder, runtime_folder_entry, runtime_is_folder, runtime_file_exists}
+use core.runtime.{word_of, owned_of, runtime_read_file, runtime_write_file, runtime_last_error, runtime_list_folder, runtime_folder_entry, runtime_is_folder, runtime_file_exists}
 
 use io.{IoError}
 
@@ -24,7 +24,7 @@ pub type Disk =
 
 /// Why the last file operation failed.
 fn last_failure() -> IoError {
-  IoError { code: 1, message: value_of(runtime_last_error()) }
+  IoError { code: 1, message: owned_of(runtime_last_error()) }
 }
 
 impl Files for Disk {
@@ -33,7 +33,7 @@ impl Files for Disk {
     if text == 0 {
       Err(last_failure())
     } else {
-      Ok(value_of(text))
+      Ok(owned_of(text))
     }
   }
   fn write(mut self, _path: String, _text: String) -> () ! IoError {
@@ -51,7 +51,7 @@ impl Files for Disk {
     mut names: List[String] = []
     mut at: s64 = 0
     while at < count {
-      mut names.push(value_of(runtime_folder_entry(at)))
+      mut names.push(owned_of(runtime_folder_entry(at)))
       at += 1
     }
     Ok(names)

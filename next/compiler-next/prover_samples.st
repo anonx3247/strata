@@ -1,7 +1,9 @@
-//! Runs the prover's parts on sample terms: hash-consed terms, the three kinds of verdict from z3, the proof cache with a core replayed, and rung 1 beside z3.
+//! The prover's parts run on sample terms: hash-consed terms, the three kinds of verdict from z3, the proof cache with a core replayed, and rung 1 beside z3.
 //! `prover [--z3 PATH] [--rung static|z3|kernel]`: `--rung` is for the last part, `verify` over sample obligations. The exit code is the number of checks that failed.
 
-use terms.{
+use core.interim.{print_line, is_folder}
+
+use smt_terms.{
   Terms, TermId, TermError, NoSuchTerm, Operator, IntegerSort, BooleanSort, SequenceSort, DatatypeSort,
   Standing, Assertion, DatatypeDeclaration, ConstructorDeclaration, FieldDeclaration,
   Not, And, Implies, Add, Subtract, Multiply, Less, LessEqual, Greater, GreaterEqual, Equal, Distinct,
@@ -11,21 +13,11 @@ use terms.{
 
 use solver.{find_solver, default_budget, read_answer, Unsatisfiable, Failed}
 
-use verdict.{
-  Proven,
-  Refuted,
-  Unknown,
-  BudgetSpent,
-  Static,
-  Solver,
-  verdict_of,
-  verdict_text,
-  is_proven,
-}
+use verdict.{Proven, Refuted, Unknown, BudgetSpent, Static, Solver, verdict_of, verdict_text, is_proven}
 
 use facts.{Fact, Obligation, CalleeContract, TypeRefinement, OwnCode, PathNode, goal_name}
 
-use proof_cache.{ProofCache, empty_cache, prover_version, encode, decode, hex_text, bytes_of_hex, load, save}
+use proof_cache.{ProofCache, empty_cache, prover_version, encode, decode, load, save}
 
 use ladder.{Settings, Outcome, FromCache, ByCore, ByFullQuery, decide, how_text, static_verdict}
 
@@ -56,7 +48,7 @@ fn own(_term: TermId, node: Int) -> Fact {
 
 /// An obligation of the sample definition.
 fn sample_obligation(_facts: List[Fact], goal: TermId, node: Int) -> Obligation {
-  Obligation { definition: "sample.f", code_hash: stamp("1"), stamp: stamp("2"), node, facts: _facts, goal }
+  Obligation { definition: "sample.f", code_hash: stamp("1"), stamp: stamp("2"), node, part: 0, facts: _facts, goal }
 }
 
 /// Prints a check's result, and counts it when it failed.
@@ -212,6 +204,7 @@ fn cache_sample(mut _terms: Terms, contract: Int, other: String) -> Result[Oblig
     code_hash: stamp("1"),
     stamp: f"000000000000000000000000000000{contract}" + other.slice(31, 32),
     node: 9,
+    part: 0,
     facts: [
       Fact { origin: CalleeContract { callee: "sample.square" }, stamp: stamp(f"{3 + contract}"), term: promised },
       Fact { origin: TypeRefinement { refined: "sample.Large" }, stamp: stamp("4"), term: refined },
@@ -240,8 +233,8 @@ fn cache_step(mut _failed: Int, _settings: Settings, mut _cache: ProofCache, _la
 
 /// The folder the sample cache is written in: this package's, when it is found from where the program runs.
 fn proofs_folder() -> Option[String] {
-  if is_folder("next/prover") {
-    Some("next/prover/.next")
+  if is_folder("next/compiler-next/.next") {
+    Some("next/compiler-next/.next")
   } else if is_folder(".next") {
     Some(".next")
   } else {
@@ -260,7 +253,6 @@ fn cache_story(mut _failed: Int, _settings: Settings) {
   written := encode(cache)
   check(mut _failed, "the cache's bytes read back as the cache", decode(written) == Ok(cache))
   check(mut _failed, "a cut cache is refused", decode(written.take(written.len() - 1)) is Err(_))
-  check(mut _failed, "its hex text reads back as its bytes", bytes_of_hex(hex_text(written)) == Some(written))
   match proofs_folder() {
     Some(folder) => {
       saved := save(folder, cache)
@@ -453,7 +445,7 @@ fn stated_sample(mut _terms: Terms) -> Result[List[Stated], TermError] {
     } else {
       EnsuresAtReturn
     }
-    mut stated.push(Stated { kind, obligation: Obligation { ...obligation, definition: "sample.half", node: 10 + which } })
+    mut stated.push(Stated { kind, obligation: Obligation { ...obligation, definition: "sample.half", node: 10 + which }, blocked: None })
   }
   x := whole(mut _terms, "x")!
   positive := against(mut _terms, Greater, x, 0)!
@@ -461,13 +453,13 @@ fn stated_sample(mut _terms: Terms) -> Result[List[Stated], TermError] {
   below := apply(mut _terms, Less, [smaller, x])!
   natural := against(mut _terms, GreaterEqual, smaller, 0)!
   shrinks := apply(mut _terms, And, [below, natural])!
-  mut stated.push(Stated { kind: Terminates, obligation: Obligation { ...sample_obligation([own(positive, node: 1)], goal: shrinks, node: 30), definition: "sample.half" } })
+  mut stated.push(Stated { kind: Terminates, obligation: Obligation { ...sample_obligation([own(positive, node: 1)], goal: shrinks, node: 30), definition: "sample.half" }, blocked: None })
   (_, ensured) := static_sample(mut _terms, 12)!
-  mut stated.push(Stated { kind: EnsuresAtReturn, obligation: Obligation { ...ensured, definition: "sample.search", node: 7 } })
+  mut stated.push(Stated { kind: EnsuresAtReturn, obligation: Obligation { ...ensured, definition: "sample.search", node: 7 }, blocked: None })
   hard := solver_sample(mut _terms, 2)!
-  mut stated.push(Stated { kind: Terminates, obligation: Obligation { ...hard, definition: "sample.search", node: 8 } })
+  mut stated.push(Stated { kind: Terminates, obligation: Obligation { ...hard, definition: "sample.search", node: 8 }, blocked: None })
   (_, contradicting) := static_sample(mut _terms, 11)!
-  mut stated.push(Stated { kind: RequiresCanBeMet, obligation: Obligation { ...contradicting, definition: "sample.search", node: 2 } })
+  mut stated.push(Stated { kind: RequiresCanBeMet, obligation: Obligation { ...contradicting, definition: "sample.search", node: 2 }, blocked: None })
   Ok(stated)
 }
 
@@ -492,16 +484,17 @@ fn verify_story(mut _failed: Int, _settings: Settings, _options: Options) {
   check(mut _failed, "`--require proven` accepts nothing but proven", !accepted(counts, Options { ..._options, require_proven: true }))
 }
 
-fn main() -> Int {
+/// Runs every sample; the number of checks that failed.
+pub fn run_samples(_arguments: List[String]) -> Int {
   mut failed := 0
-  options := read_options(arguments()) except problem {
+  options := read_options(_arguments) except problem {
     print_line(problem)
     return 1
   }
   print_line("terms: hash-consed, printed once")
   check(mut failed, "equal terms get one id, one hash in any order, and are printed once", terms_are_shared())
   check(mut failed, "a term of the wrong sorts is refused", wrong_sorts_are_refused())
-  z3 := find_solver(arguments()) except problem {
+  z3 := find_solver(_arguments) except problem {
     print_line(problem)
     return failed + 1
   }

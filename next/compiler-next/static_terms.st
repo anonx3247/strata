@@ -1,6 +1,6 @@
 //! Terms as rung 1 reads them: linear forms and formulas over the terms' unknowns, with a stand-in variable for each term it does not read.
 
-use terms.{
+use smt_terms.{
   Terms, TermId, IntegerSort, BooleanSort,
   Unknown, IntegerLiteral, BooleanLiteral, Apply,
   Not, And, Or, Implies, Equal, Distinct, Add, Subtract, Multiply, Negate,

@@ -26,8 +26,8 @@ pub type ObligationKind =
   | RequiresCanBeMet
   | EnsuresSaysSomething
 
-/// An obligation with its kind.
-pub type Stated = { pub kind: ObligationKind, pub obligation: Obligation }
+/// An obligation with its kind. `blocked` says why the encoder could not state its goal: it is then unknown, and no rung is asked.
+pub type Stated = { pub kind: ObligationKind, pub obligation: Obligation, pub blocked: Option[String] }
 
 /// How a function's termination is known (SPEC.md 8.3), in the order it is tried.
 pub type Termination =
