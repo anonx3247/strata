@@ -1,5 +1,5 @@
 //! The numbers: `Int`, `Real`, the machine integers and the floats, their arithmetic, the conversions between them, and the refinements of `Int` (SPEC.md 12.2, 12.4).
-//! Interim: each operation is a `?primitive`, which the backend gives. Until `Int` has any size, a backend holds it in 64 bits and panics past them.
+//! Each integer operation is a `?primitive` the backend lowers to a call of the C runtime, which panics when a result is outside its type. The floats and `Real` have no code yet. Until `Int` has any size, a backend holds it in 64 bits and panics past them.
 
 /// The integers, of any size.
 pub type Int = ?primitive
@@ -1773,6 +1773,60 @@ impl Conversion[Real, f64] for f64 {
 
 impl Conversion[Real, Result[f32, OutOfRange]] for f32 {
   fn convert(_value: Real) -> Result[f32, OutOfRange] {
+    ?primitive
+  }
+}
+
+impl Eq for Int {
+  fn eq(self, other: Int) -> Bool {
+    ?primitive
+  }
+}
+
+impl Eq for s8 {
+  fn eq(self, other: s8) -> Bool {
+    ?primitive
+  }
+}
+
+impl Eq for u8 {
+  fn eq(self, other: u8) -> Bool {
+    ?primitive
+  }
+}
+
+impl Eq for s16 {
+  fn eq(self, other: s16) -> Bool {
+    ?primitive
+  }
+}
+
+impl Eq for u16 {
+  fn eq(self, other: u16) -> Bool {
+    ?primitive
+  }
+}
+
+impl Eq for s32 {
+  fn eq(self, other: s32) -> Bool {
+    ?primitive
+  }
+}
+
+impl Eq for u32 {
+  fn eq(self, other: u32) -> Bool {
+    ?primitive
+  }
+}
+
+impl Eq for s64 {
+  fn eq(self, other: s64) -> Bool {
+    ?primitive
+  }
+}
+
+impl Eq for u64 {
+  fn eq(self, other: u64) -> Bool {
     ?primitive
   }
 }

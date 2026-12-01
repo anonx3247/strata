@@ -1,6 +1,6 @@
 //! Writes a module as the bytes of its file (SPEC.md sections 4.2 to 4.5).
 
-use tree.{Module, ModulePath, WholeModule, Names, Key, Definition, Expression}
+use tree.{Module, ModulePath, WholeModule, Names, ImportedDefinition, ImportedModule, Key, Definition, Expression}
 
 use bytes.{
   Byte,
@@ -39,13 +39,14 @@ use file_layout.{
   TypeLists,
   DefinitionTexts,
   NodeLines,
-  id_table,
   impl_ids,
   references,
   keys_increase,
   type_lists,
   positions_of,
   module_texts,
+  module_ids,
+  dependency_keys,
 }
 
 use hashes.{module_hashes, write_hash}
@@ -89,7 +90,7 @@ pub fn encode_buffer(
     }
   }
   texts := module_texts(module)!
-  table := id_table(definitions)
+  table := module_ids(module)
   _ := check_ids(module, table)!
   used := references(_stored.path, module, _stored.checks, table.positions)!
   if len(_stored.references) != len(used.keys) {
@@ -110,7 +111,7 @@ pub fn encode_buffer(
     index += 1
   }
   for check in _stored.checks {
-    if !keys_increase(check.dependencies) {
+    if !keys_increase(dependency_keys(check.dependencies)) {
       return EncodeError {
         message: "a definition's dependencies are not sorted by key",
       }
@@ -274,8 +275,18 @@ fn write_header(mut _writer: Writer, _plan: Plan, _sizes: List[Sizes]) {
         put(mut _writer, _plan.module_positions.get(path) or 0)
         put(mut _writer, len(names))
         for name in names {
-          put_key(mut _writer, name.key)
-          put_optional_text(mut _writer, name.alias)
+          match name {
+            ImportedDefinition { key, alias } => {
+              put(mut _writer, 0)
+              put_key(mut _writer, key)
+              put_optional_text(mut _writer, alias)
+            },
+            ImportedModule { name: below, alias } => {
+              put(mut _writer, 1)
+              put_text(mut _writer, below)
+              put_optional_text(mut _writer, alias)
+            },
+          }
         }
       },
     }
@@ -325,8 +336,9 @@ fn write_header(mut _writer: Writer, _plan: Plan, _sizes: List[Sizes]) {
     if place < len(_plan.stored.checks) {
       check := _plan.stored.checks[place]
       put(mut _writer, len(check.dependencies))
-      for key in check.dependencies {
-        put_key(mut _writer, key)
+      for dependency in check.dependencies {
+        put_key(mut _writer, dependency.key)
+        put_bool(mut _writer, dependency.on_body)
       }
       write_hash(mut _writer.out, check.stamp)
     }

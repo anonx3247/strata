@@ -1,6 +1,8 @@
 //! Temporary: a package's names converted to the naming rules of 2026-12-01, by changing entries of `names` in its stored modules. A leading `_` stays on a parameter only where it is meant to be positional; no field keeps one. `next rename-parameters` prints the modules back to their files; this module leaves once the sources are converted.
 
 use tree.{
+  ImportedDefinition,
+  ImportedModule,
   Global,
   Construct,
   Call,
@@ -281,7 +283,10 @@ fn names_written_in(
       }),
       Names { names, .. } => {
         for entry in names {
-          mut found.push(entry.alias or { key_name(_program, entry.key) })
+          match entry {
+            ImportedDefinition { key, alias } => mut found.push(alias or { key_name(_program, key) }),
+            ImportedModule { name: module_name, alias } => mut found.push(alias or module_name),
+          }
         }
       },
     }
@@ -297,8 +302,11 @@ fn names_written_in(
         },
         Names { names, .. } => {
           for entry in names {
-            if entry.key == key {
-              name = entry.alias or name
+            match entry {
+              ImportedDefinition { key: imported_key, alias } => if imported_key == key {
+                name = alias or name
+              },
+              ImportedModule { .. } => (),
             }
           }
         },

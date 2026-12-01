@@ -1,5 +1,5 @@
-//! The laws of SPEC.md section 4.11 over elaborated modules: the interim
-//! core (`next/core`) and the accepted samples of `next/elaborate_samples`.
+//! The laws of SPEC.md section 4.11 over elaborated modules: core
+//! (`next/core`) and the accepted samples of `next/elaborate_samples`.
 
 use core.interim.{print_line}
 

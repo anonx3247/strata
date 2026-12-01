@@ -440,11 +440,11 @@ test definitions {
   )
   assert contains(
     module_shape("impl Summary for Item"),
-    "implemented: Some",
+    "_trait: Some",
   )
   assert contains(module_shape(
     "impl Item {\n  pub fn new() -> Item {\n    Item {}\n  }\n}",
-  ), "implemented: None")
+  ), "_trait: None")
   assert contains(module_shape(
     "impl Hash for Point {\n  law agrees_with_eq by auto\n}",
   ), "WrittenLawProof")
@@ -461,7 +461,7 @@ test definitions {
   ), "WrittenCalc")
   assert contains(
     module_shape("extern c blocking fn step(s: Statement) -> s32"),
-    "language: C, blocking: true, is_pure: false",
+    "language: C, _blocking: true, _pure: false",
   )
   assert contains(module_shape("pub let n: s64 = -1"), "OperatorNegate")
   assert problem_of("let n: s64 = 1 + 2") != ""

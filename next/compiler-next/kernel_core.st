@@ -19,6 +19,8 @@ pub type Term =
   | IntegerAdd
   | IntegerMultiply
   | LessEqual
+  /// `IntegerChoose(T, a, b, x, y)` is `x` when `a <= b` and `y` otherwise, for `T` of `Sort(0)`: the order of the integers decided as a value.
+  | IntegerChoose
   | LiteralLessEqual { pub left: Int, pub right: Int }
   | LiteralNotLessEqual { pub left: Int, pub right: Int, pub level: Natural }
   | Axiom(IntegerAxiom)
@@ -41,6 +43,8 @@ pub type IntegerAxiom =
   | LessEqualAdd
   | LessEqualMultiply
   | LessEqualCancel
+  | ChooseAtMost
+  | ChooseAbove
 
 /// Why the kernel refused a term.
 pub type KernelError =
@@ -373,7 +377,27 @@ pub fn axiom_statement(_axiom: IntegerAxiom) -> Term {
         arrow(less_equal(multiply(c3, a3), multiply(c3, b3)), less_equal(a3, b3)),
       ),
     ),
+    // for every type t of Sort(0), x and y of t: a <= b ==> choose(t, a, b, x, y) == x
+    ChooseAtMost => pis(
+      choose_binders(),
+      arrow(less_equal(Variable(3), Variable(2)), equal(0, Variable(4), chosen(), Variable(1))),
+    ),
+    // b + 1 <= a ==> choose(t, a, b, x, y) == y
+    ChooseAbove => pis(
+      choose_binders(),
+      arrow(less_equal(add(Variable(2), IntegerLiteral(1)), Variable(3)), equal(0, Variable(4), chosen(), Variable(0))),
+    ),
   }
+}
+
+/// The binders of `IntegerChoose`: a type of `Sort(0)`, two integers, two values of the type.
+fn choose_binders() -> List[Term] {
+  [Sort(0), Integer, Integer, Variable(2), Variable(3)]
+}
+
+/// `IntegerChoose` applied to its five binders.
+fn chosen() -> Term {
+  apply(IntegerChoose, [Variable(4), Variable(3), Variable(2), Variable(1), Variable(0)])
 }
 
 /// The type of the recursor of the inductive type `inductive` whose motives give types of `Sort(motive_level)`: its parameters, one motive per type of its group, one case per constructor of the group (the constructor's fields, then one induction hypothesis per recursive field), the value taken apart, and the motive at that value.
@@ -525,6 +549,24 @@ fn head_step(_environment: Environment, _head: Term, _arguments: List[Term], _fu
     },
     IntegerAdd => integer_step(_environment, _arguments, _fuel, true),
     IntegerMultiply => integer_step(_environment, _arguments, _fuel, false),
+    IntegerChoose => {
+      if count < 5 {
+        return Ok(None)
+      }
+      left := weak_head(_environment, _arguments[1], _fuel)!
+      right := weak_head(_environment, _arguments[2], _fuel)!
+      match left {
+        IntegerLiteral(a) => match right {
+          IntegerLiteral(b) => if a <= b {
+            Ok(Some(apply(_arguments[3], _arguments.drop(5))))
+          } else {
+            Ok(Some(apply(_arguments[4], _arguments.drop(5))))
+          },
+          _ => Ok(None),
+        },
+        _ => Ok(None),
+      }
+    },
     _ => Ok(None),
   }
 }
@@ -739,6 +781,7 @@ pub fn infer(_environment: Environment, _context: List[Term], _term: Term, _fuel
     IntegerAdd => Ok(pis([Integer, Integer], Integer)),
     IntegerMultiply => Ok(pis([Integer, Integer], Integer)),
     LessEqual => Ok(pis([Integer, Integer], Sort(0))),
+    IntegerChoose => Ok(pis(choose_binders(), Variable(4))),
     LiteralLessEqual { left, right } => {
       if left > right {
         return Err(FalseLiteralFact { left, right })

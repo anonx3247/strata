@@ -54,7 +54,7 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
 
 8. **`assert` and an assignment are no arm of a `match`.** `Some(x) => assert p,` and `None => found = true,` are refused ("expected an expression"). SPEC.md 2.5 makes an arm's body an expression, so this follows the grammar; the arms here are blocks.
 
-## Found while moving into the compiler (LLVM backend, core-next)
+## Found while moving into the compiler (LLVM backend, core)
 
 9. **`old` in an `ensures` is not lowered.** "backend: a form the backend does not lower yet, in next:bytes.write_all": so nothing that reaches `bytes.write_all` builds, `hashes` among it. Instead: `interim_hashes`, and `strata.proofs` only under `--cache`.
 
@@ -65,3 +65,15 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
 12. **`mut xs[i] = v` copies the list** (`Index.set` is `self = self.with_item(…)`): 200 000 assignments into a list of 1 000 allocate 1.6 GB without the collector. `smt_terms.reached` and `static_rung.closed` do this.
 
 13. **`x or d` is refused on a `Result`** (`except` is its form), and a statement (`for`, an assignment, `assert`) is no arm of a `match`: both as the grammar says.
+
+## Found in round 3
+
+14. **`walk_function` kept the obligations of the function before a `?primitive` one**, so each primitive repeated them: core's count of 998 held 327 copies of one unknown. Fixed; the counts of round 2 are not comparable.
+
+15. **Rung 1 named a term it does not read by its printed text**, which writes a shared term once for each use: `lex.read_number` took 18.7 s for 4 obligations (610 ms once a stand-in is named by its place in the store).
+
+16. **`next verify next/compiler-next` whole does not finish**: the guard stops it at 3.2 GB after 93 s (231 functions in). Nothing is freed between functions, and `elaborate.package_problems` alone takes 37 s to decide 6 obligations. One module at a time works.
+
+17. **A refutation that rests on a loop's state** (a local the loop changes, with no invariant that bounds it) was reported refuted with a state no run reaches. It is unknown now ("the state of a loop: an invariant is missing"), as is a refuted measure the encoder chose itself.
+
+18. **Not settled, for the user**: bounds the runtime could promise (`strata_allocate` and a text's address below 2^48, `hash_of` never negative, `int_of(int_word(n)) == n`) would let many overflow obligations in `collections` and `text` be proven. They are trusted claims about C, so they are left out until someone decides them.

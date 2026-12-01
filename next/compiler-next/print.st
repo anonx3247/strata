@@ -9,6 +9,8 @@ use tree.{
   Import,
   WholeModule,
   Names,
+  ImportedDefinition,
+  ImportedModule,
   Definition,
   Function,
   Extern,
@@ -190,12 +192,16 @@ fn import_form(_site: Site, _imported: Import) -> Document {
       mut items: List[Document] = []
       mut plain := len(names) == 1
       for entry in names {
-        match entry.alias {
+        (written_name, given_alias) := match entry {
+          ImportedDefinition { key, alias } => (name_of_key(_site, key), alias),
+          ImportedModule { name: below, alias } => (below, alias),
+        }
+        match given_alias {
           Some(alias) => {
             plain = false
-            mut items.push(Words(name_of_key(_site, entry.key) + " as " + alias))
+            mut items.push(Words(written_name + " as " + alias))
           },
-          None => mut items.push(Words(name_of_key(_site, entry.key))),
+          None => mut items.push(Words(written_name)),
         }
       }
       if plain {
@@ -1001,9 +1007,14 @@ fn unwritten_imports(_site: Site, _text: String) -> List[Key] {
     match imported {
       Names { names, .. } => {
         for entry in names {
-          name := entry.alias or name_of_key(_site, entry.key)
-          if !has_word(body, name) {
-            mut unused.push(entry.key)
+          match entry {
+            ImportedDefinition { key, alias } => {
+              name := alias or name_of_key(_site, key)
+              if !has_word(body, name) {
+                mut unused.push(key)
+              }
+            },
+            ImportedModule { .. } => (),
           }
         }
       },

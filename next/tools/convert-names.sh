@@ -76,18 +76,37 @@ each() {
   done
 }
 
-package core-next core-next std-next
+# whole FOLDER CORE STD: converts a folder with no strata.toml as one package,
+# as the tests read it.
+whole() {
+  local work out
+  work=$(mktemp -d)
+  out="$stage/$staged"
+  staged=$((staged + 1))
+  mkdir -p "$out"
+  cp -R "$1/." "$work/"
+  printf 'name = "samples"\n' > "$work/strata.toml"
+  if run "$next" rename-parameters "$work" --core "$2" --std "$3" -o "$out" > "$work/log" 2>&1; then
+    echo "$1" > "$out/.target"
+  else
+    echo "left  $1: $(grep -v '^warning' "$work/log" | head -1)"
+  fi
+  rm -rf "$work"
+}
+
 package core core std
-package std-next core-next std-next
 package std core std
-package compiler-next core-next std-next
+package compiler-next core std
 for folder in examples/run/* examples/laws examples/laws-refused; do
-  [ -f "$folder/strata.toml" ] && package "$folder" core-next std-next
+  [ -f "$folder/strata.toml" ] && package "$folder" core std
 done
-each elaborate_samples/accepted core-next std-next
-each elaborate_samples/with_std core-next std-next
-each examples/print core-next std-next
-package kernel-check core-next std-next
+each elaborate_samples/accepted core std
+each elaborate_samples/with_std core std
+each examples/print core std
+for folder in elaborate_samples/packages_accepted/*; do
+  [ -d "$folder" ] && whole "$folder" core std
+done
+[ -d kernel-check ] && package kernel-check core std
 
 if [ $failed = 0 ]; then
   for out in "$stage"/*; do
