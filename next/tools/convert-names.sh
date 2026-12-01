@@ -1,0 +1,106 @@
+#!/bin/bash
+# Converts every package's sources to the naming rules of 2026-12-01 with the
+# compiler's own machinery (`next rename-parameters`: elaborate, change
+# entries of `names`, print each module back to its file): a leading `_`
+# stays only on a parameter meant to be positional, and no field keeps one.
+# Run it with a compiler built from this commit (next/tools/bootstrap.sh).
+# It is deterministic, and running it again changes nothing. Temporary: it
+# leaves with compiler-next/convert_names.st once the sources are converted.
+#
+#   convert-names.sh [ROOT]   ROOT is the repository to convert (default:
+#                             this one); NEXT is the compiler to use
+#                             (default: this repository's next/target/next).
+# Prints, for each package, what was renamed, and at the end the number of
+# `//` and `///` lines before and after.
+set -u
+here=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "${1:-$here}" && pwd)
+next=${NEXT:-$here/next/target/next}
+guard=${GUARD:-$here/.claude/guard.sh}
+[ -x "$guard" ] || guard=/Users/neosapien/dev/strata/.claude/guard.sh
+run() { if [ -x "$guard" ]; then "$guard" 4000 600 "$@"; else "$@"; fi; }
+[ -x "$next" ] || { echo "no compiler at $next: run next/tools/bootstrap.sh"; exit 1; }
+cd "$root/next" || exit 1
+failed=0
+
+# The comment and doc lines of every source: counted before and after.
+count() { find . -name '*.st' -not -path '*/.next/*' -not -path './target/*' -type f -print0 | xargs -0 grep -h -c -E "^\s*$1( |$)" | awk '{ total += $1 } END { print total }'; }
+comments_before=$(count '//')
+docs_before=$(count '///')
+module_docs_before=$(count '//!')
+
+# Every package is read from the sources as they are and its converted text
+# written to a folder aside; the files are replaced once all are written, so
+# each package is read against dependencies whose calls it still matches.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+staged=0
+
+# package FOLDER CORE STD: converts the package in the folder.
+package() {
+  local out="$stage/$staged"
+  staged=$((staged + 1))
+  mkdir -p "$out"
+  if run "$next" rename-parameters "$1" --core "$2" --std "$3" -o "$out"; then
+    echo "$1" > "$out/.target"
+  else
+    echo "FAIL $1"
+    failed=1
+  fi
+}
+
+# each FOLDER CORE STD: converts every .st file of the folder as a package of
+# its own, as the tests read them; a file that does not elaborate (a sample
+# that is refused) is left as it is.
+each() {
+  local file work out
+  for file in "$1"/*.st; do
+    [ -f "$file" ] || continue
+    work=$(mktemp -d)
+    out="$stage/$staged"
+    staged=$((staged + 1))
+    mkdir -p "$out"
+    printf 'name = "samples"\n' > "$work/strata.toml"
+    cp "$file" "$work/"
+    if run "$next" rename-parameters "$work" --core "$2" --std "$3" -o "$out" > "$work/log" 2>&1; then
+      echo "$1" > "$out/.target"
+    else
+      echo "left  $file: $(grep -v '^warning' "$work/log" | head -1)"
+    fi
+    rm -rf "$work"
+  done
+}
+
+package core-next core-next std-next
+package core core std
+package std-next core-next std-next
+package std core std
+package compiler-next core-next std-next
+package prover core-next std-next
+for folder in examples/run/* examples/laws examples/laws-refused; do
+  [ -f "$folder/strata.toml" ] && package "$folder" core-next std-next
+done
+each elaborate_samples/accepted core-next std-next
+each elaborate_samples/with_std core-next std-next
+each examples/print core-next std-next
+package kernel-check core-next std-next
+
+if [ $failed = 0 ]; then
+  for out in "$stage"/*; do
+    [ -f "$out/.target" ] || continue
+    target=$(cat "$out/.target")
+    for file in "$out"/*.st; do
+      [ -f "$file" ] || continue
+      name=$(basename "$file" | sed 's|__|/|g')
+      # a file that is a link (kernel-check's modules) is the compiler's own
+      [ -L "$target/$name" ] || cp "$file" "$target/$name"
+    done
+  done
+else
+  echo "nothing was changed"
+fi
+
+echo "comments: $comments_before before, $(count '//') after"
+echo "docs:     $docs_before before, $(count '///') after"
+echo "module docs: $module_docs_before before, $(count '//!') after"
+exit $failed

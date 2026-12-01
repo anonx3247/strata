@@ -793,13 +793,23 @@ fn parameters_form(_site: Site, _parameters: List[PlacedParameter]) -> Document 
         },
         None => (),
       }
-      mut after_comma: List[Document] = [Words(",")]
-      for comment in comments_of(_site, own_index) {
+      comments := comments_of(_site, own_index)
+      if len(comments) > 0 {
         lined = true
-        after_comma += [Forced, Words(marked_line("//", comment))]
       }
-      mut items.push(Sequence(parts))
-      mut trailing.push(Sequence(after_comma))
+      match get(comments, 0) {
+        Some(only) => if len(comments) == 1 {
+          mut items.push(Sequence(parts))
+          mut trailing.push(Words(", " + marked_line("//", only)))
+        } else {
+          mut items.push(Sequence(comment_lines(comments) + parts))
+          mut trailing.push(Words(","))
+        },
+        None => {
+          mut items.push(Sequence(parts))
+          mut trailing.push(Words(","))
+        },
+      }
       names = []
     }
     index += 1

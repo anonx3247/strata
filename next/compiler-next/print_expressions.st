@@ -5,6 +5,8 @@ use tree
 use sugar_readers
 
 use tree.{
+  Target,
+  Static,
   Key,
   Expression,
   Integer,
@@ -196,6 +198,11 @@ use world.{
   Type,
   TypeNamed,
   TypeGeneric,
+  TypeTuple,
+  TypeSum,
+  TypeRecord,
+  TypeFunction,
+  TypeRefined,
   FieldInfo,
   DistinctShape,
   SumShape,
@@ -1211,11 +1218,15 @@ pub fn fields_form(
     line := field_line(_site, field, next, _place, _declared)
     index := next + size(FieldNode(field)) - 1
     mut items.push(line.written)
-    mut with_comment: List[Document] = [line.written, Words(",")]
-    for comment in comments_of(_site, index) {
-      with_comment += [Forced, Words(marked_line("//", comment))]
-    }
-    mut commented.push(Sequence(with_comment))
+    comments := comments_of(_site, index)
+    mut commented.push(match get(comments, 0) {
+      Some(only) => if len(comments) == 1 {
+        Sequence([line.written, Words(", " + marked_line("//", only))])
+      } else {
+        Sequence(comment_lines(comments) + [line.written, Words(",")])
+      },
+      None => Sequence([line.written, Words(",")]),
+    })
     if line.lined {
       lined = true
     }
@@ -1326,7 +1337,7 @@ fn member_form(
   _last: Bool,
 ) -> Document {
   index := node_index(_part)
-  mut parts: List[Document] = []
+  mut parts: List[Document] = comment_lines(comments_of(_site, index))
   for doc in docs_of(_site, index) {
     parts += [Words(marked_line("///", doc)), Forced]
   }
@@ -1372,13 +1383,6 @@ fn member_form(
     },
     Atom { id } => mut parts.push(Words(name_of_id(_site, id))),
     _ => mut parts.push(type_operand(_site, _part, _place, 2)),
-  }
-  for comment in comments_of(_site, index) {
-    if _last {
-      mut parts.push(Words(" " + marked_line("//", comment)))
-    } else {
-      parts += [Forced, Words(marked_line("//", comment))]
-    }
   }
   Sequence(parts)
 }
@@ -2302,7 +2306,7 @@ pub fn synthesizes(_site: Site, _written: Expression) -> Bool {
       key := named_key(target) or { return false }
       signature := signature_of(_site, key) or { return false }
       if signature.generic {
-        if len(arguments) == 0 {
+        if len(arguments) == 0 || !result_follows_arguments(_site, target) {
           return false
         }
         for argument in arguments {
@@ -2386,6 +2390,64 @@ fn has_core_type(_site: Site, _written: Expression, _name: String) -> Bool {
   match _written._type {
     Some(stored) => is_core_global(_site, stored, _name),
     None => false,
+  }
+}
+
+/// Whether every type parameter in a generic callee's result type is in one
+/// of its parameters' types, so the arguments settle the call's type.
+fn result_follows_arguments(_site: Site, _target: Target) -> Bool {
+  match _target {
+    Static { definition, .. } => {
+      info := _site.world.functions.get(definition) or { return false }
+      mut given: List[Int] = []
+      for parameter in info.parameters {
+        generics_in(parameter._type, mut given)
+      }
+      mut needed: List[Int] = []
+      generics_in(info.result, mut needed)
+      for index in needed {
+        if !contains(given, index) {
+          return false
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
+/// Adds the indices of the type parameters a type names.
+fn generics_in(_declared: Type, mut _found: List[Int]) {
+  match _declared {
+    TypeNamed { arguments, .. } => {
+      for argument in arguments {
+        generics_in(argument, mut _found)
+      }
+    },
+    TypeTuple { elements } => {
+      for element in elements {
+        generics_in(element, mut _found)
+      }
+    },
+    TypeSum { members } => {
+      for member in members {
+        generics_in(member, mut _found)
+      }
+    },
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        generics_in(field._type, mut _found)
+      }
+    },
+    TypeFunction { parameters, result } => {
+      for parameter in parameters {
+        generics_in(parameter._type, mut _found)
+      }
+      generics_in(result, mut _found)
+    },
+    TypeRefined { base, .. } => generics_in(base, mut _found),
+    TypeGeneric { index } => mut _found.push(index),
+    _ => (),
   }
 }
 

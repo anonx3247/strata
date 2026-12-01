@@ -28,6 +28,12 @@ use lab_backend.{emit, emit_tests}
 
 use backend.{build_llvm}
 
+use convert_names.{converted}
+
+use print.{print_module}
+
+use print_scope.{default_settings}
+
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
 type Options = {
@@ -51,6 +57,9 @@ type Loaded = { sources: List[SourcePackage], packages: List[Package] }
 fn main() -> Int {
   options := parse_options(arguments()) except problem {
     return failed(["next: " + problem, usage()])
+  }
+  if options.command == "rename-parameters" {
+    return rename_parameters(options)
   }
   loaded := load(options) except messages {
     return failed(messages)
@@ -110,6 +119,105 @@ fn main() -> Int {
     },
     Err(problem) => failed([program_path(output) + ": " + problem]),
   }
+}
+
+/// The name of the package in a folder: its strata.toml's, else `core` or
+/// `std` for a folder named after one (`core-next`, `std`).
+fn folder_package(_folder: String) -> Option[String] {
+  if file_exists(_folder + "/strata.toml") {
+    return None
+  }
+  mut path := _folder
+  while ends_with(path, "/") {
+    path = slice(path, 0, byte_len(path) - 1)
+  }
+  name := slice(path, name_start(path), byte_len(path))
+  if starts_with(name, "core") {
+    Some("core")
+  } else if starts_with(name, "std") {
+    Some("std")
+  } else {
+    None
+  }
+}
+
+/// `next rename-parameters FOLDER` (temporary): converts the package's names
+/// to the naming rules (`convert_names`) and prints every module back to its
+/// file, or with `-o FOLDER` to `FOLDER/MODULE.st`. Core is read alone, std
+/// against core, any other package against both; the packages it is read
+/// against are converted too, in memory, so calls of their functions are
+/// printed by the names they will have.
+fn rename_parameters(_options: Options) -> Int {
+  named := folder_package(_options.folder)
+  source := read_package(_options.folder, named) except problem {
+    return failed([problem])
+  }
+  mut dependencies: List[Package] = []
+  mut renamed: List[Package] = []
+  if source.name != "core" {
+    core_folder := _options.core or { environment_variable("NEXT_CORE") or "next/core" }
+    core_source := read_package(core_folder, Some("core")) except problem {
+      return failed([problem])
+    }
+    core := stored_package(core_source, []) except messages {
+      return failed(messages)
+    }
+    mut dependencies.push(core)
+    mut renamed.push(converted(core).package)
+    std_folder := _options.std or {
+      environment_variable("NEXT_STD") or beside(core_folder, "std")
+    }
+    if source.name != "std" && is_folder(std_folder) {
+      std_source := read_package(std_folder, Some("std")) except problem {
+        return failed([problem])
+      }
+      std_package := stored_package(std_source, dependencies) except messages {
+        return failed(messages)
+      }
+      mut dependencies.push(std_package)
+      mut renamed.push(converted(std_package).package)
+    }
+  }
+  stored := stored_package(source, dependencies) except messages {
+    return failed(messages)
+  }
+  result := converted(stored)
+  program := renamed + [result.package]
+  mut written := 0
+  for module in result.package.modules {
+    text := print_module(module, program, default_settings())
+    for file in source.modules {
+      if file.path == module.path {
+        target := match _options.output {
+          Some(folder) => folder + "/" + join(module.path.path, "__") + ".st",
+          None => file.file,
+        }
+        if text != file.text || _options.output is Some(_) {
+          match write_file(target, text) {
+            Ok(_) => (),
+            Err(problem) => return failed([problem]),
+          }
+          written += 1
+        }
+      }
+    }
+  }
+  for clash in result.clashes {
+    print_line("taken: " + clash)
+  }
+  print_line(
+    _options.folder
+      + ": "
+      + Display.text(result.parameters)
+      + " parameters and "
+      + Display.text(result.fields)
+      + " fields renamed, "
+      + Display.text(written)
+      + " of "
+      + Display.text(len(result.package.modules))
+      + " files written",
+  )
+  0
 }
 
 /// `build` and `run` through the LLVM backend: the executable `output`, beside its LLVM IR `output.ll`.
@@ -265,6 +373,8 @@ fn usage() -> String {
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
       "                          and ok or failed; exit 1 when one failed",
       "  dump FOLDER -o OUT      write the stored packages as debug text",
+      "  rename-parameters FOLDER  (temporary) convert the package's names to the naming rules and print",
+      "                          every module back to its file",
       "",
       "  --core FOLDER           the folder of the package core (default: $NEXT_CORE, else next/core)",
       "  --std FOLDER            the folder of the package std (default: $NEXT_STD, else `std` beside core); left out when it is not there",
