@@ -3240,6 +3240,29 @@ fn branch_anchors(site: Site, branch: Expression) -> Bool {
   !leaves(branch) && synthesizes(site, written: branch)
 }
 
+/// The expression a block of nothing else holds.
+fn alone(_written: Expression) -> Expression {
+  match _written.form {
+    Block { statements, result } => if statements.len() == 0 {
+      result
+    } else {
+      _written
+    },
+    _ => _written,
+  }
+}
+
+/// The type an `Option` or a `Result` holds: its first type argument.
+fn held_type(_written: Expression) -> Option[Expression] {
+  match _written.type_ {
+    Some(stored) => match stored.form {
+      TypeApplication { arguments, .. } => arguments.get(0),
+      _ => None,
+    },
+    None => None,
+  }
+}
+
 /// Whether `x except { P => b, … }` whose arms leave some members has the
 /// stored type with no expected type: each arm leaves, or gives a value of
 /// the `Result`'s first type by its form alone.
@@ -3251,11 +3274,13 @@ fn some_arms_settle(site: Site, part: Placed, given: Expression) -> Bool {
   match read(site, part, chained: false) {
     Handled { subject, fallback, binder, .. } => match fallback {
       // `x or []`, read with no expected type, stores the literal with the
-      // type it has alone, which is `x`'s without its refinements
+      // type it has alone, which is `x`'s without its refinements; `x or y`
+      // read so has the type `x` holds, and read under a written type has
+      // that type
       FallbackBlock(body) => binder == None
         && synthesizes(site, written: subject.written)
-        && is_literal_branch(body.written)
-        && body.written.type_ != Some(given),
+        && (is_literal_branch(body.written) && body.written.type_ != Some(given)
+          || synthesizes(site, written: alone(body.written)) && held_type(subject.written) == Some(given)),
       FallbackSomeArms(arms) => {
         for arm in arms {
           body := arm.arm.body
