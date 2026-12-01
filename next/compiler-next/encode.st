@@ -39,13 +39,14 @@ use file_layout.{
   TypeLists,
   DefinitionTexts,
   NodeLines,
-  id_table,
   impl_ids,
   references,
   keys_increase,
   type_lists,
   positions_of,
   module_texts,
+  module_ids,
+  dependency_keys,
 }
 
 use hashes.{module_hashes, write_hash}
@@ -89,7 +90,7 @@ pub fn encode_buffer(
     }
   }
   texts := module_texts(module)!
-  table := id_table(definitions)
+  table := module_ids(module)
   _ := check_ids(module, table)!
   used := references(_stored.path, module, _stored.checks, table.positions)!
   if len(_stored.references) != len(used.keys) {
@@ -110,7 +111,7 @@ pub fn encode_buffer(
     index += 1
   }
   for check in _stored.checks {
-    if !keys_increase(check.dependencies) {
+    if !keys_increase(dependency_keys(check.dependencies)) {
       return EncodeError {
         message: "a definition's dependencies are not sorted by key",
       }
@@ -335,8 +336,9 @@ fn write_header(mut _writer: Writer, _plan: Plan, _sizes: List[Sizes]) {
     if place < len(_plan.stored.checks) {
       check := _plan.stored.checks[place]
       put(mut _writer, len(check.dependencies))
-      for key in check.dependencies {
-        put_key(mut _writer, key)
+      for dependency in check.dependencies {
+        put_key(mut _writer, dependency.key)
+        put_bool(mut _writer, dependency.on_body)
       }
       write_hash(mut _writer.out, check.stamp)
     }

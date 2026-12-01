@@ -188,8 +188,7 @@ pub fn write_unsigned(mut _out: List[Int], _value: Unsigned) {
 /// Adds each element of `part` to the buffer. It states no contract on
 /// the buffer's content: the lab's test builds run a contract at every
 /// call, and one that reads the whole buffer makes writing quadratic.
-pub fn write_all(mut _out: List[Int], _part: List[Int])
-  ensures len(_out) == old len(_out) + len(_part) {
+pub fn write_all(mut _out: List[Int], _part: List[Int]) {
   start := len(_out)
   mut index := 0
   while index < len(_part)

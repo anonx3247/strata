@@ -6,6 +6,8 @@ use tree.{Key, Function, Extern, Impl, Requires, Ensures}
 
 use program.{Package}
 
+use command_line
+
 use lower_index.{name_of, key_text}
 
 use solver.{find_solver, default_budget}
@@ -236,4 +238,12 @@ pub fn verify_packages(_packages: List[Package], _folder: String, _arguments: Li
   counts := counts_of(lines)
   print_line(report(lines).last() or "")
   if accepted(counts, options) { 0 } else { 1 }
+}
+
+/// `next verify FOLDER [SELECTOR] [--rung …] [--require proven] …`.
+pub fn command(_options: command_line.Options) -> Int {
+  loaded := command_line.load(_options) except messages {
+    return command_line.failed(messages)
+  }
+  verify_packages(loaded.packages, _options.folder, _options.rest)
 }
