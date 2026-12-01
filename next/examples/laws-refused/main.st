@@ -7,7 +7,11 @@ type Tree[T] =
 fn mirror[T](_tree: Tree[T]) -> Tree[T] {
   match _tree {
     Leaf => Leaf,
-    Node { left, value, right } => Node { left: mirror(right), value, right: mirror(left) },
+    Node { left, value, right } => Node {
+      left: mirror(right),
+      value,
+      right: mirror(left),
+    },
   }
 }
 
@@ -30,26 +34,26 @@ law mirror_is_identity[T](_tree: Tree[T])
   }
 
 /// False: appending is not commutative.
-law append_swaps[T](_a, _b: List[T])
-  holds _a + _b == _b + _a
+law append_swaps[T](a, b: List[T])
+  holds a + b == b + a
   by {
-    match _a {
+    match a {
       [] => simplify,
       [head, ..rest] => {
-        append_swaps(rest, _b)
+        append_swaps(a: rest, b)
         simplify
       },
     }
   }
 
 /// False by one.
-law length_off_by_one[T](_a, _b: List[T])
-  holds len(_a + _b) == len(_a) + len(_b) + 1
+law length_off_by_one[T](a, b: List[T])
+  holds (a + b).len() == a.len() + b.len() + 1
   by {
-    match _a {
+    match a {
       [] => arithmetic,
       [head, ..rest] => {
-        length_off_by_one(rest, _b)
+        length_off_by_one(a: rest, b)
         simplify
         arithmetic
       },
@@ -91,36 +95,33 @@ law wrong_fact(_x: Int)
 /// True, with a chain whose link is false.
 law broken_chain(_x: Int)
   holds double(_x) == _x + _x
-  by {
-    calc {
-      double(_x)
-      == _x by arithmetic
-      == _x + _x by arithmetic
-    }
+  by calc {
+    double(_x)
+    == _x by arithmetic
+    == _x + _x by arithmetic
   }
 
-fn main() {
-}
+fn main() {}
 
-fn larger(_a: Int, _b: Int) -> Int {
-  if _a <= _b {
-    _b
+fn larger(a, b: Int) -> Int {
+  if a <= b {
+    b
   } else {
-    _a
+    a
   }
 }
 
 /// False: the larger of two numbers is not always the first.
-law larger_is_the_first(_a: Int, _b: Int)
-  holds larger(_a, _b) == _a
+law larger_is_the_first(a, b: Int)
+  holds larger(a, b) == a
   by simplify
 
 /// False: the second item is not the first.
-law second_is_the_first(_a: Int, _b: Int)
-  holds get([_a, _b], 1) == Some(_a)
+law second_is_the_first(a, b: Int)
+  holds [a, b].get(1) == Some(a)
   by compute
 
 /// False: two shapes are not always the same.
-law any_two_are_same(_a: Option[Int], _b: Option[Int])
-  holds _a == _b
+law any_two_are_same(a, b: Option[Int])
+  holds a == b
   by simplify

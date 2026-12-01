@@ -1,6 +1,65 @@
 //! LLVM IR as text from the mid-level IR: one LLVM function per function, every value an `i64`, an `i1` or nothing.
 
-use mir.{Program, Routine, Instruction, Terminator, ValueType, ForeignFunction, Signature, signatures_of, slot_kind, is_counted, ArithmeticOperator, Comparison, Word, Bit, Nothing, WrappingAdd, WrappingSubtract, WrappingMultiply, AndBits, OrBits, XorBits, ShiftLeft, ShiftRightSigned, ShiftRightUnsigned, Equal, NotEqual, LessSigned, LessOrEqualSigned, LessUnsigned, LessOrEqualUnsigned, WordConstant, TextAddress, FunctionAddress, WordArithmetic, Compare, BitWord, Load, Store, Replace, PartAddress, ReadSlot, WriteSlot, SwapSlot, SlotAddress, Same, Take, Unique, CallNamed, CallAddress, Dup, Drop, Retain, Release, Jump, Branch, ReturnValue, ReturnNothing, Unreachable}
+use mir.{
+  Program,
+  Routine,
+  Instruction,
+  Terminator,
+  ValueType,
+  ForeignFunction,
+  Signature,
+  signatures_of,
+  slot_kind,
+  is_counted,
+  ArithmeticOperator,
+  Comparison,
+  Word,
+  Bit,
+  Nothing,
+  WrappingAdd,
+  WrappingSubtract,
+  WrappingMultiply,
+  AndBits,
+  OrBits,
+  XorBits,
+  ShiftLeft,
+  ShiftRightSigned,
+  ShiftRightUnsigned,
+  Equal,
+  NotEqual,
+  LessSigned,
+  LessOrEqualSigned,
+  LessUnsigned,
+  LessOrEqualUnsigned,
+  WordConstant,
+  TextAddress,
+  FunctionAddress,
+  WordArithmetic,
+  Compare,
+  BitWord,
+  Load,
+  Store,
+  Replace,
+  PartAddress,
+  ReadSlot,
+  WriteSlot,
+  SwapSlot,
+  SlotAddress,
+  Same,
+  Take,
+  Unique,
+  CallNamed,
+  CallAddress,
+  Dup,
+  Drop,
+  Retain,
+  Release,
+  Jump,
+  Branch,
+  ReturnValue,
+  ReturnNothing,
+  Unreachable,
+}
 
 fn type_text(_type: ValueType) -> String {
   match _type {
@@ -20,7 +79,7 @@ fn value_name(_index: Int) -> String {
 }
 
 fn hex_digit(_value: Int) -> String {
-  "0123456789ABCDEF".slice(_value, _value + 1)
+  "0123456789ABCDEF".slice(from: _value, to: _value + 1)
 }
 
 /// A text as the bytes of an LLVM `c"…"` constant: every byte as `\XX`.
@@ -35,9 +94,9 @@ fn escaped_bytes(_text: String) -> String {
 }
 
 /// The constant of the text at `index`: the count of a block that is never freed (-1), then the block: a header word, the length in bytes, and the bytes.
-fn text_constant(_index: Int, _text: String) -> String {
-  length := _text.byte_len()
-  f"@text.{_index} = private unnamed_addr constant \{ i64, i64, i64, [{length} x i8] \} \{ i64 -1, i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(_text)}\" \}, align 8"
+fn text_constant(index: Int, text_: String) -> String {
+  length := text_.byte_len()
+  f"@text.{index} = private unnamed_addr constant \{ i64, i64, i64, [{length} x i8] \} \{ i64 -1, i64 0, i64 {length}, [{length} x i8] c\"{escaped_bytes(text_)}\" \}, align 8"
 }
 
 fn operator_text(_operator: ArithmeticOperator) -> String {
@@ -66,52 +125,68 @@ fn comparison_text(_comparison: Comparison) -> String {
 }
 
 /// The arguments of a call as LLVM writes them, each with the type the callee takes.
-fn arguments_text(_arguments: List[Int], _types: List[ValueType]) -> String {
+fn arguments_text(arguments: List[Int], types: List[ValueType]) -> String {
   mut parts: List[String] = []
   mut position := 0
-  for argument in _arguments {
-    taken := _types.get(position) or Word
+  for argument in arguments {
+    taken := types.get(position) or Word
     mut parts.push(type_text(taken) + " " + value_name(argument))
     position += 1
   }
-  join(parts, ", ")
+  join(parts, separator: ", ")
 }
 
 /// The LLVM lines of one instruction.
-fn instruction_lines(_signatures: Dict[String, Signature], _instruction: Instruction, mut lines: List[String]) {
-  name := value_name(_instruction.defines)
-  match _instruction.operation {
+fn instruction_lines(
+  signatures: Dict[String, Signature],
+  instruction: Instruction,
+  mut lines: List[String],
+) {
+  name := value_name(instruction.defines)
+  match instruction.operation {
     WordConstant { value } => {
       mut lines.push(f"  {name} = add i64 0, {value}")
     },
     TextAddress { text } => {
-      mut lines.push(f"  {name} = ptrtoint ptr getelementptr (i8, ptr @text.{text}, i64 8) to i64")
+      mut lines.push(
+        f"  {name} = ptrtoint ptr getelementptr (i8, ptr @text.{text}, i64 8) to i64",
+      )
     },
     FunctionAddress { function } => {
       mut lines.push(f"  {name} = ptrtoint ptr {global_name(function)} to i64")
     },
     WordArithmetic { operator, left, right } => {
-      mut lines.push(f"  {name} = {operator_text(operator)} i64 {value_name(left)}, {value_name(right)}")
+      mut lines.push(
+        f"  {name} = {operator_text(operator)} i64 {value_name(left)}, {value_name(right)}",
+      )
     },
     Compare { comparison, left, right } => {
-      mut lines.push(f"  {name} = icmp {comparison_text(comparison)} i64 {value_name(left)}, {value_name(right)}")
+      mut lines.push(
+        f"  {name} = icmp {comparison_text(comparison)} i64 {value_name(left)}, {value_name(right)}",
+      )
     },
     BitWord { bit } => {
       mut lines.push(f"  {name} = zext i1 {value_name(bit)} to i64")
     },
     Load { address, offset } => {
       mut lines.push(f"  {name}.a = inttoptr i64 {value_name(address)} to ptr")
-      mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
+      mut lines.push(
+        f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}",
+      )
       mut lines.push(f"  {name} = load i64, ptr {name}.p")
     },
     Store { address, offset, value } => {
       mut lines.push(f"  {name}.a = inttoptr i64 {value_name(address)} to ptr")
-      mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
+      mut lines.push(
+        f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}",
+      )
       mut lines.push(f"  store i64 {value_name(value)}, ptr {name}.p")
     },
     Replace { address, offset, value } => {
       mut lines.push(f"  {name}.a = inttoptr i64 {value_name(address)} to ptr")
-      mut lines.push(f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}")
+      mut lines.push(
+        f"  {name}.p = getelementptr i64, ptr {name}.a, i64 {offset}",
+      )
       mut lines.push(f"  {name} = load i64, ptr {name}.p")
       mut lines.push(f"  store i64 {value_name(value)}, ptr {name}.p")
     },
@@ -132,7 +207,9 @@ fn instruction_lines(_signatures: Dict[String, Signature], _instruction: Instruc
       mut lines.push(f"  {name} = add i64 {value_name(value)}, 0")
     },
     Unique { value, copy } => {
-      mut lines.push(f"  {name} = call i64 {global_name(copy)}(i64 {value_name(value)})")
+      mut lines.push(
+        f"  {name} = call i64 {global_name(copy)}(i64 {value_name(value)})",
+      )
     },
     WriteSlot { slot, value } => {
       mut lines.push(f"  store i64 {value_name(value)}, ptr %s{slot}")
@@ -141,12 +218,12 @@ fn instruction_lines(_signatures: Dict[String, Signature], _instruction: Instruc
       mut lines.push(f"  {name} = ptrtoint ptr %s{slot} to i64")
     },
     CallNamed { function, arguments } => {
-      taken := match _signatures.get(function) {
+      taken := match signatures.get(function) {
         Some(signature) => signature.parameters,
         None => [],
       }
-      call := f"call {type_text(_instruction.gives)} {global_name(function)}({arguments_text(arguments, taken)})"
-      if _instruction.gives == Nothing {
+      call := f"call {type_text(instruction.gives)} {global_name(function)}({arguments_text(arguments, types: taken)})"
+      if instruction.gives == Nothing {
         mut lines.push("  " + call)
       } else {
         mut lines.push(f"  {name} = {call}")
@@ -154,7 +231,9 @@ fn instruction_lines(_signatures: Dict[String, Signature], _instruction: Instruc
     },
     CallAddress { address, arguments } => {
       mut lines.push(f"  {name}.f = inttoptr i64 {value_name(address)} to ptr")
-      mut lines.push(f"  {name} = call i64 {name}.f({arguments_text(arguments, [])})")
+      mut lines.push(
+        f"  {name} = call i64 {name}.f({arguments_text(arguments, types: [])})",
+      )
     },
     Dup { value } => {
       mut lines.push(f"  call void @strata.dup(i64 {value_name(value)})")
@@ -163,48 +242,58 @@ fn instruction_lines(_signatures: Dict[String, Signature], _instruction: Instruc
       mut lines.push(f"  call void @strata.dup(i64 {value_name(value)})")
     },
     Drop { value, release } => {
-      mut lines.push(f"  call void @strata.drop(i64 {value_name(value)}, ptr {global_name(release)})")
+      mut lines.push(
+        f"  call void @strata.drop(i64 {value_name(value)}, ptr {global_name(release)})",
+      )
     },
     Release { value, release } => {
-      mut lines.push(f"  call void @strata.drop(i64 {value_name(value)}, ptr {global_name(release)})")
+      mut lines.push(
+        f"  call void @strata.drop(i64 {value_name(value)}, ptr {global_name(release)})",
+      )
     },
   }
 }
 
-fn end_line(_end: Terminator, _result: ValueType) -> String {
-  match _end {
+fn end_line(end: Terminator, result: ValueType) -> String {
+  match end {
     Jump { block } => f"  br label %b{block}",
     Branch { condition, then, otherwise } => f"  br i1 {value_name(condition)}, label %b{then}, label %b{otherwise}",
-    ReturnValue { value } => f"  ret {type_text(_result)} {value_name(value)}",
+    ReturnValue { value } => f"  ret {type_text(result)} {value_name(value)}",
     ReturnNothing => "  ret void",
     Unreachable => "  unreachable",
   }
 }
 
 /// The LLVM lines of a function: its slots, then each block. A function that calls another keeps a frame record, so that a panic and the deadlock report can name the calls that led to a place.
-fn function_lines(_signatures: Dict[String, Signature], _function: Routine, mut lines: List[String]) {
+fn function_lines(
+  signatures: Dict[String, Signature],
+  function: Routine,
+  mut lines: List[String],
+) {
   mut parameters: List[String] = []
   mut own := 0
-  for parameter in _function.parameters {
+  for parameter in function.parameters {
     mut parameters.push(type_text(parameter) + " " + value_name(own))
     own += 1
   }
-  mut lines.push(f"define {type_text(_function.result)} {global_name(_function.name)}({join(parameters, ", ")}) \"frame-pointer\"=\"non-leaf\" \{")
+  mut lines.push(
+    f"define {type_text(function.result)} {global_name(function.name)}({join(parts: parameters, separator: ", ")}) \"frame-pointer\"=\"non-leaf\" \{",
+  )
   mut lines.push("entry:")
-  for slot in 0.._function.slots {
+  for slot in 0..function.slots {
     mut lines.push(f"  %s{slot} = alloca i64, align 8")
-    if is_counted(slot_kind(_function, slot)) {
+    if is_counted(slot_kind(routine: function, slot)) {
       mut lines.push(f"  store i64 0, ptr %s{slot}")
     }
   }
   mut lines.push("  br label %b0")
   mut index := 0
-  for block in _function.blocks {
+  for block in function.blocks {
     mut lines.push(f"b{index}:")
     for instruction in block.instructions {
-      instruction_lines(_signatures, instruction, mut lines)
+      instruction_lines(signatures, instruction, mut lines)
     }
-    mut lines.push(end_line(block.end, _function.result))
+    mut lines.push(end_line(end: block.end, result: function.result))
     index += 1
   }
   mut lines.push("}")
@@ -284,7 +373,7 @@ fn extern_line(_extern: ForeignFunction) -> String {
   for parameter in _extern.parameters {
     mut parameters.push(type_text(parameter))
   }
-  f"declare {type_text(_extern.result)} {global_name(_extern.name)}({join(parameters, ", ")})"
+  f"declare {type_text(_extern.result)} {global_name(_extern.name)}({join(parts: parameters, separator: ", ")})"
 }
 
 /// The LLVM module of a well-formed program, with a C `main` that starts the runtime and runs the program's entry.
@@ -292,7 +381,7 @@ pub fn llvm_text(_program: Program) -> String {
   mut lines: List[String] = []
   mut index := 0
   for text in _program.texts {
-    mut lines.push(text_constant(index, text))
+    mut lines.push(text_constant(index, text_: text))
     index += 1
   }
   mut lines.push("")
@@ -321,5 +410,5 @@ pub fn llvm_text(_program: Program) -> String {
   mut lines.push("  ret i32 %status")
   mut lines.push("}")
   mut lines.push("")
-  join(lines, "\n")
+  join(parts: lines, separator: "\n")
 }

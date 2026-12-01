@@ -1,6 +1,6 @@
 //! Two tasks pass a number back and forth over two channels (SPEC.md 9.1, 9.3).
 
-use std.io.{Console}
+use std.io.Console
 
 fn ponger(pings: Receiver[Int], pongs: Sender[Int]) {
   for ping in pings {
@@ -9,7 +9,7 @@ fn ponger(pings: Receiver[Int], pongs: Sender[Int]) {
 }
 
 fn main(cap console: Console) {
-  total := scope {
+  total: Int = scope {
     (ping_tx, ping_rx) := channel()
     (pong_tx, pong_rx) := channel()
     spawn ponger(pings: ping_rx, pongs: pong_tx)

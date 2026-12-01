@@ -1,11 +1,10 @@
 //! `select` (SPEC.md 9.4): a receive, a send and a clock's `after`, on a virtual clock so that the timers take no real time.
 
-use std.io.{Console}
-
+use std.io.Console
 use std.time.{Clock, virtual_clock, ms}
 
 fn slow(out: Sender[Int], cap clock: Clock) {
-  clock.sleep(ms(50))
+  mut clock.sleep(ms(50))
   out.send(7) except return
 }
 

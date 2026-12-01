@@ -2,12 +2,9 @@
 //! level 2 is the text `edit` reads back; level 1 is each definition's
 //! interface, level 0 a map of names and kinds.
 
-use std.io.{Console}
-
-use std.fs.{Files}
-
-use std.process.{Process}
-
+use std.io.Console
+use std.fs.Files
+use std.process.Process
 use tree.{
   Module,
   Key,
@@ -23,85 +20,100 @@ use tree.{
   Law,
   LawProof,
 }
-
 use program.{Package, PackageModule}
-
 use print.{print_module, print_definition}
-
-use print_scope.{Settings}
-
+use print_scope.Settings
 use renumber.{definition_place, placed_ids}
-
-use loading.{names_world}
-
+use loading.names_world
 use command_edit.{json_text, dotted}
-
 use command_line.{Options, load, failed, level_of, kinds_of, settings_of}
 
 /// What a selector names: a package, one module of it, or one definition
 /// of a module.
-type Selected = {
-  module: PackageModule,
-  definition: Option[Definition],
-}
+type Selected = { module: PackageModule, definition: Option[Definition] }
 
 /// `next view FOLDER [SELECTOR]`: prints the package (the last of
 /// `program`), a module, or a definition, at a level, the kinds asked for
 /// alone. The exit code: 0, or 2 for a selector that names nothing.
 pub fn run_view(
-  _program: List[Package],
-  _selector: Option[String],
-  _level: Option[Int],
-  _kinds: List[String],
-  _settings: Settings,
-  _json: Bool,
+  program: List[Package],
+  selector: Option[String],
+  level: Option[Int],
+  kinds: List[String],
+  settings: Settings,
+  json: Bool,
   cap console: Console,
 ) -> Int {
   mut own := Package { name: "", modules: [] }
-  for package in _program {
+  for package in program {
     own = package
   }
-  world := names_world(_program)
-  match _selector {
+  world := names_world(program)
+  match selector {
     None => {
-      level := _level or 0
+      level_ := level or 0
       for member in own.modules {
-        if !_json && level == 0 {
+        if !json && level_ == 0 {
           console.print(dotted(member.path))
         }
-        show_module(_program, member, level, _kinds, _settings, _json, true, cap console)
+        show_module(
+          program,
+          member,
+          level: level_,
+          kinds,
+          settings,
+          json,
+          indented: true,
+          cap console,
+        )
       }
       0
     },
-    Some(selector) => {
+    Some(selector_) => {
       for member in own.modules {
-        if dotted(member.path) == selector {
-          show_module(_program, member, _level or 2, _kinds, _settings, _json, false, cap console)
+        if dotted(member.path) == selector_ {
+          show_module(
+            program,
+            member,
+            level: level or 2,
+            kinds,
+            settings,
+            json,
+            indented: false,
+            cap console,
+          )
           return 0
         }
       }
       mut found: List[Selected] = []
       for member in own.modules {
         prefix := dotted(member.path) + "."
-        for definition in selected_in(member, world, selector, prefix) {
-          mut found.push(Selected { module: member, definition: Some(definition) })
+        for definition in selected_in(
+          member,
+          world,
+          selector: selector_,
+          prefix,
+        ) {
+          mut found.push(Selected { module: member, definition: definition })
         }
       }
-      if len(found) == 0 {
-        console.print_error(f"next view: `{selector}` names no module, definition, member or method of the package")
+      if found.len() == 0 {
+        console.print_error(
+          f"next view: `{selector_}` names no module, definition, member or method of the package",
+        )
         return 2
       }
       for selected in found {
         match selected.definition {
           Some(definition) => show_definition(
-            _program,
-            selected.module,
+            program,
+            member: selected.module,
             world,
             definition,
-            _level or 2,
-            _settings,
-            _json,
-            false,
+            level: level or 2,
+            settings,
+            json,
+            indented: false,
             cap console,
           ),
           None => (),
@@ -116,29 +128,34 @@ pub fn run_view(
 /// after the module's path, or the one that holds a member, a field or a
 /// method of that name (`Shape.Circle`, `Money.add`).
 fn selected_in(
-  _member: PackageModule,
-  _world: Dict[Key, String],
-  _selector: String,
-  _prefix: String,
+  member: PackageModule,
+  world: Dict[Key, String],
+  selector, prefix: String,
 ) -> List[Definition] {
-  wanted := if starts_with(_selector, _prefix) {
-    slice(_selector, byte_len(_prefix), byte_len(_selector))
+  wanted := if selector.starts_with(prefix) {
+    selector.slice(from: prefix.byte_len(), to: selector.byte_len())
   } else {
-    _selector
+    selector
   }
   mut found: List[Definition] = []
-  for definition in _member.module.definitions {
-    if definition_place(_member.path, _member.module, _world, definition) == wanted {
+  for definition in member.module.definitions {
+    if definition_place(
+      path: member.path,
+      module: member.module,
+      world,
+      definition,
+    )
+      == wanted {
       mut found.push(definition)
     }
   }
-  if len(found) > 0 {
+  if found.len() > 0 {
     return found
   }
-  only := Module { ..._member.module, definitions: [] }
-  for definition in _member.module.definitions {
+  only := Module { ...member.module, definitions: [] }
+  for definition in member.module.definitions {
     alone := Module { ...only, definitions: [definition] }
-    for placed in placed_ids(_member.path, alone, _world) {
+    for placed in placed_ids(path: member.path, module: alone, world) {
       if placed.place == wanted {
         mut found.push(definition)
       }
@@ -173,11 +190,11 @@ fn interface_of(_definition: Definition) -> Definition {
       contracts,
       body: None,
     },
-    Law { type_parameters, parameters, _requires: required, _holds: held, .. } => Law {
+    Law { type_parameters, parameters, requires_: required, holds_: held, .. } => Law {
       type_parameters,
       parameters,
-      _requires: required,
-      _holds: held,
+      requires_: required,
+      holds_: held,
       proof: None,
     },
     Trait { type_parameters, supertraits, models, contracts, laws, methods } => Trait {
@@ -188,14 +205,14 @@ fn interface_of(_definition: Definition) -> Definition {
       laws: interfaces_of(laws),
       methods: interfaces_of(methods),
     },
-    Impl { type_parameters, _trait: implemented, target, models, laws, derived, methods } => {
+    Impl { type_parameters, trait_: implemented, target, models, laws, derived, methods } => {
       mut stated: List[LawProof] = []
       for proven in laws {
-        mut stated.push(LawProof { _law: proven._law, proof: None })
+        mut stated.push(LawProof { law_: proven.law_, proof: None })
       }
       Impl {
         type_parameters,
-        _trait: implemented,
+        trait_: implemented,
         target,
         models,
         laws: stated,
@@ -219,27 +236,38 @@ fn interfaces_of(_definitions: List[Definition]) -> List[Definition] {
 /// Prints a module: at level 2 with no kind asked for, its whole text;
 /// else each definition of the kinds asked for.
 fn show_module(
-  _program: List[Package],
-  _member: PackageModule,
-  _level: Int,
-  _kinds: List[String],
-  _settings: Settings,
-  _json: Bool,
-  _indented: Bool,
+  program: List[Package],
+  member: PackageModule,
+  level: Int,
+  kinds: List[String],
+  settings: Settings,
+  json, indented: Bool,
   cap console: Console,
 ) {
-  if _level >= 2 && len(_kinds) == 0 && !_json {
-    console.print(without_last_newline(print_module(_member, _program, _settings)))
+  if level >= 2 && kinds.len() == 0 && !json {
+    console.print(
+      without_last_newline(print_module(module: member, program, settings)),
+    )
     return
   }
-  world := names_world(_program)
+  world := names_world(program)
   mut first := true
-  for definition in _member.module.definitions {
-    if len(_kinds) == 0 || contains(_kinds, kind_of(definition)) {
-      if !first && _level >= 1 && !_json {
+  for definition in member.module.definitions {
+    if kinds.len() == 0 || kinds.contains(kind_of(definition)) {
+      if !first && level >= 1 && !json {
         console.print("")
       }
-      show_definition(_program, _member, world, definition, _level, _settings, _json, _indented, cap console)
+      show_definition(
+        program,
+        member,
+        world,
+        definition,
+        level,
+        settings,
+        json,
+        indented,
+        cap console,
+      )
       first = false
     }
   }
@@ -247,52 +275,61 @@ fn show_module(
 
 /// Prints one definition at a level; as one JSON object with `--json`.
 fn show_definition(
-  _program: List[Package],
-  _member: PackageModule,
-  _world: Dict[Key, String],
-  _definition: Definition,
-  _level: Int,
-  _settings: Settings,
-  _json: Bool,
-  _indented: Bool,
+  program: List[Package],
+  member: PackageModule,
+  world: Dict[Key, String],
+  definition: Definition,
+  level: Int,
+  settings: Settings,
+  json, indented: Bool,
   cap console: Console,
 ) {
-  name := definition_place(_member.path, _member.module, _world, _definition)
-  kind := kind_of(_definition)
-  text := if _level <= 0 {
+  name := definition_place(
+    path: member.path,
+    module: member.module,
+    world,
+    definition,
+  )
+  kind := kind_of(definition)
+  text := if level <= 0 {
     ""
-  } else if _level == 1 {
-    match _definition.form {
+  } else if level == 1 {
+    match definition.form {
       Test { .. } => "test " + name,
-      _ => print_definition(_member, _program, _settings, interface_of(_definition)),
+      _ => print_definition(
+        module: member,
+        program,
+        settings,
+        definition: interface_of(definition),
+      ),
     }
   } else {
-    print_definition(_member, _program, _settings, _definition)
+    print_definition(module: member, program, settings, definition)
   }
-  if _json {
+  if json {
     mut fields := "{\"module\": "
-      + json_text(dotted(_member.path))
+      + json_text(dotted(member.path))
       + ", \"name\": "
       + json_text(name)
       + ", \"kind\": "
       + json_text(kind)
       + ", \"public\": "
-      + if _definition.public {
+      + if definition.public {
         "true"
       } else {
         "false"
       }
-    if _level >= 1 {
+    if level >= 1 {
       fields += ", \"text\": " + json_text(without_last_newline(text))
     }
     console.print(fields + "}")
-  } else if _level <= 0 {
+  } else if level <= 0 {
     line := if kind == "impl" {
       name
     } else {
       kind + " " + name
     }
-    console.print(if _indented {
+    console.print(if indented {
       "  " + line
     } else {
       line
@@ -304,8 +341,8 @@ fn show_definition(
 
 /// A text without the newline it ends with.
 fn without_last_newline(_text: String) -> String {
-  if ends_with(_text, "\n") {
-    slice(_text, 0, byte_len(_text) - 1)
+  if _text.ends_with("\n") {
+    _text.slice(from: 0, to: _text.byte_len() - 1)
   } else {
     _text
   }
@@ -313,17 +350,22 @@ fn without_last_newline(_text: String) -> String {
 
 /// `next view FOLDER [SELECTOR] [-l LEVEL] [-k KINDS] [--json]` and the
 /// reader's settings as flags.
-pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
-  loaded := load(_options, cap disk, cap process) except messages {
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  loaded := load(options, cap disk, cap process) except messages {
     return failed(messages, cap console)
   }
   run_view(
-    loaded.packages,
-    get(_options.extras, 0),
-    level_of(_options),
-    kinds_of(_options),
-    settings_of(_options),
-    contains(_options.flags, "--json"),
+    program: loaded.packages,
+    selector: options.extras.get(0),
+    level: level_of(options),
+    kinds: kinds_of(options),
+    settings: settings_of(options),
+    json: options.flags.contains("--json"),
     cap console,
   )
 }

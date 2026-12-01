@@ -36,7 +36,6 @@ use tree.{
   Key,
   Id,
 }
-
 use walk.{
   Node,
   DefinitionNode,
@@ -55,7 +54,7 @@ pub fn declared_ids(_node: Node) -> List[Id] {
   match _node {
     DefinitionNode(definition) => match definition.form {
       Trait { models, .. } => {
-        mut ids: List[Id] = [definition.id]
+        mut ids := [definition.id]
         for model in models {
           mut ids.push(model.id)
         }
@@ -87,7 +86,7 @@ pub fn own_keys(_node: Node) -> List[Key] {
           mut keys.push(model.model)
         }
         for stated in laws {
-          mut keys.push(stated._law)
+          mut keys.push(stated.law_)
         }
         match derived {
           Some(key) => mut keys.push(key),
@@ -181,7 +180,7 @@ pub fn names_a_node(_node: Node) -> Bool {
   match _node {
     ExpressionNode(expression) => match expression.form {
       Local { .. } => true,
-      Call { target, .. } => target is (Bound { .. }),
+      Call { target, .. } => target is Bound { .. },
       _ => false,
     },
     _ => false,
@@ -192,8 +191,8 @@ pub fn names_a_node(_node: Node) -> Bool {
 /// pattern's, when it has one.
 pub fn stored_type(_node: Node) -> Option[Expression] {
   match _node {
-    ExpressionNode(expression) => expression._type,
-    PatternNode(pattern) => pattern._type,
+    ExpressionNode(expression) => expression.type_,
+    PatternNode(pattern) => pattern.type_,
     _ => None,
   }
 }
@@ -213,7 +212,7 @@ fn definition_children(_definition: Definition) -> List[Node] {
   mut nodes: List[Node] = []
   match _definition.form {
     Function { type_parameters, parameters, result, contracts, .. } => {
-      add_type_parameters(mut nodes, type_parameters)
+      add_type_parameters(mut nodes, parameters: type_parameters)
       add_parameters(mut nodes, parameters)
       mut nodes.push(ExpressionNode(result))
       add_contracts(mut nodes, contracts)
@@ -224,41 +223,41 @@ fn definition_children(_definition: Definition) -> List[Node] {
       add_contracts(mut nodes, contracts)
     },
     TypeDefinition { type_parameters, value, .. } => {
-      add_type_parameters(mut nodes, type_parameters)
+      add_type_parameters(mut nodes, parameters: type_parameters)
       mut nodes.push(ExpressionNode(value))
     },
     Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
-      add_type_parameters(mut nodes, type_parameters)
-      add_expressions(mut nodes, supertraits)
+      add_type_parameters(mut nodes, parameters: type_parameters)
+      add_expressions(mut nodes, expressions: supertraits)
       for model in models {
-        mut nodes.push(ExpressionNode(model._type))
+        mut nodes.push(ExpressionNode(model.type_))
       }
       add_contracts(mut nodes, contracts)
-      add_definitions(mut nodes, laws)
-      add_definitions(mut nodes, methods)
+      add_definitions(mut nodes, definitions: laws)
+      add_definitions(mut nodes, definitions: methods)
     },
-    Impl { type_parameters, _trait: implemented, target, models, methods, .. } => {
-      add_type_parameters(mut nodes, type_parameters)
-      add_optional(mut nodes, implemented)
+    Impl { type_parameters, trait_: implemented, target, models, methods, .. } => {
+      add_type_parameters(mut nodes, parameters: type_parameters)
+      add_optional(mut nodes, expression: implemented)
       mut nodes.push(ExpressionNode(target))
       for model in models {
         mut nodes.push(ExpressionNode(model.value))
       }
-      add_definitions(mut nodes, methods)
+      add_definitions(mut nodes, definitions: methods)
     },
     Test { parameters, .. } => add_parameters(mut nodes, parameters),
     Conflict { ours, theirs } => {
       mut nodes.push(DefinitionNode(ours))
       mut nodes.push(DefinitionNode(theirs))
     },
-    Constant { _type: declared, value } => {
+    Constant { type_: declared, value } => {
       mut nodes.push(ExpressionNode(declared))
       mut nodes.push(ExpressionNode(value))
     },
-    Law { type_parameters, parameters, _requires: required, _holds: held, .. } => {
-      add_type_parameters(mut nodes, type_parameters)
+    Law { type_parameters, parameters, requires_: required, holds_: held, .. } => {
+      add_type_parameters(mut nodes, parameters: type_parameters)
       add_parameters(mut nodes, parameters)
-      add_optional(mut nodes, required)
+      add_optional(mut nodes, expression: required)
       mut nodes.push(ExpressionNode(held))
     },
   }
@@ -266,44 +265,44 @@ fn definition_children(_definition: Definition) -> List[Node] {
 }
 
 /// Adds each type parameter as a node.
-fn add_type_parameters(mut _nodes: List[Node], _parameters: List[TypeParameter]) {
-  for parameter in _parameters {
-    mut _nodes.push(TypeParameterNode(parameter))
+fn add_type_parameters(mut nodes: List[Node], parameters: List[TypeParameter]) {
+  for parameter in parameters {
+    mut nodes.push(TypeParameterNode(parameter))
   }
 }
 
 /// Adds each parameter as a node.
-fn add_parameters(mut _nodes: List[Node], _parameters: List[Parameter]) {
-  for parameter in _parameters {
-    mut _nodes.push(ParameterNode(parameter))
+fn add_parameters(mut nodes: List[Node], parameters: List[Parameter]) {
+  for parameter in parameters {
+    mut nodes.push(ParameterNode(parameter))
   }
 }
 
 /// Adds each contract as a node.
-fn add_contracts(mut _nodes: List[Node], _contracts: List[Contract]) {
-  for contract in _contracts {
-    mut _nodes.push(ContractNode(contract))
+fn add_contracts(mut nodes: List[Node], contracts: List[Contract]) {
+  for contract in contracts {
+    mut nodes.push(ContractNode(contract))
   }
 }
 
 /// Adds each expression as a node.
-fn add_expressions(mut _nodes: List[Node], _expressions: List[Expression]) {
-  for expression in _expressions {
-    mut _nodes.push(ExpressionNode(expression))
+fn add_expressions(mut nodes: List[Node], expressions: List[Expression]) {
+  for expression in expressions {
+    mut nodes.push(ExpressionNode(expression))
   }
 }
 
 /// Adds each definition as a node.
-fn add_definitions(mut _nodes: List[Node], _definitions: List[Definition]) {
-  for definition in _definitions {
-    mut _nodes.push(DefinitionNode(definition))
+fn add_definitions(mut nodes: List[Node], definitions: List[Definition]) {
+  for definition in definitions {
+    mut nodes.push(DefinitionNode(definition))
   }
 }
 
 /// Adds an expression that may be absent.
-fn add_optional(mut _nodes: List[Node], _expression: Option[Expression]) {
-  match _expression {
-    Some(present) => mut _nodes.push(ExpressionNode(present)),
+fn add_optional(mut nodes: List[Node], expression: Option[Expression]) {
+  match expression {
+    Some(present) => mut nodes.push(ExpressionNode(present)),
     None => (),
   }
 }
@@ -331,35 +330,35 @@ pub fn node_count(_node: Node) -> Int where it >= 1 {
 /// trait's laws.
 pub fn bodies(_definition: Definition) -> List[Expression] {
   mut found: List[Expression] = []
-  add_bodies(mut found, _definition)
+  add_bodies(mut found, definition: _definition)
   found
 }
 
 /// Adds a definition's bodies to `found`.
-fn add_bodies(mut _found: List[Expression], _definition: Definition) {
-  match _definition.form {
-    Function { body, .. } => add_body(mut _found, body),
-    Test { body, .. } => mut _found.push(body),
-    Law { proof, .. } => add_body(mut _found, proof),
+fn add_bodies(mut found: List[Expression], definition: Definition) {
+  match definition.form {
+    Function { body, .. } => add_body(mut found, body),
+    Test { body, .. } => mut found.push(body),
+    Law { proof, .. } => add_body(mut found, body: proof),
     Trait { laws, methods, .. } => {
       for stated in laws {
-        add_bodies(mut _found, stated)
+        add_bodies(mut found, definition: stated)
       }
       for method in methods {
-        add_bodies(mut _found, method)
+        add_bodies(mut found, definition: method)
       }
     },
     Impl { laws, methods, .. } => {
       for stated in laws {
-        add_body(mut _found, stated.proof)
+        add_body(mut found, body: stated.proof)
       }
       for method in methods {
-        add_bodies(mut _found, method)
+        add_bodies(mut found, definition: method)
       }
     },
     Conflict { ours, theirs } => {
-      add_bodies(mut _found, ours)
-      add_bodies(mut _found, theirs)
+      add_bodies(mut found, definition: ours)
+      add_bodies(mut found, definition: theirs)
     },
     Extern { .. } => (),
     TypeDefinition { .. } => (),
@@ -368,9 +367,9 @@ fn add_bodies(mut _found: List[Expression], _definition: Definition) {
 }
 
 /// Adds a body that may be absent.
-fn add_body(mut _found: List[Expression], _body: Option[Expression]) {
-  match _body {
-    Some(present) => mut _found.push(present),
+fn add_body(mut found: List[Expression], body: Option[Expression]) {
+  match body {
+    Some(present) => mut found.push(present),
     None => (),
   }
 }

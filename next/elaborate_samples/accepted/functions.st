@@ -31,12 +31,12 @@ fn positives(numbers: List[Int]) -> List[Int] {
 fn firsts(lists: List[List[Int]]) -> List[Option[Int]] {
   lists.map(list -> {
     head := list.first()?
-    head + 1
+    Some(head + 1)
   })
 }
 
 fn total(shapes: List[Shape]) -> Int {
-  shapes.fold(0, (sum, shape) -> sum + area(shape))
+  shapes.fold(start: 0, combine: (sum, shape) -> sum + area(shape))
 }
 
 fn counter() -> Int {
@@ -75,5 +75,5 @@ fn swap(pair: (Int, String)) -> (String, Int) {
 }
 
 fn text_of(shape: Shape, numbers: List[Int]) -> String {
-  f"{shape} {numbers} {debug(shape)} {shape.debug()} {numbers.text()}"
+  f"{shape} {numbers} {shape.debug()} {shape.debug()} {numbers.text()}"
 }

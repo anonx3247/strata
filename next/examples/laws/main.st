@@ -7,7 +7,11 @@ type Tree[T] =
 fn mirror[T](_tree: Tree[T]) -> Tree[T] {
   match _tree {
     Leaf => Leaf,
-    Node { left, value, right } => Node { left: mirror(right), value, right: mirror(left) },
+    Node { left, value, right } => Node {
+      left: mirror(right),
+      value,
+      right: mirror(left),
+    },
   }
 }
 
@@ -18,10 +22,14 @@ fn size[T](_tree: Tree[T]) -> Int {
   }
 }
 
-fn map_tree[T, U](_tree: Tree[T], _change: (T) -> U) -> Tree[U] {
-  match _tree {
+fn map_tree[T, U](tree: Tree[T], change: (T) -> U) -> Tree[U] {
+  match tree {
     Leaf => Leaf,
-    Node { left, value, right } => Node { left: map_tree(left, _change), value: _change(value), right: map_tree(right, _change) },
+    Node { left, value, right } => Node {
+      left: map_tree(tree: left, change),
+      value: change(value),
+      right: map_tree(tree: right, change),
+    },
   }
 }
 
@@ -41,7 +49,7 @@ law mirror_twice[T](_tree: Tree[T])
 
 /// Mapping the identity changes nothing.
 law map_identity[T](_tree: Tree[T])
-  holds map_tree(_tree, x -> x) == _tree
+  holds map_tree(tree: _tree, change: x -> x) == _tree
   by {
     match _tree {
       Leaf => compute,
@@ -69,26 +77,26 @@ law mirror_keeps_size[T](_tree: Tree[T])
   }
 
 /// Appending is associative.
-law append_associative[T](_a, _b, _c: List[T])
-  holds (_a + _b) + _c == _a + (_b + _c)
+law append_associative[T](a, b, c: List[T])
+  holds a + b + c == a + (b + c)
   by {
-    match _a {
+    match a {
       [] => simplify,
       [head, ..rest] => {
-        append_associative(rest, _b, _c)
+        append_associative(a: rest, b, c)
         simplify
       },
     }
   }
 
 /// The length of two lists appended is the sum of their lengths.
-law append_length[T](_a, _b: List[T])
-  holds len(_a + _b) == len(_a) + len(_b)
+law append_length[T](a, b: List[T])
+  holds (a + b).len() == a.len() + b.len()
   by {
-    match _a {
+    match a {
       [] => arithmetic,
       [head, ..rest] => {
-        append_length(rest, _b)
+        append_length(a: rest, b)
         simplify
         arithmetic
       },
@@ -100,36 +108,34 @@ type Shape =
   | Rectangle { width: Int, height: Int }
   with { label: String }
 
-fn renamed(_shape: Shape, _label: String) -> Shape {
-  match _shape {
-    Circle { radius, .. } => Circle { label: _label, radius },
-    Rectangle { width, height, .. } => Rectangle { label: _label, width, height },
+fn renamed(shape: Shape, label: String) -> Shape {
+  match shape {
+    Circle { radius, .. } => Circle { label, radius },
+    Rectangle { width, height, .. } => Rectangle { label, width, height },
   }
 }
 
 /// A renamed shape has the name given.
-law renamed_label(_shape: Shape, _label: String)
-  holds renamed(_shape, _label).label == _label
+law renamed_label(shape: Shape, label: String)
+  holds renamed(shape, label).label == label
   by {
-    match _shape {
+    match shape {
       Circle { .. } => compute,
       Rectangle { .. } => compute,
     }
   }
 
 trait Combine: Eq {
-  fn combine(self, _other: Self) -> Self
   /// Combining is associative.
-  law combine_associative(_a: Self, _b: Self, _c: Self)
-    holds _a.combine(_b).combine(_c) == _a.combine(_b.combine(_c))
+  law combine_associative(a, b, c: Self)
+    holds a.combine(b).combine(c) == a.combine(b.combine(c))
+  fn combine(self, _other: Self) -> Self
 }
 
 /// Four values combined from the left are the four combined from the right: from the trait's law alone, for every type.
-law combine_four[T: Combine](_a, _b, _c, _d: T)
-  holds _a.combine(_b).combine(_c).combine(_d) == _a.combine(_b.combine(_c.combine(_d)))
-  by {
-    simplify
-  }
+law combine_four[T: Combine](a, b, c, d: T)
+  holds a.combine(b).combine(c).combine(d) == a.combine(b.combine(c.combine(d)))
+  by simplify
 
 fn double(_x: Int) -> Int {
   _x + _x
@@ -190,12 +196,11 @@ fn or_zero(_value: Option[Int]) -> Int {
 
 /// Core's `Option` is a sum like any other.
 law or_zero_of_some(_x: Int)
-  holds or_zero(Some(_x)) == _x
+  holds or_zero(_x) == _x
   by compute
 
 /// With no proof, the kernel's `auto` is asked.
 law double_of_zero()
   holds double(0) == 0
 
-fn main() {
-}
+fn main() {}

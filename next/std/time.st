@@ -1,8 +1,7 @@
 //! Time (SPEC.md 9.7, 13.1): a clock gives the time, sleeps, and the deadline a `select`'s or a `race`'s `after` arm waits for.
 
 use core.runtime.{runtime_time_now, runtime_time_sleep, runtime_time_virtual}
-
-use core.channel.{Deadline}
+use core.channel.Deadline
 
 /// A length of time, in nanoseconds.
 pub type Duration = { pub nanoseconds: s64 }

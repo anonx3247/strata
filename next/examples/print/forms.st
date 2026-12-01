@@ -2,8 +2,9 @@
 
 /// A reading of a sensor.
 pub type Reading =
+  // the usual case
   /// A value, in millivolts.
-  | Value { level: Int } // the usual case
+  | Value { level: Int }
   | Missing
   | Broken { code: Int, detail: String }
   with {
@@ -16,37 +17,38 @@ type Pair = { left: Int, right: Int }
 type Wrapped[T] = { inner: T, count: Int }
 
 /// Keeps a value between two bounds.
-pub fn clamp(_x, lo, hi: Int) -> Int
+pub fn clamp(x, lo, hi: Int) -> Int
   requires lo <= hi
   ensures lo <= it <= hi {
-  if _x < lo {
+  if x < lo {
     lo
-  } else if _x > hi {
+  } else if x > hi {
     hi
   } else {
-    _x
+    x
   }
 }
 
-fn divide(_n: Int, divisor: Int where it != 0) -> (quotient: Int, remainder: Int)
-  ensures quotient * divisor + remainder == _n {
-  (_n / divisor, _n % divisor)
+fn divide(n: Int, divisor: Int where it != 0) -> (quotient: Int, remainder: Int)
+  ensures quotient * divisor + remainder == n {
+  (n / divisor, n % divisor)
 }
 
 fn chains(a, b, c: Int) -> Bool {
-  a < b <= c && a != c || !(a == b) && a + b * c - (a - b) > 0
+  a < b <= c && a != c || a != b && a + b * c - (a - b) > 0
 }
 
 fn middle(a, c: Int) -> Bool {
   a < a + c < c
 }
 
-fn handlers(values: List[Int], names: Dict[String, Int]) -> Int ! String {
+fn handlers(
+  values: List[Int],
+  names: Dict[String, Int],
+) -> Result[Int, String] {
   // the first, or nothing
   first := values.get(0) or 0
-  second := values.get(1) or {
-    return "too short"
-  }
+  second := values.get(1) or { return "too short" }
   third := names.get("third") or { first + second }
   mut total := first + second + third
   total += 1
@@ -67,11 +69,11 @@ fn handlers(values: List[Int], names: Dict[String, Int]) -> Int ! String {
 }
 
 fn collections(words: List[String]) -> Dict[String, Int] {
-  sizes := Dict { word: byte_len(word) for word in words }
-  fixed: Dict[String, Int] = Dict { "a": 1, "b": 2 }
-  set: Set[Int] = Set { 1, 2, 3 }
+  sizes := Dict { word: word.byte_len() for word in words }
+  fixed := Dict { "a": 1, "b": 2 }
+  set := Set { 1, 2, 3 }
   pairs := [(a, b) for a in words for b in words]
-  text := f"{len(words)} words, \{braces\} and {sizes.len()}"
+  text := f"{words.len()} words, \{braces\} and {sizes.len()}"
   sizes
 }
 
@@ -81,7 +83,7 @@ fn lambdas(values: List[Int]) -> List[Int] {
 }
 
 fn patterns(reading: Reading, pair: Pair, values: List[Int]) -> Int {
-  Pair { left, right: other } := pair
+  { left, right: other } := pair
   (one, two) := (left, other)
   match reading {
     Value { level, .. } where level > 0 => level + one,
@@ -89,14 +91,18 @@ fn patterns(reading: Reading, pair: Pair, values: List[Int]) -> Int {
     Missing { .. } => match values {
       [] => 0,
       [only] => only,
-      [first, ..rest] => first + len(rest),
+      [first, ..rest] => first + rest.len(),
     },
     broken: Broken => broken.code,
   }
 }
 
-fn long_call(first_argument: Int, second_argument: Int, third_argument: Int) -> Int {
-  clamp(first_argument * second_argument + third_argument, lo: first_argument - second_argument, hi: third_argument)
+fn long_call(first_argument, second_argument, third_argument: Int) -> Int {
+  clamp(
+    x: first_argument * second_argument + third_argument,
+    lo: first_argument - second_argument,
+    hi: third_argument,
+  )
 }
 
 fn update(mut grid: List[List[Int]], mut pair: Pair, row: Int) {
@@ -106,11 +112,11 @@ fn update(mut grid: List[List[Int]], mut pair: Pair, row: Int) {
 }
 
 test clamps_high {
-  assert clamp(5, lo: 0, hi: 3) == 3
+  assert clamp(x: 5, lo: 0, hi: 3) == 3
 }
 
 law clamp_is_idempotent(x, lo, hi: Int)
   requires lo <= hi
-  holds clamp(clamp(x, lo, hi), lo, hi) == clamp(x, lo, hi)
+  holds clamp(x: clamp(x, lo, hi), lo, hi) == clamp(x, lo, hi)
 
 let limit: Int = 100

@@ -5,13 +5,13 @@ trait Sized {
 }
 
 trait Stack: Sized {
+  /// A stack is never smaller than nothing.
+  law never_negative(a: Self)
+    holds a.size() >= 0
   fn push(mut self, _item: Int)
   fn is_empty(self) -> Bool {
     self.size() == 0
   }
-  /// A stack is never smaller than nothing.
-  law never_negative(a: Self)
-    holds a.size() >= 0
 }
 
 trait Ordered: Ord {
@@ -41,31 +41,32 @@ law doubles_grow(x: Int)
     calc {
       double(x)
       == x + x by double_adds(x)
-      >= x by { arithmetic }
+      >= x by arithmetic
     }
   }
 
-law append_length[T](a: List[T], b: List[T])
-  holds len(a + b) == len(a) + len(b)
+law append_length[T](a, b: List[T])
+  holds (a + b).len() == a.len() + b.len()
 
 fn checked(numbers: List[Int]) -> Int {
-  assert len(numbers + numbers) == len(numbers) + len(numbers) by append_length(a: numbers, b: numbers)
-  len(numbers)
+  assert (numbers + numbers).len()
+    == numbers.len() + numbers.len() by append_length(a: numbers, b: numbers)
+  numbers.len()
 }
 
 trait Combine: Eq {
-  fn combine(self, _other: Self) -> Self
   /// Combining is associative.
-  law combine_associative(_a: Self, _b: Self, _c: Self)
-    holds _a.combine(_b).combine(_c) == _a.combine(_b.combine(_c))
+  law combine_associative(a, b, c: Self)
+    holds a.combine(b).combine(c) == a.combine(b.combine(c))
+  fn combine(self, _other: Self) -> Self
 }
 
 /// A generic law names the laws of its bounds.
-law combine_four[T: Combine](_a: T, _b: T, _c: T, _d: T)
-  holds _a.combine(_b).combine(_c).combine(_d) == _a.combine(_b.combine(_c.combine(_d)))
+law combine_four[T: Combine](a, b, c, d: T)
+  holds a.combine(b).combine(c).combine(d) == a.combine(b.combine(c.combine(d)))
   by {
     simplify by combine_associative
-    simplify by Combine.combine_associative
-    Combine.combine_associative(_a, _b, _c)
-    combine_associative(_b, _c, _d)
+    simplify by combine_associative
+    combine_associative(a, b, c)
+    combine_associative(a: b, b: c, c: d)
   }

@@ -1,6 +1,6 @@
 //! A deadlock is a panic (SPEC.md 9.7): two tasks each wait for the other's value, and the program says what each waits on.
 
-use std.io.{Console}
+use std.io.Console
 
 fn echo(requests: Receiver[Int], answers: Sender[Int]) {
   for request in requests {

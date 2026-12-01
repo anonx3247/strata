@@ -1,7 +1,10 @@
 //! What the port of the compiler met first: each was refused, and is taken now.
 
-pub type Scan = { pub tokens: List[Int], pub starts: List[Int], pub end: Int }
-  where len(it.tokens) == len(it.starts)
+pub type Scan = {
+  pub tokens: List[Int],
+  pub starts: List[Int],
+  pub end: Int,
+} where it.tokens.len() == it.starts.len()
 
 type Document =
   | Line(String)
@@ -19,48 +22,51 @@ fn both(_items: List[Document]) -> List[Document] {
   [Line("")] + _items
 }
 
-fn bind(mut _xs: List[Option[Int]], _index: Int, _bound: Int) {
-  mut _xs[_index] = _bound
+fn bind(mut xs: List[Option[Int]], index, bound: Int) {
+  mut xs[index] = Some(bound)
+  ()
 }
 
 fn read(_text: String) -> Result[List[Int], String] {
-  Ok([byte_len(_text)])
+  Ok([_text.byte_len()])
 }
 
 fn narrowed(_text: String) -> Result[Int, String] {
   values := read(_text)
   if values is Ok(_) {
-    return Ok(len(values!))
+    return values!.len()
   }
-  Ok(0)
+  0
 }
 
-fn floor(_n: Int, _small: s64) -> Int {
-  max(0, _n) + Int(max(0, _small)) + max(1, 2)
+fn floor(n: Int, small: s64) -> Int {
+  (0).max(n) + Int((0).max(small)) + (1).max(2)
 }
 
 fn sorted_up(_xs: List[Int]) -> Bool {
-  all(0..len(_xs), index -> _xs[index] >= 0) && any(0..3, index -> index == 2)
+  (0.._xs.len()).all(index -> _xs[index] >= 0)
+    && (0..3).any(index -> index == 2)
 }
 
 fn padded(_count: Int) -> String {
-  repeat("0", _count)
+  "0".repeat(_count)
 }
 
 fn mixed(_word: Int) -> Int {
-  ((_word & 255) ^ (_word >> 8) | 1) << 2
+  (_word & 255 ^ _word >> 8 | 1) << 2
 }
 
 fn mark(mut store: Store, id: Int) {
   mut store.marks[id] = true
   mut store.ids["a"] = id
+  ()
 }
 
 fn half(_value: Int) -> Result[Int, String] {
   if _value % 2 == 0 {
-    Ok(_value / 2)
+    _value / 2
   } else {
-    Err("odd")
+    "odd"
   }
 }
 

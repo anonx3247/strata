@@ -1,7 +1,6 @@
 //! What elaboration knows of every module it can see: the types it computes with, and what each key names. All of it is read from stored trees (`read`), so a dependency and the package being elaborated are known the same way.
 
 use tree
-
 use tree.{Key, ModulePath, Id, Expression, ParameterMode}
 
 pub type World = {
@@ -38,15 +37,15 @@ pub type TypeInfo = {
   pub generics: Int,
   pub variances: List[tree.Variance],
   pub bounds: List[List[Bound]],
-  pub is_distinct: Bool,
+  pub distinct_: Bool,
   pub shape: TypeShape,
 }
 
 /// What a type parameter's type must be: one that implements a trait with
 /// these type arguments, or a record with these fields (SPEC.md 6.7).
 pub type Bound =
-  | TraitBound { pub _trait: Key, pub arguments: List[Type] }
-  | RecordBound { pub _type: Type }
+  | TraitBound { pub trait_: Key, pub arguments: List[Type] }
+  | RecordBound { pub type_: Type }
 
 /// A type as elaboration computes with it. A stored type is an expression;
 /// `read` turns one into this and `types.type_expression` turns it back.
@@ -66,9 +65,13 @@ pub type Type =
   // a type still to be found by unification
   | TypeVariable { pub index: Int }
 
-pub type RecordField = { pub name: String, pub _type: Type }
+pub type RecordField = { pub name: String, pub type_: Type }
 
-pub type FunctionParameter = { pub name: String, pub _type: Type, pub mode: ParameterMode }
+pub type FunctionParameter = {
+  pub name: String,
+  pub type_: Type,
+  pub mode: ParameterMode,
+}
 
 pub type TypeShape =
   // declared `?primitive`: the backend gives it
@@ -84,7 +87,7 @@ pub type FieldInfo = {
   pub key: Key,
   pub name: String,
   pub public: Bool,
-  pub _type: Type,
+  pub type_: Type,
   pub has_default: Bool,
 }
 
@@ -109,8 +112,7 @@ pub type FunctionInfo = {
   pub name: String,
   pub public: Bool,
   pub generics: Int,
-  // the bounds of each type parameter
-  pub bounds: List[List[Bound]],
+  pub bounds: List[List[Bound]], // the bounds of each type parameter
   pub parameters: List[ParameterInfo],
   pub result: Type,
   pub has_self: Bool,
@@ -121,14 +123,14 @@ pub type FunctionInfo = {
 pub type ParameterInfo = {
   pub key: Key,
   pub name: String,
-  pub _type: Type,
+  pub type_: Type,
   pub mode: ParameterMode,
   pub has_default: Bool,
 }
 
 pub type FunctionHome =
   | FreeFunction
-  | TraitMethod { pub _trait: Key }
+  | TraitMethod { pub trait_: Key }
   | ImplMethod { pub implementation: Key }
 
 /// A trait. Its first type parameter is `Self`; `defaults` has one entry for
@@ -142,16 +144,20 @@ pub type TraitInfo = {
   pub supertraits: List[Key],
   pub methods: List[MethodName],
   pub laws: List[MethodName],
-  // the ghost state the trait declares
-  pub models: List[ModelInfo],
+  pub models: List[ModelInfo], // the ghost state the trait declares
 }
 
 pub type MethodName = { pub name: String, pub key: Key }
 
 /// A trait's ghost state: `ghost name: T`.
-pub type ModelInfo = { pub name: String, pub key: Key, pub _type: Type }
+pub type ModelInfo = { pub name: String, pub key: Key, pub type_: Type }
 
-pub type ConstantInfo = { pub key: Key, pub name: String, pub public: Bool, pub _type: Type }
+pub type ConstantInfo = {
+  pub key: Key,
+  pub name: String,
+  pub public: Bool,
+  pub type_: Type,
+}
 
 /// An impl. `arguments` are the trait's type arguments after `Self`.
 pub type ImplInfo = {
@@ -159,7 +165,7 @@ pub type ImplInfo = {
   pub module: ModulePath,
   pub generics: Int,
   pub bounds: List[List[Bound]],
-  pub _trait: Option[Key],
+  pub trait_: Option[Key],
   pub arguments: List[Type],
   pub target: Type,
   pub methods: List[MethodName],
@@ -169,7 +175,7 @@ pub type ImplInfo = {
 pub type OwnMethod = { pub implementation: Int, pub method: Key }
 
 /// A trait's method, by its name.
-pub type TraitMethodName = { pub _trait: Key, pub method: Key }
+pub type TraitMethodName = { pub trait_: Key, pub method: Key }
 
 pub fn empty_world() -> World {
   World {
@@ -194,38 +200,32 @@ pub fn index_methods(mut _world: World) {
   mut of_trait: Dict[Key, List[Int]] = Dict {}
   mut position := 0
   for implementation in _world.impls {
-    match implementation._trait {
+    match implementation.trait_ {
       Some(implemented) => {
         mut known := of_trait.get(implemented) or []
         mut known.push(position)
-        mut of_trait.insert(implemented, known)
+        mut of_trait.insert(key: implemented, value: known)
       },
       None => {
         for method in implementation.methods {
           mut known := own.get(method.name) or []
           mut known.push(
-            OwnMethod {
-              implementation: position,
-              method: method.key,
-            },
+            OwnMethod { implementation: position, method: method.key },
           )
-          mut own.insert(method.name, known)
+          mut own.insert(key: method.name, value: known)
         }
       },
     }
     position += 1
   }
   mut by_name: Dict[String, List[TraitMethodName]] = Dict {}
-  for implemented in values(_world.traits) {
+  for implemented in _world.traits.values() {
     for method in implemented.methods {
       mut known := by_name.get(method.name) or []
       mut known.push(
-        TraitMethodName {
-          _trait: implemented.key,
-          method: method.key,
-        },
+        TraitMethodName { trait_: implemented.key, method: method.key },
       )
-      mut by_name.insert(method.name, known)
+      mut by_name.insert(key: method.name, value: known)
     }
   }
   mut _world.own_methods = own
@@ -251,27 +251,31 @@ pub fn generic_arguments(_count: Int) -> List[Type] {
 
 /// The members of a sum, each sum among them replaced by its own members:
 /// None for a type that is no sum.
-pub fn flattened_members(_world: World, _declared: Type) -> Option[List[Type]] {
-  flattened_within(_world, _declared, [])
+pub fn flattened_members(world: World, declared: Type) -> Option[List[Type]] {
+  flattened_within(world, declared, inside: [])
 }
 
 fn flattened_within(
-  _world: World,
-  _declared: Type,
-  _inside: List[Key],
+  world: World,
+  declared: Type,
+  inside: List[Key],
 ) -> Option[List[Type]] {
-  members := match unrefined(_world, _declared) {
+  members := match unrefined(world, declared) {
     TypeSum { members } => members,
     TypeNamed { key, arguments } => {
-      if contains(_inside, key) {
+      if inside.contains(key) {
         return None
       }
-      match _world.types.get(key) {
+      match world.types.get(key) {
         Some(info) => match info.shape {
           SumShape { members } => {
             mut flat: List[Type] = []
-            for member in substitute_all(members, arguments) {
-              match flattened_within(_world, member, _inside + [key]) {
+            for member in substitute_all(declared: members, arguments) {
+              match flattened_within(
+                world,
+                declared: member,
+                inside: inside + [key],
+              ) {
                 Some(inner) => {
                   for item in inner {
                     mut flat.push(item)
@@ -291,7 +295,7 @@ fn flattened_within(
   }
   mut flat: List[Type] = []
   for member in members {
-    match flattened_within(_world, member, _inside) {
+    match flattened_within(world, declared: member, inside) {
       Some(inner) => {
         for item in inner {
           mut flat.push(item)
@@ -305,74 +309,87 @@ fn flattened_within(
 
 /// A type without its refinements: a refinement gives its base, and the name
 /// of a refinement the base it names.
-pub fn unrefined(_world: World, _declared: Type) -> Type {
-  match _declared {
-    TypeRefined { base, .. } => unrefined(_world, base),
-    TypeNamed { key, arguments } => match _world.types.get(key) {
+pub fn unrefined(world: World, declared: Type) -> Type {
+  match declared {
+    TypeRefined { base, .. } => unrefined(world, declared: base),
+    TypeNamed { key, arguments } => match world.types.get(key) {
       Some(info) => match info.shape {
-        RefinementShape { base } => unrefined(_world, substitute(base, arguments)),
-        _ => _declared,
+        RefinementShape { base } => unrefined(
+          world,
+          declared: substitute(declared: base, arguments),
+        ),
+        _ => declared,
       },
-      None => _declared,
+      None => declared,
     },
-    _ => _declared,
+    _ => declared,
   }
 }
 
 /// `type` with each type parameter replaced by the argument at its index. A
 /// parameter with no argument stays.
-pub fn substitute(_declared: Type, _arguments: List[Type]) -> Type {
-  match _declared {
-    TypeNamed { key, arguments: inner } => TypeNamed { key, arguments: substitute_all(inner, _arguments) },
+pub fn substitute(declared: Type, arguments: List[Type]) -> Type {
+  match declared {
+    TypeNamed { key, arguments: inner } => TypeNamed {
+      key,
+      arguments: substitute_all(declared: inner, arguments),
+    },
     TypeRecord { fields, open } => {
       mut changed: List[RecordField] = []
       for field in fields {
         mut changed.push(
           RecordField {
             name: field.name,
-            _type: substitute(field._type, _arguments),
+            type_: substitute(declared: field.type_, arguments),
           },
         )
       }
       TypeRecord { fields: changed, open }
     },
-    TypeTuple { elements } => TypeTuple { elements: substitute_all(elements, _arguments) },
-    TypeSum { members } => TypeSum { members: substitute_all(members, _arguments) },
+    TypeTuple { elements } => TypeTuple {
+      elements: substitute_all(declared: elements, arguments),
+    },
+    TypeSum { members } => TypeSum {
+      members: substitute_all(declared: members, arguments),
+    },
     TypeFunction { parameters, result } => {
       mut changed: List[FunctionParameter] = []
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
             name: parameter.name,
-            _type: substitute(parameter._type, _arguments),
+            type_: substitute(declared: parameter.type_, arguments),
             mode: parameter.mode,
           },
         )
       }
       TypeFunction {
         parameters: changed,
-        result: substitute(result, _arguments),
+        result: substitute(declared: result, arguments),
       }
     },
-    TypeRefined { base, source } => TypeRefined { base: substitute(base, _arguments), source },
-    TypeGeneric { index } => get(_arguments, index) or _declared,
-    TypeVariable { .. } => _declared,
+    TypeRefined { base, source } => TypeRefined {
+      base: substitute(declared: base, arguments),
+      source,
+    },
+    TypeGeneric { index } => arguments.get(index) or declared,
+    TypeVariable { .. } => declared,
   }
 }
 
-pub fn substitute_all(_declared: List[Type], _arguments: List[Type]) -> List[Type] {
+pub fn substitute_all(declared, arguments: List[Type]) -> List[Type] {
   mut changed: List[Type] = []
-  for item in _declared {
-    mut changed.push(substitute(item, _arguments))
+  for item in declared {
+    mut changed.push(substitute(declared: item, arguments))
   }
   changed
 }
 
 /// The sum a member type was declared in, with the member's type arguments:
 /// None for any other type.
-pub fn declaring_sum(_world: World, _declared: Type) -> Option[Type] {
-  match _declared {
-    TypeNamed { key, arguments } => match _world.members.get(key) {
+pub fn declaring_sum(world: World, declared: Type) -> Option[Type] {
+  match declared {
+    TypeNamed { key, arguments } => match world.members.get(key) {
       Some(member) => TypeNamed { key: member.sum, arguments },
       None => None,
     },
@@ -382,14 +399,14 @@ pub fn declaring_sum(_world: World, _declared: Type) -> Option[Type] {
 
 /// The fields a value of this type has: a nominal record's, a record
 /// member's, a structural record's. None for a type with no fields.
-pub fn fields_of(_world: World, _declared: Type) -> Option[List[FieldInfo]] {
-  match unrefined(_world, _declared) {
-    TypeNamed { key, arguments } => match _world.types.get(key) {
+pub fn fields_of(world: World, declared: Type) -> Option[List[FieldInfo]] {
+  match unrefined(world, declared) {
+    TypeNamed { key, arguments } => match world.types.get(key) {
       Some(info) => match info.shape {
         RecordShape { fields } => substitute_fields(fields, arguments),
         _ => None,
       },
-      None => match _world.members.get(key) {
+      None => match world.members.get(key) {
         Some(member) => match member.payload {
           RecordPayload { fields } => substitute_fields(fields, arguments),
           _ => None,
@@ -405,7 +422,7 @@ pub fn fields_of(_world: World, _declared: Type) -> Option[List[FieldInfo]] {
             key: structural_key(field.name),
             name: field.name,
             public: true,
-            _type: field._type,
+            type_: field.type_,
             has_default: false,
           },
         )
@@ -417,15 +434,15 @@ pub fn fields_of(_world: World, _declared: Type) -> Option[List[FieldInfo]] {
 }
 
 fn substitute_fields(
-  _fields: List[FieldInfo],
-  _arguments: List[Type],
+  fields: List[FieldInfo],
+  arguments: List[Type],
 ) -> List[FieldInfo] {
   mut changed: List[FieldInfo] = []
-  for field in _fields {
+  for field in fields {
     mut changed.push(
       FieldInfo {
         ...field,
-        _type: substitute(field._type, _arguments),
+        type_: substitute(declared: field.type_, arguments),
       },
     )
   }
@@ -447,8 +464,8 @@ pub fn structural_key(_name: String) -> Key {
 pub fn structural_id(_name: String) -> Id {
   mut hash := 2166136261
   mut index := 0
-  while index < byte_len(_name) {
-    hash = bit_xor_small(hash, Int(byte_at(_name, index)))
+  while index < _name.byte_len() {
+    hash = bit_xor_small(value: hash, byte: Int(_name.byte_at(index)))
     hash = hash * 16777619 % 4294967296
     index += 1
   }
@@ -456,12 +473,12 @@ pub fn structural_id(_name: String) -> Id {
 }
 
 /// Exclusive or of a number below 2^32 and a byte.
-fn bit_xor_small(_value: Int, _byte: Int) -> Int {
-  low := _value % 256
+fn bit_xor_small(value, byte: Int) -> Int {
+  low := value % 256
   mut mixed := 0
   mut bit := 1
   mut left := low
-  mut right := _byte % 256
+  mut right := byte % 256
   mut count := 0
   while count < 8 {
     if left % 2 != right % 2 {
@@ -472,29 +489,29 @@ fn bit_xor_small(_value: Int, _byte: Int) -> Int {
     bit *= 2
     count += 1
   }
-  _value - low + mixed
+  value - low + mixed
 }
 
 /// Whether two modules are the same.
-pub fn same_module(_left: ModulePath, _right: ModulePath) -> Bool {
-  _left == _right
+pub fn same_module(left, right: ModulePath) -> Bool {
+  left == right
 }
 
 /// A module's path as text: `shop.billing.invoice`.
 pub fn module_text(_path: ModulePath) -> String {
-  join([_path.package] + _path.path, ".")
+  join(parts: [_path.package] + _path.path, separator: ".")
 }
 
 /// Whether a path is a module, or a prefix of one: a folder that holds
 /// modules.
-pub fn module_or_prefix(_known: List[ModulePath], _path: ModulePath) -> Bool {
-  if contains(_known, _path) {
+pub fn module_or_prefix(known: List[ModulePath], path: ModulePath) -> Bool {
+  if known.contains(path) {
     return true
   }
-  for module in _known {
-    if module.package == _path.package
-      && len(module.path) > len(_path.path)
-      && take(module.path, len(_path.path)) == _path.path {
+  for module in known {
+    if module.package == path.package
+      && module.path.len() > path.path.len()
+      && module.path.take(path.path.len()) == path.path {
       return true
     }
   }

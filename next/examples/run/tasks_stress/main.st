@@ -1,6 +1,6 @@
 //! Many tasks at once (SPEC.md 9): workers take jobs from one channel and answer on another, some jobs panic inside a supervised task, some are raced against a spinner, and a `select` gathers the answers. The total does not depend on the order tasks run in: `next/tools/tasks-check.sh` runs it under many seeds of the seeded scheduler.
 
-use std.io.{Console}
+use std.io.Console
 
 fn checked(numbers: List[Int], index: Int) -> Int {
   numbers[index]
@@ -8,7 +8,7 @@ fn checked(numbers: List[Int], index: Int) -> Int {
 
 fn spin() -> Int {
   mut count := 0
-  while true {
+  loop {
     count += 1
   }
   count
@@ -18,7 +18,10 @@ fn spin() -> Int {
 fn answer(job: Int) -> Int {
   if job % 7 == 0 {
     scope {
-      failing := supervised spawn checked(numbers: [job], index: 3)
+      failing: Task[Result[Int, Panic]] = supervised spawn checked(
+        numbers: [job],
+        index: 3,
+      )
       match await failing {
         Ok(value) => value,
         Err(_) => 0,
@@ -42,7 +45,7 @@ fn work(jobs: Receiver[Int], answers: Sender[(Int, Int)]) {
 
 fn main(cap console: Console) {
   jobs := 300
-  total := scope {
+  total: Int = scope {
     (job_tx, job_rx) := channel(capacity: 4)
     (answer_tx, answer_rx) := channel()
     for _ in 0..16 {
@@ -86,5 +89,7 @@ fn main(cap console: Console) {
       expected += job * 2
     }
   }
-  console.print(f"{jobs} jobs by 16 workers: {total}, and {expected} is expected")
+  console.print(
+    f"{jobs} jobs by 16 workers: {total}, and {expected} is expected",
+  )
 }

@@ -26,7 +26,7 @@ impl[T] Sized for Box[T] {
   }
 }
 
-fn pick[T](first: T, second: T, prefer_first: Bool) -> T {
+fn pick[T](first, second: T, prefer_first: Bool) -> T {
   if prefer_first {
     first
   } else {
@@ -50,14 +50,12 @@ fn nested(start: Int) -> Int {
   scale(step(step(start)), factor: 3) + step(scale(step(start)))
 }
 
-fn puns(factor: Int, value: Int) -> Int {
+fn puns(factor, value: Int) -> Int {
   scale(value, factor) - scale(value, factor: factor + 1)
 }
 
-fn lookup(names: Dict[String, Int], key: String) -> Int ! Failure {
-  names.get(key) or {
-    return NotFound
-  }
+fn lookup(names: Dict[String, Int], key: String) -> Result[Int, Failure] {
+  names.get(key) or { return NotFound }
 }
 
 fn handled(names: Dict[String, Int]) -> Int {
@@ -65,7 +63,7 @@ fn handled(names: Dict[String, Int]) -> Int {
   second := lookup(names, key: "b") except failure {
     match failure {
       NotFound => 1,
-      Denied { reason } => byte_len(reason),
+      Denied { reason } => reason.byte_len(),
       Late(delay) => delay,
     }
   }
@@ -76,7 +74,7 @@ fn handled(names: Dict[String, Int]) -> Int {
   first + second + third
 }
 
-fn propagated(names: Dict[String, Int]) -> Int ! Failure {
+fn propagated(names: Dict[String, Int]) -> Result[Int, Failure] {
   value := lookup(names, key: "a")!
   other := lookup(names, key: "b")! + 1
   value + other
@@ -100,7 +98,7 @@ fn tested(failure: Failure) -> Int {
 fn tuples(pair: (Int, String)) -> Int {
   (count, text) := pair
   swapped := (text, count)
-  swapped.1 + pair.0 + byte_len(swapped.0)
+  swapped.1 + pair.0 + swapped.0.byte_len()
 }
 
 fn structural(point: { x: Int, y: Int }) -> ({ x: Int, y: Int }) {
@@ -113,15 +111,15 @@ fn updated(box: Box[Int]) -> Box[Int] {
 }
 
 fn literals() -> String {
-  negative: Int = -5
-  large: Int = 1_000_000
-  hexadecimal: Int = 0xff
-  escaped := "a \"quoted\" line\n\ttab \\ back \u{e9}"
+  negative := -5
+  large := 1000000
+  hexadecimal := 255
+  escaped := "a \"quoted\" line\n\ttab \\ back é"
   f"{negative} {large} {hexadecimal} {escaped}"
 }
 
 fn loops(values: List[Int], pairs: List[(Int, Int)]) -> Int {
-  mut total: Int = 0
+  mut total := 0
   for (left, right) in pairs {
     if left > right {
       continue
@@ -147,7 +145,7 @@ fn logic(a, b: Bool) -> Bool {
 }
 
 fn meters(distance: Meters) -> Meters {
-  Meters(distance.value + 1)
+  distance.value + 1
 }
 
 fn unfinished(value: Int) -> Int {

@@ -1,8 +1,22 @@
 //! The program's arguments, environment and exit, and the programs it runs (SPEC.md 13.1), over the runtime.
 
-use core.runtime.{word_of, value_of, owned_of, int_of, int_word, runtime_argument_count, runtime_argument, runtime_environment, runtime_exit, runtime_run_argument, runtime_run, runtime_run_output, runtime_run_errors, runtime_last_error}
-
-use io.{IoError}
+use core.runtime.{
+  word_of,
+  value_of,
+  owned_of,
+  int_of,
+  int_word,
+  runtime_argument_count,
+  runtime_argument,
+  runtime_environment,
+  runtime_exit,
+  runtime_run_argument,
+  runtime_run,
+  runtime_run_output,
+  runtime_run_errors,
+  runtime_last_error,
+}
+use io.IoError
 
 /// What a program that ran left: its exit code, its output and its error output.
 pub type Finished = { pub code: Int, pub output: String, pub errors: String }
@@ -16,7 +30,12 @@ pub trait Process: Capability {
   /// Ends the program with an exit code.
   fn exit(self, _code: Int) -> Never
   /// Runs a program with arguments and a text as its standard input, and waits for it.
-  fn run(self, _program: String, _arguments: List[String], _input: String) -> Finished ! IoError
+  fn run(
+    self,
+    program: String,
+    arguments: List[String],
+    input: String,
+  ) -> Result[Finished, IoError]
 }
 
 /// The process the runtime gives `main`.
@@ -42,18 +61,27 @@ impl Process for SystemProcess {
     }
   }
   fn exit(self, _code: Int) -> Never {
-    value_of(runtime_exit(int_word(_code)))
+    int_word(_code) |> runtime_exit |> value_of
   }
-  fn run(self, _program: String, _arguments: List[String], _input: String) -> Finished ! IoError {
-    _ := runtime_run_argument(word_of(_program))
-    for argument in _arguments {
+  fn run(
+    self,
+    program: String,
+    arguments: List[String],
+    input: String,
+  ) -> Result[Finished, IoError] {
+    _ := runtime_run_argument(word_of(program))
+    for argument in arguments {
       _ := runtime_run_argument(word_of(argument))
     }
-    code := runtime_run(word_of(_input))
+    code := runtime_run(word_of(input))
     if code < 0 {
-      Err(IoError { code: 1, message: owned_of(runtime_last_error()) })
+      IoError { code: 1, message: owned_of(runtime_last_error()) }
     } else {
-      Ok(Finished { code: int_of(code), output: owned_of(runtime_run_output()), errors: owned_of(runtime_run_errors()) })
+      Finished {
+        code: int_of(code),
+        output: owned_of(runtime_run_output()),
+        errors: owned_of(runtime_run_errors()),
+      }
     }
   }
 }

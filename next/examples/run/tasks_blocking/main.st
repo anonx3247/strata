@@ -1,6 +1,6 @@
 //! A blocking call (SPEC.md 9.7, 9.13): `sleep` of the C library runs on a helper thread while its task is parked, so the carrier's other task goes on.
 
-use std.io.{Console}
+use std.io.Console
 
 extern c blocking fn sleep(_seconds: s64) -> s64
 

@@ -1,6 +1,6 @@
 //! An actor by hand (SPEC.md 9.3, 9.6): one task owns a count and serves requests from a channel; a request that needs an answer carries a `Reply`, and a `Reply` dropped unanswered gives its asker `None`.
 
-use std.io.{Console}
+use std.io.Console
 
 type Request =
   | Add(Int)
@@ -24,7 +24,7 @@ fn serve(requests: Receiver[Request]) -> Int {
 fn main(cap console: Console) {
   scope {
     (request_tx, request_rx) := channel()
-    server := spawn serve(requests: request_rx)
+    server: Task[Int] = spawn serve(requests: request_rx)
     for amount in 1..5 {
       request_tx.send(Add(amount)) except break
     }

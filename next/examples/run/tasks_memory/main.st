@@ -1,6 +1,6 @@
 //! Arenas and frozen values (SPEC.md 10.3, 10.4): an arena's result and the outer variable its body changes leave it by copy; a frozen value is read by several tasks without a copy.
 
-use std.io.{Console}
+use std.io.Console
 
 fn squares(count: Int) -> List[Int] {
   mut made: List[Int] = []
@@ -39,22 +39,27 @@ fn main(cap console: Console) {
       work := squares(count: request)
       served += sum(work)
       if request % 10 == 0 {
-        mut kept.push(f"request {request}: {len(work)} squares")
+        mut kept.push(f"request {request}: {work.len()} squares")
       }
     }
   }
-  console.print(f"served {served}, kept {len(kept)}: {kept[0]}")
-  last := arena {
+  console.print(f"served {served}, kept {kept.len()}: {kept[0]}")
+  last: List[Int] = arena {
     made := squares(count: 10)
     [made[9], made[8]]
   }
   console.print(f"an arena's value: {last[0]} and {last[1]}")
   words := ["frozen", "values", "are", "read", "by", "any", "task"]
-  counts := frozen words as shared {
+  counts: List[Int] = frozen words as shared {
     scope {
-      tasks := [3, 4, 5, 6].map(size -> spawn longest(words: shared, at_least: size))
+      tasks: List[Task[Int]] = [(spawn longest(
+        words: shared,
+        at_least: size,
+      )) for size in [3, 4, 5, 6]]
       await tasks
     }
   }
-  console.print(f"words of 3, 4, 5 and 6 bytes or more: {counts[0]} {counts[1]} {counts[2]} {counts[3]}")
+  console.print(
+    f"words of 3, 4, 5 and 6 bytes or more: {counts[0]} {counts[1]} {counts[2]} {counts[3]}",
+  )
 }

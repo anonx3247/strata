@@ -11,9 +11,7 @@ use tree.{
   Pattern,
   Definition,
 }
-
 use walk.{Node, DefinitionNode, ExpressionNode, PatternNode, map_children}
-
 use world.{
   Type,
   TypeNamed,
@@ -27,11 +25,8 @@ use world.{
   RecordField,
   FunctionParameter,
 }
-
-use builtin_keys.{CoreKeys}
-
-use types.{type_expression}
-
+use builtin_keys.CoreKeys
+use types.type_expression
 use state.{SettledTarget, deferred_module}
 
 /// What settling needs: the type found for each slot, the node index of each
@@ -46,69 +41,71 @@ pub type SettleContext = {
 }
 
 pub fn settle_definition(
-  _context: SettleContext,
-  _definition: Definition,
+  context: SettleContext,
+  definition: Definition,
 ) -> Definition {
-  match settle_node(_context, DefinitionNode(_definition)) {
+  match settle_node(context, node: DefinitionNode(definition)) {
     DefinitionNode(settled) => settled,
-    _ => _definition,
+    _ => definition,
   }
 }
 
 /// A node with everything below it settled.
-pub fn settle_node(_context: SettleContext, _node: Node) -> Node {
-  match map_children(_node, child -> settle_node(_context, child)) {
+pub fn settle_node(context: SettleContext, node: Node) -> Node {
+  match map_children(node, change: child -> settle_node(context, node: child)) {
     ExpressionNode(expression) => {
-      form := settle_form(_context, expression.form)
+      form := settle_form(context, form: expression.form)
       is_type_of_types := match form {
-        Global { key } => key == _context.core.type_of_types,
+        Global { key } => key == context.core.type_of_types,
         _ => false,
       }
       typed := if is_type_of_types {
         None
       } else {
-        settle_typed(_context, expression._type)
+        settle_typed(context, typed: expression.type_)
       }
-      ExpressionNode(Expression { _type: typed, form })
+      ExpressionNode(Expression { type_: typed, form })
     },
-    PatternNode(pattern) => PatternNode(Pattern {
-      _type: settle_typed(_context, pattern._type),
-      form: pattern.form,
-    }),
+    PatternNode(pattern) => PatternNode(
+      Pattern {
+        type_: settle_typed(context, typed: pattern.type_),
+        form: pattern.form,
+      },
+    ),
     other => other,
   }
 }
 
-fn settle_form(_context: SettleContext, _form: ExpressionForm) -> ExpressionForm {
-  match _form {
+fn settle_form(context: SettleContext, form: ExpressionForm) -> ExpressionForm {
+  match form {
     Global { key } => {
       if key.module != deferred_module() {
-        return _form
+        return form
       }
-      match get(_context.slots, key.id - 1) {
+      match context.slots.get(key.id - 1) {
         Some(declared) => type_expression(
-          _context.core,
-          _context.binders,
-          _context.self_generic,
+          core: context.core,
+          binders: context.binders,
+          self_generic: context.self_generic,
           declared,
         ).form,
-        None => _form,
+        None => form,
       }
     },
     Call { target, arguments } => match target {
       Static { definition, written_as } => {
         if definition.module != deferred_module() {
-          return _form
+          return form
         }
-        match get(_context.targets, definition.id - 1) {
+        match context.targets.get(definition.id - 1) {
           Some(Some(found)) => {
             mut settled_arguments: List[Argument] = []
             for argument in arguments {
               mut settled_arguments.push(
                 Argument {
-                  parameter: get(found.parameters, argument.parameter.id - 1) or {
-                    argument.parameter
-                  },
+                  parameter: found.parameters.get(
+                    argument.parameter.id - 1,
+                  ) or argument.parameter,
                   value: argument.value,
                 },
               )
@@ -118,100 +115,110 @@ fn settle_form(_context: SettleContext, _form: ExpressionForm) -> ExpressionForm
               arguments: settled_arguments,
             }
           },
-          _ => _form,
+          _ => form,
         }
       },
-      _ => _form,
+      _ => form,
     },
-    _ => _form,
+    _ => form,
   }
 }
 
 /// The type in a `typed` field: a slot's marker gives the slot's type as a
 /// stored expression, anything else is a type already.
 fn settle_typed(
-  _context: SettleContext,
-  _typed: Option[Expression],
+  context: SettleContext,
+  typed: Option[Expression],
 ) -> Option[Expression] {
-  match _typed {
+  match typed {
     Some(marker) => match marker.form {
       Atom { id } => {
-        if marker._type is Some(_) {
-          return _typed
+        if marker.type_ is Some(_) {
+          return typed
         }
-        match get(_context.slots, id - 1) {
-          Some(declared) => settle_expression(_context, type_expression(
-            _context.core,
-            _context.binders,
-            _context.self_generic,
-            declared,
-          )),
-          None => _typed,
+        match context.slots.get(id - 1) {
+          Some(declared) => settle_expression(
+            context,
+            expression: type_expression(
+              core: context.core,
+              binders: context.binders,
+              self_generic: context.self_generic,
+              declared,
+            ),
+          ),
+          None => typed,
         }
       },
-      _ => _typed,
+      _ => typed,
     },
     None => None,
   }
 }
 
 pub fn settle_expression(
-  _context: SettleContext,
-  _expression: Expression,
+  context: SettleContext,
+  expression: Expression,
 ) -> Expression {
-  match settle_node(_context, ExpressionNode(_expression)) {
+  match settle_node(context, node: ExpressionNode(expression)) {
     ExpressionNode(settled) => settled,
-    _ => _expression,
+    _ => expression,
   }
 }
 
 /// A type with the expression of each refinement in it settled.
-pub fn settle_type(_context: SettleContext, _declared: Type) -> Type {
-  match _declared {
-    TypeNamed { key, arguments } => TypeNamed { key, arguments: settle_types(_context, arguments) },
+pub fn settle_type(context: SettleContext, declared: Type) -> Type {
+  match declared {
+    TypeNamed { key, arguments } => TypeNamed {
+      key,
+      arguments: settle_types(context, items: arguments),
+    },
     TypeRecord { fields, open } => {
       mut changed: List[RecordField] = []
       for field in fields {
         mut changed.push(
           RecordField {
             name: field.name,
-            _type: settle_type(_context, field._type),
+            type_: settle_type(context, declared: field.type_),
           },
         )
       }
       TypeRecord { fields: changed, open }
     },
-    TypeTuple { elements } => TypeTuple { elements: settle_types(_context, elements) },
-    TypeSum { members } => TypeSum { members: settle_types(_context, members) },
+    TypeTuple { elements } => TypeTuple {
+      elements: settle_types(context, items: elements),
+    },
+    TypeSum { members } => TypeSum {
+      members: settle_types(context, items: members),
+    },
     TypeFunction { parameters, result } => {
       mut changed: List[FunctionParameter] = []
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
             name: parameter.name,
-            _type: settle_type(_context, parameter._type),
+            type_: settle_type(context, declared: parameter.type_),
             mode: parameter.mode,
           },
         )
       }
       TypeFunction {
         parameters: changed,
-        result: settle_type(_context, result),
+        result: settle_type(context, declared: result),
       }
     },
     TypeRefined { base, source } => TypeRefined {
-      base: settle_type(_context, base),
-      source: settle_expression(_context, source),
+      base: settle_type(context, declared: base),
+      source: settle_expression(context, expression: source),
     },
     TypeGeneric { index } => TypeGeneric { index },
     TypeVariable { index } => TypeVariable { index },
   }
 }
 
-fn settle_types(_context: SettleContext, _items: List[Type]) -> List[Type] {
+fn settle_types(context: SettleContext, items: List[Type]) -> List[Type] {
   mut changed: List[Type] = []
-  for item in _items {
-    mut changed.push(settle_type(_context, item))
+  for item in items {
+    mut changed.push(settle_type(context, declared: item))
   }
   changed
 }

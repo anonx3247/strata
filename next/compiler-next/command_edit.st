@@ -3,32 +3,32 @@
 //! whole change is elaborated in memory with the modules that use it, each
 //! id kept by its name in its scope (3.1), and written only if it checks.
 
-use std.io.{Console}
-
-use std.fs.{Files}
-
-use std.process.{Process}
-
+use std.io.Console
+use std.fs.Files
+use std.process.Process
 use tree.{ModulePath, WholeModule, Names}
-
-use program.{WrittenPackage, WrittenPackageModule, Package, PackageModule, Problem}
-
-use files.{SourceModule}
-
+use program.{
+  WrittenPackage,
+  WrittenPackageModule,
+  Package,
+  PackageModule,
+  Problem,
+}
+use files.SourceModule
 use written.{WrittenModule, WrittenDefinition, WrittenImport}
-
-use lex.{line_column}
-
-use print.{print_module}
-
-use print_scope.{default_settings}
-
-use file_layout.{StoredModule}
-
-use store.{PackageFiles, read_files, write_modules, module_file, lock_package, unlock_package}
-
+use lex.line_column
+use print.print_module
+use print_scope.default_settings
+use file_layout.StoredModule
+use store.{
+  PackageFiles,
+  read_files,
+  write_modules,
+  module_file,
+  lock_package,
+  unlock_package,
+}
 use command_line.{Options, load_around, failed, mistaken}
-
 use loading.{
   load_files,
   folder_among,
@@ -76,14 +76,22 @@ type Draft = {
 /// every module file of the plan, all of them or none. A plan that does
 /// not check writes nothing.
 pub fn edit(
-  _folder: String,
-  _name: Option[String],
-  _changes: List[Change],
-  _dependencies: List[Package],
-  _seed: String,
+  folder: String,
+  name: Option[String],
+  changes: List[Change],
+  dependencies: List[Package],
+  seed: String,
   cap disk: Files,
 ) -> Result[Planned, List[String]] {
-  edit_once(_folder, _name, _changes, _dependencies, _seed, false, cap disk)
+  edit_once(
+    folder,
+    name,
+    changes,
+    dependencies,
+    seed,
+    removing_text: false,
+    cap disk,
+  )
 }
 
 /// `edit` under the package's lock (SPEC.md 14.3): one runs at a time in a
@@ -103,35 +111,48 @@ pub fn edit_under_lock(
   lock := lock_package(folder, cap disk, cap process) except problem {
     return Err([problem])
   }
-  done := edit_once(folder, name, changes, dependencies, seed, removing_text, cap disk)
+  done := edit_once(
+    folder,
+    name,
+    changes,
+    dependencies,
+    seed,
+    removing_text,
+    cap disk,
+  )
   unlock_package(lock, cap disk, cap process)
   done
 }
 
 /// One edit: read, planned, written.
 fn edit_once(
-  _folder: String,
-  _name: Option[String],
-  _changes: List[Change],
-  _dependencies: List[Package],
-  _seed: String,
-  _removing_text: Bool,
+  folder: String,
+  name: Option[String],
+  changes: List[Change],
+  dependencies: List[Package],
+  seed: String,
+  removing_text: Bool,
   cap disk: Files,
 ) -> Result[Planned, List[String]] {
-  files := read_files(_folder, _name, cap disk) except problem {
+  files := read_files(folder, name, cap disk) except problem {
     return Err([problem])
   }
-  planned := plan(files, _changes, [], _dependencies, _seed)!
+  planned := plan(files, changes, also: [], dependencies, seed)!
   mut texts: List[String] = []
-  if _removing_text {
+  if removing_text {
     for source in files.texts {
-      if is_changed(_changes, source.path) {
+      if is_changed(changes, path: source.path) {
         mut texts.push(source.file)
       }
     }
   }
-  match write_modules(_folder, planned.modules, texts, cap disk) {
-    Ok(_) => Ok(planned),
+  match write_modules(
+    folder,
+    modules: planned.modules,
+    removed: texts,
+    cap disk,
+  ) {
+    Ok(_) => planned,
     Err(problem) => Err([problem]),
   }
 }
@@ -140,61 +161,82 @@ fn edit_once(
 /// modules `also` are read again from their text and checked with the
 /// change, as those that use a changed module are.
 pub fn plan(
-  _files: PackageFiles,
-  _changes: List[Change],
-  _also: List[ModulePath],
-  _dependencies: List[Package],
-  _seed: String,
+  files: PackageFiles,
+  changes: List[Change],
+  also: List[ModulePath],
+  dependencies: List[Package],
+  seed: String,
 ) -> Result[Planned, List[String]] {
-  loaded := load_files(_files, _dependencies)!
-  program := _dependencies + [loaded.package]
+  loaded := load_files(files, dependencies)!
+  program := dependencies + [loaded.package]
   mut drafts: List[Draft] = []
-  for change in _changes {
+  for change in changes {
     mut before := ""
     mut was_stored := false
     for member in loaded.package.modules {
       if member.path == change.module {
-        if is_stored(_files, member.path) {
-          before = print_module(member, program, default_settings())
+        if is_stored(files, path: member.path) {
+          before = print_module(
+            module: member,
+            program,
+            settings: default_settings(),
+          )
           was_stored = true
         }
       }
     }
-    for source in _files.texts {
+    for source in files.texts {
       if source.path == change.module {
         before = source.text
       }
     }
     earlier := written_module(before) except found {
-      place := line_column(before, found.position)
+      place := line_column(text: before, position: found.position)
       return Err(
-        [f"{dotted(change.module)} (as stored):{place.line}:{place.column}: {found.message}"],
+        [
+          f"{dotted(change.module)} (as stored):{place.line}:{place.column}: {found.message}",
+        ],
       )
     }
-    padded := repeat(" ", byte_len(before)) + "\n" + change.text
+    padded := " ".repeat(before.byte_len()) + "\n" + change.text
     given := written_module(padded) except found {
-      place := line_column(change.text, found.position - byte_len(before) - 1)
+      place := line_column(
+        text: change.text,
+        position: found.position - before.byte_len() - 1,
+      )
       return Err([f"<input>:{place.line}:{place.column}: {found.message}"])
     }
-    written := merged(earlier, before, given, padded, change.removals) except problem {
-      return Err([f"{dotted(change.module)}: {problem}"])
-    }
-    mut drafts.push(Draft { path: change.module, before, given: change.text, was_stored, written })
+    written := merged(
+      earlier,
+      earlier_text: before,
+      given,
+      given_text: padded,
+      removals: change.removals,
+    ) except problem { return Err([f"{dotted(change.module)}: {problem}"]) }
+    mut drafts.push(
+      Draft {
+        path: change.module,
+        before,
+        given: change.text,
+        was_stored,
+        written,
+      },
+    )
   }
-  mut again := dependents(_files, _changes)
-  for path in _also {
-    if !contains(again, path) && !is_changed(_changes, path) {
+  mut again := dependents(files, changes)
+  for path in also {
+    if !again.contains(path) && !is_changed(changes, path) {
       mut again.push(path)
     }
   }
   mut modules: List[WrittenPackageModule] = []
   mut sources: List[SourceModule] = []
   mut paths := paths_of(loaded.package.modules)
-  for source in _files.texts {
+  for source in files.texts {
     mut paths.push(source.path)
   }
   for draft in drafts {
-    if !contains(paths, draft.path) {
+    if !paths.contains(draft.path) {
       mut paths.push(draft.path)
     }
   }
@@ -208,38 +250,69 @@ pub fn plan(
       },
     )
   }
-  for source in _files.texts {
-    if !is_changed(_changes, source.path) {
+  for source in files.texts {
+    if !is_changed(changes, path: source.path) {
       written := written_module(source.text) except found {
-        return Err([located(source, found.position, found.message)])
+        return Err(
+          [
+            located(
+              module: source,
+              position: found.position,
+              message: found.message,
+            ),
+          ],
+        )
       }
       mut modules.push(
-        WrittenPackageModule { path: source.path, folder: source.folder, text: source.text, module: written },
+        WrittenPackageModule {
+          path: source.path,
+          folder: source.folder,
+          text: source.text,
+          module: written,
+        },
       )
       mut sources.push(source)
     }
   }
   for member in loaded.package.modules {
-    if contains(again, member.path) {
-      text := print_module(member, program, default_settings())
+    if again.contains(member.path) {
+      text := print_module(
+        module: member,
+        program,
+        settings: default_settings(),
+      )
       written := written_module(text) except found {
-        place := line_column(text, found.position)
+        place := line_column(text, position: found.position)
         return Err(
-          [f"{dotted(member.path)} (as stored):{place.line}:{place.column}: {found.message}"],
+          [
+            f"{dotted(member.path)} (as stored):{place.line}:{place.column}: {found.message}",
+          ],
         )
       }
       folder := folder_among(path: member.path, modules: paths)
-      mut modules.push(WrittenPackageModule { path: member.path, folder, text, module: written })
+      mut modules.push(
+        WrittenPackageModule {
+          path: member.path,
+          folder,
+          text,
+          module: written,
+        },
+      )
       mut sources.push(
-        SourceModule { path: member.path, folder, file: dotted(member.path) + " (as stored)", text },
+        SourceModule {
+          path: member.path,
+          folder,
+          file: dotted(member.path) + " (as stored)",
+          text,
+        },
       )
     }
   }
   mut kept: List[PackageModule] = []
   mut earlier_forms: List[PackageModule] = []
   for member in loaded.package.modules {
-    if is_stored(_files, member.path) {
-      if is_changed(_changes, member.path) || contains(again, member.path) {
+    if is_stored(files, path: member.path) {
+      if is_changed(changes, path: member.path) || again.contains(member.path) {
         mut earlier_forms.push(member)
       } else {
         mut kept.push(member)
@@ -247,33 +320,38 @@ pub fn plan(
     }
   }
   elaborated := elaborate_among(
-    WrittenPackage { name: _files.name, modules },
-    kept,
-    _dependencies,
+    written: WrittenPackage { name: files.name, modules },
+    stored: kept,
+    dependencies,
   ) except problems {
     mut messages: List[String] = []
     for found in problems {
-      mut messages.push(placed_problem(drafts, sources, found))
+      mut messages.push(placed_problem(drafts, sources, problem: found))
     }
-    return Err(messages)
+    return messages
   }
-  around := _dependencies + [Package { name: _files.name, modules: kept }]
-  settled := settled_package(elaborated, around, Some(earlier_forms), _seed)
-  mut all: List[PackageModule] = kept
+  around := dependencies + [Package { name: files.name, modules: kept }]
+  settled := settled_package(
+    fresh: elaborated,
+    around,
+    stored: earlier_forms,
+    seed,
+  )
+  mut all := kept
   for member in settled.modules {
     mut all.push(member)
   }
-  whole := _dependencies + [Package { name: _files.name, modules: all }]
+  whole := dependencies + [Package { name: files.name, modules: all }]
   mut stamps := stamps_over(whole)
   mut unchanged: List[ModulePath] = []
   for member in kept {
     mut unchanged.push(member.path)
   }
-  trust_entries(mut stamps, _files, unchanged)
+  trust_entries(mut stamps, files, unchanged)
   named := named_in(whole)
   mut stored: List[StoredModule] = []
   for member in settled.modules {
-    if is_changed(_changes, member.path) || contains(again, member.path) {
+    if is_changed(changes, path: member.path) || again.contains(member.path) {
       checks := checks_of(mut stamps, member)
       form := stored_form(named, member, checks) except problem {
         return Err([problem])
@@ -285,26 +363,26 @@ pub fn plan(
   for gone in settled.removed {
     mut removed.push(dotted(gone.module) + ": " + gone.place)
   }
-  Ok(Planned { modules: stored, removed, checked_again: again })
+  Planned { modules: stored, removed, checked_again: again }
 }
 
 /// A module's path as text, without its package.
 pub fn dotted(_path: ModulePath) -> String {
-  join(_path.path, ".")
+  join(parts: _path.path, separator: ".")
 }
 
-fn is_stored(_files: PackageFiles, _path: ModulePath) -> Bool {
-  for file in _files.stored {
-    if file.stored.path == _path {
+fn is_stored(files: PackageFiles, path: ModulePath) -> Bool {
+  for file in files.stored {
+    if file.stored.path == path {
       return true
     }
   }
   false
 }
 
-fn is_changed(_changes: List[Change], _path: ModulePath) -> Bool {
-  for change in _changes {
-    if change.module == _path {
+fn is_changed(changes: List[Change], path: ModulePath) -> Bool {
+  for change in changes {
+    if change.module == path {
       return true
     }
   }
@@ -313,21 +391,21 @@ fn is_changed(_changes: List[Change], _path: ModulePath) -> Bool {
 
 /// The stored modules that use a changed module, directly or through
 /// others, the changed ones left out: they are checked again with it.
-fn dependents(_files: PackageFiles, _changes: List[Change]) -> List[ModulePath] {
+fn dependents(files: PackageFiles, changes: List[Change]) -> List[ModulePath] {
   mut reached: List[ModulePath] = []
-  for change in _changes {
+  for change in changes {
     mut reached.push(change.module)
   }
   mut found: List[ModulePath] = []
   mut grown := true
   while grown {
     grown = false
-    for file in _files.stored {
+    for file in files.stored {
       path := file.stored.path
-      if !contains(reached, path) {
+      if !reached.contains(path) {
         mut uses := false
         for reference in file.stored.references {
-          if contains(reached, reference.key.module) {
+          if reached.contains(reference.key.module) {
             uses = true
           }
         }
@@ -336,7 +414,7 @@ fn dependents(_files: PackageFiles, _changes: List[Change]) -> List[ModulePath] 
             WholeModule { module, .. } => module,
             Names { module, .. } => module,
           }
-          if contains(reached, used) {
+          if reached.contains(used) {
             uses = true
           }
         }
@@ -353,17 +431,17 @@ fn dependents(_files: PackageFiles, _changes: List[Change]) -> List[ModulePath] 
 
 /// What a definition is matched by in its module (SPEC.md 3.1): its name,
 /// or for an impl, which has none, its trait and target as written.
-fn definition_key(_definition: WrittenDefinition, _text: String) -> String {
-  if _definition.name != "" {
-    return _definition.name
+fn definition_key(definition: WrittenDefinition, text: String) -> String {
+  if definition.name != "" {
+    return definition.name
   }
-  mut end := _definition.position
-  while end < byte_len(_text) && Int(byte_at(_text, end)) != 123 {
+  mut end := definition.position
+  while end < text.byte_len() && Int(text.byte_at(end)) != 123 {
     end += 1
   }
   mut key := ""
-  for part in split(slice(_text, _definition.position, end), " ") {
-    for piece in split(part, "\n") {
+  for part in text.slice(from: definition.position, to: end).split(" ") {
+    for piece in part.split("\n") {
       key += piece
     }
   }
@@ -371,7 +449,7 @@ fn definition_key(_definition: WrittenDefinition, _text: String) -> String {
 }
 
 fn import_key(_import: WrittenImport) -> String {
-  join(_import.path, ".")
+  join(parts: _import.path, separator: ".")
 }
 
 /// A module as written with the definitions and imports given put in: each
@@ -379,65 +457,67 @@ fn import_key(_import: WrittenImport) -> String {
 /// removals are made. A removal of what the module does not have is an
 /// error.
 fn merged(
-  _earlier: WrittenModule,
-  _earlier_text: String,
-  _given: WrittenModule,
-  _given_text: String,
-  _removals: List[String],
+  earlier: WrittenModule,
+  earlier_text: String,
+  given: WrittenModule,
+  given_text: String,
+  removals: List[String],
 ) -> Result[WrittenModule, String] {
   mut imports: List[WrittenImport] = []
-  for imported in _earlier.imports {
+  for imported in earlier.imports {
     mut replaced := imported
-    for given in _given.imports {
-      if import_key(given) == import_key(imported) {
-        replaced = given
+    for given_ in given.imports {
+      if import_key(given_) == import_key(imported) {
+        replaced = given_
       }
     }
     mut imports.push(replaced)
   }
-  for given in _given.imports {
+  for given_ in given.imports {
     mut known := false
-    for imported in _earlier.imports {
-      if import_key(given) == import_key(imported) {
+    for imported in earlier.imports {
+      if import_key(given_) == import_key(imported) {
         known = true
       }
     }
     if !known {
-      mut imports.push(given)
+      mut imports.push(given_)
     }
   }
   mut definitions: List[WrittenDefinition] = []
-  for definition in _earlier.definitions {
+  for definition in earlier.definitions {
     mut replaced := definition
-    for given in _given.definitions {
-      if definition_key(given, _given_text) == definition_key(definition, _earlier_text) {
-        replaced = given
+    for given_ in given.definitions {
+      if definition_key(definition: given_, text: given_text)
+        == definition_key(definition, text: earlier_text) {
+        replaced = given_
       }
     }
     mut definitions.push(replaced)
   }
-  for given in _given.definitions {
+  for given_ in given.definitions {
     mut known := false
-    for definition in _earlier.definitions {
-      if definition_key(given, _given_text) == definition_key(definition, _earlier_text) {
+    for definition in earlier.definitions {
+      if definition_key(definition: given_, text: given_text)
+        == definition_key(definition, text: earlier_text) {
         known = true
       }
     }
     if !known {
-      mut definitions.push(given)
+      mut definitions.push(given_)
     }
   }
-  for removal in _removals {
-    if starts_with(removal, "use ") {
-      wanted := slice(removal, 4, byte_len(removal))
+  for removal in removals {
+    if removal.starts_with("use ") {
+      wanted := removal.slice(from: 4, to: removal.byte_len())
       mut left: List[WrittenImport] = []
       for imported in imports {
         if import_key(imported) != wanted {
           mut left.push(imported)
         }
       }
-      if len(left) == len(imports) {
-        return Err(f"no import `{wanted}` to remove")
+      if left.len() == imports.len() {
+        return f"no import `{wanted}` to remove"
       }
       imports = left
     } else {
@@ -447,40 +527,51 @@ fn merged(
           mut left.push(definition)
         }
       }
-      if len(left) == len(definitions) {
-        return Err(f"no definition `{removal}` to remove")
+      if left.len() == definitions.len() {
+        return f"no definition `{removal}` to remove"
       }
       definitions = left
     }
   }
-  doc := if len(_given.doc) > 0 {
-    _given.doc
+  doc := if given.doc.len() > 0 {
+    given.doc
   } else {
-    _earlier.doc
+    earlier.doc
   }
-  Ok(WrittenModule { doc, imports, definitions })
+  WrittenModule { doc, imports, definitions }
 }
 
 /// A problem at its place: in the text given for a changed module
 /// (`<input>`), in that module as it was, or in another module's text.
-fn placed_problem(_drafts: List[Draft], _sources: List[SourceModule], _problem: Problem) -> String {
-  for draft in _drafts {
-    if draft.path == _problem.module {
-      start := byte_len(draft.before) + 1
-      if _problem.position >= start {
-        place := line_column(draft.given, _problem.position - start)
-        return f"<input>:{place.line}:{place.column}: {_problem.message}"
+fn placed_problem(
+  drafts: List[Draft],
+  sources: List[SourceModule],
+  problem: Problem,
+) -> String {
+  for draft in drafts {
+    if draft.path == problem.module {
+      start := draft.before.byte_len() + 1
+      if problem.position >= start {
+        place := line_column(
+          text: draft.given,
+          position: problem.position - start,
+        )
+        return f"<input>:{place.line}:{place.column}: {problem.message}"
       }
-      place := line_column(draft.before, _problem.position)
-      return f"{dotted(draft.path)} (as it was):{place.line}:{place.column}: {_problem.message}"
+      place := line_column(text: draft.before, position: problem.position)
+      return f"{dotted(draft.path)} (as it was):{place.line}:{place.column}: {problem.message}"
     }
   }
-  for source in _sources {
-    if source.path == _problem.module {
-      return located(source, _problem.position, _problem.message)
+  for source in sources {
+    if source.path == problem.module {
+      return located(
+        module: source,
+        position: problem.position,
+        message: problem.message,
+      )
     }
   }
-  dotted(_problem.module) + ": " + _problem.message
+  dotted(problem.module) + ": " + problem.message
 }
 
 /// A text as a JSON string.
@@ -488,8 +579,8 @@ pub fn json_text(_text: String) -> String {
   mut out := "\""
   mut index := 0
   mut start := 0
-  while index < byte_len(_text) {
-    byte := Int(byte_at(_text, index))
+  while index < _text.byte_len() {
+    byte := Int(_text.byte_at(index))
     escape := if byte == 34 {
       "\\\""
     } else if byte == 92 {
@@ -504,12 +595,12 @@ pub fn json_text(_text: String) -> String {
       ""
     }
     if escape != "" {
-      out = out + slice(_text, start, index) + escape
+      out = out + _text.slice(from: start, to: index) + escape
       start = index + 1
     }
     index += 1
   }
-  out + slice(_text, start, byte_len(_text)) + "\""
+  out + _text.slice(from: start, to: _text.byte_len()) + "\""
 }
 
 /// Texts as a JSON array of strings.
@@ -518,14 +609,14 @@ pub fn json_list(_texts: List[String]) -> String {
   for text in _texts {
     mut parts.push(json_text(text))
   }
-  "[" + join(parts, ", ") + "]"
+  "[" + join(parts, separator: ", ") + "]"
 }
 
 /// Prints problems: each on standard error, or with `--json` as one object
 /// on standard output, with its file, line and column when it has them.
-pub fn say_problems(_messages: List[String], _json: Bool, cap console: Console) {
-  for message in _messages {
-    if _json {
+pub fn say_problems(messages: List[String], json: Bool, cap console: Console) {
+  for message in messages {
+    if json {
       console.print(json_problem(message))
     } else {
       console.print_error(message)
@@ -536,12 +627,12 @@ pub fn say_problems(_messages: List[String], _json: Bool, cap console: Console) 
 /// A problem written `file:line:column: message` as a JSON object of those
 /// four; any other as its message alone.
 pub fn json_problem(_message: String) -> String {
-  parts := split(_message, ":")
-  if len(parts) >= 4 && is_number(parts[1]) && is_number(parts[2]) {
-    start := byte_len(parts[0]) + byte_len(parts[1]) + byte_len(parts[2]) + 3
-    rest := slice(_message, start, byte_len(_message))
-    text := if starts_with(rest, " ") {
-      slice(rest, 1, byte_len(rest))
+  parts := _message.split(":")
+  if parts.len() >= 4 && is_number(parts[1]) && is_number(parts[2]) {
+    start := parts[0].byte_len() + parts[1].byte_len() + parts[2].byte_len() + 3
+    rest := _message.slice(from: start, to: _message.byte_len())
+    text := if rest.starts_with(" ") {
+      rest.slice(from: 1, to: rest.byte_len())
     } else {
       rest
     }
@@ -560,29 +651,35 @@ pub fn json_problem(_message: String) -> String {
 
 fn is_number(_text: String) -> Bool {
   mut index := 0
-  while index < byte_len(_text) {
-    byte := Int(byte_at(_text, index))
+  while index < _text.byte_len() {
+    byte := Int(_text.byte_at(index))
     if byte < 48 || byte > 57 {
       return false
     }
     index += 1
   }
-  byte_len(_text) > 0
+  _text.byte_len() > 0
 }
 
 /// Says what an edit wrote, or why it was refused; the exit code.
-pub fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bool, cap console: Console, cap disk: Files) -> Int {
-  match _result {
+pub fn report(
+  folder: String,
+  result: Result[Planned, List[String]],
+  json: Bool,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
+  match result {
     Ok(planned) => {
       mut written: List[String] = []
       for stored in planned.modules {
-        mut written.push(module_file(_folder, stored.path, cap disk))
+        mut written.push(module_file(folder, path: stored.path, cap disk))
       }
       mut again: List[String] = []
       for path in planned.checked_again {
         mut again.push(dotted(path))
       }
-      if _json {
+      if json {
         console.print(
           "{\"written\": "
             + json_list(written)
@@ -599,14 +696,14 @@ pub fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bo
         for place in planned.removed {
           console.print("removed " + place)
         }
-        if len(again) > 0 {
-          console.print("checked again: " + join(again, ", "))
+        if again.len() > 0 {
+          console.print("checked again: " + join(parts: again, separator: ", "))
         }
       }
       0
     },
     Err(messages) => {
-      say_problems(messages, _json, cap console)
+      say_problems(messages, json, cap console)
       1
     },
   }
@@ -615,10 +712,14 @@ pub fn report(_folder: String, _result: Result[Planned, List[String]], _json: Bo
 /// The seed new ids are drawn from: the one given (`--seed`, for tests and
 /// for builds that must give the same ids), else one drawn at random, so
 /// that two edits on two branches don't draw the same ids.
-pub fn seed_of(_given: Option[String], cap process: Process) -> String {
-  match _given {
-    Some(given) => given,
-    None => match process.run("od", ["-An", "-N8", "-tu8", "/dev/urandom"], "") {
+pub fn seed_of(given: Option[String], cap process: Process) -> String {
+  match given {
+    Some(given_) => given_,
+    None => match process.run(
+      program: "od",
+      arguments: ["-An", "-N8", "-tu8", "/dev/urandom"],
+      input: "",
+    ) {
       Ok(finished) => {
         drawn := trimmed(finished.output)
         if finished.code == 0 && drawn != "" {
@@ -635,14 +736,14 @@ pub fn seed_of(_given: Option[String], cap process: Process) -> String {
 /// A text without the spaces and newlines around it.
 fn trimmed(_text: String) -> String {
   mut start := 0
-  mut end := byte_len(_text)
-  while start < end && is_blank(Int(byte_at(_text, start))) {
+  mut end := _text.byte_len()
+  while start < end && is_blank(Int(_text.byte_at(start))) {
     start += 1
   }
-  while end > start && is_blank(Int(byte_at(_text, end - 1))) {
+  while end > start && is_blank(Int(_text.byte_at(end - 1))) {
     end -= 1
   }
-  slice(_text, start, end)
+  _text.slice(from: start, to: end)
 }
 
 fn is_blank(_byte: Int) -> Bool {
@@ -653,63 +754,73 @@ fn is_blank(_byte: Int) -> Bool {
 /// adds the definitions it gives in the module; with `--rm`, nothing is
 /// read and the names given are removed.
 pub fn run_edit(
-  _folder: String,
-  _name: Option[String],
-  _module: String,
-  _removals: List[String],
-  _seed: String,
-  _dependencies: List[Package],
-  _json: Bool,
+  folder: String,
+  name: Option[String],
+  module: String,
+  removals: List[String],
+  seed: String,
+  dependencies: List[Package],
+  json: Bool,
   cap console: Console,
   cap disk: Files,
   cap process: Process,
 ) -> Int {
-  files := read_files(_folder, _name, cap disk) except problem {
+  files := read_files(folder, name, cap disk) except problem {
     console.print_error(problem)
     return 1
   }
-  text := if len(_removals) > 0 {
+  text := if removals.len() > 0 {
     ""
   } else {
     disk.read("/dev/stdin") except problem {
-      console.print_error("next edit: the definitions are piped in: " + problem.message)
+      console.print_error(
+        "next edit: the definitions are piped in: " + problem.message,
+      )
       return 2
     }
   }
   change := Change {
-    module: ModulePath { package: files.name, path: split(_module, ".") },
+    module: ModulePath { package: files.name, path: module.split(".") },
     text,
-    removals: _removals,
+    removals,
   }
   done := edit_under_lock(
-    folder: _folder,
-    name: _name,
+    folder,
+    name,
     changes: [change],
-    dependencies: _dependencies,
-    seed: _seed,
+    dependencies,
+    seed,
     removing_text: false,
     cap disk,
     cap process,
   )
-  report(_folder, done, _json, cap console, cap disk)
+  report(folder, result: done, json, cap console, cap disk)
 }
 
 /// `next edit FOLDER MODULE [--rm NAME]… [--seed SEED] [--json] < text`.
-pub fn command(_options: Options, cap console: Console, cap disk: Files, cap process: Process) -> Int {
-  module := get(_options.extras, 0) or {
-    return mistaken(["next edit: which module? `next edit FOLDER MODULE < text`"], cap console)
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  module := options.extras.get(0) or {
+    return mistaken(
+      messages: ["next edit: which module? `next edit FOLDER MODULE < text`"],
+      cap console,
+    )
   }
-  around := load_around(_options, cap disk, cap process) except messages {
+  around := load_around(options, cap disk, cap process) except messages {
     return failed(messages, cap console)
   }
   run_edit(
-    _options.folder,
-    around.name,
+    folder: options.folder,
+    name: around.name,
     module,
-    _options.removals,
-    seed_of(_options.values.get("--seed"), cap process),
-    around.packages,
-    contains(_options.flags, "--json"),
+    removals: options.removals,
+    seed: seed_of(given: options.values.get("--seed"), cap process),
+    dependencies: around.packages,
+    json: options.flags.contains("--json"),
     cap console,
     cap disk,
     cap process,

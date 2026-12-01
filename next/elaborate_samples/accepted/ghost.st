@@ -2,16 +2,14 @@
 
 trait Ledger {
   ghost balances: List[Int]
-  ensures len(self.balances) >= old len(self.balances)
-
-  fn deposit(mut self, amount: Int)
-    ensures len(self.balances) == old len(self.balances) + 1
-  fn total(self) -> Int
-    ensures it >= 0 || len(self.balances) > 0
-
+  ensures self.balances.len() >= old self.balances.len()
   /// A ledger never loses an entry.
   law keeps(a: Self)
-    holds len(a.balances) >= 0
+    holds a.balances.len() >= 0
+  fn deposit(mut self, amount: Int)
+    ensures self.balances.len() == old self.balances.len() + 1
+  fn total(self) -> Int
+    ensures it >= 0 || self.balances.len() > 0
 }
 
 type Bank = { entries: List[Int] }
@@ -22,7 +20,7 @@ impl Ledger for Bank {
     mut self.entries.push(amount)
   }
   fn total(self) -> Int {
-    self.entries.fold(0, (sum, entry) -> sum + entry)
+    self.entries.fold(start: 0, combine: (sum, entry) -> sum + entry)
   }
 }
 
@@ -52,13 +50,13 @@ fn lend(mut counts: List[Int], index: Int) -> String {
 }
 
 law deposits_grow(ledger: Ledger)
-  holds len(ledger.balances) >= 0
+  holds ledger.balances.len() >= 0
 
 /// A ghost mock keeps what was deposited.
 test ghost_mock {
   mut ledger := mock Ledger with Ghost
   mut ledger.deposit(amount: 3)
-  assert len(ledger.balances) >= 0
+  assert ledger.balances.len() >= 0
   other := mock Ledger with Generated
   assert other.total() >= 0 || true
 }

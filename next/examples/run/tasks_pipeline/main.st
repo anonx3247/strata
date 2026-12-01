@@ -1,6 +1,6 @@
 //! A pipeline of three tasks over two channels, each ended by the close of its sender (SPEC.md 9.3): words go in, their lengths come out, and the last stage adds them up.
 
-use std.io.{Console}
+use std.io.Console
 
 fn produce(words: List[String], out: Sender[String]) {
   for word in words {
@@ -16,7 +16,7 @@ fn measure(texts: Receiver[String], out: Sender[(String, Int)]) {
 
 fn main(cap console: Console) {
   words := ["a", "pipeline", "of", "three", "tasks"]
-  total := scope {
+  total: Int = scope {
     (word_tx, word_rx) := channel()
     (size_tx, size_rx) := channel(capacity: 2)
     spawn produce(words, out: word_tx)

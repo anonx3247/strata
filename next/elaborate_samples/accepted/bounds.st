@@ -42,7 +42,7 @@ impl[T: Priced] Priced for Box[T] {
 
 impl[T: Priced] Priced for List[T] {
   fn price(self) -> Int {
-    self.fold(0, (sum, item) -> sum + item.price())
+    self.fold(start: 0, combine: (sum, item) -> sum + item.price())
   }
 }
 
@@ -68,11 +68,11 @@ fn described[T: Priced + Labelled](item: T) -> String {
   f"{item.label()} costs {item.price()}"
 }
 
-fn same[T: Eq](left: T, right: T) -> Bool {
+fn same[T: Eq](left, right: T) -> Bool {
   left == right
 }
 
-fn sum_of[T: Add](left: T, right: T) -> T {
+fn sum_of[T: Add](left, right: T) -> T {
   left + right
 }
 
@@ -89,10 +89,10 @@ fn uses() -> Int {
   if same(left: "a", right: "b") && same(left: item, right: item) {
     all += invoice.total
   }
-  all + byte_len(described(item)) + byte_len(shown(value: 4))
+  all + described(item).byte_len() + shown(value: 4).byte_len()
 }
 
 /// Something with the same price costs as much.
-law price_agrees[T: Priced + Eq](a: T, b: T)
+law price_agrees[T: Priced + Eq](a, b: T)
   requires a == b
   holds a.price() == b.price()
