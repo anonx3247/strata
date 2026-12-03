@@ -355,6 +355,53 @@ fn start_cache(s: Scope) -> Cache {
 - Cost: one message hop per access on the green scheduler; batched requests or snapshots where that is too much. (user asked for the sketch, 2026-11-27; REBUILD.md L3)
 ## Tools
 
+### Structure-aware views and automatic generalization (user, 2026-12-01)
+Code that is the same shape copied over and over costs a reader time, and agents in particular write it without building the abstraction above it. Example: `map_statement`, one arm per member of `Statement`, each applying `through`, `through_all`, `through_optional` or `through_pattern` by field type, with one arm (`Calc`) that differs; and three `through_X_identity` laws that are one law and one proof over `(X, T)`.
+- **Finding the shape: anti-unification.** Sibling nodes (a `match`'s arms, a module's definitions, a block's statements) are hashed with names, literals and keys left out. Siblings whose hashes are equal or close give a template with holes, plus what fills each hole per instance. This runs on stored trees, comparing node tags and keys, never text.
+- **Generalize, in this order** (`strata fix --generalize`, offered from **two** alike instances; also suggested by `check`):
+  1. **a generic** with a bound, when the shape is the same over different types (the three laws become `law through_identity[T: Children](…)`, proven once). Easiest to reason about, so suggested first;
+  2. **a derive**, when the holes are a function of each member's or field's type (`map_statement` is `derive Children for Statement`). The derive's `comptime fn derived(T: Type) -> Impl` walks `T.members` and their `fields`. A method that has a usual implementation should have a derive for it;
+  3. **data and a loop**, when the holes are arbitrary constants (a table of codes and messages);
+  4. otherwise nothing: the view folds it.
+- **Safe by construction.** `fix` expands the suggested generic or `comptime` code and offers the rewrite only if the result is the stored tree again, exceptions kept as written. Behaviour can't change, and no proof is needed. It is shown as a diff and never applied on its own. Running it after an agent's work is automatic refactoring: the copies collapse into the abstraction it didn't write.
+- **Derive with exceptions.** `derive Children for Statement { Calc { first, steps } => … }`: the derive fills in the members not written by hand. (Alternative: a hook method the derive calls.)
+- **Exceptions stay visible.** Every abstraction hides its exceptions behind a promise, so bugs wait in them until someone inspects all the cases. To answer this, the tools mark where a call reaches something unusual: a call whose impl isn't the derived or usual one (`Calc`'s hand-written case, an impl that overrides a default, an impl unlike the other impls of its trait) is coloured differently. A reader sees "this one is different", and looks into it or moves on. `view` on a derive lists its exceptions; `refs` on a method can filter to unusual impls.
+- **Folded views** for code that shouldn't be generated (tests, proofs that only look alike, one-off code): `view` shows a group once, as its template plus a table of the fillings, with the outlier written in full; a reader setting `fold_similar`, `--unfold` to see the code as stored. **Diffs** fold by default: the same edit to 12 arms is shown once, as the before and after template, with the arms that differ in full.
+- **Writing through the template**: `edit` on a folded view changes the template, so every instance gets the change, in one `edit`.
+- Laws to keep: `unfold(fold(t)) == t`; an edit to the template equals the same edit to each instance; a `--generalize` rewrite expands back to the stored tree.
+- Open:
+  - the threshold for a group (how much of each member the template must cover);
+  - siblings only, or across modules (closer to a search);
+  - how the unusual mark shows outside a terminal (`--json`, the editor).
+
+### Working on code: editor sessions, a canvas, and todos on nodes (user, 2026-12-01)
+- **Edit sessions with a language server.** `edit --editor` writes its text to a session folder (`.strata/edit/`), with each file's source map: text range → `NodeKey`, and the hashes it was printed at.
+  - A `strata lsp` reads these files. Go to definition prints the target's module into the session and jumps there. Hover shows the type, contracts, docs and verdict.
+  - Diagnostics run `edit`'s path in memory as you type. Semantic tokens carry the "unusual impl" colour, and inlay hints show inferred types.
+  - Code actions work on the subtree under a selection: generalize, rename by id, fill a hole, expand a derive, move, verify. An action that doesn't check leaves the buffer as it was.
+  - Saving goes through `edit`, all or nothing. A definition changed underneath since it was printed is merged node by node, as `merge-file` does, and a conflict becomes a hole.
+- **A canvas for the person, not a shared workspace.** The agent edits as it does now, mostly out of sight, since most of its edits are details the person doesn't care about. The canvas shows what is relevant to the person, as slices:
+  - heuristics by default: what a definition refers to and what refers to it, top-level entry points with their call trees folded, and the structure-aware folding above;
+  - plus what the agent is taught to bring up: a new trait, a changed signature, a law it can't prove;
+  - plus what the person pins.
+
+  - **automatically, from the agent's own words**, with no work by the agent. A name in backticks or a code example in its messages is matched against the definitions in scope, ranked first among those it changed in this session. Each match is drawn on the canvas as the message appears: "I changed `foo`" brings up `foo`, with its change.
+
+  **A timeline.** The canvas keeps every state it showed, each tied to the message or change that caused it, so the person can step back to what it showed earlier and forward to now.
+
+  It updates live from the stored hashes. Nodes in view blip when they change, and changes out of view gather in a short list. A tour is a sequence of slices. The person can type in it, rename and run actions, all through `edit`.
+- **Todos on nodes, like holes.** A request about a piece of code is a todo attached to its node: "prove this", "rename to `withdraw`", "take a `Duration` here", "implement".
+  - **Where they come from:** written in the canvas or the editor on a selection, or made by the agent from a spoken or typed message ("prove these three, rename that"), each placed on the node it is about.
+  - **What's in one:** its text, who asked, and a kind where one fits (`prove`, `implement`, `rename`, or free text).
+  - **Anchored to a `NodeKey`**, so it survives edits and renames. It sits in its own table beside `comments`, outside every hash.
+  - **In text** it prints as a marked comment above its node, so writing one in the editor adds it.
+  - **`strata todos`**, like `strata holes`, lists them with their node's goal and context. An agent works through them, alone or by subagents: `prove` climbs the ladder (`auto` first, then a subagent writing the proof) and pings when done.
+  - **When one is done**, it is removed by the change that does it, so git's history shows what each request became. The canvas shows open todos on their nodes and marks the ones done since the person last looked.
+- **Todos are committed** (user): they reach whichever agent or person picks up the work, and the open list is part of the project's state, as holes are.
+- Open:
+  - how an agent learns what the person wants on the canvas (notes in the project? rules learned from what the person pins?);
+  - the first experiment: `strata serve` showing one module's slice with todos, `implement` and `prove`, and blips.
+
 ### Release proof certificates (user, 2026-11-30)
 A release ships its executable with a proof certificate bound to it: the hash of the code each proof is about, the hash of the executable built from that code, and for each check its evidence, not a "proven" flag: the kernel's proof term, the static step (run again), or Z3's unsat core replayed. Anyone checks a release by recomputing the hashes and checking the evidence again with the trusted kernel, so a certificate edited by hand or by an agent fails, with no signing key to protect. It matters because a proven check has no runtime check in the build: a forged verdict would remove one from shipped code. Undecided: how Z3 verdicts are carried (unsat-core replay, or through the kernel), and that the build is reproducible enough for the executable's hash to be checked.
 
