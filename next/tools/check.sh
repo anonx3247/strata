@@ -39,7 +39,10 @@
 # `store` reads every module of core, std and the compiler again (minutes):
 # it is not among the parts run when none is named; run `check.sh store` at
 # a level's milestone.
-# A name given runs that part only: check, packages, examples, kernel, tests, store, merge. Heavy commands
+#   integration  `next test --integration` on the same: the plain tests and
+#                the integration tests, whose capabilities are the real
+#                ones (they read the samples, write files, run programs)
+# A name given runs that part only: check, packages, examples, fix, kernel, tests, integration, store, merge. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
 set -u
@@ -59,7 +62,8 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples fix kernel tests merge}
+parts=${*:-check packages examples fix kernel tests integration merge}
+integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
@@ -157,7 +161,7 @@ packages() {
 }
 
 # next/examples/holes: `next holes` prints its expected.txt, `next doc` of
-# `total` its expected-doc.txt, and `build` and
+# `total` runs (what it gives is a test of command_doc), and `build` and
 # `test` refuse the program, naming a hole it reaches.
 holes() {
   local folder="$root/next/examples/holes" out="$root/next/target/holes" bad=0
@@ -168,7 +172,6 @@ holes() {
     echo "build accepts a program that reaches a hole"; bad=1
   fi
   "$next" doc "$folder" total > "$out/doc.txt" 2>&1 || bad=1
-  diff -u "$folder/expected-doc.txt" "$out/doc.txt" || bad=1
   grep -q 'reaches the hole `?taxed`' "$out/build.txt" || { echo "build does not name the hole"; cat "$out/build.txt"; bad=1; }
   if (cd "$folder" && "$next" test . --core "$core" --std "$std" --runtime "$runtime" -o "$out/tests" > "$out/test.txt" 2>&1); then
     echo "test accepts tests that reach a hole"; bad=1
@@ -183,7 +186,7 @@ holes() {
 tests() {
   local folder=$1 expected=${2:-} code
   mkdir -p "$folder/.next"
-  (cd "$folder" && run "$cap" 900 "$next" test . --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
+  (cd "$folder" && run "$cap" 900 "$next" test . ${integration:+--integration} --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
   code=$?
   if [ -n "$expected" ]; then
     # a failed test's own output (a panic and where it was) is left out
@@ -323,12 +326,20 @@ for part in $parts; do
         step "test the example $(basename "$folder")" tests "$folder" "$expected"
       done
       step "test compiler-next" tests "$root/next/compiler-next" ;;
+    integration)
+      integration=1
+      for expected in "$root"/next/examples/run/*/expected-integration-tests.txt; do
+        folder=$(dirname "$expected")
+        step "integration tests of the example $(basename "$folder")" tests "$folder" "$expected"
+      done
+      step "integration tests of compiler-next" tests "$root/next/compiler-next"
+      integration= ;;
     store)
       step "the compiler from its module files" stored ;;
     merge)
       step "git merges module files" git_merge
       step "check after a merge reads stale modules again" git_stale ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, fix, kernel, tests, store, merge)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, fix, kernel, tests, integration, store, merge)"; exit 2 ;;
   esac
 done
 exit $failed

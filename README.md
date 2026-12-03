@@ -41,6 +41,8 @@ $ strata --file examples/math.strata verify
 
 ## Try it
 
+Not ready to install Strata? Read the programs in [`examples/`](examples/) first. Each example has a `.st` text version next to its `.strata` file (for example [`examples/math.st`](examples/math.st)), so you can read it in any editor or on GitHub.
+
 On macOS (Apple silicon), install the latest release into `~/.strata`. The release includes LLVM, the runtime, std and Z3, so nothing else is needed.
 
 ```sh
