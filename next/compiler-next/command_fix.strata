@@ -1,0 +1,58 @@
+//! `fix`: every module of a package written as its canonical text (SPEC.md
+//! 2.10).
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use loading.load_package
+use print.print_module
+use print_scope.default_settings
+use command_line.{Options, load_around, failed}
+
+/// `next fix FOLDER`: each module's file holds its printed text.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
+  }
+  loaded := load_package(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    cap disk,
+  ) except messages { return failed(messages, cap console) }
+  program := around.packages + [loaded.package]
+  mut written := 0
+  for file in loaded.files.stored {
+    for member in loaded.package.modules {
+      if member.path == file.stored.path {
+        text := print_module(
+          module: member,
+          program,
+          settings: default_settings(),
+        )
+        match disk.write(path: file.file + ".new", text) {
+          Ok(_) => (),
+          Err(problem) => return failed(
+            messages: [file.file + ": " + problem.message],
+            cap console,
+          ),
+        }
+        match disk.rename(from: file.file + ".new", to: file.file) {
+          Ok(_) => (),
+          Err(problem) => return failed(
+            messages: [file.file + ": " + problem.message],
+            cap console,
+          ),
+        }
+        written += 1
+      }
+    }
+  }
+  console.print(f"{written} modules of {loaded.package.name} written as text")
+  0
+}
