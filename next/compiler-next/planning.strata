@@ -57,10 +57,11 @@ pub type Planned = {
 /// A module's canonical text (SPEC.md 2.10).
 pub type Printed = { pub module: ModulePath, pub text: String }
 
-/// A module being changed: where its text as it is now ends in the text
-/// read (the text given comes after), and both texts.
+/// A module being changed: its file, where its text as it is now ends in
+/// the text read (the text given comes after), and both texts.
 type Draft = {
   path: ModulePath,
+  file: String,
   before: String,
   given: String,
   was_stored: Bool,
@@ -319,7 +320,7 @@ fn placed_problem(
         return f"<input>:{place.line}:{place.column}: {problem.message}"
       }
       place := line_column(text: draft.before, position: problem.position)
-      return f"{dotted(draft.path)} (as it was):{place.line}:{place.column}: {problem.message}"
+      return f"{draft.file}:{place.line}:{place.column}: {problem.message}"
     }
   }
   for source in sources {
@@ -463,6 +464,7 @@ fn plan_with(
     mut drafts.push(
       Draft {
         path: change.module,
+        file: file_name,
         before,
         given: change.text,
         was_stored,

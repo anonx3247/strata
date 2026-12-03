@@ -289,7 +289,13 @@ test the_round_trip_laws_hold_under_the_short_notations_raw_strings_and_a_narrow
 
 /// the round-trip laws hold with every type written
 test the_round_trip_laws_hold_with_every_type_written {
-  settings := Settings { ...default_settings(), types: true }
+  settings := Settings {
+    ...default_settings(),
+    short_option: false,
+    short_list: false,
+    short_result: false,
+    types: true,
+  }
   mut failures := folder_failures_under(
     folder: "../examples/print",
     only_read: false,

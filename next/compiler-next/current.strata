@@ -12,6 +12,7 @@ use store.{
   FileText,
   read_files,
   write_cache,
+  cache_file,
   write_texts,
   digest_of,
 }
@@ -32,7 +33,8 @@ type Cache = { file: String, stored: StoredModule, text: String }
 
 /// The package in `folder` as its text is now, against its dependencies.
 /// With `reprint`, a module whose text is not canonical is written as the
-/// printer writes it; without, it is read as it is and has no cache file.
+/// printer writes it; without, it is read as it is and is left with no
+/// cache file.
 pub fn load_current(
   folder: String,
   name: String?,
@@ -130,6 +132,8 @@ fn write_caches(
           text = printed.text
         } else {
           canonical = false
+          // the tree its old cache holds is of another text
+          _ := disk.remove(cache_file(root: files.folder, file))
         }
       }
     }

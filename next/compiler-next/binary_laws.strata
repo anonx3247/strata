@@ -198,8 +198,8 @@ fn mark_tags(mut seen: []Bool, node: Node) {
   }
 }
 
-/// an empty module is 52 bytes
-test an_empty_module_is_52_bytes {
+/// an empty module is 84 bytes
+test an_empty_module_is_84_bytes {
   empty := StoredModule {
     path: sample_path(),
     module: Module {
@@ -225,7 +225,7 @@ test an_empty_module_is_52_bytes {
       65,
       2,
       0,
-      46,
+      78,
       0,
       0,
       0,
@@ -233,7 +233,7 @@ test an_empty_module_is_52_bytes {
       0,
       0,
       0,
-      48,
+      80,
       0,
       0,
       0,
@@ -241,7 +241,7 @@ test an_empty_module_is_52_bytes {
       0,
       0,
       0,
-      50,
+      82,
       0,
       0,
       0,
@@ -249,7 +249,39 @@ test an_empty_module_is_52_bytes {
       0,
       0,
       0,
-      51,
+      83,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
       0,
       0,
       0,
@@ -724,9 +756,9 @@ test a_constants_file_byte_by_byte {
   assert decode_file(bytes, path: sample_path()) == Ok(stored)
   hashes := entry_hashes(own: sample_path(), definition: greeting)
   mut expected: []Byte = [83, 84, 82, 65, 84, 65, 2, 0]
-  // the four offsets: interfaces at 124, bodies at 145, constants at 149, the texts' constants at 208
+  // the four offsets: interfaces at 156, bodies at 177, constants at 181, the texts' constants at 240
   expected += [
-    124,
+    156,
     0,
     0,
     0,
@@ -734,7 +766,7 @@ test a_constants_file_byte_by_byte {
     0,
     0,
     0,
-    145,
+    177,
     0,
     0,
     0,
@@ -742,7 +774,7 @@ test a_constants_file_byte_by_byte {
     0,
     0,
     0,
-    149,
+    181,
     0,
     0,
     0,
@@ -750,7 +782,7 @@ test a_constants_file_byte_by_byte {
     0,
     0,
     0,
-    208,
+    240,
     0,
     0,
     0,
@@ -759,6 +791,10 @@ test a_constants_file_byte_by_byte {
     0,
     0,
   ]
+  // the text's SHA-256: 0 until the file is written as a cache
+  for _ in 0..32 {
+    mut expected.push(0)
+  }
   // header: no doc, no import; modules: core (constant 0, no path)
   expected += [0, 0, 1, 0, 0]
   // declared: id 5, named by constant 1, its own owner
@@ -779,30 +815,30 @@ test a_constants_file_byte_by_byte {
   expected += [1, 0, 3, 20, 1, 2, 18, 2, 4, 8, 1, 0]
   // bodies: no further type; one part: no type of its own, no body
   expected += [0, 1, 0, 0]
-  // constants: six, their offsets from 174, then each
+  // constants: six, their offsets from 206, then each
   expected += [
     6,
-    174,
+    206,
     0,
     0,
     0,
-    180,
+    212,
     0,
     0,
     0,
-    190,
+    222,
     0,
     0,
     0,
-    196,
+    228,
     0,
     0,
     0,
-    204,
+    236,
     0,
     0,
     0,
-    208,
+    240,
     0,
     0,
     0,

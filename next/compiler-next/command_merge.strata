@@ -97,9 +97,12 @@ pub fn merged_text(base, ours, theirs: String) -> String? {
   from := cut(base)?
   left := cut(ours)?
   right := cut(theirs)?
-  head := joined(base: from.head, ours: left.head, theirs: right.head)?
+  head := joined(base: from.head, ours: left.head, theirs: right.head)
+  if !head.joins {
+    return None
+  }
   mut parts: []String = []
-  match head {
+  match head.text {
     Some(text) => if text != "" {
       mut parts.push(text)
     },
@@ -111,8 +114,11 @@ pub fn merged_text(base, ours, theirs: String) -> String? {
       base: text_of(units: from.units, key: unit.key),
       ours: unit.text,
       theirs: text_of(units: right.units, key: unit.key),
-    )?
-    match kept {
+    )
+    if !kept.joins {
+      return None
+    }
+    match kept.text {
       Some(text) => mut parts.push(text),
       None => (),
     }
@@ -124,8 +130,11 @@ pub fn merged_text(base, ours, theirs: String) -> String? {
         base: text_of(units: from.units, key: unit.key),
         ours: None,
         theirs: unit.text,
-      )?
-      match kept {
+      )
+      if !kept.joins {
+        return None
+      }
+      match kept.text {
         Some(text) => mut parts.push(text),
         None => (),
       }
@@ -134,18 +143,22 @@ pub fn merged_text(base, ours, theirs: String) -> String? {
   join(parts, separator: "\n\n") + "\n"
 }
 
+/// What three versions of a text join to: whether they join, and the text,
+/// none when the merge holds none.
+type Joined = { joins: Bool, text: String? }
+
 /// One text of three versions, each there or not: the side that differs
-/// from the base, either when they agree. `None` when both differ from the
-/// base in two ways; `Some(None)` when the merge holds no text.
-fn joined(base, ours, theirs: String?) -> String?? {
+/// from the base, either when they agree; no join when both differ from the
+/// base in two ways.
+fn joined(base, ours, theirs: String?) -> Joined {
   if ours == theirs {
-    ours
+    Joined { joins: true, text: ours }
   } else if ours == base {
-    theirs
+    Joined { joins: true, text: theirs }
   } else if theirs == base {
-    ours
+    Joined { joins: true, text: ours }
   } else {
-    None
+    Joined { joins: false, text: None }
   }
 }
 
@@ -284,7 +297,8 @@ test definitions_merge_by_name {
   assert merged_text(base, ours, theirs: base) == Some(ours)
   assert merged_text(base, ours: base, theirs) == Some(theirs)
   assert merged_text(base, ours, theirs) == Some(both)
-  assert merged_text(base: ours, ours: base, theirs: both) == None
+  other := "use a.b\n\n/// One.\nfn one() -> Int {\n  7\n}\n\nfn two() -> Int {\n  2\n}\n"
+  assert merged_text(base, ours, theirs: other) == None
   assert merged_text(base: both, ours, theirs: both)
     == Some(
       "use a.b\n\n/// One.\nfn one() -> Int {\n  10\n}\n\nfn two() -> Int {\n  2\n}\n",

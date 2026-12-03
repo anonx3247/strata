@@ -937,19 +937,19 @@ test types_records_sums_with_shared_fields_refinements {
     local_names: Dict {},
   )
   assert printed(module)
-    == "pub type Point = { x: s64 = 0, pub y: s64 }\n\ntype Shape =\n  | Circle { r: s64 }\n  | Square\n  with { id: s64 }\n\ndistinct type Positive = s64 where it > 0\n\ntype Maybe = Option[List[s64]]\n"
-  short := Settings {
+    == "pub type Point = { x: s64 = 0, pub y: s64 }\n\ntype Shape =\n  | Circle { r: s64 }\n  | Square\n  with { id: s64 }\n\ndistinct type Positive = s64 where it > 0\n\ntype Maybe = ([]s64)?\n"
+  long := Settings {
     ...default_settings(),
-    short_option: true,
-    short_list: true,
+    short_option: false,
+    short_list: false,
   }
   assert print_definition(
     module,
     program: [small_core()],
-    settings: short,
+    settings: long,
     definition: optional,
   )
-    == "type Maybe = ([]s64)?"
+    == "type Maybe = Option[List[s64]]"
 }
 
 /// statements: bindings, compound assignment, loop
