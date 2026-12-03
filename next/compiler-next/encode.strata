@@ -222,6 +222,9 @@ pub fn encode_buffer(
   put_offset(out: mut file, offset: bodies_start, width: 8)
   put_offset(out: mut file, offset: constants_start, width: 8)
   put_offset(out: mut file, offset: texts_start, width: 8)
+  for _ in 0..32 {
+    mut file.push(0)
+  }
   write_all(out: mut file, part: header)
   write_all(out: mut file, part: interfaces)
   write_all(out: mut file, part: of_bodies)
@@ -483,10 +486,11 @@ fn put_lines(mut writer: Writer, all: []NodeLines) {
   }
 }
 
-/// The length of the file's start: the magic, the version, the kind and
-/// the four offsets.
+/// The length of the file's start: the magic, the version, the kind, the
+/// four offsets and the 32 bytes for the SHA-256 of the module's text, which
+/// are 0 until the file is written as a cache.
 pub fn preamble_length() -> Int {
-  40
+  72
 }
 
 /// Writes an offset in `width` bytes; 0 for one below 0, which no file has.

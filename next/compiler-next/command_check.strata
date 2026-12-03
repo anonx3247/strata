@@ -1,9 +1,8 @@
-//! `check` (SPEC.md 14.4 and 4.7): a package's text modules are elaborated;
-//! a stored module stands as it was checked when it was written, unless
-//! one of its definitions' stamps is no more the hash of what it relied
-//! on: then the module is read again from its text and checked.
-//! `--full` does that for every stored module, and compares each entry's
-//! hashes with its definition's.
+//! `check` (SPEC.md 14.4, 2.10 and 4.7): a package is read as its text is
+//! now: a module whose text changed, or whose stamps no longer hold, is
+//! read again from its text and checked; a module file that is not
+//! canonical is refused. `--full` reads every module again and compares
+//! each with its cache.
 
 use std.io.Console
 use std.fs.Files
@@ -12,59 +11,13 @@ use tree.{ModulePath, Module}
 use program.Package
 use hashes.module_hashes
 use store.{PackageFiles, read_files}
-use loading.{Loaded, load_files, stamps_over, trust_entries, checks_of}
-use merge.conflicts_of
-use command_edit.{plan, say_problems, json_text}
+use loading.load_files
+use current.load_current
+use planning.plan
+use command_edit.{say_problems, json_text}
 use command_line.{Options, load_around, failed}
 use file_layout.module_ids
 use renumber.is_derived
-use decode.decode_file
-
-/// The stored modules to check again: those with a definition whose stamp
-/// differs from the hash of its dependencies' interface hashes now.
-pub fn stale_modules(
-  files: PackageFiles,
-  loaded: Loaded,
-  dependencies: []Package,
-) -> []ModulePath {
-  mut stamps := stamps_over(dependencies + [loaded.package])
-  mut stored: []ModulePath = []
-  for file in files.stored {
-    mut stored.push(file.stored.path)
-  }
-  trust_entries(mut stamps, files, unchanged: stored)
-  mut stale: []ModulePath = []
-  for file in files.stored {
-    for member in loaded.package.modules {
-      if member.path == file.stored.path {
-        if checks_of(mut stamps, member) != file.stored.checks {
-          mut stale.push(member.path)
-        }
-      }
-    }
-  }
-  stale
-}
-
-/// Whether a stored module has a stamp that no longer holds.
-pub fn stamps_differ(
-  files: PackageFiles,
-  loaded: Loaded,
-  dependencies: []Package,
-  module: ModulePath,
-) -> Bool {
-  mut stamps := stamps_over(dependencies + [loaded.package])
-  for file in files.stored {
-    if file.stored.path == module {
-      for member in loaded.package.modules {
-        if member.path == module {
-          return checks_of(mut stamps, member) != file.stored.checks
-        }
-      }
-    }
-  }
-  false
-}
 
 /// What differs between a module as held and as read again from its text:
 /// its tables, and each definition by name.
@@ -127,32 +80,25 @@ fn first_difference(held, read: String) -> String {
     + "`"
 }
 
+/// Checks a package read as its text is now: no cached module refers to
+/// an id its module doesn't hold; with `full`, every cached module is read
+/// again from its text and must be the tree its cache holds. Gives the
+/// number of modules read again.
 pub fn check_package(
   files: PackageFiles,
   dependencies: []Package,
   full: Bool,
 ) -> Int ! []String {
   loaded := load_files(files, dependencies)!
-  mut problems: []String = []
-  for file in files.stored {
-    for name in conflicts_of(file.stored.module) {
-      mut problems.push(
-        f"{file.file}: `{name}` is a conflict, changed on both sides of a merge: `next view` shows both, and an edit that gives `{name}` resolves it",
-      )
-    }
-  }
-  for line in dangling_references(
+  mut problems := dangling_references(
     files,
     program: dependencies + [loaded.package],
-  ) {
-    mut problems.push(line)
-  }
+  )
   if problems.len() > 0 {
     return problems
   }
-  mut again := stale_modules(files, loaded, dependencies)
+  mut again: []ModulePath = []
   if full {
-    again = []
     for file in files.stored {
       mut again.push(file.stored.path)
       if file.hashes
@@ -161,21 +107,22 @@ pub fn check_package(
           definitions: file.stored.module.definitions,
         ) {
         mut problems.push(
-          file.file + ": the hashes its entries hold are not its definitions'",
+          file.file
+            + ": the hashes its cache's entries hold are not its definitions'",
         )
       }
     }
   }
   if again.len() > 0 {
     match plan(files, changes: [], also: again, dependencies, seed: "") {
-      Ok(planned) => if full {
+      Ok(planned) => {
         for stored in planned.modules {
           for file in files.stored {
             if file.stored.path == stored.path
               && file.stored.module != stored.module {
               mut problems.push(
                 file.file
-                  + ": its text read again is not the tree it holds: "
+                  + ": its text read again is not the tree its cache holds: "
                   + join(
                     parts: differences(
                       held: file.stored.module,
@@ -202,7 +149,8 @@ pub fn check_package(
 }
 
 /// `next check FOLDER [--full]`: prints each problem at its place; the
-/// exit code is 1 when there is one.
+/// exit code is 1 when there is one. A module file that is not canonical
+/// (SPEC.md 2.10) is one.
 pub fn run_check(
   folder: String,
   name: String?,
@@ -211,44 +159,50 @@ pub fn run_check(
   cap console: Console,
   cap disk: Files,
 ) -> Int {
-  files := read_files(folder, name, cap disk) except problem {
+  before := read_files(folder, name, cap disk) except problem {
     say_problems(messages: [problem], json, cap console)
     return 1
   }
-  if full {
-    // a file is in its one form (SPEC.md 4.11): written again, it is the
-    // same bytes. Loading reads each file once and does not ask this.
-    mut unformed: []String = []
-    for file in files.stored {
-      given := disk.read_bytes(file.file) except []
-      mut bytes: []Int = []
-      for byte in given {
-        mut bytes.push(Int(byte))
-      }
-      match decode_file(bytes, path: file.stored.path) {
-        Ok(_) => (),
-        Err(problem) => mut unformed.push(
-          f"{file.file}: byte {problem.position}: {problem.message}",
-        ),
-      }
-    }
-    if unformed.len() > 0 {
-      say_problems(messages: unformed, json, cap console)
-      return 1
+  mut read_again := before.texts.len()
+  for file in before.stored {
+    if !file.fresh {
+      read_again += 1
     }
   }
+  current := load_current(
+    folder,
+    name,
+    dependencies,
+    reprint: false,
+    cap disk,
+  ) except problems {
+    say_problems(messages: problems, json, cap console)
+    return 1
+  }
+  if current.reprinted.len() > 0 {
+    mut messages: []String = []
+    for module in current.reprinted {
+      mut messages.push(
+        f"{module.file}: not in canonical form: `next fix {folder}` reprints it",
+      )
+    }
+    say_problems(messages, json, cap console)
+    return 1
+  }
+  files := current.loaded.files
   match check_package(files, dependencies, full) {
     Ok(again) => {
+      checked := again.max(read_again)
       if json {
         console.print(
           "{\"package\": "
             + json_text(files.name)
-            + f", \"modules\": {files.stored.len() + files.texts.len()}, \"stored\": {files.stored.len()}, \"checked_again\": {again}"
+            + f", \"modules\": {files.stored.len() + files.texts.len()}, \"cached\": {files.stored.len()}, \"checked_again\": {checked}"
             + "}",
         )
-      } else if files.stored.len() > 0 {
+      } else {
         console.print(
-          f"ok: {files.stored.len() + files.texts.len()} modules, {files.stored.len()} stored, {again} checked again",
+          f"ok: {files.stored.len() + files.texts.len()} modules, {checked} read again from text",
         )
       }
       0

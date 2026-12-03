@@ -1,0 +1,147 @@
+//! The SHA-256 of a module's text (SPEC.md 4.2), in 32-bit machine words.
+
+use sha256.round_constants
+
+/// The 32 bytes of the SHA-256 digest of a file's bytes.
+pub fn text_digest(_bytes: []u8) -> []Int {
+  mut constants: []u32 = []
+  for constant in round_constants() {
+    mut constants.push(word(constant))
+  }
+  total := ((_bytes.len() + 8) / 64 + 1) * 64
+  mut state: []u32 = [
+    1779033703,
+    3144134277,
+    1013904242,
+    2773480762,
+    1359893119,
+    2600822924,
+    528734635,
+    1541459225,
+  ]
+  mut offset := 0
+  while offset < total {
+    state = compressed(state, constants, message: _bytes, total, offset)
+    offset += 64
+  }
+  mut digest: []Int = []
+  for part in state {
+    value := Int(part)
+    mut digest.push(value / 16777216)
+    mut digest.push(value / 65536 % 256)
+    mut digest.push(value / 256 % 256)
+    mut digest.push(value % 256)
+  }
+  digest
+}
+
+/// A whole number below 2^32 as a machine word, 0 for any other.
+fn word(_value: Int) -> u32 {
+  match u32(_value) {
+    Ok(small) => small,
+    Err(_) => 0,
+  }
+}
+
+/// The state after the 64-byte block at `offset` of the padded message.
+fn compressed(
+  state, constants: []u32,
+  message: []u8,
+  total, offset: Int,
+) -> []u32 {
+  mut schedule: []u32 = []
+  mut index := 0
+  while index < 16 {
+    at := offset + 4 * index
+    mut schedule.push(
+      padded(message, total, index: at) << 24
+        | padded(message, total, index: at + 1) << 16
+        | padded(message, total, index: at + 2) << 8
+        | padded(message, total, index: at + 3),
+    )
+    index += 1
+  }
+  while index < 64 {
+    early := schedule.get(index - 15) or 0
+    late := schedule.get(index - 2) or 0
+    low := turned(word: early, count: 7)
+      ^ turned(word: early, count: 18)
+      ^ early >> 3
+    high := turned(word: late, count: 17)
+      ^ turned(word: late, count: 19)
+      ^ late >> 10
+    next := (schedule.get(index - 16) or 0).wrapping_add(low).wrapping_add(
+      schedule.get(index - 7) or 0,
+    ).wrapping_add(high)
+    mut schedule.push(next)
+    index += 1
+  }
+  mut a := state.get(0) or 0
+  mut b := state.get(1) or 0
+  mut c := state.get(2) or 0
+  mut d := state.get(3) or 0
+  mut e := state.get(4) or 0
+  mut f := state.get(5) or 0
+  mut g := state.get(6) or 0
+  mut h := state.get(7) or 0
+  mut round := 0
+  while round < 64 {
+    mixed := turned(word: e, count: 6)
+      ^ turned(word: e, count: 11)
+      ^ turned(word: e, count: 25)
+    choice := e & f ^ (4294967295 ^ e) & g
+    first := h.wrapping_add(mixed).wrapping_add(choice).wrapping_add(
+      constants.get(round) or 0,
+    ).wrapping_add(schedule.get(round) or 0)
+    second := (turned(word: a, count: 2)
+      ^ turned(word: a, count: 13)
+      ^ turned(word: a, count: 22)).wrapping_add(a & b ^ a & c ^ b & c)
+    h = g
+    g = f
+    f = e
+    e = d.wrapping_add(first)
+    d = c
+    c = b
+    b = a
+    a = first.wrapping_add(second)
+    round += 1
+  }
+  [
+    (state.get(0) or 0).wrapping_add(a),
+    (state.get(1) or 0).wrapping_add(b),
+    (state.get(2) or 0).wrapping_add(c),
+    (state.get(3) or 0).wrapping_add(d),
+    (state.get(4) or 0).wrapping_add(e),
+    (state.get(5) or 0).wrapping_add(f),
+    (state.get(6) or 0).wrapping_add(g),
+    (state.get(7) or 0).wrapping_add(h),
+  ]
+}
+
+/// The byte at `index` of the padded message, as a word.
+fn padded(message: []u8, total, index: Int) -> u32 {
+  length := message.len()
+  if index < length {
+    match message.get(index) {
+      Some(byte) => word(Int(byte)),
+      None => 0,
+    }
+  } else if index == length {
+    128
+  } else if index >= total - 8 {
+    mut value := length * 8
+    mut step := 7
+    while step > index - (total - 8) {
+      value /= 256
+      step -= 1
+    }
+    word(value % 256)
+  } else {
+    0
+  }
+}
+
+/// A word turned right by `count` bits.
+fn turned(word, count: u32) -> u32 {
+  word >> count | word << 32 - count
+}

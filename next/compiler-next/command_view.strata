@@ -26,7 +26,8 @@ use print.{print_module, print_definition}
 use print_scope.Settings
 use renumber.{definition_place, placed_ids}
 use loading.names_world
-use command_edit.{json_text, dotted}
+use command_edit.json_text
+use planning.dotted
 use command_line.{
   Options,
   load,
@@ -480,8 +481,11 @@ fn program_around(
     path := ModulePath { package: name, path: parts.take(taken) }
     file := module_file(folder: options.folder, path, cap disk)
     if disk.exists(file) {
-      match read_module_file(file, path, cap disk) {
+      match read_module_file(root: options.folder, file, path, cap disk) {
         Ok(read) => {
+          if !read.fresh {
+            return None
+          }
           target = Some(PackageModule { path, module: read.stored.module })
           for reference in read.stored.references {
             mut referred.push(reference.key.module)
@@ -534,8 +538,11 @@ fn program_around(
       }
       continue
     }
-    match read_module_file(file, path, cap disk) {
+    match read_module_file(root: folder, file, path, cap disk) {
       Ok(read) => {
+        if !read.fresh {
+          return None
+        }
         member := PackageModule { path, module: read.stored.module }
         if path.package == name {
           mut modules.push(member)

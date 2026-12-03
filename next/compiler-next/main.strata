@@ -10,7 +10,6 @@ use command_check
 use command_view
 use command_holes
 use command_edit
-use command_store
 use command_build
 use command_test
 use verify_command
@@ -42,9 +41,6 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   if command == "fix" {
     return command_fix.command(options, cap console, cap disk, cap process)
   }
-  if command == "store" {
-    return command_store.command(options, cap console, cap disk, cap process)
-  }
   if command == "build" || command == "run" || command == "dump" {
     return command_build.command(options, cap console, cap disk, cap process)
   }
@@ -54,9 +50,7 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   if command == "verify" {
     return verify_command.command(options, cap console, cap disk, cap process)
   }
-  if command == "merge-file"
-    || command == "view-file"
-    || command == "setup-git" {
+  if command == "merge-file" || command == "setup-git" {
     return command_merge.command(options, cap console, cap disk, cap process)
   }
   if command == "rename-parameters" {

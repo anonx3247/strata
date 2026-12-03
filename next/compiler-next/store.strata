@@ -1,32 +1,41 @@
-//! A package's files: each module in its module file `NAME.strata` (SPEC.md
-//! section 4), or, while a package is still text, in `NAME.st`; and the one
-//! way a package is written (section 14.3): every file whole, beside the old
-//! one, then renamed into place.
+//! A package's files (SPEC.md section 4): each module's text in its module
+//! file `NAME.strata`, and its tree in a cache file under `.strata/cache/`,
+//! which holds the SHA-256 of the text it was read from; and the one way a
+//! package's text is written (section 14.3): every file whole, beside the
+//! old one, then renamed into place.
 
 use std.fs.Files
 use std.process.Process
 use tree.ModulePath
 use files.{SourceModule, package_name}
 use file_layout.{StoredModule, EntryHashes}
-use encode.encode_module
+use encode.{encode_module, preamble_length}
 use decode.read_file_once
+use text_hash.text_digest
 
-/// A module read from its module file: the hashes are those its entries
-/// hold.
+/// A module with a cache file: its module file and the text it holds, the
+/// tree and the hashes of the cache's entries, and whether the cache was
+/// read from that text.
 pub type ModuleFile = {
   pub file: String,
   pub stored: StoredModule,
   pub hashes: []EntryHashes,
+  pub text: String,
+  pub fresh: Bool,
 }
 
-/// A package as its folder holds it: the modules stored, and those still
-/// text. A module with both files is read from its module file.
+/// A package as its folder holds it: the modules that have a cache file,
+/// and those that have none, with the text modules of the lab's samples
+/// (`NAME.st`), which are never cached.
 pub type PackageFiles = {
   pub name: String,
   pub folder: String,
   pub stored: []ModuleFile,
   pub texts: []SourceModule,
 }
+
+/// A file to write: its place and its text.
+pub type FileText = { pub file: String, pub text: String }
 
 /// The package in `folder`: named `name`, or else by its strata.toml. An
 /// edit that stopped half-way is finished or undone first.
@@ -87,15 +96,14 @@ fn read_folder(
           stem: name.slice(from: 0, to: name.byte_len() - 7),
         ),
       }
-      if holds_a_tree(file, cap disk) {
-        mut files.stored.push(read_module_file(file, path, cap disk)!)
-      } else {
-        match disk.read(file) {
+      match read_module_file(root: files.folder, file, path, cap disk) {
+        Ok(read) => mut files.stored.push(read),
+        Err(_) => match disk.read(file) {
           Ok(text) => mut files.texts.push(
             SourceModule { path, folder: inside, file, text },
           ),
           Err(problem) => return file + ": " + problem.message,
-        }
+        },
       }
     } else if name.ends_with(".st") {
       stem := name.slice(from: 0, to: name.byte_len() - 3)
@@ -131,23 +139,97 @@ fn module_path(inside: []String, stem: String) -> []String {
   }
 }
 
-/// The module a module file holds, read at `path`.
+/// The cache file of a module file of the package in `root`.
+pub fn cache_file(root, file: String) -> String {
+  root
+    + "/.strata/cache"
+    + file.slice(from: root.byte_len(), to: file.byte_len())
+}
+
+/// The SHA-256 of a text's bytes.
+pub fn digest_of(_text: String) -> []Int {
+  text_digest(_text.bytes())
+}
+
+/// A module of the package in `root` read from its module file's text and
+/// its cache file; an error when the cache file is missing or unreadable
+/// (SPEC.md 4.10).
 pub fn read_module_file(
-  file: String,
+  root, file: String,
   path: ModulePath,
   cap disk: Files,
 ) -> ModuleFile ! String {
-  given := disk.read_bytes(file) except problem {
+  place := cache_file(root, file)
+  if !disk.exists(place) {
+    return file + ": no cache file"
+  }
+  given := disk.read_bytes(place) except problem {
+    return place + ": " + problem.message
+  }
+  start := preamble_length() - 32
+  mut bytes: []Int = []
+  mut digest: []Int = []
+  mut index := 0
+  for byte in given {
+    if index >= start && index < start + 32 {
+      mut digest.push(Int(byte))
+      mut bytes.push(0)
+    } else {
+      mut bytes.push(Int(byte))
+    }
+    index += 1
+  }
+  text := disk.read(file) except problem {
     return file + ": " + problem.message
   }
-  mut bytes: []Int = []
-  for byte in given {
-    mut bytes.push(Int(byte))
-  }
   match read_file_once(bytes, path) {
-    Ok(read) => ModuleFile { file, stored: read.stored, hashes: read.hashes },
-    Err(problem) => f"{file}: byte {problem.position}: {problem.message}",
+    Ok(read) => ModuleFile {
+      file,
+      stored: read.stored,
+      hashes: read.hashes,
+      text,
+      fresh: digest == digest_of(text),
+    },
+    Err(problem) => f"{place}: byte {problem.position}: {problem.message}",
   }
+}
+
+/// Writes the cache file of a module of the package in `root`: its tree,
+/// and the SHA-256 of the text it was read from, whole beside its place,
+/// then renamed.
+pub fn write_cache(
+  root, file: String,
+  stored: StoredModule,
+  digest: []Int,
+  cap disk: Files,
+) -> () ! String {
+  encoded := encode_module(stored) except problem {
+    return join(parts: stored.path.path, separator: ".")
+      + ": "
+      + problem.message
+  }
+  start := preamble_length() - 32
+  mut content: []u8 = []
+  mut index := 0
+  for byte in encoded {
+    value := if index >= start && index < start + 32 {
+      digest.get(index - start) or 0
+    } else {
+      byte
+    }
+    match u8(value) {
+      Ok(small) => mut content.push(small),
+      Err(_) => (),
+    }
+    index += 1
+  }
+  place := cache_file(root, file)
+  make_folders_of(file: place, cap disk)!
+  match disk.write_bytes(path: place + ".new", contents: content) {
+    Ok(_) => (),
+    Err(problem) => return place + ".new: " + problem.message,
+  }
+  renamed(from: place + ".new", to: place, cap disk)
 }
 
 /// The file of a module of the package in `folder`: `NAME.strata`, or
@@ -173,34 +255,20 @@ fn journal_file(_folder: String) -> String {
   _folder + "/.strata/edit.journal"
 }
 
-/// The bytes of each module's file, or the first module no file can hold.
-pub fn encoded(_modules: []StoredModule) -> [][]Int ! String {
-  mut all: [][]Int = []
-  for stored in _modules {
-    match encode_module(stored) {
-      Ok(bytes) => mut all.push(bytes),
-      Err(problem) => return join(parts: stored.path.path, separator: ".")
-        + ": "
-        + problem.message,
-    }
-  }
-  all
-}
-
-/// Writes these modules of the package in `folder`, and removes the files
-/// `removed`: all of them or none. Every module is encoded first; each file
-/// is written whole beside its place (`NAME.strata.new`); the journal lists
-/// them; then each is renamed into place and the journal removed. A reader
-/// that finds the journal finishes the renames; new files with no journal
-/// are never read, and the next write replaces them.
-pub fn write_modules(
+/// Writes these files of the package in `folder`, and removes the files
+/// `removed`: all of them or none. Each file is written whole beside its
+/// place (`NAME.strata.new`); the journal lists them; then each is renamed
+/// into place and the journal removed. A reader that finds the journal
+/// finishes the renames; new files with no journal are never read, and the
+/// next write replaces them.
+pub fn write_texts(
   folder: String,
-  modules: []StoredModule,
+  texts: []FileText,
   removed: []String,
   cap disk: Files,
 ) -> () ! String {
   mut steps := Steps { done: 0, stop: None }
-  write_steps(folder, modules, removed, mut steps, cap disk)
+  write_steps(folder, texts, removed, mut steps, cap disk)
 }
 
 /// The steps of a write counted, and the count after which it stops as a
@@ -219,39 +287,28 @@ fn goes_on(mut steps: Steps) -> Bool {
   true
 }
 
-/// `write_modules`, step by step: a file written beside its place, the
+/// `write_texts`, step by step: a file written beside its place, the
 /// journal put in place, a file renamed or removed, the journal removed.
 pub fn write_steps(
   folder: String,
-  modules: []StoredModule,
+  texts: []FileText,
   removed: []String,
   mut steps: Steps,
   cap disk: Files,
 ) -> () ! String {
-  all := encoded(modules)!
   mut files: []String = []
-  mut index := 0
-  for stored in modules {
-    file := module_file(folder, path: stored.path, cap disk)
-    make_folders_of(file, cap disk)!
-    mut content: []u8 = []
-    for byte in all.get(index) or [] {
-      match u8(byte) {
-        Ok(small) => mut content.push(small),
-        Err(_) => (),
-      }
-    }
+  for given in texts {
+    make_folders_of(file: given.file, cap disk)!
     if !goes_on(mut steps) {
       return ()
     }
-    match disk.write_bytes(path: file + ".new", contents: content) {
-      Ok(_) => mut files.push(file),
+    match disk.write(path: given.file + ".new", text: given.text) {
+      Ok(_) => mut files.push(given.file),
       Err(problem) => {
         discard(files, cap disk)
-        return file + ".new: " + problem.message
+        return given.file + ".new: " + problem.message
       },
     }
-    index += 1
   }
   match disk.make_folder(folder + "/.strata") {
     Ok(_) => (),
@@ -485,22 +542,4 @@ fn renamed(from, to: String, cap disk: Files) -> () ! String {
     Ok(_) => (),
     Err(problem) => problem.message,
   }
-}
-
-/// Whether a file starts as a tree's encoding does (SPEC.md 4.2), not as
-/// text.
-fn holds_a_tree(file: String, cap disk: Files) -> Bool {
-  given := disk.read_bytes(file) except { return false }
-  magic := [83, 84, 82, 65, 84, 65]
-  mut index := 0
-  for byte in given {
-    if index >= 6 {
-      return true
-    }
-    if Int(byte) != (magic.get(index) or 0) {
-      return false
-    }
-    index += 1
-  }
-  index >= 6
 }

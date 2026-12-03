@@ -62,7 +62,7 @@ fn padded_length(_length: Int where it >= 0) -> Int where it >= 64 {
 
 /// The round constants: the first 32 bits of the fractional parts of the
 /// cube roots of the first 64 primes.
-fn round_constants() -> ([]Word) where it.len() == 64 {
+pub fn round_constants() -> ([]Word) where it.len() == 64 {
   [
     1116352408,
     1899447441,

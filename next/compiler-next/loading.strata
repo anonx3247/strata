@@ -3,7 +3,6 @@
 //! by its name (SPEC.md 3.1), and what a module's file holds made from a
 //! loaded module.
 
-use std.fs.Files
 use tree.{Module, ModulePath, Key, Expression, Comptime, Unfold}
 use program.{
   WrittenPackage,
@@ -33,7 +32,7 @@ use file_layout.{
 }
 use hashes.{interface_hash, code_hash, stamp_of}
 use renumber.{kept_ids, renumbered}
-use store.{PackageFiles, read_files}
+use store.PackageFiles
 
 /// A package as its commands use it: its files, every module stored (those
 /// of module files as read, those of text as elaborated), and the text
@@ -51,19 +50,6 @@ pub type Stamps = {
   pub tables: Dict[ModulePath, IdTable],
   pub hashes: Dict[Key, Hash],
   pub code_hashes: Dict[Key, Hash],
-}
-
-/// The package in `folder`, against its dependencies.
-pub fn load_package(
-  folder: String,
-  name: String?,
-  dependencies: []Package,
-  cap disk: Files,
-) -> Loaded ! []String {
-  files := read_files(folder, name, cap disk) except problem {
-    return Err([problem])
-  }
-  load_files(files, dependencies)
 }
 
 /// A package from its files read.
@@ -451,6 +437,30 @@ fn code_hash_of_key(mut stamps: Stamps, key: Key) -> Hash? {
     }
   }
   None
+}
+
+/// Whether each stamp is still the hash of the hashes of what its
+/// definition relied on (SPEC.md 4.7), read from the entries the stamps
+/// trust.
+pub fn stamps_hold(mut stamps: Stamps, checks: []Check) -> Bool {
+  for check in checks {
+    mut relied: []Hash = []
+    for dependency in check.dependencies {
+      held := if dependency.on_body {
+        code_hash_of_key(mut stamps, key: dependency.key)
+      } else {
+        hash_of_key(mut stamps, key: dependency.key)
+      }
+      match held {
+        Some(found) => mut relied.push(found),
+        None => (),
+      }
+    }
+    if stamp_of(relied) != check.stamp {
+      return false
+    }
+  }
+  true
 }
 
 /// Adds the keys whose bodies a check of the node relies on (SPEC.md 4.7):

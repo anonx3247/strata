@@ -51,7 +51,7 @@ use patterns.{
   reachable,
 }
 use std.fs.TheDisk
-use loading.load_package
+use current.load_package
 
 /// A module's text, at the path of its file in its package (folders, then the file's name without `.st`).
 pub type Source = { pub path: []String, pub text: String }

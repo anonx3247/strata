@@ -14,7 +14,8 @@ use print.print_definition
 use print_scope.Settings
 use renumber.definition_place
 use loading.names_world
-use command_edit.{json_text, dotted}
+use command_edit.json_text
+use planning.dotted
 use command_view.{interface_of, kind_of, selected_in}
 use command_line.{Options, load, failed, settings_of}
 use elaborate_tests.{Source, stored_core, elaborate_sources}

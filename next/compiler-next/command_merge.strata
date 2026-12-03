@@ -1,28 +1,28 @@
-//! `merge-file`, `view-file` and `setup-git` (SPEC.md 4.9 and 14.6): git
-//! merges a module file through `merge-file` and shows one as code through
-//! `view-file`; `setup-git` tells git so.
+//! `merge-file` and `setup-git` (SPEC.md 4.9): git merges module files as
+//! text; `setup-git` can set `merge-file` as the merge driver instead, which
+//! merges two versions of a module file definition by definition, matched by
+//! name, and leaves what it can't join to git's own merge.
 
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use tree.{Module, ModulePath}
-use program.{Package, PackageModule, module_place}
-use files.package_name
-use file_layout.StoredModule
-use encode.encode_module
-use decode.decode_file
-use print.print_module
-use print_scope.default_settings
-use merge.{Merge, merge_stored}
+use loading.written_module
+use planning.definition_key
 use command_line.{Options, failed, mistaken}
-use decode.read_file_anywhere
-use loading.load_package
+
+/// A module's text cut at its definitions: what is above the first one (the
+/// module's doc and imports), then each definition's text under its name
+/// (an impl's under its header).
+pub type Cut = { pub head: String, pub units: []Unit }
+
+/// A definition's text, with its docs and comments, under its name.
+pub type Unit = { pub key: String, pub text: String }
 
 /// `next merge-file BASE OURS THEIRS [PATH]`: merges the module files OURS
-/// and THEIRS, two versions of BASE, and writes the merge to OURS. PATH is
-/// where the module is in the repository. The exit code is 0 when the
-/// merge holds no conflict, 1 when it holds one (git then lists the file
-/// as conflicted), 2 when a file can't be read: OURS is then as it was.
+/// and THEIRS, two versions of BASE, and writes the merge to OURS. The exit
+/// code is 0 when the merge holds no conflict, 1 when git's own merge left
+/// its markers in OURS, 2 when a file can't be read: OURS is then as it
+/// was.
 pub fn command(
   options: Options,
   cap console: Console,
@@ -38,9 +38,6 @@ pub fn command(
       cap process,
     )
   }
-  if options.command == "view-file" {
-    return view_file(options, cap console, cap disk, cap process)
-  }
   ours_file := options.extras.get(0) or {
     return mistaken(
       messages: ["next merge-file BASE OURS THEIRS [PATH]"],
@@ -53,234 +50,172 @@ pub fn command(
       cap console,
     )
   }
-  shown := options.extras.get(2) or ours_file
-  path := match options.extras.get(2) {
-    Some(place) => path_of(file: place, cap disk),
-    None => no_path(),
-  }
-  base := module_in(file: options.folder, path, cap disk) except problem {
-    console.print_error(problem)
+  base := disk.read(options.folder) except problem {
+    console.print_error(options.folder + ": " + problem.message)
     return 2
   }
-  ours := module_in(file: ours_file, path, cap disk) except problem {
-    console.print_error(problem)
+  ours := disk.read(ours_file) except problem {
+    console.print_error(ours_file + ": " + problem.message)
     return 2
   }
-  theirs := module_in(file: theirs_file, path, cap disk) except problem {
-    console.print_error(problem)
+  theirs := disk.read(theirs_file) except problem {
+    console.print_error(theirs_file + ": " + problem.message)
     return 2
   }
-  merged := merge_stored(base, ours, theirs)
-  written := written_merge(merged) except problem {
-    console.print_error(f"{shown}: the merge can't be written: {problem}")
-    return 2
-  }
-  match disk.write_bytes(path: ours_file, contents: written) {
-    Ok(_) => (),
-    Err(problem) => {
-      console.print_error(ours_file + ": " + problem.message)
-      return 2
-    },
-  }
-  for note in merged.notes {
-    console.print_error(f"{shown}: {note}")
-  }
-  for name in merged.conflicts {
-    console.print_error(
-      f"{shown}: `{name}` is changed on both sides: it holds both, until an edit gives it",
-    )
-  }
-  if merged.conflicts.len() > 0 {
-    1
-  } else {
-    0
-  }
-}
-
-/// The bytes of a merge's file. The file is read back before it is
-/// written: what git gets is a module file that holds the merge.
-pub fn written_merge(_merged: Merge) -> []u8 ! String {
-  bytes := encode_module(_merged.stored) except problem {
-    return problem.message
-  }
-  match decode_file(bytes, path: _merged.stored.path) {
-    Ok(read) => if read != _merged.stored {
-      return "its file reads back as another module"
-    },
-    Err(problem) => return f"its file is refused at byte {problem.position}: {problem.message}",
-  }
-  mut content: []u8 = []
-  for byte in bytes {
-    match u8(byte) {
-      Ok(small) => mut content.push(small),
-      Err(_) => (),
-    }
-  }
-  content
-}
-
-/// The module a file holds; an empty file (git's base for a file both
-/// sides added) holds an empty module.
-fn module_in(
-  file: String,
-  path: ModulePath,
-  cap disk: Files,
-) -> StoredModule ! String {
-  given := disk.read_bytes(file) except problem {
-    return file + ": " + problem.message
-  }
-  if given.len() == 0 {
-    return StoredModule {
-      path,
-      module: Module {
-        doc: [],
-        imports: [],
-        definitions: [],
-        names: Dict {},
-        local_names: Dict {},
-        docs: Dict {},
-        comments: Dict {},
+  match merged_text(base, ours, theirs) {
+    Some(text) => match disk.write(path: ours_file, text) {
+      Ok(_) => 0,
+      Err(problem) => {
+        console.print_error(ours_file + ": " + problem.message)
+        2
       },
-      references: [],
-      checks: [],
-    }
-  }
-  mut bytes: []Int = []
-  for byte in given {
-    mut bytes.push(Int(byte))
-  }
-  match decode_file(bytes, path) {
-    Ok(stored) => stored,
-    Err(problem) => f"{file}: byte {problem.position}: {problem.message}",
-  }
-}
-
-/// The path of a module read with no place in a package.
-fn no_path() -> ModulePath {
-  ModulePath { package: "module file", path: ["module"] }
-}
-
-/// The module a file of a repository holds, from where it is: its package
-/// is the nearest folder above it with a strata.toml.
-pub fn path_of(file: String, cap disk: Files) -> ModulePath {
-  parts := file.split("/")
-  mut depth := parts.len() - 1
-  while depth >= 0 {
-    folder := if depth == 0 {
-      "."
-    } else {
-      join(parts: parts.take(depth), separator: "/")
-    }
-    match disk.read(folder + "/strata.toml") {
-      Ok(toml) => match package_name(toml) {
-        Some(package) => {
-          mut inside := parts.drop(depth)
-          last := inside.len() - 1
-          stem := inside.get(last) or ""
-          if stem.ends_with(".strata") && last >= 0 {
-            inside = inside.take(last)
-              + [stem.slice(from: 0, to: stem.byte_len() - 7)]
-          }
-          return ModulePath { package, path: module_place(inside).path }
-        },
-        None => (),
-      },
-      Err(_) => (),
-    }
-    depth -= 1
-  }
-  no_path()
-}
-
-/// `next view-file FILE`: a module file alone, as code: what git shows for
-/// it in `git diff`, `git log -p` and `git show`. Git gives the file alone,
-/// often a copy outside the repository, so nothing of its package is read:
-/// a name of another module is the one the file recorded. Core and std are
-/// read (`--core`, `NEXT_CORE`, else `next/core`, and std beside it); where
-/// core can't be read, one line says what the file is, since git shows
-/// nothing at all for a conversion that fails.
-fn view_file(
-  options: Options,
-  cap console: Console,
-  cap disk: Files,
-  cap process: Process,
-) -> Int {
-  stored := module_alone(file: options.folder, cap disk) except problem {
-    return failed(messages: [problem], cap console)
-  }
-  core_folder := options.core or {
-    process.variable("NEXT_CORE") or "next/core"
-  }
-  core := load_package(
-    folder: core_folder,
-    name: "core",
-    dependencies: [],
-    cap disk,
-  ) except {
-    console.print(
-      f"a Strata module file of {stored.module.definitions.len()} definitions (core is not at {core_folder}: its code is not shown)",
-    )
-    return 0
-  }
-  mut program := [core.package]
-  std_folder := options.std or {
-    process.variable("NEXT_STD") or {
-      core_folder.slice(from: 0, to: (core_folder.byte_len() - 4).max(0))
-        + "std"
-    }
-  }
-  if core_folder.ends_with("core") && disk.is_folder(std_folder) {
-    match load_package(
-      folder: std_folder,
-      name: "std",
-      dependencies: program,
-      cap disk,
+    },
+    None => match process.run(
+      program: "git",
+      arguments: ["merge-file", ours_file, options.folder, theirs_file],
+      input: "",
     ) {
-      Ok(found) => mut program.push(found.package),
-      Err(_) => (),
-    }
+      Ok(finished) => if finished.code == 0 {
+        0
+      } else {
+        1
+      },
+      Err(problem) => {
+        console.print_error("git: " + problem.message)
+        2
+      },
+    },
   }
-  mut known: []ModulePath = []
-  for package in program {
-    for member in package.modules {
-      mut known.push(member.path)
-    }
+}
+
+/// The merge of two versions of a module's text, definition by definition:
+/// each definition is taken from the side that changed it, added from the
+/// side that added it and left out when a side removed it. `None` when a
+/// text doesn't parse, or a definition or the module's head is changed on
+/// both sides in two ways.
+pub fn merged_text(base, ours, theirs: String) -> String? {
+  from := cut(base)?
+  left := cut(ours)?
+  right := cut(theirs)?
+  head := joined(base: from.head, ours: left.head, theirs: right.head)?
+  mut parts: []String = []
+  match head {
+    Some(text) => if text != "" {
+      mut parts.push(text)
+    },
+    None => (),
   }
-  // the modules the file names and that are not read: each as its names
-  mut others: Dict[ModulePath, Module] = Dict {}
-  for reference in stored.references {
-    if !known.contains(reference.key.module) {
-      mut module := others.get(reference.key.module) or Module {
-        doc: [],
-        imports: [],
-        definitions: [],
-        names: Dict {},
-        local_names: Dict {},
-        docs: Dict {},
-        comments: Dict {},
+  mut taken: []String = []
+  for unit in left.units {
+    kept := joined(
+      base: text_of(units: from.units, key: unit.key),
+      ours: unit.text,
+      theirs: text_of(units: right.units, key: unit.key),
+    )?
+    match kept {
+      Some(text) => mut parts.push(text),
+      None => (),
+    }
+    mut taken.push(unit.key)
+  }
+  for unit in right.units {
+    if !taken.contains(unit.key) {
+      kept := joined(
+        base: text_of(units: from.units, key: unit.key),
+        ours: None,
+        theirs: unit.text,
+      )?
+      match kept {
+        Some(text) => mut parts.push(text),
+        None => (),
       }
-      mut module.names.insert(key: reference.key.id, value: reference.name)
-      mut others.insert(key: reference.key.module, value: module)
     }
   }
-  for (path, module) in others.items() {
-    mut program.push(
-      Package { name: path.package, modules: [PackageModule { path, module }] },
-    )
+  join(parts, separator: "\n\n") + "\n"
+}
+
+/// One text of three versions, each there or not: the side that differs
+/// from the base, either when they agree. `None` when both differ from the
+/// base in two ways; `Some(None)` when the merge holds no text.
+fn joined(base, ours, theirs: String?) -> String?? {
+  if ours == theirs {
+    ours
+  } else if ours == base {
+    theirs
+  } else if theirs == base {
+    ours
+  } else {
+    None
   }
-  member := PackageModule { path: stored.path, module: stored.module }
-  mut program.push(Package { name: stored.path.package, modules: [member] })
-  console.print(
-    print_module(module: member, program, settings: default_settings()),
-  )
+}
+
+/// The text of the unit under a key, when there is one.
+fn text_of(units: []Unit, key: String) -> String? {
+  for unit in units {
+    if unit.key == key {
+      return unit.text
+    }
+  }
+  None
+}
+
+/// A module's text cut at its definitions; `None` when it doesn't parse or
+/// gives one key twice.
+pub fn cut(_text: String) -> Cut? {
+  written := written_module(_text) except { return None }
+  mut starts: []Int = []
+  mut keys: []String = []
+  for definition in written.definitions {
+    key := definition_key(definition, text: _text)
+    if keys.contains(key) {
+      return None
+    }
+    mut keys.push(key)
+    mut starts.push(block_start(text: _text, position: definition.position))
+  }
+  mut units: []Unit = []
+  mut index := 0
+  for key in keys {
+    start := starts.get(index) or 0
+    end := starts.get(index + 1) or _text.byte_len()
+    mut units.push(
+      Unit { key, text: without_line_ends(_text.slice(from: start, to: end)) },
+    )
+    index += 1
+  }
+  Cut {
+    head: without_line_ends(
+      _text.slice(from: 0, to: starts.get(0) or _text.byte_len()),
+    ),
+    units,
+  }
+}
+
+/// Where the block of lines around `position` starts: after the last empty
+/// line before it, so a definition's docs and comments are in its block.
+fn block_start(text: String, position: Int) -> Int {
+  mut at := position.min(text.byte_len())
+  while at > 1 {
+    if Int(text.byte_at(at - 1)) == 10 && Int(text.byte_at(at - 2)) == 10 {
+      return at
+    }
+    at -= 1
+  }
   0
 }
 
-/// `next setup-git FOLDER [NEXT]`: in the repository FOLDER is in, git
-/// merges the module files under FOLDER through `NEXT merge-file` and shows
-/// them through `NEXT view-file` (NEXT is the command git runs, `next` when
-/// not given). The two settings go in the repository's git config, the
-/// line that names them in FOLDER/.gitattributes.
+/// A text without the line ends after its last line.
+fn without_line_ends(_text: String) -> String {
+  mut end := _text.byte_len()
+  while end > 0 && Int(_text.byte_at(end - 1)) == 10 {
+    end -= 1
+  }
+  _text.slice(from: 0, to: end)
+}
+
+/// `next setup-git [FOLDER] [NEXT]`: sets `merge-file` as git's merge driver
+/// for the module files under FOLDER, in the repository's configuration and
+/// FOLDER's `.gitattributes`.
 fn setup_git(
   folder, next: String,
   cap console: Console,
@@ -293,7 +228,6 @@ fn setup_git(
       "Strata module files, merged definition by definition",
     ],
     ["merge.strata-module.driver", next + " merge-file %O %A %B %P"],
-    ["diff.strata-module.textconv", next + " view-file"],
   ]
   for setting in settings {
     match process.run(
@@ -316,7 +250,7 @@ fn setup_git(
       ),
     }
   }
-  line := "*.strata merge=strata-module diff=strata-module"
+  line := "*.strata merge=strata-module"
   file := folder + "/.gitattributes"
   held := disk.read(file) except ""
   if !held.split("\n").contains(line) {
@@ -334,22 +268,25 @@ fn setup_git(
     }
   }
   console.print(
-    f"git merges and shows the module files under {folder} through `{next}` ({file})",
+    f"git merges the module files under {folder} through `{next}` ({file})",
   )
   0
 }
 
-/// The module a file holds, read with no package around it.
-fn module_alone(file: String, cap disk: Files) -> StoredModule ! String {
-  given := disk.read_bytes(file) except problem {
-    return file + ": " + problem.message
-  }
-  mut bytes: []Int = []
-  for byte in given {
-    mut bytes.push(Int(byte))
-  }
-  match read_file_anywhere(bytes, path: no_path()) {
-    Ok(stored) => stored,
-    Err(problem) => f"{file}: byte {problem.position}: {problem.message}",
-  }
+/// Merging a side with the base gives that side; changes to different
+/// definitions are all taken; a definition changed in two ways is left to
+/// git.
+test definitions_merge_by_name {
+  base := "use a.b\n\n/// One.\nfn one() -> Int {\n  1\n}\n\nfn two() -> Int {\n  2\n}\n"
+  ours := "use a.b\n\n/// One.\nfn one() -> Int {\n  10\n}\n\nfn two() -> Int {\n  2\n}\n"
+  theirs := "use a.b\n\n/// One.\nfn one() -> Int {\n  1\n}\n\nfn two() -> Int {\n  20\n}\n\nfn three() -> Int {\n  3\n}\n"
+  both := "use a.b\n\n/// One.\nfn one() -> Int {\n  10\n}\n\nfn two() -> Int {\n  20\n}\n\nfn three() -> Int {\n  3\n}\n"
+  assert merged_text(base, ours, theirs: base) == Some(ours)
+  assert merged_text(base, ours: base, theirs) == Some(theirs)
+  assert merged_text(base, ours, theirs) == Some(both)
+  assert merged_text(base: ours, ours: base, theirs: both) == None
+  assert merged_text(base: both, ours, theirs: both)
+    == Some(
+      "use a.b\n\n/// One.\nfn one() -> Int {\n  10\n}\n\nfn two() -> Int {\n  2\n}\n",
+    )
 }

@@ -8,7 +8,7 @@ use std.fs.Files
 use std.process.Process
 use files.{SourcePackage, package_name, package_dependencies}
 use program.{Package, Problem}
-use loading.load_package
+use current.{load_package, load_current}
 use print_scope.{Settings, default_settings}
 
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
@@ -605,28 +605,33 @@ pub fn load(
   cap process: Process,
 ) -> LoadedProgram ! []String {
   around := load_around(options, cap disk, cap process)!
+  reprint := options.command == "run"
+    || options.command == "build"
+    || options.command == "test"
   if around.name is Some(_) {
-    program := load_package(
+    program := load_current(
       folder: options.folder,
       name: around.name,
       dependencies: around.packages,
+      reprint,
       cap disk,
     )!
     return LoadedProgram {
-      sources: [program.source],
-      packages: around.packages + [program.package],
+      sources: [program.loaded.source],
+      packages: around.packages + [program.loaded.package],
     }
   }
   dependencies := load_dependencies(options, cap disk, cap process)!
-  program := load_package(
+  program := load_current(
     folder: options.folder,
     name: None,
     dependencies: dependencies.direct,
+    reprint,
     cap disk,
   )!
   LoadedProgram {
-    sources: dependencies.sources + [program.source],
-    packages: dependencies.packages + [program.package],
+    sources: dependencies.sources + [program.loaded.source],
+    packages: dependencies.packages + [program.loaded.package],
   }
 }
 
