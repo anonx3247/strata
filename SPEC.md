@@ -466,8 +466,11 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 A type is an expression (section 6). In the places that hold a type (after `:` in a parameter, field, binding or annotation, after `->`, inside the brackets of a type application, and to the right of `type X =`), these forms read as types:
 
 ```ebnf
-type        = sum_type ;
-sum_type    = [ "|" ] type_atom { "|" type_atom } ;
+type        = error_type ;
+error_type  = sum_type [ "!" sum_type ] ;
+sum_type    = [ "|" ] list_type { "|" list_type } ;
+list_type   = { "[" [ expression ] "]" } option_type ;
+option_type = type_atom { "?" } ;
 type_atom   = named_type | "(" [ type { "," type } ] ")" | record_type
             | function_type | type_atom "where" expression ;
 named_type  = identifier { "." identifier } [ "[" type_argument { "," type_argument } "]" ] ;
@@ -483,14 +486,21 @@ member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 
 | written | core |
 |---|---|
+| `T?` | `Option[T]` |
+| `[]T` | `List[T]` |
+| `[n]T` | `Array[T, n]` |
+| `A ! E` | `Result[A, E]` |
 | `A \| B` | `SumType { members: [A, B] }` |
 | `T where p` | `Refinement { base: T, predicate: p }` |
 | `{ x: f64, .. }` | `RecordType { open: true, … }` |
 
 - A function type's parameters may be unnamed, `(Reply[s64]) -> Get`: each is then a `_` parameter, passed positionally (section 2.6). Unnamed parameters are named by position, `_0`, `_1`, …, so each has its own id.
 - A `type_value` that isn't a type is a type function's body (section 6.7), an expression giving a `Type`. A `type_argument` that isn't a type is a value argument (`Matrix[3, 4]`).
-- `Option[T]`, `List[T]` and `Result[A, E]` are written as such: there are no shorthand forms for them.
-- Elsewhere, `|` is the value operator of section 2.5.
+- Postfix `?` binds tightest, then prefix `[]` and `[n]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
+- `[n]T` is a list of exactly `n` items, `Array[T, n]`; `n` is a compile-time `u64` expression (`[3]f64`, `[N * 2]u8`).
+- A `?` must touch the type before it, with no space or newline.
+- These shorthands are the canonical text: the printer always writes `T?`, `[]T`, `[n]T` and `A ! E`, never the applications they stand for.
+- Elsewhere, `|`, `!` and `?` are the value operators of section 2.5.
 
 ### 2.5 Expressions and precedence
 
@@ -1686,6 +1696,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 - R4. A member of a sum that is never used is a warning in `check` and in a build, and an error in `build --release`.
 - A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
 - **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Replace(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
+- `T?` is `Option[T]`, `[]T` is `List[T]`, `[n]T` is `Array[T, n]` (a list whose length is `n`, known when compiling) and `A ! E` is `Result[A, E]`, written so in canonical text (section 2.4). They never change the tree.
 - There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
 
 ### 6.2 Subtyping
@@ -1791,7 +1802,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 ### 6.8 Errors
 
 - `Option[T]` and `Result[T, E]` are core's sums: `Some(T) | None` and `Ok(T) | Err(E)`.
-- The error side is usually a sum of error types: `Result[Config, NotFound | Denied | BadToml]`. Equal types merge: `NotFound | NotFound` is `NotFound`.
+- The error side is usually a sum of error types: `Result[Config, NotFound | Denied | BadToml]`, written `Config ! NotFound | Denied | BadToml`. Equal types merge: `NotFound | NotFound` is `NotFound`.
 - `x!` gives `x`'s success value, or returns its error from the function; each of the error's types must be a member of the function's error type. `x?` does the same for `None` in a function returning an `Option`.
 - `x except { b }`, `x except e { b }` and `x except { Pattern => … }` handle errors (section 2). Arms that cover some of the error's types leave the rest as errors: the result is then a `Result` of what remains.
 - A pattern `e: NotFound` matches the member `NotFound` of an error sum and binds it narrowed.
