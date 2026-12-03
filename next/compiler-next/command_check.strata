@@ -10,7 +10,7 @@ use std.process.Process
 use tree.{ModulePath, Module}
 use program.Package
 use hashes.module_hashes
-use store.{PackageFiles, read_files}
+use store.PackageFiles
 use loading.load_files
 use current.load_current
 use planning.plan
@@ -159,16 +159,6 @@ pub fn run_check(
   cap console: Console,
   cap disk: Files,
 ) -> Int {
-  before := read_files(folder, name, cap disk) except problem {
-    say_problems(messages: [problem], json, cap console)
-    return 1
-  }
-  mut read_again := before.texts.len()
-  for file in before.stored {
-    if !file.fresh {
-      read_again += 1
-    }
-  }
   current := load_current(
     folder,
     name,
@@ -192,7 +182,7 @@ pub fn run_check(
   files := current.loaded.files
   match check_package(files, dependencies, full) {
     Ok(again) => {
-      checked := again.max(read_again)
+      checked := again.max(current.read_again)
       if json {
         console.print(
           "{\"package\": "

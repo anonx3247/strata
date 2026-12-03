@@ -44,14 +44,7 @@ pub fn read_files(
   name: String?,
   cap disk: Files,
 ) -> PackageFiles ! String {
-  package := name or {
-    match disk.read(folder + "/strata.toml") {
-      Ok(toml) => package_name(toml) or {
-        return folder + "/strata.toml: no `name = \"…\"`"
-      },
-      Err(problem) => return folder + "/strata.toml: " + problem.message,
-    }
-  }
+  package := name_of(folder, name, cap disk)!
   settle_journal(folder, cap disk)!
   mut files := PackageFiles { name: package, folder, stored: [], texts: [] }
   read_folder(folder, inside: [], depth: 16, mut files, cap disk)!
@@ -144,6 +137,25 @@ pub fn cache_file(root, file: String) -> String {
   root
     + "/.strata/cache"
     + file.slice(from: root.byte_len(), to: file.byte_len())
+}
+
+/// The name of the package in `folder`: `name`, or else its strata.toml's.
+pub fn name_of(
+  folder: String,
+  name: String?,
+  cap disk: Files,
+) -> String ! String {
+  match name {
+    Some(given) => return Ok(given),
+    None => (),
+  }
+  match disk.read(folder + "/strata.toml") {
+    Ok(toml) => match package_name(toml) {
+      Some(found) => Ok(found),
+      None => Err(folder + "/strata.toml: no `name = \"…\"`"),
+    },
+    Err(problem) => Err(folder + "/strata.toml: " + problem.message),
+  }
 }
 
 /// The SHA-256 of a text's bytes.

@@ -367,6 +367,13 @@ pub fn command(
   cap disk: Files,
   cap process: Process,
 ) -> Int {
+  match module_text(options, cap disk) {
+    Some(text) => {
+      console.print(without_last_newline(text))
+      return 0
+    },
+    None => (),
+  }
   if !options.values.contains("--split") {
     match program_around(options, cap disk, cap process) {
       Some(program) => return run_view(
@@ -403,6 +410,29 @@ pub fn command(
     json: options.flags.contains("--json"),
     cap console,
   )
+}
+
+/// The text of the module file a plain view of one module names: a view
+/// with no flag shows a module as its file holds it (SPEC.md 2.10).
+fn module_text(options: Options, cap disk: Files) -> String? {
+  selector := options.extras.get(0)?
+  if options.flags.len() > 0 || options.values.len() > 0 {
+    return None
+  }
+  toml := disk.read(options.folder + "/strata.toml") except { return None }
+  name := package_name(toml)?
+  file := module_file(
+    folder: options.folder,
+    path: ModulePath { package: name, path: selector.split(".") },
+    cap disk,
+  )
+  if !disk.exists(file) {
+    return None
+  }
+  match disk.read(file) {
+    Ok(text) => text,
+    Err(_) => None,
+  }
 }
 
 /// `view --split DIR` (SPEC.md 14.2): each module of the package printed

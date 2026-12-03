@@ -11,7 +11,7 @@ use tree.ModulePath
 use program.Package
 use store.{
   FileText,
-  read_files,
+  name_of,
   write_texts,
   write_cache,
   digest_of,
@@ -323,7 +323,7 @@ pub fn run_edit(
   cap disk: Files,
   cap process: Process,
 ) -> Int {
-  files := read_files(folder, name, cap disk) except problem {
+  package := name_of(folder, name, cap disk) except problem {
     console.print_error(problem)
     return 1
   }
@@ -338,7 +338,7 @@ pub fn run_edit(
     }
   }
   change := Change {
-    module: ModulePath { package: files.name, path: module.split(".") },
+    module: ModulePath { package, path: module.split(".") },
     text,
     removals,
   }

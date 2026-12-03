@@ -3,7 +3,8 @@
 
 use tree.{Module, ModulePath, Definition, Trait, Id}
 use bytes.{Byte, write_unsigned, write_bool, write_text}
-use sha256.{sha256_of, hexadecimal}
+use sha256.hexadecimal
+use text_hash.buffer_digest
 use walk.{Node, DefinitionNode, ExpressionNode}
 use nodes.{interface_children, bodies, declared_ids}
 use node_writer.{hashed_writer, write_nodes, definition_tag}
@@ -64,12 +65,12 @@ pub fn hashed_interface(own: ModulePath, definition: Definition) -> []Int {
 
 /// The hash of a buffer: the first 16 bytes of its SHA-256 digest.
 pub fn hash_of(_buffer: []Int) -> Hash {
-  digest := sha256_of(_buffer)
+  digest := buffer_digest(_buffer)
   mut hash: []Byte = []
   mut index := 0
   while index < 16
     invariant index >= 0 && index <= 16 && hash.len() == index {
-    mut hash.push(digest[index])
+    mut hash.push(digest.get(index) or 0)
     index += 1
   }
   hash

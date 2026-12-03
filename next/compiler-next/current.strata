@@ -23,9 +23,13 @@ use planning.{Change, Planned, plan, stale_modules}
 /// text the printer writes for it.
 pub type Reprinted = { pub file: String, pub text: String }
 
-/// A package loaded from its text as it is now, and its modules whose text
-/// is not canonical.
-pub type Current = { pub loaded: Loaded, pub reprinted: []Reprinted }
+/// A package loaded from its text as it is now, its modules whose text is
+/// not canonical, and how many modules were read again from their text.
+pub type Current = {
+  pub loaded: Loaded,
+  pub reprinted: []Reprinted,
+  pub read_again: Int,
+}
 
 /// A cache file to write: the module file it is of, the tree, and the text
 /// the tree was read from.
@@ -72,7 +76,7 @@ pub fn load_current(
   }
   if changes.len() == 0 && stale.len() == 0 {
     loaded := load_files(files, dependencies)!
-    return Current { loaded, reprinted: [] }
+    return Current { loaded, reprinted: [], read_again: 0 }
   }
   planned := plan(files, changes, also: stale, dependencies, seed: "")!
   reprinted := write_caches(files, planned, reprint, cap disk) except problem {
@@ -82,7 +86,7 @@ pub fn load_current(
     return Err([problem])
   }
   loaded := load_files(files: again, dependencies)!
-  Current { loaded, reprinted }
+  Current { loaded, reprinted, read_again: planned.modules.len() }
 }
 
 /// The package in `folder` loaded as its text is now.
