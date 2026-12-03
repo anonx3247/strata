@@ -160,6 +160,9 @@ Proposed (user asked, 2026-11-28; spec section 8; tried by lab-trials.md trial 1
 - **Proofs are Strata code**: laws and their proofs are definitions in modules, stored in the tree and checked by `verify`; no separate proof file format. The lab's `.kp` files are a trial convenience only.
 - **Full names in the kernel** (user, 2026-11-28): `TypeVariable`, `TypeApplication { name, arguments }` (generic types and functions are both applications: `List[Int]` is `TypeApplication { name: "List", arguments: [Int] }`, `Int -> Bool` is `TypeApplication { name: "Function", arguments: [Int, Bool] }`); terms `Variable`, `Constant`, `Application`, `Lambda`, `LambdaParameter`; a theorem's parts `assumptions`, `conclusion`, `depends_on`; rules by what they do (`equal_to_itself`, `chain_equalities`, `for_all_from_arbitrary`, …), never `refl`, `mk`, `dest_eq`.
 
+### Atoms from another module's type in your own unions (user, 2026-11-30)
+Variants are atoms, so any union can list another type's variant: `X | None | Keep`. Proposal: forbid listing an atom that is a variant of another module's type (`None`, `Some`, `Ok`, `Keep`) in your own types; a module declares its own atom instead (std.sqlite's `type Null`). The reason: nested in `Option` or `Patch`, the borrowed atom reads as two things to a person (`Option[Int | None]`: `None`, or `Some(None)`), though the values stay distinct (unwrapping is only syntax and keeps `Some(None)`). Undecided: whether standalone atoms another module declares for sharing stay allowed.
+
 ## Memory and speed
 
 ### Axioms as definitions (user, 2026-11-28)
@@ -206,6 +209,29 @@ It fits frozen snapshots (spec §10): an immutable value is immutable all the wa
 
 Open: whether `Locked[T]` between tasks is ever needed beside actors.
 
+### `Owned[T]`: one owner, no count, on the values that ask for it (user, 2026-11-30; for a memory trial)
+Counting stays the default, and a better default than Rust's `Rc<T>`: values are immutable and updated in place when held once, so no `RefCell` or `make_mut`. `Owned[T]` is ownership asked for on a few values, as C++'s `unique_ptr` or Rust's `Box`: a borrow check on those values only.
+- **One owner, no count word.** It can't be copied, only moved. It's freed at its owner's last use, which is the earliest correct moment, so there's no `free` to write.
+- **Moves are written.** Every move says `move`, at a binding as at a call (user, 2026-11-30): `y := move x` is correct, and `y := x` is an error at edit ("`x` is `Owned`: write `move x` to give it to `y`"). The same for `return move x`, a field (`T { f: move x }`) and an assignment (`y = move x`). A later use of `x` is an error that names the line of the move. A plain parameter borrows (§10's parameters are borrowed), `mut x` changes it in place, and `move x` at a call gives it away, as `mut x` and `cap x` are written today. So a reader sees every place ownership changes hands, as `mut` and `cap` show changes and authority.
+- **What it's for:**
+  - handing a large value to another task with no copy and no `frozen`: the same memory changes hands, and no two threads ever count it;
+  - foreign memory and handles (C buffers, GPU memory, mapped files, trial 17's device buffers) held without a count;
+  - hot paths where counting must be absent by type, not by what the optimizer infers.
+- **Checked like the duty to close.** "Moved, then used" is the same path analysis as §9.3's duty (#771). A value that must be freed explicitly, in an order of its own, is a `Resource`: leaks, double frees and uses after free are all errors at edit. No unchecked `free`.
+- **Containers.** A record, list or sum holding an `Owned[T]` must be owned itself, or `filter` and `map` would have to free what they drop. First rule: an `Owned[T]` goes only into a type declared owned. Loosen it if a real program needs it.
+
+Example:
+```strata
+buf: Owned[Bytes] := Owned(read_file(path)!)
+alias := buf                  // error: `buf` is `Owned`: write `move buf`
+total := checksum(buf)        // borrowed: buf is still yours
+compress(mut buf)             // changed in place
+tx.send(move buf)             // the receiving task owns it now, no copy
+print(buf.len())              // error: `buf` was moved to `tx.send` on line 5
+```
+
+The trial measures first: how many count operations are left in std.http's server and the compiler's hot paths after Perceus and in-place updates, and what handing a large buffer to another task costs as `Owned`, `frozen` and a copy. If counting barely shows, only task handoff and foreign memory justify the type.
+
 ### Self-compile in under a second
 `check` after a one-function edit is under a second; `build` after one is about 4 s. Left: keep resolver errors, lint and unused-definition results per definition; decode lazily or hold the trees in a long-running process; keep each definition's expanded and typed tree by its key; make `unique` and `kept_by` incremental over the call graph; reuse each function's IR; link packages with C through lld; compile std's library in parts. (user, 2026-11-24)
 
@@ -238,9 +264,28 @@ A sum type keeps its meaning in code (`type MyTree = Atom | Children(List[MyTree
 - Both are representation, not type: the derive generates the constructors, the pattern readers (the views `match` uses) and `Eq`, and proves them against the plain sum's (`match` on a flat value gives what it would on the plain one), so code and proofs never see the difference.
 - Parallel: a frozen flat tree is read by any task without counting. Built in parallel, each task fills its own arrays and a join concatenates them, shifting the indices; an interned table is sharded by hash, or each task interns locally and a merge renumbers.
 - Known in other systems as data-oriented ASTs (Zig's compiler, Carbon), struct-of-arrays layouts, and hash-consing. Without this, `derive Tree` gives only the traversal interface (fold, rewrite, find over the plain layout). (user, 2026-11-27; L6 for the derive, L7 for the layouts)
-### Unboxed fixed-size arrays in the language
-A built-in `Array` with unboxed elements (`Array[U8]` as bytes), written in place, indices proven in bounds. Open: whether its size is known at compile time (`Array[U8, 64]`), and how it relates to `std.array`. (user, 2026-11-24)
+### Unboxed fixed-size arrays in core (user, 2026-11-24; updated 2026-11-29: wanted, for the lab)
+A core array type with a fixed length and packed elements, for fast computation and for handing data to C, BLAS and GPUs without copying.
+- **Fixed length:** set when it is made and never changed (no `push`); `[4]T` when the length is known at compile time, as a value type parameter (`Array[T, N]`, tried with `Matrix[R, C]` in #655), and a length chosen at run time otherwise. Indices are proven in bounds, so compiled code has no checks where the proof holds.
+- **Packed:** elements stored at their own size, `[]U8` as bytes, `[]s32` as 4-byte ints, `[]Float` as C's `double[]`. Today a `List` stores every element in a 64-bit slot (runtime.c, "the elements as 64-bit slots"), so a `List[Float]` buffer is already a `double[]` from its offset, but a `List[I32]` or `List[U8]` isn't packed.
+- **Written in place** with `mut`, as lists are, and copied only when held twice.
+- **Crosses `extern c`** as a pointer and a length: read-only for a plain parameter, written back for `mut`. Today only numbers, `Bool`, `String` and handles cross, so `cudaMemcpy`, a BLAS `dgemm` or Metal can't be given data.
+- **std.array** (n-dimensional, over a `List[Float]` today) would sit on it, and its `matmul` could call BLAS or the GPU.
+- Open: whether views (slices sharing the buffer) are part of it or of std.array; alignment for SIMD and GPUs (16, 64 bytes); how it relates to `List` (a `List` built over one?).
 
+### GPUs through `extern c`, then generated kernels (user, 2026-11-29; direction, not in REBUILD.md)
+The PyTorch route first: Strata orchestrates, and precompiled libraries do the GPU work (CUDA's runtime, cuBLAS and cuDNN have C APIs; Metal and MPS on macOS through a small C shim, since their APIs are Objective-C). Big operations then run at full speed whatever the host language, and Strata's compiled calls cost less per launch than Python's. Needs: the arrays above crossing `extern c`; freeing a handle when its last reference goes (a device buffer's `cudaFree`), which `extern c type` handles can't do today; `blocking` (#714) on the calls that wait for the GPU; Linux for CUDA (the lab is macOS arm64 only). Shapes as value type parameters make a mismatched `matmul` a compile error. Later, Triton's step: kernels written in a restricted Strata subset (no allocation, no counting, no runtime calls; numbers, fixed arrays, records and loops, close to `noalloc`) compiled through LLVM's NVPTX, AMDGPU or SPIR-V backends; Apple publishes no backend for Metal's AIR, so Macs would go through generated Metal source. Low-precision floats (f16, bf16, FP8) matter there: `Float[e, m]` beside it.
+First trial: a packed `[]Float` crossing `extern c`, a free function run when a handle's count reaches zero, and `Array.matmul` through Accelerate's BLAS or MPS on this Mac, timed against std.array's own `matmul` and NumPy.
+
+
+### A Strata front end over PyTorch's libraries (user, 2026-11-29; long-term direction, after the GPU entry)
+Keep PyTorch's kernels and C++ core (ATen and autograd, in libtorch) and give them a Strata front end, so models move between Python and Strata.
+- **Generated, not hand-written:** every operator is described in `native_functions.yaml` (about 2,000). A generator writes a thin C wrapper over libtorch's C++ API (catching C++ exceptions and returning error codes) and the `extern c` declarations, as Rust's tch-rs does. A new PyTorch release is a regeneration.
+- **Models in and out:** weights as safetensors (a JSON header and raw bytes), read and written in plain Strata over packed arrays. Whole models as TorchScript or `torch.export`/AOTInductor programs, loaded and run through libtorch. A model defined as Python code (an `nn.Module` subclass) can't come over, only its exported graph and weights.
+- **A 1:1 API:** the operators come from the generated layer; `torch.nn`, the optimizers and the data loaders are Python over those operators, and would be rewritten in Strata.
+- **What Strata adds:** shapes and dtypes as type parameters (`Tensor[Float32, [B, 784]]`), so a mismatched `matmul` is a compile error and index bounds are proven. The design work is each operator's shape rule (broadcasting, reductions, reshapes) as a type, with an escape for shapes known only at run time.
+- **Needs first:** packed arrays crossing `extern c`, a handle freed when its count reaches zero, and C++ exceptions turned into `Result` (lab-trials-2 trials 17 and 18). libtorch is about 1 GB, with an MPS backend on macOS.
+- **Order:** packed arrays and BLAS/MPS; safetensors in Strata; generated bindings with tensors as handles; a TorchScript or exported model run on the Mac's GPU against Python; then the typed layer; then `nn`, optimizers and a training loop in Strata.
 ### The runtime optimized with the program
 The runtime is a native object linked into each program, so its calls are never inlined. LTO of the runtime into the program would need bitcode parts and LTO at each link. (Claude, 2026-11-25)
 
@@ -310,6 +355,11 @@ fn start_cache(s: Scope) -> Cache {
 - Cost: one message hop per access on the green scheduler; batched requests or snapshots where that is too much. (user asked for the sketch, 2026-11-27; REBUILD.md L3)
 ## Tools
 
+### Release proof certificates (user, 2026-11-30)
+A release ships its executable with a proof certificate bound to it: the hash of the code each proof is about, the hash of the executable built from that code, and for each check its evidence, not a "proven" flag: the kernel's proof term, the static step (run again), or Z3's unsat core replayed. Anyone checks a release by recomputing the hashes and checking the evidence again with the trusted kernel, so a certificate edited by hand or by an agent fails, with no signing key to protect. It matters because a proven check has no runtime check in the build: a forged verdict would remove one from shipped code. Undecided: how Z3 verdicts are carried (unsat-core replay, or through the kernel), and that the build is reproducible enough for the executable's hash to be checked.
+
+The local `strata.proofs` (#743) stays a cache for speed: it can be edited or rewritten, and is trusted on the machine that wrote it.
+
 ### Fuzzy pickers for people at a terminal (user, 2026-11-28; for the lab)
 Commands given no target, at a terminal, open a fuzzy picker; with a target, or not at a terminal (agents, scripts), they behave as now.
 - `strata` writes candidates as lines (`module.name  kind  first doc line`) and runs `fzf` with a preview of `strata view` on the highlighted line. fzf isn't shipped: without it on the PATH, a numbered list (or, later, our own matcher in Strata).
@@ -362,6 +412,13 @@ Holding a key could show hints in the viewer: a type expanded into its members, 
 
 ### Web pages and apps
 Typed attributes (`href` taking a `Url` type instead of `safe_url` at render, `class` from a list); keyed lists in the client's morph; forms read into a typed record with per-field errors; typed route parameters checked against the handler, `*` wildcards, static files; an app and routes in one program; sessions kept through the ORM; Elm-style commands for slow work in `update`, run in tasks; the site's, terminal's and VS Code's highlighters knowing markup. Open: can `view` use capabilities, and whole page or diff per message. (user, 2026-11-20)
+
+### Datastar as the web client (user, 2026-11-30; lab trial 27)
+std.web renders typed `Html[Msg]`, but the session loop and its `app.js` left with Rust's `strata serve`, so the client has to be built again. Datastar (data-star.dev) is the same model, run from the server: the page posts events, and the server answers with SSE events that morph HTML into the page by id (`datastar-patch-elements`) or set client values (`datastar-patch-signals`). Its core is one MIT file of about 12.5 KiB, pinned and shipped as `app.js` was. It adds server push (a page updated by a timer, verification results as they arrive) and keyed morphing, which our client lacked.
+- Every `data-*` attribute is generated by std.web from `Html[Msg]`: users write no Datastar expressions, `AttrName` still refuses `on…`, and no logic runs in the page.
+- The free core only. Datastar Pro's features (`data-persist`, `data-query-string`, `data-replace-url`, view transitions, the inspector) are under a commercial licence that forbids open-source use.
+- Each open page holds a connection, which needs green tasks (#725) to scale.
+Open: what the generated subset can't express; whether pages stream by default.
 
 ### Apps in the browser
 A WebAssembly build of a web app, so the same code runs client-side. (user, 2026-11-20)
