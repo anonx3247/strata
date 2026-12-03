@@ -308,6 +308,15 @@ fn start_cache(s: Scope) -> Cache {
 - **Read-mostly state** (configuration, route tables, a game world's static map): the owner publishes frozen snapshots on a watch channel (it keeps only the latest value); readers take the current snapshot and read it without counting or copying.
 - **std could give the generic form**: `actor(initial, (state, request) -> state)` returning a handle, with `ask` for requests that reply, so most programs write only the state type and the update.
 - Cost: one message hop per access on the green scheduler; batched requests or snapshots where that is too much. (user asked for the sketch, 2026-11-27; REBUILD.md L3)
+### Text is the source; the tree is a cache (user, 2026-12-03; direction, replaces "binary is the format")
+After the Show HN thread (a reader found binary `.strata` files opaque; GitHub can't review them; grep and editors can't read them; the `.st` copies make GitHub call the repository Smalltalk). The benefits came from the tree and `edit`, not from binary bytes on disk.
+- **Source:** each module is a canonical text file, the printer's one output. Committed; nothing else is.
+- **One canonical form, no reader settings:** no notation choices (`T?` or `Option[T]`), no indentation setting. Text anyone reads without a front end must read the same for everyone.
+- **No ids committed.** Ids, hashes, stamps, the typed tree and the evidence live in a cache under `.strata/` (section 4's format becomes the cache's), never committed, rebuilt from the text. Ids are drawn by matching names in their scope (section 3.1), so a definition's identity across commits is its name: a rename is a removal and an addition for caches and proofs, though `strata rename` still rewrites every use at once. Merges match definitions by name.
+- **Formatting on the way, as Go does:** `run`, `build`, `test`, and saving in an editor (the LSP) reprint the file canonically first, as `go run` and gofmt on save. `check` refuses text that isn't canonical (CI, and a pre-commit hook from `setup-git`), and `fix` reprints it.
+- **Checking:** `strata edit` still checks before it writes. A hand edit is caught by the next `check`, `run`, `build` or the hook: weaker than "can't bypass", the same as other languages.
+- **What changes in the spec:** section 3.1 (ids drawn in the cache), section 4 (the cache's format, not the source), sections 2.4 and 2.10 (no reader notations), section 14 (formatting on run/build/save, `check` refusing non-canonical text, review on GitHub no longer open, reader settings gone). The lab keeps its binary files.
+
 ## Tools
 
 ### Fuzzy pickers for people at a terminal (user, 2026-11-28; for the lab)
