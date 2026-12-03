@@ -12,6 +12,8 @@
 #                proven-calls.txt is verified first, and each function
 #                the file names must be called through its entry that
 #                checks nothing
+#   fuzz         `next verify` on a copy of next/examples/fuzz/cases: what
+#                runs on generated values, and what it finds
 #   kernel       next/tools/kernel-check.sh: the kernel's goals, the laws of
 #                next/examples/laws proven from their text, none of
 #                next/examples/laws-refused proven
@@ -39,7 +41,7 @@
 #   integration  `next test --integration` on the same: the plain tests and
 #                the integration tests, whose capabilities are the real
 #                ones (they read the samples, write files, run programs)
-# A name given runs that part only: check, packages, examples, kernel, tests, integration, store, merge. Heavy commands
+# A name given runs that part only: check, packages, examples, fuzz, kernel, tests, integration, store, merge. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
 set -u
@@ -59,7 +61,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples kernel tests integration merge}
+parts=${*:-check packages examples fuzz kernel tests integration merge}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
@@ -77,6 +79,17 @@ step() {
     grep -v '^warning' "$logs/$name.log" | tail -30
     failed=1
   fi
+}
+
+# `next verify` on a copy of the fuzz example: its lines, the traces of the
+# failed cases left out, are those of expected.txt, and it exits with 1.
+fuzzed() {
+  local out="$root/next/target/fuzz"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fuzz/cases" "$out/cases" || return 1
+  run 3000 300 "$next" verify "$out/cases" --core "$core" --std "$std" --runtime "$runtime" --seed 7 --runs 50 > "$out/all.txt" 2>&1
+  [ $? = 1 ] || { echo "verify did not exit with 1"; return 1; }
+  grep -v '^  ' "$out/all.txt" > "$out/fuzzed.txt"
+  diff -u "$root/next/examples/fuzz/cases/expected.txt" "$out/fuzzed.txt" || return 1
 }
 
 # example FOLDER: builds the program through LLVM, runs it with its
@@ -303,6 +316,8 @@ for part in $parts; do
           *) step "example $(basename "$folder")" example "$folder" ;;
         esac
       done ;;
+    fuzz)
+      step "fuzz" fuzzed ;;
     kernel)
       step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
