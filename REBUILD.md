@@ -6,7 +6,7 @@ The plan for a Strata rebuilt in small layers, each read and understood before t
 
 The rebuild is a new implementation of everything SPEC.md specifies (sections 0 to 14), which replaces the lab entirely:
 
-- **The language** (sections 1–7): the lexer, the parser and printer with every sugar and the round-trip law, the typed stored tree with stable ids, the binary format with its hashes and stamps, names and modules, the type checker (traits, generics, variance, refinements, capabilities, mocks, mutability, sums with R1–R4), and the semantics, compiled through a mid-level IR to LLVM.
+- **The language** (sections 1–7): the lexer, the parser and the canonical printer with every sugar and the round-trip law, module files as canonical text, the typed tree with ids kept in an uncommitted cache, the cache format with its hashes and stamps, names and modules, the type checker (traits, generics, variance, refinements, capabilities, mocks, mutability, sums with R1–R4), and the semantics, compiled through a mid-level IR to LLVM.
 - **Verification** (section 8): obligations, the ladder (the static rung, Z3, the dependent kernel with `kernel_core` trusted), laws and written proofs, termination, vacuity, fuzzing, the proof cache `strata.proofs` and certificates.
 - **The runtime** (sections 9 and 10): green tasks on one carrier per core, channels with the duty to close, `select`, `race`, supervision, counting per thread, arenas, frozen values, `Shared`/`Weak`, `Owned`.
 - **Foreign code** (section 11): `extern c` and the importers for C headers, Rust crates, Python modules and TypeScript packages, with notes modules.
@@ -17,6 +17,10 @@ The rebuild is a new implementation of everything SPEC.md specifies (sections 0 
 Not in scope: what SPEC.md marks *open* (it binds nothing until decided), and IDEAS.md's entries (GPUs, a PyTorch front end, a WebAssembly build of web apps, and the rest) until they go into the spec.
 
 What SPEC.md marks *to try in the lab* or *to measure in the lab* is tried in the rebuild instead, in the layer it belongs to (listed below, "Tried in the rebuild"): built, measured, then kept, with SPEC.md updated, or dropped. *Built late* comes after the rest of its layer.
+
+## Storage: text is the source (user, 2026-12-03)
+
+Module files are canonical text, the printer's one output, and they are all that is committed. The typed tree, ids, hashes, stamps and proof evidence live in a cache under `.strata/`, rebuilt from the text. There are no reader settings: one form for everyone. `run`, `build`, `test` and an editor's save reprint a file canonically, as gofmt does; `check` and the pre-commit hook refuse one that isn't. This replaces "binary is the format": the binary files were opaque on GitHub, to grep and to editors, and the benefits (one format, structural diffs, checking on edit) came from the tree, not from binary bytes. A definition's identity across commits is its name; `strata rename` keeps caches valid on the machine that renames. The lab keeps its binary files. IDEAS.md "Text is the source; the tree is a cache" (#884) has the discussion.
 
 ## Where it lives
 
@@ -49,7 +53,7 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
 
 ### L0: a compiler that runs programs
 
-- **Text and tree** (sections 1–4): the full lexer (section 1); the parser and printer for the core forms and the sugar the compiler's code needs, under the round-trip law (section 2); the typed stored tree with ids, names, docs and comments in module tables, `with` sums, `It`, `Index` (section 3); the binary format, version 2, with its hashes over keys, stamps per member, and the evidence file (section 4). `edit` keeps ids by matching names in their own scopes.
+- **Text and tree** (sections 1–4): the full lexer (section 1); the parser and the canonical printer for the core forms and the sugar the compiler's code needs, under the round-trip law, with `check` refusing non-canonical files and `run`/`build` reprinting them (section 2); the typed tree with ids, names, docs and comments in module tables, `with` sums, `It`, `Index` (section 3); the cache under `.strata/cache/`, format version 2, with its hashes over keys and stamps per member (section 4). Each read matches names in their own scopes to keep ids.
 - **Names** (section 5): resolution, `use m.{x, y as z}`, no shadowing, no cycles, the naming conventions, fields private unless `pub`, packages with `strata.toml` and path dependencies.
 - **Types** (section 6, without traits): machine integers `s1`…`s128` and `u1`…`u128`, `Bool`, `String` (UTF-8, checked at the boundary), `List[T]`, records, sums of types and atoms with R1–R4, `Option`, `Result`, generics without bounds, narrowing in branches and after an exit, `distinct` types; `elaborate` settling constructors, call targets, puns and conversions.
 - **Semantics** (section 7): evaluation order, `!`, `?`, `except`, `or`, panics, total shifts, conversions returning `Result` unless the type proves they fit.
@@ -140,7 +144,7 @@ The items SPEC.md marks to try or to measure, each in its layer:
 | 13. A word per field | Fields and elements at their own size; `Packed[T]` with views; `Option` of a pointer as a nullable pointer; flat trees with interned names. | L4, L7 |
 | 14. Invisible copies | Frozen values, captures shared by the scope and `Owned` moves; copies reported by `run --copies`. | L3 |
 | 15. Strings trust bytes | One boundary from bytes to text returning a `Result`; `Bytes` beside `String`. | L0 |
-| 16. Write before check | Every command that changes code: merge in memory, check, write the change atomically through the edit journal. | L0, L5 |
+| 16. Write before check | `edit` and every command that changes code: check in memory, write atomically through the edit journal. A hand edit is reprinted and checked at the next read, and refused by `check` and the pre-commit hook until it checks. | L0, L5 |
 | 17. Edits reach outside | An edit touches only its definitions; dependencies fetched on request only; merges on trees. | L5 |
 | 18–20. std | The std work stream, ordered by the layers each module needs. | std |
 
