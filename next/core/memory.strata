@@ -13,8 +13,8 @@ use run_model.{
   inside,
   is_frozen,
   is_static,
-  count_at,
-  held_by_arena,
+  arena_ends,
+  live_in,
 }
 
 /// A value with one owner and no count: never copied, only moved with `move`.
@@ -58,8 +58,7 @@ law frozen_closed(run: Run, shared, target: Block, at: Time)
     && points_to(run, from: shared, to: target, at)
   holds is_frozen(run, block: target) || is_static(run, block: target)
 
-/// An arena never holds the last count of an outside block.
-law arena_never_last(run: Run, region: ArenaId, outside: Block, at: Time)
-  requires held_by_arena(run, arena_: region, block: outside, at)
-    && !inside(run, block: outside, arena_: region)
-  holds count_at(run, block: outside, at) > 1
+/// An arena ends holding nothing: every block made in it was released, or copied out.
+law arena_ends_empty(run: Run, region: ArenaId, at: Time)
+  requires arena_ends(run, arena_: region, at)
+  holds live_in(run, arena_: region, at) == 0
