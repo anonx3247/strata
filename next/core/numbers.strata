@@ -6,8 +6,8 @@ use runtime.{word_of, value_of, int_of, int_low_word}
 /// The integers, of any size.
 pub type Int = ?primitive
 
-/// The exact rationals.
-pub type Real = ?primitive
+/// The exact rationals: `numerator / denominator` in lowest terms.
+pub type Real = { numerator: Int, denominator: Positive }
 
 /// The integers from -2^7 to 2^7 - 1.
 pub type s8 = ?primitive
@@ -163,62 +163,6 @@ impl Int {
   }
   /// The distance from 0.
   pub fn abs(self) -> Natural {
-    ?primitive
-  }
-}
-
-impl Add for Real {
-  fn add(self, other: Real) -> Real {
-    ?primitive
-  }
-}
-
-impl Sub for Real {
-  fn sub(self, other: Real) -> Real {
-    ?primitive
-  }
-}
-
-impl Mul for Real {
-  fn mul(self, other: Real) -> Real {
-    ?primitive
-  }
-}
-
-impl Div for Real {
-  fn div(self, other: Real) -> Real {
-    ?primitive
-  }
-}
-
-impl Neg for Real {
-  fn neg(self) -> Real {
-    ?primitive
-  }
-}
-
-impl Ord for Real {
-  fn lt(self, other: Real) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: Real) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: Real) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: Real) -> Bool {
-    ?primitive
-  }
-}
-
-impl Real {
-  /// The smaller of two.
-  pub fn min(self, _other: Real) -> Real {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: Real) -> Real {
     ?primitive
   }
 }
@@ -1251,12 +1195,6 @@ impl Conversion[s8, f64] for f64 {
   }
 }
 
-impl Conversion[s8, Real] for Real {
-  fn convert(_value: s8) -> Real {
-    ?primitive
-  }
-}
-
 impl Conversion[s8, u8 ! OutOfRange] for u8 {
   fn convert(_value: s8) -> u8 ! OutOfRange {
     ?primitive
@@ -1313,12 +1251,6 @@ impl Conversion[u8, Int] for Int {
 
 impl Conversion[u8, f64] for f64 {
   fn convert(_value: u8) -> f64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u8, Real] for Real {
-  fn convert(_value: u8) -> Real {
     ?primitive
   }
 }
@@ -1383,12 +1315,6 @@ impl Conversion[s16, f64] for f64 {
   }
 }
 
-impl Conversion[s16, Real] for Real {
-  fn convert(_value: s16) -> Real {
-    ?primitive
-  }
-}
-
 impl Conversion[s8, u16 ! OutOfRange] for u16 {
   fn convert(_value: s8) -> u16 ! OutOfRange {
     ?primitive
@@ -1445,12 +1371,6 @@ impl Conversion[u16, Int] for Int {
 
 impl Conversion[u16, f64] for f64 {
   fn convert(_value: u16) -> f64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u16, Real] for Real {
-  fn convert(_value: u16) -> Real {
     ?primitive
   }
 }
@@ -1515,12 +1435,6 @@ impl Conversion[s32, f64] for f64 {
   }
 }
 
-impl Conversion[s32, Real] for Real {
-  fn convert(_value: s32) -> Real {
-    ?primitive
-  }
-}
-
 impl Conversion[s8, u32 ! OutOfRange] for u32 {
   fn convert(_value: s8) -> u32 ! OutOfRange {
     ?primitive
@@ -1577,12 +1491,6 @@ impl Conversion[u32, Int] for Int {
 
 impl Conversion[u32, f64] for f64 {
   fn convert(_value: u32) -> f64 {
-    ?primitive
-  }
-}
-
-impl Conversion[u32, Real] for Real {
-  fn convert(_value: u32) -> Real {
     ?primitive
   }
 }
@@ -1647,12 +1555,6 @@ impl Conversion[s64, f64] for f64 {
   }
 }
 
-impl Conversion[s64, Real] for Real {
-  fn convert(_value: s64) -> Real {
-    ?primitive
-  }
-}
-
 impl Conversion[s8, u64 ! OutOfRange] for u64 {
   fn convert(_value: s8) -> u64 ! OutOfRange {
     ?primitive
@@ -1713,26 +1615,8 @@ impl Conversion[u64, f64] for f64 {
   }
 }
 
-impl Conversion[u64, Real] for Real {
-  fn convert(_value: u64) -> Real {
-    ?primitive
-  }
-}
-
 impl Conversion[Int, f64] for f64 {
   fn convert(_value: Int) -> f64 {
-    ?primitive
-  }
-}
-
-impl Conversion[Int, Real] for Real {
-  fn convert(_value: Int) -> Real {
-    ?primitive
-  }
-}
-
-impl Conversion[Real, Int ! OutOfRange] for Int {
-  fn convert(_value: Real) -> Int ! OutOfRange {
     ?primitive
   }
 }
@@ -2208,3 +2092,348 @@ pub fn wrap_u64[T: Integer](_value: T) -> u64 {
 pub fn low_bits[T: MachineInteger](_value: Int) -> T {
   T.wrapped(_value)
 }
+
+/// The greatest common divisor of two integers: never negative, and 0 only for two zeros.
+pub fn gcd(_a, _b: Int) -> Natural {
+  mut left := _a.abs()
+  mut right := _b.abs()
+  while right != 0 {
+    rest := left % right
+    left = right
+    right = rest
+  }
+  left
+}
+
+/// The rational `numerator / denominator`, in lowest terms.
+pub fn ratio(numerator: Int, denominator: NonZero) -> Real
+  ensures it.numerator * denominator == numerator * it.denominator {
+  common := gcd(numerator, denominator)
+  if denominator < 0 {
+    Real { numerator: -numerator / common, denominator: -denominator / common }
+  } else {
+    Real { numerator: numerator / common, denominator: denominator / common }
+  }
+}
+
+/// The rational a decimal literal writes: `digits * 10 ** exponent`, the digits as their decimal text. The backend calls it for a literal of type `Real`.
+pub fn real_of_decimal(digits: String, exponent: Int) -> Real {
+  whole := digits.parse_int() or 0
+  if exponent >= 0 {
+    Real { numerator: whole * 10 ** exponent, denominator: 1 }
+  } else {
+    ratio(numerator: whole, denominator: 10 ** -exponent)
+  }
+}
+
+impl Add for Real {
+  fn add(self, other: Real) -> Real {
+    ratio(
+      numerator: self.numerator * other.denominator
+        + other.numerator * self.denominator,
+      denominator: self.denominator * other.denominator,
+    )
+  }
+}
+
+impl Sub for Real {
+  fn sub(self, other: Real) -> Real {
+    ratio(
+      numerator: self.numerator * other.denominator -
+        other.numerator * self.denominator,
+      denominator: self.denominator * other.denominator,
+    )
+  }
+}
+
+impl Mul for Real {
+  fn mul(self, other: Real) -> Real {
+    ratio(
+      numerator: self.numerator * other.numerator,
+      denominator: self.denominator * other.denominator,
+    )
+  }
+}
+
+impl Div for Real {
+  fn div(self, other: Real) -> Real {
+    if other.numerator == 0 {
+      panic("a division by zero")
+    }
+    ratio(
+      numerator: self.numerator * other.denominator,
+      denominator: self.denominator * other.numerator,
+    )
+  }
+}
+
+/// `a ** n` for a whole `n`; a negative `n` gives the reciprocal's power, and panics for 0.
+impl Pow[Int, Real] for Real {
+  fn pow(self, other: Int) -> Real {
+    if other >= 0 {
+      Real {
+        numerator: self.numerator ** other,
+        denominator: self.denominator ** other,
+      }
+    } else {
+      if self.numerator == 0 {
+        panic("a division by zero")
+      }
+      ratio(
+        numerator: self.denominator ** -other,
+        denominator: self.numerator ** -other,
+      )
+    }
+  }
+}
+
+impl Neg for Real {
+  fn neg(self) -> Real {
+    Real { numerator: -self.numerator, denominator: self.denominator }
+  }
+}
+
+impl Ord for Real {
+  fn lt(self, other: Real) -> Bool {
+    self.numerator * other.denominator < other.numerator * self.denominator
+  }
+  fn le(self, other: Real) -> Bool {
+    self.numerator * other.denominator <= other.numerator * self.denominator
+  }
+  fn gt(self, other: Real) -> Bool {
+    other.numerator * self.denominator < self.numerator * other.denominator
+  }
+  fn ge(self, other: Real) -> Bool {
+    other.numerator * self.denominator <= self.numerator * other.denominator
+  }
+}
+
+impl Real {
+  /// The smaller of two.
+  pub fn min(self, _other: Real) -> Real {
+    if _other < self {
+      _other
+    } else {
+      self
+    }
+  }
+  /// The larger of two.
+  pub fn max(self, _other: Real) -> Real {
+    if self < _other {
+      _other
+    } else {
+      self
+    }
+  }
+  /// The distance from 0.
+  pub fn abs(self) -> Real {
+    Real { numerator: self.numerator.abs(), denominator: self.denominator }
+  }
+  /// The numerator and the denominator in lowest terms, the denominator positive.
+  pub fn parts(self) -> (Int, Positive) {
+    (self.numerator, self.denominator)
+  }
+  /// Whether the number is an integer.
+  pub fn is_whole(self) -> Bool {
+    self.denominator == 1
+  }
+  /// The greatest integer not above the number.
+  pub fn floor(self) -> Int {
+    self.numerator / self.denominator
+  }
+  /// The least integer not below the number.
+  pub fn ceiling(self) -> Int {
+    -(-self.numerator / self.denominator)
+  }
+  /// The integer part, toward 0.
+  pub fn truncated(self) -> Int {
+    if self.numerator < 0 {
+      self.ceiling()
+    } else {
+      self.floor()
+    }
+  }
+  /// The nearest integer; a number halfway between two goes to the even one.
+  pub fn rounded(self) -> Int {
+    below := self.floor()
+    twice := 2 * (self.numerator - below * self.denominator)
+    if twice < self.denominator {
+      below
+    } else if twice > self.denominator {
+      below + 1
+    } else if below % 2 == 0 {
+      below
+    } else {
+      below + 1
+    }
+  }
+}
+
+/// A number with a finite decimal expansion as that decimal (`0.1`, `-2.5`, `3.0`), any other as its fraction in lowest terms (`1/3`).
+impl Display for Real {
+  fn text(self) -> String {
+    mut twos := 0
+    mut fives := 0
+    mut rest := self.denominator
+    while rest % 2 == 0 {
+      rest /= 2
+      twos += 1
+    }
+    while rest % 5 == 0 {
+      rest /= 5
+      fives += 1
+    }
+    if rest != 1 {
+      return f"{self.numerator}/{self.denominator}"
+    }
+    places := twos.max(fives)
+    unit := 10 ** places
+    shifted := self.numerator.abs() * unit / self.denominator
+    sign := if self.numerator < 0 {
+      "-"
+    } else {
+      ""
+    }
+    if places == 0 {
+      return f"{sign}{shifted}.0"
+    }
+    mut fraction := f"{shifted % unit}"
+    while fraction.byte_len() < places {
+      fraction = "0" + fraction
+    }
+    f"{sign}{shifted / unit}.{fraction}"
+  }
+}
+
+/// An integer as a rational.
+pub fn whole[T: Integer](_value: T) -> Real {
+  Real { numerator: _value.to_int(), denominator: 1 }
+}
+
+impl Conversion[Int, Real] for Real {
+  fn convert(_value: Int) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[s8, Real] for Real {
+  fn convert(_value: s8) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[u8, Real] for Real {
+  fn convert(_value: u8) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[s16, Real] for Real {
+  fn convert(_value: s16) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[u16, Real] for Real {
+  fn convert(_value: u16) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[s32, Real] for Real {
+  fn convert(_value: s32) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[u32, Real] for Real {
+  fn convert(_value: u32) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[s64, Real] for Real {
+  fn convert(_value: s64) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[u64, Real] for Real {
+  fn convert(_value: u64) -> Real {
+    whole(_value)
+  }
+}
+
+/// A rational that is an integer as that integer; `OutOfRange` for any other.
+impl Conversion[Real, Int ! OutOfRange] for Int {
+  fn convert(_value: Real) -> Int ! OutOfRange {
+    if _value.denominator == 1 {
+      _value.numerator
+    } else {
+      OutOfRange
+    }
+  }
+}
+
+/// A `Real` is held in lowest terms, so equal numbers are equal values.
+law real_in_lowest_terms(a: Real)
+  holds gcd(a.numerator, a.denominator) == 1
+
+/// `ratio` gives the quotient of its arguments.
+law ratio_is_the_quotient(numerator: Int, denominator: NonZero)
+  holds ratio(numerator, denominator)
+    * ratio(numerator: denominator, denominator: 1)
+    == ratio(numerator, denominator: 1)
+
+law real_add_commutes(a, b: Real)
+  holds a + b == b + a
+
+law real_add_associates(a, b, c: Real)
+  holds a + b + c == a + (b + c)
+
+law real_zero_adds_nothing(a: Real)
+  holds a + 0.0 == a
+
+law real_negation_cancels(a: Real)
+  holds a + -a == 0.0
+
+law real_sub_adds_the_negation(a, b: Real)
+  holds a - b == a + -b
+
+law real_mul_commutes(a, b: Real)
+  holds a * b == b * a
+
+law real_mul_associates(a, b, c: Real)
+  holds a * b * c == a * (b * c)
+
+law real_one_multiplies_nothing(a: Real)
+  holds a * 1.0 == a
+
+law real_reciprocal_cancels(a: Real)
+  requires a != 0.0
+  holds a * (1.0 / a) == 1.0
+
+law real_mul_distributes(a, b, c: Real)
+  holds a * (b + c) == a * b + a * c
+
+law real_order_irreflexive(a: Real)
+  holds !(a < a)
+
+law real_order_transitive(a, b, c: Real)
+  requires a < b < c
+  holds a < c
+
+law real_order_total(a, b: Real)
+  holds a < b || a == b || b < a
+
+law real_add_keeps_order(a, b, c: Real)
+  requires a < b
+  holds a + c < b + c
+
+law real_mul_keeps_order(a, b, c: Real)
+  requires a < b && 0.0 < c
+  holds a * c < b * c
+
+/// Between a number's floor and the next integer.
+law real_floor_bounds(a: Real)
+  holds Real(a.floor()) <= a < Real(a.floor() + 1)

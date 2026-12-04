@@ -419,20 +419,20 @@ impl String {
     if at >= count {
       return None
     }
-    mut total: s64 = 0
+    mut total := 0
     while at < count
       invariant at >= 0 {
       digit := runtime_load_byte(address: bytes_of(self), offset: at) - 48
       if digit < 0 || digit > 9 {
         return None
       }
-      total = total * 10 + digit
+      total = total * 10 + int_of(digit)
       at += 1
     }
     if negative {
-      int_of(-total)
+      -total
     } else {
-      int_of(total)
+      total
     }
   }
 }
