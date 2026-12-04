@@ -153,3 +153,18 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 # Coarser than the spec
 
 - `proven_removed` (8.11) is stated as the spec writes it (`proven_checks.proven_removed`) and does not hold of `proven_checks`, which is coarser: a check is left out only when every obligation kept for its node is proven, its definition's code hash and the hashes its proofs read still stand, and no loop invariant of its function is open. So a proven obligation's check can stay in the compiled code; no check that is not proven is left out (`checks_removed_only_when_proven`).
+
+# Rung 1's laws are not proven by the kernel (8.6)
+
+SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the kernel alone, with written proofs. Today the nine laws of `static_rung` are stated and have no proof: `static_sound`, `refuted_has_counterexample`, `negated_is_negation`, `plus_adds`, `scaled_scales`, `with_fact_keeps_worlds`, `proves_is_sound`, `nothing_known_agrees`, `closed_keeps_worlds`. So every `proven [static]` rests on rung 1's own word until they are proven.
+
+- `verify --assumed` lists the nine as trusted (`verify_command.rung_one_laws`; `tools/kernel-check.sh` counts them). The list is written by hand: a law added to `static_rung` without a proof is added there.
+- Under `--rung kernel` each is `unknown: no rung was asked`. With no `--rung`, a law without a proof goes to rung 1 and Z3: that is rung 1 judging itself, and is not what 8.6 asks.
+- They are run on generated inputs (`next verify next/compiler-next static_rung --runs N`): a refutation there is a bug in rung 1.
+
+What the proofs wait for, in this order:
+
+1. Integer induction in the kernel's translation, and `while … decreases` read as a recursion over its measure: `static_rung` loops over places of a flat matrix.
+2. A model of `Dict` in the kernel (a world's `integers`, `flags` and `makers` are dicts; the translation takes `Dict` as a type with no definition, and `==` on it is refused).
+3. `return` inside a loop, and assignment to an element (`mut bound[i] = v`), read by the translation.
+4. The nine proofs, the three about values first (`plus_adds`, `scaled_scales`, `negated_is_negation`), then `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.
