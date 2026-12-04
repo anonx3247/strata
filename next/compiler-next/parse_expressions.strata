@@ -4,6 +4,9 @@
 //! Statements, blocks and proofs: SPEC.md sections 2.8 and 8.4.
 
 use parse_cursor.{
+  at_conflict,
+  at_any_conflict,
+  pass_conflict,
   Parser,
   start,
   peek,
@@ -76,6 +79,7 @@ use written.{
   WrittenOld,
   WrittenComptime,
   WrittenHole,
+  WrittenConflict,
   WrittenArgument,
   ArgumentMark,
   Unmarked,
@@ -2363,9 +2367,73 @@ fn parse_statement(mut _p: Parser) -> WrittenStatement ! ParseError {
   WrittenStatement { position, comments, form }
 }
 
+/// The statements of one side of a conflict, up to the next marker, as a
+/// block.
+fn parse_conflict_side(mut _p: Parser) -> WrittenExpression ! ParseError {
+  position := here(_p)
+  mut statements: []WrittenStatement = []
+  mut last: WrittenStatement? = None
+  loop {
+    skip_newlines(mut _p)
+    if at_any_conflict(_p) || at_end(_p) {
+      break
+    }
+    match last {
+      Some(earlier) => mut statements.push(earlier),
+      None => (),
+    }
+    last = Some(parse_statement(mut _p)!)
+    if !at_newline(_p) {
+      return unexpected(p: _p, expected: "the end of the statement")
+    }
+  }
+  mut result: WrittenExpression? = None
+  match last {
+    Some(final) => match final.form {
+      WrittenEvaluate { value } => {
+        if statements.len() == 0 {
+          return value
+        }
+        result = Some(value)
+      },
+      _ => mut statements.push(final),
+    },
+    None => (),
+  }
+  expression(position, form: WrittenBlock { statements, result })
+}
+
+/// A conflict git left where a statement goes: each side's statements,
+/// between the markers (SPEC.md 4.9).
+fn parse_conflict(mut _p: Parser) -> WrittenExpression ! ParseError {
+  position := here(_p)
+  pass_conflict(p: mut _p, marker: "<<<<<<<")!
+  ours := parse_conflict_side(mut _p)!
+  mut base: WrittenExpression? = None
+  if at_conflict(p: _p, marker: "|||||||") {
+    pass_conflict(p: mut _p, marker: "|||||||")!
+    base = Some(parse_conflict_side(mut _p)!)
+  }
+  pass_conflict(p: mut _p, marker: "=======")!
+  theirs := parse_conflict_side(mut _p)!
+  if !at_conflict(p: _p, marker: ">>>>>>>") {
+    return unexpected(p: _p, expected: "the conflict marker `>>>>>>>`")
+  }
+  advance(mut _p)
+  mut sides := [ours, theirs]
+  match base {
+    Some(found) => mut sides.push(found),
+    None => (),
+  }
+  expression(position, form: WrittenConflict { sides })
+}
+
 /// The form of the statement at the current token.
 fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
   position := here(_p)
+  if at_conflict(p: _p, marker: "<<<<<<<") {
+    return WrittenEvaluate { value: parse_conflict(mut _p)! }
+  }
   if accept_keyword(p: mut _p, text: "while") {
     condition := parse_head(mut _p)!
     (invariants, decreasing) := parse_loop_clauses(mut _p)!
