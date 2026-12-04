@@ -5694,7 +5694,7 @@ fn lower_for(
   skip(mut l, node: PatternNode(pattern))
   subject := concrete(l, type_: iterable.type_)
   whole := lower_expression(mut l, mut f, expression: iterable)
-  source := kept(mut f, value: whole)
+  mut source := kept(mut f, value: whole)
   for clause in clauses {
     skip(mut l, node: ExpressionNode(clause))
   }
@@ -5815,13 +5815,17 @@ fn lower_for(
         b: mut f.builder,
         operation: CallNamed { function: listed, arguments: [whole] },
       )
-      effect(
-        b: mut f.builder,
-        operation: WriteSlot { slot: source, value: items },
-      )
       element = [
         Expression { type_: None, form: TupleType { elements: element } },
       ]
+      pairs := core_type(
+        l,
+        module: "collections",
+        name: "List",
+        arguments: element,
+      )
+      _ := typed(mut l, mut f, value: items, type_: pairs)
+      source = kept(mut f, value: items)
     }
     length = core_routine(
       mut l,
