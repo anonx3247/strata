@@ -157,11 +157,11 @@ pub fn elaborate_package(
         module: module.module,
       ) {
         mut problems.push(
-          problem(
-            path: module.path,
+          Problem {
+            module: module.path,
             position: 0,
             message: f"internal: {message}",
-          ),
+          },
         )
       }
     }
@@ -180,11 +180,11 @@ pub fn elaborate_package(
   for module in written.modules {
     if known.contains(module.path) {
       mut problems.push(
-        problem(
-          path: module.path,
+        Problem {
+          module: module.path,
           position: 0,
           message: f"two modules are `{module_text(module.path)}`",
-        ),
+        },
       )
     } else {
       mut known.push(module.path)
@@ -291,10 +291,6 @@ pub fn elaborate_package(
   Package { name: written.name, modules }
 }
 
-fn problem(path: ModulePath, position: Int, message: String) -> Problem {
-  Problem { module: path, position, message }
-}
-
 /// The rules of a package's files and folders (SPEC.md 5.1): no file beside a
 /// folder of the same name, and no definition of a folder's own module
 /// (`module.st`) named as a module of that folder.
@@ -306,11 +302,11 @@ fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
         if other.folder.len() >= module.path.path.len()
           && other.folder.take(module.path.path.len()) == module.path.path {
           mut problems.push(
-            problem(
-              path: module.path,
+            Problem {
+              module: module.path,
               position: 0,
               message: f"`{module_text(module.path)}` is a file beside a folder of the same name: a folder's own module is its `module.st`",
-            ),
+            },
           )
           break
         }
@@ -323,11 +319,11 @@ fn layout_problems(written: WrittenPackage, known: []ModulePath) -> []Problem {
         }
         if module_or_prefix(known, path: below) {
           mut problems.push(
-            problem(
-              path: module.path,
+            Problem {
+              module: module.path,
               position: definition.position,
               message: f"`{definition.name}` is also a module of this folder: a definition of a folder's own module takes another name",
-            ),
+            },
           )
         }
       }
@@ -423,11 +419,11 @@ fn folder_cycles(
             )
           }
           mut problems.push(
-            problem(
-              path: edge.module,
+            Problem {
+              module: edge.module,
               position: edge.position,
               message: f"this closes a cycle of folders: {join(parts: shown, separator: " -> ")}; folders form no cycles",
-            ),
+            },
           )
         }
       },
@@ -602,19 +598,19 @@ fn open_module(
   for part in path.path {
     if part == "module" {
       mut problems.push(
-        problem(
-          path,
+        Problem {
+          module: path,
           position: 0,
           message: "no module is named `module`: `module.st` is its folder's own module",
-        ),
+        },
       )
     } else if !is_snake_case(part) {
       mut problems.push(
-        problem(
-          path,
+        Problem {
+          module: path,
           position: 0,
           message: f"a module is named in snake_case: `{to_snake_case(part)}`",
-        ),
+        },
       )
     }
   }
@@ -633,11 +629,11 @@ fn open_module(
     match entry_kind(definition.form) {
       Some(kind) => if own.contains(definition.name) {
         mut problems.push(
-          problem(
-            path,
+          Problem {
+            module: path,
             position: definition.position,
             message: f"`{definition.name}` is defined twice in this module",
-          ),
+          },
         )
       } else {
         mut own.insert(
@@ -660,20 +656,20 @@ fn open_module(
   for written in source.module.imports {
     match import_module(known, package, written) {
       None => mut problems.push(
-        problem(
-          path,
+        Problem {
+          module: path,
           position: written.position,
           message: f"no module `{join(parts: written.path, separator: ".")}`: an import names a module of this package or of a dependency",
-        ),
+        },
       ),
       Some(module) => {
         if module == runtime_module() && package != "core" && package != "std" {
           mut problems.push(
-            problem(
-              path,
+            Problem {
+              module: path,
               position: written.position,
               message: "only core and std import `core.runtime`",
-            ),
+            },
           )
         }
         whole_path := module_for(known, package, parts: written.path) is Some(_)
@@ -699,11 +695,11 @@ fn open_module(
           }
           if aliases.contains(name) {
             mut problems.push(
-              problem(
-                path,
+              Problem {
+                module: path,
                 position: written.position,
                 message: f"two imports bring in a module named `{name}`",
-              ),
+              },
             )
           }
           mut aliases.insert(
@@ -727,19 +723,19 @@ fn open_module(
               given := alias or name
               if own.contains(given) {
                 mut problems.push(
-                  problem(
-                    path,
+                  Problem {
+                    module: path,
                     position,
                     message: f"`{given}` is defined in this module and brought in by this import: one of them takes another name",
-                  ),
+                  },
                 )
               } else if aliases.contains(given) || imported.contains(given) {
                 mut problems.push(
-                  problem(
-                    path,
+                  Problem {
+                    module: path,
                     position,
                     message: f"two imports bring in `{given}`",
-                  ),
+                  },
                 )
               } else {
                 mut aliases.insert(
@@ -755,27 +751,27 @@ fn open_module(
                 given := alias or name
                 if !entry.public {
                   mut problems.push(
-                    problem(
-                      path,
+                    Problem {
+                      module: path,
                       position,
                       message: f"`{name}` is private to module `{module_text(module)}`",
-                    ),
+                    },
                   )
                 } else if own.contains(given) {
                   mut problems.push(
-                    problem(
-                      path,
+                    Problem {
+                      module: path,
                       position,
                       message: f"`{given}` is defined in this module and brought in by this import: one of them takes another name",
-                    ),
+                    },
                   )
                 } else if imported.contains(given) {
                   mut problems.push(
-                    problem(
-                      path,
+                    Problem {
+                      module: path,
                       position,
                       message: f"two imports bring in `{given}`",
-                    ),
+                    },
                   )
                 } else {
                   mut imported.insert(
@@ -786,11 +782,11 @@ fn open_module(
                 }
               },
               None => mut problems.push(
-                problem(
-                  path,
+                Problem {
+                  module: path,
                   position,
                   message: f"module `{module_text(module)}` has no `{name}`",
-                ),
+                },
               ),
             }
           }
@@ -812,11 +808,11 @@ fn open_module(
                 || imported.contains(name) {
                 if payload is Some(_) {
                   mut problems.push(
-                    problem(
-                      path,
+                    Problem {
+                      module: path,
                       position: member.position,
                       message: f"`{name}` is declared here and is already a name of this module",
-                    ),
+                    },
                   )
                 }
               } else {
@@ -829,11 +825,11 @@ fn open_module(
                 if !is_upper_camel(name)
                   && !(package == "core" && is_snake_case(name)) {
                   mut problems.push(
-                    problem(
-                      path,
+                    Problem {
+                      module: path,
                       position: member.position,
                       message: f"a type declared in a sum is named in UpperCamel: `{to_upper_camel(name)}`",
-                    ),
+                    },
                   )
                 }
                 mut own.insert(
@@ -1034,7 +1030,11 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
       module: work.module,
     ) {
       mut problems.push(
-        problem(path: work.path, position: 0, message: f"internal: {message}"),
+        Problem {
+          module: work.path,
+          position: 0,
+          message: f"internal: {message}",
+        },
       )
     }
   }
@@ -1395,11 +1395,11 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
       Some(definition) => {
         if node_count(definition) != state.next_node
           && state.problems.len() == 0 {
-          value := problem(
-            path: work.path,
+          value := Problem {
+            module: work.path,
             position: written.position,
             message: f"internal: `{written.name}` was given {state.next_node} node indices and has {node_count(definition)} nodes",
-          )
+          }
           mut state.problems.push(value)
         }
         mut definitions.push(definition)
@@ -1412,11 +1412,11 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
   for written in work.written.imports {
     if !state.module_scope.law_.contains(place) {
       mut state.problems.push(
-        problem(
-          path: work.path,
+        Problem {
+          module: work.path,
           position: written.position,
           message: f"the import of `{join(parts: written.path, separator: ".")}` is used nowhere",
-        ),
+        },
       )
     } else {
       for item in written.names or [] {
@@ -1428,11 +1428,11 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
           }
         if brought && !state.module_scope.used_names.contains(given) {
           mut state.problems.push(
-            problem(
-              path: work.path,
+            Problem {
+              module: work.path,
               position: item.position,
               message: f"the import of `{given}` is used nowhere",
-            ),
+            },
           )
         }
       }
@@ -1507,15 +1507,15 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
         if same {
           trait_name := implemented_name(world, implementation: right)
           mut problems.push(
-            problem(
-              path: right.module,
+            Problem {
+              module: right.module,
               position: position_of(
                 works,
                 path: right.module,
                 id: right.key.id,
               ),
               message: f"two impls of `{trait_name}` apply to one type: this one, and one in `{module_text(left.module)}`",
-            ),
+            },
           )
         }
       }
@@ -1532,15 +1532,15 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
               Key { module: work.path, id: function.id },
             ) or "?"
             mut problems.push(
-              problem(
-                path: work.path,
+              Problem {
+                module: work.path,
                 position: position_of(
                   works,
                   path: work.path,
                   id: definition.id,
                 ),
                 message: f"`{name}` only builds a value from its parameters, passed as they are: write `{literal_text(world, literal)}` where it is called (`fix` does it)",
-              ),
+              },
             )
           },
           None => (),
@@ -1624,11 +1624,11 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
         }
         for hidden in private_types(world, path: work.path, shown) {
           mut problems.push(
-            problem(
-              path: work.path,
+            Problem {
+              module: work.path,
               position: position_of(works, path: work.path, id: entry.key.id),
               message: f"`{hidden}` is used by pub `{name}`; make `{hidden}` pub",
-            ),
+            },
           )
         }
       }
@@ -1646,15 +1646,15 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
               shown: signature_types(info),
             ) {
               mut problems.push(
-                problem(
-                  path: implementation.module,
+                Problem {
+                  module: implementation.module,
                   position: position_of(
                     works,
                     path: implementation.module,
                     id: implementation.key.id,
                   ),
                   message: f"`{hidden}` is used by pub `{method.name}`; make `{hidden}` pub",
-                ),
+                },
               )
             }
           },
@@ -1690,15 +1690,15 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
                   member_key -> other_keys.contains(member_key),
                 ) {
                 mut problems.push(
-                  problem(
-                    path: work.path,
+                  Problem {
+                    module: work.path,
                     position: position_of(
                       works,
                       path: work.path,
                       id: definition.id,
                     ),
                     message: f"`{info.name}` has the same members as `{world.names.get(other) or "?"}`: two sums of one package are never the same set",
-                  ),
+                  },
                 )
               }
             }
@@ -1924,11 +1924,11 @@ pub fn unused_members(written: WrittenPackage, stored: Package) -> []Problem {
                           && is_member(module: module.module, id)
                           && !used.contains(Key { module: module.path, id }) {
                           mut problems.push(
-                            problem(
-                              path: module.path,
+                            Problem {
+                              module: module.path,
                               position: member.position,
                               message: f"`{name}` is a member of `{definition.name}` that nothing uses",
-                            ),
+                            },
                           )
                         }
                       }

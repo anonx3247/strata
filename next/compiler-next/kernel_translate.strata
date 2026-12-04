@@ -132,24 +132,16 @@ use kernel_names.{
   with_inductive_group,
 }
 use kernel_decisions.{decision_library, at_most_value}
+use kernel_steps
 use kernel_steps.{
+  Cases,
+  MatchValue,
   Step,
   CalcLink,
   ProofArm,
   proven,
-  step_simplify,
-  step_fact,
-  step_unfold,
-  step_witness,
-  step_assume,
-  step_lemma,
-  step_calc,
   calc_link,
   step_decide,
-  step_match,
-  step_match_value,
-  step_arm,
-  step_cases,
 }
 use lower_layout.interfaces
 
@@ -4037,7 +4029,9 @@ fn proof_inside(
           mut chosen := false
           for candidate in found {
             if !chosen && (candidate.0 == position || candidate.0 == -1) {
-              mut ordered.push(step_arm(names: candidate.1, proof: candidate.2))
+              mut ordered.push(
+                ProofArm { names: candidate.1, proof: candidate.2 },
+              )
               chosen = true
             }
           }
@@ -4046,10 +4040,15 @@ fn proof_inside(
           }
         }
         match matched_value {
-          Some(one) => Ok([step_match_value(subject: one, arms: ordered)]),
+          Some(one) => Ok([MatchValue { subject: one, arms: ordered }]),
           None => match subject.form {
             Local { binder } => Ok(
-              [step_match(subject: bound_name(frame: f, binder), arms: ordered)],
+              [
+                kernel_steps.Match {
+                  subject: bound_name(frame: f, binder),
+                  arms: ordered,
+                },
+              ],
             ),
             _ => unsupported("a proof by cases on this value"),
           },
@@ -4064,35 +4063,35 @@ fn proof_inside(
         Applied { function, arguments } => {
           if function == Name("Integer.at_most_value") && arguments.len() == 2 {
             first = [
-              step_fact(
+              kernel_steps.Fact {
                 name: "condition.holds",
                 proof: call(
                   function: "Integer.at_most_value_gives",
                   arguments: arguments + [Name("condition")],
                 ),
-              ),
+              },
             ]
               + first
             second = [
-              step_fact(
+              kernel_steps.Fact {
                 name: "condition.fails",
                 proof: call(
                   function: "Integer.at_most_value_denies",
                   arguments: arguments + [Name("condition")],
                 ),
-              ),
+              },
             ]
               + second
           }
           if function == Name("Integer.same_value") && arguments.len() == 2 {
             first = [
-              step_fact(
+              kernel_steps.Fact {
                 name: "condition.holds",
                 proof: call(
                   function: "Integer.same_value_gives",
                   arguments: arguments + [Name("condition")],
                 ),
-              ),
+              },
             ]
               + first
           }
@@ -4101,12 +4100,12 @@ fn proof_inside(
       }
       Ok(
         [
-          step_cases(
+          Cases {
             condition: tested,
             name: "condition",
             holds_proof: first,
             fails_proof: second,
-          ),
+          },
         ],
       )
     },
@@ -4144,7 +4143,7 @@ fn statement_inside(
       if !once_only {
         facts += known_rewrites(t)
       }
-      steps + [step_simplify(laws: facts, once_only)]
+      steps + [kernel_steps.Simplify { laws: facts, once_only }]
     },
     Fact { law_: used } => {
       one := fact_term(mut t, mut f, e: used)!
@@ -4152,7 +4151,7 @@ fn statement_inside(
         NodeKey { definition: f.definition, node: own },
       ) or f"fact{own}"
       mut f.binders.insert(key: own, value: name)
-      Ok([step_fact(name, proof: one)])
+      Ok([kernel_steps.Fact { name, proof: one }])
     },
     Unfold { functions } => {
       mut names: []String = []
@@ -4160,16 +4159,16 @@ fn statement_inside(
         name := function_added(mut t, key: function)!
         mut names.push(name)
       }
-      Ok([step_unfold(names)])
+      Ok([kernel_steps.Unfold { functions: names }])
     },
     Witness { value: given } => {
       one := value(mut t, mut f, e: given)!
-      Ok([step_witness(one)])
+      Ok([kernel_steps.Witness { value: one }])
     },
     Assume { condition } => match condition {
       Some(given) => {
         one := proposition(mut t, mut f, e: given)!
-        Ok([step_assume(name: f"assumed{own}", condition: one)])
+        Ok([kernel_steps.Assume { name: f"assumed{own}", condition: one }])
       },
       None => unsupported(
         "a bare `assume`, which trusts the goal as it stands",
@@ -4188,7 +4187,7 @@ fn statement_inside(
       }
       mut f.binders.insert(key: own, value: name)
       mut f.binders.insert(key: stated, value: name)
-      Ok([step_lemma(name, statement: one, proof: steps)])
+      Ok([kernel_steps.Lemma { name, statement: one, proof: steps }])
     },
     Calc { first, steps } => {
       start := value(mut t, mut f, e: first)!
@@ -4207,7 +4206,7 @@ fn statement_inside(
           calc_link(is_equal: relation == "eq", value: next_value, proof),
         )
       }
-      Ok([step_calc(first: start, links)])
+      Ok([kernel_steps.Calc { first: start, links }])
     },
     Decide { procedure } => Ok(
       [
@@ -4454,24 +4453,24 @@ fn conversions_added(
       },
     ]
     outer_proofs = [
-      step_arm(names: [], proof: [step_decide(3)]),
-      step_arm(
+      ProofArm { names: [], proof: [step_decide(3)] },
+      ProofArm {
         names: ["head", "tail", "tail.again"],
         proof: [
-          step_fact(name: "again", proof: Name("tail.again")),
-          step_simplify(laws: [], once_only: false),
+          kernel_steps.Fact { name: "again", proof: Name("tail.again") },
+          kernel_steps.Simplify { laws: [], once_only: false },
         ],
-      ),
+      },
     ]
     inner_proofs = [
-      step_arm(names: [], proof: [step_decide(3)]),
-      step_arm(
+      ProofArm { names: [], proof: [step_decide(3)] },
+      ProofArm {
         names: ["head", "tail", "head.again", "tail.again"],
         proof: [
-          step_fact(name: "again", proof: Name("tail.again")),
-          step_simplify(laws: [], once_only: false),
+          kernel_steps.Fact { name: "again", proof: Name("tail.again") },
+          kernel_steps.Simplify { laws: [], once_only: false },
         ],
-      ),
+      },
     ]
   } else {
     option_key := core_key(index: t.index, module: "types", name: "Option") or {
@@ -4498,7 +4497,7 @@ fn conversions_added(
         none = constructor.name
         mut inward_arms.push(NamedArm { names: [], body: Name(f"{name}.None") })
       }
-      mut outer_proofs.push(step_arm(names: [], proof: [step_decide(3)]))
+      mut outer_proofs.push(ProofArm { names: [], proof: [step_decide(3)] })
     }
     outward_arms = [
       NamedArm {
@@ -4508,8 +4507,8 @@ fn conversions_added(
       NamedArm { names: [], body: call(function: none, arguments: [held]) },
     ]
     inner_proofs = [
-      step_arm(names: [], proof: [step_decide(3)]),
-      step_arm(names: [], proof: [step_decide(3)]),
+      ProofArm { names: [], proof: [step_decide(3)] },
+      ProofArm { names: [], proof: [step_decide(3)] },
     ]
   }
   first := with_definition(
@@ -4556,7 +4555,7 @@ fn conversions_added(
         right: Name("outer"),
       ),
     ),
-    steps: [step_match(subject: "outer", arms: outer_proofs)],
+    steps: [kernel_steps.Match { subject: "outer", arms: outer_proofs }],
   )!
   fourth := proven(
     library: third.0,
@@ -4572,7 +4571,7 @@ fn conversions_added(
         right: Name("inner"),
       ),
     ),
-    steps: [step_match(subject: "inner", arms: inner_proofs)],
+    steps: [kernel_steps.Match { subject: "inner", arms: inner_proofs }],
   )!
   mut t.library = fourth.0
   mut t.outside.insert(key: name, value: outside)
@@ -4981,7 +4980,10 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
               if !seen.contains(theorem) {
                 mut seen.push(theorem)
                 mut steps.push(
-                  step_fact(name: f"instance.{theorem}", proof: Name(theorem)),
+                  kernel_steps.Fact {
+                    name: f"instance.{theorem}",
+                    proof: Name(theorem),
+                  },
                 )
               }
             }
