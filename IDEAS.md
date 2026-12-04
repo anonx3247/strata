@@ -365,6 +365,12 @@ Benchmarks of agents writing verified code (vericoding, arXiv 2509.22908; "Verif
   - a refinement implied by the type or the other contracts is reported as redundant.
 - **Checks nothing relies on.** A contract left unproven is checked at run time so that what relies on it stays sound. When nothing relies on it (no proof uses the fact, no partial operation needs it), the check buys nothing: `audit` reports it, and `build` may leave it out. Validating input is not a contract's job: that is a `Result` (errors are values).
 - **Weak specifications** (`audit --strength`). Mutate a function's body (flip a comparison, drop a branch, return an argument): if every contract, law and example still holds for a mutant, the specification doesn't pin the behaviour that mutant changed, and `audit` shows it. Catches `ensures true` and its subtler kin.
+- **Contracts that restate the body.** An `ensures` that is the body again (after inlining, the same normal form: `fn is_adult(p) -> Bool ensures result == (p.age >= 18) { p.age >= 18 }`) proves nothing and is reported for removal, whatever the return type. Not a ban on `ensures` for `Bool` functions: an `ensures` that gives a simpler reference for a faster body (`binary_search(xs, x)` with `ensures result == xs.contains(x)`), or a one-way fact (`result ==> overlaps(a, b)`), is the point of a contract.
+- **Helpers not worth a name.** A private function used once (or twice), whose body is one short expression and which has no contract or law of its own, is reported with an inline rewrite (`fix --inline`), as the rule against trivial constructors does.
+- **Checks as dear as the work.** An unproven contract checked at run time can cost as much as the function (a permutation check after a sort, a property over every pair). `audit` estimates each check's cost from its loops against the body's and reports the dear ones, each with the choices:
+  - prove it (the obligation is shown as a hole);
+  - check it only in tests and debug builds;
+  - assume it: written `assume`, an unproven fact taken on trust like an `extern`'s contract, listed by `audit` and in a release's certificate as trusted, never silently.
 - **Measuring it:** once the rebuild compiles, run a vericoding-style set (a slice of arXiv 2509.22908's Dafny and Verus tasks, translated) with agents in Strata, Dafny and Verus: success, proven fraction, vacuous-spec rate, cost.
 
 ## Tools
