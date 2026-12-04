@@ -117,7 +117,8 @@ fn copied[T](
   _ := runtime_store(address: buffer, offset: 0, value: count)
   _ := runtime_store(address: buffer, offset: 1, value: room)
   mut at: s64 = 0
-  while at < count {
+  while at < count
+    invariant at >= 0 {
     item: T = value_of(runtime_load(address: buffer, offset: at + header_words))
     retain(item)
     at += 1
@@ -154,7 +155,8 @@ fn table_of[T](
   _ := runtime_store(address: made, offset: 0, value: room)
   table: Buffer[s64] = owned_of(made)
   mut at: s64 = 0
-  while at < keys.length {
+  while at < keys.length
+    invariant at >= 0 {
     key: T = value_of(
       runtime_load(address: word_of(keys.buffer), offset: at + header_words),
     )
@@ -294,7 +296,8 @@ impl[T] []T {
     }
     mut made: []T = empty_list()
     mut at: s64 = 0
-    while at < self.length {
+    while at < self.length
+      invariant at >= 0 {
       if at == index_ {
         mut made.push(item)
       }
@@ -318,7 +321,8 @@ impl[T] []T {
     }
     mut made: []T = empty_list()
     mut at: s64 = 0
-    while at < self.length {
+    while at < self.length
+      invariant at >= 0 {
       if at != index_ {
         mut made.push(
           value_of(
@@ -495,7 +499,8 @@ impl[T] []T {
       to_ = self.length
     }
     mut made: []T = empty_list()
-    while from_ < to_ {
+    while from_ < to_
+      invariant from_ >= 0 {
       mut made.push(
         value_of(
           runtime_load(
