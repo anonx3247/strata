@@ -91,7 +91,7 @@ Built: `mut` belonging to the variable, the marks, overlapping `mut` arguments r
 
 Open:
 
-17. **`Display` of a collection** prints its representation: `f"{[1, 2]}"` gives `List { buffer: , length: 2 }`, a `Dict` gives `DictOf { held_keys: …`, a `Set` gives `SetOf { …`. `Debug` of a list is right.
+17. (built) `Display` of a `List`, a `Dict` or a `Set` is its `Debug`: the literal, its items shown by their `Debug` (`["a"]`, `Dict { "a": 3 }`). The spec says nothing of a collection's `Display`.
 18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
 19. **`for c in text`** over a `String` is refused: `String` implements no `Iterable`.
 20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
