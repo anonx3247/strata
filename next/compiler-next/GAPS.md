@@ -20,18 +20,18 @@ Module files are canonical text (SPEC.md 2.10) and trees are cached under `.stra
 - The samples under `elaborate_samples`, `examples` and `kernel-check` are still `NAME.st`: read as text each time, never cached, never checked for canonical form (the refused samples are wrong on purpose).
 - The printer's settings for the short type forms are still fields of `Settings` (the tests of the long forms use them); no command sets them.
 - `view --types` with the short forms is not read back by any test; `print_round_trip.the_round_trip_laws_hold_with_every_type_written` fails on `samples.two_arenas_return` since #876 and is in `known-failures.txt`.
-- Speed, on this package (104 modules, 2.8 MB of text): the first command in a fresh clone takes 128 s: it reads everything from text (about 12 s) and prints every module to compare it with its file (the rest, 0.8 ms a line: the printer); `check` with nothing changed 3.6 s and an `edit` of one body 4.7 s, of which 2.4 s read the package (decoding every cache file 1.3 s, the SHA-256 of every text 0.7 s at 4 MB/s); `view` of one definition 0.2 to 0.5 s; `view` of one module prints its file. Under a second for `edit` needs it to read only the modules its change refers to, as `view` does.
+- Speed, on this package (104 modules, 2.8 MB of text): the first command in a fresh clone takes 128 s: it reads everything from text (about 12 s) and prints every module to compare it with its file (the rest, 0.8 ms a line: the printer); `check` with nothing changed 3.6 s and an `edit` of one body 4.7 s, of which 2.4 s read the package (decoding every cache file 1.3 s, the SHA-256 of every text 0.7 s at 4 MB/s); `view` of one definition 0.2 to 0.5 s; `view` of one module prints its file. An `edit` of one module whose interfaces stay as they were reads only that module and the ones it refers to (`edit_alone`): 0.9 s in a module with no imports, 1.0 to 1.7 s in one with ten or more (about 23 ms for each module read: its cache decoded and its text hashed; core and std read whole, 0.25 s). An edit that changes an interface, changes a body another module unfolds, removes a definition, touches several modules, or is refused is planned with the whole package as before (the refusal is then reported after 4.7 s).
 - `merge-file` merges whole definitions by name and leaves the rest to `git merge-file`; it does not check the merge.
 - One `edit` at a time per package (the lock); a command that only reads takes no lock.
 - `edit` with nothing piped in (the editor), the pager and the pickers (L5); `move`, `new`.
 - `view`'s `--core` is `--as-core`: `--core FOLDER` is the driver's interim way to find core.
 - `--json` is on `check`, `view`, `edit`; not on `build`, `run`.
 
-# Open after tasks
+# L3: open after tasks
 
 Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lowering of `scope`, `spawn`, `await`, `select`, `race`, `arena` and `frozen`. What is not built, or built another way than the spec's words:
 
-- **Linux**: the epoll poller woken through an eventfd and the Linux signal contexts are written and were never compiled or run (no Linux at hand). The x86-64 switch routine ran every C test as a macOS x86-64 program; Linux on arm64 uses the routine macOS on arm64 does.
+- **Linux**: the C tests pass in a container (`tools/tasks-linux.sh`): on arm64 plain, under both sanitizers and under seeds; on x86-64, emulated, plain and under seeds (the sanitizers' runtimes do not start under the emulation). No compiled Strata program has run on Linux: the compiler has no Linux build, and `link` does not pass `-fno-omit-frame-pointer`, which the runtime's C needs there.
 - **Captures shared by the scope** (10.5): a captured value whose type holds no channel's end, no function, no trait value and no `Owned` is shared by its scope, uncopied; any other is copied. Marking a value shared walks its blocks once for a scope.
 - **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere. Its result is copied out at its end; it holds each outer `mut` variable its body names once more while it runs, so no change of one is in place, and one that holds another word at the end is copied out; a `return` copies its value out of each arena it leaves. **There is no write barrier**, and no block is freed uncounted: every drop is emitted inside an arena as outside, so by its end no arena block still owes a count. The barrier has a job only if the release routines are skipped inside an arena (10.3's saving). That takes four pieces, none built:
   1. the runtime's release entry points (`strata_release_last`, `strata_drop`, `strata_drop_closure`) leave a block of the open arena alone;
@@ -91,7 +91,7 @@ Built: `mut` belonging to the variable, the marks, overlapping `mut` arguments r
 
 Open:
 
-17. **`Display` of a collection** prints its representation: `f"{[1, 2]}"` gives `List { buffer: , length: 2 }`, a `Dict` gives `DictOf { held_keys: …`, a `Set` gives `SetOf { …`. `Debug` of a list is right.
+17. (built) `Display` of a `List`, a `Dict` or a `Set` is its `Debug`: the literal, its items shown by their `Debug` (`["a"]`, `Dict { "a": 3 }`). The spec says nothing of a collection's `Display`.
 18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
 19. **`for c in text`** over a `String` is refused: `String` implements no `Iterable`.
 20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.

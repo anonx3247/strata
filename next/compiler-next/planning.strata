@@ -355,6 +355,48 @@ type Narrow = {
   whole: []Package,
 }
 
+/// One module's change planned among the modules given, the modules that
+/// use it left unread: its tree as its cache would hold it, the module
+/// elaborated, the packages it was elaborated among, and the places whose
+/// ids are gone.
+pub type Alone = {
+  pub stored: StoredModule,
+  pub module: PackageModule,
+  pub whole: []Package,
+  pub removed: []String,
+}
+
+/// A change to one module planned among the cached modules of `files`
+/// alone.
+pub fn plan_alone(
+  files: PackageFiles,
+  change: Change,
+  dependencies: []Package,
+  seed: String,
+) -> Alone ! []String {
+  narrow := plan_with(
+    files,
+    changes: [change],
+    also: [],
+    dependencies,
+    seed,
+    with_users: false,
+  )!
+  for stored in narrow.planned.modules {
+    for module in narrow.changed {
+      if stored.path == change.module && module.path == change.module {
+        return Alone {
+          stored,
+          module,
+          whole: narrow.whole,
+          removed: narrow.planned.removed,
+        }
+      }
+    }
+  }
+  Err([dotted(change.module) + ": the change gives no module"])
+}
+
 /// A plan with the canonical text of each module it changed.
 fn printed(_plan: Narrow) -> Planned {
   mut texts: []Printed = []

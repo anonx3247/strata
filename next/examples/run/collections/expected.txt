@@ -6,4 +6,5 @@ a 3, b 2, c 1, d 0
 9, 4
 10 0 16 -1 2
 3 is three
+[9, 4] Dict { "a": 3, "b": 2, "c": 1 } Set { "x" } [("a", 1)]
 TAB	HERE, QUOTE " AND \ DONE

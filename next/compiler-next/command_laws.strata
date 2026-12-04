@@ -26,6 +26,7 @@ use loading.{load_files, written_module, elaborate_into}
 use planning.{Change, plan, stale_modules}
 use current.load_current
 use command_edit.edit
+use edit_alone.edit_alone
 use command_check.check_package
 
 /// SPEC.md 14.7, `edit_all_or_nothing`: an edit refused leaves every file
@@ -828,4 +829,95 @@ fn links(file, target: String, cap process: Process) -> Int? {
     Ok(finished) => finished.code,
     Err(_) => None,
   }
+}
+
+/// an edit of one body is made with its module read alone, and the files are those the whole package's edit writes; a changed interface, or a body another module unfolds, is left to the whole package's edit
+integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
+  cap disk: Files,
+) {
+  core := stored_core() except {
+    assert false
+    return
+  }
+  folder := stored_shapes(name: "narrow", core, cap disk)
+  shapes := at(package: "narrow", module: "shapes")
+  file := module_file(folder, path: shapes, cap disk)
+  helper := "fn helper(_value: Int) -> Int {\n  _value + 2\n}\n"
+  alone := edit_alone(
+    folder,
+    name: None,
+    change: Change { module: shapes, text: helper, removals: [] },
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  )
+  assert alone is Some(_)
+  written := disk.read(file) except ""
+  assert written == shapes_text().replace(old_: "_value + 1", new: "_value + 2")
+  read := load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: false,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert read.reprinted == []
+  assert read.read_again == 0
+  assert check_package(
+    files: read.loaded.files,
+    dependencies: [core],
+    full: true,
+  ) is Ok(_)
+  wider := "/// The area of a shape.\npub fn area(_shape: Shape, scale: Int) -> Int {\n  scale\n}\n"
+  assert edit_alone(
+    folder,
+    name: None,
+    change: Change { module: shapes, text: wider, removals: [] },
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  ) is None
+  assert disk.read(file) == Ok(written)
+  bodies := empty_package(name: "narrow_bodies", cap disk)
+  doubling := at(package: "narrow_bodies", module: "doubling")
+  proofs := at(package: "narrow_bodies", module: "proofs")
+  _ := edit(
+    folder: bodies,
+    name: None,
+    changes: [Change { module: doubling, text: doubling_text(), removals: [] }],
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  )
+  _ := edit(
+    folder: bodies,
+    name: None,
+    changes: [Change { module: proofs, text: proofs_text(), removals: [] }],
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  )
+  shifted := "pub fn double(_x: Int) -> Int {\n  _x * 2\n}\n"
+  assert edit_alone(
+    folder: bodies,
+    name: None,
+    change: Change { module: doubling, text: shifted, removals: [] },
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  ) is None
+  assert disk.read(module_file(folder: bodies, path: doubling, cap disk))
+    == Ok(doubling_text())
+  renamed := "pub fn quadruple(_x: Int) -> Int {\n  double(_x) + double(_x)\n}\n"
+  assert edit_alone(
+    folder: bodies,
+    name: None,
+    change: Change { module: proofs, text: renamed, removals: [] },
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  ) is Some(_)
 }

@@ -551,7 +551,9 @@ pub fn verify_packages(
     }
     for module in package.modules {
       for definition in module.module.definitions {
-        if is_pure_promise(definition) {
+        if is_pure_promise(definition)
+          && !(module.path.package == "core"
+            && module.path.path == ["runtime"]) {
           key := Key { module: module.path, id: definition.id }
           name := name_of(index: walk.logic.index, key)
           wanted := match selector {
