@@ -675,6 +675,281 @@ law capabilities_used(
     }
   holds uses(definition, binder: parameter)
 
+/// Whether the node at `at` is inside the region the binder at `binder` covers (SPEC.md 5.4).
+pub fn in_scope(definition: Definition, binder, at: Int) -> Bool {
+  ?in_scope
+}
+
+/// SPEC.md 3.1 `binder_in_scope`: a use of a local is in its binder's scope.
+law binder_in_scope(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  usage: Int,
+)
+  requires stores(written, dependencies, stored, member, definition)
+  holds match nodes(definition).get(usage) {
+    Some(ExpressionNode(expression)) => match expression.form {
+      tree.Local { binder } => in_scope(definition, binder, at: usage),
+      _ => true,
+    },
+    _ => true,
+  }
+
+/// The keys and binders a name could mean at a node of a definition (SPEC.md 5.3): one entry for each thing in scope there under that name.
+pub fn in_scope_named(
+  member: PackageModule,
+  definition: Definition,
+  at: Int,
+  name: String,
+) -> []Key {
+  ?in_scope_named
+}
+
+/// SPEC.md 5.3 `one_meaning`: a name means at most one thing at any place.
+law one_meaning(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  at: Int,
+  name: String,
+)
+  requires stores(written, dependencies, stored, member, definition)
+  holds in_scope_named(member, definition, at, name).len() <= 1
+
+/// Whether the node at a key binds a variable without an id: a `Binding`, a `TypeParameter`, an element of named results.
+pub fn binds_without_id(module: Module, key: NodeKey) -> Bool {
+  ?binds_without_id
+}
+
+/// Whether a sugar's core form introduced the binder at a key (SPEC.md 2.9).
+pub fn made_by_sugar(module: Module, key: NodeKey) -> Bool {
+  ?made_by_sugar
+}
+
+/// Whether the node at a key is a hole.
+pub fn is_hole(module: Module, key: NodeKey) -> Bool {
+  module.definitions.any(definition -> definition.id == key.definition
+    && match nodes(definition).get(key.node) {
+      Some(ExpressionNode(expression)) => expression.form is tree.Hole { .. },
+      _ => false,
+    })
+}
+
+/// SPEC.md 3.2 `every_binder_named`: every binder without an id that no sugar made, and every hole, has a name.
+law every_binder_named(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  key: NodeKey,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+    && stored.modules.contains(member)
+    && (binds_without_id(module: member.module, key)
+      && !made_by_sugar(module: member.module, key)
+      || is_hole(module: member.module, key))
+  holds member.module.local_names.contains(key)
+
+/// Whether each node's type follows from its children's (SPEC.md 6).
+pub fn well_typed(packages: []Package, definition: Definition) -> Bool {
+  ?well_typed
+}
+
+/// SPEC.md 3.8 `stored_is_typed`: every stored tree is well typed.
+law stored_is_typed(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && !has_conflicts(member.module)
+  holds well_typed(packages: dependencies + [stored], definition)
+
+/// The key a name resolves to at a node of a definition, as `elaborate` resolves it (SPEC.md 5.3).
+pub fn resolve(
+  packages: []Package,
+  member: PackageModule,
+  definition: Definition,
+  at: Int,
+  name: String,
+) -> Key? {
+  ?resolve
+}
+
+/// The name the printer writes for a key at a node of a definition.
+pub fn printed_name(
+  packages: []Package,
+  member: PackageModule,
+  definition: Definition,
+  at: Int,
+  key: Key,
+) -> String {
+  ?printed_name
+}
+
+/// SPEC.md 5.9 `printed_names_resolve`: a name the printer writes resolves back to the key it was printed from.
+law printed_names_resolve(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  at: Int,
+  key: Key,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && match nodes(definition).get(at) {
+      Some(node) => own_keys(node).contains(key),
+      None => false,
+    }
+  holds resolve(
+    packages: dependencies + [stored],
+    member,
+    definition,
+    at,
+    name: printed_name(
+      packages: dependencies + [stored],
+      member,
+      definition,
+      at,
+      key,
+    ),
+  )
+    == Some(key)
+
+/// The impls of these packages for a trait with its arguments and a type (SPEC.md 6.6), by their keys.
+pub fn impls_for(
+  packages: []Package,
+  trait_: Key,
+  arguments: []Expression,
+  target: Expression,
+) -> []Key {
+  ?impls_for
+}
+
+/// SPEC.md 6.12 `one_impl`: at most one impl for a trait with its arguments and a type.
+law one_impl(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  trait_: Key,
+  arguments: []Expression,
+  target: Expression,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+  holds impls_for(
+    packages: dependencies + [stored],
+    trait_,
+    arguments,
+    target,
+  ).len()
+    <= 1
+
+/// The definitions a stored call may run (SPEC.md 6.6).
+pub fn targets(packages: []Package, call: Expression) -> []Key {
+  ?targets
+}
+
+/// SPEC.md 6.12 `one_target`: a stored call resolves to exactly one target.
+law one_target(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  call: Expression,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && nodes(definition).contains(ExpressionNode(call))
+    && call.form is tree.Call { .. }
+  holds targets(packages: dependencies + [stored], call).len() == 1
+
+/// Whether arms cover every value of a type (SPEC.md 6.5).
+pub fn covers(
+  packages: []Package,
+  arms: []tree.Arm,
+  subject: Expression?,
+) -> Bool {
+  ?covers
+}
+
+/// SPEC.md 6.12 `matches_exhaustive`: every stored match covers its subject's type.
+law matches_exhaustive(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  matched: Expression,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && nodes(definition).contains(ExpressionNode(matched))
+  holds match matched.form {
+    tree.Match { subject, arms, .. } => covers(
+      packages: dependencies + [stored],
+      arms,
+      subject: subject.type_,
+    ),
+    _ => true,
+  }
+
+/// Whether no value is of both types.
+pub fn disjoint(packages: []Package, first, second: Expression) -> Bool {
+  ?disjoint
+}
+
+/// Whether a type is an error type, meant to merge in a sum (SPEC.md 6.8).
+pub fn is_error(packages: []Package, declared: Expression) -> Bool {
+  ?is_error
+}
+
+/// SPEC.md 6.12 `sum_members_disjoint`: a stored sum's members never overlap, except error types meant to merge.
+law sum_members_disjoint(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  sum_type, first, second: Expression,
+  first_place, second_place: Int,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && nodes(definition).contains(ExpressionNode(sum_type))
+    && first_place != second_place
+    && members_of(sum_type).get(first_place) == Some(first)
+    && members_of(sum_type).get(second_place) == Some(second)
+    && !(is_error(packages: dependencies + [stored], declared: first)
+      && is_error(packages: dependencies + [stored], declared: second))
+  holds disjoint(packages: dependencies + [stored], first, second)
+
+/// The hash of another definition that a definition read while it was compiled (SPEC.md 6.7, 12.10), when it read one.
+pub fn hash_read(packages: []Package, reader, read: Key) -> String? {
+  ?hash_read
+}
+
+/// The code hash a definition has, as text.
+pub fn current_code_hash(packages: []Package, key: Key) -> String {
+  ?current_code_hash
+}
+
+/// Whether a definition's check depends on another's body (SPEC.md 4.7).
+pub fn depends_on(packages: []Package, reader, read: Key) -> Bool {
+  ?depends_on
+}
+
+/// SPEC.md 6.12 `hash_read_is_current`: a hash read while compiling is the hash the definition has, and the reader depends on it.
+law hash_read_is_current(packages: []Package, reader, read: Key, hash: String)
+  requires hash_read(packages, reader, read) == Some(hash)
+  holds hash == current_code_hash(packages, key: read)
+    && depends_on(packages, reader, read)
+
 /// Whether what `elaborate` gives for a package keeps the laws: true when it
 /// gives problems, since nothing is stored then.
 pub fn elaborated_keeps_laws(
