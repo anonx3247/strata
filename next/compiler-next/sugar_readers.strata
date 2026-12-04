@@ -68,7 +68,6 @@ use print_scope.{
   is_core,
   is_core_global,
   local_name,
-  binder_name,
   is_closed,
   expression_size,
 }
@@ -555,7 +554,10 @@ fn function_name(site: Site, target: Target, key: Key) -> String {
       }
       written_name(site, key)
     },
-    Bound { type_parameter, method } => binder_name(site, index: type_parameter)
+    Bound { type_parameter, method } => (local_name(
+      site,
+      index: type_parameter,
+    ) or "Self")
       + "."
       + name_of_key(site, key: method),
     _ => written_name(site, key),
