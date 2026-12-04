@@ -47,6 +47,7 @@ use mir.{
   SlotAddress,
   Same,
   Take,
+  Move,
   Unique,
   CallNamed,
   CallAddress,
@@ -204,6 +205,9 @@ fn instruction_lines(
       mut lines.push(f"  {name} = add i64 {value_name(value)}, 0")
     },
     Take { value } => {
+      mut lines.push(f"  {name} = add i64 {value_name(value)}, 0")
+    },
+    Move { value } => {
       mut lines.push(f"  {name} = add i64 {value_name(value)}, 0")
     },
     Unique { value, copy } => {

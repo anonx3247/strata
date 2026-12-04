@@ -301,6 +301,8 @@ pub fn usage() -> String {
       "  edit FOLDER MODULE      the text piped in replaces or adds the definitions it gives, ids kept by name;",
       "                          --rm NAME removes a definition, --rm 'use a.b' an import (--text: and reads the",
       "                          text piped in); the module's canonical text is written only when the result checks",
+      "  rename FOLDER MODULE.NAME NEW  rename a definition and every use of it in the package's text; its id stays",
+      "                          where the caches hold it, so nothing is checked again",
       "  merge-file O A B [PATH] merge the module files A and B, two versions of O, into A, definition by definition",
       "  setup-git FOLDER [NEXT] make git merge the module files under FOLDER through NEXT (`next`); without it",
       "                          git merges them as text",
