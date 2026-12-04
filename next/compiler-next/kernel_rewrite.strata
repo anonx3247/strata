@@ -469,7 +469,11 @@ fn settled(
     _ => {},
   }
   if is_waiting(reduced) {
-    match folded_back(reduced, foldings) {
+    own := match head {
+      Constant(id) => foldings.filter(known -> known.constant == id),
+      _ => [],
+    }
+    match folded_back(reduced, foldings: own + foldings) {
       Some(call) => {
         return with_settled_arguments(
           environment,
