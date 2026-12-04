@@ -143,6 +143,13 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - `weak_never_keeps` (10.8): `Weak` and `Shared` (10.6) are built late.
 - `freezing_keeps_values` (10.8): freezing is the block `frozen e as name { … }`, not a function `freeze`, and a value has no `size` to ask.
 
+## Open after the kept annotation
+
+- The printer keeps `(e: T)` around a call of a function with a type parameter that only its result names, where the printer knows of no expected type. The printer does not follow the expected type everywhere inference does (an operand of an operator, an assigned value, a receiver), so such a call there is written with its type even when inference would have had it.
+- A binding written with a type that inference would give anyway still loses it (`pattern: Int? = if …` becomes `pattern := if …`); the tree is the same.
+- Other forms whose type only an annotation settles (a literal of a type that is not the default, an empty list) are not covered by this rule: none was seen to lose its meaning, and none is tested.
+- The contracts of `print_expressions.operand` and the law `looser_operand_is_parenthesized` are not proven: `verify` gives `unknown: not encoded` for them (a `mut` argument after a call, forms the encoder does not read: `value`, `matches`; a parameter with refined parts), here and before this change. The premise added for the kept annotation is checked only when the tests run.
+
 # Coarser than the spec
 
 - `proven_removed` (8.11) is stated as the spec writes it (`proven_checks.proven_removed`) and does not hold of `proven_checks`, which is coarser: a check is left out only when every obligation kept for its node is proven, its definition's code hash and the hashes its proofs read still stand, and no loop invariant of its function is open. So a proven obligation's check can stay in the compiled code; no check that is not proven is left out (`checks_removed_only_when_proven`).
