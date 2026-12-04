@@ -12,6 +12,7 @@ use core.runtime.{
   runtime_exit,
   runtime_run_argument,
   runtime_run,
+  runtime_run_limit,
   runtime_run_output,
   runtime_run_errors,
   runtime_last_error,
@@ -35,6 +36,14 @@ pub trait Process: Capability {
     program: String,
     arguments: []String,
     input: String,
+  ) -> Finished ! IoError
+  /// `run`, for at most `milliseconds`: a program still running then is stopped, and the result is an error for which `stopped_at_its_limit` holds.
+  fn run_within(
+    self,
+    program: String,
+    arguments: []String,
+    input: String,
+    milliseconds: Int where it > 0,
   ) -> Finished ! IoError
 }
 
@@ -69,19 +78,45 @@ impl Process for SystemProcess {
     arguments: []String,
     input: String,
   ) -> Finished ! IoError {
-    _ := runtime_run_argument(word_of(program))
-    for argument in arguments {
-      _ := runtime_run_argument(word_of(argument))
-    }
-    code := runtime_run(word_of(input))
-    if code < 0 {
-      IoError { code: 1, message: owned_of(runtime_last_error()) }
-    } else {
-      Finished {
-        code: int_of(code),
-        output: owned_of(runtime_run_output()),
-        errors: owned_of(runtime_run_errors()),
-      }
+    started(program, arguments, input)
+  }
+  fn run_within(
+    self,
+    program: String,
+    arguments: []String,
+    input: String,
+    milliseconds: Int where it > 0,
+  ) -> Finished ! IoError {
+    _ := runtime_run_limit(int_word(milliseconds))
+    started(program, arguments, input)
+  }
+}
+
+/// Whether an error of `run_within` says the program was stopped at its time limit.
+pub fn stopped_at_its_limit(_error: IoError) -> Bool {
+  _error.code == 2
+}
+
+/// Runs a program through the runtime, under the limit given to the runtime before, if any.
+fn started(
+  program: String,
+  arguments: []String,
+  input: String,
+) -> Finished ! IoError {
+  _ := runtime_run_argument(word_of(program))
+  for argument in arguments {
+    _ := runtime_run_argument(word_of(argument))
+  }
+  code := runtime_run(word_of(input))
+  if code == -2 {
+    IoError { code: 2, message: owned_of(runtime_last_error()) }
+  } else if code < 0 {
+    IoError { code: 1, message: owned_of(runtime_last_error()) }
+  } else {
+    Finished {
+      code: int_of(code),
+      output: owned_of(runtime_run_output()),
+      errors: owned_of(runtime_run_errors()),
     }
   }
 }

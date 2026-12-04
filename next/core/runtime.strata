@@ -414,9 +414,9 @@ pub fn runtime_run_argument(_text: s64) -> s64 {
   strata_run_argument(_text)
 }
 
-extern c fn strata_run(_input: s64) -> s64 where it >= -1
+extern c fn strata_run(_input: s64) -> s64 where it >= -2
 
-/// Runs the program whose name and arguments were given, with a text as its standard input: its exit code, or -1 when it can't be started.
+/// Runs the program whose name and arguments were given, with a text as its standard input: its exit code, or -1 when it can't be started, or -2 when it was stopped at the limit `runtime_run_limit` gave.
 pub fn runtime_run(_input: s64) -> s64 {
   strata_run(_input)
 }
@@ -925,4 +925,11 @@ extern c fn strata_float_atan2(_y, _x, _format: s64) -> s64
 /// The angle of the point (x, y), rounded to a format.
 pub fn runtime_float_atan2(_y, _x, _format: s64) -> s64 {
   strata_float_atan2(_y, _x, _format)
+}
+
+extern c fn strata_run_limit(_milliseconds: s64) -> s64
+
+/// The longest the next program may run, in milliseconds, before it is stopped and `runtime_run` gives -2; 0 for no limit.
+pub fn runtime_run_limit(_milliseconds: s64) -> s64 {
+  strata_run_limit(_milliseconds)
 }
