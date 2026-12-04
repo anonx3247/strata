@@ -229,10 +229,10 @@ type Variable =
 /// The blocks a `continue` and a `break` of a loop go to.
 type Loop = { continue_to: Int, break_to: Int, regions: Int }
 
-/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began), a frozen region is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
+/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began; `first` is the first slot its body made: each slot from it on is emptied before the arena's memory goes), a frozen region is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
 type Region =
   | ScopeRegion { slot: Int, bound: Int }
-  | ArenaRegion { slot: Int, changed: []Int, saved: []Int }
+  | ArenaRegion { slot: Int, changed: []Int, saved: []Int, first: Int }
   | FrozenRegion { slot: Int }
 
 /// A routine being lowered: its builder, its variables by the node that binds each and the kind of each one's value, the loops around the code, the slot `it` reads (-1 with none) and the kind of its value, and where a `return` leaves its value and goes.
@@ -318,6 +318,8 @@ type Lowering = {
   function: String,
   /// The checks left out: those whose obligations are proven (SPEC.md 7.6), as `proven_checks` names them.
   left_out: Set[String],
+  /// Whether each check says which obligation it is of (`check_tag`, `entry_tag`): a build for fuzzing, which ties a failed run to a line of `verify`.
+  located: Bool,
   /// The type each generated release routine is of, by the routine's name.
   released: Dict[String, Expression],
 }
@@ -751,7 +753,13 @@ fn branch_or_fail(mut f: Frame, bit, fail: Int) {
 }
 
 /// Stops the program with `message` unless the word `value` is true.
-fn check(mut l: Lowering, mut f: Frame, value: Int, message: String) {
+fn check(
+  mut l: Lowering,
+  mut f: Frame,
+  value: Int,
+  message: String,
+  site: Int = -1,
+) {
   bit := truth(b: mut f.builder, word: value)
   ok := new_block(mut f.builder)
   fail := new_block(mut f.builder)
@@ -760,6 +768,15 @@ fn check(mut l: Lowering, mut f: Frame, value: Int, message: String) {
     end: Branch { condition: bit, then: ok, otherwise: fail },
     next: fail,
   )
+  if site >= 0 {
+    noted := read_slot(mut f, slot: site)
+    _ := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_site_show",
+      arguments: [noted],
+    )
+  }
   panic(mut l, mut f, message)
   end_block(b: mut f.builder, end: Unreachable, next: ok)
 }
@@ -1980,6 +1997,7 @@ fn check_refinement(
   declared: Expression,
   start, slot: Int,
   what: String,
+  site: Int = -1,
 ) {
   match refinement_holds(mut l, mut f, declared, start, slot) {
     Some(truth_word) => check(
@@ -1987,9 +2005,29 @@ fn check_refinement(
       mut f,
       value: truth_word,
       message: "a value is outside its refined type: " + what,
+      site,
     ),
     None => {},
   }
+}
+
+/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
+fn check_tag(l: Lowering, check: String) -> String {
+  if l.located && l.function != "" {
+    " [" + check + "]"
+  } else {
+    ""
+  }
+}
+
+/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
+fn entry_tag(routine: String) -> String {
+  " [entry " + routine + "]"
+}
+
+/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
+fn call_site(function: String, node: Int, routine: String) -> String {
+  f"{function} call {node} {routine}"
 }
 
 /// Whether a type refines anything at its top.
@@ -2352,13 +2390,29 @@ fn lower_expression(
 
 fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
   match expression.form {
-    Decimal { digits, exponent } => lower_real_literal(
-      mut l,
-      mut f,
-      digits,
-      exponent,
-    ),
+    Decimal { digits, exponent } => match float_format(l, expression) {
+      Some(format) => lower_float_literal(
+        mut l,
+        mut f,
+        format,
+        digits,
+        exponent,
+      ),
+      None => lower_real_literal(mut l, mut f, digits, exponent),
+    },
     Integer { value } => {
+      match float_format(l, expression) {
+        Some(format) => {
+          return lower_float_literal(
+            mut l,
+            mut f,
+            format,
+            digits: value,
+            exponent: 0,
+          )
+        },
+        None => {},
+      }
       if is_core(
         l,
         type_: concrete(l, type_: expression.type_),
@@ -2785,14 +2839,15 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
         set_kind(b: mut f.builder, value: before, kind: kind_before)
         mut saved.push(kept(mut f, value: before))
       }
-      mut f.regions.push(ArenaRegion { slot, changed, saved })
+      first := f.builder.slots
+      mut f.regions.push(ArenaRegion { slot, changed, saved, first })
       value := lower_expression(mut l, mut f, expression: body)
       _ := mut f.regions.pop()
       kind := kind_read(mut l, type_: expression.type_)
       leave_region(
         mut l,
         mut f,
-        region: ArenaRegion { slot, changed, saved },
+        region: ArenaRegion { slot, changed, saved, first },
         value,
         kind,
       )
@@ -3407,7 +3462,8 @@ fn leave_region(
       )
       read_slot(mut f, slot: out)
     },
-    ArenaRegion { slot, changed, saved } => {
+    ArenaRegion { slot, changed, saved, first } => {
+      made_until := f.builder.slots
       arena_handle := read_slot(mut f, slot)
       routine := copy_address(mut l, mut f, kind)
       copied := foreign_call(
@@ -3512,6 +3568,15 @@ fn leave_region(
             next: kept_as_it_was,
           )
         }
+      }
+      mut made := first
+      while made < made_until {
+        nothing := constant(b: mut f.builder, value: 0)
+        _ := word(
+          b: mut f.builder,
+          operation: SwapSlot { slot: made, value: nothing },
+        )
+        made += 1
       }
       next := new_block(mut f.builder)
       end_block(b: mut f.builder, end: Jump { block: next }, next)
@@ -5027,6 +5092,16 @@ fn lower_function_call(
   } else {
     routine
   }
+  if l.located && entered == routine {
+    noted := call_site(function: l.function, node: l.next, routine)
+    site := text_address(mut l, mut f, text: noted)
+    _ := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_site_note",
+      arguments: [site],
+    )
+  }
   result := word(
     b: mut f.builder,
     operation: CallNamed { function: entered, arguments: values },
@@ -5583,7 +5658,9 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
           None => 0,
         }
       if !l.left_out.contains(f"{l.function} assert {node}") {
-        check(mut l, mut f, value: tested, message: "an assertion is false")
+        message := "an assertion is false"
+          + check_tag(l, check: f"{l.function} assert {node}")
+        check(mut l, mut f, value: tested, message)
       }
       match proof {
         Some(steps) => skip(mut l, node: ExpressionNode(steps)),
@@ -5977,6 +6054,22 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   checked := !(instance.kind is UncheckedInstance)
+  site := if l.located && checked {
+    noted := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_site_take",
+      arguments: [],
+    )
+    kept(mut f, value: noted)
+  } else {
+    -1
+  }
+  entry := if site >= 0 {
+    entry_tag(routine: instance.name)
+  } else {
+    ""
+  }
   position = 0
   for parameter in interface.parameters {
     if checked && refines(l, declared: parameter.type_) {
@@ -5996,7 +6089,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         declared: parameter.type_,
         start: layout.parameter_types.get(position) or 0,
         slot: given,
-        what: f"an argument of `{instance.name}`",
+        what: f"an argument of `{instance.name}`{entry}",
+        site,
       )
     }
     position += 1
@@ -6013,7 +6107,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
             mut l,
             mut f,
             value: tested,
-            message: f"a `requires` of `{name}` is false",
+            message: f"a `requires` of `{name}` is false{entry}",
+            site,
           )
         }
       },
@@ -6066,7 +6161,9 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
           mut f.it_kind = f.builder.result_kind
           tested := lower_expression(mut l, mut f, expression: condition)
           if !l.left_out.contains(f"{l.function} ensures") {
-            check(mut l, mut f, value: tested, message: "an `ensures` is false")
+            message := "an `ensures` is false"
+              + check_tag(l, check: f"{l.function} ensures")
+            check(mut l, mut f, value: tested, message)
           }
         }
       },
@@ -6075,13 +6172,15 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   result_slot := f.result_slot
+  result_text := f"the result of `{instance.name}`"
+    + check_tag(l, check: f"{l.function} result")
   check_refinement(
     mut l,
     mut f,
     declared: interface.result,
     start: layout.result,
     slot: result_slot,
-    what: f"the result of `{instance.name}`",
+    what: result_text,
   )
   return_frame(mut l, mut f)
 }
@@ -7243,6 +7342,7 @@ pub fn lower_program(
     count_operations: Dict {},
     function: "",
     left_out,
+    located: false,
     released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
@@ -7289,6 +7389,7 @@ pub fn lower_tests(
   packages: []Package,
   filter: String,
   integration_: Bool,
+  located: Bool = false,
 ) -> TestProgram ! []Problem {
   index := build_index(packages)
   nowhere := ModulePath { package: "", path: [] }
@@ -7378,6 +7479,7 @@ pub fn lower_tests(
     count_operations: Dict {},
     function: "",
     left_out: Set {},
+    located,
     released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
@@ -7726,11 +7828,7 @@ fn lower_real_literal(
   digits: LiteralNumber,
   exponent: Int,
 ) -> Int {
-  written := match digits {
-    Small(number) => f"{number}",
-    Large(bytes) => decimal_of_bytes(bytes),
-  }
-  text := text_address(mut l, mut f, text: written)
+  text := text_address(mut l, mut f, text: digits_text(digits))
   power := int_constant(mut f, value: exponent)
   routine := core_routine(
     mut l,
@@ -7742,6 +7840,67 @@ fn lower_real_literal(
     b: mut f.builder,
     operation: CallNamed { function: routine, arguments: [text, power] },
   )
+}
+
+/// The float type an expression has, by its name in core, when it has one.
+fn float_format(l: Lowering, expression: Expression) -> String? {
+  declared := concrete(l, type_: expression.type_)
+  for name in ["f64", "f32", "f16", "bf16"] {
+    if is_core(l, type_: declared, module: "numbers", name) {
+      return name
+    }
+  }
+  None
+}
+
+/// The digits of a literal as their decimal text.
+fn digits_text(_digits: LiteralNumber) -> String {
+  match _digits {
+    Small(number) => f"{number}",
+    Large(bytes) => decimal_of_bytes(bytes),
+  }
+}
+
+/// The bits a float is held as, when its type holds the number it was rounded from.
+fn held_bits[T: Float](_rounded: T ! OutOfRange) -> Int? {
+  match _rounded {
+    Ok(value) => Int(value.double_bits()),
+    Err(_) => None,
+  }
+}
+
+/// A literal of a float type: the constant nearest the number its digits write, found while compiling; a literal past the type's largest value is reported.
+fn lower_float_literal(
+  mut l: Lowering,
+  mut f: Frame,
+  format: String,
+  digits: LiteralNumber,
+  exponent: Int,
+) -> Int {
+  written := real_of_decimal(digits: digits_text(digits), exponent)
+  pattern := if format == "f64" {
+    rounded: f64 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
+  } else if format == "f32" {
+    rounded: f32 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
+  } else if format == "f16" {
+    rounded: f16 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
+  } else {
+    rounded: bf16 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
+  }
+  match pattern {
+    Some(found) => constant(b: mut f.builder, value: found),
+    None => {
+      report(
+        mut l,
+        message: f"a literal past the largest `{format}`: it would round to infinity",
+      )
+      constant(b: mut f.builder, value: 0)
+    },
+  }
 }
 
 /// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
