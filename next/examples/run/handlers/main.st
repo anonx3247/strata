@@ -1,5 +1,7 @@
 //! `!`, `?`, `or` and `except`.
 
+use std.io.Console
+
 type Failure =
   | Empty
   | Negative { value: Int }
@@ -35,16 +37,16 @@ fn describe(_failure: Failure) -> String {
   }
 }
 
-fn main() {
-  print_line(f"{doubled(4) except 0}")
-  print_line(f"{doubled(-3) except 0}")
+fn main(cap console: Console) {
+  console.print(f"{doubled(4) except 0}")
+  console.print(f"{doubled(-3) except 0}")
   shown := doubled(-3) except e { byte_len_of(describe(e)) }
-  print_line(f"{shown}")
-  print_line(f"{next_after([-1, 0, 6]) or 0}")
-  print_line(f"{next_after([-1]) or 0}")
+  console.print(f"{shown}")
+  console.print(f"{next_after([-1, 0, 6]) or 0}")
+  console.print(f"{next_after([-1]) or 0}")
   match doubled(0) {
-    Ok(value) => print_line(f"ok {value}"),
-    Err(failure) => print_line(describe(failure)),
+    Ok(value) => console.print(f"ok {value}"),
+    Err(failure) => console.print(describe(failure)),
   }
 }
 
