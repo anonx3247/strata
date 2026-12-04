@@ -539,3 +539,6 @@ The `host_*` I/O layer as `extern c` declarations over the runtime, instead of c
 
 ### A pool of foreign workers
 `extern python` and `extern ts` use one worker per program with calls serialized. A pool would let tasks call at once. (Claude, 2026-11-25)
+
+### Scoped `Shared`
+`shared (graph, view) { … }`, in the form of `arena` and `frozen`: inside, each name is a `Shared[T]`; at the end each is written back as a plain value, and no handle leaves the block, so cycles and parent links are freed when it ends and `Weak` is rarely needed. Open: requiring a block may be too restrictive, and a library type holding a `Shared` would then need its users to open one. Two ways around that were raised: a trait marking a type as needing a shared block, checked where it is used; or `Shared` and `Weak` written freely, with the compiler deciding where back links are weak, which a tree can't always say. `shared(v)` stays as it is until one is chosen. (user, 2026-12-04)
