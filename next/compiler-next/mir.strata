@@ -80,6 +80,8 @@ pub type Operation =
   | Same { pub value: ValueIndex }
   /// The word `value` as a value that holds the count the word came with: what hand-managed code made or took out of raw memory.
   | Take { pub value: ValueIndex }
+  /// The word `value` as a value of its own, with the holder the block had of `value`: the counting pass writes it for a `Same` of a value the block holds and has given to no place.
+  | Move { pub value: ValueIndex }
   /// A block with what `value` holds that is held once: `value` itself when one place holds it, else the copy the routine `copy` makes. It takes the holder `value` was given with.
   | Unique { pub value: ValueIndex, pub copy: String }
   /// A call of a function or an extern of the program by name.
@@ -290,6 +292,8 @@ fn instruction_fits(
     Same { value } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
     Take { value } => instruction.gives == Word
+      && usable(function, defined, index: value, wanted: Word),
+    Move { value } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word),
     Unique { value, copy } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word)
@@ -527,7 +531,7 @@ fn credit(
   }
 }
 
-/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds. Each counted value has a number of holders the block owes: one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block, a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
+/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds. Each counted value has a number of holders the block owes: one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block, a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
 fn block_balances(
   owning: Set[String],
   routine: Routine,
@@ -572,6 +576,10 @@ fn block_balances(
         }
       },
       Take { .. } => credit(routine, mut credits, value: own, change: 1),
+      Move { value } => {
+        credit(routine, mut credits, value, change: -1)
+        credit(routine, mut credits, value: own, change: 1)
+      },
       Unique { value, .. } => {
         credit(routine, mut credits, value, change: -1)
         credit(routine, mut credits, value: own, change: 1)
