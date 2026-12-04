@@ -1,0 +1,282 @@
+//! `rename` (SPEC.md 3.1): a definition's name and every use of it in the
+//! package's text are rewritten, and the name's id stays where the caches
+//! hold it. The name changes in the module's table of names and in no node;
+//! the module and each module that refers to the definition are printed
+//! again, read back in memory to check them, then written.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use tree.{ModulePath, Key, Id, Module}
+use token.{Identifier, End}
+use lex.lex
+use program.{Package, PackageModule}
+use file_layout.{StoredModule, ReferenceName}
+use print.print_module
+use print_scope.default_settings
+use store.{
+  PackageFiles,
+  ModuleFile,
+  FileText,
+  lock_package,
+  unlock_package,
+  write_texts,
+  write_cache,
+  digest_of,
+}
+use current.load_current
+use renumber.placed_ids
+use loading.names_world
+use planning.{Change, plan}
+use command_line.{Options, load_around, failed, mistaken}
+
+/// A module of a rename: its file, its text with the new name, and its
+/// tree with the new name, as its cache will hold it.
+type Renamed = { file: String, text: String, stored: StoredModule }
+
+/// `next rename FOLDER MODULE.NAME NEW`: prints each file written; the exit
+/// code is 1, and nothing is written, when the name is not found, the new
+/// name is taken or is no name, or the package would not check with it.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  selector := options.extras.get(0) or ""
+  new := options.extras.get(1) or ""
+  if selector == "" || new == "" {
+    return mistaken(
+      messages: ["next rename: `next rename FOLDER MODULE.NAME NEW`"],
+      cap console,
+    )
+  }
+  around := load_around(options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
+  }
+  lock := lock_package(
+    folder: options.folder,
+    cap disk,
+    cap process,
+  ) except problem { return failed(messages: [problem], cap console) }
+  done := rename(
+    folder: options.folder,
+    name: around.name,
+    selector,
+    new,
+    dependencies: around.packages,
+    cap disk,
+  )
+  unlock_package(lock, cap disk, cap process)
+  match done {
+    Ok(files) => {
+      for file in files {
+        console.print("wrote " + file)
+      }
+      0
+    },
+    Err(messages) => failed(messages, cap console),
+  }
+}
+
+/// Renames the definition `selector` names (`module.name`) to `new` in the
+/// package in `folder`, and gives the files written. Nothing is written
+/// when it is refused.
+pub fn rename(
+  folder: String,
+  name: String?,
+  selector, new: String,
+  dependencies: []Package,
+  cap disk: Files,
+) -> []String ! []String {
+  if !is_name(new) {
+    return Err([f"`{new}` is no name"])
+  }
+  current := load_current(folder, name, dependencies, reprint: false, cap disk)!
+  if current.reprinted.len() > 0 {
+    return Err(
+      [f"{file.file}: not in canonical form: `next fix {folder}` reprints it" for file in current.reprinted],
+    )
+  }
+  if current.conflicts.len() > 0 {
+    return Err(current.conflicts)
+  }
+  files := current.loaded.files
+  parts := selector.split(".")
+  world := names_world(dependencies + [current.loaded.package])
+  mut path := ModulePath { package: files.name, path: [] }
+  mut found: Id? = None
+  mut taken := false
+  // the module is the longest start of the selector that names one
+  for count in 1..parts.len() {
+    module := ModulePath { package: files.name, path: parts.take(count) }
+    place := join(parts: parts.drop(count), separator: ".")
+    wanted := join(
+      parts: parts.drop(count).take(parts.len() - count - 1) + [new],
+      separator: ".",
+    )
+    for file in files.stored {
+      if file.stored.path == module {
+        mut here: Id? = None
+        mut exact := false
+        mut held := false
+        for placed in placed_ids(
+          path: module,
+          module: file.stored.module,
+          world,
+        ) {
+          if placed.place == place {
+            here = Some(placed.id)
+            exact = true
+          } else if plain(placed.place) == place && !exact {
+            here = Some(placed.id)
+          }
+          if placed.place == wanted || plain(placed.place) == wanted {
+            held = true
+          }
+        }
+        if here is Some(_) {
+          path = module
+          found = here
+          taken = held
+        }
+      }
+    }
+  }
+  if taken {
+    return Err([f"{selector}: there is a `{new}` there already"])
+  }
+  old_ := parts.get(parts.len() - 1) or ""
+  id := found or {
+    return Err(
+      [
+        f"`{selector}` names nothing of the package: write a definition as `module.name`, a variant as `module.Type.Variant`, a field as `module.Type.field` or `module.Type.Variant.field`, a method as `module.Type.method`, a parameter as `module.function.parameter`",
+      ],
+    )
+  }
+  key := Key { module: path, id }
+  mut modules: []PackageModule = []
+  for member in current.loaded.package.modules {
+    mut modules.push(
+      PackageModule {
+        path: member.path,
+        module: with_name(module: member.module, own: member.path, key, new),
+      },
+    )
+  }
+  whole := dependencies + [Package { name: files.name, modules }]
+  mut renamed: []Renamed = []
+  mut changes: []Change = []
+  mut held: []ModuleFile = []
+  for file in files.stored {
+    stored := file.stored
+    mut text := file.text
+    mut tree := stored
+    if stored.path == path
+      || stored.references.any(used -> used.key.module == path) {
+      for member in modules {
+        if member.path == stored.path {
+          text = print_module(
+            module: member,
+            program: whole,
+            settings: default_settings(),
+          )
+          tree = StoredModule {
+            ...stored,
+            module: with_name(
+              module: stored.module,
+              own: stored.path,
+              key,
+              new,
+            ),
+            references: [if used.key == key {
+              ReferenceName { key, name: new }
+            } else {
+              used
+            } for used in stored.references],
+          }
+          mut renamed.push(Renamed { file: file.file, text, stored: tree })
+          mut changes.push(
+            Change { module: stored.path, text: "", removals: [] },
+          )
+        }
+      }
+    }
+    mut held.push(ModuleFile { ...file, stored: tree, text })
+  }
+  planned := plan(
+    files: PackageFiles { ...files, stored: held },
+    changes,
+    also: [],
+    dependencies,
+    seed: "",
+  )!
+  for module in renamed {
+    for printed in planned.texts {
+      if printed.module == module.stored.path && printed.text != module.text {
+        return Err(
+          [f"{module.file}: the text with `{new}` does not read back as itself"],
+        )
+      }
+    }
+  }
+  for module in planned.modules {
+    if module.path == path && module.module.names.get(id) != Some(new) {
+      return Err([f"{selector}: `{new}` did not keep the id of `{old_}`"])
+    }
+  }
+  write_texts(
+    folder,
+    texts: [FileText {
+      file: module.file,
+      text: module.text,
+    } for module in renamed],
+    removed: [],
+    cap disk,
+  ) except problem { return Err([problem]) }
+  mut written: []String = []
+  for module in renamed {
+    for stored in planned.modules {
+      if stored.path == module.stored.path {
+        write_cache(
+          root: folder,
+          file: module.file,
+          stored,
+          digest: digest_of(module.text),
+          cap disk,
+        ) except problem { return Err([problem]) }
+      }
+    }
+    mut written.push(module.file)
+  }
+  Ok(written)
+}
+
+/// A place as a selector may write it: a method's without the `impl` and
+/// the trait before its type (`impl Show for Shape.show` is `Shape.show`).
+fn plain(_place: String) -> String {
+  if !_place.starts_with("impl ") {
+    return _place
+  }
+  rest := _place.slice(from: 5, to: _place.byte_len())
+  parts := rest.split(" for ")
+  parts.get(parts.len() - 1) or rest
+}
+
+/// A module with `new` as the name of `key`, when the key is its own.
+fn with_name(module: Module, own: ModulePath, key: Key, new: String) -> Module {
+  if own != key.module {
+    return module
+  }
+  mut names := module.names
+  mut names[key.id] = new
+  Module { ...module, names }
+}
+
+/// Whether a text is one name, as the lexer reads names.
+fn is_name(_text: String) -> Bool {
+  tokens := lex(_text) except { return false }
+  tokens.len() == 2
+    && (tokens.get(0) or { return false }).kind == Identifier(_text)
+    && (tokens.get(1) or { return false }).kind == End
+}

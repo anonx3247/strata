@@ -11,6 +11,7 @@
 #define _GNU_SOURCE
 #endif
 #include <dirent.h>
+#include <ftw.h>
 #include <execinfo.h>
 #include <signal.h>
 #include <stddef.h>
@@ -827,6 +828,17 @@ word strata_panic(word message) {
   task_panic(text_bytes(message), (size_t)text_length(message));
 }
 
+// In a build for fuzzing, a call notes which call it is before it enters a
+// routine that checks on entry; the routine takes the note, and shows it when
+// one of those checks fails.
+static word noted_site;
+word strata_site_note(word site) { noted_site = site; return 0; }
+word strata_site_take(void) { word site = noted_site; noted_site = 0; return site; }
+word strata_site_show(word site) {
+  if (site) fprintf(stderr, "site %.*s\n", (int)text_length(site), text_bytes(site));
+  return 0;
+}
+
 // Raw memory.
 word strata_load(word address, word offset) { return ((word *)address)[offset]; }
 word strata_store(word address, word offset, word value) { ((word *)address)[offset] = value; return 0; }
@@ -857,9 +869,21 @@ word strata_integer_add(word left, word right, word bits, word is_signed) { retu
 word strata_integer_sub(word left, word right, word bits, word is_signed) { return within(exact(left, is_signed) - exact(right, is_signed), bits, is_signed); }
 word strata_integer_neg(word value, word bits, word is_signed) { return within(-exact(value, is_signed), bits, is_signed); }
 
+// The product of two wide integers, or 1 when it does not fit one. (The compiler's own overflow check of this width calls a routine that clang's default libraries on Linux lack.)
+static int wide_mul(wide left, wide right, wide *product) {
+  unsigned __int128 a = left < 0 ? -(unsigned __int128)left : (unsigned __int128)left;
+  unsigned __int128 b = right < 0 ? -(unsigned __int128)right : (unsigned __int128)right;
+  int negative = (left < 0) != (right < 0);
+  unsigned __int128 most = ((unsigned __int128)1 << 127) - (negative ? 0 : 1);
+  if (b && a > most / b) return 1;
+  unsigned __int128 size = a * b;
+  *product = (wide)(negative ? -size : size);
+  return 0;
+}
+
 word strata_integer_mul(word left, word right, word bits, word is_signed) {
   wide a = exact(left, is_signed), b = exact(right, is_signed), product;
-  if (__builtin_mul_overflow(a, b, &product)) fail("an integer operation overflows its type");
+  if (wide_mul(a, b, &product)) fail("an integer operation overflows its type");
   return within(product, bits, is_signed);
 }
 
@@ -886,11 +910,11 @@ word strata_integer_pow(word base, word exponent, word bits, word is_signed) {
   uint64_t left = (uint64_t)exponent;
   while (left > 0) {
     if (left & 1) {
-      if (__builtin_mul_overflow(result, factor, &result)) fail("an integer operation overflows its type");
+      if (wide_mul(result, factor, &result)) fail("an integer operation overflows its type");
       within(result, bits, is_signed);
     }
     left >>= 1;
-    if (left > 0 && __builtin_mul_overflow(factor, factor, &factor)) fail("an integer operation overflows its type");
+    if (left > 0 && wide_mul(factor, factor, &factor)) fail("an integer operation overflows its type");
   }
   return within(result, bits, is_signed);
 }
@@ -1077,6 +1101,36 @@ word strata_argument(word index) { return text_of(started_argv[index + 1], strle
 // the test to run, or -1.
 word strata_test_number(void) { return started_argc > 1 ? (word)atol(started_argv[1]) : -1; }
 
+// A plain test's `Files` (SPEC.md 6.10): a new folder under $TMPDIR, which
+// the program works in from then on, and which is removed with what it holds
+// when the program ends through `exit`.
+static char test_folder[1024];
+
+static int test_folder_entry(const char *path, const struct stat *found, int kind, struct FTW *at) {
+  (void)found;
+  (void)kind;
+  (void)at;
+  return remove(path);
+}
+
+static void test_folder_remove(void) {
+  if (chdir("/") == 0) nftw(test_folder, test_folder_entry, 16, FTW_DEPTH | FTW_PHYS);
+}
+
+word strata_test_folder(void) {
+  if (test_folder[0]) return 0;
+  const char *base = getenv("TMPDIR");
+  if (!base || !*base) base = "/tmp";
+  snprintf(test_folder, sizeof test_folder, "%s/strata-test-XXXXXX", base);
+  if (!mkdtemp(test_folder) || chdir(test_folder) != 0) {
+    fprintf(stderr, "panic: no temporary folder for the test's files: %s\n", test_folder);
+    test_folder[0] = 0;
+    leave_program(3);
+  }
+  atexit(test_folder_remove);
+  return 0;
+}
+
 word strata_is_folder(word path) {
   struct stat found;
   char *name = c_string(path);
@@ -1146,8 +1200,10 @@ word strata_text_hash(word text) {
 
 // Running a program: its name and arguments are given one by one, then it is
 // run with a text as its standard input, and its output is read back.
+#include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
+#include <time.h>
 #include <sys/wait.h>
 
 extern char **environ;
@@ -1163,6 +1219,13 @@ extern char **environ;
 word strata_run_folder(word folder) {
   free(run_folder);
   run_folder = text_length(folder) > 0 ? c_string(folder) : NULL;
+  return 0;
+}
+
+// The longest the next program may run, in milliseconds; 0 for no limit.
+static long long run_limit;
+word strata_run_limit(word milliseconds) {
+  run_limit = milliseconds > 0 ? (long long)milliseconds : 0;
   return 0;
 }
 
@@ -1199,16 +1262,42 @@ static int scratch_file(void) {
   return descriptor;
 }
 
-// Runs the program whose name and arguments were given: its exit code, or -1
-// with the reason in `strata_last_error` when it can't be started.
+// Runs the program whose name and arguments were given: its exit code, or
+// with the reason in `strata_last_error`, -1 when it can't be started and -2
+// when it was stopped at its time limit.
 typedef struct {
   char **arguments;
   const char *folder, *input;
   size_t input_size, output_size, errors_size;
   char *output, *errors;
   int status;
-  int failed;  // 1: no scratch file; 2: the program could not be started
+  int failed;  // 1: no scratch file; 2: the program could not be started; 3: it ran past its limit and was stopped
+  long long limit;  // milliseconds, 0 for none
 } ProgramRun;
+
+static long long run_clock(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (long long)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+// Waits for a child up to a limit, asking again after longer and longer naps: whether it ended in time. A child that did not is stopped.
+static int waited_within(pid_t child, int *status, long long milliseconds) {
+  long long end = run_clock() + milliseconds * 1000;
+  long nap = 100;
+  for (;;) {
+    pid_t ended = waitpid(child, status, WNOHANG);
+    if (ended == child) return 1;
+    if (ended < 0 && errno != EINTR) return 1;
+    if (run_clock() >= end) break;
+    struct timespec rest = {0, nap * 1000};
+    nanosleep(&rest, NULL);
+    if (nap < 2000) nap *= 2;
+  }
+  kill(child, SIGKILL);
+  waitpid(child, status, 0);
+  return 0;
+}
 
 static void program_run_work(void *given) {
   ProgramRun *ran = given;
@@ -1235,7 +1324,11 @@ static void program_run_work(void *given) {
     close(err);
     return;
   }
-  waitpid(child, &ran->status, 0);
+  if (ran->limit > 0) {
+    if (!waited_within(child, &ran->status, ran->limit)) ran->failed = 3;
+  } else {
+    waitpid(child, &ran->status, 0);
+  }
   ran->output = file_bytes(out, &ran->output_size);
   ran->errors = file_bytes(err, &ran->errors_size);
 }
@@ -1246,14 +1339,19 @@ word strata_run(word input) {
     note_error("cannot be run", "a program");
     return -1;
   }
-  ProgramRun ran = {.arguments = run_arguments, .folder = run_folder, .input = text_bytes(input), .input_size = (size_t)text_length(input)};
+  ProgramRun ran = {.arguments = run_arguments, .folder = run_folder, .input = text_bytes(input), .input_size = (size_t)text_length(input), .limit = run_limit};
+  run_limit = 0;
   outside_call(program_run_work, &ran);
-  if (ran.failed) note_error("cannot be run", ran.failed == 1 ? "a program" : run_arguments[0]);
+  if (ran.failed == 3) {
+    note_error("ran past its time limit", run_arguments[0]);
+    free(ran.output);
+    free(ran.errors);
+  } else if (ran.failed) note_error("cannot be run", ran.failed == 1 ? "a program" : run_arguments[0]);
   for (size_t at = 0; at < run_count; at++) free(run_arguments[at]);
   run_count = 0;
   free(run_folder);
   run_folder = NULL;
-  if (ran.failed) return -1;
+  if (ran.failed) return ran.failed == 3 ? -2 : -1;
   strata_drop(run_output);
   strata_drop(run_errors);
   run_output = text_of(ran.output, ran.output_size);
@@ -1787,6 +1885,109 @@ word strata_int_parse(word text) {
   strata_drop(result);
   return negated;
 }
+
+// The number of bits of an integer's magnitude: 0 for 0.
+word strata_int_bit_length(word value) {
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  if (given.count == 0) return 0;
+  uint32_t top = given.limbs[given.count - 1];
+  word bits = 0;
+  while (top) { bits++; top >>= 1; }
+  return (word)(given.count - 1) * 32 + bits;
+}
+
+// Floats (SPEC.md 7.3). A float of any format is held as the bits of the
+// double with its value. An operation computes in double and rounds the
+// result to its format: for + - * / and sqrt that is the format's own
+// rounding, a double having more than twice the bits of the others. A result
+// that is not finite stops the program; -0.0 is given as 0.0. The formats:
+// 64, 32, 16, and 17 for bf16, which rounds to f32 first.
+#include <math.h>
+
+static double float_of(word bits) { double value; memcpy(&value, &bits, sizeof value); return value; }
+
+static word word_of_float(double value) {
+  if (value == 0) value = 0.0;
+  word bits;
+  memcpy(&bits, &value, sizeof bits);
+  return bits;
+}
+
+static double rounded_to(double value, word format) {
+  if (format == 64) return value;
+  if (format == 16) return (double)(_Float16)value;
+  float narrow = (float)value;
+  if (format == 32 || !isfinite(narrow)) return (double)narrow;
+  // bf16: the top 16 bits of the f32, the rest rounded to nearest, ties to even
+  uint32_t pattern;
+  memcpy(&pattern, &narrow, sizeof pattern);
+  pattern += 0x7FFF + ((pattern >> 16) & 1);
+  pattern &= 0xFFFF0000u;
+  memcpy(&narrow, &pattern, sizeof narrow);
+  return (double)narrow;
+}
+
+static word finite(double value, word format) {
+  double rounded = rounded_to(value, format);
+  if (!isfinite(rounded)) fail("a float operation's result is not finite");
+  return word_of_float(rounded);
+}
+
+word strata_float_add(word left, word right, word format) { return finite(float_of(left) + float_of(right), format); }
+word strata_float_sub(word left, word right, word format) { return finite(float_of(left) - float_of(right), format); }
+word strata_float_mul(word left, word right, word format) { return finite(float_of(left) * float_of(right), format); }
+word strata_float_div(word left, word right, word format) { return finite(float_of(left) / float_of(right), format); }
+word strata_float_neg(word value) { return word_of_float(-float_of(value)); }
+word strata_float_less(word left, word right) { return float_of(left) < float_of(right); }
+word strata_float_less_or_equal(word left, word right) { return float_of(left) <= float_of(right); }
+
+// A float rounded to another format: its bits, or -1 for one past the
+// format's range (no finite double has those bits).
+word strata_float_round(word value, word format) {
+  double rounded = rounded_to(float_of(value), format);
+  return isfinite(rounded) ? word_of_float(rounded) : -1;
+}
+
+// A float is mantissa * 2^exponent, the mantissa an integer below 2^53.
+word strata_float_mantissa(word value) {
+  int exponent;
+  return (word)ldexp(frexp(float_of(value), &exponent), 53);
+}
+
+word strata_float_exponent(word value) {
+  int exponent;
+  frexp(float_of(value), &exponent);
+  return (word)exponent - 53;
+}
+
+// mantissa * 2^exponent for a mantissa below 2^53 whose product is a double.
+word strata_float_scaled(word mantissa, word exponent) { return word_of_float(ldexp((double)mantissa, (int)exponent)); }
+
+// The math functions, by number: 0 sqrt, 1 exp, 2 ln, 3 sin, 4 cos, 5 tan,
+// 6 atan, 7 floor, 8 ceiling, 9 log2, 10 log10, 11 asin, 12 acos.
+word strata_float_math(word function, word value, word format) {
+  double x = float_of(value), result;
+  switch (function) {
+    case 0: result = sqrt(x); break;
+    case 1: result = exp(x); break;
+    case 2: result = log(x); break;
+    case 3: result = sin(x); break;
+    case 4: result = cos(x); break;
+    case 5: result = tan(x); break;
+    case 6: result = atan(x); break;
+    case 7: result = floor(x); break;
+    case 8: result = ceil(x); break;
+    case 9: result = log2(x); break;
+    case 10: result = log10(x); break;
+    case 11: result = asin(x); break;
+    default: result = acos(x); break;
+  }
+  return finite(result, format);
+}
+
+word strata_float_power(word base, word exponent, word format) { return finite(pow(float_of(base), float_of(exponent)), format); }
+word strata_float_atan2(word y, word x, word format) { return finite(atan2(float_of(y), float_of(x)), format); }
 
 word strata_int_hash(word value) {
   if (value & 1) return strata_hash_mix(17, value >> 1);
