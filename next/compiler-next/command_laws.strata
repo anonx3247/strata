@@ -27,6 +27,7 @@ use planning.{Change, plan, stale_modules}
 use current.load_current
 use conflicts.conflicts_in
 use command_edit.edit
+use edit_alone.edit_alone
 use command_check.check_package
 
 /// SPEC.md 14.7, `edit_all_or_nothing`: an edit refused leaves every file
