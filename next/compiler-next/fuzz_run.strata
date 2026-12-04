@@ -10,8 +10,6 @@ use tree.{
   Extern,
   Static,
   Capability,
-  Block,
-  Hole,
   Call,
   Spawn,
   Await,
@@ -469,16 +467,6 @@ fn reach_of(
           mut calls: []Key = []
           match body {
             Some(expression) => {
-              is_primitive := match expression.form {
-                Block { statements, result } => statements.len() == 0
-                  && result.form is Hole { .. },
-                _ => false,
-              }
-              if is_primitive
-                && path.package == "core"
-                && path.path == ["interim"] {
-                impure = true
-              }
               scan(node: ExpressionNode(expression), mut calls, mut impure)
             },
             None => (),
