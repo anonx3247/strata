@@ -2262,6 +2262,7 @@ type Procedure = | Arithmetic | Nonlinear | Bits | Compute | Auto
 ```
 
 - An `Impl` gains `laws: List[LawProof]`, a field like its models. `Assert` gains `proof: Option[Expression]`.
+- A `LawProof`'s proof is stored as a function: a `Lambda` over the law's parameters at the impl's type (`Self` and the trait's arguments substituted), whose body is the proof. It prints as `law name by proof`, without the function.
 - A proof is an `Expression`: a `Block` of proof statements, or a `Match` or `If` whose arms are proofs. A single step `by s` is a block holding `s`.
 - A `Lemma` binds its name in `local_names`; a lemma at the top level is a `law`. A bare `assume` is `Assume` with no condition. A `Law`'s body is its proof, numbered last as a body (section 3.1).
 - Section 4's tags: `Law` is 7 among the definitions; the proof statements are 71 to 78 in the order above.
