@@ -54,7 +54,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples invariants fuzz kernel tests integration storage}
+parts=${*:-check packages examples invariants fuzz verdicts kernel tests integration storage}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
@@ -84,6 +84,19 @@ invariants() {
   run 3000 300 "$next" verify "$out/loops" --core "$core" --std "$std" --require proven > "$out/verified.txt" 2>&1 || { tail -5 "$out/verified.txt"; return 1; }
 }
 
+# `next fix` on a copy of the constructors example: what it prints, the
+# files it leaves and what the program then prints are expected.txt.
+constructors() {
+  local out="$root/next/target/fix-constructors"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fix/constructors" "$out/c" || return 1
+  {
+    run 3000 300 "$next" fix "$out/c" --core "$core" --std "$std" 2>&1 | sed "s|$out/||"
+    cat "$out/c/main.st" "$out/c/shapes.st"
+    run 3000 300 "$next" run "$out/c" --core "$core" --std "$std" --runtime "$runtime" 2>&1
+  } > "$out/fixed.txt"
+  diff -u "$root/next/examples/fix/constructors/expected.txt" "$out/fixed.txt"
+}
+
 # `next verify` on a copy of the fuzz example: its lines, the traces of the
 # failed cases left out, are those of expected.txt (a failed check refuted, a
 # case stopped at its one second), and it exits with 1.
@@ -94,6 +107,17 @@ fuzzed() {
   [ $? = 1 ] || { echo "verify did not exit with 1"; return 1; }
   grep -v '^  ' "$out/all.txt" > "$out/fuzzed.txt"
   diff -u "$root/next/examples/fuzz/cases/expected.txt" "$out/fuzzed.txt" || return 1
+}
+
+# verdicts FOLDER: `next verify` on a copy of the package, with no fuzzing and
+# no cache, prints the lines of its expected.txt, which ends with the exit code.
+verdicts() {
+  local name=$(basename "$1") out="$root/next/target/verify"
+  rm -rf "$out/$name" && mkdir -p "$out" && cp -R "$1" "$out/$name" || return 1
+  rm -f "$out/$name/expected.txt"
+  run 3000 300 "$next" verify "$out/$name" --core "$core" --std "$std" --no-fuzz --no-cache > "$out/$name.txt" 2>&1
+  echo "exit $?" >> "$out/$name.txt"
+  diff -u "$1/expected.txt" "$out/$name.txt" || return 1
 }
 
 # example FOLDER: builds the program through LLVM, runs it with its
@@ -351,9 +375,14 @@ for part in $parts; do
         esac
       done ;;
     invariants)
-      step "fix --invariants" invariants ;;
+      step "fix --invariants" invariants
+      step "fix writes constructors as literals" constructors ;;
     fuzz)
       step "fuzz" fuzzed ;;
+    verdicts)
+      for folder in "$root"/next/examples/verify/*/; do
+        step "verdicts of $(basename "$folder")" verdicts "${folder%/}"
+      done ;;
     kernel)
       step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
@@ -376,7 +405,7 @@ for part in $parts; do
       step "check refuses, fix and build reprint" canonical
       step "git merges module files as text" git_text
       step "git merges through merge-file" git_driver ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, kernel, tests, integration, storage)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage)"; exit 2 ;;
   esac
 done
 exit $failed
