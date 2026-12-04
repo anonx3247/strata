@@ -1454,7 +1454,7 @@ fn determined(l: Lowering, condition: Expression, start: Int) -> Determined {
   }
 }
 
-/// A trait's method on a ghost mock (SPEC.md 6.10): each ghost value an `ensures` determines takes its next value, worked out from the values before the call, and the result is the one an `ensures` determines, else what a do-nothing method gives. A ghost value no `ensures` mentions keeps its value. An `ensures` that reads a ghost value without determining it stops the program, naming the method.
+/// A trait's method on a ghost mock (SPEC.md 6.10): each ghost value an `ensures` determines takes its next value, worked out from the values before the call, and the result is the one an `ensures` determines, else what a do-nothing method gives. A ghost value no `ensures` mentions keeps its value. A ghost value is replaced through its word's own address. An `ensures` that reads a ghost value without determining it stops the program, naming the method.
 fn lower_ghost_method(
   mut l: Lowering,
   mut f: Frame,
@@ -1530,7 +1530,6 @@ fn lower_ghost_method(
   for offset in places {
     block := read_slot(mut f, slot: receiver)
     value := read_slot(mut f, slot: slots.get(at) or 0)
-    // the block is no record's: its word is changed through the word's own address
     bytes := constant(b: mut f.builder, value: offset * 8)
     address := word(
       b: mut f.builder,
