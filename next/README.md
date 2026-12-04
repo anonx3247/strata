@@ -29,7 +29,7 @@ The rebuild of Strata (SPEC.md, planned in REBUILD.md), beside the lab. Everythi
 
 ## Tests
 
-A `test` takes capabilities as `cap` parameters and gets a do-nothing mock for each (SPEC.md 6.10); `mock T` makes one in a body. An `integration test` gets the real ones: the files of the folder it runs in, the console, the process. `next test FOLDER [FILTER]` runs the plain tests; `--integration` runs both kinds. `check.sh tests` runs the plain tests, `check.sh integration` both.
+A `test` takes capabilities as `cap` parameters and gets a do-nothing mock for each (SPEC.md 6.10); `mock T` makes one in a body. An `integration test` gets the real ones: the files of the folder it runs in, the console, the process. `next test FOLDER [FILTER]` runs the plain tests; `--integration` runs both kinds. `check.sh tests` runs the plain tests, `check.sh integration` both. A plain test's tasks run on one carrier, in an order a seed gives (SPEC.md 9.7): the run draws a number, the test at position P gets that number plus P, and a failed test's output ends with its seed. `--seed N` gives every plain test the seed N, which replays that order. An integration test's tasks run as a program's do.
 
 ## `--json`
 
@@ -42,7 +42,7 @@ Every command takes `--json`: what it says goes to standard output as JSON objec
 - `doc`: for a module `{"module": M, "doc": [LINE…]}`, then for each public definition `{"module": M, "name": NAME, "kind": K, "public": BOOL, "doc": [LINE…], "interface": TEXT}`; for one definition the same object with `"laws": [{"module": M, "name": NAME, "text": TEXT}…]` and `"tests": […]`, those that mention it.
 - `edit`: `{"written": [FILE…], "removed": [PLACE…], "checked_again": [MODULE…]}`, or the problems that refused it.
 - `build`: `{"built": FILE}`, or its problems. `run` says nothing of its own when the program is built: the output is the program's.
-- `test`: for each test `{"test": NAME, "description": LINE, "verdict": "ok"|"failed"|"skipped", "output": [LINE…]}`, then `{"passed": N, "failed": N, "skipped": N}`.
+- `test`: for each test `{"test": NAME, "description": LINE, "verdict": "ok"|"failed"|"skipped", "seed": N, "output": [LINE…]}` (`seed` only for a plain test that ran), then `{"passed": N, "failed": N, "skipped": N}`.
 - `verify`: for each obligation `{"definition": NAME, "node": N, "line": TEXT}` (`line` is the line printed without `--json`), then `{"proven": N, "proven_if_they_end": N, "refuted": N, "fuzzed": N, "unknown": N, "failed_proofs": N, "accepted": BOOL}`. What stops `verify` before it starts (no solver, an option it does not know) is text on standard error.
 
 ## Writing a package
