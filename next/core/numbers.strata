@@ -53,6 +53,10 @@ pub type NonZero = Int where it != 0
 
 /// A number made from a value, the same for equal values. Every type has the structural impl; a type's own impl replaces it.
 pub trait Hash: Eq {
+  /// SPEC.md 8.4 `agrees_with_eq`: equal values have one hash.
+  law agrees_with_eq(a, b: Self)
+    requires a == b
+    holds a.hash() == b.hash()
   fn hash(self) -> u64
 }
 
@@ -2208,3 +2212,7 @@ pub fn wrap_u64[T: Integer](_value: T) -> u64 {
 pub fn low_bits[T: MachineInteger](_value: Int) -> T {
   T.wrapped(_value)
 }
+
+/// SPEC.md 7.8 `euclidean`: division and remainder are Euclid's: the remainder is never negative and is below the divisor's distance from 0.
+law euclidean(a: Int, b: Int where it != 0)
+  holds a == b * (a / b) + a % b && 0 <= a % b < b.abs()
