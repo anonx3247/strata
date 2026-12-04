@@ -155,6 +155,14 @@ pub fn vacuity_finding(kind: ObligationKind, verdict: Verdict) -> String? {
   }
 }
 
+/// A vacuity check finds something only when it is proven: its goal follows from what says nothing.
+law an_unproven_vacuity_check_finds_nothing(
+  kind: ObligationKind,
+  verdict: Verdict,
+)
+  requires !(verdict is Proven { .. })
+  holds vacuity_finding(kind, verdict) == None
+
 /// A body is read only once its termination is proven.
 law unproven_bodies_stay_closed(callee: String, wanted: Bool)
   holds callee_origin(callee, termination: NotProven, wanted)

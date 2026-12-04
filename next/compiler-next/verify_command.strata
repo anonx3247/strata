@@ -55,7 +55,7 @@ use ladder.{
   kept_form,
   rung_number,
 }
-use kernel_translate.{Translator, translator_for, prove_with}
+use kernel_translate.{Translator, translator_for, prove_with, read_for_law}
 use obligations.{
   Stated,
   LawHolds,
@@ -445,6 +445,14 @@ pub fn verify_packages(
                 t: mut prover,
                 key: Key { module: placed.module, id: placed.function.id },
               )
+              for read in read_for_law(
+                t: prover,
+                key: Key { module: placed.module, id: placed.function.id },
+              ) {
+                origin := "definition:" + key_text(read)
+                stamp_now := current_hash(mut walk, origin)
+                mut walk.depends.insert(key: origin, value: stamp_now)
+              }
               translator = Some(prover)
               mut decided.push(
                 Line {
@@ -646,7 +654,7 @@ pub fn verify_packages(
             refuted += 1
             (what, named) := kind_code(line.kind)
             text := report([line]).get(0) or ""
-            print_line(
+            console.print(
               text.replace(
                 old_: line.definition,
                 new: names.get(line.definition) or line.definition,
@@ -675,7 +683,7 @@ pub fn verify_packages(
           }
         }
         if refuted == 0 {
-          print_line("  " + untied_text(failed: each.failed, lines))
+          console.print("  " + untied_text(failed: each.failed, lines))
         }
         lines = marked
       }

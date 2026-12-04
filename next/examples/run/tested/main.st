@@ -1,11 +1,13 @@
 //! Tests that `next test` runs: each by name, with its description.
 
+use std.io.Console
+
 fn double(_value: Int) -> Int {
   _value * 2
 }
 
-fn main() {
-  print_line(f"{double(4)}")
+fn main(cap console: Console) {
+  console.print(f"{double(4)}")
 }
 
 /// Doubling adds a number to itself.
