@@ -1,6 +1,7 @@
 //! A program with holes: `next holes` lists them, and `build`, `run` and `test` refuse it.
 
-use core.interim.print_line
+use std.io.Console
+
 
 /// The total of the prices, with tax.
 fn total(prices: List[Int], rate: Int) -> Int
@@ -17,8 +18,8 @@ fn untouched() -> Int {
   3
 }
 
-fn main() {
-  print_line(f"{total(prices: [1, 2], rate: 2)}")
+fn main(cap console: Console) {
+  console.print(f"{total(prices: [1, 2], rate: 2)}")
 }
 
 /// A test that reaches the hole.
