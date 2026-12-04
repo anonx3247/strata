@@ -137,9 +137,12 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - `sum_members_disjoint` (6.12): `disjoint` of two types has no definition (rule R1 is checked on members' keys).
 - `hash_read_is_current` (6.12): reading a definition's hash at compile time is not built.
 - `values_have_their_types`, `narrowing_holds` (6.12), `pure_is_deterministic`, `values_never_change`, `floats_stay_finite`, `in_place` (7.8), `proven_holds` (8.11), `memory_invisible` (10.8): these are about runs of a program against section 7's model, and there is no model of evaluation (`Run` with `value_at`, `evaluates`, `call`): `core.run_model` covers what the C runtime does with tasks, channels and blocks, by time.
-- `proven_removed` (8.11): `proven_checks` leaves a check out only when every obligation of its node is proven, its definition's hashes stand and no loop invariant of its function is open; the law as written (each proven obligation's check is gone) does not hold of it. `proven_checks.checks_removed_only_when_proven` states the other direction.
 - `fuzz_only_pure` (11.4): `verify_command` picks what to fuzz inline (`harmless`, which is `purity.pure_functions`); `purity.pure_is_pure` states that such a function reaches no extern that isn't pure.
 - `notes_agree`, `handles_are_capabilities`, `released_once`, `send_respected`, `cstrings_hold_no_nul` (11.4): foreign notes, Python and Rust handles and `CString` are not built. `versions_agree` (11.2) is the spec's example over SQLite, which std does not bind.
 - `presentation_only`, `picker_given_up` (14.7): colour, paging and pickers are not built.
 - `weak_never_keeps` (10.8): `Weak` and `Shared` (10.6) are built late.
 - `freezing_keeps_values` (10.8): freezing is the block `frozen e as name { … }`, not a function `freeze`, and a value has no `size` to ask.
+
+# Coarser than the spec
+
+- `proven_removed` (8.11) is stated as the spec writes it (`proven_checks.proven_removed`) and does not hold of `proven_checks`, which is coarser: a check is left out only when every obligation kept for its node is proven, its definition's code hash and the hashes its proofs read still stand, and no loop invariant of its function is open. So a proven obligation's check can stay in the compiled code; no check that is not proven is left out (`checks_removed_only_when_proven`).
