@@ -2,19 +2,19 @@
 
 use std.process.Process
 
-/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10).
+/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10).
 pub fn link(
   llvm_path, runtime_path, output: String,
   task_stack: Int = 0,
   cap process: Process,
 ) -> () ! String {
-  mut arguments := ["-O1", "-Wno-override-module"]
+  mut arguments := ["-O1", "-fno-omit-frame-pointer", "-Wno-override-module"]
   if task_stack > 0 {
     mut arguments.push(f"-DSTRATA_TASK_STACK={task_stack}")
   }
   match process.run(
     program: "clang",
-    arguments: arguments + ["-o", output, llvm_path, runtime_path],
+    arguments: arguments + ["-o", output, llvm_path, runtime_path, "-lpthread"],
     input: "",
   ) {
     Ok(finished) => if finished.code == 0 {
