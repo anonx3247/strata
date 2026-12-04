@@ -3020,6 +3020,20 @@ fn apply(
           state,
           name: base_name,
         ) is Some(_)) {
+          mut generic_index := 0
+          for generic in state.generics {
+            if generic.name == base_name {
+              return static_call(
+                mut state,
+                position,
+                declared: TypeGeneric { index: generic_index },
+                name,
+                call_mark,
+                arguments,
+              )
+            }
+            generic_index += 1
+          }
           match find_global(mut state, name: base_name) {
             Some(entry) => {
               if entry.kind == TraitEntry {
