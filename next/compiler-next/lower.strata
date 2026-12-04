@@ -7792,14 +7792,18 @@ fn lower_float_literal(
   exponent: Int,
 ) -> Int {
   written := real_of_decimal(digits: digits_text(digits), exponent)
-  pattern: Int? = if format == "f64" {
-    held_bits(nearest_float(written))
+  pattern := if format == "f64" {
+    rounded: f64 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
   } else if format == "f32" {
-    held_bits(nearest_float(written))
+    rounded: f32 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
   } else if format == "f16" {
-    held_bits(nearest_float(written))
+    rounded: f16 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
   } else {
-    held_bits(nearest_float(written))
+    rounded: bf16 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
   }
   match pattern {
     Some(found) => constant(b: mut f.builder, value: found),
