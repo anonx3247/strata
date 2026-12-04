@@ -227,9 +227,9 @@ type Variable =
 /// The blocks a `continue` and a `break` of a loop go to.
 type Loop = { continue_to: Int, break_to: Int, regions: Int }
 
-/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began), a frozen region is freed. `slot` holds the runtime's handle.
+/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began), a frozen region is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
 type Region =
-  | ScopeRegion { slot: Int }
+  | ScopeRegion { slot: Int, bound: Int }
   | ArenaRegion { slot: Int, changed: []Int, saved: []Int }
   | FrozenRegion { slot: Int }
 
@@ -1528,7 +1528,9 @@ fn show_value(mut l: Lowering, mut f: Frame, subject: Expression) -> Int {
     operation: FunctionAddress { function: show },
   )
   none := constant(b: mut f.builder, value: 0)
-  make_block(mut l, mut f, tag: 0, values: [address, none, none])
+  made := make_block(mut l, mut f, tag: 0, values: [address, none, none])
+  set_kind(b: mut f.builder, value: made, kind: closure_kind(mut l))
+  made
 }
 
 /// The `Debug` text of one of core's collections, as its literal: core's function for it, given how to show its elements. `None` for any other type.
@@ -1585,14 +1587,12 @@ fn lower_text_instance(
   mut f := new_frame(name: instance.name, parameters: 1)
   mut f.builder.result_kind = leaf_kind(mut l)
   set_kind(b: mut f.builder, value: 0, kind: kind_of(mut l, given: subject))
-  if debug {
-    match collection_text(mut l, mut f, subject) {
-      Some(shown) => {
-        finish_frame(mut l, mut f, value: shown)
-        return return_frame(mut l, mut f)
-      },
-      None => {},
-    }
+  match collection_text(mut l, mut f, subject) {
+    Some(shown) => {
+      finish_frame(mut l, mut f, value: shown)
+      return return_frame(mut l, mut f)
+    },
+    None => {},
   }
   empty := text_address(mut l, mut f, text: "")
   total := kept(mut f, value: empty)
@@ -2714,13 +2714,14 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
         arguments: [],
       )
       slot := kept(mut f, value: made)
-      mut f.regions.push(ScopeRegion { slot })
+      bound_before_scope := f.bound.len()
+      mut f.regions.push(ScopeRegion { slot, bound: bound_before_scope })
       value := lower_expression(mut l, mut f, expression: body)
       _ := mut f.regions.pop()
       leave_region(
         mut l,
         mut f,
-        region: ScopeRegion { slot },
+        region: ScopeRegion { slot, bound: bound_before_scope },
         value,
         kind: Plain,
       )
@@ -3068,13 +3069,14 @@ fn lower_lambda(
   lower_closure(mut l, mut f, parameters, body, wrapped: None)
 }
 
-/// `lower_lambda`, for a task's body too: with `wrapped`, the type `Result[T, Panic]` of a supervised task's value, the routine gives `Ok` of the body's value (SPEC.md 9.2). The block is the routine's address, the release routine and the copy routine of what it captured, then the captured values.
+/// `lower_lambda`, for a task's body too: with `wrapped`, the type `Result[T, Panic]` of a supervised task's value, the routine gives `Ok` of the body's value (SPEC.md 9.2). The block is the routine's address, the release routine and the copy routine of what it captured, then the captured values. `outside` is for a task's body: how many of the routine's pattern-bound variables were bound before the task's scope began (-1: not a task's body); a capture bound before it, a parameter included, is one the scope may share with the task (SPEC.md 10.5).
 fn lower_closure(
   mut l: Lowering,
   mut f: Frame,
   parameters: []Parameter,
   body: Expression,
   wrapped: Expression?,
+  outside: Int = -1,
 ) -> Int {
   mut used: []Int = []
   collect_locals(node: ExpressionNode(body), found: mut used)
@@ -3094,10 +3096,12 @@ fn lower_closure(
   }
   poll(mut l, f: mut inner)
   mut kinds: []Kind = []
+  mut shared: []Bool = []
   mut offset := 4
   for binder in captured {
     kind := f.kinds.get(binder) or Plain
     mut kinds.push(kind)
+    mut shared.push(outside >= 0 && bound_before(f, binder, mark: outside))
     value := word(b: mut inner.builder, operation: Load { address: 0, offset })
     set_kind(b: mut inner.builder, value, kind)
     slot := kept(f: mut inner, value)
@@ -3107,6 +3111,7 @@ fn lower_closure(
   }
   if f.it_slot >= 0 {
     mut kinds.push(f.it_kind)
+    mut shared.push(false)
     value := word(b: mut inner.builder, operation: Load { address: 0, offset })
     set_kind(b: mut inner.builder, value, kind: f.it_kind)
     mut inner.it_slot = kept(f: mut inner, value)
@@ -3158,7 +3163,7 @@ fn lower_closure(
     operation: FunctionAddress { function: name },
   )
   release := closure_release(mut l, mut f, lambda: name, kinds)
-  copier := closure_copy(mut l, mut f, lambda: name, kinds)
+  copier := closure_copy(mut l, mut f, lambda: name, kinds, shared)
   mut values := [address, release, copier]
   for binder in captured {
     match f.variables.get(binder) {
@@ -3235,12 +3240,13 @@ fn release_address(mut l: Lowering, mut f: Frame, kind: Kind) -> Int {
   }
 }
 
-/// The address of the routine that copies, in a copy of a lambda's block, the counted values it captured; the word 0 when none of it is counted. A captured value whose type holds no channel's end and no function goes through the runtime's `strata_share`: a `spawn` shares it with the task instead of copying it (SPEC.md 10.5).
+/// The address of the routine that copies, in a copy of a lambda's block, the counted values it captured; the word 0 when none of it is counted. A value captured from outside its task's scope (`shared` says which), whose type holds no channel's end and no function, goes through the runtime's `strata_share`: a `spawn` shares it with the task instead of copying it (SPEC.md 10.5).
 fn closure_copy(
   mut l: Lowering,
   mut f: Frame,
   lambda: String,
   kinds: []Kind,
+  shared: []Bool,
 ) -> Int {
   mut counted := false
   for kind in kinds {
@@ -3255,13 +3261,16 @@ fn closure_copy(
   mut b := new_builder(name, parameters: 1)
   mut b.by_hand = true
   mut offset := 4
+  mut position := 0
   for kind in kinds {
+    from_outside := shared.get(position) or false
+    position += 1
     match kind {
       Counted { release } => {
         routine := copy_routine(mut l, release)
         held := word(mut b, operation: Load { address: 0, offset })
         mut seen: []String = []
-        copied := if shareable(mut l, release, mut seen) {
+        copied := if from_outside && shareable(mut l, release, mut seen) {
           declare_foreign(mut l, symbol: "strata_share", parameters: 3)
           copier := word(
             mut b,
@@ -3358,7 +3367,7 @@ fn leave_region(
   kind: Kind,
 ) -> Int {
   match region {
-    ScopeRegion { slot } => {
+    ScopeRegion { slot, .. } => {
       scope_handle := read_slot(mut f, slot)
       _ := foreign_call(
         mut l,
@@ -3507,7 +3516,7 @@ fn scope_slot(_f: Frame) -> Int {
   mut found := -1
   for region in _f.regions {
     match region {
-      ScopeRegion { slot } => {
+      ScopeRegion { slot, .. } => {
         found = slot
       },
       _ => {},
@@ -3620,6 +3629,7 @@ fn lower_spawn(
   result := type_arguments(concrete(l, type_: expression.type_)).get(
     0,
   ) or unknown_type()
+  before_scope := scope_mark(f)
   closure := lower_closure(
     mut l,
     mut f,
@@ -3630,6 +3640,7 @@ fn lower_spawn(
     } else {
       None
     },
+    outside: before_scope,
   )
   set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
   scope_handle := scope_slot(f)
@@ -3886,6 +3897,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> Int {
       } else {
         given
       }
+      before_race := f.bound.len()
       closure := lower_closure(
         mut l,
         mut f,
@@ -3896,6 +3908,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> Int {
         } else {
           None
         },
+        outside: before_race,
       )
       set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
       handle := spawn_task(
@@ -7662,4 +7675,30 @@ fn changes_variables(l: Lowering, node: Node) -> Bool {
     }
   }
   false
+}
+
+/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
+fn bound_before(f: Frame, binder, mark: Int) -> Bool {
+  mut position := 0
+  for node in f.bound {
+    if node == binder {
+      return position < mark
+    }
+    position += 1
+  }
+  true
+}
+
+/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
+fn scope_mark(f: Frame) -> Int {
+  mut found := -1
+  for region in f.regions {
+    match region {
+      ScopeRegion { bound, .. } => {
+        found = bound
+      },
+      _ => {},
+    }
+  }
+  found
 }
