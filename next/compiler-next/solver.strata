@@ -9,9 +9,9 @@ pub fn default_budget() -> Int where it > 0 {
   2000000
 }
 
-/// The seconds one solver process may run, whatever its budget.
-fn time_limit() -> Int {
-  60
+/// The seconds of wall time after which a solver process is stopped: a guard against a process that hangs, far above what the budget of steps takes, so that the budget alone decides a verdict and a run gives the same verdicts under any load.
+pub fn crash_guard_seconds() -> Int {
+  900
 }
 
 /// The megabytes one solver process may hold: past it the solver stops and the obligation is unknown. A query on sequences can pass 3 GB well inside its budget of units.
@@ -27,6 +27,7 @@ pub type SolverAnswer =
   | Unsatisfiable { pub core: []String, pub units: Int }
   | Satisfiable { pub model: []ModelValue, pub units: Int }
   | Undecided { pub reason: String, pub units: Int }
+  | OutOfTime { pub seconds: Int }
   | Failed { pub message: String }
 
 /// A piece of the solver's output: a word, or a parenthesized group.
@@ -307,7 +308,7 @@ pub fn read_answer(_output: String) -> SolverAnswer {
         }
       }
       if text == "timeout" {
-        return Undecided { reason: "time limit", units }
+        return OutOfTime { seconds: crash_guard_seconds() }
       }
       Failed { message: "the solver answered `" + text + "`" }
     },
@@ -349,7 +350,7 @@ pub fn ask(
       "-in",
       "-smt2",
       f"rlimit={budget}",
-      f"-T:{time_limit()}",
+      f"-T:{crash_guard_seconds()}",
       f"-memory:{memory_limit()}",
     ],
     input: text,

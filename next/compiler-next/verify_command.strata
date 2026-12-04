@@ -21,6 +21,7 @@ use solver.{find_solver, default_budget}
 use smt_terms.script
 use facts.assertions_of
 use verdict.{
+  is_timeout,
   Static,
   Fuzz,
   Proven,
@@ -474,7 +475,7 @@ pub fn verify_packages(
         }
         asked_at += 1
       }
-      if keeps {
+      if keeps && !decided.any(line -> is_timeout(line.outcome.verdict)) {
         mut entries: []CachedVerdict = []
         mut place := 0
         for line in decided {

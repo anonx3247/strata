@@ -5,6 +5,7 @@ use solver.{
   Unsatisfiable,
   Satisfiable,
   Undecided,
+  OutOfTime,
   Failed,
   ModelValue,
 }
@@ -21,6 +22,7 @@ pub type UnknownReason =
   | BudgetSpent { pub units: Int }
   | SolverGaveUp { pub reason: String }
   | SolverFailed { pub message: String }
+  | SolverTimedOut { pub seconds: Int }
   | NoRungAsked
   | KeptUnknown
   | NotEncoded { pub reason: String }
@@ -49,6 +51,7 @@ pub fn verdict_of(answer: SolverAnswer, goal: String, budget: Int) -> Verdict {
     } else {
       Unknown { reason: SolverGaveUp { reason } }
     },
+    OutOfTime { seconds } => Unknown { reason: SolverTimedOut { seconds } },
     Failed { message } => Unknown { reason: SolverFailed { message } },
   }
 }
@@ -67,6 +70,14 @@ pub fn with_termination(verdict: Verdict, ends: Bool) -> Verdict {
       ProvenIfItEnds { rung, core }
     },
     _ => verdict,
+  }
+}
+
+/// Whether a verdict is the solver stopped by its crash guard: it says nothing of the obligation, and is not kept.
+pub fn is_timeout(_verdict: Verdict) -> Bool {
+  match _verdict {
+    Unknown { reason } => reason is SolverTimedOut { .. },
+    _ => false,
   }
 }
 
@@ -122,6 +133,7 @@ pub fn verdict_text(_verdict: Verdict) -> String {
       BudgetSpent { units } => f"unknown: the budget is spent ({units} units)",
       SolverGaveUp { reason: given } => f"unknown: the solver gave up ({given})",
       SolverFailed { message } => f"unknown: the solver failed ({message})",
+      SolverTimedOut { seconds } => f"timeout: the solver was stopped after {seconds} s, not by its budget of steps",
       NoRungAsked => "unknown: no rung was asked",
       KeptUnknown => "unknown, as before",
       NotEncoded { reason: why } => f"unknown: not encoded ({why})",
@@ -157,7 +169,9 @@ law a_run_only_refutes(case: String)
 
 /// Every other answer is unknown.
 law undecided_is_unknown(answer: SolverAnswer, goal: String, budget: Int)
-  requires answer is Undecided { .. } || answer is Failed { .. }
+  requires answer is Undecided { .. }
+    || answer is OutOfTime { .. }
+    || answer is Failed { .. }
   holds verdict_of(answer, goal, budget) is Unknown { .. }
 
 /// A proven verdict's core never names the goal.
