@@ -141,6 +141,7 @@ use written.{
   WrittenFunctionType,
   WrittenRefinement,
   WrittenHole,
+  WrittenConflict,
   WrittenArgument,
   ArgumentMark,
   Unmarked,
@@ -319,9 +320,9 @@ type MethodChoice = {
   solver: Solver,
 }
 
-/// A trait a type parameter's bounds give it: one it names, with its type
-/// arguments, or one above such a trait.
-type BoundTrait = { trait_: Key, arguments: []Type, direct: Bool }
+/// A trait a type is known to implement, with its type arguments after
+/// `Self`: one a bound names, or one above such a trait.
+type BoundTrait = { trait_: Key, arguments: []Type }
 
 /// An impl chosen for an operator, a conversion or `Display.text`: the method
 /// that runs, its parameters' keys, its result's type, and the solver after
@@ -619,9 +620,12 @@ fn meets(
           return true
         }
         match subject {
-          TypeNamed { key, .. } => if trait_chain(state, start: key).any(
-            above -> above == implemented,
-          ) {
+          TypeNamed { key, arguments } => if trait_chain(
+            state,
+            start: key,
+            subject,
+            arguments,
+          ).any(above -> above.trait_ == implemented) {
             return true
           },
           _ => (),
@@ -691,17 +695,14 @@ fn bound_traits(state: State, index: Int) -> []BoundTrait {
       for bound in generic.bounds {
         match bound {
           world.TraitBound { trait_: implemented, arguments } => {
-            for trait_key in trait_chain(state, start: implemented) {
-              if !found.any(earlier -> earlier.trait_ == trait_key) {
-                mut found.push(BoundTrait {
-                  trait_: trait_key,
-                  arguments: if trait_key == implemented {
-                    arguments
-                  } else {
-                    []
-                  },
-                  direct: trait_key == implemented,
-                })
+            for above in trait_chain(
+              state,
+              start: implemented,
+              subject: TypeGeneric { index },
+              arguments,
+            ) {
+              if !found.any(earlier -> earlier.trait_ == above.trait_) {
+                mut found.push(above)
               }
             }
           },
@@ -714,17 +715,33 @@ fn bound_traits(state: State, index: Int) -> []BoundTrait {
   found
 }
 
-/// A trait and the traits above it, the trait first.
-fn trait_chain(state: State, start: Key) -> []Key {
-  mut chain := [start]
+/// A trait and the traits above it, the trait first, each with the type
+/// arguments `subject` implements it with: `arguments` for the trait itself,
+/// and for a trait above another those the lower trait writes for it.
+fn trait_chain(
+  state: State,
+  start: Key,
+  subject: Type,
+  arguments: []Type,
+) -> []BoundTrait {
+  mut chain := [BoundTrait { trait_: start, arguments }]
   mut place := 0
   while place < chain.len() {
     match chain.get(place) {
-      Some(current) => match state.world.traits.get(current) {
+      Some(current) => match state.world.traits.get(current.trait_) {
         Some(info) => {
+          own := [subject] + current.arguments
           for parent in info.supertraits {
-            if !chain.contains(parent) {
-              mut chain.push(parent)
+            if !chain.any(earlier -> earlier.trait_ == parent.trait_) {
+              mut chain.push(
+                BoundTrait {
+                  trait_: parent.trait_,
+                  arguments: [substitute(
+                    declared: written,
+                    arguments: own,
+                  ) for written in parent.arguments],
+                },
+              )
             }
           }
         },
@@ -2192,6 +2209,17 @@ fn infer_form(
         type_: typed.type_,
       }
     },
+    WrittenConflict { sides } => {
+      declared := expected or variable(mut state)
+      mut choices: []Expression = []
+      for side in sides {
+        mut choices.push(check(mut state, written: side, expected: declared))
+      }
+      Typed {
+        expression: make(mut state, position, declared, form: Hole { choices }),
+        type_: declared,
+      }
+    },
     WrittenHole { name } => {
       declared := expected or variable(mut state)
       index := state.next_node
@@ -3634,8 +3662,8 @@ fn under_capability(state: State, key: Key) -> Bool {
     match state.world.traits.get(current) {
       Some(info) => {
         for parent in info.supertraits {
-          if !above.contains(parent) {
-            mut above.push(parent)
+          if !above.contains(parent.trait_) {
+            mut above.push(parent.trait_)
           }
         }
       },
@@ -4589,9 +4617,9 @@ fn methods_of(
     },
     TypeNamed { key, arguments } => match state.world.traits.get(key) {
       Some(_) => {
-        for trait_key in trait_chain(state, start: key) {
+        for above in trait_chain(state, start: key, subject, arguments) {
           if found.len() == 0 {
-            match state.world.traits.get(trait_key) {
+            match state.world.traits.get(above.trait_) {
               Some(trait_info) => match method_named(
                 methods: trait_info.methods,
                 name,
@@ -4603,11 +4631,7 @@ fn methods_of(
                       mut solver,
                       info: trait_info,
                       subject,
-                      through: BoundTrait {
-                        trait_: trait_key,
-                        arguments,
-                        direct: trait_key == key,
-                      },
+                      through: above,
                     )
                     instantiation := of_trait
                       + fresh_in(
@@ -4780,20 +4804,13 @@ fn bound_instantiation(
   subject: Type,
   through: BoundTrait,
 ) -> []Type {
-  mut arguments := [subject]
-  if through.direct {
-    for argument in through.arguments {
-      mut arguments.push(argument)
-    }
-  }
+  mut arguments := [subject] + through.arguments
   mut index := arguments.len()
   while index < info.generics {
     match info.defaults.get(index) {
-      Some(Some(default)) => if through.direct {
+      Some(Some(default)) => {
         value := substitute(declared: default, arguments)
         mut arguments.push(value)
-      } else {
-        mut arguments.push(types.fresh(mut solver, integer: false))
       },
       _ => mut arguments.push(types.fresh(mut solver, integer: false)),
     }
@@ -5776,6 +5793,20 @@ fn element_type(mut state: State, position: Int, iterable: Type) -> Type {
       }
       if key == state.core.iterable || key == state.core.iterator {
         return arguments.get(0) or never(state)
+      }
+    },
+    _ => (),
+  }
+  match subject {
+    TypeGeneric { index } => {
+      for through in bound_traits(state, index) {
+        if through.trait_ == state.core.iterable
+          || through.trait_ == state.core.iterator {
+          match through.arguments.get(0) {
+            Some(element) => return element,
+            None => (),
+          }
+        }
       }
     },
     _ => (),
@@ -9334,8 +9365,8 @@ fn changes_own_state(state: State, declared: Type) -> Bool {
               }
             }
             for parent in info.supertraits {
-              if !traits.contains(parent) {
-                mut traits.push(parent)
+              if !traits.contains(parent.trait_) {
+                mut traits.push(parent.trait_)
               }
             }
           },

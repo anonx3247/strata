@@ -201,7 +201,9 @@ tests() {
     grep -v '^ok ' "$folder/.next/tests.txt"
     grep '^failed  ' "$folder/.next/tests.txt" | sed -E 's/^failed  ([^:]*):.*/\1/' | sort > "$folder/.next/failures.txt"
     grep -q ' passed, ' "$folder/.next/tests.txt" || return 1
-    diff -u <(grep -v '^#' "$folder/known-failures.txt" | sort) "$folder/.next/failures.txt"
+    # of the listed tests, those this run holds: a plain run holds no integration test
+    grep -E '^(ok|failed)  ' "$folder/.next/tests.txt" | sed -E 's/^(ok|failed)  +([^:]*).*/\2/' | sort > "$folder/.next/ran.txt"
+    diff -u <(grep -v '^#' "$folder/known-failures.txt" | sort | comm -12 - "$folder/.next/ran.txt") "$folder/.next/failures.txt"
   else
     grep -v '^ok ' "$folder/.next/tests.txt"
     return $code

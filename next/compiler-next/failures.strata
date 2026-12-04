@@ -1,0 +1,8 @@
+//! What a test over many cases ends with: the cases that failed, in its panic.
+
+/// Panics with the failures, one a line, when there are any.
+pub fn none_failed(_failures: []String) {
+  if _failures.len() > 0 {
+    panic(join(parts: _failures, separator: "\n"))
+  }
+}

@@ -78,13 +78,23 @@ pub fn list_of_block[T](block: Buffer[T], count: s64) -> []T {
   List { buffer: block, length: count }
 }
 
-/// The dict of these pairs; a later pair of a key replaces an earlier one.
-pub fn dict[K, V](_pairs: [](K, V)) -> Dict[K, V] {
-  mut made: Dict[K, V] = DictOf {
+/// The dict of no entries.
+pub fn empty_dict[K, V]() -> Dict[K, V] {
+  DictOf {
     held_keys: empty_list(),
     held_values: empty_list(),
     table: value_of(0),
   }
+}
+
+/// The set of no items.
+pub fn empty_set[T]() -> Set[T] {
+  SetOf { items: empty_list(), table: value_of(0) }
+}
+
+/// The dict of these pairs; a later pair of a key replaces an earlier one.
+pub fn dict[K, V](_pairs: [](K, V)) -> Dict[K, V] {
+  mut made: Dict[K, V] = empty_dict()
   for pair in _pairs {
     mut made.insert(key: pair.0, value: pair.1)
   }
@@ -93,7 +103,7 @@ pub fn dict[K, V](_pairs: [](K, V)) -> Dict[K, V] {
 
 /// The set of these items.
 pub fn set[T](_items: []T) -> Set[T] {
-  mut made: Set[T] = SetOf { items: empty_list(), table: value_of(0) }
+  mut made: Set[T] = empty_set()
   for item in _items {
     mut made.insert(item)
   }
