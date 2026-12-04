@@ -18,6 +18,8 @@ use tree.{
   TypeDefinition,
   Constant,
   Integer,
+  Decimal,
+  LiteralNumber,
   Text,
   Local,
   Global,
@@ -1362,47 +1364,6 @@ fn capability_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
   constant(b: mut f.builder, value: 0)
 }
 
-/// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
-fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
-  asked := match head_key(type_) {
-    Some(key) => key_text(key),
-    None => "",
-  }
-  files := match l.index.named.get("std:fs.Files") {
-    Some(key) => key_text(key),
-    None => "none",
-  }
-  clock := match l.index.named.get("std:time.Clock") {
-    Some(key) => key_text(key),
-    None => "none",
-  }
-  if asked == files {
-    _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
-    return capability_value(mut l, mut f, type_)
-  }
-  if asked == clock {
-    for candidate in l.index.impls.get(asked) or [] {
-      match head_key(candidate.target) {
-        Some(target) => {
-          if name_of(index: l.index, key: target) == "VirtualClock" {
-            for tag in tags_of(index: l.index, type_: candidate.target) {
-              _ := foreign_call(
-                mut l,
-                mut f,
-                symbol: "strata_time_virtual",
-                arguments: [],
-              )
-              return constant(b: mut f.builder, value: tag)
-            }
-          }
-        },
-        None => {},
-      }
-    }
-  }
-  constant(b: mut f.builder, value: mock_tag())
-}
-
 /// `<` of a type as the routine of a function value: it takes the closure's block and the two values.
 fn lower_less_instance(
   mut l: Lowering,
@@ -2391,7 +2352,21 @@ fn lower_expression(
 
 fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
   match expression.form {
+    Decimal { digits, exponent } => lower_real_literal(
+      mut l,
+      mut f,
+      digits,
+      exponent,
+    ),
     Integer { value } => {
+      if is_core(
+        l,
+        type_: concrete(l, type_: expression.type_),
+        module: "numbers",
+        name: "Real",
+      ) {
+        return lower_real_literal(mut l, mut f, digits: value, exponent: 0)
+      }
       if is_core(
         l,
         type_: concrete(l, type_: expression.type_),
@@ -7547,6 +7522,32 @@ fn checks_on_entry(l: Lowering, interface: Interface) -> Bool {
     )
 }
 
+/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
+fn bound_before(f: Frame, binder, mark: Int) -> Bool {
+  mut position := 0
+  for node in f.bound {
+    if node == binder {
+      return position < mark
+    }
+    position += 1
+  }
+  true
+}
+
+/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
+fn scope_mark(f: Frame) -> Int {
+  mut found := -1
+  for region in f.regions {
+    match region {
+      ScopeRegion { bound, .. } => {
+        found = bound
+      },
+      _ => {},
+    }
+  }
+  found
+}
+
 /// The arguments of a call of a trait's method, at `home`: a place given for a `mut` parameter is passed as its address, read where the call is; the others as `lower_operands` keeps them.
 fn lower_method_arguments(
   mut l: Lowering,
@@ -7718,28 +7719,68 @@ fn method_subject(
   }
 }
 
-/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
-fn bound_before(f: Frame, binder, mark: Int) -> Bool {
-  mut position := 0
-  for node in f.bound {
-    if node == binder {
-      return position < mark
-    }
-    position += 1
+/// A literal of type `Real`: core's `real_of_decimal` called with the digits' text and the power of ten.
+fn lower_real_literal(
+  mut l: Lowering,
+  mut f: Frame,
+  digits: LiteralNumber,
+  exponent: Int,
+) -> Int {
+  written := match digits {
+    Small(number) => f"{number}",
+    Large(bytes) => decimal_of_bytes(bytes),
   }
-  true
+  text := text_address(mut l, mut f, text: written)
+  power := int_constant(mut f, value: exponent)
+  routine := core_routine(
+    mut l,
+    module: "numbers",
+    name: "real_of_decimal",
+    arguments: [],
+  )
+  word(
+    b: mut f.builder,
+    operation: CallNamed { function: routine, arguments: [text, power] },
+  )
 }
 
-/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
-fn scope_mark(f: Frame) -> Int {
-  mut found := -1
-  for region in f.regions {
-    match region {
-      ScopeRegion { bound, .. } => {
-        found = bound
-      },
-      _ => {},
+/// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
+fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
+  asked := match head_key(type_) {
+    Some(key) => key_text(key),
+    None => "",
+  }
+  files := match l.index.named.get("std:fs.Files") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  clock := match l.index.named.get("std:time.Clock") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  if asked == files {
+    _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
+    return capability_value(mut l, mut f, type_)
+  }
+  if asked == clock {
+    for candidate in l.index.impls.get(asked) or [] {
+      match head_key(candidate.target) {
+        Some(target) => {
+          if name_of(index: l.index, key: target) == "VirtualClock" {
+            for tag in tags_of(index: l.index, type_: candidate.target) {
+              _ := foreign_call(
+                mut l,
+                mut f,
+                symbol: "strata_time_virtual",
+                arguments: [],
+              )
+              return constant(b: mut f.builder, value: tag)
+            }
+          }
+        },
+        None => {},
+      }
     }
   }
-  found
+  constant(b: mut f.builder, value: mock_tag())
 }
