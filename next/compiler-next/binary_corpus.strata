@@ -1,7 +1,7 @@
 //! The laws of SPEC.md section 4.11 over elaborated modules: core
 //! (`next/core`) and the accepted samples of `next/elaborate_samples`.
 
-use core.interim.print_line
+use std.fs.Files
 use tree.{Key, ModulePath, Module, Id}
 use program.{Package, PackageModule}
 use elaborate_tests.{stored_core, sources_in, elaborate_sources}
@@ -119,8 +119,10 @@ fn path_text(_path: ModulePath) -> String {
 }
 
 /// core's modules are written and read back the same
-test cores_modules_are_written_and_read_back_the_same {
-  match stored_core() {
+integration test cores_modules_are_written_and_read_back_the_same(
+  cap disk: Files,
+) {
+  match stored_core(cap disk) {
     Err(_) => {
       assert false
     },
@@ -129,23 +131,24 @@ test cores_modules_are_written_and_read_back_the_same {
       for member in core.modules {
         failure := round_trip_failure(packages: [core], member)
         if failure != "" {
-          print_line(f"{path_text(member.path)}: {failure}")
+          panic(f"{path_text(member.path)}: {failure}")
         }
-        assert failure == ""
       }
     },
   }
 }
 
 /// the accepted samples are written and read back the same
-test the_accepted_samples_are_written_and_read_back_the_same {
-  match stored_core() {
+integration test the_accepted_samples_are_written_and_read_back_the_same(
+  cap disk: Files,
+) {
+  match stored_core(cap disk) {
     Err(_) => {
       assert false
     },
     Ok(core) => {
       mut seen := 0
-      for source in sources_in("../elaborate_samples/accepted") {
+      for source in sources_in("../elaborate_samples/accepted", cap disk) {
         match elaborate_sources(
           name: "sample",
           sources: [source],
@@ -155,9 +158,8 @@ test the_accepted_samples_are_written_and_read_back_the_same {
             for member in stored.modules {
               failure := round_trip_failure(packages: [core, stored], member)
               if failure != "" {
-                print_line(f"{path_text(member.path)}: {failure}")
+                panic(f"{path_text(member.path)}: {failure}")
               }
-              assert failure == ""
               seen += 1
             }
           },
@@ -170,15 +172,17 @@ test the_accepted_samples_are_written_and_read_back_the_same {
 }
 
 /// the examples that elaborate are written and read back the same
-test the_examples_that_elaborate_are_written_and_read_back_the_same {
-  match stored_core() {
+integration test the_examples_that_elaborate_are_written_and_read_back_the_same(
+  cap disk: Files,
+) {
+  match stored_core(cap disk) {
     Err(_) => {
       assert false
     },
     Ok(core) => {
       mut seen := 0
       mut sources := 0
-      for source in sources_in("../examples") {
+      for source in sources_in("../examples", cap disk) {
         sources += 1
         match elaborate_sources(
           name: "example",
@@ -189,9 +193,8 @@ test the_examples_that_elaborate_are_written_and_read_back_the_same {
             for member in stored.modules {
               failure := round_trip_failure(packages: [core, stored], member)
               if failure != "" {
-                print_line(f"{path_text(member.path)}: {failure}")
+                panic(f"{path_text(member.path)}: {failure}")
               }
-              assert failure == ""
               seen += 1
             }
           },

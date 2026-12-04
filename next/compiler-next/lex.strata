@@ -1,6 +1,6 @@
 //! The lexer of SPEC.md section 1: a text's tokens, and the printer that writes tokens back as text.
 
-use core.interim.{list_folder, read_bytes}
+use std.fs.Files
 use token.{
   Token,
   TokenKind,
@@ -1919,12 +1919,14 @@ fn no_identifier_is_keyword(_tokens: []Token) -> Bool {
 }
 
 /// the laws of section 1.11 hold over the examples
-test the_laws_of_section_1_11_hold_over_the_examples {
-  names := list_folder("../examples") except []
+integration test the_laws_of_section_1_11_hold_over_the_examples(
+  cap disk: Files,
+) {
+  names := disk.list("../examples") except []
   assert names.len() >= 6
   for name in names {
     if name.ends_with(".st") {
-      bytes := [Int(byte) for byte in read_bytes(
+      bytes := [Int(byte) for byte in disk.read_bytes(
         "../examples/" + name,
       ) except []]
       assert bytes.len() > 0

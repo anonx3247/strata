@@ -1,6 +1,6 @@
 //! Tests of the parser over the sample texts of `next/examples` and the examples of SPEC.md section 2.
 
-use core.interim.{list_folder, read_file}
+use std.fs.Files
 use lex.{lex, line_column}
 use parse.{parse_module, parse_expression}
 use written.{
@@ -202,13 +202,13 @@ fn block_of(_value: WrittenExpression) -> WrittenExpression {
 }
 
 /// every sample of next/examples parses
-test every_sample_of_next_examples_parses {
-  names := list_folder("../examples") except []
+integration test every_sample_of_next_examples_parses(cap disk: Files) {
+  names := disk.list("../examples") except []
   assert names.len() >= 6
   mut problems: []String = []
   for sample in names {
     if sample.ends_with(".st") {
-      text := read_file("../examples/" + sample) except ""
+      text := disk.read("../examples/" + sample) except ""
       problem := problem_of(text)
       if text == "" || problem != "" {
         mut problems.push(f"{sample}:{problem}")
