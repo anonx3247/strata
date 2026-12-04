@@ -256,6 +256,7 @@ law looser_operand_is_parenthesized(
   requires !place.in_type
     && !site.settings.types
     && place.expected == None
+    && kept_annotation(site, part, place) == None
     && level_of(
       reading: read(site, part, chained: place.chained),
       written: part.written,
@@ -277,6 +278,7 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
   ensures !place.in_type
     && !site.settings.types
     && place.expected == None
+    && kept_annotation(site, part, place) == None
     && level_of(
       reading: read(site, part, chained: place.chained),
       written: part.written,
@@ -295,6 +297,7 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
     && !site.settings.types
     && !place.head
     && place.expected == None
+    && kept_annotation(site, part, place) == None
     && level_of(
       reading: read(site, part, chained: place.chained),
       written: part.written,
@@ -328,9 +331,12 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
   }
   reading := read(site, part, chained: place.chained)
   level := level_of(reading, written: part.written)
-  typed := typed_form(site, part, place)
-  match typed {
-    Some(annotated) => return annotated,
+  match typed_form(site, part, place) {
+    Some(with_type) => return with_type,
+    None => (),
+  }
+  match kept_annotation(site, part, place) {
+    Some(with_type) => return with_type,
     None => (),
   }
   if level > limit
@@ -2109,6 +2115,16 @@ fn typed_form(site: Site, part: Placed, place: Place) -> Document?
   if place.untyped {
     return None
   }
+  annotated(site, part, place, written_type)
+}
+
+/// `(e: T)` around an expression of type `T`.
+fn annotated(
+  site: Site,
+  part: Placed,
+  place: Place,
+  written_type: Expression,
+) -> Document {
   reading := read(site, part, chained: false)
   inner := Place { ...inside(place), chained: false }
   Sequence(
@@ -2124,6 +2140,33 @@ fn typed_form(site: Site, part: Placed, place: Place) -> Document?
       Words(")"),
     ],
   )
+}
+
+/// `(e: T)` for a call whose type only its place settles, where the place
+/// gives no type: a call of a function with a type parameter that its
+/// result names and none of its parameters does (`parse[T](text) -> T`),
+/// as an argument of another generic function or anywhere no type is
+/// expected. Without the annotation the text would not read back as the
+/// same tree (SPEC.md 2.11).
+fn kept_annotation(site: Site, part: Placed, place: Place) -> Document? {
+  if site.settings.types
+    || place.untyped
+    || place.in_type
+    || place.expected != None {
+    return None
+  }
+  match part.written.form {
+    Call { target, .. } => {
+      key := named_key(target)?
+      signature := signature_of(site, key)?
+      if !signature.generic || !signature.settled_by_context {
+        return None
+      }
+      written_type := part.written.type_?
+      annotated(site, part, place, written_type)
+    },
+    _ => None,
+  }
 }
 
 /// Whether a node is a type by its form alone.

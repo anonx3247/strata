@@ -118,3 +118,9 @@ A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a fu
 - `setup-git` still sets `merge-file` as the merge driver every time; SPEC.md 14.3 makes that a choice.
 - Found on the way: the printer writes `shapes.area(4)` as `area(4)` when `area` is imported too, which leaves `use shapes` unused; `check` then says ok from the cache while `run` reports the unused import.
 
+## Open after the kept annotation
+
+- The printer keeps `(e: T)` around a call of a function with a type parameter that only its result names, where the printer knows of no expected type. The printer does not follow the expected type everywhere inference does (an operand of an operator, an assigned value, a receiver), so such a call there is written with its type even when inference would have had it.
+- A binding written with a type that inference would give anyway still loses it (`pattern: Int? = if …` becomes `pattern := if …`); the tree is the same.
+- Other forms whose type only an annotation settles (a literal of a type that is not the default, an empty list) are not covered by this rule: none was seen to lose its meaning, and none is tested.
+
