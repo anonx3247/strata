@@ -4497,13 +4497,7 @@ fn lower_call(
           }
         },
         TraitMethodEntry { implemented, name, home, .. } => {
-          mut subject := unknown_type()
-          match arguments.get(0) {
-            Some(first) => {
-              subject = concrete(l, type_: first.value.type_)
-            },
-            None => {},
-          }
+          subject := method_subject(l, home, expression, arguments)
           values := lower_method_arguments(mut l, mut f, home, arguments)
           call_method(mut l, mut f, implemented, name, subject, values)
         },
@@ -7474,6 +7468,62 @@ fn checks_on_entry(l: Lowering, interface: Interface) -> Bool {
     || interface.contracts.any(
       contract -> contract.form is Requires && !contract.assumed_,
     )
+}
+
+/// The part of the type `actual` that stands where the type `declared` says `Self`.
+fn self_within(declared, actual: Expression) -> Expression? {
+  match declared.form {
+    SelfType => actual,
+    Refinement { base, .. } => self_within(declared: base, actual),
+    TypeApplication { arguments: wanted, .. } => match actual.form {
+      TypeApplication { arguments: given, .. } => {
+        mut position := 0
+        for part in wanted {
+          match given.get(position) {
+            Some(found) => match self_within(declared: part, actual: found) {
+              Some(subject) => {
+                return subject
+              },
+              None => {},
+            },
+            None => {},
+          }
+          position += 1
+        }
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The type a trait's method is called for: its receiver's, or, for a method that takes none, the type the call's result has where the method's result says `Self`.
+fn method_subject(
+  l: Lowering,
+  home: Home,
+  expression: Expression,
+  arguments: []Argument,
+) -> Expression {
+  match interface_at(home) {
+    Some(interface) => {
+      takes_self := match interface.parameters.get(0) {
+        Some(first) => first.type_.form is SelfType,
+        None => false,
+      }
+      if !takes_self {
+        return self_within(
+          declared: interface.result,
+          actual: concrete(l, type_: expression.type_),
+        ) or unknown_type()
+      }
+    },
+    None => {},
+  }
+  match arguments.get(0) {
+    Some(first) => concrete(l, type_: first.value.type_),
+    None => unknown_type(),
+  }
 }
 
 /// The arguments of a call of a trait's method, at `home`: a place given for a `mut` parameter is passed as its address, read where the call is; the others as `lower_operands` keeps them.
