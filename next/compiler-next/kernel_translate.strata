@@ -4943,7 +4943,7 @@ fn generic_arguments(
   arguments
 }
 
-/// The facts a `simplify` by a law over bounds may need: the laws of every impl of those bounds, each a step that states it.
+/// The facts a `simplify` by a law over bounds may need. A law over one bound is stated at each impl of the bound: the law at that type, its dictionary given. Any other law brings the laws of every impl of its bounds, each a step that states it.
 fn instance_facts(mut t: Translator, used: Expression) -> []Step {
   mut steps: []Step = []
   key := match used.form {
@@ -4975,14 +4975,31 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
           mut replaced,
           mut theorems,
         ) {
-          Ok(_) => {
+          Ok(met) => {
             t = attempt
-            for theorem in theorems {
-              if !seen.contains(theorem) {
-                mut seen.push(theorem)
-                mut steps.push(
-                  step_fact(name: f"instance.{theorem}", proof: Name(theorem)),
-                )
+            target := replaced.get("Self")
+            if type_parameters.len() == 1
+              && type_parameter.bounds.len() == 1
+              && target is Some {
+              law_name := qualified(t, key)
+              fact_name := f"instance.{law_name}.{steps.len()}"
+              mut steps.push(
+                step_fact(
+                  name: fact_name,
+                  proof: Applied {
+                    function: Name(law_name),
+                    arguments: [target or Name("Self")] + met,
+                  },
+                ),
+              )
+            } else {
+              for theorem in theorems {
+                if !seen.contains(theorem) {
+                  mut seen.push(theorem)
+                  mut steps.push(
+                    step_fact(name: f"instance.{theorem}", proof: Name(theorem)),
+                  )
+                }
               }
             }
           },

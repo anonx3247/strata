@@ -646,7 +646,7 @@ pub fn verify_packages(
             refuted += 1
             (what, named) := kind_code(line.kind)
             text := report([line]).get(0) or ""
-            print_line(
+            console.print(
               text.replace(
                 old_: line.definition,
                 new: names.get(line.definition) or line.definition,
@@ -675,7 +675,7 @@ pub fn verify_packages(
           }
         }
         if refuted == 0 {
-          print_line("  " + untied_text(failed: each.failed, lines))
+          console.print("  " + untied_text(failed: each.failed, lines))
         }
         lines = marked
       }

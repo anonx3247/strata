@@ -139,6 +139,8 @@ pub type Routine = {
   pub by_hand: Bool,
   /// Whether the result is lent, not held by the caller: a word the routine read out of an argument, which holds it for as long as the caller holds the argument unchanged (an item of a list). The routine gives it no holder, and the caller takes one only where it keeps it.
   pub lends: Bool = false,
+  /// The parameters the routine keeps: a caller gives it a holder of each, and the routine gives that holder to a place or drops it. The others are borrowed. The counting pass infers them.
+  pub kept: Set[Int] = Set {},
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`.
@@ -537,15 +539,22 @@ fn credit(
   }
 }
 
-/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds. Each counted value has a number of holders the block owes: one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block, a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
+/// Whether one block's counts balance, from the slots that may hold a value where it starts. `owning` names the routines whose result the caller holds, `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first. Each counted value has a number of holders the block owes: one for a kept parameter in the first block, one for the result of a call of such a routine or of a function value, of a `Take`, of a `Unique`, of a `Move`, and for the word a `Replace` or a `SwapSlot` took out; one more for each `Dup` and `TakeOut`; one fewer for each place the value is given to (a counted slot, a word of a block, a place, a `Unique`, a `Move`, a parameter its callee keeps, the caller) and for each `Drop`. The block balances when every such number is 0 where it ends, no `Drop` comes before another instruction, a `WriteSlot` is only to a slot that holds nothing, a `Replace` or a `PartAddress` inside a block is on a `Unique` of this block, a counted value is returned only by a routine whose result is counted, and a return leaves every slot holding nothing. A block that ends unreachable stops the program: it owes nothing.
 fn block_balances(
   owning: Set[String],
+  keeping: Dict[String, Set[Int]],
   routine: Routine,
   block: BasicBlock,
   start: Dict[Int, Bool],
+  first: Bool,
 ) -> Bool {
   mut held := start
   mut credits: Dict[Int, Int] = Dict {}
+  if first {
+    for parameter in routine.kept.to_list() {
+      credit(routine, mut credits, value: parameter, change: 1)
+    }
+  }
   mut unique: Set[Int] = Set {}
   mut dropping := false
   for instruction in block.instructions {
@@ -591,9 +600,21 @@ fn block_balances(
         credit(routine, mut credits, value: own, change: 1)
         mut unique.insert(own)
       },
-      CallNamed { function, .. } => {
+      CallNamed { function, arguments } => {
         if owning.contains(function) {
           credit(routine, mut credits, value: own, change: 1)
+        }
+        match keeping.get(function) {
+          Some(kept) => {
+            mut position := 0
+            for argument in arguments {
+              if kept.contains(position) {
+                credit(routine, mut credits, value: argument, change: -1)
+              }
+              position += 1
+            }
+          },
+          None => {},
         }
       },
       CallAddress { .. } => credit(routine, mut credits, value: own, change: 1),
@@ -640,6 +661,44 @@ fn block_balances(
   true
 }
 
+/// The parameters each routine of a program keeps, by the routine's name.
+pub fn keeping_routines(_program: Program) -> Dict[String, Set[Int]] {
+  mut kept: Dict[String, Set[Int]] = Dict {}
+  for function in _program.functions {
+    if function.kept.len() > 0 {
+      mut kept.insert(key: function.name, value: function.kept)
+    }
+  }
+  kept
+}
+
+/// The values an operation reads.
+pub fn values_read(_operation: Operation) -> []ValueIndex {
+  match _operation {
+    WordArithmetic { left, right, .. } => [left, right],
+    Compare { left, right, .. } => [left, right],
+    BitWord { bit } => [bit],
+    Load { address, .. } => [address],
+    Store { address, value, .. } => [address, value],
+    Replace { address, value, .. } => [address, value],
+    PartAddress { block, .. } => [block],
+    WriteSlot { value, .. } => [value],
+    SwapSlot { value, .. } => [value],
+    Same { value } => [value],
+    Take { value } => [value],
+    Move { value } => [value],
+    Unique { value, .. } => [value],
+    CallNamed { arguments, .. } => arguments,
+    CallAddress { address, arguments } => [address] + arguments,
+    Dup { value } => [value],
+    TakeOut { value, block, .. } => [value, block],
+    Drop { value, .. } => [value],
+    Retain { value } => [value],
+    Release { value, .. } => [value],
+    _ => [],
+  }
+}
+
 /// The names of a program's routines whose result is counted: the caller of one holds what it gives.
 pub fn owning_routines(_program: Program) -> Set[String] {
   mut names: Set[String] = Set {}
@@ -652,7 +711,11 @@ pub fn owning_routines(_program: Program) -> Set[String] {
 }
 
 /// Whether a routine's counts balance along every path of its blocks (`block_balances`, with the slots that may hold a value where each block starts). A routine whose counts are written by hand is taken as it is.
-pub fn counts_balance(owning: Set[String], routine: Routine) -> Bool {
+pub fn counts_balance(
+  owning: Set[String],
+  keeping: Dict[String, Set[Int]],
+  routine: Routine,
+) -> Bool {
   if routine.by_hand {
     return true
   }
@@ -661,9 +724,11 @@ pub fn counts_balance(owning: Set[String], routine: Routine) -> Bool {
   for block in routine.blocks {
     if !block_balances(
       owning,
+      keeping,
       routine,
       block,
       start: starts.get(index) or { Dict {} },
+      first: index == 0,
     ) {
       return false
     }
@@ -676,6 +741,7 @@ pub fn counts_balance(owning: Set[String], routine: Routine) -> Bool {
 pub fn well_formed(_program: Program) -> Bool {
   mut names: Set[String] = Set {}
   owning := owning_routines(_program)
+  keeping := keeping_routines(_program)
   signatures := signatures_of(_program)
   for function in _program.functions {
     if names.contains(function.name) {
@@ -683,7 +749,7 @@ pub fn well_formed(_program: Program) -> Bool {
     }
     mut names.insert(function.name)
     if !fits_among(program: _program, signatures, function)
-      || !counts_balance(owning, routine: function) {
+      || !counts_balance(owning, keeping, routine: function) {
       return false
     }
   }
@@ -703,12 +769,13 @@ pub fn well_formed(_program: Program) -> Bool {
 /// The name of the first function of a program that doesn't fit, for a message.
 pub fn first_misfit(_program: Program) -> String? {
   owning := owning_routines(_program)
+  keeping := keeping_routines(_program)
   signatures := signatures_of(_program)
   for function in _program.functions {
     if !fits_among(program: _program, signatures, function) {
       return function.name
     }
-    if !counts_balance(owning, routine: function) {
+    if !counts_balance(owning, keeping, routine: function) {
       return function.name + " (its counts do not balance)"
     }
   }
@@ -761,4 +828,8 @@ law routines_fit(program: Program where well_formed(it), routine: Routine)
 /// In a well-formed program the counts of every routine balance: on every path to a return each value the routine came to hold (a call's result, a word taken out of a place) is given to one place or dropped once, each value given to a place it did not hold is first given one more holder, and no slot is left holding a value. So no block is freed while a slot or a block holds it, and none is left with a holder that is gone.
 law routines_balance(program: Program where well_formed(it), routine: Routine)
   requires program.functions.contains(routine)
-  holds counts_balance(owning: owning_routines(program), routine)
+  holds counts_balance(
+    owning: owning_routines(program),
+    keeping: keeping_routines(program),
+    routine,
+  )

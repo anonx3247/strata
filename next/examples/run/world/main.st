@@ -1,30 +1,35 @@
-//! The interim outside world: arguments and files, reached through functions and a closure.
+//! Arguments and files, reached through functions that take the capabilities.
 
-fn saved(path, text: String) -> Bool {
-  match write_file(path, text) {
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+
+fn saved(path, text: String, cap disk: Files) -> Bool {
+  match disk.write(path, text) {
     Ok(_) => true,
     Err(_) => false,
   }
 }
 
-fn length_of_file(_path: String) -> Int {
-  match read_file(_path) {
+fn length_of_file(_path: String, cap disk: Files) -> Int {
+  match disk.read(_path) {
     Ok(text) => text.byte_len(),
     Err(_) => -1,
   }
 }
 
-fn main() -> Int {
-  given := arguments()
-  print_line(f"{given.len()} arguments")
+fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
+  given := process.arguments()
+  console.print(f"{given.len()} arguments")
   for argument in given {
-    print_line(argument)
+    console.print(argument)
   }
-  if !saved(path: ".next/world.txt", text: "hello\n") {
+  if !saved(path: ".next/world.txt", text: "hello\n", cap disk) {
     return 1
   }
-  measure := (_path: String) -> length_of_file(_path)
-  print_line(f"{measure(".next/world.txt")} {measure(".next/missing.txt")}")
-  print_line(f"{is_folder(".next")}")
+  present := length_of_file(".next/world.txt", cap disk)
+  missing := length_of_file(".next/missing.txt", cap disk)
+  console.print(f"{present} {missing}")
+  console.print(f"{disk.is_folder(".next")}")
   3
 }
