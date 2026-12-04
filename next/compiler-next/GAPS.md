@@ -20,18 +20,18 @@ Module files are canonical text (SPEC.md 2.10) and trees are cached under `.stra
 - The samples under `elaborate_samples`, `examples` and `kernel-check` are still `NAME.st`: read as text each time, never cached, never checked for canonical form (the refused samples are wrong on purpose).
 - The printer's settings for the short type forms are still fields of `Settings` (the tests of the long forms use them); no command sets them.
 - `view --types` with the short forms is not read back by any test; `print_round_trip.the_round_trip_laws_hold_with_every_type_written` fails on `samples.two_arenas_return` since #876 and is in `known-failures.txt`.
-- Speed, on this package (104 modules, 2.8 MB of text): the first command in a fresh clone takes 128 s: it reads everything from text (about 12 s) and prints every module to compare it with its file (the rest, 0.8 ms a line: the printer); `check` with nothing changed 3.6 s and an `edit` of one body 4.7 s, of which 2.4 s read the package (decoding every cache file 1.3 s, the SHA-256 of every text 0.7 s at 4 MB/s); `view` of one definition 0.2 to 0.5 s; `view` of one module prints its file. Under a second for `edit` needs it to read only the modules its change refers to, as `view` does.
+- Speed, on this package (104 modules, 2.8 MB of text): the first command in a fresh clone takes 128 s: it reads everything from text (about 12 s) and prints every module to compare it with its file (the rest, 0.8 ms a line: the printer); `check` with nothing changed 3.6 s and an `edit` of one body 4.7 s, of which 2.4 s read the package (decoding every cache file 1.3 s, the SHA-256 of every text 0.7 s at 4 MB/s); `view` of one definition 0.2 to 0.5 s; `view` of one module prints its file. An `edit` of one module whose interfaces stay as they were reads only that module and the ones it refers to (`edit_alone`): 0.9 s in a module with no imports, 1.0 to 1.7 s in one with ten or more (about 23 ms for each module read: its cache decoded and its text hashed; core and std read whole, 0.25 s). An edit that changes an interface, changes a body another module unfolds, removes a definition, touches several modules, or is refused is planned with the whole package as before (the refusal is then reported after 4.7 s).
 - `merge-file` merges whole definitions by name and leaves the rest to `git merge-file`; it does not check the merge.
 - One `edit` at a time per package (the lock); a command that only reads takes no lock.
 - `edit` with nothing piped in (the editor), the pager and the pickers (L5); `move`, `new`.
 - `view`'s `--core` is `--as-core`: `--core FOLDER` is the driver's interim way to find core.
 - `--json` is on `check`, `view`, `edit`; not on `build`, `run`.
 
-# Open after tasks
+# L3: open after tasks
 
 Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lowering of `scope`, `spawn`, `await`, `select`, `race`, `arena` and `frozen`. What is not built, or built another way than the spec's words:
 
-- **Linux**: the epoll poller woken through an eventfd and the Linux signal contexts are written and were never compiled or run (no Linux at hand). The x86-64 switch routine ran every C test as a macOS x86-64 program; Linux on arm64 uses the routine macOS on arm64 does.
+- **Linux**: the C tests pass in a container (`tools/tasks-linux.sh`): on arm64 plain, under both sanitizers and under seeds; on x86-64, emulated, plain and under seeds (the sanitizers' runtimes do not start under the emulation). No compiled Strata program has run on Linux: the compiler has no Linux build, and `link` does not pass `-fno-omit-frame-pointer`, which the runtime's C needs there.
 - **Captures shared by the scope** (10.5): a value a `spawn` captures from outside its scope (bound before the scope began, in the routine the `spawn` is written in; every capture of a `race`'s arm), whose type holds no channel's end, no function, no trait value and no `Owned`, is shared by the scope, uncopied. Any other capture is copied: a value bound inside the scope, and every capture of a `spawn` written in a lambda's body, whose scope is another routine's. Marking a value shared walks its blocks once for a scope.
 - **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere. Its result is copied out at its end; it holds each outer `mut` variable its body names once more while it runs, so no change of one is in place, and one that holds another word at the end is copied out; a `return` copies its value out of each arena it leaves. **There is no write barrier**, and no block is freed uncounted: every drop is emitted inside an arena as outside, so by its end no arena block still owes a count. The barrier has a job only if the release routines are skipped inside an arena (10.3's saving). That takes four pieces, none built:
   1. the runtime's release entry points (`strata_release_last`, `strata_drop`, `strata_drop_closure`) leave a block of the open arena alone;
@@ -50,3 +50,55 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - The laws of 9.16 and 10.8 are stated in core (`task`, `channel`, `memory`, over `run_model`), not proven: tested by `runtime/tests/run.sh` and `tools/tasks-check.sh`.
 - The thread sanitizer's own runtime never returns on `tasks_placed` (a thread 200000 calls deep); with 2000 it passes.
 - The check at every function entry and loop back edge costs the compiler 3 to 7% of its own time.
+
+# L2
+
+What REBUILD.md's L2 names for typing (SPEC.md 6.6 to 6.11, 12), tried on main on 2026-12-04 with one small program each. A line says what happens now. The order is the order to build in, most used first.
+
+## Traits (6.6, 6.7)
+
+Built, and refused where the spec refuses: one impl for a trait and a type; the orphan rule, blanket impls included; two traits giving one method name (`Trait.m(x)` says which, and runs); variance, inferred and checked; an open record as a parameter's type, and a record refused as a bound; a trait's `ghost` state, its own `ensures` and its laws, with each impl's `ghost name = e`; a trait refused as a type when a method gives a `Self` or has type parameters; methods through a bound; a `distinct` type without its base's impls.
+
+Open:
+
+1. **A trait value does not run.** `fn pass(value: Shown)` called with a record, or `value: Shown = p`, checks, and the backend then says "the lowered program is not well formed: strata$release<…>". Every trait value is behind this.
+2. **A trait value of a type without a tag** (a number, a text, a `Bool`, a tuple): a variable of such a type passes the check; a literal does not (`shown(thing: 4)`: "`Named` is expected, found `_`"), and no impl can be written for a tuple.
+3. **A type's own method and a trait's method of one name** are both accepted; the spec makes the second an error where it is declared.
+4. **A parameter with a default that an impl adds** runs on the type; through a bound the backend refuses the program (`through#…<…>` is not well formed).
+5. **`Eq` and `Hash` of a type holding a function**: `a == b` on a record with a function field, and `Dict[K, V]` with such a `K`, are accepted. A function compared with a function is refused.
+6. **`x.hash()` written as a call** is accepted and the backend has no impl for it, for any type; a record or a tuple as a `Dict`'s key or in a `Set` works.
+7. **`Ord`** has no default for `gt` and `ge` (12.3 writes them from `lt` and `le`), and `Low < High` on two atoms of one sum finds no impl: the operands keep their members' types.
+8. **`derive`** is reported as not built (`derive Ord`, `derive Add for distinct type`): it needs `comptime`.
+9. **A law's proof in an impl** (`law name by …`) is reported as not built.
+10. **The underscore rule** (5.6) is checked on fields and variables only: a function, a constant, a law, a test, a module or a package named with a leading `_` is accepted.
+
+## Capabilities and mocks (6.9, 6.10)
+
+Built: `Capability`; a named record refused a capability field; a structural record of capabilities as one `cap` parameter, each field counted on its own; a lambda refused a captured capability and given a `cap` parameter; `cap` and `mut` marks asked for and checked; a capability passed and never used; a capability that changes state of its own lent to one task at a time; `mock T` in a test and for a test's `cap` parameters; a mock outside a test, and a mock of a method without a zero, refused.
+
+Open:
+
+11. **A do-nothing method whose result is a `List`, a `Set` or a `Dict`** crashes the test with a memory fault; one whose result is a tuple is refused by the backend ("has no zero").
+12. **`mock T with Ghost`** and **`with Generated`**: the backend says they are not built, and a test's read of the mock's ghost state (`ledger.total`) finds no field.
+13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
+14. **Pure functions**: purity is not worked out, and `view` does not show it.
+15. **`assumed`** is not tried here: where it may be written belongs with the prover's contracts.
+16. From tasks (L3, listed so they are not lost): a lambda that spawns bound to a name; a lent capability given back at `await` and not only at the scope's end; a use after `close` of a captured sender in the same task.
+
+## Values (6.11, 12)
+
+Built: `mut` belonging to the variable, the marks, overlapping `mut` arguments refused; `Dict` and `Set` with their literals, `dict` and `set`, every method of 12.6, and `for` over each; lambdas with captures taken when made, returned, stored in a record's field, passed where a function type is expected, with a block as a body; a capture refused an assignment; list comprehensions over lists, nested and with several `for`; `Display` and `Debug` of records, sums, tuples, `Option`, `distinct` types and a type's own impl; `for` over a type's own `Iterator` or `Iterable`.
+
+Open:
+
+17. **`Display` of a collection** prints its representation: `f"{[1, 2]}"` gives `List { buffer: , length: 2 }`, a `Dict` gives `DictOf { held_keys: …`, a `Set` gives `SetOf { …`. `Debug` of a list is right.
+18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
+19. **`for c in text`** over a `String` is refused: `String` implements no `Iterable`.
+20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
+21. **`len` on a trait of finite collections**, `FiniteIterator` as that trait and `Iterator` both, and `xs.iter()` giving one (the user's decision of 2026-12-03): `len` is each collection's own method.
+22. **Adapters of an iterator** (`map`, `filter`, `take`, `drop`, `enumerate`, `zip`, `flat_map`) are written in `core.iter` and do not run: their records hold a trait value (item 1).
+23. Floats are L4: `x: f64 = 1.5` checks and the backend has no `Display` for it.
+
+## A question for the spec
+
+A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a function's or method's parameter"). The compiler's own code, an example and a sample write `(_text: String) -> …` so that the lambda is called without the name; forbidding it turns every call of a lambda bound to a name into a call by name. It is accepted for now.

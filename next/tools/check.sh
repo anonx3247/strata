@@ -21,6 +21,8 @@
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
 #                known-failures.txt, no more and no fewer.
+#                A plain test's tasks run in the order a seed gives: the
+#                example `seeded` under six seeds, each twice.
 #   storage      text is the source: five edits of one module at once,
 #                none lost; a file out of canonical form is refused by
 #                `check`, reprinted by `fix` and by `build`; two branches of
@@ -52,7 +54,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples kernel tests integration storage}
+parts=${*:-check packages examples invariants fuzz kernel tests integration storage}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
@@ -70,6 +72,27 @@ step() {
     grep -v '^warning' "$logs/$name.log" | tail -30
     failed=1
   fi
+}
+
+# `next fix --invariants` on a copy of the loops example: what it writes is
+# expected.txt, and the package is then proven.
+invariants() {
+  local out="$root/next/target/fix"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fix/loops" "$out/loops" || return 1
+  run 3000 300 "$next" fix "$out/loops" --invariants --core "$core" --std "$std" > "$out/fixed.txt" 2>&1
+  diff -u "$root/next/examples/fix/loops/expected.txt" "$out/fixed.txt" || return 1
+  run 3000 300 "$next" verify "$out/loops" --core "$core" --std "$std" --require proven > "$out/verified.txt" 2>&1 || { tail -5 "$out/verified.txt"; return 1; }
+}
+
+# `next verify` on a copy of the fuzz example: its lines, the traces of the
+# failed cases left out, are those of expected.txt, and it exits with 1.
+fuzzed() {
+  local out="$root/next/target/fuzz"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fuzz/cases" "$out/cases" || return 1
+  run 3000 300 "$next" verify "$out/cases" --core "$core" --std "$std" --runtime "$runtime" --seed 7 --runs 50 > "$out/all.txt" 2>&1
+  [ $? = 1 ] || { echo "verify did not exit with 1"; return 1; }
+  grep -v '^  ' "$out/all.txt" > "$out/fuzzed.txt"
+  diff -u "$root/next/examples/fuzz/cases/expected.txt" "$out/fuzzed.txt" || return 1
 }
 
 # example FOLDER: builds the program through LLVM, runs it with its
@@ -183,6 +206,26 @@ tests() {
     grep -v '^ok ' "$folder/.next/tests.txt"
     return $code
   fi
+}
+
+# The example `seeded`, whose one test passes or fails by the order of two
+# tasks: a seed run twice gives one verdict, some seed of 1 to 6 passes and
+# some fails, and a failed run names its seed.
+seeds() {
+  local folder="$root/next/examples/run/seeded" seed first second passed=0 refused=0
+  mkdir -p "$folder/.next"
+  for seed in 1 2 3 4 5 6; do
+    first=$(cd "$folder" && "$next" test . --seed $seed --core "$core" --std "$std" --runtime "$runtime" 2>&1)
+    second=$(cd "$folder" && "$next" test . --seed $seed --core "$core" --std "$std" --runtime "$runtime" 2>&1)
+    [ "$first" = "$second" ] || { echo "seed $seed gives two outputs:"; echo "$first"; echo "$second"; return 1; }
+    case "$first" in
+      "ok "*) passed=1 ;;
+      "failed "*) refused=1
+        echo "$first" | grep -qF "the seed is $seed: \`--seed $seed\` replays this order" || { echo "the failed run of seed $seed does not name it:"; echo "$first"; return 1; } ;;
+      *) echo "seed $seed: $first"; return 1 ;;
+    esac
+  done
+  [ $passed = 1 ] && [ $refused = 1 ] || { echo "the seeds 1 to 6 give one order only (passed: $passed, failed: $refused)"; return 1; }
 }
 
 # Five edits of one module at once: the lock makes them one after the other,
@@ -304,6 +347,10 @@ for part in $parts; do
           *) step "example $(basename "$folder")" example "$folder" ;;
         esac
       done ;;
+    invariants)
+      step "fix --invariants" invariants ;;
+    fuzz)
+      step "fuzz" fuzzed ;;
     kernel)
       step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
@@ -311,6 +358,7 @@ for part in $parts; do
         folder=$(dirname "$expected")
         step "test the example $(basename "$folder")" tests "$folder" "$expected"
       done
+      step "a seed gives one order of tasks" seeds
       step "test compiler-next" tests "$root/next/compiler-next" ;;
     integration)
       integration=1
@@ -325,7 +373,7 @@ for part in $parts; do
       step "check refuses, fix and build reprint" canonical
       step "git merges module files as text" git_text
       step "git merges through merge-file" git_driver ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, kernel, tests, integration, storage)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, kernel, tests, integration, storage)"; exit 2 ;;
   esac
 done
 exit $failed

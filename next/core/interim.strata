@@ -56,7 +56,8 @@ pub fn write_file(path, text: String) -> () ! String {
 pub fn arguments() -> []String {
   mut given: []String = []
   mut at: s64 = 0
-  while at < runtime_argument_count() {
+  while at < runtime_argument_count()
+    invariant at >= 0 {
     mut given.push(owned_of(runtime_argument(at)))
     at += 1
   }
@@ -71,7 +72,8 @@ pub fn list_folder(_path: String) -> []String ! String {
   }
   mut names: []String = []
   mut at: s64 = 0
-  while at < count {
+  while at < count
+    invariant at >= 0 {
     mut names.push(owned_of(runtime_folder_entry(at)))
     at += 1
   }

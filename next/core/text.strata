@@ -281,7 +281,8 @@ impl String {
   pub fn bytes(self) -> []u8 {
     mut found: []u8 = []
     mut at: s64 = 0
-    while at < length_of(self) {
+    while at < length_of(self)
+      invariant at >= 0 {
       mut found.push(
         value_of(runtime_load_byte(address: bytes_of(self), offset: at)),
       )
@@ -327,7 +328,9 @@ impl String {
       part: word_of(_separator),
       from: from_,
     )
-    while found >= 0 {
+    while found >= 0
+      invariant found >= 0 - 1
+      invariant from_ >= 0 {
       mut parts.push(part(text: self, from: from_, to: found))
       from_ = found + length_of(_separator)
       found = runtime_text_find(
@@ -344,7 +347,9 @@ impl String {
     mut from_: s64 = 0
     mut to_ := length_of(self)
     while from_ < to_
-      && is_space(runtime_load_byte(address: bytes_of(self), offset: from_)) {
+      && is_space(runtime_load_byte(address: bytes_of(self), offset: from_))
+      invariant from_ <= to_
+      invariant from_ >= 0 {
       from_ += 1
     }
     while to_ > from_
@@ -415,7 +420,8 @@ impl String {
       return None
     }
     mut total: s64 = 0
-    while at < count {
+    while at < count
+      invariant at >= 0 {
       digit := runtime_load_byte(address: bytes_of(self), offset: at) - 48
       if digit < 0 || digit > 9 {
         return None
@@ -435,12 +441,19 @@ fn is_space(_byte: s64) -> Bool {
   _byte == 32 || _byte == 9 || _byte == 10 || _byte == 13
 }
 
-/// `text` with each byte from `low` to `high` moved by `shift`.
-fn shifted(text: String, low, high, shift: s64) -> String {
+/// `text` with each byte from `low` to `high` moved by `shift`. The bytes moved stay bytes.
+fn shifted(
+  text: String,
+  low: s64 where 0 <= it,
+  high: s64 where it <= 255,
+  shift: s64,
+) -> String
+  requires 0 <= low + shift && high + shift <= 255 {
   count := length_of(text)
   copy := runtime_text_new(count)
   mut at: s64 = 0
-  while at < count {
+  while at < count
+    invariant at >= 0 {
     byte := runtime_load_byte(address: bytes_of(text), offset: at)
     if byte >= low && byte <= high {
       _ := runtime_store_byte(

@@ -220,7 +220,7 @@ fn import_form(site: Site, imported: Import) -> Document {
 
 /// Whether a definition is an impl a `derive` gave for a type of the
 /// module: it is written as the `derive … for` line above that type.
-fn is_shown_as_derive(module: Module, definition: Definition) -> Bool {
+pub fn is_shown_as_derive(module: Module, definition: Definition) -> Bool {
   match definition.form {
     Impl { derived, target, trait_: implemented, .. } => derived != None
       && implemented != None

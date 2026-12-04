@@ -6096,9 +6096,9 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
     WrittenSimplify { laws, once_ } => {
       mut stored_laws: []Expression = []
       for used in laws {
-        mut stored_laws.push(
-          infer(mut state, written: used, expected: None).expression,
-        )
+        named := infer(mut state, written: used, expected: None)
+        close_unknowns(mut state, declared: named.type_)
+        mut stored_laws.push(named.expression)
       }
       Simplify { laws: stored_laws, once_ }
     },

@@ -125,3 +125,30 @@ law second_is_the_first(a, b: Int)
 law any_two_are_same(a, b: Option[Int])
   holds a == b
   by simplify
+
+trait Twice: Eq {
+  /// A value changed twice is itself.
+  law same_twice(value: Self)
+    holds value.again().again() == value
+  fn again(self) -> Self
+}
+
+type Step =
+  | Up
+  | Down
+
+impl Twice for Step {
+  fn again(self) -> Step {
+    Up
+  }
+}
+
+/// False: the bound's law says nothing of one change.
+law once_is_same[T: Twice](_value: T)
+  holds _value.again() == _value
+  by simplify
+
+/// False: `Step`'s impl doesn't keep the trait's law, so no law over the bound holds at `Step`.
+law up_twice(_value: Step)
+  holds _value.again().again() == _value
+  by once_is_same(_value)
