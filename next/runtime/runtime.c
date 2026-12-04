@@ -11,6 +11,7 @@
 #define _GNU_SOURCE
 #endif
 #include <dirent.h>
+#include <ftw.h>
 #include <execinfo.h>
 #include <signal.h>
 #include <stddef.h>
@@ -868,9 +869,21 @@ word strata_integer_add(word left, word right, word bits, word is_signed) { retu
 word strata_integer_sub(word left, word right, word bits, word is_signed) { return within(exact(left, is_signed) - exact(right, is_signed), bits, is_signed); }
 word strata_integer_neg(word value, word bits, word is_signed) { return within(-exact(value, is_signed), bits, is_signed); }
 
+// The product of two wide integers, or 1 when it does not fit one. (The compiler's own overflow check of this width calls a routine that clang's default libraries on Linux lack.)
+static int wide_mul(wide left, wide right, wide *product) {
+  unsigned __int128 a = left < 0 ? -(unsigned __int128)left : (unsigned __int128)left;
+  unsigned __int128 b = right < 0 ? -(unsigned __int128)right : (unsigned __int128)right;
+  int negative = (left < 0) != (right < 0);
+  unsigned __int128 most = ((unsigned __int128)1 << 127) - (negative ? 0 : 1);
+  if (b && a > most / b) return 1;
+  unsigned __int128 size = a * b;
+  *product = (wide)(negative ? -size : size);
+  return 0;
+}
+
 word strata_integer_mul(word left, word right, word bits, word is_signed) {
   wide a = exact(left, is_signed), b = exact(right, is_signed), product;
-  if (__builtin_mul_overflow(a, b, &product)) fail("an integer operation overflows its type");
+  if (wide_mul(a, b, &product)) fail("an integer operation overflows its type");
   return within(product, bits, is_signed);
 }
 
@@ -897,11 +910,11 @@ word strata_integer_pow(word base, word exponent, word bits, word is_signed) {
   uint64_t left = (uint64_t)exponent;
   while (left > 0) {
     if (left & 1) {
-      if (__builtin_mul_overflow(result, factor, &result)) fail("an integer operation overflows its type");
+      if (wide_mul(result, factor, &result)) fail("an integer operation overflows its type");
       within(result, bits, is_signed);
     }
     left >>= 1;
-    if (left > 0 && __builtin_mul_overflow(factor, factor, &factor)) fail("an integer operation overflows its type");
+    if (left > 0 && wide_mul(factor, factor, &factor)) fail("an integer operation overflows its type");
   }
   return within(result, bits, is_signed);
 }
@@ -1087,6 +1100,36 @@ word strata_argument(word index) { return text_of(started_argv[index + 1], strle
 // The number a test program is given as its first argument: the position of
 // the test to run, or -1.
 word strata_test_number(void) { return started_argc > 1 ? (word)atol(started_argv[1]) : -1; }
+
+// A plain test's `Files` (SPEC.md 6.10): a new folder under $TMPDIR, which
+// the program works in from then on, and which is removed with what it holds
+// when the program ends through `exit`.
+static char test_folder[1024];
+
+static int test_folder_entry(const char *path, const struct stat *found, int kind, struct FTW *at) {
+  (void)found;
+  (void)kind;
+  (void)at;
+  return remove(path);
+}
+
+static void test_folder_remove(void) {
+  if (chdir("/") == 0) nftw(test_folder, test_folder_entry, 16, FTW_DEPTH | FTW_PHYS);
+}
+
+word strata_test_folder(void) {
+  if (test_folder[0]) return 0;
+  const char *base = getenv("TMPDIR");
+  if (!base || !*base) base = "/tmp";
+  snprintf(test_folder, sizeof test_folder, "%s/strata-test-XXXXXX", base);
+  if (!mkdtemp(test_folder) || chdir(test_folder) != 0) {
+    fprintf(stderr, "panic: no temporary folder for the test's files: %s\n", test_folder);
+    test_folder[0] = 0;
+    leave_program(3);
+  }
+  atexit(test_folder_remove);
+  return 0;
+}
 
 word strata_is_folder(word path) {
   struct stat found;

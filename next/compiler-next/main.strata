@@ -14,6 +14,7 @@ use command_build
 use command_test
 use verify_command
 use command_rename
+use renaming
 use command_merge
 use command_doc
 use command_fix
@@ -52,6 +53,9 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   }
   if command == "merge-file" || command == "setup-git" {
     return command_merge.command(options, cap console, cap disk, cap process)
+  }
+  if command == "rename" {
+    return renaming.command(options, cap console, cap disk, cap process)
   }
   if command == "rename-parameters" {
     return command_rename.command(options, cap console, cap disk, cap process)
