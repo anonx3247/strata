@@ -6314,6 +6314,7 @@ fn order_value(
 
 /// Leaves the routine with the word `order` when it is not zero.
 fn unless_same_order(mut f: Frame, order: Int) {
+  found := kept(mut f, value: order)
   zero := constant(b: mut f.builder, value: 0)
   bit := emit(
     b: mut f.builder,
@@ -6329,7 +6330,8 @@ fn unless_same_order(mut f: Frame, order: Int) {
   )
   slot := f.result_slot
   exit := f.exit_block
-  effect(b: mut f.builder, operation: WriteSlot { slot, value: order })
+  value := read_slot(mut f, slot: found)
+  effect(b: mut f.builder, operation: WriteSlot { slot, value })
   end_block(b: mut f.builder, end: Jump { block: exit }, next: same)
 }
 
