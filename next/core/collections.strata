@@ -1,6 +1,6 @@
 //! `List`, `Dict`, `Set`, the ranges, `dict` and `set` (SPEC.md 12.6), written over the runtime's raw memory.
 //! A list is a buffer and a length. The buffer's first word counts the items written to it and its second is its room; a push writes in place when the list ends where the buffer's items end, and copies otherwise, so a list another list was pushed from keeps its items.
-//! A dict and a set keep their keys in a list, in the order they were added, and find one through a table of the keys' places, by the key's hash. The table is shared by the copies of a dict as a list's buffer is: a slot is only ever filled, and a place past a copy's own keys, or whose key differs, is not that copy's.
+//! A dict and a set keep their keys in a list, in the order they were added, each with its hash, and find one through a table of the keys' places. A key's slot in the table rises with its hash, and the places that share a run of slots are kept in order: by hash, and keys of one hash by their structural order (`order_of`). So the table read from its start gives the keys in one order whatever order they were added in, which is the order of `keys`, `values` and `items`: equal dicts give the same (SPEC.md 7.2). A table belongs to one dict: a dict that shares its table writes a new key's place into a table of its own.
 //! Counts (SPEC.md 10.1) are kept by hand here and nowhere else: a buffer holds one count of each item written to it (`retain` where an item is stored, `release` where one is taken out, and the backend's release of a buffer lets go of them all); the backend counts the buffers and tables themselves, as the values of `Buffer`. An item is set, and a list's length changed, where it is when one place holds the list and one list the buffer (`held_once`); otherwise in a copy.
 //! Interim: the hash is the backend's structural one (`hash_of`), until `Hash` bounds are built.
 
@@ -18,6 +18,8 @@ use runtime.{
   runtime_store,
   runtime_copy_words,
   hash_of,
+  order_of,
+  runtime_hash_mix,
   int_word,
   int_of,
   same_value,
@@ -31,11 +33,16 @@ pub type List[T] = { buffer: Buffer[T], length: s64 }
 
 /// A dict from keys to values: the keys and the values, each at the same place in its list.
 pub type Dict[K, V] =
-  | DictOf { held_keys: []K, held_values: []V, table: Buffer[s64] }
+  | DictOf {
+    hashes: []s64,
+    held_keys: []K,
+    held_values: []V,
+    table: Buffer[s64],
+  }
 
 /// A set of values, each once.
 pub type Set[T] =
-  | SetOf { items: []T, table: Buffer[s64] }
+  | SetOf { hashes: []s64, items: []T, table: Buffer[s64] }
 
 /// A list with at least one element.
 pub type NonEmpty[T] = ([]T) where it.len() > 0
@@ -81,6 +88,7 @@ pub fn list_of_block[T](block: Buffer[T], count: s64) -> []T {
 /// The dict of no entries.
 pub fn empty_dict[K, V]() -> Dict[K, V] {
   DictOf {
+    hashes: empty_list(),
     held_keys: empty_list(),
     held_values: empty_list(),
     table: value_of(0),
@@ -89,7 +97,7 @@ pub fn empty_dict[K, V]() -> Dict[K, V] {
 
 /// The set of no items.
 pub fn empty_set[T]() -> Set[T] {
-  SetOf { items: empty_list(), table: value_of(0) }
+  SetOf { hashes: empty_list(), items: empty_list(), table: value_of(0) }
 }
 
 /// The dict of these pairs; a later pair of a key replaces an earlier one.
@@ -136,13 +144,76 @@ fn copied[T](
   List { buffer: owned_of(buffer), length: count }
 }
 
-/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
-fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
+/// The hash a dict orders a key by: the key's hash mixed once more, so that its high bits differ between keys whose hashes differ only in their low ones.
+fn spread_hash[T](_key: T) -> s64 {
+  runtime_hash_mix(hash: 31, word: hash_of(_key))
+}
+
+/// The hash at a place of a list of hashes.
+fn hash_at(hashes: []s64, at: s64) -> s64 {
+  runtime_load(address: word_of(hashes.buffer), offset: at + header_words)
+}
+
+/// The slot a hash starts at in a table of `room` slots: it rises with the hash.
+fn start_of(hash, room: s64) -> s64 {
+  hash / 4294967296 * room / 2147483648
+}
+
+/// How many slots a table has past its room, for the places moved up from its last slots.
+let slack: s64 = 32
+
+/// Whether the key at a place comes before a key in a dict's order: by hash, and keys of one hash by their structural order.
+fn comes_before[T](hashes: []s64, keys: []T, place: s64, hash: s64, key: T) -> Bool {
+  held := hash_at(hashes, at: place)
+  if held != hash {
+    return held < hash
+  }
+  other: T = value_of(
+    runtime_load(address: word_of(keys.buffer), offset: place + header_words),
+  )
+  order_of(left: other, right: key) < 0
+}
+
+/// Puts the place `index` of a key in a table of places, where the key comes in the dict's order: the places after it in its run of slots move up by one. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1. False when the run reaches the end of the table, which is then left as it was.
+fn fill_slot[T](
+  slots: Buffer[s64] where word_of(it) != 0,
+  hashes: []s64,
+  keys: []T,
+  index: s64,
+) -> Bool {
   table := word_of(slots)
   room := runtime_load(address: table, offset: 0)
-  mut at := hash % room
-  while runtime_load(address: table, offset: at + header_words) != 0 {
-    at = (at + 1) % room
+  end := room + slack
+  hash := hash_at(hashes, at: index)
+  key: T = value_of(
+    runtime_load(address: word_of(keys.buffer), offset: index + header_words),
+  )
+  mut at := start_of(hash, room)
+  mut looking := true
+  while looking && at < end
+    invariant at >= 0 {
+    held := runtime_load(address: table, offset: at + header_words)
+    if held == 0 || !comes_before(hashes, keys, place: held - 1, hash, key) {
+      looking = false
+    } else {
+      at += 1
+    }
+  }
+  mut free := at
+  while free < end
+    && runtime_load(address: table, offset: free + header_words) != 0
+    invariant free >= 0 {
+    free += 1
+  }
+  if free >= end {
+    return false
+  }
+  if free > at {
+    _ := runtime_copy_words(
+      to: table + (at + 1 + header_words) * 8,
+      from: table + (at + header_words) * 8,
+      count: free - at,
+    )
   }
   _ := runtime_store(
     address: table,
@@ -154,39 +225,64 @@ fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
     offset: 1,
     value: runtime_load(address: table, offset: 1) + 1,
   )
+  true
 }
 
-/// A new table of `room` slots holding the place of each of `keys`.
+/// A new table holding the place of each of `keys`, of `room` slots, or of twice as many as often as a run of slots reaches the table's end.
 fn table_of[T](
+  hashes: []s64,
   keys: []T,
-  room: s64 where it >= 0 && it <= 9223372036854775805,
+  room: s64 where it >= 1 && it <= 1073741824,
 ) -> Buffer[s64] {
-  made := runtime_allocate(room + header_words)
-  _ := runtime_store(address: made, offset: 0, value: room)
-  table: Buffer[s64] = owned_of(made)
-  mut at: s64 = 0
-  while at < keys.length
-    invariant at >= 0 {
-    key: T = value_of(
-      runtime_load(address: word_of(keys.buffer), offset: at + header_words),
-    )
-    fill_slot(slots: table, hash: hash_of(key), index: at)
-    at += 1
+  mut size := room
+  mut table: Buffer[s64] = value_of(0)
+  mut filled := false
+  while !filled
+    invariant size >= 1 {
+    made := runtime_allocate(size + slack + header_words)
+    _ := runtime_store(address: made, offset: 0, value: size)
+    table = owned_of(made)
+    filled = true
+    mut at: s64 = 0
+    while filled && at < keys.length
+      invariant at >= 0 {
+      if fill_slot(slots: table, hashes, keys, index: at) {
+        at += 1
+      } else {
+        filled = false
+      }
+    }
+    size = size * 2
   }
   table
 }
 
-/// The place of `key` among `keys` through their table, or -1.
-fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
+/// The place of `key`, whose spread hash is `hash`, among `keys` through their table, or -1.
+fn place_of[T](
+  hashes: []s64,
+  keys: []T,
+  slots: Buffer[s64],
+  key: T,
+  hash: s64,
+) -> s64 {
   table := word_of(slots)
   if table == 0 {
     return -1
   }
   room := runtime_load(address: table, offset: 0)
-  mut at := hash_of(key) % room
-  mut held := runtime_load(address: table, offset: at + header_words)
-  while held != 0 {
-    if held <= keys.length {
+  end := room + slack
+  mut at := start_of(hash, room)
+  while at < end
+    invariant at >= 0 {
+    held := runtime_load(address: table, offset: at + header_words)
+    if held == 0 {
+      return -1
+    }
+    found := hash_at(hashes, at: held - 1)
+    if found > hash {
+      return -1
+    }
+    if found == hash {
       other: T = value_of(
         runtime_load(address: word_of(keys.buffer), offset: held + 1),
       )
@@ -194,25 +290,50 @@ fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
         return held - 1
       }
     }
-    at = (at + 1) % room
-    held = runtime_load(address: table, offset: at + header_words)
+    at += 1
   }
   -1
 }
 
-/// A table with a free slot for one more key than `keys`: `table` when under half of it is filled, else a new one of twice the room.
-fn table_with_room[T](keys: []T, table: Buffer[s64]) -> Buffer[s64] {
-  if word_of(table) != 0
+/// Whether a table has a free slot for one more key and no other dict holds it.
+fn has_room(table: Buffer[s64]) -> Bool {
+  word_of(table) != 0
+    && held_once(table)
     && (runtime_load(address: word_of(table), offset: 1) + 1) * 2
-      <= runtime_load(address: word_of(table), offset: 0) {
-    return table
-  }
-  room := if keys.length < 4 {
+      <= runtime_load(address: word_of(table), offset: 0)
+}
+
+/// The room of a new table for `count` keys.
+fn room_for(count: s64) -> s64 {
+  if count < 4 {
     16
   } else {
-    keys.length * 4
+    count * 4
   }
-  table_of(keys, room)
+}
+
+/// The items whose places a table holds, in the order of its slots.
+fn in_table_order[T](slots: Buffer[s64], items: []T) -> []T {
+  mut made: []T = empty_list()
+  table := word_of(slots)
+  if table == 0 {
+    return made
+  }
+  end := runtime_load(address: table, offset: 0) + slack
+  mut at: s64 = 0
+  while at < end
+    invariant at >= 0 {
+    held := runtime_load(address: table, offset: at + header_words)
+    if held != 0 {
+      mut made.push(
+        value_of(
+          runtime_load(address: word_of(items.buffer), offset: held + 1),
+        ),
+      )
+    }
+    at += 1
+  }
+  made
 }
 
 impl[T] []T {
@@ -590,7 +711,15 @@ impl[K, V] Dict[K, V] {
   }
   /// Where a key is among the keys, or -1.
   fn place(self, _key: K) -> Int {
-    int_of(place_of(keys: self.held_keys, slots: self.table, key: _key))
+    int_of(
+      place_of(
+        hashes: self.hashes,
+        keys: self.held_keys,
+        slots: self.table,
+        key: _key,
+        hash: spread_hash(_key),
+      ),
+    )
   }
   pub fn get(self, _key: K) -> V? {
     self.held_values.get(self.place(_key))
@@ -600,15 +729,36 @@ impl[K, V] Dict[K, V] {
   }
   /// Sets a key's value, adding the key when the dict lacks it.
   pub fn insert(mut self, key: K, value: V) {
-    at := self.place(key)
+    hash := spread_hash(key)
+    at := int_of(
+      place_of(
+        hashes: self.hashes,
+        keys: self.held_keys,
+        slots: self.table,
+        key,
+        hash,
+      ),
+    )
     if at >= 0 {
       mut self.held_values.put(index: at, item: value)
     } else {
-      table := table_with_room(keys: self.held_keys, table: self.table)
-      fill_slot(slots: table, hash: hash_of(key), index: self.held_keys.length)
+      index := self.held_keys.length
+      mut self.hashes.push(hash)
       mut self.held_keys.push(key)
       mut self.held_values.push(value)
-      mut self.table = table
+      if !(has_room(self.table)
+        && fill_slot(
+          slots: self.table,
+          hashes: self.hashes,
+          keys: self.held_keys,
+          index,
+        )) {
+        mut self.table = table_of(
+          hashes: self.hashes,
+          keys: self.held_keys,
+          room: room_for(index + 1),
+        )
+      }
     }
   }
   /// A copy with one entry set.
@@ -620,25 +770,28 @@ impl[K, V] Dict[K, V] {
   pub fn remove(mut self, _key: K) {
     at := self.place(_key)
     if at >= 0 {
+      mut hashes := self.hashes
       mut keys := self.held_keys
       mut values := self.held_values
+      mut hashes.remove(at)
       mut keys.remove(at)
       mut values.remove(at)
       self = DictOf {
+        hashes,
         held_keys: keys,
         held_values: values,
-        table: table_with_room(keys, table: value_of(0)),
+        table: table_of(hashes, keys, room: room_for(keys.length)),
       }
     }
   }
   pub fn keys(self) -> []K {
-    self.held_keys
+    in_table_order(slots: self.table, items: self.held_keys)
   }
   pub fn values(self) -> []V {
-    self.held_values
+    in_table_order(slots: self.table, items: self.held_values)
   }
   pub fn items(self) -> [](K, V) {
-    self.held_keys.zip(self.held_values)
+    self.keys().zip(self.values())
   }
 }
 
@@ -660,15 +813,37 @@ impl[T] Set[T] {
   pub fn len(self) -> Natural {
     self.items.len()
   }
+  /// Where an item is among the items, or -1.
+  fn place(self, _item: T) -> s64 {
+    place_of(
+      hashes: self.hashes,
+      keys: self.items,
+      slots: self.table,
+      key: _item,
+      hash: spread_hash(_item),
+    )
+  }
   pub fn contains(self, _item: T) -> Bool {
-    place_of(keys: self.items, slots: self.table, key: _item) >= 0
+    self.place(_item) >= 0
   }
   pub fn insert(mut self, _item: T) {
-    if place_of(keys: self.items, slots: self.table, key: _item) < 0 {
-      table := table_with_room(keys: self.items, table: self.table)
-      fill_slot(slots: table, hash: hash_of(_item), index: self.items.length)
+    if self.place(_item) < 0 {
+      index := self.items.length
+      mut self.hashes.push(spread_hash(_item))
       mut self.items.push(_item)
-      mut self.table = table
+      if !(has_room(self.table)
+        && fill_slot(
+          slots: self.table,
+          hashes: self.hashes,
+          keys: self.items,
+          index,
+        )) {
+        mut self.table = table_of(
+          hashes: self.hashes,
+          keys: self.items,
+          room: room_for(index + 1),
+        )
+      }
     }
   }
   pub fn remove(mut self, _item: T) {
@@ -693,7 +868,7 @@ impl[T] Set[T] {
     set(self.items.filter(item -> !_other.contains(item)))
   }
   pub fn to_list(self) -> []T {
-    self.items
+    in_table_order(slots: self.table, items: self.items)
   }
 }
 
