@@ -97,6 +97,8 @@ use tree.{
   Old,
   Mock,
   DoesNothing,
+  Ghost,
+  Generated,
 }
 use program.{Package, Problem}
 use walk.{
@@ -1219,6 +1221,27 @@ fn lower_dynamic_instance(
     operation: WriteSlot { slot: result_slot, value: nothing_value },
   )
   end_block(b: mut f.builder, end: Jump { block: exit_block }, next: real)
+  ghosts := ghost_types(l, trait_: implemented)
+  if ghosts.len() > 0 {
+    held := read_slot(mut f, slot: receiver)
+    own := tag_of(mut f, value: held)
+    wanted := constant(b: mut f.builder, value: ghost_tag())
+    is_ghost := emit(
+      b: mut f.builder,
+      gives: Bit,
+      operation: Compare { comparison: Equal, left: own, right: wanted },
+    )
+    simulated := new_block(mut f.builder)
+    other := new_block(mut f.builder)
+    end_block(
+      b: mut f.builder,
+      end: Branch { condition: is_ghost, then: simulated, otherwise: other },
+      next: simulated,
+    )
+    lower_ghost_method(mut l, mut f, instance, method, receiver, types: ghosts)
+    exit := f.exit_block
+    end_block(b: mut f.builder, end: Jump { block: exit }, next: other)
+  }
   for candidate in l.index.impls.get(key_text(implemented)) or [] {
     subject := substituted(bindings: Dict {}, type_: candidate.target)
     for tag in tags_of(index: l.index, type_: subject) {
@@ -1264,6 +1287,308 @@ fn lower_dynamic_instance(
 /// The tag of a do-nothing mock: a value of any trait, whose methods give zeros (SPEC.md 6.10).
 fn mock_tag() -> Int {
   tag_limit() - 1
+}
+
+/// The tag of a ghost mock's block (SPEC.md 6.10): after it, the trait's ghost values in the order the trait declares them.
+fn ghost_tag() -> Int {
+  tag_limit() - 2
+}
+
+/// The types of a trait's ghost values, in the order it declares them.
+fn ghost_types(l: Lowering, trait_: Key) -> []Expression {
+  mut types: []Expression = []
+  match l.index.modules.get(module_text(trait_.module)) {
+    Some(module) => {
+      for definition in module.definitions {
+        if definition.id == trait_.id {
+          match definition.form {
+            Trait { models, .. } => {
+              for model in models {
+                mut types.push(model.type_)
+              }
+            },
+            _ => {},
+          }
+        }
+      }
+    },
+    None => {},
+  }
+  types
+}
+
+/// Where a ghost mock's block holds the ghost value a key names, when the key is a trait's ghost value.
+fn ghost_place(l: Lowering, field: Key) -> Int? {
+  match l.index.modules.get(module_text(field.module)) {
+    Some(module) => {
+      for definition in module.definitions {
+        match definition.form {
+          Trait { models, .. } => {
+            mut offset := 1
+            for model in models {
+              if model.id == field.id {
+                return offset
+              }
+              offset += 1
+            }
+          },
+          _ => {},
+        }
+      }
+      None
+    },
+    None => None,
+  }
+}
+
+/// `mock T with Ghost` (SPEC.md 6.10): a block that holds each ghost value of `T`, from its zero.
+fn ghost_mock(mut l: Lowering, mut f: Frame, trait_: Expression) -> Int {
+  types := match head_key(trait_) {
+    Some(key) => ghost_types(l, trait_: key),
+    None => [],
+  }
+  mut values: []Int = []
+  for declared in types {
+    held := without_names(index: l.index, type_: declared)
+    match zero_value(mut l, mut f, type_: held) {
+      Some(zero) => mut values.push(zero),
+      None => {
+        report(
+          mut l,
+          message: f"a ghost mock of {type_key(trait_)}: a ghost value's type has no zero to start from",
+        )
+        mut values.push(constant(b: mut f.builder, value: 0))
+      },
+    }
+  }
+  make_block(mut l, mut f, tag: ghost_tag(), values)
+}
+
+/// Stops the program when a value whose ghost state is read is no ghost mock: only a mock holds ghost values.
+fn ghost_only(mut l: Lowering, mut f: Frame, slot: Int) {
+  value := read_slot(mut f, slot)
+  own := tag_of(mut f, value)
+  wanted := constant(b: mut f.builder, value: ghost_tag())
+  is_ghost := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: own, right: wanted },
+  )
+  refused := new_block(mut f.builder)
+  after := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: is_ghost, then: after, otherwise: refused },
+    next: refused,
+  )
+  panic(
+    mut l,
+    mut f,
+    message: "ghost state is read of a value that is no `mock … with Ghost`",
+  )
+  end_block(b: mut f.builder, end: Jump { block: after }, next: after)
+}
+
+/// What an `ensures` of a trait's method says outright: a ghost value's next value, or the result.
+type Determined =
+  | NextGhost { offset: Int, value: Expression, start: Int }
+  | TheResult { value: Expression, start: Int }
+  | Undetermined
+  | NothingSaid
+
+/// Whether a ghost value is read under a node, outside any `old`.
+fn reads_ghost_now(l: Lowering, node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Old { .. } => {
+        return false
+      },
+      FieldAccess { field, .. } => {
+        if ghost_place(l, field) is Some(_) {
+          return true
+        }
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(node) {
+    if reads_ghost_now(l, node: child) {
+      return true
+    }
+  }
+  false
+}
+
+/// What an `ensures` whose first node is `start` determines: `self.g == e` gives `g`'s next value, when `e` reads no ghost value but under `old`, and `it == e` the result, when `e` holds no `old` (it is worked out after the call's ghost values are set). A condition that reads a ghost value another way determines nothing a mock can run.
+fn determined(l: Lowering, condition: Expression, start: Int) -> Determined {
+  match condition.form {
+    Call { target, arguments } => {
+      is_equal := match target {
+        Static { written_as, .. } => match written_as {
+          Some(method) => match entry_of(index: l.index, key: method) {
+            Some(TraitMethodEntry { name, .. }) => name == "eq",
+            _ => false,
+          },
+          None => false,
+        },
+        _ => false,
+      }
+      if is_equal && arguments.len() == 2 {
+        left := arguments[0].value
+        right := arguments[1].value
+        right_start := start + size(ExpressionNode(left))
+        match left.form {
+          FieldAccess { field, .. } => match ghost_place(l, field) {
+            Some(offset) => {
+              if !reads_ghost_now(l, node: ExpressionNode(right)) {
+                return NextGhost { offset, value: right, start: right_start }
+              }
+            },
+            None => {},
+          },
+          It => {
+            mut olds: []OldValue = []
+            find_olds(
+              node: ExpressionNode(right),
+              start: right_start,
+              found: mut olds,
+            )
+            if olds.len() == 0 {
+              return TheResult { value: right, start: right_start }
+            }
+          },
+          _ => {},
+        }
+      }
+    },
+    _ => {},
+  }
+  if reads_ghost_now(l, node: ExpressionNode(condition)) {
+    Undetermined
+  } else {
+    NothingSaid
+  }
+}
+
+/// A trait's method on a ghost mock (SPEC.md 6.10): each ghost value an `ensures` determines takes its next value, worked out from the values before the call, and the result is the one an `ensures` determines, else what a do-nothing method gives. A ghost value no `ensures` mentions keeps its value. A ghost value is replaced through its word's own address. An `ensures` that reads a ghost value without determining it stops the program, naming the method.
+fn lower_ghost_method(
+  mut l: Lowering,
+  mut f: Frame,
+  instance: Instance,
+  method: String,
+  receiver: Int,
+  types: []Expression,
+) {
+  interface := match interface_at(instance.home) {
+    Some(found) => found,
+    None => {
+      return report(
+        mut l,
+        message: "a trait's method whose declaration was not found",
+      )
+    },
+  }
+  layout := match layout_at(instance.home) {
+    Some(found) => found,
+    None => {
+      return report(
+        mut l,
+        message: "a trait's method whose layout was not found",
+      )
+    },
+  }
+  mut position := 0
+  for parameter in interface.parameters {
+    kind := kind_read(mut l, type_: parameter.type_)
+    node := layout.parameters.get(position) or 0
+    mut f.kinds.insert(key: node, value: kind)
+    if parameter.mode is Mutable {
+      slot := kept(mut f, value: position)
+      mut f.variables.insert(key: node, value: AddressVariable { slot })
+    } else {
+      set_kind(b: mut f.builder, value: position, kind)
+      slot_ := kept(mut f, value: position)
+      mut f.variables.insert(key: node, value: SlotVariable { slot: slot_ })
+    }
+    position += 1
+  }
+  mut places: []Int = []
+  mut slots: []Int = []
+  mut result: OldValue? = None
+  position = 0
+  for contract in interface.contracts {
+    match contract.form {
+      Ensures { condition } => {
+        start := layout.contracts.get(position) or 0
+        match determined(l, condition, start) {
+          NextGhost { offset, value, start: from } => {
+            mut l.next = from
+            next_value := lower_expression(mut l, mut f, expression: value)
+            mut places.push(offset)
+            mut slots.push(kept(mut f, value: next_value))
+          },
+          TheResult { value, start: from } => {
+            result = Some(OldValue { start: from, value })
+          },
+          Undetermined => panic(
+            mut l,
+            mut f,
+            message: f"a ghost mock's `{method}`: an `ensures` reads ghost state and does not determine it (`self.g == e`, with `e` over the values before the call)",
+          ),
+          NothingSaid => {},
+        }
+      },
+      _ => {},
+    }
+    position += 1
+  }
+  mut at := 0
+  for offset in places {
+    block := read_slot(mut f, slot: receiver)
+    value := read_slot(mut f, slot: slots.get(at) or 0)
+    bytes := constant(b: mut f.builder, value: offset * 8)
+    address := word(
+      b: mut f.builder,
+      operation: WordArithmetic {
+        operator: WrappingAdd,
+        left: block,
+        right: bytes,
+      },
+    )
+    former := word(
+      b: mut f.builder,
+      operation: Replace { address, offset: 0, value },
+    )
+    match types.get(offset - 1) {
+      Some(declared) => {
+        _ := typed_read(mut l, mut f, value: former, type_: declared)
+      },
+      None => {},
+    }
+    at += 1
+  }
+  wanted_result := without_names(index: l.index, type_: interface.result)
+  given: Int? = match result {
+    Some(stated) => {
+      mut l.next = stated.start
+      lower_expression(mut l, mut f, expression: stated.value)
+    },
+    None => zero_value(mut l, mut f, type_: wanted_result),
+  }
+  match given {
+    Some(value) => {
+      result_slot := f.result_slot
+      effect(
+        b: mut f.builder,
+        operation: WriteSlot { slot: result_slot, value },
+      )
+    },
+    None => report(
+      mut l,
+      message: f"a ghost mock's `{method}`: no `ensures` determines its result, and its type has no zero",
+    ),
+  }
 }
 
 /// What a do-nothing method gives for a result type (SPEC.md 6.10): `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""`, a record of zeros. `None` for a type with no zero the backend makes.
@@ -2221,6 +2546,12 @@ fn lower_operands(
 
 /// The word of a record's block that holds a field.
 fn field_place(mut l: Lowering, record: Expression, field: Key) -> Int {
+  match ghost_place(l, field) {
+    Some(offset) => {
+      return offset
+    },
+    None => {},
+  }
   subject := concrete(l, type_: record.type_)
   match field_offset(index: l.index, source: l.source, type_: subject, field) {
     Some(offset) => offset,
@@ -2579,13 +2910,21 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
     },
     FieldAccess { record, field } => {
       base := lower_expression(mut l, mut f, expression: record)
-      word(
-        b: mut f.builder,
-        operation: Load {
-          address: base,
-          offset: field_place(mut l, record, field),
+      match ghost_place(l, field) {
+        Some(offset) => {
+          held := kept(mut f, value: base)
+          ghost_only(mut l, mut f, slot: held)
+          address := read_slot(mut f, slot: held)
+          word(b: mut f.builder, operation: Load { address, offset })
         },
-      )
+        None => word(
+          b: mut f.builder,
+          operation: Load {
+            address: base,
+            offset: field_place(mut l, record, field),
+          },
+        ),
+      }
     },
     TupleElement { tuple, index } => {
       base := lower_expression(mut l, mut f, expression: tuple)
@@ -2895,13 +3234,14 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
     },
     Mock { mocked, behaviour } => {
       skip(mut l, node: ExpressionNode(mocked))
-      if !(behaviour is DoesNothing) {
-        report(
-          mut l,
-          message: "a mock `with Ghost` or `with Generated`, which is not built",
-        )
+      match behaviour {
+        DoesNothing => constant(b: mut f.builder, value: mock_tag()),
+        Ghost => ghost_mock(mut l, mut f, trait_: mocked),
+        Generated => {
+          report(mut l, message: "a mock `with Generated`, which is not built")
+          constant(b: mut f.builder, value: mock_tag())
+        },
       }
-      constant(b: mut f.builder, value: mock_tag())
     },
     Old { value } => {
       start := l.next
