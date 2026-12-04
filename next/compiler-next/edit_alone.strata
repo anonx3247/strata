@@ -1,0 +1,277 @@
+//! An edit of one module that reads only the modules its change refers to
+//! (SPEC.md 4.3, 4.7): the module's own cache, the modules it imports and
+//! those their interfaces name. It stands when no interface of the module
+//! changed and no other module's check relied on a body that did; any other
+//! edit is planned with the whole package.
+
+use std.fs.Files
+use tree.{ModulePath, Key, Module, Definition}
+use program.Package
+use file_layout.EntryHashes
+use hashes.module_hashes_from
+use renumber.is_derived
+use print.{print_module, print_definition, is_shown_as_derive}
+use print_scope.default_settings
+use store.{
+  PackageFiles,
+  ModuleFile,
+  FileText,
+  BodyUse,
+  name_of,
+  module_file,
+  read_module_file,
+  read_body_uses,
+  write_body_uses,
+  body_uses_of,
+  write_texts,
+  write_cache_with,
+  digest_of,
+}
+use loading.{written_module, interface_modules}
+use planning.{Change, Planned, Printed, Alone, plan_alone, definition_key}
+use command_merge.cut
+
+/// Edits one module of the package in `folder`, reading only the modules
+/// the change refers to: the module's canonical text and its cache file
+/// are written. `None`, with nothing written, when the edit needs the whole
+/// package: the module or one it refers to has no cache of its text, the
+/// change doesn't check among them, an interface changed, or another
+/// module's check relied on a body that changed.
+pub fn edit_alone(
+  folder: String,
+  name: String?,
+  change: Change,
+  dependencies: []Package,
+  seed: String,
+  cap disk: Files,
+) -> Planned? {
+  package := name_of(folder, name, cap disk) except { return None }
+  if change.module.package != package {
+    return None
+  }
+  uses := read_body_uses(folder, cap disk)?
+  file := module_file(folder, path: change.module, cap disk)
+  held := read_module_file(
+    root: folder,
+    file,
+    path: change.module,
+    cap disk,
+  ) except { return None }
+  if !held.fresh {
+    return None
+  }
+  given := written_module(change.text) except { return None }
+  before := written_module(held.text) except { return None }
+  mut wanted: []ModulePath = []
+  for reference in held.stored.references {
+    mut wanted.push(reference.key.module)
+  }
+  for imported in before.imports + given.imports {
+    for count in 1..imported.path.len() + 1 {
+      mut wanted.push(ModulePath { package, path: imported.path.take(count) })
+    }
+  }
+  files := files_around(folder, package, held, wanted, cap disk)?
+  alone := plan_alone(files, change, dependencies, seed) except { return None }
+  for reference in alone.stored.references {
+    if reference.key.module.package == package
+      && !is_derived(reference.key.id)
+      && !files.stored.any(read -> read.stored.path == reference.key.module) {
+      return None
+    }
+  }
+  hashes := module_hashes_from(
+    own: change.module,
+    definitions: alone.stored.module.definitions,
+    known: held.stored.module.definitions,
+    known_hashes: held.hashes,
+  )
+  if !users_stand(held, after: alone.stored.module, hashes, uses) {
+    return None
+  }
+  mut keys: []String = []
+  for definition in given.definitions {
+    mut keys.push(definition_key(definition, text: change.text))
+  }
+  text := spliced(held, alone, given: keys)
+  write_texts(
+    folder,
+    texts: [FileText { file, text }],
+    removed: [],
+    cap disk,
+  ) except { return None }
+  write_cache_with(
+    root: folder,
+    file,
+    stored: alone.stored,
+    hashes,
+    digest: digest_of(text),
+    cap disk,
+  ) except { return None }
+  mut listed: []BodyUse = []
+  for use_ in uses {
+    if use_.user != change.module {
+      mut listed.push(use_)
+    }
+  }
+  write_body_uses(
+    folder,
+    uses: listed + body_uses_of(alone.stored),
+    cap disk,
+  ) except { return None }
+  Planned {
+    modules: [alone.stored],
+    texts: [Printed { module: change.module, text }],
+    removed: alone.removed,
+    checked_again: [],
+  }
+}
+
+/// The module being changed with the modules of its package among `wanted`
+/// and those their interfaces name, each read from its cache; `None` when
+/// one has no cache of its text.
+fn files_around(
+  folder, package: String,
+  held: ModuleFile,
+  wanted: []ModulePath,
+  cap disk: Files,
+) -> PackageFiles? {
+  mut stored := [held]
+  mut seen := [held.stored.path]
+  mut paths := wanted
+  mut index := 0
+  while index < paths.len() {
+    path := paths.get(index) or held.stored.path
+    index += 1
+    if seen.contains(path) || path.package != package || path.path.len() == 0 {
+      continue
+    }
+    mut seen.push(path)
+    target := module_file(folder, path, cap disk)
+    if !disk.exists(target) {
+      continue
+    }
+    read := read_module_file(
+      root: folder,
+      file: target,
+      path,
+      cap disk,
+    ) except { return None }
+    if !read.fresh {
+      return None
+    }
+    for other in interface_modules(read.stored.module) {
+      mut paths.push(other)
+    }
+    mut stored.push(read)
+  }
+  PackageFiles { name: package, folder, stored, texts: [] }
+}
+
+/// Whether the modules that use a module stand as they were checked: each
+/// definition it held is still there with the interface hash it had, and
+/// no other module's check relied on a body whose code hash changed.
+fn users_stand(
+  held: ModuleFile,
+  after: Module,
+  hashes: []EntryHashes,
+  uses: []BodyUse,
+) -> Bool {
+  own := held.stored.path
+  for index in 0..held.stored.module.definitions.len() {
+    definition := held.stored.module.definitions.get(index) or { return false }
+    earlier := held.hashes.get(index) or { return false }
+    mut later: EntryHashes? = None
+    for place in 0..after.definitions.len() {
+      match after.definitions.get(place) {
+        Some(found) => if found.id == definition.id {
+          later = hashes.get(place)
+        },
+        None => (),
+      }
+    }
+    now := later or { return false }
+    if now.interface_hash != earlier.interface_hash {
+      return false
+    }
+    key := Key { module: own, id: definition.id }
+    if now.code_hash != earlier.code_hash
+      && uses.any(use_ -> use_.user != own && use_.key == key) {
+      return false
+    }
+  }
+  true
+}
+
+/// The module's canonical text: the text its file holds for each definition
+/// the change did not give and whose tree is as it was, the printer's for
+/// every other; the whole module printed when its doc or imports changed,
+/// or a `derive` line stands for one of its definitions.
+fn spliced(held: ModuleFile, alone: Alone, given: []String) -> String {
+  earlier := held.stored.module
+  later := alone.module.module
+  parts := cut(held.text)
+  mut pieces: []String = []
+  match parts {
+    Some(found) => {
+      if earlier.doc == later.doc
+        && earlier.imports == later.imports
+        && found.units.len() == earlier.definitions.len()
+        && !shows_a_derive(earlier)
+        && !shows_a_derive(later) {
+        if found.head != "" {
+          mut pieces.push(found.head)
+        }
+        for definition in later.definitions {
+          mut kept: String? = None
+          for index in 0..earlier.definitions.len() {
+            if same_definition(
+              before: earlier.definitions.get(index),
+              after: definition,
+            ) {
+              match found.units.get(index) {
+                Some(unit) => if !given.contains(unit.key) {
+                  kept = Some(unit.text)
+                },
+                None => (),
+              }
+            }
+          }
+          mut pieces.push(
+            kept or print_definition(
+              module: alone.module,
+              program: alone.whole,
+              settings: default_settings(),
+              definition,
+            ),
+          )
+        }
+        return join(parts: pieces, separator: "\n\n") + "\n"
+      }
+    },
+    None => (),
+  }
+  print_module(
+    module: alone.module,
+    program: alone.whole,
+    settings: default_settings(),
+  )
+}
+
+/// Whether a definition is there and is this one, node for node.
+fn same_definition(before: Definition?, after: Definition) -> Bool {
+  match before {
+    Some(found) => found.id == after.id && found == after,
+    None => false,
+  }
+}
+
+/// Whether a `derive` line stands for one of a module's definitions.
+fn shows_a_derive(_module: Module) -> Bool {
+  for definition in _module.definitions {
+    if is_shown_as_derive(module: _module, definition) {
+      return true
+    }
+  }
+  false
+}
