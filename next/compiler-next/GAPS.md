@@ -102,3 +102,11 @@ Open:
 ## A question for the spec
 
 A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a function's or method's parameter"). The compiler's own code, an example and a sample write `(_text: String) -> …` so that the lambda is called without the name; forbidding it turns every call of a lambda bound to a name into a call by name. It is accepted for now.
+
+## Open after `rename` and the pre-commit hook
+
+- `rename` renames a top-level definition, named `module.name`. A field, a variant, a method, a parameter or a module is not renamed by it yet.
+- The pre-commit hook checks the files of the working tree, not the staged ones, and checks each whole package a staged module file is in. A hook someone else wrote is left as it is.
+- `setup-git` still sets `merge-file` as the merge driver every time; SPEC.md 14.3 makes that a choice.
+- Found on the way: the printer writes `shapes.area(4)` as `area(4)` when `area` is imported too, which leaves `use shapes` unused; `check` then says ok from the cache while `run` reports the unused import.
+

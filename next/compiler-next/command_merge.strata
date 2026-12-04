@@ -283,6 +283,73 @@ fn setup_git(
   console.print(
     f"git merges the module files under {folder} through `{next}` ({file})",
   )
+  add_hook(folder, next, cap console, cap disk, cap process)
+}
+
+/// The line that marks a pre-commit hook as the one `setup-git` writes.
+fn hook_mark() -> String {
+  "# written by `next setup-git`: module files are committed canonical and checked"
+}
+
+/// The pre-commit hook: `check` on each package that holds a staged module
+/// file; a package is the nearest folder above the file that holds a
+/// `strata.toml`, or the file's own folder.
+fn hook_text(_next: String) -> String {
+  "#!/bin/sh\n"
+    + hook_mark()
+    + "\nstatus=0\nfor folder in $(git diff --cached --name-only --diff-filter=ACMR -- '*.strata' | while read -r file; do\n  own=$(dirname \"$file\")\n  folder=$own\n  while [ \"$folder\" != . ] && [ ! -f \"$folder/strata.toml\" ]; do folder=$(dirname \"$folder\"); done\n  if [ -f \"$folder/strata.toml\" ]; then echo \"$folder\"; else echo \"$own\"; fi\ndone | sort -u); do\n  "
+    + _next
+    + " check \"$folder\" || status=1\ndone\nexit $status\n"
+}
+
+/// Writes the pre-commit hook of the repository that holds `folder`
+/// (SPEC.md 14.3); a hook someone else wrote is left as it is.
+fn add_hook(
+  folder, next: String,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  asked := process.run(
+    program: "git",
+    arguments: ["-C", folder, "rev-parse", "--git-path", "hooks/pre-commit"],
+    input: "",
+  ) except problem {
+    return failed(messages: ["git: " + problem.message], cap console)
+  }
+  if asked.code != 0 {
+    return failed(messages: ["git rev-parse: " + asked.errors], cap console)
+  }
+  given := asked.output.split("\n").get(0) or ""
+  hook := if given.starts_with("/") {
+    given
+  } else {
+    folder + "/" + given
+  }
+  held := disk.read(hook) except ""
+  if held != "" && !held.contains(hook_mark()) {
+    console.print(
+      f"{hook} is not one `setup-git` wrote: it is left as it is; have it run `{next} check` on the packages changed",
+    )
+    return 0
+  }
+  match disk.write(path: hook, text: hook_text(next)) {
+    Ok(_) => (),
+    Err(problem) => return failed(
+      messages: [hook + ": " + problem.message],
+      cap console,
+    ),
+  }
+  match process.run(program: "chmod", arguments: ["+x", hook], input: "") {
+    Ok(_) => (),
+    Err(problem) => return failed(
+      messages: ["chmod: " + problem.message],
+      cap console,
+    ),
+  }
+  console.print(
+    f"a commit runs `{next} check` on each package whose module files it changes ({hook})",
+  )
   0
 }
 
