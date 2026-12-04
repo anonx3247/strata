@@ -89,6 +89,7 @@ use print_expressions.{
   type_operand,
   block_form,
   proof_form,
+  law_proof_steps,
   comment_lines,
   marked_line,
   PlacedParameter,
@@ -571,9 +572,11 @@ fn definition_form(
                   ),
                   proof_form(
                     site,
-                    part: placed(
-                      written: given,
-                      start: body_start(starts, ordinal: body_ordinal),
+                    part: law_proof_steps(
+                      part: placed(
+                        written: given,
+                        start: body_start(starts, ordinal: body_ordinal),
+                      ),
                     ),
                     place: anywhere(),
                   ),

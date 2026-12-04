@@ -25,6 +25,8 @@ use store.{
   digest_of,
 }
 use current.load_current
+use renumber.placed_ids
+use loading.names_world
 use planning.{Change, plan}
 use command_line.{Options, load_around, failed, mistaken}
 
@@ -101,26 +103,54 @@ pub fn rename(
   }
   files := current.loaded.files
   parts := selector.split(".")
-  old_ := parts.get(parts.len() - 1) or ""
-  path := ModulePath { package: files.name, path: parts.take(parts.len() - 1) }
+  world := names_world(dependencies + [current.loaded.package])
+  mut path := ModulePath { package: files.name, path: [] }
   mut found: Id? = None
-  for file in files.stored {
-    if file.stored.path == path {
-      for definition in file.stored.module.definitions {
-        named := file.stored.module.names.get(definition.id) or ""
-        if named == new {
-          return Err([f"{selector}: the module has a `{new}` already"])
+  mut taken := false
+  // the module is the longest start of the selector that names one
+  for count in 1..parts.len() {
+    module := ModulePath { package: files.name, path: parts.take(count) }
+    place := join(parts: parts.drop(count), separator: ".")
+    wanted := join(
+      parts: parts.drop(count).take(parts.len() - count - 1) + [new],
+      separator: ".",
+    )
+    for file in files.stored {
+      if file.stored.path == module {
+        mut here: Id? = None
+        mut exact := false
+        mut held := false
+        for placed in placed_ids(
+          path: module,
+          module: file.stored.module,
+          world,
+        ) {
+          if placed.place == place {
+            here = Some(placed.id)
+            exact = true
+          } else if plain(placed.place) == place && !exact {
+            here = Some(placed.id)
+          }
+          if placed.place == wanted || plain(placed.place) == wanted {
+            held = true
+          }
         }
-        if named == old_ {
-          found = Some(definition.id)
+        if here is Some(_) {
+          path = module
+          found = here
+          taken = held
         }
       }
     }
   }
+  if taken {
+    return Err([f"{selector}: there is a `{new}` there already"])
+  }
+  old_ := parts.get(parts.len() - 1) or ""
   id := found or {
     return Err(
       [
-        f"`{selector}` names no definition of the package: write it as `module.name`",
+        f"`{selector}` names nothing of the package: write a definition as `module.name`, a variant as `module.Type.Variant`, a field as `module.Type.field` or `module.Type.Variant.field`, a method as `module.Type.method`, a parameter as `module.function.parameter`",
       ],
     )
   }
@@ -142,7 +172,8 @@ pub fn rename(
     stored := file.stored
     mut text := file.text
     mut tree := stored
-    if stored.path == path || stored.references.any(used -> used.key == key) {
+    if stored.path == path
+      || stored.references.any(used -> used.key.module == path) {
       for member in modules {
         if member.path == stored.path {
           text = print_module(
@@ -219,6 +250,17 @@ pub fn rename(
     mut written.push(module.file)
   }
   Ok(written)
+}
+
+/// A place as a selector may write it: a method's without the `impl` and
+/// the trait before its type (`impl Show for Shape.show` is `Shape.show`).
+fn plain(_place: String) -> String {
+  if !_place.starts_with("impl ") {
+    return _place
+  }
+  rest := _place.slice(from: 5, to: _place.byte_len())
+  parts := rest.split(" for ")
+  parts.get(parts.len() - 1) or rest
 }
 
 /// A module with `new` as the name of `key`, when the key is its own.
