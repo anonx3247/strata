@@ -37,7 +37,8 @@ use samples.{
   type_of_types,
 }
 use walk.{Node, DefinitionNode, ExpressionNode}
-use nodes.{interface_children, bodies, stored_type}
+use nodes.{interface_children, bodies, stored_type, declared_ids}
+use number.nodes
 use node_writer.{definition_tag, node_tag}
 
 /// Section 4.11, `decode_encode`: a module that can be written is read back
@@ -123,6 +124,42 @@ pub law names_outside_hashes(
   )
     == module_hashes(own: path, definitions: module.definitions)
   by ?proof_of_names_outside_hashes
+
+/// Whether a definition declares an id: its own, or that of a field, a
+/// parameter, a member, a model or a method in it.
+pub fn declares(definition: Definition, id: Id) -> Bool {
+  nodes(definition).any(node -> declared_ids(node).contains(id))
+}
+
+/// Section 4.11, `rename_changes_one_text_hash`: a rename, one entry of
+/// `names` changed, changes no interface or code hash, and only the text
+/// hash of the definition that declares the id.
+pub law rename_changes_one_text_hash(
+  path: ModulePath,
+  module: Module,
+  id: Id,
+  name: String,
+  index: Int,
+)
+  requires 0 <= index < module.definitions.len()
+  holds entry_hashes(
+    own: path,
+    definition: Module {
+      ...module,
+      names: module.names.inserted(key: id, value: name),
+    }.definitions[index],
+  )
+    == entry_hashes(own: path, definition: module.definitions[index])
+    && (text_hash(
+      own: path,
+      module: Module {
+        ...module,
+        names: module.names.inserted(key: id, value: name),
+      },
+      index,
+    )
+      == text_hash(own: path, module, index)
+      || declares(definition: module.definitions[index], id))
 
 /// Section 4.11, `decode_total`: every byte string gives a module or an
 /// error.

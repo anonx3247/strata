@@ -844,7 +844,12 @@ fn has_fields(
 }
 
 /// SPEC.md 6.12 `subtype_reflexive`.
-law fits_reflexive(solver: Solver, world: World, core: CoreKeys, declared: Type)
+law subtype_reflexive(
+  solver: Solver,
+  world: World,
+  core: CoreKeys,
+  declared: Type,
+)
   requires !has_variable(declared)
   holds fits_without_change(
     solver,
@@ -885,7 +890,7 @@ pub fn fits_without_change(
 }
 
 /// SPEC.md 6.12 `subtype_transitive`.
-law fits_transitive(
+law subtype_transitive(
   solver: Solver,
   world: World,
   core: CoreKeys,

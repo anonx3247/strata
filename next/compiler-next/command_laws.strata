@@ -31,7 +31,7 @@ use command_check.check_package
 
 /// SPEC.md 14.7, `edit_all_or_nothing`: an edit refused leaves every file
 /// of the package as it was.
-law refused_edit_writes_nothing(
+law edit_all_or_nothing(
   folder: String,
   changes: []Change,
   dependencies: []Package,
