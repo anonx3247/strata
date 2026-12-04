@@ -1994,9 +1994,9 @@ static void task_end(Task *me, int outcome) __attribute__((noreturn));
 static void task_end(Task *me, int outcome) {
   Now *n = now();
   Outside *outside = me->outside;
-  strata_drop(outside->last_error);
-  strata_drop(outside->run_output);
-  strata_drop(outside->run_errors);
+  free(outside->last_error.bytes);
+  free(outside->run_output.bytes);
+  free(outside->run_errors.bytes);
   for (size_t at = 0; at < outside->run_count; at++) free(outside->run_arguments[at]);
   free(outside->run_arguments);
   free(outside->run_folder);

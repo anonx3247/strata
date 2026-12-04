@@ -58,8 +58,14 @@ typedef struct Heap {
   int releasing_aside;
 } Heap;
 
+// Bytes the runtime keeps between calls for a task: no block, so no heap (an arena's least of all) holds them.
 typedef struct {
-  word last_error, run_output, run_errors;
+  char *bytes;
+  size_t size;
+} Kept;
+
+typedef struct {
+  Kept last_error, run_output, run_errors;
   char **run_arguments;
   size_t run_count, run_room;
   char *run_folder;
@@ -449,11 +455,6 @@ static void leak_forget(word block) {
 word strata_drop(word value);
 
 static void report_memory(void) {
-  Outside *outside = now()->outside;
-  strata_drop(outside->last_error);
-  strata_drop(outside->run_output);
-  strata_drop(outside->run_errors);
-  outside->last_error = outside->run_output = outside->run_errors = 0;
   Heap *heap = &main_heap;
   size_t live_blocks = heap->live_blocks + ended_live_blocks + frees_untallied, live_words = heap->live_words + ended_live_words;
   size_t peak_words = heap->peak_words > ended_peak_words ? heap->peak_words : ended_peak_words;
@@ -1020,7 +1021,18 @@ word strata_text_find(word text, word part, word from) {
 #define folder_names (now()->outside->folder_names)
 #define folder_count (now()->outside->folder_count)
 
-word strata_last_error(void) { return last_error ? held(last_error) : text_of("", 0); }
+static void keep(Kept *kept, const char *bytes, size_t size) {
+  free(kept->bytes);
+  kept->bytes = malloc(size ? size : 1);
+  if (!kept->bytes) out_of_memory();
+  memcpy(kept->bytes, bytes, size);
+  kept->size = size;
+}
+
+// A text of what was kept, made where the running task allocates now.
+static word kept_text(const Kept *kept) { return text_of(kept->bytes ? kept->bytes : "", kept->size); }
+
+word strata_last_error(void) { return kept_text(&last_error); }
 
 word strata_print_line(word text) {
   fwrite(text_bytes(text), 1, (size_t)text_length(text), stdout);
@@ -1031,8 +1043,7 @@ word strata_print_line(word text) {
 static word note_error(const char *what, const char *path) {
   char message[1024];
   int length = snprintf(message, sizeof message, "%s: %s", path, what);
-  strata_drop(last_error);
-  last_error = text_of(message, (size_t)(length < (int)sizeof message ? length : (int)sizeof message - 1));
+  keep(&last_error, message, (size_t)(length < (int)sizeof message ? length : (int)sizeof message - 1));
   return 0;
 }
 
@@ -1374,17 +1385,15 @@ word strata_run(word input) {
   free(run_folder);
   run_folder = NULL;
   if (ran.failed) return ran.failed == 3 ? -2 : -1;
-  strata_drop(run_output);
-  strata_drop(run_errors);
-  run_output = text_of(ran.output, ran.output_size);
-  run_errors = text_of(ran.errors, ran.errors_size);
+  keep(&run_output, ran.output, ran.output_size);
+  keep(&run_errors, ran.errors, ran.errors_size);
   free(ran.output);
   free(ran.errors);
   return WIFEXITED(ran.status) ? WEXITSTATUS(ran.status) : 128 + WTERMSIG(ran.status);
 }
 
-word strata_run_output(void) { return run_output ? held(run_output) : text_of("", 0); }
-word strata_run_errors(void) { return run_errors ? held(run_errors) : text_of("", 0); }
+word strata_run_output(void) { return kept_text(&run_output); }
+word strata_run_errors(void) { return kept_text(&run_errors); }
 
 word strata_print_error_line(word text) {
   fflush(stdout);
