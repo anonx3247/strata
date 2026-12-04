@@ -809,7 +809,7 @@ type Name = String where is_identifier(it)
 ```
 
 - These have an `Id`: definitions (methods included), named types and atoms declared inside a sum (section 3.4), fields, parameters of functions, methods and function types, a trait's models, and laws (section 8). `edit` gives each its id, so a call's target, a field access and a stamp's dependency can name any of them.
-- **Ids live in the cache, never in the text.** An id is unique among the ids of its module. `strata` draws them when it reads a module into its cache (section 4), at random, never 0, drawing again while one is taken, and keeps them while the cache lives. They are never committed: a definition's identity across commits and machines is its name in its scope.
+- **Ids live in the cache, never in the text.** An id is unique among the ids of its module. `strata` derives them when it reads a module into its cache (section 4), by hashing the package, the module and the place in it, never 0, hashing again while one is taken, so two readers of one text write the same cache without a lock; it keeps them while the cache lives. They are never committed: a definition's identity across commits and machines is its name in its scope.
 - **How a read keeps its ids.** Text carries no ids, so each read of a changed file matches names against the cached tree, each only within its own scope:
   - a definition written in a module keeps the id of the module's definition of that name;
   - a field keeps the id of its type's field of that name, a member its sum's, a parameter its function's, a method its trait's or impl's;
