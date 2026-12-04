@@ -120,3 +120,43 @@ law clamp_is_idempotent(x, lo, hi: Int)
   holds clamp(x: clamp(x, lo, hi), lo, hi) == clamp(x, lo, hi)
 
 let limit: Int = 100
+
+trait Made {
+  fn made() -> Self
+  fn size(self) -> Int
+}
+
+impl Made for Pair {
+  fn made() -> Pair {
+    Pair { left: 0, right: 0 }
+  }
+  fn size(self) -> Int {
+    2
+  }
+}
+
+type Single = { only: Int }
+
+impl Made for Single {
+  fn made() -> Single {
+    Single { only: 0 }
+  }
+  fn size(self) -> Int {
+    1
+  }
+}
+
+fn fresh[T: Made](_count: Int) -> T {
+  T.made()
+}
+
+fn size_of[T: Made](_made: T) -> Int {
+  _made.size()
+}
+
+/// A call whose type only its place settles keeps the type written around
+/// it where the place gives none: the two calls differ by it alone.
+fn sizes() -> Int {
+  pair: Pair = fresh(1)
+  size_of((fresh(1): Pair)) + size_of((fresh(1): Single)) + pair.size()
+}
