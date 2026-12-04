@@ -181,6 +181,8 @@ pub type Translator = {
   taken: Dict[String, []Bool],
   /// The `Bool`-valued equality of each type it was asked at: the type's text, and the library name of the function.
   sames: Dict[String, String],
+  /// The library names of the types whose `==` is not the kernel's equality: a type with its own `Eq`, a type taken with no definition (a float, a dict), and every type that holds one.
+  unequal: []String,
   /// The definitions read for what is being translated now.
   reading: []Key,
   /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
@@ -315,6 +317,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     outside: Dict {},
     taken: Dict {},
     sames: Dict {},
+    unequal: [],
     reading: [],
     read_for: Dict {},
   }
@@ -322,6 +325,42 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
 
 fn qualified(t: Translator, key: Key) -> String {
   module_text(key.module) + "." + name_of(index: t.index, key)
+}
+
+/// Whether a type outside core has a written impl of core's `Eq`: its `==` is that impl, not the structural one.
+fn has_own_equality(t: Translator, key: Key) -> Bool {
+  trait_ := core_key(index: t.index, module: "ops", name: "Eq") or {
+    return false
+  }
+  for entry in t.index.impls.get(key_text(trait_)) or [] {
+    if head_key(entry.target) == Some(key)
+      && !module_text(entry.home.module).starts_with("core:") {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether `==` on the type `term` is something other than the kernel's equality.
+fn equality_differs(t: Translator, term: NamedTerm) -> Bool {
+  t.unequal.any(name -> mentions(term, name))
+}
+
+/// Notes the types `names`, made from the keys `keys` with the fields `fields`, as types whose `==` is not the kernel's equality, when one has its own `Eq` or a field's type is such a type.
+fn note_equality(
+  mut t: Translator,
+  names: []String,
+  keys: []Key,
+  fields: []NamedTerm,
+) {
+  own := keys.any(key -> has_own_equality(t, key))
+  if own || fields.any(field -> equality_differs(t, term: field)) {
+    for name in names {
+      if !t.unequal.contains(name) {
+        mut t.unequal.push(name)
+      }
+    }
+  }
 }
 
 /// Records that the definition `key` is read for what is being translated now.
@@ -468,6 +507,7 @@ fn named_type_read(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
         key: key_text(key),
         value: TypeInfo { name, constructors: [] },
       )
+      mut t.unequal.push(name)
       Name(name)
     },
   }
@@ -501,6 +541,7 @@ fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
           key: opaque,
           value: TypeInfo { name: opaque, constructors: [] },
         )
+        mut t.unequal.push(opaque)
       }
       return Name(opaque)
     }
@@ -668,6 +709,13 @@ fn added_type_inside(
   made := constructors_of(mut t, module, key, frame, members, group: [name])!
   constructors := made.0
   infos := made.1
+  mut field_types: []NamedTerm = []
+  for constructor in constructors {
+    for field in constructor.1 {
+      mut field_types.push(field.1)
+    }
+  }
+  note_equality(mut t, names: [name], keys: [key], fields: field_types)
   library := with_inductive(
     library: t.library,
     name,
@@ -1114,6 +1162,15 @@ fn added_group_inside(
       )
     }
   }
+  mut group_fields: []NamedTerm = []
+  for member in declared {
+    for constructor in member.1 {
+      for field in constructor.1 {
+        mut group_fields.push(field.1)
+      }
+    }
+  }
+  note_equality(mut t, names, keys: members, fields: group_fields)
   library := with_inductive_group(library: t.library, members: declared)!
   mut t.library = library
   for info in infos {
@@ -1210,7 +1267,7 @@ fn tuple_info(mut t: Translator, count: Int) -> TypeInfo ! ProofError {
   info
 }
 
-/// The `Bool`-valued `==` of a type: the integers' own, or a function taken on the word of the compiler's structural equality, which decides equality (named in the basis of every theorem that uses it).
+/// The `Bool`-valued `==` of a type: the integers' own, or a function taken on the word of the oracle `structural equality` (SPEC.md 8.6), which decides equality and is named in the basis of every theorem that uses it. Refused for a type whose `==` is not core's structural one.
 fn same_at(
   mut t: Translator,
   frame: Frame,
@@ -1222,6 +1279,11 @@ fn same_at(
   }
   text := term_text(carrier) or {
     return unsupported("`==` as a value on this type")
+  }
+  if equality_differs(t, term: carrier) {
+    return unsupported(
+      f"`==` on `{text}`, whose equality is not the structural one,",
+    )
   }
   match t.sames.get(text) {
     Some(name) => {
@@ -3678,6 +3740,11 @@ fn comparison(
       frame: f,
       type_: arguments[0].value.type_ or arguments[0].value,
     )!
+    if equality_differs(t, term: carrier) {
+      return unsupported(
+        f"`==` on `{term_text(carrier) or "a type"}`, whose equality is not the structural one,",
+      )
+    }
     return equals(carrier, left: operands[0], right: operands[1])
   }
   if !is_integer(mut t, frame: f, type_: arguments[0].value.type_) {
@@ -5004,6 +5071,11 @@ fn generic_arguments(
   for position in 0..generics.len() {
     actual := actuals[position]
     one := type_term(mut t, frame: f, type_: actual)!
+    if equality_differs(t, term: one) {
+      return unsupported(
+        f"`{term_text(one) or "a type"}`, whose equality is not the structural one, given for a type parameter",
+      )
+    }
     mut arguments.push(one)
     for bound in generics[position].bounds {
       match stripped(actual).form {
