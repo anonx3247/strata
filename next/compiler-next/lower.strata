@@ -18,6 +18,8 @@ use tree.{
   TypeDefinition,
   Constant,
   Integer,
+  Decimal,
+  LiteralNumber,
   Text,
   Local,
   Global,
@@ -2391,7 +2393,21 @@ fn lower_expression(
 
 fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
   match expression.form {
+    Decimal { digits, exponent } => lower_real_literal(
+      mut l,
+      mut f,
+      digits,
+      exponent,
+    ),
     Integer { value } => {
+      if is_core(
+        l,
+        type_: concrete(l, type_: expression.type_),
+        module: "numbers",
+        name: "Real",
+      ) {
+        return lower_real_literal(mut l, mut f, digits: value, exponent: 0)
+      }
       if is_core(
         l,
         type_: concrete(l, type_: expression.type_),
@@ -7734,4 +7750,29 @@ fn scope_mark(f: Frame) -> Int {
     }
   }
   found
+}
+
+/// A literal of type `Real`: core's `real_of_decimal` called with the digits' text and the power of ten.
+fn lower_real_literal(
+  mut l: Lowering,
+  mut f: Frame,
+  digits: LiteralNumber,
+  exponent: Int,
+) -> Int {
+  written := match digits {
+    Small(number) => f"{number}",
+    Large(bytes) => decimal_of_bytes(bytes),
+  }
+  text := text_address(mut l, mut f, text: written)
+  power := int_constant(mut f, value: exponent)
+  routine := core_routine(
+    mut l,
+    module: "numbers",
+    name: "real_of_decimal",
+    arguments: [],
+  )
+  word(
+    b: mut f.builder,
+    operation: CallNamed { function: routine, arguments: [text, power] },
+  )
 }
