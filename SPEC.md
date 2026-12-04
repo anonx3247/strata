@@ -561,7 +561,7 @@ primary      = literal | identifier | "self" | "Self" | "it" | hole
              | "return" [ expression ] | "break" { "break" } | "continue"
              | "comptime" postfix | "old" postfix | "await" postfix
              | spawn | "scope" block | select | race
-             | "arena" "(" identifier { "," identifier } [ "," ] ")" block | "frozen" expression "as" identifier block
+             | "arena" "(" identifier { "," identifier } [ "," ] ")" block | "frozen" "(" identifier { "," identifier } [ "," ] ")" block
              | "mock" type [ "with" ( "Ghost" | "Generated" ) ] ;
 literal      = number | string | raw_string | f_string | "true" | "false" ;
 tuple        = "(" ")" | "(" expression "," expression { "," expression } [ "," ] ")" ;
@@ -1023,8 +1023,9 @@ type Expression =
   | Select { arms: List[SelectArm] }
   | Race { arms: List[RaceArm] }
   // memory (section 10)
-  | Arena { body: Expression }
-  | Frozen { value: Expression, binding: Pattern, body: Expression }
+  // each input a variable read; a frozen block binds each name again, to the frozen value, with the binder `bindings[i]`
+  | Arena { inputs: List[Expression], body: Expression }
+  | Frozen { inputs: List[Expression], bindings: List[Pattern], body: Expression }
   // `move x`, giving an `Owned` value away (section 10.7, to try)
   | Move { value: Expression }
   // the value a refinement, an ensures or a where-arm is about
@@ -1617,7 +1618,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | a `Binding` in an `Is` pattern | what follows it in an `And` chain or an `Implies` it starts, and the `then` of an `If` (or the body of a `While`) whose condition is the `Is` or an `And` chain holding it: `if a && x is Some(v) { v }` binds `v` |
 | `it` (an `It` node) | a refinement's predicate, an `ensures`, an arm's `where` with no pattern |
 | `name` in `match e as name` | the match's arms, their conditions and bodies |
-| the `Binding` of `frozen e as name` | the frozen block's body |
+| each `Binding` of `frozen (a, b)` | the frozen block's body |
 
 ### 5.5 Visibility
 
@@ -2711,17 +2712,17 @@ An arena is sealed (user, 2026-12-04): it names what it reads, writes nothing ou
 ### 10.4 Frozen values
 
 ```strata
-frozen routes as shared {
+frozen (routes) {
   scope {
-    for connection in connections { spawn serve(connection, shared) }
+    for connection in connections { spawn serve(connection, routes) }
   }
 }
 ```
 
 - **When to use one.** Many tasks read one large value that doesn't change: a server's routes and settings, a search index queried by several workers, a game's static map. Small values, values one task uses, and data that changes (an actor's) don't need it. A frozen value lives as long as its block: a snapshot published again and again (an actor's state for readers) needs another form, to settle with the memory trial.
-- `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's structure and size.
-- Blocks of a frozen region are never counted. Any task may read `name`: a `spawn` captures it, and a channel sends it, without a copy.
-- `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
+- `frozen (a, b, …) { body }` copies the value of each variable named once into a frozen region, and inside the body each name is its frozen value (user, 2026-12-04: one form, as `arena`'s; an expression is bound to a name first, which costs nothing since freezing copies). A block reached twice while copying is copied once, so a frozen value has the original's structure and size.
+- Blocks of a frozen region are never counted. Any task may read a frozen name: a `spawn` captures it, and a channel sends it, without a copy.
+- A frozen name can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
 - A value holding a channel end or a task handle can't be frozen.
 - A frozen region's blocks reach only frozen and static blocks.
 
