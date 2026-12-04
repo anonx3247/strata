@@ -176,6 +176,8 @@ pub type Walk = {
   pub gaps: Dict[Int, String],
   pub soft: Dict[Int, String],
   pub hashing: Bool,
+  /// The nodes of the `invariant` clauses left out of the walk: neither proven nor taken as facts. `fix` tries a loop's candidates so.
+  pub skipped: Set[Int],
   pub yes: Int,
   pub no: Int,
 }
@@ -269,6 +271,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     gaps: Dict {},
     soft: Dict {},
     hashing,
+    skipped: Set {},
     yes,
     no,
   }
@@ -3362,20 +3365,24 @@ fn run_loop(
   }
   first_invariant := invariant_start
   for stated_invariant in invariants {
-    goal := eval(
-      mut walk,
-      mut frame,
-      expression: stated_invariant,
-      start: invariant_start,
-    )
-    oblige(
-      mut walk,
-      frame,
-      kind: InvariantOnEntry,
-      node: node_at(expression: stated_invariant, start: invariant_start),
-      goal,
-      blocked: None,
-    )
+    if !walk.skipped.contains(
+      node_at(expression: stated_invariant, start: invariant_start),
+    ) {
+      goal := eval(
+        mut walk,
+        mut frame,
+        expression: stated_invariant,
+        start: invariant_start,
+      )
+      oblige(
+        mut walk,
+        frame,
+        kind: InvariantOnEntry,
+        node: node_at(expression: stated_invariant, start: invariant_start),
+        goal,
+        blocked: None,
+      )
+    }
     if invariant_start >= 0 {
       invariant_start += size(ExpressionNode(stated_invariant))
     }
@@ -3439,13 +3446,17 @@ fn run_loop(
   }
   mut at := first_invariant
   for stated_invariant in invariants {
-    held := eval(mut walk, mut frame, expression: stated_invariant, start: at)
-    origin := origin_at(
-      frame,
-      node: node_at(expression: stated_invariant, start: at),
-    )
-    code := frame.code
-    take_fact(mut walk, mut frame, origin, stamp: code, term: held)
+    if !walk.skipped.contains(
+      node_at(expression: stated_invariant, start: at),
+    ) {
+      held := eval(mut walk, mut frame, expression: stated_invariant, start: at)
+      origin := origin_at(
+        frame,
+        node: node_at(expression: stated_invariant, start: at),
+      )
+      code := frame.code
+      take_fact(mut walk, mut frame, origin, stamp: code, term: held)
+    }
     if at >= 0 {
       at += size(ExpressionNode(stated_invariant))
     }
@@ -3471,15 +3482,19 @@ fn run_loop(
   _ := eval(mut walk, mut frame, expression: body, start: body_start)
   at = first_invariant
   for stated_invariant in invariants {
-    goal := eval(mut walk, mut frame, expression: stated_invariant, start: at)
-    oblige(
-      mut walk,
-      frame,
-      kind: InvariantAfterPass,
-      node: node_at(expression: stated_invariant, start: at),
-      goal,
-      blocked: None,
-    )
+    if !walk.skipped.contains(
+      node_at(expression: stated_invariant, start: at),
+    ) {
+      goal := eval(mut walk, mut frame, expression: stated_invariant, start: at)
+      oblige(
+        mut walk,
+        frame,
+        kind: InvariantAfterPass,
+        node: node_at(expression: stated_invariant, start: at),
+        goal,
+        blocked: None,
+      )
+    }
     if at >= 0 {
       at += size(ExpressionNode(stated_invariant))
     }
@@ -3613,13 +3628,17 @@ fn run_loop(
   }
   at = first_invariant
   for stated_invariant in invariants {
-    held := eval(mut walk, mut frame, expression: stated_invariant, start: at)
-    origin := origin_at(
-      frame,
-      node: node_at(expression: stated_invariant, start: at),
-    )
-    code := frame.code
-    take_fact(mut walk, mut frame, origin, stamp: code, term: held)
+    if !walk.skipped.contains(
+      node_at(expression: stated_invariant, start: at),
+    ) {
+      held := eval(mut walk, mut frame, expression: stated_invariant, start: at)
+      origin := origin_at(
+        frame,
+        node: node_at(expression: stated_invariant, start: at),
+      )
+      code := frame.code
+      take_fact(mut walk, mut frame, origin, stamp: code, term: held)
+    }
     if at >= 0 {
       at += size(ExpressionNode(stated_invariant))
     }
@@ -4259,4 +4278,9 @@ fn is_to_int(walk: Walk, target: Target) -> Bool {
     },
     _ => false,
   }
+}
+
+/// Where a function's body starts among its top's nodes.
+pub fn body_start(_placed: Placed) -> Int {
+  layout_of(_placed).body
 }

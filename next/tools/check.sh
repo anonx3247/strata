@@ -52,7 +52,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples kernel tests integration storage}
+parts=${*:-check packages examples invariants kernel tests integration storage}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
@@ -70,6 +70,16 @@ step() {
     grep -v '^warning' "$logs/$name.log" | tail -30
     failed=1
   fi
+}
+
+# `next fix --invariants` on a copy of the loops example: what it writes is
+# expected.txt, and the package is then proven.
+invariants() {
+  local out="$root/next/target/fix"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fix/loops" "$out/loops" || return 1
+  run 3000 300 "$next" fix "$out/loops" --invariants --core "$core" --std "$std" > "$out/fixed.txt" 2>&1
+  diff -u "$root/next/examples/fix/loops/expected.txt" "$out/fixed.txt" || return 1
+  run 3000 300 "$next" verify "$out/loops" --core "$core" --std "$std" --require proven > "$out/verified.txt" 2>&1 || { tail -5 "$out/verified.txt"; return 1; }
 }
 
 # example FOLDER: builds the program through LLVM, runs it with its
@@ -304,6 +314,8 @@ for part in $parts; do
           *) step "example $(basename "$folder")" example "$folder" ;;
         esac
       done ;;
+    invariants)
+      step "fix --invariants" invariants ;;
     kernel)
       step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
@@ -325,7 +337,7 @@ for part in $parts; do
       step "check refuses, fix and build reprint" canonical
       step "git merges module files as text" git_text
       step "git merges through merge-file" git_driver ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, kernel, tests, integration, storage)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, kernel, tests, integration, storage)"; exit 2 ;;
   esac
 done
 exit $failed
