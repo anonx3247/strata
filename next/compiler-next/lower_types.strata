@@ -20,6 +20,7 @@ use tree.{
   Named,
   Atom,
   Hole,
+  SelfType,
 }
 use lower_index.{
   Index,
@@ -48,11 +49,12 @@ pub fn unknown_type() -> Expression {
 
 fn substituted_all(
   bindings: Dict[Int, Expression],
+  self_type: Expression,
   types: []Expression,
 ) -> []Expression {
   mut changed: []Expression = []
   for item in types {
-    mut changed.push(substituted(bindings, type_: item))
+    mut changed.push(substituted_in(bindings, self_type, type_: item))
   }
   changed
 }
@@ -62,22 +64,39 @@ pub fn substituted(
   bindings: Dict[Int, Expression],
   type_: Expression,
 ) -> Expression {
+  substituted_in(
+    bindings,
+    self_type: Expression { type_: None, form: SelfType },
+    type_,
+  )
+}
+
+/// `substituted`, with `Self` replaced by `self_type` wherever the type writes it.
+pub fn substituted_in(
+  bindings: Dict[Int, Expression],
+  self_type, type_: Expression,
+) -> Expression {
   match type_.form {
     Local { binder } => bindings.get(binder) or unknown_type(),
+    SelfType => self_type,
     TypeApplication { generic, arguments } => Expression {
       type_: type_.type_,
       form: TypeApplication {
         generic,
-        arguments: substituted_all(bindings, types: arguments),
+        arguments: substituted_all(bindings, self_type, types: arguments),
       },
     },
     TupleType { elements } => Expression {
       type_: type_.type_,
-      form: TupleType { elements: substituted_all(bindings, types: elements) },
+      form: TupleType {
+        elements: substituted_all(bindings, self_type, types: elements),
+      },
     },
     SumType { members } => Expression {
       type_: type_.type_,
-      form: SumType { members: substituted_all(bindings, types: members) },
+      form: SumType {
+        members: substituted_all(bindings, self_type, types: members),
+      },
     },
     FunctionType { parameters, result } => {
       mut changed: []Parameter = []
@@ -85,7 +104,7 @@ pub fn substituted(
         mut changed.push(
           Parameter {
             id: parameter.id,
-            type_: substituted(bindings, type_: parameter.type_),
+            type_: substituted_in(bindings, self_type, type_: parameter.type_),
             mode: parameter.mode,
             default: parameter.default,
           },
@@ -95,7 +114,7 @@ pub fn substituted(
         type_: type_.type_,
         form: FunctionType {
           parameters: changed,
-          result: substituted(bindings, type_: result),
+          result: substituted_in(bindings, self_type, type_: result),
         },
       }
     },
@@ -106,7 +125,7 @@ pub fn substituted(
           Field {
             id: field.id,
             public: field.public,
-            type_: substituted(bindings, type_: field.type_),
+            type_: substituted_in(bindings, self_type, type_: field.type_),
             default: field.default,
           },
         )
@@ -116,7 +135,7 @@ pub fn substituted(
         form: RecordType { fields: changed, open },
       }
     },
-    Refinement { base, .. } => substituted(bindings, type_: base),
+    Refinement { base, .. } => substituted_in(bindings, self_type, type_: base),
     _ => type_,
   }
 }
