@@ -27,6 +27,8 @@ use tree.{
   Hole,
   Tuple,
   Parameter,
+  LawProof,
+  Plain,
   Mutable,
   Capability,
   AtComptime,
@@ -51,6 +53,8 @@ use written.{
   WrittenTest,
   WrittenConstant,
   WrittenLaw,
+  WrittenLawProof,
+  WrittenLambda,
   WrittenExpression,
   WrittenName,
   WrittenMember,
@@ -126,6 +130,7 @@ use infer.{
   infer,
   finish_types,
   unit,
+  function_type,
   is_capability,
   close_unknowns,
   type_holds,
@@ -153,6 +158,7 @@ pub type BodyJob = {
   pub locals: []LocalBinding,
   pub result: Type,
   pub is_proof: Bool, // a law's proof: its steps are stored, and it gives no value
+  pub law_: Int, // the place, among an impl's proofs of laws, of the proof this is, or -1
   pub position: Int,
   pub fixed_signature: Bool, // a trait's or an impl's method, whose signature is fixed: a capability it never uses is no problem
 }
@@ -436,6 +442,7 @@ fn function_interface(
             locals,
             result: settle_type(context, declared: typed_result.type_),
             is_proof: false,
+            law_: -1,
             position: written.position,
             fixed_signature: method >= 0,
           }
@@ -1628,6 +1635,7 @@ fn law_interface(
             locals,
             result: unit(),
             is_proof: true,
+            law_: -1,
             position: written.position,
             fixed_signature: true,
           }
@@ -1789,12 +1797,21 @@ fn impl_definition(
           }
         }
       }
-      if laws.len() > 0 {
-        not_built(
+      mut stored_laws: []LawProof = []
+      for proven in laws {
+        match law_proof_job(
           mut state,
-          position: written.position,
-          what: "an impl's law proofs",
-        )
+          proven,
+          used,
+          target: typed_target.type_,
+          place: stored_laws.len(),
+        ) {
+          Some(found) => {
+            mut stored_laws.push(LawProof { law_: found.law_, proof: None })
+            mut jobs.push(found.job)
+          },
+          None => (),
+        }
       }
       mut stored_methods: []Definition = []
       mut names: []String = []
@@ -1856,7 +1873,7 @@ fn impl_definition(
           trait_: stored_implemented,
           target: typed_target.expression,
           models: stored_models,
-          laws: [],
+          laws: stored_laws,
           derived: None,
           methods: stored_methods,
         },
@@ -2141,7 +2158,9 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
     mut state.used_capabilities = []
     mut state.used_fields = []
     mut state.in_contract = job.is_proof
-    body := if job.is_proof {
+    body := if job.law_ >= 0 {
+      infer(mut state, written: job.body, expected: job.result).expression
+    } else if job.is_proof {
       infer(mut state, written: job.body, expected: unit()).expression
     } else {
       check(mut state, written: job.body, expected: job.result)
@@ -2186,14 +2205,119 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
       walk.ExpressionNode(found) => found,
       _ => body,
     }
-    definition = with_body(definition, method: job.method, body: settled)
+    definition = with_body(
+      definition,
+      method: job.method,
+      law_: job.law_,
+      body: settled,
+    )
   }
   definition
 }
 
+/// An impl's proof of a law of its trait, still to elaborate, and the law it proves.
+type LawProofJob = { law_: Key, job: BodyJob }
+
+/// The job that elaborates `law name by proof` of an impl: the proof is read as the body of a function over the law's parameters, at the impl's target type.
+fn law_proof_job(
+  mut state: State,
+  proven: WrittenLawProof,
+  used: TraitUse?,
+  target: Type,
+  place: Int,
+) -> LawProofJob? {
+  used_trait := used or {
+    report(
+      mut state,
+      position: proven.position,
+      message: "a law is proven in an impl of the trait that states it",
+    )
+    return None
+  }
+  mut stated: Key? = None
+  match state.world.traits.get(used_trait.key) {
+    Some(trait_info) => {
+      for candidate in trait_info.laws {
+        if candidate.name == proven.name {
+          stated = Some(candidate.key)
+        }
+      }
+    },
+    None => (),
+  }
+  law_ := stated or {
+    report(
+      mut state,
+      position: proven.position,
+      message: f"the trait states no law `{proven.name}`",
+    )
+    return None
+  }
+  info := state.world.functions.get(law_) or { return None }
+  mut arguments := [target]
+  for argument in used_trait.arguments {
+    mut arguments.push(argument)
+  }
+  over := match function_type(info, arguments) {
+    TypeFunction { parameters: taken, .. } => TypeFunction {
+      parameters: taken,
+      result: unit(),
+    },
+    other => other,
+  }
+  mut named: []WrittenParameter = []
+  for parameter in info.parameters {
+    mut named.push(
+      WrittenParameter {
+        position: proven.position,
+        name: parameter.name,
+        doc: [],
+        comments: [],
+        type_: None,
+        mode: Plain,
+        default: None,
+      },
+    )
+  }
+  LawProofJob {
+    law_,
+    job: BodyJob {
+      method: -1,
+      body: WrittenExpression {
+        position: proven.position,
+        annotation: None,
+        form: WrittenLambda { parameters: named, body: proven.proof },
+      },
+      generics: state.generics,
+      self_generic: false,
+      self_type: target,
+      in_trait: None,
+      locals: [],
+      result: over,
+      is_proof: true,
+      law_: place,
+      position: proven.position,
+      fixed_signature: true,
+    },
+  }
+}
+
+/// The impl's proofs of laws with the one at `law_` given its elaborated proof; unchanged when `law_` is -1.
+fn with_law_proof(laws: []LawProof, law_: Int, body: Expression) -> []LawProof {
+  mut filled: []LawProof = []
+  for stated in laws {
+    if filled.len() == law_ {
+      mut filled.push(LawProof { law_: stated.law_, proof: body })
+    } else {
+      mut filled.push(stated)
+    }
+  }
+  filled
+}
+
 fn with_body(
   definition: Definition,
-  method: Int,
+  method, law_: Int,
   body: Expression,
 ) -> Definition {
   form := match definition.form {
@@ -2224,9 +2348,13 @@ fn with_body(
       trait_: implemented,
       target,
       models,
-      laws,
+      laws: with_law_proof(laws, law_, body),
       derived,
-      methods: with_method_body(methods, method, body),
+      methods: if law_ >= 0 {
+        methods
+      } else {
+        with_method_body(methods, method, body)
+      },
     },
     other => other,
   }
@@ -2242,7 +2370,9 @@ fn with_method_body(
   mut place := 0
   for candidate in methods {
     if place == method {
-      mut changed.push(with_body(definition: candidate, method: -1, body))
+      mut changed.push(
+        with_body(definition: candidate, method: -1, law_: -1, body),
+      )
     } else {
       mut changed.push(candidate)
     }

@@ -11,6 +11,7 @@
 #define _GNU_SOURCE
 #endif
 #include <dirent.h>
+#include <ftw.h>
 #include <execinfo.h>
 #include <signal.h>
 #include <stddef.h>
@@ -1088,6 +1089,36 @@ word strata_argument(word index) { return text_of(started_argv[index + 1], strle
 // The number a test program is given as its first argument: the position of
 // the test to run, or -1.
 word strata_test_number(void) { return started_argc > 1 ? (word)atol(started_argv[1]) : -1; }
+
+// A plain test's `Files` (SPEC.md 6.10): a new folder under $TMPDIR, which
+// the program works in from then on, and which is removed with what it holds
+// when the program ends through `exit`.
+static char test_folder[1024];
+
+static int test_folder_entry(const char *path, const struct stat *found, int kind, struct FTW *at) {
+  (void)found;
+  (void)kind;
+  (void)at;
+  return remove(path);
+}
+
+static void test_folder_remove(void) {
+  if (chdir("/") == 0) nftw(test_folder, test_folder_entry, 16, FTW_DEPTH | FTW_PHYS);
+}
+
+word strata_test_folder(void) {
+  if (test_folder[0]) return 0;
+  const char *base = getenv("TMPDIR");
+  if (!base || !*base) base = "/tmp";
+  snprintf(test_folder, sizeof test_folder, "%s/strata-test-XXXXXX", base);
+  if (!mkdtemp(test_folder) || chdir(test_folder) != 0) {
+    fprintf(stderr, "panic: no temporary folder for the test's files: %s\n", test_folder);
+    test_folder[0] = 0;
+    leave_program(3);
+  }
+  atexit(test_folder_remove);
+  return 0;
+}
 
 word strata_is_folder(word path) {
   struct stat found;

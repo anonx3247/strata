@@ -18,6 +18,9 @@ pub type TokenKind =
   | Keyword(String)
   | WildcardToken
   | HoleToken(String)
+  // a line of git's that marks a conflict, by its seven characters:
+  // `<<<<<<<`, `|||||||`, `=======` or `>>>>>>>` (SPEC.md 4.9)
+  | ConflictToken(String)
   | IntegerToken(LiteralNumber)
   | DecimalToken { pub digits: LiteralNumber, pub exponent: Int }
   | StringToken(String)

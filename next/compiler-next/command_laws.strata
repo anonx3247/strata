@@ -4,7 +4,7 @@
 
 use std.io.Console
 use std.fs.Files
-use std.process.{Process, TheSystemProcess}
+use std.process.Process
 use tree.{ModulePath, Id, Key}
 use program.{Package, PackageModule}
 use elaborate_tests.stored_core
@@ -25,7 +25,9 @@ use store.{
 use loading.{load_files, written_module, elaborate_into}
 use planning.{Change, plan, stale_modules}
 use current.load_current
+use conflicts.conflicts_in
 use command_edit.edit
+use renaming.rename
 use edit_alone.edit_alone
 use command_check.check_package
 
@@ -291,7 +293,7 @@ integration test a_modules_text_given_back_to_edit_is_the_module_every_id_kept(
   cap console: Console,
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -316,7 +318,7 @@ integration test an_edit_keeps_ids_draws_new_ones_and_reports_removals(
   cap console: Console,
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -386,7 +388,7 @@ integration test an_edit_keeps_ids_draws_new_ones_and_reports_removals(
 
 /// a refused edit writes nothing
 integration test a_refused_edit_writes_nothing(cap disk: Files) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -454,7 +456,7 @@ integration test a_stamp_that_holds_stands_and_a_changed_interface_checks_its_us
   cap console: Console,
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -535,7 +537,7 @@ integration test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface
   cap console: Console,
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -671,7 +673,7 @@ law a_stopped_write_is_all_or_nothing(
 integration test a_write_killed_between_its_steps_leaves_the_files_as_before_or_as_after(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -722,7 +724,7 @@ integration test a_write_killed_between_its_steps_leaves_the_files_as_before_or_
 integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -767,7 +769,8 @@ integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted
     return
   }
   assert left.reprinted.len() == 1
-  assert left.loaded.files.stored.len() == 2
+  assert left.loaded.files.stored.len() == 3
+  assert left.loaded.files.stored.any(file -> file.file == alone && !file.fresh)
   assert left.loaded.package.modules.len() == 3
   assert disk.read(alone) == Ok(out_of_form)
   fixed := load_current(
@@ -786,8 +789,10 @@ integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted
 }
 
 /// the lock is held by one process, and the lock of a process that is gone is taken
-integration test the_lock_of_a_process_that_is_gone_is_taken(cap disk: Files) {
-  process := TheSystemProcess
+integration test the_lock_of_a_process_that_is_gone_is_taken(
+  cap disk: Files,
+  cap process: Process,
+) {
   folder := empty_package(name: "locked", cap disk)
   held := lock_package(folder, cap disk, cap process) except {
     assert false
@@ -829,11 +834,127 @@ fn links(file, target: String, cap process: Process) -> Int? {
   }
 }
 
+fn bag_text(_body: String) -> String {
+  "pub type Bag = { pub items: []Int }\n\npub fn total(_bag: Bag) -> Int {\n  mut sum := 0\n"
+    + _body
+    + "  sum\n}\n"
+}
+
+fn walk_text() -> String {
+  "use bag.Bag\n\nimpl Iterable[Int] for Bag {\n  fn iter(self) -> Iterator[Int] {\n    self.items.iter()\n  }\n}\n"
+}
+
+/// a module out of canonical form whose loop goes through an impl of a module that uses it is reported as out of form, and nothing else
+integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it(
+  cap disk: Files,
+) {
+  core := stored_core(cap disk) except {
+    assert false
+    return
+  }
+  folder := empty_package(name: "out_of_form", cap disk)
+  bag := at(package: "out_of_form", module: "bag")
+  walk := at(package: "out_of_form", module: "walk")
+  in_form := bag_text("  for item in _bag {\n    sum += item\n  }\n")
+  stored := edit(
+    folder,
+    name: None,
+    changes: [
+      Change { module: bag, text: in_form, removals: [] },
+      Change { module: walk, text: walk_text(), removals: [] },
+    ],
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  )
+  assert stored is Ok(_)
+  file := module_file(folder, path: bag, cap disk)
+  out_of_form := bag_text("  for item in _bag { sum += item }\n")
+  assert disk.write(path: file, text: out_of_form) is Ok(_)
+  for _ in 0..2 {
+    read := load_current(
+      folder,
+      name: None,
+      dependencies: [core],
+      reprint: false,
+      cap disk,
+    ) except {
+      assert false
+      return
+    }
+    assert read.reprinted.len() == 1
+    assert read.loaded.package.modules.len() == 2
+  }
+  assert disk.read(file) == Ok(out_of_form)
+}
+
+fn conflicted_text() -> String {
+  "pub fn price(total, tax: Int) -> Int {\n<<<<<<< HEAD\n  total + tax\n=======\n  total + tax * 2\n>>>>>>> theirs\n}\n\n<<<<<<< HEAD\npub fn fee() -> Int {\n  1\n}\n=======\npub fn fee() -> Int {\n  2\n}\n>>>>>>> theirs\n"
+}
+
+/// a module holding git's conflict markers is read with both sides, listed, and refused where the program would run; edits that keep one side resolve it
+integration test conflicts_are_listed_refused_and_resolved_by_an_edit(
+  cap disk: Files,
+) {
+  core := stored_core(cap disk) except {
+    assert false
+    return
+  }
+  folder := stored_shapes(name: "conflicted", core, cap disk)
+  alone := at(package: "conflicted", module: "alone")
+  file := module_file(folder, path: alone, cap disk)
+  assert disk.write(path: file, text: conflicted_text()) is Ok(_)
+  assert conflicts_in(conflicted_text()).len() == 2
+  read := load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: false,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert read.conflicts.len() == 2
+  assert read.reprinted == []
+  assert read.loaded.package.modules.len() == 3
+  assert disk.read(file) == Ok(conflicted_text())
+  assert load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: true,
+    cap disk,
+  ) is Err(_)
+  assert disk.read(file) == Ok(conflicted_text())
+  resolved := "pub fn price(total, tax: Int) -> Int {\n  total + tax\n}\n\npub fn fee() -> Int {\n  2\n}\n"
+  assert edit(
+    folder,
+    name: None,
+    changes: [Change { module: alone, text: resolved, removals: [] }],
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  ) is Ok(_)
+  assert disk.read(file) == Ok(resolved)
+  after := load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: true,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert after.conflicts == []
+}
+
 /// an edit of one body is made with its module read alone, and the files are those the whole package's edit writes; a changed interface, or a body another module unfolds, is left to the whole package's edit
 integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -918,4 +1039,76 @@ integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
     seed: "",
     cap disk,
   ) is Some(_)
+}
+
+/// The id a stored module's definition of that name has.
+fn id_named(files: PackageFiles, path: ModulePath, name: String) -> Id? {
+  stored := stored_at(files, path) or { return None }
+  for definition in stored.module.definitions {
+    if stored.module.names.get(definition.id) == Some(name) {
+      return definition.id
+    }
+  }
+  None
+}
+
+/// a rename rewrites the name and each use of it in the package's text, and the id stays with the new name; a name the module has already is refused and nothing is written
+integration test a_rename_rewrites_every_use_and_keeps_the_id(cap disk: Files) {
+  core := stored_core(cap disk) except {
+    assert false
+    return
+  }
+  folder := stored_shapes(name: "renamed", core, cap disk)
+  shapes := at(package: "renamed", module: "shapes")
+  user := at(package: "renamed", module: "user")
+  before := read_files(folder, name: None, cap disk) except {
+    assert false
+    return
+  }
+  id := id_named(files: before, path: shapes, name: "area")
+  assert id is Some(_)
+  assert rename(
+    folder,
+    name: None,
+    selector: "shapes.area",
+    new: "helper",
+    dependencies: [core],
+    cap disk,
+  ) is Err(_)
+  assert read_files(folder, name: None, cap disk) == Ok(before)
+  written := rename(
+    folder,
+    name: None,
+    selector: "shapes.area",
+    new: "surface",
+    dependencies: [core],
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert written.len() == 2
+  assert disk.read(module_file(folder, path: shapes, cap disk))
+    == Ok(shapes_text().replace(old_: "fn area(", new: "fn surface("))
+  assert disk.read(module_file(folder, path: user, cap disk))
+    == Ok(user_text().replace(old_: " area", new: " surface"))
+  after := load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: false,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert after.read_again == 0
+  assert after.reprinted == []
+  assert id_named(files: after.loaded.files, path: shapes, name: "surface")
+    == id
+  assert check_package(
+    files: after.loaded.files,
+    dependencies: [core],
+    full: true,
+  ) is Ok(_)
 }
