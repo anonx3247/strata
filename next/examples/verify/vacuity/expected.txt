@@ -10,3 +10,4 @@ main.grown node 12, ensures says something: says something (static pass)
 main.grown node 18, ensures: proven [z3] by 0 facts (full query)
 main.main node 9, refinement written in place: proven [static] (static pass)
 6 proven, 0 proven if they end, 2 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1
