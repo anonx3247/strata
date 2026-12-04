@@ -1,0 +1,601 @@
+//! `fix` for the functions `check` refuses because they only build a value from their parameters (SPEC.md 6.4): each call in the package becomes the literal the function's body is, and the function is taken out. It works on the text, by its tokens; the reprint that follows writes the canonical form. A call from another package, a call written `module.name(…)` and a use of the function as a value are left for `check` to name.
+
+use std.fs.Files
+use tree.ModulePath
+use token.{
+  Token,
+  Identifier,
+  Keyword,
+  Punctuation,
+  Newline,
+  CommentToken,
+  DocCommentToken,
+}
+use lex.lex
+use store.read_files
+
+/// What `check` says of such a function, after its name.
+pub fn refusal() -> String {
+  "only builds a value from its parameters"
+}
+
+/// A module's file, its path and its text.
+type Text = { file: String, path: ModulePath, text: String }
+
+/// A function to take out: its parameters in order, its body's text, the name its literal starts with, and the bytes of its definition in its module's text.
+type Constructor = {
+  name: String,
+  parameters: []String,
+  body: String,
+  built: String,
+  from: Int,
+  to: Int,
+}
+
+/// A change of a text: the bytes from `from` to `to` become `text`.
+type Splice = { from: Int, to: Int, text: String }
+
+/// Rewrites the package's files for each function the messages refuse, and gives a line for each function taken out.
+pub fn fix(
+  messages: []String,
+  folder: String,
+  name: String?,
+  cap disk: Files,
+) -> []String {
+  files := read_files(folder, name, cap disk) except { return [] }
+  mut texts: []Text = []
+  for file in files.stored {
+    mut texts.push(
+      Text { file: file.file, path: file.stored.path, text: file.text },
+    )
+  }
+  for module in files.texts {
+    mut texts.push(
+      Text { file: module.file, path: module.path, text: module.text },
+    )
+  }
+  mut lines: []String = []
+  for message in messages {
+    if !message.contains(refusal()) {
+      continue
+    }
+    mut home := -1
+    for index in 0..texts.len() {
+      if message.starts_with(texts[index].file + ":") {
+        home = index
+      }
+    }
+    if home < 0 {
+      continue
+    }
+    own := texts[home]
+    rest := message.slice(from: own.file.byte_len() + 1, to: message.byte_len())
+    line := (rest.split(":").get(0) or "").parse_int() or 1
+    named := rest.split("`").get(1) or ""
+    tokens := lex(own.text) except continue
+    made := constructor_in(
+      text: own.text,
+      tokens,
+      name: named,
+      from: line_start(text: own.text, line),
+    ) or continue
+    mut calls := 0
+    for index in 0..texts.len() {
+      module := texts[index]
+      if index == home {
+        changed := without_calls(text: module.text, made, own: true)
+        calls += changed.calls
+        mut texts[index] = Text { ...module, text: changed.text }
+        ()
+      } else {
+        imported := without_import(
+          text: module.text,
+          made,
+          home: join(parts: own.path.path, separator: "."),
+        )
+        if imported.found {
+          changed := without_calls(text: imported.text, made, own: false)
+          calls += changed.calls
+          mut texts[index] = Text { ...module, text: changed.text }
+          ()
+        }
+      }
+    }
+    mut lines.push(
+      f"{own.file}: `{named}` is taken out, and {calls} calls of it are written as its literal",
+    )
+  }
+  if lines.len() > 0 {
+    for module in texts {
+      match disk.write(path: module.file, text: module.text) {
+        Ok(_) => (),
+        Err(_) => mut lines.push(module.file + ": cannot be written"),
+      }
+    }
+  }
+  lines
+}
+
+/// A text changed, and how many places changed.
+type Changed = { text: String, calls: Int }
+
+/// The byte offset where a line starts, the first line being 1.
+fn line_start(text: String, line: Int) -> Int {
+  mut at := 0
+  mut seen := 1
+  while at < text.byte_len() && seen < line {
+    if Int(text.byte_at(at)) == 10 {
+      seen += 1
+    }
+    at += 1
+  }
+  at
+}
+
+fn mark_at(tokens: []Token, index: Int) -> String {
+  match tokens.get(index) {
+    Some(token) => match token.kind {
+      Punctuation(text) => text,
+      _ => "",
+    },
+    None => "",
+  }
+}
+
+fn name_at(tokens: []Token, index: Int) -> String {
+  match tokens.get(index) {
+    Some(token) => match token.kind {
+      Identifier(text) => text,
+      _ => "",
+    },
+    None => "",
+  }
+}
+
+fn word_at(tokens: []Token, index: Int) -> String {
+  match tokens.get(index) {
+    Some(token) => match token.kind {
+      Keyword(text) => text,
+      _ => "",
+    },
+    None => "",
+  }
+}
+
+/// Whether the token at an index is a newline or a comment.
+fn blank_at(tokens: []Token, index: Int) -> Bool {
+  match tokens.get(index) {
+    Some(token) => match token.kind {
+      Newline => true,
+      CommentToken(_) => true,
+      DocCommentToken(_) => true,
+      _ => false,
+    },
+    None => false,
+  }
+}
+
+/// The first index from `index` on whose token is no newline or comment.
+fn after(tokens: []Token, index: Int) -> Int {
+  mut at := index
+  while blank_at(tokens, index: at) {
+    at += 1
+  }
+  at
+}
+
+/// The last index up to `index` whose token is no newline or comment.
+fn before(tokens: []Token, index: Int) -> Int {
+  mut at := index
+  while at >= 0 && blank_at(tokens, index: at) {
+    at -= 1
+  }
+  at
+}
+
+fn opens(_mark: String) -> Bool {
+  _mark == "(" || _mark == "[" || _mark == "{"
+}
+
+fn closes(_mark: String) -> Bool {
+  _mark == ")" || _mark == "]" || _mark == "}"
+}
+
+/// The index of the bracket that closes the one at `open`.
+fn closing(tokens: []Token, open: Int) -> Int {
+  mut depth := 0
+  mut at := open
+  while at < tokens.len() {
+    mark := mark_at(tokens, index: at)
+    if opens(mark) {
+      depth += 1
+    } else if closes(mark) {
+      depth -= 1
+      if depth == 0 {
+        return at
+      }
+    }
+    at += 1
+  }
+  tokens.len()
+}
+
+/// The byte offset where the token at an index starts: the text's end past the last.
+fn start_of(text: String, tokens: []Token, index: Int) -> Int {
+  match tokens.get(index) {
+    Some(token) => token.position,
+    None => text.byte_len(),
+  }
+}
+
+/// The function of that name whose `fn` is at or after a byte offset.
+fn constructor_in(
+  text: String,
+  tokens: []Token,
+  name: String,
+  from: Int,
+) -> Constructor? {
+  for at in 0..tokens.len() {
+    if word_at(tokens, index: at) == "fn"
+      && name_at(tokens, index: at + 1) == name
+      && start_of(text, tokens, index: at) >= from {
+      return constructor_at(text, tokens, name, at)
+    }
+  }
+  None
+}
+
+/// The function whose `fn` is the token at `at`.
+fn constructor_at(
+  text: String,
+  tokens: []Token,
+  name: String,
+  at: Int,
+) -> Constructor? {
+  mut open := at + 2
+  if mark_at(tokens, index: open) == "[" {
+    open = closing(tokens, open) + 1
+  }
+  if mark_at(tokens, index: open) != "(" {
+    return None
+  }
+  close := closing(tokens, open)
+  mut parameters: []String = []
+  mut naming := true
+  mut depth := 0
+  for index in open + 1..close {
+    mark := mark_at(tokens, index)
+    if opens(mark) {
+      depth += 1
+    } else if closes(mark) {
+      depth -= 1
+    } else if depth == 0 && mark == ":" {
+      naming = false
+    } else if depth == 0 && mark == "," {
+      naming = true
+    } else if naming && name_at(tokens, index) != "" {
+      mut parameters.push(name_at(tokens, index))
+    }
+  }
+  mut brace := close + 1
+  while brace < tokens.len() && mark_at(tokens, index: brace) != "{" {
+    brace += 1
+  }
+  mut end := closing(tokens, open: brace)
+  if mark_at(tokens, index: after(tokens, index: end + 1)) == "{" {
+    brace = after(tokens, index: end + 1)
+    end = closing(tokens, open: brace)
+  }
+  if end >= tokens.len() {
+    return None
+  }
+  mut first := at
+  mut back := at - 1
+  while back >= 0 {
+    if word_at(tokens, index: back) == "pub" {
+      first = back
+    } else if blank_at(tokens, index: back) {
+      match tokens[back].kind {
+        DocCommentToken(_) => {
+          first = back
+        },
+        Newline => (),
+        _ => break,
+      }
+    } else {
+      break
+    }
+    back -= 1
+  }
+  mut next := end + 1
+  while next < tokens.len() && tokens[next].kind is Newline {
+    next += 1
+  }
+  Constructor {
+    name,
+    parameters,
+    body: text.slice(
+      from: start_of(text, tokens, index: brace + 1),
+      to: start_of(text, tokens, index: end),
+    ).trimmed(),
+    built: name_at(tokens, index: after(tokens, index: brace + 1)),
+    from: start_of(text, tokens, index: first),
+    to: start_of(text, tokens, index: next),
+  }
+}
+
+/// A text with each call of the function written as its literal, and with the function taken out when the text is its own module's. A call inside another call's arguments is found on a later pass.
+fn without_calls(text: String, made: Constructor, own: Bool) -> Changed {
+  mut current := text
+  mut calls := 0
+  mut defined := own
+  mut pass := 0
+  while pass < 64 {
+    tokens := lex(current) except { return Changed { text: current, calls } }
+    place := if defined {
+      constructor_in(text: current, tokens, name: made.name, from: 0)
+    } else {
+      None
+    }
+    mut splices := call_splices(text: current, tokens, made, skip: place)
+    calls += splices.len()
+    match place {
+      Some(found) => mut splices.push(
+        Splice { from: found.from, to: found.to, text: "" },
+      ),
+      None => (),
+    }
+    if splices.len() == 0 {
+      break
+    }
+    current = spliced(text: current, splices)
+    defined = false
+    pass += 1
+  }
+  Changed { text: current, calls }
+}
+
+/// The calls of the function in a text that are inside no other call of it, each as the splice that writes its literal. The tokens of the definition `skip` are left alone.
+fn call_splices(
+  text: String,
+  tokens: []Token,
+  made: Constructor,
+  skip: Constructor?,
+) -> []Splice {
+  mut splices: []Splice = []
+  mut at := 0
+  while at < tokens.len() {
+    position := start_of(text, tokens, index: at)
+    inside := match skip {
+      Some(found) => position >= found.from && position < found.to,
+      None => false,
+    }
+    previous := before(tokens, index: at - 1)
+    if !inside
+      && name_at(tokens, index: at) == made.name
+      && mark_at(tokens, index: at + 1) == "("
+      && word_at(tokens, index: previous) != "fn"
+      && mark_at(tokens, index: previous) != "." {
+      close := closing(tokens, open: at + 1)
+      match literal_of_call(text, tokens, made, open: at + 1, close) {
+        Some(written) => {
+          mut splices.push(
+            Splice {
+              from: position,
+              to: start_of(text, tokens, index: close) + 1,
+              text: written,
+            },
+          )
+          at = close
+        },
+        None => (),
+      }
+    }
+    at += 1
+  }
+  splices
+}
+
+/// A text with its splices made; they are in order and don't overlap, but the definition's, which may come anywhere.
+fn spliced(text: String, splices: []Splice) -> String {
+  ordered := splices.sorted_by((left, right) -> left.from < right.from)
+  mut out := ""
+  mut copied := 0
+  for splice in ordered {
+    if splice.from >= copied {
+      out += text.slice(from: copied, to: splice.from) + splice.text
+      copied = splice.to
+    }
+  }
+  out + text.slice(from: copied, to: text.byte_len())
+}
+
+/// The literal a call is: the function's body with each parameter's argument in its place. None when an argument can't be given its parameter.
+fn literal_of_call(
+  text: String,
+  tokens: []Token,
+  made: Constructor,
+  open, close: Int,
+) -> String? {
+  mut given: Dict[String, String] = Dict {}
+  mut start := open + 1
+  mut depth := 0
+  for at in open + 1..close + 1 {
+    mark := mark_at(tokens, index: at)
+    if at == close || depth == 0 && mark == "," {
+      if after(tokens, index: start) < at
+        && !take_argument(text, tokens, made, from: start, to: at, mut given) {
+        return None
+      }
+      start = at + 1
+    } else if opens(mark) {
+      depth += 1
+    } else if closes(mark) {
+      depth -= 1
+    }
+  }
+  if made.parameters.any(parameter -> !given.contains(parameter)) {
+    return None
+  }
+  filled(made, given)
+}
+
+/// Gives an argument, the tokens from `from` up to `to`, to its parameter: the one it names, the one a lone name is the name of, or the next one passed without a name. False when there is none.
+fn take_argument(
+  text: String,
+  tokens: []Token,
+  made: Constructor,
+  from, to: Int,
+  mut given: Dict[String, String],
+) -> Bool {
+  first := after(tokens, index: from)
+  second := after(tokens, index: first + 1)
+  label := name_at(tokens, index: first)
+  if label != "" && second < to && mark_at(tokens, index: second) == ":" {
+    if !made.parameters.contains(label) {
+      return false
+    }
+    mut given.insert(
+      key: label,
+      value: text.slice(
+        from: start_of(text, tokens, index: second + 1),
+        to: start_of(text, tokens, index: to),
+      ).trimmed(),
+    )
+    return true
+  }
+  value := text.slice(
+    from: start_of(text, tokens, index: first),
+    to: start_of(text, tokens, index: to),
+  ).trimmed()
+  if label != ""
+    && second >= to
+    && !label.starts_with("_")
+    && made.parameters.contains(label)
+    && !given.contains(label) {
+    mut given.insert(key: label, value)
+    return true
+  }
+  for parameter in made.parameters {
+    if parameter.starts_with("_") && !given.contains(parameter) {
+      mut given.insert(key: parameter, value)
+      return true
+    }
+  }
+  false
+}
+
+/// The function's body with each parameter's argument written where the parameter is, in parentheses: a field given by the parameter's name alone becomes `name: argument`.
+fn filled(made: Constructor, given: Dict[String, String]) -> String? {
+  tokens := lex(made.body) except { return None }
+  mut out := ""
+  mut copied := 0
+  mut brackets: []String = []
+  for index in 0..tokens.len() {
+    mark := mark_at(tokens, index)
+    if opens(mark) {
+      mut brackets.push(mark)
+    } else if closes(mark) {
+      _ := mut brackets.pop()
+    }
+    parameter := name_at(tokens, index)
+    match given.get(parameter) {
+      Some(value) => {
+        previous := mark_at(tokens, index: before(tokens, index: index - 1))
+        next := mark_at(tokens, index: after(tokens, index: index + 1))
+        field_starts := brackets.last() == Some("{")
+          && (previous == "{" || previous == ",")
+        if field_starts && next == ":" {
+          continue
+        }
+        position := start_of(text: made.body, tokens, index)
+        out += made.body.slice(from: copied, to: position)
+        if field_starts && (next == "," || next == "}") {
+          out += parameter + ": " + value
+        } else {
+          out += value
+        }
+        copied = position + parameter.byte_len()
+      },
+      None => (),
+    }
+  }
+  "(" + out + made.body.slice(from: copied, to: made.body.byte_len()) + ")"
+}
+
+/// A text and whether it imported the function.
+type Imported = { text: String, found: Bool }
+
+/// A text whose import of the function from its module `home` names what the function built instead.
+fn without_import(text: String, made: Constructor, home: String) -> Imported {
+  tokens := lex(text) except { return Imported { text, found: false } }
+  for at in 0..tokens.len() {
+    if word_at(tokens, index: at) != "use" {
+      continue
+    }
+    mut path: []String = []
+    mut index := at + 1
+    while name_at(tokens, index) != ""
+      && mark_at(tokens, index: index + 1) == "." {
+      mut path.push(name_at(tokens, index))
+      index += 2
+    }
+    if join(parts: path, separator: ".") != home {
+      continue
+    }
+    if name_at(tokens, index) == made.name {
+      return Imported {
+        text: spliced(
+          text,
+          splices: [
+            Splice {
+              from: start_of(text, tokens, index),
+              to: start_of(text, tokens, index) + made.name.byte_len(),
+              text: made.built,
+            },
+          ],
+        ),
+        found: true,
+      }
+    }
+    if mark_at(tokens, index) != "{" {
+      continue
+    }
+    close := closing(tokens, open: index)
+    mut has_built := false
+    mut found := -1
+    for entry in index + 1..close {
+      if name_at(tokens, index: entry) == made.built {
+        has_built = true
+      }
+      if name_at(tokens, index: entry) == made.name {
+        found = entry
+      }
+    }
+    if found < 0 {
+      continue
+    }
+    position := start_of(text, tokens, index: found)
+    splice := if !has_built {
+      Splice {
+        from: position,
+        to: position + made.name.byte_len(),
+        text: made.built,
+      }
+    } else if mark_at(tokens, index: found + 1) == "," {
+      Splice {
+        from: position,
+        to: start_of(text, tokens, index: found + 2),
+        text: "",
+      }
+    } else {
+      Splice {
+        from: start_of(text, tokens, index: before(tokens, index: found - 1)),
+        to: position + made.name.byte_len(),
+        text: "",
+      }
+    }
+    return Imported { text: spliced(text, splices: [splice]), found: true }
+  }
+  Imported { text, found: false }
+}

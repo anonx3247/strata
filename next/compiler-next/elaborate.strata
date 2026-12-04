@@ -94,6 +94,7 @@ use world.{
 use builtin_keys.{CoreKeys, find_builtin_keys}
 use read.{read_names, read_module}
 use number.{nodes, node_count}
+use trivial.{callable_functions, only_builds, literal_text}
 use walk.{ExpressionNode, PatternNode}
 use state.{
   State,
@@ -1521,6 +1522,31 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
       second += 1
     }
     first += 1
+  }
+  for work in works {
+    for definition in work.module.definitions {
+      for function in callable_functions(definition) {
+        match only_builds(world, top: definition, function) {
+          Some(literal) => {
+            name := world.names.get(
+              Key { module: work.path, id: function.id },
+            ) or "?"
+            mut problems.push(
+              problem(
+                path: work.path,
+                position: position_of(
+                  works,
+                  path: work.path,
+                  id: definition.id,
+                ),
+                message: f"`{name}` only builds a value from its parameters, passed as they are: write `{literal_text(world, literal)}` where it is called (`fix` does it)",
+              ),
+            )
+          },
+          None => (),
+        }
+      }
+    }
   }
   for work in works {
     for name in (world.module_names.get(work.path) or { Dict {} }).keys() {
