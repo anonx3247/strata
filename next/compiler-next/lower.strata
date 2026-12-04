@@ -1673,6 +1673,7 @@ fn default_method(
   implemented: Key,
   name: String,
   subject: Expression,
+  trait_arguments: []Expression,
 ) -> String? {
   source := l.index.modules.get(module_text(implemented.module))?
   for candidate in source.definitions {
@@ -1686,7 +1687,7 @@ fn default_method(
                 Some(entry) => match entry {
                   TraitMethodEntry { home, has_body, .. } => {
                     if has_body {
-                      mut arguments := [subject]
+                      mut arguments := [subject] + trait_arguments
                       match layout_at(home) {
                         Some(layout) => {
                           while arguments.len() < layout.type_parameters.len() {
@@ -1807,11 +1808,24 @@ fn method_target(
           },
           None => {},
         },
-        None => {},
+        None => match default_method(
+          mut l,
+          implemented,
+          name,
+          subject,
+          trait_arguments: type_arguments(
+            substituted(bindings: found, type_: candidate.trait_),
+          ),
+        ) {
+          Some(routine) => {
+            return RoutineTarget { name: routine }
+          },
+          None => {},
+        },
       }
     }
   }
-  match default_method(mut l, implemented, name, subject) {
+  match default_method(mut l, implemented, name, subject, trait_arguments: []) {
     Some(routine) => {
       return RoutineTarget { name: routine }
     },

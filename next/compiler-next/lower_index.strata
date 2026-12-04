@@ -61,6 +61,7 @@ pub type Entry =
 /// An impl of a trait: the type it is for and its methods by name.
 pub type ImplEntry = {
   pub home: Home,
+  pub trait_: Expression,
   pub target: Expression,
   pub methods: Dict[String, Key],
 }
@@ -352,6 +353,7 @@ fn add_definition(
             mut known.push(
               ImplEntry {
                 home: Home { module: path, top: definition, method: 0 },
+                trait_: implemented,
                 target,
                 methods: by_name,
               },

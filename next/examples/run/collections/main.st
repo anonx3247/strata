@@ -36,6 +36,12 @@ fn main() {
   print_line(f"{values.len()} values, the last is {values[4]}")
   even := [v + 1 for v in values where v % 2 == 0]
   print_line(joined(even))
+  cubes := [n * n * n for n in 1..=3]
+  kept: Set[Int] = Set { 4, 5, 6 }
+  sizes: Dict[String, Int] = Dict { "s": 1, "m": 2 }
+  print_line(
+    f"{joined(cubes)}; {joined([n for n in kept where n > 4])}; {[name for (name, size) in sizes where size > 1]}; {[(x, y) for x in 0..2 for y in 0..2 where x != y]}",
+  )
   mut i := 0
   mut sum := 0
   while i < values.len() {
