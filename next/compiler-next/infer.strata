@@ -164,6 +164,10 @@ use written.{
   CoreOption,
   CoreList,
   CoreResult,
+  CoreRange,
+  CoreRangeInclusive,
+  CoreRangeTo,
+  CoreRangeFrom,
   WrittenParameter,
   WrittenFieldValue,
   WrittenFieldGiven,
@@ -247,7 +251,7 @@ use builtin_keys.{
   integer_type,
   is_number,
   operator_method,
-  range_function,
+  range_literal,
 }
 use types.{Solver, resolve, settled, has_variable, head, as_sum}
 use patterns.{
@@ -1269,6 +1273,26 @@ fn core_entry(state: State, item: CoreItem) -> Entry {
     CoreList => Entry { key: state.core.list, public: true, kind: TypeEntry },
     CoreResult => Entry {
       key: state.core.result,
+      public: true,
+      kind: TypeEntry,
+    },
+    CoreRange => Entry {
+      key: state.core.range_type,
+      public: true,
+      kind: TypeEntry,
+    },
+    CoreRangeInclusive => Entry {
+      key: state.core.range_inclusive_type,
+      public: true,
+      kind: TypeEntry,
+    },
+    CoreRangeTo => Entry {
+      key: state.core.range_to_type,
+      public: true,
+      kind: TypeEntry,
+    },
+    CoreRangeFrom => Entry {
+      key: state.core.range_from_type,
       public: true,
       kind: TypeEntry,
     },
@@ -2557,7 +2581,7 @@ fn member_arguments(
 }
 
 /// A function's type, its type parameters replaced by `arguments`.
-fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
+pub fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
   mut parameters: []FunctionParameter = []
   for parameter in info.parameters {
     mut parameters.push(
@@ -5419,8 +5443,8 @@ fn index_key(
   }
 }
 
-/// A written operator: a call of its trait's method, or of core's range
-/// function.
+/// A written operator: a call of its trait's method, or the record literal
+/// of one of core's range types.
 fn operation(
   mut state: State,
   position: Int,
@@ -5428,40 +5452,31 @@ fn operation(
   operands: []WrittenExpression,
   expected: Type?,
 ) -> Typed {
-  match range_function(core: state.core, operator) {
-    Some(function) => {
-      mut arguments: []WrittenArgument = []
+  match range_literal(operator) {
+    Some(literal) => {
+      mut fields: []WrittenFieldValue = []
+      mut place := 0
       for operand in operands {
-        mut arguments.push(
-          WrittenArgument {
+        mut fields.push(
+          WrittenFieldGiven {
             position: operand.position,
-            name: None,
-            mark: Unmarked,
-            spread: false,
+            name: literal.fields.get(place) or "",
             value: operand,
           },
         )
+        place += 1
       }
-      return match state.world.functions.get(function) {
-        Some(info) => {
-          instantiation := fresh_types(mut state, count: info.generics)
-          call_function(
-            mut state,
-            position,
-            info,
-            instantiation,
-            target: Static { definition: function, written_as: None },
-            receiver: None,
-            call_mark: Unmarked,
-            arguments,
-          )
-        },
-        None => refuse(
-          mut state,
+      return infer(
+        mut state,
+        written: written(
           position,
-          message: "core has no range function",
+          form: WrittenRecord {
+            named: written(position, form: WrittenCore { item: literal.item }),
+            fields,
+          },
         ),
-      }
+        expected,
+      )
     },
     None => (),
   }
