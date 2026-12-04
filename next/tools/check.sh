@@ -54,7 +54,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples invariants fuzz kernel tests integration storage}
+parts=${*:-check packages examples invariants fuzz verdicts kernel tests integration storage}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
@@ -107,6 +107,17 @@ fuzzed() {
   [ $? = 1 ] || { echo "verify did not exit with 1"; return 1; }
   grep -v '^  ' "$out/all.txt" > "$out/fuzzed.txt"
   diff -u "$root/next/examples/fuzz/cases/expected.txt" "$out/fuzzed.txt" || return 1
+}
+
+# verdicts FOLDER: `next verify` on a copy of the package, with no fuzzing and
+# no cache, prints the lines of its expected.txt, which ends with the exit code.
+verdicts() {
+  local name=$(basename "$1") out="$root/next/target/verify"
+  rm -rf "$out/$name" && mkdir -p "$out" && cp -R "$1" "$out/$name" || return 1
+  rm -f "$out/$name/expected.txt"
+  run 3000 300 "$next" verify "$out/$name" --core "$core" --std "$std" --no-fuzz --no-cache > "$out/$name.txt" 2>&1
+  echo "exit $?" >> "$out/$name.txt"
+  diff -u "$1/expected.txt" "$out/$name.txt" || return 1
 }
 
 # example FOLDER: builds the program through LLVM, runs it with its
@@ -368,6 +379,10 @@ for part in $parts; do
       step "fix writes constructors as literals" constructors ;;
     fuzz)
       step "fuzz" fuzzed ;;
+    verdicts)
+      for folder in "$root"/next/examples/verify/*/; do
+        step "verdicts of $(basename "$folder")" verdicts "${folder%/}"
+      done ;;
     kernel)
       step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
@@ -390,7 +405,7 @@ for part in $parts; do
       step "check refuses, fix and build reprint" canonical
       step "git merges module files as text" git_text
       step "git merges through merge-file" git_driver ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, kernel, tests, integration, storage)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage)"; exit 2 ;;
   esac
 done
 exit $failed

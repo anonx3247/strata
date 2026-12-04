@@ -561,7 +561,7 @@ primary      = literal | identifier | "self" | "Self" | "it" | hole
              | "return" [ expression ] | "break" { "break" } | "continue"
              | "comptime" postfix | "old" postfix | "await" postfix
              | spawn | "scope" block | select | race
-             | "arena" block | "frozen" expression "as" identifier block
+             | "arena" "(" identifier { "," identifier } [ "," ] ")" block | "frozen" "(" identifier { "," identifier } [ "," ] ")" block
              | "mock" type [ "with" ( "Ghost" | "Generated" ) ] ;
 literal      = number | string | raw_string | f_string | "true" | "false" ;
 tuple        = "(" ")" | "(" expression "," expression { "," expression } [ "," ] ")" ;
@@ -1023,8 +1023,9 @@ type Expression =
   | Select { arms: List[SelectArm] }
   | Race { arms: List[RaceArm] }
   // memory (section 10)
-  | Arena { body: Expression }
-  | Frozen { value: Expression, binding: Pattern, body: Expression }
+  // each input a variable read; a frozen block binds each name again, to the frozen value, with the binder `bindings[i]`
+  | Arena { inputs: List[Expression], body: Expression }
+  | Frozen { inputs: List[Expression], bindings: List[Pattern], body: Expression }
   // `move x`, giving an `Owned` value away (section 10.7, to try)
   | Move { value: Expression }
   // the value a refinement, an ensures or a where-arm is about
@@ -1617,7 +1618,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | a `Binding` in an `Is` pattern | what follows it in an `And` chain or an `Implies` it starts, and the `then` of an `If` (or the body of a `While`) whose condition is the `Is` or an `And` chain holding it: `if a && x is Some(v) { v }` binds `v` |
 | `it` (an `It` node) | a refinement's predicate, an `ensures`, an arm's `where` with no pattern |
 | `name` in `match e as name` | the match's arms, their conditions and bodies |
-| the `Binding` of `frozen e as name` | the frozen block's body |
+| each `Binding` of `frozen (a, b)` | the frozen block's body |
 
 ### 5.5 Visibility
 
@@ -2691,37 +2692,38 @@ How values are held in memory. None of it changes what a program computes (secti
 
 ```strata
 for req in requests {
-  arena {
-    if req.bad { continue }
-    served += 1
-    respond(req)
+  page := arena (req, routes) {
+    rows := parse(req.body)
+    render(routes, rows)
   }
+  respond(page)
 }
 ```
 
-- `arena { body }` runs its body with everything it makes going into one region, freed all at once when the body ends.
-- **In:** a value from outside used inside isn't copied. An arena's block that points to an outside block holds one count of it, as any block does, and gives it back when the arena block is released.
-- **An arena belongs to one task.** Work it spawns or awaits isn't in it: an awaited result is copied in. std's request handlers run the handler in a task of its own, with the request's arena in that task.
-- **Out:** a value leaves an arena only by copy: its result, a value it returns, and every value stored into a place outside it (an outer variable, an element or field of one, a `Shared` made outside). Each outer variable or `Shared` the arena changed is copied out once, at the arena's end, and held once more by the arena while it runs; so an update the compiler proves in place outside an arena isn't in place for those variables inside it. Nothing outside an arena ever points into it.
-- **Changes to outer values are safe.** A `mut` update makes the variable hold a new value; it never changes a value someone else holds. No other task can reach these values (section 10.5), and code outside the arena doesn't run while its body does.
-- **Counting is unchanged.** Inside an arena, blocks are counted and released as anywhere else, so updates in place still work and a block released inside it can be used again. The arena only frees its region at once when it ends, which holds nothing by then; it saves allocation, not counting (user, 2026-12-04: skipping releases inside an arena would make every block look shared and stop updates in place).
-- `break`, `continue` and `return` leave an arena as they leave any block, and `mut` variables from outside may be assigned inside it.
-- **When to use one.** An arena pays for a unit of work that makes many short-lived values, keeps few, and repeats: one request, one definition compiled, one frame. A large result is built in a list made before the arena, so each element is made outside and only the work in between is freed. An arena isn't for a whole long-lived task, whose memory would then grow until it ends. std's request handlers run each request's handler in an arena, so most programs get it without writing one. Arenas are never added implicitly.
+An arena is sealed (user, 2026-12-04): it names what it reads, writes nothing outside, counts nothing inside, and gives back one value.
+
+- `arena (a, b, …) { body }` runs its body with everything it makes going into one region of its own, freed all at once when the body ends. Its value is the body's.
+- **In:** the body sees only the variables named in its parentheses, read-only, and constants and functions. They aren't copied: the caller holds them for the whole body, and no code outside runs while it does, so the arena's blocks point to them without counting them.
+- **Nothing out but the result.** The body can't assign an outer variable, change a `Shared`, send on a channel, or `spawn` a task that outlives it; `return`, `break` and `continue` can't leave it. The checker refuses each, naming it. The body's value is copied deep into the task's heap when the arena ends, so nothing outside ever points into it.
+- **No counting inside.** Blocks made in an arena are never copied as counts or released: there is no `Dup` or `Drop` of them. The region is freed in one step at the end.
+- **Updates in place** go by a bit per block, set when the block is made and cleared when a second place takes it: a block whose bit is set is changed in place, any other is copied first. So a list built by `push` in a loop grows in place. (A later version proves held-once statically, as outside arenas.)
+- **An arena belongs to one task.** Work it awaits is copied in.
+- **When to use one.** An arena pays for a unit of work that reads its inputs, makes many short-lived values, and gives back one result: one request, one definition compiled, one frame. It isn't for a long-lived task, whose memory would grow until the arena ends. std's request handlers run each request's handler in an arena. Arenas are never added implicitly.
 
 ### 10.4 Frozen values
 
 ```strata
-frozen routes as shared {
+frozen (routes) {
   scope {
-    for connection in connections { spawn serve(connection, shared) }
+    for connection in connections { spawn serve(connection, routes) }
   }
 }
 ```
 
 - **When to use one.** Many tasks read one large value that doesn't change: a server's routes and settings, a search index queried by several workers, a game's static map. Small values, values one task uses, and data that changes (an actor's) don't need it. A frozen value lives as long as its block: a snapshot published again and again (an actor's state for readers) needs another form, to settle with the memory trial.
-- `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's structure and size.
-- Blocks of a frozen region are never counted. Any task may read `name`: a `spawn` captures it, and a channel sends it, without a copy.
-- `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
+- `frozen (a, b, …) { body }` copies the value of each variable named once into a frozen region, and inside the body each name is its frozen value (user, 2026-12-04: one form, as `arena`'s; an expression is bound to a name first, which costs nothing since freezing copies). A block reached twice while copying is copied once, so a frozen value has the original's structure and size.
+- Blocks of a frozen region are never counted. Any task may read a frozen name: a `spawn` captures it, and a channel sends it, without a copy.
+- A frozen name can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
 - A value holding a channel end or a task handle can't be frozen.
 - A frozen region's blocks reach only frozen and static blocks.
 
@@ -2792,10 +2794,15 @@ law frozen_closed(run: Run, b: Block where is_frozen(it), c: Block, at: Time)
   requires points_to(run, b, c, at)
   holds is_frozen(c) || is_static(c)
 
-// an arena ends holding nothing: every block made in it was released, or copied out
-law arena_ends_empty(run: Run, a: ArenaId, at: Time)
-  requires ends(run, a, at)
-  holds live_in(run, a, at) == 0
+// an arena's body writes no place outside it
+law arena_sealed(run: Run, a: ArenaId, p: Place, at: Time)
+  requires during(run, a, at) && !inside_place(run, p, a)
+  holds unchanged(run, p, at)
+
+// no block made in an arena is counted
+law arena_counts_nothing(run: Run, a: ArenaId, b: Block, at: Time)
+  requires inside(run, b, a)
+  holds count_operations(run, b, at) == 0
 
 // a Weak never keeps a value alive: its link reads 0 once the Shared's block is freed
 law weak_never_keeps(run: Run, w: WeakLink, at: Time)
