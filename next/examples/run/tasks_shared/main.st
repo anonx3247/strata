@@ -1,4 +1,4 @@
-//! Captures shared by the scope (SPEC.md 10.5): four tasks read one list of 100000 numbers and one record that holds texts, and no task gets a copy. The scope's own task goes on using the values meanwhile: a change makes its variable hold a new value, and the tasks still read the one they were given.
+//! Captures shared by the scope (SPEC.md 10.5): four tasks read one list of 100000 numbers and two a record that holds texts, both bound before the scope, and no task gets a copy; a value bound inside the scope is copied. The scope's own task goes on using the values meanwhile: a change makes its variable hold a new value, and the tasks still read the one they were given.
 
 use std.io.Console
 
@@ -26,11 +26,17 @@ fn main(cap console: Console) {
   settings := Settings { name: "task", words: ["shared", "by", "the", "scope"] }
   shared := numbers
   totals := scope {
-    tasks := [0, 1, 2, 3].map(from -> spawn sum(shared, from))
-    labels := [1, 2].map(number -> spawn described(settings, number))
+    mut tasks: List[Task[Int]] = []
+    for from in [0, 1, 2, 3] {
+      mut tasks.push(spawn sum(shared, from))
+    }
+    first := spawn described(settings, number: 1)
+    second := spawn described(settings, number: 2)
     mut numbers.push(1000000)
-    texts := await labels
-    console.print(f"{texts[0]}; {texts[1]}")
+    inside := [7, 8, 9]
+    copied := spawn sum(inside, from: 0)
+    console.print(f"{await first}; {await second}")
+    console.print(f"a list made inside the scope is copied for its task: {await copied}")
     await tasks
   }
   console.print(f"four tasks summed {len(shared)} numbers: {totals[0] + totals[1] + totals[2] + totals[3]}")
