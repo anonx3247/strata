@@ -46,6 +46,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).
 - **Under a seed** an `OwnThread` task runs on the one carrier. `next test` sets no seed: `STRATA_SEED` does.
 - **A stall's place** (`--stalls`) is the routine running when the stall ended, not the calls when it was first seen, and has no spawn site.
+- **A frozen value that leaves its block** (10.4): the checker refuses the name as the block's value, returned, kept by a task that outlives the block, and assigned to a variable bound outside; what it can't see by the words (a part given back by a function the frozen value was passed to) is copied out at the block's end, the region's blocks with it, as the lab does. The result is always copied whole, whether it holds a frozen block or not.
 - **A task's record** is freed by its scope's task or by its carrier, whichever lets go last; its stack by its own carrier.
 - **`for` over an iterator**: a receiver is lowered, any other `Iterator` is not. `await` takes a task, a list of tasks, and a tuple of those.
 - **A value let go of at the end of its basic block**: a sender a `spawn` took closes in the spawner right after the `spawn`; another temporary that holds an end keeps it open to the end of its block.

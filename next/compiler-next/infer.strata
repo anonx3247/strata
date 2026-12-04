@@ -7179,6 +7179,7 @@ fn assignment(
         )
       }
       stored_outside(mut state, position, binding)
+      frozen_stored_outside(mut state, target: binding, value)
     },
     None => report(
       mut state,
@@ -8595,7 +8596,8 @@ fn frozen_block(
   value_ := infer(mut state, written: value, expected: None)
   if type_holds(state, declared: value_.type_, key: state.core.sender)
     || type_holds(state, declared: value_.type_, key: state.core.receiver)
-    || type_holds(state, declared: value_.type_, key: state.core.task) {
+    || type_holds(state, declared: value_.type_, key: state.core.task)
+    || type_holds(state, declared: value_.type_, key: state.core.reply) {
     report(
       mut state,
       position: value.position,
@@ -9382,6 +9384,33 @@ fn loop_closed(
       },
       _ => (),
     }
+  }
+}
+
+/// A frozen value can't be stored in a variable bound outside its `frozen` block (SPEC.md 10.4).
+fn frozen_stored_outside(
+  mut state: State,
+  target: LocalBinding,
+  value: WrittenExpression,
+) {
+  mut after_target := false
+  mut leaving: []String = []
+  for binding in state.locals {
+    if binding.binder == target.binder {
+      after_target = true
+    } else if after_target
+      && !binding.narrowing
+      && state.frozen_names.any(name -> name.binder == binding.binder)
+      && carries(written: value, name: binding.name) {
+      mut leaving.push(binding.name)
+    }
+  }
+  for name in leaving {
+    report(
+      mut state,
+      position: value.position,
+      message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be stored in `{target.name}`, made outside the block",
+    )
   }
 }
 
