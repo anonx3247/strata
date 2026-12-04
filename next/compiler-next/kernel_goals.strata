@@ -1,6 +1,6 @@
 //! The kernel's tests: the classic goals proven, false statements refused by every step, and the kernel's laws tried on examples. It prints one line per goal and returns how many went wrong.
 
-use core.interim.print_line
+use failures.none_failed
 use kernel_core.{
   Sort,
   Variable,
@@ -117,59 +117,49 @@ fn rewriting_by(_laws: []String) -> Step {
   Simplify { laws: [Name(name) for name in _laws], once_only: false }
 }
 
-/// Proves the law and prints its line; the library is unchanged, and the failure printed, when the proof fails.
+/// The library with the law proven; when the proof fails, the library unchanged and the failure noted.
 fn law_added(
   library: Library,
   name: String,
   statement: NamedTerm,
   steps: []Step,
-  mut failures: Int,
+  mut failures: []String,
 ) -> Library {
   match proven(library, name, statement, steps) {
     Ok(result) => {
-      print_line(f"proven   {name}")
       result.0
     },
     Err(error) => {
-      print_line(
-        f"FAILED   {name}: {error.step}: {error.reason}; goal: {error.goal}",
+      mut failures.push(
+        f"{name}: {error.step}: {error.reason}; goal: {error.goal}",
       )
-      failures += 1
       library
     },
   }
 }
 
-/// Tries a proof that must fail, and prints its line.
+/// Tries a proof that must fail: one that succeeds is noted as a failure.
 fn law_refused(
   library: Library,
   name: String,
   statement: NamedTerm,
   steps: []Step,
-  mut failures: Int,
+  mut failures: []String,
 ) {
   match proven(library, name, statement, steps) {
-    Ok(_) => {
-      print_line(f"FAILED   {name}: a false statement was proven")
-      failures += 1
-    },
-    Err(error) => {
-      print_line(f"refused  {name}: {error.step}")
-    },
+    Ok(_) => mut failures.push(f"{name}: a false statement was proven"),
+    Err(_) => (),
   }
 }
 
-fn expected(name: String, holds_: Bool, mut failures: Int) {
-  if holds_ {
-    print_line(f"holds    {name}")
-  } else {
-    print_line(f"FAILED   {name}")
-    failures += 1
+fn expected(name: String, holds_: Bool, mut failures: []String) {
+  if !holds_ {
+    mut failures.push(f"{name}: it does not hold")
   }
 }
 
 /// The laws about natural numbers: `a + 0 == a`, and addition is commutative, by induction.
-fn natural_laws(library: Library, mut failures: Int) -> Library {
+fn natural_laws(library: Library, mut failures: []String) -> Library {
   a := Name("a")
   b := Name("b")
   by_cases := [
@@ -252,7 +242,7 @@ fn natural_laws(library: Library, mut failures: Int) -> Library {
 }
 
 /// The laws about lists: `append` is associative, and the length of an `append` is the sum of the lengths.
-fn list_laws(library: Library, mut failures: Int) -> Library {
+fn list_laws(library: Library, mut failures: []String) -> Library {
   item := Name("item")
   items := call(function: "List", arguments: [item])
   xs := Name("xs")
@@ -344,7 +334,7 @@ fn list_laws(library: Library, mut failures: Int) -> Library {
 }
 
 /// The other steps: a fact as the last line, a lemma, a chain, a witness, an assumed condition, unfolding.
-fn step_laws(library: Library, mut failures: Int) -> Library {
+fn step_laws(library: Library, mut failures: []String) -> Library {
   a := Name("a")
   b := Name("b")
   two := next(next(Name("zero")))
@@ -528,7 +518,7 @@ fn at_most(left, right: NamedTerm) -> NamedTerm {
 }
 
 /// Linear integer arithmetic: equalities by normal forms, inequalities from hypotheses, and false statements refused.
-fn integer_laws(library: Library, mut failures: Int) -> Library {
+fn integer_laws(library: Library, mut failures: []String) -> Library {
   integer: NamedTerm = Name("Integer")
   a := Name("a")
   b := Name("b")
@@ -734,7 +724,7 @@ fn n_of() -> NamedTerm {
 }
 
 /// A false statement about natural numbers, `a + 0 == successor(a)`: every step fails to prove it, and the kernel refuses a forged proof.
-fn false_statements(library: Library, mut failures: Int) {
+fn false_statements(library: Library, mut failures: []String) {
   a := Name("a")
   statement := for_all(
     binders: [("a", natural())],
@@ -927,7 +917,7 @@ fn false_statements(library: Library, mut failures: Int) {
 }
 
 /// What `kernel_core` must refuse whoever asks.
-fn kernel_refusals(library: Library, mut failures: Int) {
+fn kernel_refusals(library: Library, mut failures: []String) {
   environment := library.environment
   expected(
     name: "Type is not of type Type",
@@ -1050,7 +1040,7 @@ fn every_axiom() -> []IntegerAxiom {
 }
 
 /// The laws `kernel_core` states, tried on examples.
-fn kernel_laws(library: Library, mut failures: Int) {
+fn kernel_laws(library: Library, mut failures: []String) {
   environment := library.environment
   expected(
     name: "axioms_are_statements, for each axiom",
@@ -1212,14 +1202,11 @@ fn kernel_laws(library: Library, mut failures: Int) {
   )
 }
 
-/// How many goals went wrong, over the whole program.
-pub fn failures_of_all() -> Int {
-  mut failures := 0
+/// The goals that went wrong, over the whole program.
+pub fn failures_of_all() -> []String {
+  mut failures: []String = []
   match full_library() {
     Ok(base) => {
-      print_line(
-        f"base library: {constant_count(base.environment)} constants, {inductive_count(base.environment)} inductive types",
-      )
       naturals := natural_laws(library: base, mut failures)
       lists := list_laws(library: naturals, mut failures)
       stepped := step_laws(library: lists, mut failures)
@@ -1230,10 +1217,9 @@ pub fn failures_of_all() -> Int {
       kernel_laws(library, mut failures)
     },
     Err(error) => {
-      print_line(
-        f"FAILED   base library: {error.step}: {error.reason} ({error.goal})",
+      mut failures.push(
+        f"base library: {error.step}: {error.reason} ({error.goal})",
       )
-      failures += 1
     },
   }
   failures
@@ -1241,11 +1227,11 @@ pub fn failures_of_all() -> Int {
 
 /// Every goal is proven, every false statement refused, and every law holds on its examples.
 test kernel_goals {
-  assert failures_of_all() == 0
+  none_failed(failures_of_all())
 }
 
 /// The integers' recursor: a function defined by it computes on a literal, a fact about it is proven by induction with its step equation, and it takes no false proof that a number is not negative.
-fn recursor_laws(library: Library, mut failures: Int) -> Library {
+fn recursor_laws(library: Library, mut failures: []String) -> Library {
   integer: NamedTerm = Name("Integer")
   n := Name("n")
   k := Name("k")
@@ -1272,8 +1258,7 @@ fn recursor_laws(library: Library, mut failures: Int) -> Library {
   ) {
     Ok(defined) => defined,
     Err(error) => {
-      print_line(f"FAILED   Integer.triangle: {error.step}: {error.reason}")
-      failures += 1
+      mut failures.push(f"Integer.triangle: {error.step}: {error.reason}")
       return library
     },
   }
@@ -1387,14 +1372,12 @@ fn recursor_laws(library: Library, mut failures: Int) -> Library {
     ),
   ) {
     Ok(defined) => {
-      print_line("proven   Integer.triangle_not_negative")
       library_ = defined
     },
     Err(error) => {
-      print_line(
-        f"FAILED   Integer.triangle_not_negative: {error.step}: {error.reason}",
+      mut failures.push(
+        f"Integer.triangle_not_negative: {error.step}: {error.reason}",
       )
-      failures += 1
     },
   }
   law_refused(

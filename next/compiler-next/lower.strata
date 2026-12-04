@@ -1362,6 +1362,47 @@ fn capability_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
   constant(b: mut f.builder, value: 0)
 }
 
+/// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
+fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
+  asked := match head_key(type_) {
+    Some(key) => key_text(key),
+    None => "",
+  }
+  files := match l.index.named.get("std:fs.Files") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  clock := match l.index.named.get("std:time.Clock") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  if asked == files {
+    _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
+    return capability_value(mut l, mut f, type_)
+  }
+  if asked == clock {
+    for candidate in l.index.impls.get(asked) or [] {
+      match head_key(candidate.target) {
+        Some(target) => {
+          if name_of(index: l.index, key: target) == "VirtualClock" {
+            for tag in tags_of(index: l.index, type_: candidate.target) {
+              _ := foreign_call(
+                mut l,
+                mut f,
+                symbol: "strata_time_virtual",
+                arguments: [],
+              )
+              return constant(b: mut f.builder, value: tag)
+            }
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  constant(b: mut f.builder, value: mock_tag())
+}
+
 /// `<` of a type as the routine of a function value: it takes the closure's block and the two values.
 fn lower_less_instance(
   mut l: Lowering,
@@ -7268,7 +7309,7 @@ pub type LoweredTest = {
 /// A program of tests, and the tests in the order of their positions.
 pub type TestProgram = { pub program: Program, pub tests: []LoweredTest }
 
-/// The tests of the last package whose names hold `filter`, as a program: given a test's position as its first argument, it runs that test and exits with 0. A failed `assert` panics, so the run ends with another code. A plain test's capabilities are do-nothing mocks; an `integration test`'s are the real ones, and it is among the tests only with `integration_`.
+/// The tests of the last package whose names hold `filter`, as a program: given a test's position as its first argument, it runs that test and exits with 0. A failed `assert` panics, so the run ends with another code. A plain test's capabilities are those of `test_capability`; an `integration test`'s are the real ones, and it is among the tests only with `integration_`.
 pub fn lower_tests(
   packages: []Package,
   filter: String,
@@ -7414,7 +7455,7 @@ pub fn lower_tests(
       if real.get(position) or false {
         mut mocks.push(capability_value(mut l, mut f, type_: asked))
       } else {
-        mut mocks.push(constant(b: mut f.builder, value: mock_tag()))
+        mut mocks.push(test_capability(mut l, mut f, type_: asked))
       }
     }
     _ := word(
@@ -7504,62 +7545,6 @@ fn checks_on_entry(l: Lowering, interface: Interface) -> Bool {
     || interface.contracts.any(
       contract -> contract.form is Requires && !contract.assumed_,
     )
-}
-
-/// The part of the type `actual` that stands where the type `declared` says `Self`.
-fn self_within(declared, actual: Expression) -> Expression? {
-  match declared.form {
-    SelfType => actual,
-    Refinement { base, .. } => self_within(declared: base, actual),
-    TypeApplication { arguments: wanted, .. } => match actual.form {
-      TypeApplication { arguments: given, .. } => {
-        mut position := 0
-        for part in wanted {
-          match given.get(position) {
-            Some(found) => match self_within(declared: part, actual: found) {
-              Some(subject) => {
-                return subject
-              },
-              None => {},
-            },
-            None => {},
-          }
-          position += 1
-        }
-        None
-      },
-      _ => None,
-    },
-    _ => None,
-  }
-}
-
-/// The type a trait's method is called for: its receiver's, or, for a method that takes none, the type the call's result has where the method's result says `Self`.
-fn method_subject(
-  l: Lowering,
-  home: Home,
-  expression: Expression,
-  arguments: []Argument,
-) -> Expression {
-  match interface_at(home) {
-    Some(interface) => {
-      takes_self := match interface.parameters.get(0) {
-        Some(first) => first.type_.form is SelfType,
-        None => false,
-      }
-      if !takes_self {
-        return self_within(
-          declared: interface.result,
-          actual: concrete(l, type_: expression.type_),
-        ) or unknown_type()
-      }
-    },
-    None => {},
-  }
-  match arguments.get(0) {
-    Some(first) => concrete(l, type_: first.value.type_),
-    None => unknown_type(),
-  }
 }
 
 /// The arguments of a call of a trait's method, at `home`: a place given for a `mut` parameter is passed as its address, read where the call is; the others as `lower_operands` keeps them.
@@ -7675,6 +7660,62 @@ fn changes_variables(l: Lowering, node: Node) -> Bool {
     }
   }
   false
+}
+
+/// The part of the type `actual` that stands where the type `declared` says `Self`.
+fn self_within(declared, actual: Expression) -> Expression? {
+  match declared.form {
+    SelfType => actual,
+    Refinement { base, .. } => self_within(declared: base, actual),
+    TypeApplication { arguments: wanted, .. } => match actual.form {
+      TypeApplication { arguments: given, .. } => {
+        mut position := 0
+        for part in wanted {
+          match given.get(position) {
+            Some(found) => match self_within(declared: part, actual: found) {
+              Some(subject) => {
+                return subject
+              },
+              None => {},
+            },
+            None => {},
+          }
+          position += 1
+        }
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The type a trait's method is called for: its receiver's, or, for a method that takes none, the type the call's result has where the method's result says `Self`.
+fn method_subject(
+  l: Lowering,
+  home: Home,
+  expression: Expression,
+  arguments: []Argument,
+) -> Expression {
+  match interface_at(home) {
+    Some(interface) => {
+      takes_self := match interface.parameters.get(0) {
+        Some(first) => first.type_.form is SelfType,
+        None => false,
+      }
+      if !takes_self {
+        return self_within(
+          declared: interface.result,
+          actual: concrete(l, type_: expression.type_),
+        ) or unknown_type()
+      }
+    },
+    None => {},
+  }
+  match arguments.get(0) {
+    Some(first) => concrete(l, type_: first.value.type_),
+    None => unknown_type(),
+  }
 }
 
 /// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
