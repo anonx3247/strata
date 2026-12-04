@@ -7,19 +7,23 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 guard=/Users/neosapien/dev/strata/.claude/guard.sh
+# guarded CAP_MB SECONDS COMMAND…: through the guard where there is one
+guarded() { if [ -x "$guard" ]; then "$guard" "$@"; else shift 2; "$@"; fi; }
 out="${TMPDIR:-/tmp}/strata-tasks-test"
 mkdir -p "$out"
 # Apple's clang gives sanitized programs that hang at start on this macOS: LLVM's is used when there is one
-cc=clang
+cc=${CC:-clang}
 sysroot=""
-for candidate in /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang; do [ -x "$candidate" ] && cc=$candidate && break; done
-[ "$cc" != clang ] && command -v xcrun > /dev/null && sysroot="-isysroot $(xcrun --show-sdk-path)"
+if [ -z "${CC:-}" ]; then
+  for candidate in /opt/homebrew/opt/llvm/bin/clang /usr/local/opt/llvm/bin/clang; do [ -x "$candidate" ] && cc=$candidate && break; done
+  [ "$cc" != clang ] && command -v xcrun > /dev/null && sysroot="-isysroot $(xcrun --show-sdk-path)"
+fi
 parts="${*:-plain asan tsan seeds}"
 failed=0
 
 build() {  # build NAME FLAGS…
   local name=$1; shift
-  "$cc" $sysroot -O1 -g -Wall -Wextra -Wno-unused-function -Wno-infinite-recursion -include stdarg.h "$@" "$here/tasks_test.c" -o "$out/$name" -lpthread || { echo "build $name failed"; exit 1; }
+  "$cc" $sysroot -O1 -g -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-function -Wno-infinite-recursion -include stdarg.h "$@" "$here/tasks_test.c" -o "$out/$name" -lpthread || { echo "build $name failed"; exit 1; }
 }
 
 tests=$(cd "$here/expected" && ls | sed 's/\.txt$//')
@@ -27,7 +31,7 @@ tests=$(cd "$here/expected" && ls | sed 's/\.txt$//')
 # check NAME BINARY TEST [ENV…]: runs the test and compares its output
 check() {
   local label=$1 binary=$2 test=$3; shift 3
-  env "$@" "$guard" 3000 120 "$out/$binary" "$test" > "$out/$label.out" 2> "$out/$label.err"
+  (for setting in "$@"; do export "$setting"; done; guarded 3000 120 "$out/$binary" "$test") > "$out/$label.out" 2> "$out/$label.err"
   local code=$?
   if [ $code -ne 0 ] || ! diff -q "$here/expected/$test.txt" "$out/$label.out" > /dev/null || grep -q -E "ERROR: |WARNING: ThreadSanitizer|runtime error" "$out/$label.err"; then
     echo "FAIL $label (exit $code)"; head -20 "$out/$label.err"; diff "$here/expected/$test.txt" "$out/$label.out" | head -5
@@ -38,7 +42,7 @@ check() {
 # check_panic LABEL BINARY TEST TEXT…: the test ends with exit 3 and each text on standard error
 check_panic() {
   local label=$1 binary=$2 test=$3; shift 3
-  "$guard" 3000 60 "$out/$binary" "$test" > "$out/$label.out" 2> "$out/$label.err"
+  guarded 3000 60 "$out/$binary" "$test" > "$out/$label.out" 2> "$out/$label.err"
   local code=$?
   local ok=1
   [ $code -eq 3 ] || ok=0
@@ -87,7 +91,7 @@ for part in $parts; do
     seeds) seeds ;;
     measure)
       build test-plain -O2
-      for test in spawn_cost ping_pong many; do MEASURE=1 STRATA_CARRIERS=4 "$guard" 4000 120 "$out/test-plain" "$test" 2>&1 >/dev/null | grep measure; done ;;
+      for test in spawn_cost ping_pong many; do MEASURE=1 STRATA_CARRIERS=4 guarded 4000 120 "$out/test-plain" "$test" 2>&1 >/dev/null | grep measure; done ;;
   esac
 done
 [ $failed -eq 0 ] && echo "all passed"

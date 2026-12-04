@@ -1546,7 +1546,9 @@ fn show_value(mut l: Lowering, mut f: Frame, subject: Expression) -> Int {
     operation: FunctionAddress { function: show },
   )
   none := constant(b: mut f.builder, value: 0)
-  make_block(mut l, mut f, tag: 0, values: [address, none, none])
+  made := make_block(mut l, mut f, tag: 0, values: [address, none, none])
+  set_kind(b: mut f.builder, value: made, kind: closure_kind(mut l))
+  made
 }
 
 /// The `Debug` text of one of core's collections, as its literal: core's function for it, given how to show its elements. `None` for any other type.
@@ -1603,14 +1605,12 @@ fn lower_text_instance(
   mut f := new_frame(name: instance.name, parameters: 1)
   mut f.builder.result_kind = leaf_kind(mut l)
   set_kind(b: mut f.builder, value: 0, kind: kind_of(mut l, given: subject))
-  if debug {
-    match collection_text(mut l, mut f, subject) {
-      Some(shown) => {
-        finish_frame(mut l, mut f, value: shown)
-        return return_frame(mut l, mut f)
-      },
-      None => {},
-    }
+  match collection_text(mut l, mut f, subject) {
+    Some(shown) => {
+      finish_frame(mut l, mut f, value: shown)
+      return return_frame(mut l, mut f)
+    },
+    None => {},
   }
   empty := text_address(mut l, mut f, text: "")
   total := kept(mut f, value: empty)
@@ -4538,13 +4538,7 @@ fn lower_call(
           }
         },
         TraitMethodEntry { implemented, name, home, .. } => {
-          mut subject := unknown_type()
-          match arguments.get(0) {
-            Some(first) => {
-              subject = concrete(l, type_: first.value.type_)
-            },
-            None => {},
-          }
+          subject := method_subject(l, home, expression, arguments)
           values := lower_method_arguments(mut l, mut f, home, arguments)
           call_method(mut l, mut f, implemented, name, subject, values)
         },
@@ -7630,4 +7624,60 @@ fn changes_variables(l: Lowering, node: Node) -> Bool {
     }
   }
   false
+}
+
+/// The part of the type `actual` that stands where the type `declared` says `Self`.
+fn self_within(declared, actual: Expression) -> Expression? {
+  match declared.form {
+    SelfType => actual,
+    Refinement { base, .. } => self_within(declared: base, actual),
+    TypeApplication { arguments: wanted, .. } => match actual.form {
+      TypeApplication { arguments: given, .. } => {
+        mut position := 0
+        for part in wanted {
+          match given.get(position) {
+            Some(found) => match self_within(declared: part, actual: found) {
+              Some(subject) => {
+                return subject
+              },
+              None => {},
+            },
+            None => {},
+          }
+          position += 1
+        }
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The type a trait's method is called for: its receiver's, or, for a method that takes none, the type the call's result has where the method's result says `Self`.
+fn method_subject(
+  l: Lowering,
+  home: Home,
+  expression: Expression,
+  arguments: []Argument,
+) -> Expression {
+  match interface_at(home) {
+    Some(interface) => {
+      takes_self := match interface.parameters.get(0) {
+        Some(first) => first.type_.form is SelfType,
+        None => false,
+      }
+      if !takes_self {
+        return self_within(
+          declared: interface.result,
+          actual: concrete(l, type_: expression.type_),
+        ) or unknown_type()
+      }
+    },
+    None => {},
+  }
+  match arguments.get(0) {
+    Some(first) => concrete(l, type_: first.value.type_),
+    None => unknown_type(),
+  }
 }
