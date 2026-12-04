@@ -7,6 +7,7 @@ use token.{
   Keyword,
   WildcardToken,
   HoleToken,
+  ConflictToken,
   IntegerToken,
   DecimalToken,
   StringToken,
@@ -241,6 +242,27 @@ pub fn unexpected(p: Parser, expected: String) -> ParseError {
   }
 }
 
+/// Whether the current token is a conflict marker of these seven
+/// characters.
+pub fn at_conflict(p: Parser, marker: String) -> Bool {
+  peek(p).kind == ConflictToken(marker)
+}
+
+/// Whether the current token is any conflict marker.
+pub fn at_any_conflict(_p: Parser) -> Bool {
+  peek(_p).kind is ConflictToken(_)
+}
+
+/// Passes the conflict marker of these seven characters and the end of its
+/// line.
+pub fn pass_conflict(mut p: Parser, marker: String) -> () ! ParseError {
+  if !at_conflict(p, marker) {
+    return unexpected(p, expected: f"the conflict marker `{marker}`")
+  }
+  advance(mut p)
+  skip_newlines(mut p)
+}
+
 /// What a token is, for a message.
 pub fn describe(_kind: TokenKind) -> String {
   match _kind {
@@ -248,6 +270,7 @@ pub fn describe(_kind: TokenKind) -> String {
     Keyword(word) => f"the keyword `{word}`",
     WildcardToken => "`_`",
     HoleToken(name) => f"the hole `?{name}`",
+    ConflictToken(marker) => f"the conflict marker `{marker}`",
     IntegerToken(_) => "a number",
     DecimalToken { .. } => "a number",
     StringToken(_) => "a string",

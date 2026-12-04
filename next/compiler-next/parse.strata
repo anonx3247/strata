@@ -1,6 +1,9 @@
 //! The parser: SPEC.md section 2. It reads a module's tokens into the written tree, with every sugar already its core form.
 
 use parse_cursor.{
+  at_conflict,
+  at_any_conflict,
+  pass_conflict,
   Parser,
   start,
   peek,
@@ -138,6 +141,25 @@ pub fn parse_module(_tokens: []Token) -> WrittenModule ! ParseError {
       Some(earlier) => mut definitions.push(earlier),
       None => (),
     }
+    if at_conflict(p, marker: "<<<<<<<") {
+      // the module reads as ours: theirs and the base are read and left out
+      advance(mut p)
+      last = None
+      for definition in parse_conflict_definitions(mut p)! {
+        mut definitions.push(definition)
+      }
+      if at_conflict(p, marker: "|||||||") {
+        advance(mut p)
+        _ := parse_conflict_definitions(mut p)!
+      }
+      pass_conflict(mut p, marker: "=======")!
+      _ := parse_conflict_definitions(mut p)!
+      if !at_conflict(p, marker: ">>>>>>>") {
+        return unexpected(p, expected: "the conflict marker `>>>>>>>`")
+      }
+      advance(mut p)
+      continue
+    }
     last = Some(parse_definition(mut p)!)
     end_of_line(p, what: "the end of the definition")!
   }
@@ -154,6 +176,22 @@ pub fn parse_module(_tokens: []Token) -> WrittenModule ! ParseError {
     },
   }
   WrittenModule { doc, imports, definitions }
+}
+
+/// The definitions of one side of a conflict, up to the next marker.
+fn parse_conflict_definitions(
+  mut _p: Parser,
+) -> []WrittenDefinition ! ParseError {
+  mut definitions: []WrittenDefinition = []
+  loop {
+    skip_newlines(mut _p)
+    if at_any_conflict(_p) || at_end(_p) {
+      break
+    }
+    mut definitions.push(parse_definition(mut _p)!)
+    end_of_line(p: _p, what: "the end of the definition")!
+  }
+  definitions
 }
 
 /// `use a.b`, `use a.b as c`, `use a.b.{x, y as z}`.
