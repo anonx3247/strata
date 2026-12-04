@@ -213,8 +213,7 @@ law positive_product(a, b: Int)
 
 /// An `assert` with a written proof, about the parameters: the kernel proves it.
 fn spread(low, high: Int) -> Int
-  requires high >= low
-{
+  requires high >= low {
   assert high - low >= 0 by arithmetic
   high - low
 }
