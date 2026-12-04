@@ -212,6 +212,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 - [ ] **An assertion's message shows a record update lowered.** `p == Point { y: 3, x: p.x }` for `Point { ..p, y: 3 }`: `desugar.records_lowered` runs before codegen prints the expression (case `codegen-programs-4` blessed).
   Where: desugar.records_lowered, codegen (assertion messages). Source: REBUILD.md, "The format trials as recorded in the lab" (found, not fixed). Confidence: confirmed (`assertion failed: p == Point { y: 3, x: p.x }`, checker-codegen-leftovers PR).
 
+- **A match on a distinct value's `.value` gives invalid LLVM IR** (found 2026-11-30 on #780): `match v.value { Int => v.value, … }` where `v` is a `distinct` union. Binding the value to a local first works around it.
+- **A record update of another module's sum member doesn't compile** (found 2026-11-30 on #782, also on main): `{ ..c, r: c.r + 1 }` where `c` is a member record of a sum from another module checks, but codegen says "not compiled yet: the constructor ``".
+
 ## Runtime and core
 
 - [ ] **A connect to 127.0.0.1 fails at once with "connect: Operation timed out" on a loaded machine.** build-std_net's HTTP program, run once right after its build at load ~10, gave `Failed { message: "connect: Operation timed out" }` for 3 of its 4 requests within seconds (a real connect timeout takes 75 s, `net.inet.tcp.keepinit`); 246 runs after it, up to 16 at once at load 16-18, all passed. A suspect, not tested: the Mac's Proton VPN transparent-proxy network extension, which sees every new process's flows. The case now makes a request again while its connect fails (up to 4 times), and cli-markup_pages waits up to 40 s for its server, with curl's retries.
@@ -270,6 +273,8 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
   Where: std.web (handlers). Source: old IDEAS.md, "Web UIs". Confidence: possible.
 - [ ] **`std.json.parse` makes one-character strings.** 65% of the peak memory on an 8 MB input.
   Where: std.json.parse. Source: old IDEAS.md, "Known gaps" (speed and memory). Confidence: not rechecked.
+
+- **Memory peaks of 2 to 3 GB in build and verify** (found 2026-11-30 while running under the memory guard): `strata build -o out` in `cli-verify_keeps_verdicts_in_a_package_certificate` peaks at 2.28 GB (main's binary too); a cold `verify` of examples/tasks on main went over 3 GB; compiler builds go past 4 GB with the default `STRATA_JOBS` and fit with 1 to 4; a cold `--file compiler edit main` went past 3 GB. Several of these at once crashed the 18 GB Mac (no swap). Not yet measured what holds the memory.
 
 ## Tools
 
