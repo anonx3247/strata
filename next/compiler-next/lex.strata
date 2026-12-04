@@ -13,6 +13,7 @@ use token.{
   FormatStringToken,
   FormatText,
   HoleToken,
+  ConflictToken,
   Identifier,
   IntegerToken,
   Interpolation,
@@ -508,6 +509,10 @@ fn within(opening: Int, error: LexError) -> LexError {
 fn read_token(bytes: []Int, position: Int, after_dot: Bool) -> Read ! LexError {
   byte := byte_or_end(bytes, position)
   next := byte_or_end(bytes, position: position + 1)
+  match conflict_marker(bytes, position) {
+    Some(marker) => return marker,
+    None => (),
+  }
   if byte == 34 {
     return read_string(bytes, start: position)
   }
@@ -546,6 +551,40 @@ fn read_token(bytes: []Int, position: Int, after_dot: Bool) -> Read ! LexError {
     position,
     message: "a character not allowed outside strings and comments",
   )
+}
+
+/// The line of git's that marks a conflict, when one starts at `position`:
+/// seven of `<`, `|`, `=` or `>` at the start of a line, then a space and a
+/// label, or for `=` the end of the line (SPEC.md 4.9). The token ends
+/// where the line does.
+fn conflict_marker(bytes: []Int, position: Int) -> Read? {
+  byte := byte_or_end(bytes, position)
+  if byte != 60 && byte != 124 && byte != 61 && byte != 62 {
+    return None
+  }
+  if position > 0 && byte_or_end(bytes, position: position - 1) != 10 {
+    return None
+  }
+  for offset in 1..7 {
+    if byte_or_end(bytes, position: position + offset) != byte {
+      return None
+    }
+  }
+  after := byte_or_end(bytes, position: position + 7)
+  ends := after == 10 || after == 13 || position + 7 >= bytes.len()
+  if !(after == 32 || byte == 61 && ends) {
+    return None
+  }
+  mut end := position + 7
+  while end < bytes.len()
+    && byte_or_end(bytes, position: end) != 10
+    && byte_or_end(bytes, position: end) != 13 {
+    end += 1
+  }
+  Read {
+    kind: ConflictToken(ascii_text(bytes, start: position, end: position + 7)),
+    end,
+  }
 }
 
 /// Reads a string literal from its opening quote.
@@ -1476,6 +1515,7 @@ fn render_plain(_kind: TokenKind) -> String {
     Keyword(name) => name,
     WildcardToken => "_",
     HoleToken(name) => "?" + name,
+    ConflictToken(marker) => marker,
     IntegerToken(number) => render_number(number),
     DecimalToken { digits, exponent } => render_decimal(digits, exponent),
     StringToken(value) => render_string(value),
@@ -2391,4 +2431,25 @@ test each_error_of_section_1_12_is_reported_at_its_position {
     == "5: a comment in an interpolation"
   assert error_of(text_bytes("x\n//! doc")) == "2: `//!` after the first token"
   assert error_of(text_bytes("// c\n//! doc\nx")) == ""
+}
+
+/// git's conflict markers at the start of a line are tokens of their own; elsewhere the same characters are punctuation
+test conflict_markers_are_tokens_at_the_start_of_a_line {
+  assert kinds_of("<<<<<<< ours\na\n||||||| base\n=======\nb\n>>>>>>> theirs")
+    == [
+      ConflictToken("<<<<<<<"),
+      Newline,
+      Identifier("a"),
+      Newline,
+      ConflictToken("|||||||"),
+      Newline,
+      ConflictToken("======="),
+      Newline,
+      Identifier("b"),
+      Newline,
+      ConflictToken(">>>>>>>"),
+      End,
+    ]
+  assert !kinds_of("a\n  ======= b").contains(ConflictToken("======="))
+  assert !kinds_of("a\n=======b").contains(ConflictToken("======="))
 }

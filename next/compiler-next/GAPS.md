@@ -102,3 +102,12 @@ Open:
 ## A question for the spec
 
 A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a function's or method's parameter"). The compiler's own code, an example and a sample write `(_text: String) -> …` so that the lambda is called without the name; forbidding it turns every call of a lambda bound to a name into a call by name. It is accepted for now.
+
+## Open after conflict markers are read
+
+- A conflict around whole definitions reads as ours: the tree holds no `Conflict` definition for it (SPEC.md 4.9). `check` lists it with both sides, from the text.
+- Markers are read where a statement or a definition goes. Elsewhere (between parameters, fields or match arms, or inside an expression that spans lines) they are a parse error at the marker.
+- A name a conflicted side binds is not in scope after the conflict: each side is a block of its own.
+- `fix` on a package holding a conflict reprints its other modules, then stops with the list of conflicts.
+- The printer writes the labels `ours`, `base` and `theirs`, whatever git wrote; a module holding markers is never reprinted or cached, so its file keeps git's labels until an edit.
+
