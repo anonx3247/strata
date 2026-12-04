@@ -1179,7 +1179,10 @@ fn written(position: Int, form: WrittenExpressionForm) -> WrittenExpression {
 fn module_of(mut state: State, written: WrittenExpression) -> ModulePath? {
   found := written_module(mut state, written)?
   own := state.module_scope.path.package
-  if found.package == "core" && found.path == ["runtime"] && own != "core" && own != "std" {
+  if found.package == "core"
+    && found.path == ["runtime"]
+    && own != "core"
+    && own != "std" {
     report(
       mut state,
       position: written.position,
