@@ -120,3 +120,17 @@ A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a fu
 - `setup-git` still sets `merge-file` as the merge driver every time; SPEC.md 14.3 makes that a choice.
 - Found on the way: the printer writes `shapes.area(4)` as `area(4)` when `area` is imported too, which leaves `use shapes` unused; `check` then says ok from the cache while `run` reports the unused import.
 
+
+# L4: layout, to build
+
+- **A general niche rule in `wrapper_of`** (`lower.strata`). A sum's member that wraps a value is held as the value itself whenever the payload's type has a word it can never be, and that word stands for the other member: an odd word, a pointer, a value out of a refinement's range. Built so far: a machine integer of at most 32 bits, held in the member's word beside the tag. Not built: a pointer payload held as the pointer (the shared `strata$tag` would have to know the static type, since it would read the payload's own tag), and refined integers. Exceptions: payloads that use every bit pattern (`s64`, `u64`, `Int`), and nested options, which need two different `None`s.
+- **A refined integer held in the smallest width its range needs.** `Int where 0 <= it < 10` as a `u8`, or as 4 bits in a `Packed` record or an array. Arithmetic on it computes in the width of the result's range (an interval for each expression) and refines back with the proven or checked bound. Its out-of-range values give an option over it a niche for free.
+- A `distinct` type that wraps a narrow integer is still a block: its word is reached as a field's place (`field_place`) in the reads, writes and `mut` paths.
+
+# L7: backend passes, to build
+
+Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M blocks, 366 MB allocated.
+
+- **Inlining of small core routines.** 5.35M of the 5.88M `Some` values built come from `List.get` (`core:collections.get`): 4.09M at `u32`, 0.68M at `u8`, 0.58M at `Int`. Inlined into a caller that tests the result at once (`xs.get(i) or d`, `match xs.get(i)`), the `Option` is a bounds test and a branch and is never built. The layout above removes the allocation for `u32` and `u8`; `Int` (0.58M), `String` (0.24M) and other pointers (0.28M) still allocate.
+- **`collections.copied`** is the largest allocator by bytes: 49 MB at `u8` and 39 MB at `Int` (88 MB of 366 MB), then 15 MB at `u32`.
+- The runtime's big-`Int` results (`add_numbers`, `int_of_wide`) are 1.3M blocks.
