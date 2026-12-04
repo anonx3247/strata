@@ -561,7 +561,7 @@ primary      = literal | identifier | "self" | "Self" | "it" | hole
              | "return" [ expression ] | "break" { "break" } | "continue"
              | "comptime" postfix | "old" postfix | "await" postfix
              | spawn | "scope" block | select | race
-             | "arena" "(" identifier { "," identifier } [ "," ] ")" block | "frozen" expression "as" identifier block
+             | "arena" "(" identifier { "," identifier } [ "," ] ")" block | "frozen" "(" identifier { "," identifier } [ "," ] ")" block
              | "mock" type [ "with" ( "Ghost" | "Generated" ) ] ;
 literal      = number | string | raw_string | f_string | "true" | "false" ;
 tuple        = "(" ")" | "(" expression "," expression { "," expression } [ "," ] ")" ;
@@ -1023,8 +1023,9 @@ type Expression =
   | Select { arms: List[SelectArm] }
   | Race { arms: List[RaceArm] }
   // memory (section 10)
-  | Arena { body: Expression }
-  | Frozen { value: Expression, binding: Pattern, body: Expression }
+  // each input a variable read; a frozen block binds each name again, to the frozen value, with the binder `bindings[i]`
+  | Arena { inputs: List[Expression], body: Expression }
+  | Frozen { inputs: List[Expression], bindings: List[Pattern], body: Expression }
   // `move x`, giving an `Owned` value away (section 10.7, to try)
   | Move { value: Expression }
   // the value a refinement, an ensures or a where-arm is about
@@ -1617,7 +1618,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | a `Binding` in an `Is` pattern | what follows it in an `And` chain or an `Implies` it starts, and the `then` of an `If` (or the body of a `While`) whose condition is the `Is` or an `And` chain holding it: `if a && x is Some(v) { v }` binds `v` |
 | `it` (an `It` node) | a refinement's predicate, an `ensures`, an arm's `where` with no pattern |
 | `name` in `match e as name` | the match's arms, their conditions and bodies |
-| the `Binding` of `frozen e as name` | the frozen block's body |
+| each `Binding` of `frozen (a, b)` | the frozen block's body |
 
 ### 5.5 Visibility
 
@@ -1763,6 +1764,7 @@ Each type parameter of a type definition gets a variance, computed when the type
   - R2 and R3 apply at most once each at a place, R3 inside R2: `3` where `Option[KeyValue]` is expected is `Some(KeyValue(3))`.
   - The places are results and returns, arguments (a generic built-in's when the arguments before it settle its type), fields, typed bindings and assignments to them, list and tuple elements and lambda bodies, and each branch of an `if` or a `match` (and a block's last value) at one of them. A binding without a declared type (`x := Replace(5)`) is not a place: leaving its constructor out would change `x`'s type. A typed binding (`x: Change[s64] = 5`) is one.
 - **Constructors as functions.** A member with fields, written as a value with no arguments, is its constructor function: `Get` is `(Reply[s64]) -> Get`, `Some` is `[T](T) -> Option[T]` with `T` inferred, and a record member's fields are its parameters' names (`Circle` is `(r: f64) -> Circle`). It is stored as the member's `Global` with that function type. An atom is a value already. The member's type is a subtype of its sum (section 6.2), so `counter.ask(Get)` passes where a `(Reply[s64]) -> Request` is expected.
+- **No function that only builds a value.** A function whose body is just a record or a member of a sum built from its parameters, each passed once and as it is, is refused: it says nothing its literal doesn't, and suggests work that isn't done. `fn problem(path: ModulePath, position: Int, message: String) -> Problem { Problem { module: path, position, message } }` is refused, and each caller writes `Problem { module: path, position, message }`. A function stays when it does anything more: computes a field, converts from another type (a `distinct` type's constructor among them), checks something (a contract, a refined parameter, a bound on a type parameter), gives a parameter a default the type doesn't have, or builds for other modules a record with a field they can't write. A method of a trait's impl is exempt: its signature is the trait's. The message names the literal; `strata fix` writes it at each call in the package and takes the function out. Core has none: a range operator is its record literal (section 2.5).
 - **Calls.** The callee is resolved first (section 6.6 for methods), then each argument is checked against its parameter's type. Arguments are named or unnamed as section 2 says. A function type's parameter names count for calls through it and for passing a named function where a function type is expected (its names must match, or a lambda wraps it), never for subtyping.
 
 ### 6.5 Narrowing and exhaustiveness
@@ -2205,6 +2207,7 @@ A verdict "proven" rests on:
 
 - `kernel_core`, for rung 3;
 - Z3, for rung 2 and for the named oracles of a kernel proof. Checking Z3's proof objects in the kernel is a later option;
+- core's structural `Eq`, for `==` used as a `Bool` value in a kernel proof on a type other than the integers: the named oracle `structural equality` says that `a == b` is `true` when `a` and `b` are the same value, and only then. It is taken only for a type whose `Eq` is the structural one in every part: a type with its own `Eq`, a float, or a type holding one is refused. A verdict that rests on it says so: `proven [kernel] on the word of structural equality`;
 - the contracts of core's runtime externs (`core.runtime`), and of any extern a proof relies on;
 - the `assumed` contracts of capability code (section 8.1);
 - the compiler, for compiling what was proven.
@@ -2711,17 +2714,17 @@ An arena is sealed (user, 2026-12-04): it names what it reads, writes nothing ou
 ### 10.4 Frozen values
 
 ```strata
-frozen routes as shared {
+frozen (routes) {
   scope {
-    for connection in connections { spawn serve(connection, shared) }
+    for connection in connections { spawn serve(connection, routes) }
   }
 }
 ```
 
 - **When to use one.** Many tasks read one large value that doesn't change: a server's routes and settings, a search index queried by several workers, a game's static map. Small values, values one task uses, and data that changes (an actor's) don't need it. A frozen value lives as long as its block: a snapshot published again and again (an actor's state for readers) needs another form, to settle with the memory trial.
-- `frozen e as name { body }` copies `e`'s value once into a frozen region and binds it to `name` for the body. A block reached twice while copying is copied once, so the frozen value has the original's structure and size.
-- Blocks of a frozen region are never counted. Any task may read `name`: a `spawn` captures it, and a channel sends it, without a copy.
-- `name` can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
+- `frozen (a, b, …) { body }` copies the value of each variable named once into a frozen region, and inside the body each name is its frozen value (user, 2026-12-04: one form, as `arena`'s; an expression is bound to a name first, which costs nothing since freezing copies). A block reached twice while copying is copied once, so a frozen value has the original's structure and size.
+- Blocks of a frozen region are never counted. Any task may read a frozen name: a `spawn` captures it, and a channel sends it, without a copy.
+- A frozen name can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
 - A value holding a channel end or a task handle can't be frozen.
 - A frozen region's blocks reach only frozen and static blocks.
 
@@ -3300,7 +3303,7 @@ Every command behaves in one of two ways, decided when it starts:
 
 **`move NAME MODULE`** gives a definition a new key in another module and rewrites every reference to it in the package.
 
-**`fix`** writes what the tools can find (and `edit` writes the loop invariants it finds, listing each among its warnings): loop invariants (section 8.3), contracts made refinements, unused capabilities removed (`--dead`), each shown as a diff and written through `edit`'s path.
+**`fix`** writes what the tools can find (and `edit` writes the loop invariants it finds, listing each among its warnings): loop invariants (section 8.3), contracts made refinements, unused capabilities removed (`--dead`), functions that only build a value written as their literal at each call (section 6.4), each shown as a diff and written through `edit`'s path.
 
 **`fix --generalize`** compares siblings (a `match`'s arms, a module's definitions) with names and literals left out. Once two siblings share a shape, it proposes, in this order:
 
