@@ -1,5 +1,7 @@
 //! Sums, shared fields, matches, generics and closures.
 
+use std.io.Console
+
 type Shape =
   | Circle { radius: Int }
   | Rectangle { width: Int, height: Int }
@@ -53,26 +55,26 @@ fn moved(_point: Point, step: Int = 1) -> Point {
   Point { ..._point, x: _point.x + step }
 }
 
-fn main() {
+fn main(cap console: Console) {
   shapes: List[Shape] = [
     Circle { label: "circle", radius: 2 },
     Rectangle { label: "rectangle", width: 3, height: 4 },
     Dot { label: "dot" },
   ]
   for shape in shapes {
-    print_line(f"{shape.label}: {area(shape)}")
+    console.print(f"{shape.label}: {area(shape)}")
   }
   mut tree: Tree[Int] = Leaf
   for value in [5, 2, 8, 1] {
     tree = insert(tree, value)
   }
-  print_line(f"size {size(tree)}, total {total(tree)}")
+  console.print(f"size {size(tree)}, total {total(tree)}")
   offset := 10
   add := (n: Int) -> n + offset
-  print_line(f"{apply_twice(change: add, start: 1)}")
+  console.print(f"{apply_twice(change: add, start: 1)}")
   point := moved(moved(Point { x: 1, y: 2 }), step: 5)
-  print_line(f"{point.x}, {point.y}")
+  console.print(f"{point.x}, {point.y}")
   if shapes[0] is Circle {
-    print_line("first is a circle")
+    console.print("first is a circle")
   }
 }

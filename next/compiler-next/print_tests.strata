@@ -28,6 +28,8 @@ use tree.{
   Call,
   Lambda,
   Construct,
+  RecordLiteral,
+  FieldValue,
   Tuple,
   ListLiteral,
   FieldAccess,
@@ -350,14 +352,14 @@ fn small_core() -> Package {
     base += 10
   }
   mut function := 200
-  for name in ["concat", "dict", "set", "range", "sqrt", "sum", "max"] {
+  for name in ["concat", "dict", "set", "Range", "sqrt", "sum", "max"] {
     if function > 0 && function < 1000 {
       mut names.insert(key: function, value: name)
       mut names.insert(key: function + 1, value: "_first")
       mut names.insert(key: function + 2, value: "_second")
       mut definitions.push(core_function(
         id: function,
-        parameters: if name == "range" || name == "max" {
+        parameters: if name == "Range" || name == "max" {
           2
         } else {
           1
@@ -779,10 +781,28 @@ test f_strings_collections_and_pipes {
   )
     == in_body("max(sqrt(sum(1)), 5) + 1")
   assert value_text(
-    result: core_call(function: 230, values: [number(1), number(2)]),
+    result: range_of(first: number(1), second: number(2)),
     local_names: Dict {},
   )
     == in_body("1..2")
+}
+
+/// A range as stored: the record literal of core's `Range`.
+fn range_of(first, second: Expression) -> Expression {
+  node(
+    Construct {
+      named: core_key(230),
+      value: node(
+        RecordLiteral {
+          base: None,
+          fields: [
+            FieldValue { field: core_key(231), value: first },
+            FieldValue { field: core_key(232), value: second },
+          ],
+        },
+      ),
+    },
+  )
 }
 
 /// method calls, indexing and comprehensions

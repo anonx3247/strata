@@ -32,11 +32,6 @@ pub fn owned_of[T](_word: s64) -> T {
   value_of(_word)
 }
 
-/// A value its place lends: a function whose result is `lent(…)` gives the caller a word an argument holds, with no holder of its own. The backend gives its code.
-pub fn lent[T](_value: T) -> T {
-  _value
-}
-
 extern c fn strata_free(_block: s64 where it != 0) -> s64
 
 /// Gives back the memory of a block nothing holds.
@@ -440,13 +435,6 @@ pub fn runtime_run_errors() -> s64 {
   strata_run_errors()
 }
 
-extern c fn strata_run_limit(_milliseconds: s64) -> s64
-
-/// The longest the next program may run, in milliseconds, before it is stopped and `runtime_run` gives -2; 0 for no limit.
-pub fn runtime_run_limit(_milliseconds: s64) -> s64 {
-  strata_run_limit(_milliseconds)
-}
-
 extern c fn strata_run_folder(_folder: s64) -> s64
 
 /// The folder the next program runs in; an empty text is the current one.
@@ -827,4 +815,121 @@ extern c fn strata_int_low_word(_value: s64) -> s64
 /// The low 64 bits of an `Int` of any size, in two's complement.
 pub fn int_low_word(_value: Int) -> s64 {
   strata_int_low_word(word_of(_value))
+}
+
+/// A value its place lends: a function whose result is `lent(…)` gives the caller a word an argument holds, with no holder of its own. The backend gives its code.
+pub fn lent[T](_value: T) -> T {
+  _value
+}
+
+extern c fn strata_int_bit_length(_value: s64) -> s64
+
+/// The number of bits of an integer's magnitude: 0 for 0.
+pub fn int_bit_length(_value: Int) -> s64 {
+  strata_int_bit_length(word_of(_value))
+}
+
+extern c fn strata_float_add(_left, _right, _format: s64) -> s64
+
+/// The sum of two floats, rounded to a format; a panic when it is not finite.
+pub fn runtime_float_add(_left, _right, _format: s64) -> s64 {
+  strata_float_add(_left, _right, _format)
+}
+
+extern c fn strata_float_sub(_left, _right, _format: s64) -> s64
+
+/// The difference of two floats, rounded to a format; a panic when it is not finite.
+pub fn runtime_float_sub(_left, _right, _format: s64) -> s64 {
+  strata_float_sub(_left, _right, _format)
+}
+
+extern c fn strata_float_mul(_left, _right, _format: s64) -> s64
+
+/// The product of two floats, rounded to a format; a panic when it is not finite.
+pub fn runtime_float_mul(_left, _right, _format: s64) -> s64 {
+  strata_float_mul(_left, _right, _format)
+}
+
+extern c fn strata_float_div(_left, _right, _format: s64) -> s64
+
+/// The quotient of two floats, rounded to a format; a panic when it is not finite.
+pub fn runtime_float_div(_left, _right, _format: s64) -> s64 {
+  strata_float_div(_left, _right, _format)
+}
+
+extern c fn strata_float_neg(_value: s64) -> s64
+
+/// A float negated.
+pub fn runtime_float_neg(_value: s64) -> s64 {
+  strata_float_neg(_value)
+}
+
+extern c fn strata_float_less(_left, _right: s64) -> s64
+
+/// Whether a float is below another: 1 or 0.
+pub fn runtime_float_less(_left, _right: s64) -> s64 {
+  strata_float_less(_left, _right)
+}
+
+extern c fn strata_float_less_or_equal(_left, _right: s64) -> s64
+
+/// Whether a float is at most another: 1 or 0.
+pub fn runtime_float_less_or_equal(_left, _right: s64) -> s64 {
+  strata_float_less_or_equal(_left, _right)
+}
+
+extern c fn strata_float_round(_value, _format: s64) -> s64
+
+/// A float rounded to a format, or -1 for one past the format's range.
+pub fn runtime_float_round(_value, _format: s64) -> s64 {
+  strata_float_round(_value, _format)
+}
+
+extern c fn strata_float_mantissa(_value: s64) -> s64
+
+/// The integer `m` below 2^53 in size with the float `m * 2^exponent`.
+pub fn runtime_float_mantissa(_value: s64) -> s64 {
+  strata_float_mantissa(_value)
+}
+
+extern c fn strata_float_exponent(_value: s64) -> s64
+
+/// The power of two a float's mantissa is scaled by.
+pub fn runtime_float_exponent(_value: s64) -> s64 {
+  strata_float_exponent(_value)
+}
+
+extern c fn strata_float_scaled(_mantissa, _exponent: s64) -> s64
+
+/// The float `mantissa * 2^exponent`, for a mantissa below 2^53 in size and a product a double holds.
+pub fn runtime_float_scaled(_mantissa, _exponent: s64) -> s64 {
+  strata_float_scaled(_mantissa, _exponent)
+}
+
+extern c fn strata_float_math(_function, _value, _format: s64) -> s64
+
+/// A math function of a float by its number, rounded to a format; a panic when it is not finite.
+pub fn runtime_float_math(_function, _value, _format: s64) -> s64 {
+  strata_float_math(_function, _value, _format)
+}
+
+extern c fn strata_float_power(_base, _exponent, _format: s64) -> s64
+
+/// A float to the power of another, rounded to a format; a panic when it is not finite.
+pub fn runtime_float_power(_base, _exponent, _format: s64) -> s64 {
+  strata_float_power(_base, _exponent, _format)
+}
+
+extern c fn strata_float_atan2(_y, _x, _format: s64) -> s64
+
+/// The angle of the point (x, y), rounded to a format.
+pub fn runtime_float_atan2(_y, _x, _format: s64) -> s64 {
+  strata_float_atan2(_y, _x, _format)
+}
+
+extern c fn strata_run_limit(_milliseconds: s64) -> s64
+
+/// The longest the next program may run, in milliseconds, before it is stopped and `runtime_run` gives -2; 0 for no limit.
+pub fn runtime_run_limit(_milliseconds: s64) -> s64 {
+  strata_run_limit(_milliseconds)
 }
