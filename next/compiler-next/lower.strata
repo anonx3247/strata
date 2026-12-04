@@ -3204,16 +3204,8 @@ fn lower_closure(
     Some(whole) => {
       slot := inner.result_slot
       value := word(b: mut inner.builder, operation: ReadSlot { slot })
-      wrap := core_routine(
-        mut l,
-        module: "task",
-        name: "succeeded",
-        arguments: [type_arguments(whole).get(0) or unknown_type()],
-      )
-      made := word(
-        b: mut inner.builder,
-        operation: CallNamed { function: wrap, arguments: [value] },
-      )
+      tag := core_tag(mut l, module: "types", name: "Ok")
+      made := make_block(mut l, f: mut inner, tag, values: [value])
       dead := new_block(mut inner.builder)
       end_block(
         b: mut inner.builder,
