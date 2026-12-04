@@ -6,33 +6,26 @@ Left from the lab's modules when the `.st` files became the source: the laws' `d
 
 Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters and `mock T` are do-nothing values; a do-nothing method gives `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""` or a record of zeros. Not built: `with Ghost`, `with Generated`, the zero of a collection or a tuple, and the concrete capabilities the runtime is to give tests (`Files` with a temporary folder): a test's `Files` is a mock too.
 
-# Open after module files and the first commands
+# Open after text became the source
 
-`next/tools/check.sh store` stores copies of `core`, `std` and this package as module files and builds the compiler from the files alone: the same LLVM text as the build from text. `next check --full` on those copies reads every stored module again from its printed text (SPEC.md 2.11, `stored_round_trip`); it holds for every module but these, each the printer's or elaborate's to settle:
+Module files are canonical text (SPEC.md 2.10) and trees are cached under `.strata/cache/` (section 4). What is not built, or built another way than the spec says:
 
-1. `verify`: the printed text names a type through its module (`smt_terms.TermError`) where a variable of the module's name is in scope ("no type `TermError` is in that module"; `declare` had the same with `world.ModelInfo`, and now imports the name).
-2. `core`'s `collections` (four places) and `interim` (one): "write the type here: it could not be inferred", for a binding whose written type the printer left out (`key := value_of(runtime_load(…))`).
-3. `std`'s `fs`, `io`, `process`: the text elaborates, to another tree than the one stored.
-
-Until they are, an `edit` of a module that one of these uses is refused when it reads them again (they are checked with it), and `check --full` reports them.
-
-What the commands do not do yet:
-
-- One `edit` at a time per package: there is no lock (SPEC.md 14.3). The journal (`.strata/edit.journal`) is there: a write that stops is finished or undone by the next command.
-- `edit` with nothing piped in (the editor), the pager and the pickers (L5); `rename`, `move`, `new`.
+- `[n]T` (SPEC.md 2.4): core has no `Array`, so the parser and the printer don't have the form.
+- The lexer does not read git's conflict markers as tokens (4.9): a file that holds them does not parse. `Conflict` definitions and conflict holes still exist in the tree and the printer; nothing makes one any more.
+- `strata rename` (3.1) is not built: a rename by hand is a removal and an addition, and its ids are drawn again.
+- Ids are drawn from the package, the module and the place of a name (`renumber.drawn`), not at random, when a module is read for its cache: two commands reading one text at once write the same cache file, so readers need no lock. `edit --seed` still changes the ids of the names it adds.
+- The cache's SHA-256 of the text is the 32 bytes after the four offsets of the file's start (4.2 says "in its header"); `encode` writes zeros there and `store.write_cache` puts the hash in.
+- A cache is written only for a canonical file, so a cache whose hash is the text's says the file is canonical without printing it. A module read again only because a stamp no longer holds is not printed again: its text is taken as still canonical.
+- The pre-commit hook that refuses non-canonical files, and the language server's save, are not built. `fix`, `run`, `build` and `test` reprint; `check` refuses.
+- The samples under `elaborate_samples`, `examples` and `kernel-check` are still `NAME.st`: read as text each time, never cached, never checked for canonical form (the refused samples are wrong on purpose).
+- The printer's settings for the short type forms are still fields of `Settings` (the tests of the long forms use them); no command sets them.
+- `view --types` with the short forms is not read back by any test; `print_round_trip.the_round_trip_laws_hold_with_every_type_written` fails on `samples.two_arenas_return` since #876 and is in `known-failures.txt`.
+- Speed, on this package (104 modules, 2.8 MB of text): the first command in a fresh clone takes 128 s: it reads everything from text (about 12 s) and prints every module to compare it with its file (the rest, 0.8 ms a line: the printer); `check` with nothing changed 3.6 s and an `edit` of one body 4.7 s, of which 2.4 s read the package (decoding every cache file 1.3 s, the SHA-256 of every text 0.7 s at 4 MB/s); `view` of one definition 0.2 to 0.5 s; `view` of one module prints its file. Under a second for `edit` needs it to read only the modules its change refers to, as `view` does.
+- `merge-file` merges whole definitions by name and leaves the rest to `git merge-file`; it does not check the merge.
+- One `edit` at a time per package (the lock); a command that only reads takes no lock.
+- `edit` with nothing piped in (the editor), the pager and the pickers (L5); `move`, `new`.
 - `view`'s `--core` is `--as-core`: `--core FOLDER` is the driver's interim way to find core.
-- `--json` is on `check`, `view`, `edit` and `store`; not on `build`, `run`, `test`.
-- A new name's id follows from its module and its place (`renumber.drawn`), so a module read from text and the same module stored have the same ids, and `--seed` changes them. SPEC.md 3.1 says "at random".
-- The LLVM backend does not lower `old` in an `ensures`: `bytes.write_all` states none.
-
-# Open after the merge driver
-
-- A definition changed on both sides is one `Conflict` of the two whole definitions. SPEC.md 4.9's node-by-node merge, with a `Hole` at the smallest subtree changed differently, is not built.
-- The parser does not read a conflict back (`<<<<<<<` markers, `?conflict { … }`): a module that holds one is edited from its ours side, and the edit must give each conflicted definition. Text with one side chosen is how that is done by hand.
-- An id drawn again on their side is rewritten in the module merged only: another module of their branch that refers to it keeps the old id, which is then ours' definition. `check` after the merge shows it when the types differ, not when they agree.
-- Inside a conflict, an id both sides declare (a parameter both renamed) has ours' name on both sides.
-- `view-file` reads core and std at each call (`--core`, `NEXT_CORE`, else `next/core` from where git runs it).
-- `merge-file` does not check the merge with its package: the stamps do at the next `check`.
+- `--json` is on `check`, `view`, `edit`; not on `build`, `run`.
 
 # Open after tasks
 
