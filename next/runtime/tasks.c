@@ -401,6 +401,7 @@ struct Carrier {
   Task *current, *leaving;
   void *saved;  // the context that picks the next task
   char *scheduler_stack;
+  char *signal_stack;  // where a fault's handler runs (the guard page of a task's stack, 9.10)
   Task **timers;
   int timer_count, timer_room;
   int64_t next_timer;
@@ -794,7 +795,8 @@ static void carrier_loop(void *given) {
 
 static void carrier_thread_start(Carrier *c) {
   this_carrier = c;
-  stack_t alternate = {.ss_sp = malloc(1 << 16), .ss_size = 1 << 16, .ss_flags = 0};
+  c->signal_stack = malloc(1 << 16);
+  stack_t alternate = {.ss_sp = c->signal_stack, .ss_size = 1 << 16, .ss_flags = 0};
   sigaltstack(&alternate, NULL);
 #ifdef STRATA_TSAN
   c->fiber = __tsan_get_current_fiber();
@@ -806,7 +808,13 @@ static void *carrier_thread(void *given) {
   carrier_thread_start(c);
   carrier_loop(c);
   // a thread of one task: that task has ended
+  stack_t none = {.ss_flags = SS_DISABLE};
+  sigaltstack(&none, NULL);
+  free(c->signal_stack);
   close(c->poller);
+#if !defined(__APPLE__)
+  close(c->wake_descriptor);
+#endif
   free(c->timers);
   pthread_mutex_destroy(&c->lock);
   free(c);
@@ -950,7 +958,7 @@ static void describe_task(Task *task) {
   fprintf(stderr, "  task %lld", (long long)task->id);
   if (task->spawn_site) {
     Dl_info info;
-    if (dladdr((char *)task->spawn_site - 1, &info) && info.dli_sname) fprintf(stderr, " (spawned in %s)", shown(info.dli_sname));
+    if (routine_at((char *)task->spawn_site - 1, &info) && info.dli_sname) fprintf(stderr, " (spawned in %s)", shown(info.dli_sname));
   } else {
     fprintf(stderr, " (the program's first)");
   }
