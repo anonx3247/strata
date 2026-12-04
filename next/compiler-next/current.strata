@@ -7,9 +7,15 @@ use std.fs.Files
 use tree.ModulePath
 use program.Package
 use file_layout.StoredModule
+use files.SourceModule
 use store.{
   PackageFiles,
+  ModuleFile,
   FileText,
+  BodyUse,
+  body_uses_of,
+  read_body_uses,
+  write_body_uses,
   read_files,
   write_cache,
   cache_file,
@@ -17,7 +23,13 @@ use store.{
   digest_of,
 }
 use loading.{Loaded, load_files}
+use conflicts.{conflicts_in, conflict_lines}
+use hashes.module_hashes
 use planning.{Change, Planned, plan, stale_modules}
+
+/// What writing the caches found: the modules out of canonical form, and
+/// each conflict git left in a module's text, as `check` lists it.
+type Written = { reprinted: []Reprinted, conflicts: []String }
 
 /// A module whose text is not canonical (SPEC.md 2.10): its file, and the
 /// text the printer writes for it.
@@ -28,6 +40,7 @@ pub type Reprinted = { pub file: String, pub text: String }
 pub type Current = {
   pub loaded: Loaded,
   pub reprinted: []Reprinted,
+  pub conflicts: []String,
   pub read_again: Int,
 }
 
@@ -76,17 +89,75 @@ pub fn load_current(
   }
   if changes.len() == 0 && stale.len() == 0 {
     loaded := load_files(files, dependencies)!
-    return Current { loaded, reprinted: [], read_again: 0 }
+    if read_body_uses(folder, cap disk) is None {
+      list_body_uses(files, cap disk) except problem { return Err([problem]) }
+    }
+    return Current { loaded, reprinted: [], conflicts: [], read_again: 0 }
   }
   planned := plan(files, changes, also: stale, dependencies, seed: "")!
-  reprinted := write_caches(files, planned, reprint, cap disk) except problem {
+  written := write_caches(files, planned, reprint, cap disk) except problem {
     return Err([problem])
+  }
+  if reprint && written.conflicts.len() > 0 {
+    return written.conflicts
   }
   again := read_files(folder, name, cap disk) except problem {
     return Err([problem])
   }
-  loaded := load_files(files: again, dependencies)!
-  Current { loaded, reprinted, read_again: planned.modules.len() }
+  list_body_uses(files: again, cap disk) except problem {
+    return Err([problem])
+  }
+  loaded := load_files(
+    files: with_planned(files: again, planned),
+    dependencies,
+  )!
+  Current {
+    loaded,
+    reprinted: written.reprinted,
+    conflicts: written.conflicts,
+    read_again: planned.modules.len(),
+  }
+}
+
+/// The files with each module that has no cache held as the plan elaborated
+/// it: a module left out of canonical form is cached nowhere, and is not
+/// elaborated a second time.
+fn with_planned(files: PackageFiles, planned: Planned) -> PackageFiles {
+  mut stored := files.stored
+  mut texts: []SourceModule = []
+  for source in files.texts {
+    mut held := false
+    for module in planned.modules {
+      if module.path == source.path && !held {
+        held = true
+        mut stored.push(
+          ModuleFile {
+            file: source.file,
+            stored: module,
+            hashes: module_hashes(
+              own: module.path,
+              definitions: module.module.definitions,
+            ),
+            text: source.text,
+            fresh: false,
+          },
+        )
+      }
+    }
+    if !held {
+      mut texts.push(source)
+    }
+  }
+  PackageFiles { name: files.name, folder: files.folder, stored, texts }
+}
+
+/// Writes the list of the uses of bodies the cached modules' checks hold.
+pub fn list_body_uses(files: PackageFiles, cap disk: Files) -> () ! String {
+  mut uses: []BodyUse = []
+  for file in files.stored {
+    uses += body_uses_of(file.stored)
+  }
+  write_body_uses(folder: files.folder, uses, cap disk)
 }
 
 /// The package in `folder` loaded as its text is now.
@@ -108,8 +179,9 @@ fn write_caches(
   planned: Planned,
   reprint: Bool,
   cap disk: Files,
-) -> []Reprinted ! String {
+) -> Written ! String {
   mut reprinted: []Reprinted = []
+  mut conflicts: []String = []
   mut texts: []FileText = []
   mut caches: []Cache = []
   for stored in planned.modules {
@@ -128,8 +200,18 @@ fn write_caches(
       }
     }
     mut canonical := true
+    places := conflicts_in(text)
+    for place in places {
+      mut conflicts.push(conflict_lines(file, place))
+    }
+    if places.len() > 0 {
+      canonical = false
+      _ := disk.remove(cache_file(root: files.folder, file))
+    }
     for printed in planned.texts {
-      if printed.module == stored.path && printed.text != text {
+      if printed.module == stored.path
+        && printed.text != text
+        && places.len() == 0 {
         mut reprinted.push(Reprinted { file, text: printed.text })
         if reprint {
           mut texts.push(FileText { file, text: printed.text })
@@ -157,5 +239,5 @@ fn write_caches(
       cap disk,
     )!
   }
-  reprinted
+  Written { reprinted, conflicts }
 }

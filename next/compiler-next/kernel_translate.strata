@@ -19,6 +19,7 @@ use tree.{
   Function,
   TypeDefinition,
   Trait,
+  Impl,
   Law,
   Integer,
   Small,
@@ -96,6 +97,7 @@ use walk.{
 use lower_index.{
   Index,
   FunctionEntry,
+  ImplEntry,
   build_index,
   entry_of,
   name_of,
@@ -111,6 +113,7 @@ use kernel_names.{
   Name,
   Number,
   Applied,
+  ForAll,
   FunctionOf,
   MatchOn,
   NamedArm,
@@ -147,9 +150,16 @@ use kernel_steps.{
   step_arm,
   step_cases,
 }
+use lower_layout.interfaces
 
 /// A constructor as the translation knows it: its name in the library, its fields' names, and which fields are of the type itself.
-type ConstructorInfo = { name: String, fields: []String, recursive: []Bool }
+type ConstructorInfo = {
+  name: String,
+  fields: []String,
+  recursive: []Bool,
+  /// For each field held as a container of its own type's group, that container's library name; "" for any other field. Empty when no field is.
+  raw: []String,
+}
 
 /// An inductive type made from a type definition.
 type TypeInfo = { name: String, constructors: []ConstructorInfo }
@@ -172,6 +182,10 @@ pub type Translator = {
   together: []String,
   /// The library name of each container at a type of its own group: `List<key>` for a `List[T]` held inside `T`'s group.
   specialized: Dict[String, String],
+  /// The library's type each such container converts to and from: `List(T)` for `List<T>`, by the functions `List<T>.out` and `List<T>.in`.
+  outside: Dict[String, NamedTerm],
+  /// For each function over bounds, by its key: which of its type parameters and dictionary methods it takes, in order. A method its body never calls is left out, so a call of the function shows every argument it has.
+  taken: Dict[String, []Bool],
   /// The `Bool`-valued equality of each type it was asked at: the type's text, and the library name of the function.
   sames: Dict[String, String],
 }
@@ -183,6 +197,8 @@ type Frame = {
   definition: Id,
   next: Int,
   binders: Dict[Int, String],
+  /// The binders of fields held as a container of their own type's group: the function that gives the library's container.
+  outward: Dict[Int, String],
   again: Dict[Int, String],
   own: String,
   subject: Int,
@@ -205,6 +221,7 @@ fn frame_of(module: Module, path: ModulePath, definition: Id) -> Frame {
     definition,
     next: 0,
     binders: Dict {},
+    outward: Dict {},
     again: Dict {},
     own: "",
     subject: -1,
@@ -226,8 +243,18 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
         value: TypeInfo {
           name: "Bool",
           constructors: [
-            ConstructorInfo { name: "true", fields: [], recursive: [] },
-            ConstructorInfo { name: "false", fields: [], recursive: [] },
+            ConstructorInfo {
+              name: "true",
+              fields: [],
+              recursive: [],
+              raw: [],
+            },
+            ConstructorInfo {
+              name: "false",
+              fields: [],
+              recursive: [],
+              raw: [],
+            },
           ],
         },
       )
@@ -259,11 +286,17 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
         value: TypeInfo {
           name: "List",
           constructors: [
-            ConstructorInfo { name: "empty", fields: [], recursive: [] },
+            ConstructorInfo {
+              name: "empty",
+              fields: [],
+              recursive: [],
+              raw: [],
+            },
             ConstructorInfo {
               name: "prepend",
               fields: ["head", "tail"],
               recursive: [false, true],
+              raw: [],
             },
           ],
         },
@@ -282,6 +315,8 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     making: [],
     together: [],
     specialized: Dict {},
+    outside: Dict {},
+    taken: Dict {},
     sames: Dict {},
   }
 }
@@ -467,6 +502,7 @@ fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
             name: "String.of",
             fields: ["bytes"],
             recursive: [false],
+            raw: [],
           },
         ],
       },
@@ -671,8 +707,25 @@ fn constructors_of(
     mut fields: [](String, NamedTerm) = []
     mut field_names: []String = []
     mut recursive: []Bool = []
+    mut raw: []String = []
     for field in declared {
-      field_type := type_term(mut t, frame: frame_, type_: field.1)!
+      special := match container_of(t, type_: field.1) {
+        Some(usage) => t.specialized.get(
+          special_key(container: usage.0, key: usage.1),
+        ) or "",
+        None => "",
+      }
+      inside := special != "" && group.contains(special)
+      mut raw.push(if inside {
+        special
+      } else {
+        ""
+      })
+      field_type: NamedTerm = if inside {
+        Name(special)
+      } else {
+        type_term(mut t, frame: frame_, type_: field.1)!
+      }
       mut fields.push((field.0, field_type))
       mut field_names.push(field.0)
       mut recursive.push(match field_type {
@@ -686,7 +739,7 @@ fn constructors_of(
     }
     mut constructors.push((constructor, fields))
     mut infos.push(
-      ConstructorInfo { name: constructor, fields: field_names, recursive },
+      ConstructorInfo { name: constructor, fields: field_names, recursive, raw },
     )
     position += 1
   }
@@ -726,16 +779,6 @@ fn container_of(t: Translator, type_: Expression) -> (String, Key)? {
 
 fn special_key(container: String, key: Key) -> String {
   f"{container}<{key_text(key)}>"
-}
-
-/// Whether a type is a container held inside its own type's group, made as a member of that group.
-fn is_specialized(t: Translator, type_: Expression) -> Bool {
-  match container_of(t, type_) {
-    Some(usage) => t.specialized.contains(
-      special_key(container: usage.0, key: usage.1),
-    ),
-    None => false,
-  }
 }
 
 /// The members of a sum or record type definition with no type parameters.
@@ -983,11 +1026,13 @@ fn added_group_inside(
                 name: f"{name}.empty",
                 fields: [],
                 recursive: [],
+                raw: [],
               },
               ConstructorInfo {
                 name: f"{name}.prepend",
                 fields: ["head", "tail"],
                 recursive: [true, true],
+                raw: [],
               },
             ],
           },
@@ -1007,11 +1052,13 @@ fn added_group_inside(
                 name: f"{name}.Some",
                 fields: ["value"],
                 recursive: [true],
+                raw: [],
               },
               ConstructorInfo {
                 name: f"{name}.None",
                 fields: [],
                 recursive: [],
+                raw: [],
               },
             ],
           },
@@ -1023,6 +1070,9 @@ fn added_group_inside(
   mut t.library = library
   for info in infos {
     mut t.types.insert(key: info.0, value: info.1)
+  }
+  for usage in uses {
+    conversions_added(mut t, container: usage.0, key: usage.1)!
   }
   ()
 }
@@ -1036,20 +1086,6 @@ fn type_term(
   match type_.form {
     Global { key } => named_type(mut t, key),
     TypeApplication { generic, arguments } => {
-      match container_of(t, type_) {
-        Some(usage) => {
-          _ := named_type(mut t, key: usage.1)!
-          match t.specialized.get(
-            special_key(container: usage.0, key: usage.1),
-          ) {
-            Some(name) => {
-              return Name(name)
-            },
-            None => {},
-          }
-        },
-        None => {},
-      }
       head := type_term(mut t, frame, type_: generic)!
       mut resolved: []NamedTerm = []
       for argument in arguments {
@@ -1114,7 +1150,12 @@ fn tuple_info(mut t: Translator, count: Int) -> TypeInfo ! ProofError {
   info := TypeInfo {
     name,
     constructors: [
-      ConstructorInfo { name: f"{name}.make", fields: names, recursive },
+      ConstructorInfo {
+        name: f"{name}.make",
+        fields: names,
+        recursive,
+        raw: [],
+      },
     ],
   }
   mut t.types.insert(key: name, value: info)
@@ -1213,6 +1254,10 @@ fn known_rewrites(_t: Translator) -> []NamedTerm {
   for name in _t.sames.values() {
     mut found.push(Name(f"{name}_reflexive"))
   }
+  for name in _t.outside.keys() {
+    mut found.push(Name(f"{name}.out_in"))
+    mut found.push(Name(f"{name}.in_out"))
+  }
   found
 }
 
@@ -1225,9 +1270,6 @@ fn type_arguments(
   match type_ {
     Some(given) => match given.form {
       TypeApplication { arguments, .. } => {
-        if is_specialized(t, type_: given) {
-          return Ok([])
-        }
         mut resolved: []NamedTerm = []
         for argument in arguments {
           resolved_argument := type_term(mut t, frame, type_: argument)!
@@ -1265,17 +1307,6 @@ fn type_info(
       }
     },
     _ => {},
-  }
-  match container_of(t, type_: given) {
-    Some(usage) => match t.types.get(
-      special_key(container: usage.0, key: usage.1),
-    ) {
-      Some(info) => {
-        return info
-      },
-      None => {},
-    },
-    None => {},
   }
   head := head_key(given) or {
     return unsupported("a match on a value of this type")
@@ -1358,54 +1389,6 @@ fn bind_types(declared, actual: Expression, mut found: Dict[Int, Expression]) {
     },
     _ => {},
   }
-}
-
-/// The type arguments of a call: each type parameter of the callee (the nodes `type_parameters`), found by matching its parameters' declared types against the arguments' types.
-fn call_type_arguments(
-  mut t: Translator,
-  frame: Frame,
-  type_parameters: []Int,
-  parameters: []Parameter,
-  arguments: []Argument,
-  result, call_type: Expression?,
-) -> []NamedTerm ! ProofError {
-  mut found: Dict[Int, Expression] = Dict {}
-  for argument in arguments {
-    for parameter in parameters {
-      if parameter.id == Some(argument.parameter.id) {
-        match argument.value.type_ {
-          Some(actual) => bind_types(
-            declared: parameter.type_,
-            actual,
-            mut found,
-          ),
-          None => {},
-        }
-      }
-    }
-  }
-  match result {
-    Some(declared) => match call_type {
-      Some(actual) => bind_types(declared, actual, mut found),
-      None => {},
-    },
-    None => {},
-  }
-  mut resolved: []NamedTerm = []
-  for type_parameter in type_parameters {
-    match found.get(type_parameter) {
-      Some(actual) => {
-        argument := type_term(mut t, frame, type_: actual)!
-        mut resolved.push(argument)
-      },
-      None => {
-        return unsupported(
-          "a call whose type arguments its arguments don't give",
-        )
-      },
-    }
-  }
-  resolved
 }
 
 /// The name of core's operator a call is written with, or "" when it is none.
@@ -1562,9 +1545,6 @@ fn operation(
     return Applied { function: same, arguments: operands }
   }
   if is_list(t, type_: first) && operator == "add" && operands.len() == 2 {
-    if is_specialized(t, type_: first or arguments[0].value) {
-      return unsupported("`+` on a list held inside its own type")
-    }
     items := type_arguments(mut t, frame: f, type_)!
     return call(function: "List.append", arguments: items + operands)
   }
@@ -1612,7 +1592,6 @@ fn list_call(
 ) -> NamedTerm ! ProofError {
   listed := arguments[0].value.type_
   items := type_arguments(mut t, frame: f, type_: listed)!
-  special := is_specialized(t, type_: listed or arguments[0].value)
   operands := values(mut t, mut f, arguments)!
   if method == "get" && operands.len() == 2 {
     from := type_info(mut t, frame: f, type_: listed)!
@@ -1694,53 +1673,7 @@ fn list_call(
   }
   if method == "map" && operands.len() == 2 {
     into_items := type_arguments(mut t, frame: f, type_)!
-    if !special && !is_specialized(t, type_: type_ or arguments[0].value) {
-      return call(
-        function: "List.map",
-        arguments: items + into_items + operands,
-      )
-    }
-    from := type_info(mut t, frame: f, type_: listed)!
-    into := type_info(mut t, frame: f, type_)!
-    domain := type_term(mut t, frame: f, type_: listed or arguments[0].value)!
-    result := type_term(mut t, frame: f, type_: type_ or arguments[0].value)!
-    taken := constructor_of(info: from, position: 1)!
-    nothing := constructor_of(info: into, position: 0)!
-    more := constructor_of(info: into, position: 1)!
-    mut names := ["map.head", "_"]
-    if taken.recursive.len() > 0 && taken.recursive[0] {
-      mut names.push("_")
-    }
-    mut names.push("map.rest")
-    return MatchOn {
-      inductive: from.name,
-      parameters: items,
-      motive: function_of(binders: [("_", domain)], body: result),
-      subject: operands[0],
-      arms: [
-        NamedArm {
-          names: [],
-          body: call(function: nothing.name, arguments: into_items),
-        },
-        NamedArm {
-          names,
-          body: call(
-            function: more.name,
-            arguments: into_items
-              + [
-                Applied {
-                  function: operands[1],
-                  arguments: [Name("map.head")],
-                },
-                Name("map.rest"),
-              ],
-          ),
-        },
-      ],
-    }
-  }
-  if special {
-    return unsupported(f"`{method}` of a list held inside its own type")
+    return call(function: "List.map", arguments: items + into_items + operands)
   }
   if (method == "all" || method == "any") && operands.len() == 2 {
     return call(function: f"List.{method}", arguments: items + operands)
@@ -1813,7 +1746,7 @@ fn value_inside(
       }
       call(function: "String.of", arguments: [bytes])
     },
-    Local { binder } => Name(bound_name(frame: f, binder)),
+    Local { binder } => local_value(f, binder),
     It => Name(f.it_name),
     SelfValue => unsupported("`self` in a trait's own rule or a ghost value"),
     Move { value: moved } => value_inside(mut t, mut f, e: moved),
@@ -1860,13 +1793,6 @@ fn value_inside(
           } else {
             []
           }
-          if arguments.len() > 0
-            && is_specialized(
-              t,
-              type_: arguments[0].value.type_ or arguments[0].value,
-            ) {
-            return unsupported("`len` of a list held inside its own type")
-          }
           operands := values(mut t, mut f, arguments)!
           return call(function: "List.count", arguments: items + operands)
         }
@@ -1903,22 +1829,39 @@ fn value_inside(
         name := function_added(mut t, key: definition)!
         mut items: []NamedTerm = []
         match entry_of(index: t.index, key: definition) {
-          Some(FunctionEntry { home }) => match home.top.form {
-            Function { parameters, result, .. } => {
-              layouts := function_layouts(home.top)
-              if home.method < layouts.len() {
-                items = call_type_arguments(
-                  mut t,
-                  frame: f,
-                  type_parameters: layouts[home.method].type_parameters,
-                  parameters,
-                  arguments,
-                  result: result,
-                  call_type: e.type_,
-                )!
+          Some(FunctionEntry { home }) => {
+            layouts := function_layouts(home.top)
+            shapes := interfaces(home.top)
+            if home.method < layouts.len() && home.method < shapes.len() {
+              shape := shapes[home.method]
+              generics := match home.top.form {
+                Impl { type_parameters: outer, .. } => outer
+                  + shape.type_parameters,
+                _ => shape.type_parameters,
               }
-            },
-            _ => {},
+              actuals := call_types(
+                type_parameters: layouts[home.method].type_parameters,
+                parameters: shape.parameters,
+                arguments,
+                result: shape.result,
+                call_type: e.type_,
+              )!
+              if generics.len() == actuals.len() {
+                given := generic_arguments(
+                  mut t,
+                  f,
+                  generics,
+                  actuals,
+                  with_laws: false,
+                )!
+                taken := t.taken.get(key_text(definition)) or []
+                for position in 0..given.len() {
+                  if position >= taken.len() || taken[position] {
+                    mut items.push(given[position])
+                  }
+                }
+              }
+            }
           },
           _ => {},
         }
@@ -1984,7 +1927,11 @@ fn value_inside(
                 wanted := field_name(t, field: field.field)
                 for position in 0..constructor.fields.len() {
                   if constructor.fields[position] == wanted {
-                    mut parts[position] = one
+                    mut parts[position] = inward(
+                      constructor,
+                      position,
+                      term: one,
+                    )
                     ()
                   }
                 }
@@ -2024,7 +1971,13 @@ fn value_inside(
         },
       }
       made := constructor_of(info, position: member.position)!
-      call(function: made.name, arguments: items + fields)
+      mut given_fields: []NamedTerm = []
+      for position in 0..fields.len() {
+        mut given_fields.push(
+          inward(constructor: made, position, term: fields[position]),
+        )
+      }
+      call(function: made.name, arguments: items + given_fields)
     },
     FieldAccess { record, field } => {
       subject := value(mut t, mut f, e: record)!
@@ -2051,7 +2004,15 @@ fn value_inside(
         mut chosen := Name("field0")
         for position in 0..constructor.fields.len() {
           if constructor.fields[position] == wanted {
-            chosen = Name(f"field{position}")
+            raw := raw_of(constructor, position)
+            chosen = if raw == "" {
+              Name(f"field{position}")
+            } else {
+              call(
+                function: f"{raw}.out",
+                arguments: [Name(f"field{position}")],
+              )
+            }
           }
         }
         mut arms.push(NamedArm { names, body: chosen })
@@ -2442,11 +2403,6 @@ fn effect_inside(
           )
         }
         listed := arguments[0].value.type_
-        if is_specialized(t, type_: listed or arguments[0].value) {
-          return unsupported(
-            "a push onto a list held inside its own type, outside a loop that maps",
-          )
-        }
         items := type_arguments(mut t, frame: f, type_: listed)!
         domain := type_term(
           mut t,
@@ -2647,7 +2603,16 @@ fn entries_of(
           _ => {
             info := type_info(mut t, frame: f, type_: pattern.type_)!
             items := type_arguments(mut t, frame: f, type_: pattern.type_)!
-            shape := shape_of(t, mut f, info, pattern)!
+            read := shape_of(t, mut f, info, pattern)!
+            shape := if read.position >= 0 {
+              outward_shape(
+                mut f,
+                constructor: constructor_of(info, position: read.position)!,
+                shape: read,
+              )
+            } else {
+              read
+            }
             domain := type_term(
               mut t,
               frame: f,
@@ -3241,14 +3206,21 @@ fn tested(
         for place in 0..constructor.fields.len() {
           mut fields.push(f"{subject}.{place}")
         }
-        mut names := fields
+        mut names: []String = []
+        for place in 0..fields.len() {
+          mut names.push(if raw_of(constructor, position: place) == "" {
+            fields[place]
+          } else {
+            f"{fields[place]}.raw"
+          })
+        }
         for flag in constructor.recursive {
           if flag {
             mut names.push("_")
           }
         }
         known_ := known + [Known { name: subject, position: index, fields }]
-        body := if index == position {
+        inner := if index == position {
           mut more: [](String, Tested) = []
           for place in 0..parts.len() {
             if place < fields.len() {
@@ -3258,6 +3230,22 @@ fn tested(
           tested(t, known: known_, work: more + rest, root, arms, from, result)!
         } else {
           decided(t, known: known_, root, arms, from: from + 1, result)!
+        }
+        mut body := inner
+        for place in 0..fields.len() {
+          raw := raw_of(constructor, position: place)
+          if raw != "" {
+            body = Applied {
+              function: FunctionOf {
+                name: fields[place],
+                domain: t.outside.get(raw) or Name("True"),
+                body,
+              },
+              arguments: [
+                call(function: f"{raw}.out", arguments: [Name(names[place])]),
+              ],
+            }
+          }
         }
         mut cases.push(NamedArm { names, body })
       }
@@ -3278,7 +3266,7 @@ fn arm_names(
   constructor: ConstructorInfo,
   shape: Shape,
 ) -> []String {
-  mut names := shape.names
+  mut names := outward_shape(mut f, constructor, shape).names
   while names.len() < constructor.fields.len() {
     mut names.push("_")
   }
@@ -3286,7 +3274,9 @@ fn arm_names(
     if constructor.recursive[position] {
       hypothesis := f"{names[position]}.again"
       mut names.push(hypothesis)
-      if position < shape.nodes.len() && shape.nodes[position] >= 0 {
+      if position < shape.nodes.len()
+        && shape.nodes[position] >= 0
+        && raw_of(constructor, position) == "" {
         mut f.again.insert(key: shape.nodes[position], value: hypothesis)
       }
     }
@@ -3368,19 +3358,69 @@ fn function_added(mut t: Translator, key: Key) -> String ! ProofError {
     return unsupported(f"`{name}`, whose module is not found,")
   }
   layouts := function_layouts(home.top)
-  if home.method != 0 || layouts.len() == 0 {
+  shapes := interfaces(home.top)
+  if home.method >= layouts.len() || home.method >= shapes.len() {
     return unsupported(f"the method `{name}`")
   }
-  layout := layouts[0]
+  layout := layouts[home.method]
+  shape := shapes[home.method]
+  parameters := shape.parameters
+  result := shape.result
+  body := shape.body
+  mut generics := shape.type_parameters
+  mut implemented: Expression? = None
   match home.top.form {
-    Function { parameters, result, body, .. } => {
+    Impl { type_parameters: outer, target, .. } => {
+      generics = outer + shape.type_parameters
+      implemented = Some(target)
+    },
+    Function { .. } => {},
+    _ => {
+      return unsupported(f"`{name}`, which is no function,")
+    },
+  }
+  if generics.len() != layout.type_parameters.len() {
+    return unsupported(
+      f"`{name}`, whose type parameters are not laid out one by one,",
+    )
+  }
+  match home.top.form {
+    _ => {
       given := body or { return unsupported(f"`{name}`, which has no body,") }
       mut frame := frame_of(module, path: home.module, definition: home.top.id)
       mut binders: [](String, NamedTerm) = []
-      for index in layout.type_parameters {
+      for position in 0..generics.len() {
+        index := layout.type_parameters[position]
         parameter := local_name(frame, index)
         mut frame.binders.insert(key: index, value: parameter)
         mut binders.push((parameter, Name("Type")))
+        for bound in generics[position].bounds {
+          methods := dictionary(
+            mut t,
+            name: parameter,
+            bound,
+            with_laws: false,
+          )!
+          binders += methods
+        }
+      }
+      mut name_ := name
+      match implemented {
+        Some(target) => {
+          target_term := type_term(mut t, frame, type_: target)!
+          match target_term {
+            Name(target_name) => {
+              mut frame.self_name = target_name
+              name_ = f"{name}@{target_name}"
+            },
+            _ => {
+              return unsupported(
+                f"the method `{name}` of an impl for a type applied to others",
+              )
+            },
+          }
+        },
+        None => {},
       }
       mut plain: [](String, NamedTerm) = []
       if layout.parameters.len() != parameters.len() {
@@ -3417,17 +3457,26 @@ fn function_added(mut t: Translator, key: Key) -> String ! ProofError {
       }
       _ := mut t.busy.pop()
       translated := attempt!
+      mut used: [](String, NamedTerm) = []
+      mut taken: []Bool = []
+      for binder in binders {
+        keep := binder.1 == Name("Type") || mentions(translated, name: binder.0)
+        mut taken.push(keep)
+        if keep {
+          mut used.push(binder)
+        }
+      }
+      mut t.taken.insert(key: text, value: taken)
       library := with_definition(
         library: t.library,
-        name,
-        statement: for_all(binders: binders + plain, body: result_type),
-        value: function_of(binders: binders + plain, body: translated),
+        name: name_,
+        statement: for_all(binders: used + plain, body: result_type),
+        value: function_of(binders: used + plain, body: translated),
       )!
       mut t.library = library
-      mut t.functions.insert(key: text, value: name)
-      name
+      mut t.functions.insert(key: text, value: name_)
+      name_
     },
-    _ => unsupported(f"`{name}`, which is no function,"),
   }
 }
 
@@ -3754,6 +3803,7 @@ fn dictionary(
   mut t: Translator,
   name: String,
   bound: Expression,
+  with_laws: Bool,
 ) -> [](String, NamedTerm) ! ProofError {
   key := head_key(bound) or { return unsupported("this form of bound") }
   if module_text(key.module) == "core:ops" {
@@ -3777,7 +3827,7 @@ fn dictionary(
         mut frame.next = index + 1
       }
       for above in supertraits {
-        inherited := dictionary(mut t, name, bound: above)!
+        inherited := dictionary(mut t, name, bound: above, with_laws)!
         binders += inherited
         mut frame.next += size(ExpressionNode(above))
       }
@@ -3803,6 +3853,9 @@ fn dictionary(
         }
       }
       for stated in laws {
+        if !with_laws {
+          return binders
+        }
         match stated.form {
           Law { type_parameters: own, parameters, requires_: required, holds_: held, .. } => {
             for type_parameter in own {
@@ -3890,14 +3943,19 @@ fn fact_inside(
                 next += size(TypeParameterNode(type_parameter))
                 mut nodes.push(next - 1)
               }
-              items = call_type_arguments(
-                mut t,
-                frame: f,
+              actuals := call_types(
                 type_parameters: nodes,
                 parameters,
                 arguments,
                 result: None,
                 call_type: None,
+              )!
+              items = generic_arguments(
+                mut t,
+                f,
+                generics: type_parameters,
+                actuals,
+                with_laws: true,
               )!
             },
             _ => {},
@@ -3951,7 +4009,9 @@ fn proof_inside(
     Match { subject, arms, .. } => {
       info := type_info(mut t, frame: f, type_: subject.type_)!
       matched_value: NamedTerm? = match subject.form {
-        Local { .. } => {
+        Local { binder } => if f.outward.contains(binder) {
+          Some(value(mut t, mut f, e: subject)!)
+        } else {
           mut f.next += 1
           None
         },
@@ -4074,14 +4134,16 @@ fn statement_inside(
     Evaluate { value: inner } => proof_steps(mut t, mut f, e: inner),
     Simplify { laws, once_: once_only } => {
       mut facts: []NamedTerm = []
+      mut steps: []Step = []
       for used in laws {
         one := fact_term(mut t, mut f, e: used)!
         mut facts.push(one)
+        steps += instance_facts(mut t, used)
       }
       if !once_only {
         facts += known_rewrites(t)
       }
-      Ok([step_simplify(laws: facts, once_only)])
+      steps + [step_simplify(laws: facts, once_only)]
     },
     Fact { law_: used } => {
       one := fact_term(mut t, mut f, e: used)!
@@ -4193,7 +4255,7 @@ pub fn law_proven(mut t: Translator, key: Key) -> Theorem ! ProofError {
         mut frame.binders.insert(key: index, value: parameter)
         mut binders.push((parameter, Name("Type")))
         for bound in type_parameter.bounds {
-          given := dictionary(mut t, name: parameter, bound)!
+          given := dictionary(mut t, name: parameter, bound, with_laws: true)!
           binders += given
         }
         mut frame.next = index + 1
@@ -4317,3 +4379,540 @@ law proven_only_with_a_theorem(translator: Translator, key: Key)
     verdict := prove_with(t: mut started, key)
     !(verdict is Proven { .. }) || started.laws.contains(key_text(key))
   }
+
+/// The container a constructor's field is held as inside its own type's group: its library name, or "" for a field held as itself.
+fn raw_of(constructor: ConstructorInfo, position: Int) -> String {
+  if position >= 0 && position < constructor.raw.len() {
+    constructor.raw[position]
+  } else {
+    ""
+  }
+}
+
+/// A value given to a constructor's field: a field held as a container of its own type's group takes the library's container converted.
+fn inward(
+  constructor: ConstructorInfo,
+  position: Int,
+  term: NamedTerm,
+) -> NamedTerm {
+  raw := raw_of(constructor, position)
+  if raw == "" {
+    term
+  } else {
+    call(function: f"{raw}.in", arguments: [term])
+  }
+}
+
+/// A variable's value: a field held as a container of its own type's group is read as the library's container.
+fn local_value(f: Frame, binder: Int) -> NamedTerm {
+  match f.outward.get(binder) {
+    Some(function) => call(
+      function,
+      arguments: [Name(bound_name(frame: f, binder))],
+    ),
+    None => Name(bound_name(frame: f, binder)),
+  }
+}
+
+/// The functions between a container held inside its own type's group (`List<T>`, `Option<T>`) and the library's container of that type, with the two lemmas that each undoes the other, which every `simplify` knows.
+fn conversions_added(
+  mut t: Translator,
+  container: String,
+  key: Key,
+) -> () ! ProofError {
+  held := Name(qualified(t, key))
+  name := f"{container}<{qualified(t, key)}>"
+  inside := Name(name)
+  outward := f"{name}.out"
+  inward := f"{name}.in"
+  mut outside := call(function: "List", arguments: [held])
+  mut outward_arms: []NamedArm = []
+  mut inward_arms: []NamedArm = []
+  mut library_name := "List"
+  mut outer_proofs: []ProofArm = []
+  mut inner_proofs: []ProofArm = []
+  if container == "List" {
+    outward_arms = [
+      NamedArm { names: [], body: call(function: "empty", arguments: [held]) },
+      NamedArm {
+        names: ["head", "tail", "_", "rest"],
+        body: call(
+          function: "prepend",
+          arguments: [held, Name("head"), Name("rest")],
+        ),
+      },
+    ]
+    inward_arms = [
+      NamedArm { names: [], body: Name(f"{name}.empty") },
+      NamedArm {
+        names: ["head", "tail", "rest"],
+        body: call(
+          function: f"{name}.prepend",
+          arguments: [Name("head"), Name("rest")],
+        ),
+      },
+    ]
+    outer_proofs = [
+      step_arm(names: [], proof: [step_decide(3)]),
+      step_arm(
+        names: ["head", "tail", "tail.again"],
+        proof: [
+          step_fact(name: "again", proof: Name("tail.again")),
+          step_simplify(laws: [], once_only: false),
+        ],
+      ),
+    ]
+    inner_proofs = [
+      step_arm(names: [], proof: [step_decide(3)]),
+      step_arm(
+        names: ["head", "tail", "head.again", "tail.again"],
+        proof: [
+          step_fact(name: "again", proof: Name("tail.again")),
+          step_simplify(laws: [], once_only: false),
+        ],
+      ),
+    ]
+  } else {
+    option_key := core_key(index: t.index, module: "types", name: "Option") or {
+      return unsupported("an option with no `Option` in core")
+    }
+    _ := named_type(mut t, key: option_key)!
+    info := t.types.get(key_text(option_key)) or {
+      return unsupported("an option whose type is not made")
+    }
+    library_name = info.name
+    outside = call(function: info.name, arguments: [held])
+    mut some := ""
+    mut none := ""
+    for constructor in info.constructors {
+      if constructor.fields.len() == 1 {
+        some = constructor.name
+        mut inward_arms.push(
+          NamedArm {
+            names: ["value"],
+            body: call(function: f"{name}.Some", arguments: [Name("value")]),
+          },
+        )
+      } else {
+        none = constructor.name
+        mut inward_arms.push(NamedArm { names: [], body: Name(f"{name}.None") })
+      }
+      mut outer_proofs.push(step_arm(names: [], proof: [step_decide(3)]))
+    }
+    outward_arms = [
+      NamedArm {
+        names: ["value", "_"],
+        body: call(function: some, arguments: [held, Name("value")]),
+      },
+      NamedArm { names: [], body: call(function: none, arguments: [held]) },
+    ]
+    inner_proofs = [
+      step_arm(names: [], proof: [step_decide(3)]),
+      step_arm(names: [], proof: [step_decide(3)]),
+    ]
+  }
+  first := with_definition(
+    library: t.library,
+    name: outward,
+    statement: implies(condition: inside, conclusion: outside),
+    value: function_of(
+      binders: [("inner", inside)],
+      body: MatchOn {
+        inductive: name,
+        parameters: [],
+        motive: function_of(binders: [("_", inside)], body: outside),
+        subject: Name("inner"),
+        arms: outward_arms,
+      },
+    ),
+  )!
+  second := with_definition(
+    library: first,
+    name: inward,
+    statement: implies(condition: outside, conclusion: inside),
+    value: function_of(
+      binders: [("outer", outside)],
+      body: MatchOn {
+        inductive: library_name,
+        parameters: [held],
+        motive: function_of(binders: [("_", outside)], body: inside),
+        subject: Name("outer"),
+        arms: inward_arms,
+      },
+    ),
+  )!
+  third := proven(
+    library: second,
+    name: f"{name}.out_in",
+    statement: for_all(
+      binders: [("outer", outside)],
+      body: equals(
+        carrier: outside,
+        left: call(
+          function: outward,
+          arguments: [call(function: inward, arguments: [Name("outer")])],
+        ),
+        right: Name("outer"),
+      ),
+    ),
+    steps: [step_match(subject: "outer", arms: outer_proofs)],
+  )!
+  fourth := proven(
+    library: third.0,
+    name: f"{name}.in_out",
+    statement: for_all(
+      binders: [("inner", inside)],
+      body: equals(
+        carrier: inside,
+        left: call(
+          function: inward,
+          arguments: [call(function: outward, arguments: [Name("inner")])],
+        ),
+        right: Name("inner"),
+      ),
+    ),
+    steps: [step_match(subject: "inner", arms: inner_proofs)],
+  )!
+  mut t.library = fourth.0
+  mut t.outside.insert(key: name, value: outside)
+  ()
+}
+
+/// A pattern's shape with each field held as a container of its own type's group named as held (`name.raw`), its binder recorded in the frame to be read as the library's container.
+fn outward_shape(
+  mut f: Frame,
+  constructor: ConstructorInfo,
+  shape: Shape,
+) -> Shape {
+  mut names := shape.names
+  for position in 0..names.len() {
+    raw := raw_of(constructor, position)
+    if raw != "" && position < shape.nodes.len() && shape.nodes[position] >= 0 {
+      held := f"{names[position]}.raw"
+      mut names[position] = held
+      mut f.binders.insert(key: shape.nodes[position], value: held)
+      mut f.outward.insert(key: shape.nodes[position], value: f"{raw}.out")
+    }
+  }
+  Shape { position: shape.position, names, nodes: shape.nodes }
+}
+
+/// The types of a call's type arguments: what each type parameter of the callee (the nodes `type_parameters`) stands for, found by matching its parameters' declared types against the arguments' types.
+fn call_types(
+  type_parameters: []Int,
+  parameters: []Parameter,
+  arguments: []Argument,
+  result, call_type: Expression?,
+) -> []Expression ! ProofError {
+  mut found: Dict[Int, Expression] = Dict {}
+  for argument in arguments {
+    for parameter in parameters {
+      if parameter.id == Some(argument.parameter.id) {
+        match argument.value.type_ {
+          Some(actual) => bind_types(
+            declared: parameter.type_,
+            actual,
+            mut found,
+          ),
+          None => {},
+        }
+      }
+    }
+  }
+  match result {
+    Some(declared) => match call_type {
+      Some(actual) => bind_types(declared, actual, mut found),
+      None => {},
+    },
+    None => {},
+  }
+  mut resolved: []Expression = []
+  for type_parameter in type_parameters {
+    match found.get(type_parameter) {
+      Some(actual) => {
+        mut resolved.push(actual)
+      },
+      None => {
+        return unsupported(
+          "a call whose type arguments its arguments don't give",
+        )
+      },
+    }
+  }
+  resolved
+}
+
+/// A term with each name of `replaced` written as its term.
+fn substituted(
+  _term: NamedTerm,
+  replaced: Dict[String, NamedTerm],
+) -> NamedTerm {
+  match _term {
+    Name(name) => replaced.get(name) or _term,
+    Applied { function, arguments } => {
+      mut given: []NamedTerm = []
+      for argument in arguments {
+        mut given.push(substituted(argument, replaced))
+      }
+      Applied { function: substituted(function, replaced), arguments: given }
+    },
+    ForAll { name, domain, body } => ForAll {
+      name,
+      domain: substituted(domain, replaced),
+      body: substituted(body, replaced),
+    },
+    FunctionOf { name, domain, body } => FunctionOf {
+      name,
+      domain: substituted(domain, replaced),
+      body: substituted(body, replaced),
+    },
+    MatchOn { inductive, parameters, motive, subject, arms } => {
+      mut given: []NamedTerm = []
+      for parameter in parameters {
+        mut given.push(substituted(parameter, replaced))
+      }
+      mut cases: []NamedArm = []
+      for arm in arms {
+        mut cases.push(
+          NamedArm { names: arm.names, body: substituted(arm.body, replaced) },
+        )
+      }
+      MatchOn {
+        inductive,
+        parameters: given,
+        motive: substituted(motive, replaced),
+        subject: substituted(subject, replaced),
+        arms: cases,
+      }
+    },
+    _ => _term,
+  }
+}
+
+/// The impl of the trait `trait_` for a type, when it is an impl with no type parameters of its own.
+fn impl_of(t: Translator, trait_: Key, type_: Expression) -> ImplEntry? {
+  wanted := key_text(head_key(stripped(type_))?)
+  for entry in t.index.impls.get(key_text(trait_)) or [] {
+    generic := match entry.home.top.form {
+      Impl { type_parameters, .. } => type_parameters.len() > 0,
+      _ => true,
+    }
+    match head_key(entry.target) {
+      Some(head) => {
+        if !generic && key_text(head) == wanted {
+          return entry
+        }
+      },
+      None => {},
+    }
+  }
+  None
+}
+
+/// A bound's dictionary at a type that has an impl of it, in the dictionary's order: each method as the impl's function, each law as its theorem at the impl, proven here when it is new. `replaced` gathers what each name of the dictionary stands for; `theorems` the laws' names.
+fn instance(
+  mut t: Translator,
+  bound, type_: Expression,
+  with_laws: Bool,
+  mut replaced: Dict[String, NamedTerm],
+  mut theorems: []String,
+) -> []NamedTerm ! ProofError {
+  key := head_key(bound) or { return unsupported("this form of bound") }
+  if module_text(key.module) == "core:ops" {
+    return Ok([])
+  }
+  found := top_definition(t, key) or {
+    return unsupported(f"the bound `{qualified(t, key)}`")
+  }
+  supertraits := match found.1.form {
+    Trait { supertraits: above, .. } => above,
+    _ => {
+      return unsupported(f"the bound `{qualified(t, key)}`, which is no trait,")
+    },
+  }
+  mut arguments: []NamedTerm = []
+  mut inherited := 0
+  mut inherited_methods := 0
+  for above in supertraits {
+    more := instance(
+      mut t,
+      bound: above,
+      type_,
+      with_laws,
+      mut replaced,
+      mut theorems,
+    )!
+    inherited += dictionary(mut t, name: "Self", bound: above, with_laws)!.len()
+    inherited_methods += dictionary(
+      mut t,
+      name: "Self",
+      bound: above,
+      with_laws: false,
+    )!.len()
+    arguments += more
+  }
+  target := type_term(
+    mut t,
+    frame: frame_of(module: found.0, path: key.module, definition: found.1.id),
+    type_,
+  )!
+  target_text := term_text(target) or {
+    return unsupported("an impl for this form of type")
+  }
+  mut replaced.insert(key: "Self", value: target)
+  entry := impl_of(t, trait_: key, type_) or {
+    return unsupported(
+      f"`{qualified(t, key)}` for `{target_text}`: no impl without type parameters is found",
+    )
+  }
+  whole := dictionary(mut t, name: "Self", bound, with_laws)!.drop(inherited)
+  every_method := dictionary(mut t, name: "Self", bound, with_laws: false)!
+  methods := every_method.len() - inherited_methods
+  for position in 0..whole.len() {
+    binder := whole[position]
+    short := binder.0.slice(from: 5, to: binder.0.byte_len())
+    match binder.1 {
+      where position >= methods => {
+        name := f"{qualified(t, key)}.{short}@{target_text}"
+        if !t.laws.contains(name) {
+          statement := substituted(binder.1, replaced)
+          made := proven(
+            library: t.library,
+            name,
+            statement,
+            steps: [step_decide(4)],
+          )!
+          mut t.library = made.0
+          mut t.laws.insert(key: name, value: made.1)
+        }
+        mut theorems.push(name)
+        mut arguments.push(Name(name))
+      },
+      _ => {
+        method := entry.methods.get(short) or {
+          return unsupported(
+            f"the method `{short}` of `{qualified(t, key)}`, which the impl for `{target_text}` doesn't give,",
+          )
+        }
+        function := function_added(mut t, key: method)!
+        mut replaced.insert(key: binder.0, value: Name(function))
+        mut arguments.push(Name(function))
+      },
+    }
+  }
+  arguments
+}
+
+/// The arguments a call gives for its callee's type parameters: each type, then its bounds' dictionaries. A type parameter of the caller passes the caller's own dictionary; any other type passes its impl's.
+fn generic_arguments(
+  mut t: Translator,
+  f: Frame,
+  generics: []TypeParameter,
+  actuals: []Expression,
+  with_laws: Bool,
+) -> []NamedTerm ! ProofError {
+  mut arguments: []NamedTerm = []
+  for position in 0..generics.len() {
+    actual := actuals[position]
+    one := type_term(mut t, frame: f, type_: actual)!
+    mut arguments.push(one)
+    for bound in generics[position].bounds {
+      match stripped(actual).form {
+        Local { binder } => {
+          entries := dictionary(
+            mut t,
+            name: bound_name(frame: f, binder),
+            bound,
+            with_laws,
+          )!
+          for entry in entries {
+            mut arguments.push(Name(entry.0))
+          }
+        },
+        _ => {
+          mut replaced: Dict[String, NamedTerm] = Dict {}
+          mut theorems: []String = []
+          more := instance(
+            mut t,
+            bound,
+            type_: actual,
+            with_laws,
+            mut replaced,
+            mut theorems,
+          )!
+          arguments += more
+        },
+      }
+    }
+  }
+  arguments
+}
+
+/// The facts a `simplify` by a law over bounds may need: the laws of every impl of those bounds, each a step that states it.
+fn instance_facts(mut t: Translator, used: Expression) -> []Step {
+  mut steps: []Step = []
+  key := match used.form {
+    Global { key: named } => named,
+    _ => {
+      return steps
+    },
+  }
+  type_parameters := match top_definition(t, key) {
+    Some(found) => match found.1.form {
+      Law { type_parameters: given, .. } => given,
+      _ => [],
+    },
+    None => [],
+  }
+  mut seen: []String = []
+  for type_parameter in type_parameters {
+    for bound in type_parameter.bounds {
+      trait_ := head_key(bound) or { return steps }
+      for entry in t.index.impls.get(key_text(trait_)) or [] {
+        mut replaced: Dict[String, NamedTerm] = Dict {}
+        mut theorems: []String = []
+        mut attempt := t
+        match instance(
+          t: mut attempt,
+          bound,
+          type_: entry.target,
+          with_laws: true,
+          mut replaced,
+          mut theorems,
+        ) {
+          Ok(_) => {
+            t = attempt
+            for theorem in theorems {
+              if !seen.contains(theorem) {
+                mut seen.push(theorem)
+                mut steps.push(
+                  step_fact(name: f"instance.{theorem}", proof: Name(theorem)),
+                )
+              }
+            }
+          },
+          Err(_) => {},
+        }
+      }
+    }
+  }
+  steps
+}
+
+/// Whether a term names `name`.
+fn mentions(_term: NamedTerm, name: String) -> Bool {
+  match _term {
+    Name(found) => found == name,
+    Applied { function, arguments } => mentions(function, name)
+      || arguments.any(argument -> mentions(argument, name)),
+    ForAll { domain, body, .. } => mentions(domain, name)
+      || mentions(body, name),
+    FunctionOf { domain, body, .. } => mentions(domain, name)
+      || mentions(body, name),
+    MatchOn { parameters, motive, subject, arms, .. } => mentions(motive, name)
+      || mentions(subject, name)
+      || parameters.any(parameter -> mentions(parameter, name))
+      || arms.any(arm -> mentions(arm.body, name)),
+    _ => false,
+  }
+}

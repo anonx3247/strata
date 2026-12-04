@@ -816,3 +816,8 @@ extern c fn strata_int_low_word(_value: s64) -> s64
 pub fn int_low_word(_value: Int) -> s64 {
   strata_int_low_word(word_of(_value))
 }
+
+/// A value its place lends: a function whose result is `lent(…)` gives the caller a word an argument holds, with no holder of its own. The backend gives its code.
+pub fn lent[T](_value: T) -> T {
+  _value
+}

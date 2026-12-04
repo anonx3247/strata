@@ -8,6 +8,7 @@ use runtime.{
   word_of,
   value_of,
   owned_of,
+  lent,
   retain,
   release,
   held_once,
@@ -213,9 +214,9 @@ impl[T] []T {
   pub fn item(self, _index: Int where 0 <= it) -> T
     requires _index < self.len() {
     index_ := int_word(_index)
-    value_of(
-      runtime_load(address: word_of(self.buffer), offset: index_ + header_words),
-    )
+    runtime_load(address: word_of(self.buffer), offset: index_ + header_words)
+      |> value_of
+      |> lent
   }
   /// Adds an item at the end.
   pub fn push(mut self, _item: T) {
@@ -768,7 +769,7 @@ let header_words: s64 = 2
 impl[I: Integer, T] Index[I, T] for []T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len() {
-    self.item(key.to_int())
+    lent(self.item(key.to_int()))
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len() {

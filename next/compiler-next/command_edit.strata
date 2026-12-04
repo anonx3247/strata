@@ -11,6 +11,9 @@ use tree.ModulePath
 use program.Package
 use store.{
   FileText,
+  BodyUse,
+  body_uses_of,
+  write_body_uses,
   name_of,
   write_texts,
   write_cache,
@@ -21,6 +24,7 @@ use store.{
 }
 use command_line.{Options, load_around, failed, mistaken}
 use current.load_current
+use edit_alone.edit_alone
 use planning.{Change, Planned, plan, dotted, is_changed}
 
 /// Edits the package in `folder`: plans the changes in memory, then writes
@@ -87,6 +91,22 @@ fn edit_once(
   removing_text: Bool,
   cap disk: Files,
 ) -> Planned ! []String {
+  if changes.len() == 1 && !removing_text {
+    match changes.get(0) {
+      Some(change) => match edit_alone(
+        folder,
+        name,
+        change,
+        dependencies,
+        seed,
+        cap disk,
+      ) {
+        Some(planned) => return planned,
+        None => (),
+      },
+      None => (),
+    }
+  }
   current := load_current(folder, name, dependencies, reprint: false, cap disk)!
   files := current.loaded.files
   planned := plan(files, changes, also: [], dependencies, seed)!
@@ -130,6 +150,18 @@ fn edit_once(
       digest: digest_of(text),
       cap disk,
     ) except problem { return Err([problem]) }
+  }
+  mut uses: []BodyUse = []
+  for file in files.stored {
+    if !planned.modules.any(stored -> stored.path == file.stored.path) {
+      uses += body_uses_of(file.stored)
+    }
+  }
+  for stored in planned.modules {
+    uses += body_uses_of(stored)
+  }
+  write_body_uses(folder, uses, cap disk) except problem {
+    return Err([problem])
   }
   planned
 }
