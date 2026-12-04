@@ -3,9 +3,24 @@ main.over node 11, refinement written in place: unknown: not encoded (no counter
 main.over node 11, index in range: unknown: not encoded (no counterexample: it rests on a parameter with refined or sized parts, known only where the code reads them) (full query)
 main.rare node 25, requires can be met: says something (static pass)
 main.rare node 56, ensures: unknown: not encoded (no counterexample: it rests on a form the encoder does not read (matches); a form the encoder does not read (value); a parameter with refined or sized parts, known only where the code reads them; the result of ge, known by its contract alone) (full query)
+main.tint node 24, ensures: unknown: not encoded (no counterexample: it rests on a form the encoder does not read (matches)) (full query)
+main.sure node 11, assert: unknown: not encoded (no counterexample: it rests on a form the encoder does not read (matches)) (full query)
+main.half node 8, requires can be met: says something (static pass)
+main.half node 10, divisor not zero: proven [static] (static pass)
+main.halved node 6, refinement written in place: unknown: not encoded (no counterexample: it rests on a form the encoder does not read (matches)) (full query)
+main.slow node 21, termination: proven [static] (static pass)
+main.slow node 29, refinement written in place: unknown: not encoded (no counterexample: it rests on a form the encoder does not read (matches); the state of a loop: an invariant is missing) (full query)
 main.shade: fuzzed: 50 cases from seed 7, no failure
 main.over: failed on a generated value (case 1 of 50, seed 7): over(xs: [-7, -3, -4, 50000], p: Point { x: 2, y: 2147483647 })
+main.over node 11, index in range: refuted [fuzz] by the run over(xs: [-7, -3, -4, 50000], p: Point { x: 2, y: 2147483647 }) (not asked)
 main.rare: not fuzzed: none of 50 generated cases met its `requires`
+main.tint: failed on a generated value (case 10 of 50, seed 7): tint(Mixed(-10, true))
+main.tint node 24, ensures: refuted [fuzz] by the run tint(Mixed(-10, true)) (not asked)
+main.sure: failed on a generated value (case 1 of 50, seed 7): sure(Mixed(-2147483648, false))
+main.sure node 11, assert: refuted [fuzz] by the run sure(Mixed(-2147483648, false)) (not asked)
+main.halved: failed on a generated value (case 4 of 50, seed 7): halved(Mixed(-8, true))
+main.halved node 6, refinement written in place: refuted [fuzz] by the run halved(Mixed(-8, true)) (not asked)
+main.slow: not fuzzed: a case ran longer than 1000 ms (case 1 of 50, seed 7): slow(Green, n: 3)
 labs: fuzzed: 50 cases from seed 7, no failure
 llabs: failed on a generated value (case 17 of 50, seed 7): llabs(0)
-0 proven, 0 proven if they end, 0 refuted, 1 fuzzed, 3 unknown, 0 failed proofs
+2 proven, 0 proven if they end, 4 refuted, 1 fuzzed, 3 unknown, 0 failed proofs
