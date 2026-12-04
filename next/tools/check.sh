@@ -8,7 +8,10 @@
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
 #                exit-code.txt; then run with freed blocks poisoned: the same
-#                output, and no block left at the end
+#                output, and no block left at the end; an example with a
+#                proven-calls.txt is verified first, and each function
+#                the file names must be called through its entry that
+#                checks nothing
 #   kernel       next/tools/kernel-check.sh: the kernel's goals, the laws of
 #                next/examples/laws proven from their text, none of
 #                next/examples/laws-refused proven
@@ -18,19 +21,18 @@
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
 #                known-failures.txt, no more and no fewer.
-#   store        next/tools/store-sources.sh on copies of core, std and
-#                compiler-next: each stored as module files, its text
-#                removed, checked from its files, every module read back
-#                from its printed text (`check --full`), the compiler built
-#                from module files alone to the LLVM text of the build from
-#                text, `view` of two modules of each edited back to the same
-#                files; then five edits of one module at once, none lost
-#   merge        a git repository of one package: `next setup-git`, two
-#                branches that edit one module, `git merge` through
-#                `next merge-file`: both sides' changes, one conflict, which
-#                `check` and `build` refuse and an edit resolves; `git diff`
-#                shows the module as code
-# A name given runs that part only: check, packages, examples, kernel, tests, store, merge. Heavy commands
+#   storage      text is the source: five edits of one module at once,
+#                none lost; a file out of canonical form is refused by
+#                `check`, reprinted by `fix` and by `build`; two branches of
+#                a git repository merged as text: both sides' changes, the
+#                modules that used a changed interface read again by
+#                `check`; the same through `next merge-file` once
+#                `next setup-git` set it as the driver, and a definition
+#                changed on both sides left with git's markers
+#   integration  `next test --integration` on the same: the plain tests and
+#                the integration tests, whose capabilities are the real
+#                ones (they read the samples, write files, run programs)
+# A name given runs that part only: check, packages, examples, kernel, tests, integration, storage. Heavy commands
 # run under GUARD when there is one. Each step prints its time; its output is
 # in next/target/logs.
 set -u
@@ -50,7 +52,8 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples kernel tests store merge}
+parts=${*:-check packages examples kernel tests integration storage}
+integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
@@ -77,7 +80,21 @@ example() {
   if [ -f "$folder/arguments.txt" ]; then
     while IFS= read -r line; do arguments+=("$line"); done < "$folder/arguments.txt"
   fi
+  # an example with a proven-calls.txt is verified first, so its build reads
+  # its proofs: each name the file lists is then called through the entry
+  # that checks nothing (SPEC.md 7.6: a proven check never runs)
+  if [ -f "$folder/proven-calls.txt" ]; then
+    run 3000 300 "$next" verify "$folder" --core "$core" --std "$std" > "$out/verify.txt" 2>&1
+  fi
   run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" || return 1
+  if [ -f "$folder/proven-calls.txt" ]; then
+    while IFS= read -r line; do
+      if ! grep -F "$line#" "$out/program.ll" | grep -F 'call ' | grep -qF '$proven"'; then
+        echo "no call of $line goes to its entry without checks"
+        return 1
+      fi
+    done < "$folder/proven-calls.txt"
+  fi
   (cd "$folder" && perl -e 'alarm 60; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/output.txt" 2>&1
   code=$?
   diff -u "$folder/expected.txt" "$out/output.txt" || return 1
@@ -123,7 +140,8 @@ packages() {
   return $bad
 }
 
-# next/examples/holes: `next holes` prints its expected.txt, and `build` and
+# next/examples/holes: `next holes` prints its expected.txt, `next doc` of
+# `total` runs (what it gives is a test of command_doc), and `build` and
 # `test` refuse the program, naming a hole it reaches.
 holes() {
   local folder="$root/next/examples/holes" out="$root/next/target/holes" bad=0
@@ -133,6 +151,7 @@ holes() {
   if "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" > "$out/build.txt" 2>&1; then
     echo "build accepts a program that reaches a hole"; bad=1
   fi
+  "$next" doc "$folder" total > "$out/doc.txt" 2>&1 || bad=1
   grep -q 'reaches the hole `?taxed`' "$out/build.txt" || { echo "build does not name the hole"; cat "$out/build.txt"; bad=1; }
   if (cd "$folder" && "$next" test . --core "$core" --std "$std" --runtime "$runtime" -o "$out/tests" > "$out/test.txt" 2>&1); then
     echo "test accepts tests that reach a hole"; bad=1
@@ -147,7 +166,7 @@ holes() {
 tests() {
   local folder=$1 expected=${2:-} code
   mkdir -p "$folder/.next"
-  (cd "$folder" && run "$cap" 900 "$next" test . --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
+  (cd "$folder" && run "$cap" 900 "$next" test . ${integration:+--integration} --core "$core" --std "$std" --runtime "$runtime" > .next/tests.txt 2>&1)
   code=$?
   if [ -n "$expected" ]; then
     # a failed test's own output (a panic and where it was) is left out
@@ -166,61 +185,104 @@ tests() {
   fi
 }
 
-# stored: the compiler and its libraries as module files alone build the
-# same compiler.
-stored() {
-  "$root/next/tools/store-sources.sh" --edit-back 2 "$core" "$std" "$root/next/compiler-next" || return 1
-  two_edits
-}
-
-# Two edits of one module at once: the lock makes them one after the other,
-# so the module holds what both added.
+# Five edits of one module at once: the lock makes them one after the other,
+# so the module holds what each added.
 two_edits() {
-  local folder="$root/next/target/store-sources/two-edits" name
+  local folder="$root/next/target/storage/two-edits" name
   rm -rf "$folder" && mkdir -p "$folder" && printf 'name = "two"\n' > "$folder/strata.toml" || return 1
+  export NEXT_CORE="$core" NEXT_STD="$std" NEXT_RUNTIME="$runtime"
   printf 'pub fn first() -> Int {\n  1\n}\n' | "$next" edit "$folder" numbers --seed one || return 1
   for name in second third fourth fifth; do
     printf 'pub fn %s() -> Int {\n  2\n}\n' "$name" | "$next" edit "$folder" numbers --seed "$name" > "$folder/$name.log" 2>&1 &
   done
   wait
   for name in first second third fourth fifth; do
-    "$next" view "$folder" numbers | grep -q "^pub fn $name()" || { echo "the edit that added $name is lost"; cat "$folder"/*.log; return 1; }
+    grep -q "^pub fn $name()" "$folder/numbers.strata" || { echo "the edit that added $name is lost"; cat "$folder"/*.log; return 1; }
   done
   [ ! -e "$folder/.strata/edit.lock" ] && [ ! -L "$folder/.strata/edit.lock" ] || { echo "the lock is left"; return 1; }
 }
 
-# Two branches of a repository edit one module; git merges it through the
-# driver `next setup-git` sets.
-git_merge() {
-  local repo="$root/next/target/git-merge"
+# A module file out of canonical form: `check` refuses it and names it, `fix`
+# reprints it, and `build` reprints one before it builds.
+canonical() {
+  local folder="$root/next/target/storage/canonical"
+  rm -rf "$folder" && mkdir -p "$folder/.next" && printf 'name = "form"\n' > "$folder/strata.toml" || return 1
+  export NEXT_CORE="$core" NEXT_STD="$std" NEXT_RUNTIME="$runtime"
+  printf 'fn main() -> Int { 0 }\n' > "$folder/main.strata"
+  "$next" check "$folder" > "$folder/check.txt" 2>&1 && { echo "check accepts a file out of canonical form"; return 1; }
+  grep -q 'main.strata: not in canonical form' "$folder/check.txt" || { echo "check does not name the file:"; cat "$folder/check.txt"; return 1; }
+  "$next" fix "$folder" | grep -q 'reprinted .*main.strata' || { echo "fix does not reprint the file"; return 1; }
+  printf 'fn main() -> Int {\n  0\n}\n' | cmp -s - "$folder/main.strata" || { echo "fix wrote:"; cat "$folder/main.strata"; return 1; }
+  "$next" check "$folder" || return 1
+  [ -f "$folder/.strata/cache/main.strata" ] || { echo "no cache file is written"; return 1; }
+  printf 'fn main() -> Int { 0 }\n' > "$folder/main.strata"
+  "$next" build "$folder" --backend llvm -o "$folder/.next/out" || return 1
+  printf 'fn main() -> Int {\n  0\n}\n' | cmp -s - "$folder/main.strata" || { echo "build does not reprint the file"; return 1; }
+}
+
+# Two branches of a repository each edit a module of a chain `first` <-
+# `second` <- `third` (each uses the one before): theirs changes an
+# interface of `first` and a body of `numbers`, ours a body of `second` and
+# another body of `numbers`. git merges the files as text; `check` reads the
+# merged modules again, with those that used the changed interface, and
+# passes. Nothing of `.strata/` is committed.
+git_text() {
+  local repo="$root/next/target/storage/git-text" commit="git -c user.name=check -c user.email=check@localhost commit -q"
   rm -rf "$repo" && mkdir -p "$repo/pkg" && cd "$repo" || return 1
   export NEXT_CORE="$core" NEXT_STD="$std" NEXT_RUNTIME="$runtime"
-  git init -q -b main . && printf 'name = "pkg"\n' > pkg/strata.toml || return 1
-  printf 'fn main() -> Int {\n  0\n}\n' > pkg/main.st
-  printf 'pub fn one() -> Int {\n  1\n}\n\npub fn two() -> Int {\n  2\n}\n\npub fn three() -> Int {\n  3\n}\n' \
-    | "$next" edit pkg numbers --seed '' || return 1
-  "$next" setup-git pkg "$next" || return 1
-  git add -A && git -c user.name=check -c user.email=check@localhost commit -qm base || return 1
+  git init -q -b main . && printf 'name = "pkg"\n' > pkg/strata.toml && printf '.strata/\n' > .gitignore || return 1
+  printf 'pub type Unit = { pub size: Int }\n\npub fn unit() -> Unit {\n  Unit { size: 3 }\n}\n' > pkg/first.strata
+  printf 'use first.{Unit, unit}\n\npub type Box = { pub unit: Unit, pub count: Int }\n\npub fn box() -> Box {\n  Box { unit: unit(), count: 1 }\n}\n' > pkg/second.strata
+  printf 'use second.box\n\npub fn total() -> Int {\n  box().count + box().unit.size\n}\n' > pkg/third.strata
+  printf 'pub fn one() -> Int {\n  1\n}\n\npub fn two() -> Int {\n  2\n}\n\npub fn three() -> Int {\n  3\n}\n' > pkg/numbers.strata
+  "$next" check pkg > /dev/null || { echo "the package does not check as written"; "$next" check pkg; return 1; }
+  git add -A && $commit -m base || return 1
+  git ls-files | grep -q '^pkg/.strata' && { echo "a cache file is committed"; return 1; }
   git checkout -q -b theirs
-  printf 'pub fn two() -> Int {\n  22\n}\n\npub fn three() -> Int {\n  33\n}\n\npub fn four() -> Int {\n  two() + 2\n}\n' \
-    | "$next" edit pkg numbers || return 1
-  git -c user.name=check -c user.email=check@localhost commit -qam theirs || return 1
+  printf 'pub fn unit(size: Int = 4) -> Unit {\n  Unit { size }\n}\n' | "$next" edit pkg first > /dev/null || return 1
+  printf 'pub fn three() -> Int {\n  33\n}\n\npub fn four() -> Int {\n  three() + 1\n}\n' | "$next" edit pkg numbers > /dev/null || return 1
+  $commit -am theirs || return 1
   git checkout -q main
-  printf 'pub fn one() -> Int {\n  11\n}\n\npub fn three() -> Int {\n  30 + 3\n}\n' | "$next" edit pkg numbers || return 1
-  git -c user.name=check -c user.email=check@localhost commit -qam ours || return 1
-  git diff HEAD~1 | grep -q '^+  30 + 3' || { echo "git diff does not show the module as code"; return 1; }
-  git -c user.name=check -c user.email=check@localhost merge theirs && { echo "the merge reports no conflict"; return 1; }
+  printf 'pub fn box() -> Box {\n  Box { unit: unit(), count: 2 }\n}\n' | "$next" edit pkg second > /dev/null || return 1
+  printf 'pub fn one() -> Int {\n  11\n}\n' | "$next" edit pkg numbers > /dev/null || return 1
+  $commit -am ours || return 1
+  git diff HEAD~1 | grep -q '^+  11' || { echo "git diff does not show the module as text"; return 1; }
+  git -c user.name=check -c user.email=check@localhost merge -q theirs || { echo "the merge has a conflict"; return 1; }
+  "$next" check pkg > checked.txt 2>&1 || { echo "check fails after the merge:"; cat checked.txt; return 1; }
+  grep -q 'read again' checked.txt && ! grep -q ' 0 read again' checked.txt || { echo "no module was read again:"; cat checked.txt; return 1; }
+  grep -q 'count: 2' pkg/second.strata && grep -q 'size: Int = 4' pkg/first.strata || { echo "the merge lost a side"; return 1; }
+  grep -q '^  11$' pkg/numbers.strata && grep -q '^  33$' pkg/numbers.strata || { echo "the merge lost a side of numbers"; return 1; }
+  "$next" check pkg | grep -q ' 0 read again' || { echo "the second check reads modules again"; return 1; }
+}
+
+# The same through `next merge-file`, once `next setup-git` set it as git's
+# driver: changes to different definitions are all taken; a definition
+# changed on both sides is left to git's own merge, with its markers.
+git_driver() {
+  local repo="$root/next/target/storage/git-driver" commit="git -c user.name=check -c user.email=check@localhost commit -q"
+  rm -rf "$repo" && mkdir -p "$repo/pkg" && cd "$repo" || return 1
+  export NEXT_CORE="$core" NEXT_STD="$std" NEXT_RUNTIME="$runtime"
+  git init -q -b main . && printf 'name = "pkg"\n' > pkg/strata.toml && printf '.strata/\n' > .gitignore || return 1
+  printf 'pub fn one() -> Int {\n  1\n}\n\npub fn two() -> Int {\n  2\n}\n\npub fn three() -> Int {\n  3\n}\n' > pkg/numbers.strata
+  "$next" setup-git pkg "$next" > /dev/null || return 1
+  git add -A && $commit -m base || return 1
+  git checkout -q -b theirs
+  printf 'pub fn one() -> Int {\n  1\n}\n\npub fn two() -> Int {\n  22\n}\n\npub fn three() -> Int {\n  33\n}\n\npub fn four() -> Int {\n  two() + 2\n}\n' > pkg/numbers.strata
+  $commit -am theirs || return 1
+  git checkout -q main
+  printf 'pub fn one() -> Int {\n  11\n}\n\npub fn two() -> Int {\n  2\n}\n\npub fn three() -> Int {\n  3\n}\n' > pkg/numbers.strata
+  $commit -am ours || return 1
+  git -c user.name=check -c user.email=check@localhost merge -q theirs || { echo "the driver leaves a conflict where the sides change different definitions"; return 1; }
+  printf 'pub fn one() -> Int {\n  11\n}\n\npub fn two() -> Int {\n  22\n}\n\npub fn three() -> Int {\n  33\n}\n\npub fn four() -> Int {\n  two() + 2\n}\n' | cmp -s - pkg/numbers.strata || { echo "the merge is:"; cat pkg/numbers.strata; return 1; }
+  "$next" check pkg > /dev/null || { echo "the merged package does not check"; return 1; }
+  git checkout -q -b other theirs~1
+  printf 'pub fn one() -> Int {\n  111\n}\n\npub fn two() -> Int {\n  2\n}\n\npub fn three() -> Int {\n  3\n}\n' > pkg/numbers.strata
+  $commit -am other || return 1
+  git -c user.name=check -c user.email=check@localhost merge -q main > /dev/null 2>&1 && { echo "a definition changed on both sides merges with no conflict"; return 1; }
   git status --short | grep -q '^UU pkg/numbers.strata' || { echo "git does not list the module as conflicted"; return 1; }
-  "$next" view pkg numbers > merged.txt || return 1
-  for line in '  11' '  22' '<<<<<<< ours' '  30 + 3' '=======' '  33' '>>>>>>> theirs' 'pub fn four() -> Int {'; do
-    grep -qxF -- "$line" merged.txt || { echo "the merged module lacks: $line"; cat merged.txt; return 1; }
-  done
-  "$next" check pkg && { echo "check accepts a conflict"; return 1; }
-  "$next" build pkg --backend llvm -o "$repo/out" && { echo "build accepts a conflict"; return 1; }
-  printf 'pub fn three() -> Int {\n  333\n}\n' | "$next" edit pkg numbers || return 1
-  "$next" check pkg || return 1
-  "$next" build pkg --backend llvm -o "$repo/out" || return 1
-  git add -A && git -c user.name=check -c user.email=check@localhost commit -qm merged
+  grep -q '^<<<<<<<' pkg/numbers.strata || { echo "the file holds no marker"; return 1; }
+  "$next" check pkg > /dev/null 2>&1 && { echo "check accepts a file with markers"; return 1; }
+  return 0
 }
 
 for part in $parts; do
@@ -250,11 +312,20 @@ for part in $parts; do
         step "test the example $(basename "$folder")" tests "$folder" "$expected"
       done
       step "test compiler-next" tests "$root/next/compiler-next" ;;
-    store)
-      step "the compiler from its module files" stored ;;
-    merge)
-      step "git merges module files" git_merge ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, kernel, tests, store, merge)"; exit 2 ;;
+    integration)
+      integration=1
+      for expected in "$root"/next/examples/run/*/expected-integration-tests.txt; do
+        folder=$(dirname "$expected")
+        step "integration tests of the example $(basename "$folder")" tests "$folder" "$expected"
+      done
+      step "integration tests of compiler-next" tests "$root/next/compiler-next"
+      integration= ;;
+    storage)
+      step "five edits at once" two_edits
+      step "check refuses, fix and build reprint" canonical
+      step "git merges module files as text" git_text
+      step "git merges through merge-file" git_driver ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, kernel, tests, integration, storage)"; exit 2 ;;
   esac
 done
 exit $failed
