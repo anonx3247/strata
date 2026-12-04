@@ -2700,11 +2700,11 @@ for req in requests {
 ```
 
 - `arena { body }` runs its body with everything it makes going into one region, freed all at once when the body ends.
-- **In:** a value from outside used inside isn't copied. When a pointer to an outside block is stored into one of the arena's blocks, a write barrier on those stores adds one to the outside block's count and puts it on the arena's list; the arena gives those counts back when it ends. Only stores into an arena's blocks pay: counting elsewhere is unchanged. The arena's list never holds the last count of an outside block.
+- **In:** a value from outside used inside isn't copied. An arena's block that points to an outside block holds one count of it, as any block does, and gives it back when the arena block is released.
 - **An arena belongs to one task.** Work it spawns or awaits isn't in it: an awaited result is copied in. std's request handlers run the handler in a task of its own, with the request's arena in that task.
-- **Out:** a value leaves an arena only by copy: its result, a value it returns, and every value stored into a place outside it (an outer variable, an element or field of one, a `Shared` made outside). Each outer variable or `Shared` the arena changed is copied out once, at the arena's end, and held once more by the arena while it runs; so an update the compiler proves in place outside an arena isn't in place for those variables inside it. Nothing outside an arena ever points into it. A `return` crossing two arenas at once is not built yet.
+- **Out:** a value leaves an arena only by copy: its result, a value it returns, and every value stored into a place outside it (an outer variable, an element or field of one, a `Shared` made outside). Each outer variable or `Shared` the arena changed is copied out once, at the arena's end, and held once more by the arena while it runs; so an update the compiler proves in place outside an arena isn't in place for those variables inside it. Nothing outside an arena ever points into it.
 - **Changes to outer values are safe.** A `mut` update makes the variable hold a new value; it never changes a value someone else holds. No other task can reach these values (section 10.5), and code outside the arena doesn't run while its body does.
-- Inside an arena, blocks are counted as anywhere else, so updates in place still work.
+- **Counting is unchanged.** Inside an arena, blocks are counted and released as anywhere else, so updates in place still work and a block released inside it can be used again. The arena only frees its region at once when it ends, which holds nothing by then; it saves allocation, not counting (user, 2026-12-04: skipping releases inside an arena would make every block look shared and stop updates in place).
 - `break`, `continue` and `return` leave an arena as they leave any block, and `mut` variables from outside may be assigned inside it.
 - **When to use one.** An arena pays for a unit of work that makes many short-lived values, keeps few, and repeats: one request, one definition compiled, one frame. A large result is built in a list made before the arena, so each element is made outside and only the work in between is freed. An arena isn't for a whole long-lived task, whose memory would then grow until it ends. std's request handlers run each request's handler in an arena, so most programs get it without writing one. Arenas are never added implicitly.
 
@@ -2792,10 +2792,10 @@ law frozen_closed(run: Run, b: Block where is_frozen(it), c: Block, at: Time)
   requires points_to(run, b, c, at)
   holds is_frozen(c) || is_static(c)
 
-// an arena's list never holds the last count of an outside block
-law arena_never_last(run: Run, a: ArenaId, b: Block, at: Time)
-  requires on_list(run, a, b, at) && !inside(run, b, a)
-  holds count_at(run, b, at) > 1
+// an arena ends holding nothing: every block made in it was released, or copied out
+law arena_ends_empty(run: Run, a: ArenaId, at: Time)
+  requires ends(run, a, at)
+  holds live_in(run, a, at) == 0
 
 // a Weak never keeps a value alive: its link reads 0 once the Shared's block is freed
 law weak_never_keeps(run: Run, w: WeakLink, at: Time)
