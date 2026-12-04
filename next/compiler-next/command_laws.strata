@@ -48,7 +48,11 @@ law edit_all_or_nothing(
   holds read_files(folder, name: None, cap disk) == Ok(before)
 
 /// The keys the node at `at` of a module of a package's files refers to.
-pub fn reference_at(files: PackageFiles, path: ModulePath, at: NodeKey) -> []Key {
+pub fn reference_at(
+  files: PackageFiles,
+  path: ModulePath,
+  at: NodeKey,
+) -> []Key {
   stored := stored_at(files, path) or { return [] }
   for definition in stored.module.definitions {
     if definition.id == at.definition {
@@ -64,8 +68,7 @@ pub fn reference_at(files: PackageFiles, path: ModulePath, at: NodeKey) -> []Key
 /// SPEC.md 5.9 `rename_keeps_meaning`: a rename keeps every reference's
 /// meaning: each node refers to the keys it referred to.
 law rename_keeps_meaning(
-  folder: String,
-  selector, new: String,
+  folder, selector, new: String,
   dependencies: []Package,
   before, after: PackageFiles,
   path: ModulePath,
@@ -73,7 +76,14 @@ law rename_keeps_meaning(
   cap disk: Files,
 )
   requires read_files(folder, name: None, cap disk) == Ok(before)
-    && rename(folder, name: None, selector, new, dependencies, cap disk) is Ok(_)
+    && rename(
+      folder,
+      name: None,
+      selector,
+      new,
+      dependencies,
+      cap disk,
+    ) is Ok(_)
     && read_files(folder, name: None, cap disk) == Ok(after)
   holds reference_at(files: after, path, at)
     == reference_at(files: before, path, at)
@@ -81,14 +91,20 @@ law rename_keeps_meaning(
 /// SPEC.md 14.7 `rename_one_entry`: a rename changes no interface hash and
 /// no code hash.
 law rename_one_entry(
-  folder: String,
-  selector, new: String,
+  folder, selector, new: String,
   dependencies: []Package,
   before, after: PackageFiles,
   cap disk: Files,
 )
   requires read_files(folder, name: None, cap disk) == Ok(before)
-    && rename(folder, name: None, selector, new, dependencies, cap disk) is Ok(_)
+    && rename(
+      folder,
+      name: None,
+      selector,
+      new,
+      dependencies,
+      cap disk,
+    ) is Ok(_)
     && read_files(folder, name: None, cap disk) == Ok(after)
   holds [(file.stored.path, file.hashes) for file in after.stored]
     == [(file.stored.path, file.hashes) for file in before.stored]

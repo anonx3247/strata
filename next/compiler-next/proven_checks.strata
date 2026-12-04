@@ -131,12 +131,16 @@ pub fn check_of(_entry: CachedVerdict) -> String? {
 }
 
 /// Every verdict the packages' proof caches hold.
-pub fn kept_verdicts(_files: []PackageFiles) -> []CachedVerdict {
+pub fn kept_verdicts(
+  files: []PackageFiles,
+  cap disk: Files,
+) -> []CachedVerdict {
   mut kept: []CachedVerdict = []
-  for package in _files {
-    for entry in load(
+  for package in files {
+    for entry in read_cache(
       folder: package.folder,
       prover: prover_version(),
+      cap disk,
     ).verdicts {
       mut kept.push(entry)
     }
@@ -151,8 +155,9 @@ law checks_removed_only_when_proven(
   files: []PackageFiles,
   check: String,
   entry: CachedVerdict,
+  cap disk: Files,
 )
-  requires proven_checks(packages, files).contains(check)
-    && kept_verdicts(files).contains(entry)
+  requires proven_checks(packages, files, cap disk).contains(check)
+    && kept_verdicts(files, cap disk).contains(entry)
     && check_of(entry) == Some(check)
   holds entry.kind == CachedProven
