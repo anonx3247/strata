@@ -133,6 +133,8 @@ pub type Routine = {
   pub result_kind: Kind,
   /// Whether the routine's counts are written by hand (a release routine, a copy routine): the counting pass leaves it as it is, and its balance is not checked.
   pub by_hand: Bool,
+  /// Whether the result is lent, not held by the caller: a word the routine read out of an argument, which holds it for as long as the caller holds the argument unchanged (an item of a list). The routine gives it no holder, and the caller takes one only where it keeps it.
+  pub lends: Bool = false,
 }
 
 /// A C function the program calls. What it gives is a plain word: code that knows the word holds a count says so with a `Take`.
@@ -596,7 +598,7 @@ fn block_balances(
       return true
     },
     ReturnValue { value } => {
-      if is_counted(routine.result_kind) {
+      if routine.lends {} else if is_counted(routine.result_kind) {
         credit(routine, mut credits, value, change: -1)
       } else if is_counted(value_kind(routine, value)) {
         return false
@@ -627,7 +629,7 @@ fn block_balances(
 pub fn owning_routines(_program: Program) -> Set[String] {
   mut names: Set[String] = Set {}
   for function in _program.functions {
-    if is_counted(function.result_kind) {
+    if is_counted(function.result_kind) && !function.lends {
       mut names.insert(function.name)
     }
   }

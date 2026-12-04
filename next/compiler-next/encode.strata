@@ -72,13 +72,21 @@ type Plan = {
 /// all, a table entry for nothing, dependencies or references out of order,
 /// a number out of its range.
 pub fn encode_module(_stored: StoredModule) -> []Byte ! EncodeError {
-  buffer := encode_buffer(
+  encode_module_with(
     stored: _stored,
     hashes: module_hashes(
       own: _stored.path,
       definitions: _stored.module.definitions,
     ),
-  )!
+  )
+}
+
+/// A module's file as bytes, with the given hashes in its entries.
+pub fn encode_module_with(
+  stored: StoredModule,
+  hashes: []EntryHashes,
+) -> []Byte ! EncodeError {
+  buffer := encode_buffer(stored, hashes)!
   as_bytes(buffer)
 }
 

@@ -1,0 +1,33 @@
+//! A record with a field of a trait's type: the field's value is called, changed and released as the type it is.
+
+trait Source {
+  fn pull(mut self) -> Option[Int]
+}
+
+type Counter = { at: Int }
+
+impl Source for Counter {
+  fn pull(mut self) -> Option[Int] {
+    mut self.at += 1
+    Some(self.at)
+  }
+}
+
+type Wrapped = { source: Source }
+
+impl Source for Wrapped {
+  fn pull(mut self) -> Option[Int] {
+    mut self.source.pull()
+  }
+}
+
+fn main() {
+  mut wrapped := Wrapped { source: Counter { at: 0 } }
+  print_line(f"{(mut wrapped.pull()) or 0} {(mut wrapped.pull()) or 0}")
+  before := wrapped
+  print_line(f"{(mut wrapped.pull()) or 0}")
+  mut twice := Wrapped { source: before }
+  print_line(f"{(mut twice.pull()) or 0} {(mut twice.pull()) or 0} {(mut wrapped.pull()) or 0}")
+  sources: List[Source] = [Counter { at: 10 }, twice, wrapped]
+  print_line(f"{sources.len()}")
+}

@@ -518,6 +518,23 @@ fn add_named(
   }
 }
 
+/// The modules the interfaces of a module's definitions name, in their
+/// nodes and in their types: what reading the module's signatures needs.
+pub fn interface_modules(_module: Module) -> []ModulePath {
+  mut named: Dict[Key, Bool] = Dict {}
+  mut seen: Dict[Expression, Bool] = Dict {}
+  for definition in _module.definitions {
+    add_named(found: mut named, mut seen, node: DefinitionNode(definition))
+  }
+  mut modules: []ModulePath = []
+  for (key, _) in named.items() {
+    if !modules.contains(key.module) {
+      mut modules.push(key.module)
+    }
+  }
+  modules
+}
+
 /// What each definition of a module relies on (SPEC.md 4.7): the
 /// definitions, of any module, that declare the keys its nodes and their
 /// types name, sorted by key, each on its body when an `unfold` or a

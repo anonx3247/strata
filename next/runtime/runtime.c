@@ -162,6 +162,83 @@ void strata_start(int argc, char **argv) {
 
 #include <dlfcn.h>
 
+// The routine an address is in, as `dladdr` gives it. On Linux `dladdr` knows
+// only the names a program exports, so they come from the symbol table of
+// the program's own file, read once and sorted by address.
+#if defined(__linux__)
+#include <elf.h>
+#include <fcntl.h>
+#include <link.h>
+#include <pthread.h>
+#include <sys/mman.h>
+
+typedef struct {
+  uintptr_t start, size;
+  const char *name;
+} ProgramRoutine;
+
+static ProgramRoutine *program_routines;
+static size_t program_routine_count;
+static uintptr_t program_base;
+static pthread_once_t program_routines_once = PTHREAD_ONCE_INIT;
+
+static int by_start(const void *left, const void *right) {
+  uintptr_t a = ((const ProgramRoutine *)left)->start, b = ((const ProgramRoutine *)right)->start;
+  return a < b ? -1 : a > b;
+}
+
+// The first object listed is the program itself.
+static int program_base_of(struct dl_phdr_info *info, size_t size, void *given) {
+  (void)size;
+  (void)given;
+  program_base = info->dlpi_addr;
+  return 1;
+}
+
+static void read_program_routines(void) {
+  int file = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+  if (file < 0) return;
+  struct stat status;
+  char *image = fstat(file, &status) == 0 ? mmap(NULL, (size_t)status.st_size, PROT_READ, MAP_PRIVATE, file, 0) : MAP_FAILED;
+  close(file);
+  if (image == MAP_FAILED) return;
+  ElfW(Ehdr) *header = (ElfW(Ehdr) *)image;
+  ElfW(Shdr) *sections = (ElfW(Shdr) *)(image + header->e_shoff);
+  for (int at = 0; at < header->e_shnum; at++) {
+    if (sections[at].sh_type != SHT_SYMTAB) continue;
+    ElfW(Sym) *symbols = (ElfW(Sym) *)(image + sections[at].sh_offset);
+    size_t count = sections[at].sh_size / sizeof(ElfW(Sym));
+    const char *names = image + sections[sections[at].sh_link].sh_offset;
+    program_routines = malloc(count * sizeof(ProgramRoutine) + 1);
+    for (size_t symbol = 0; symbol < count; symbol++) {
+      if (ELF64_ST_TYPE(symbols[symbol].st_info) != STT_FUNC || !symbols[symbol].st_size) continue;
+      program_routines[program_routine_count++] =
+          (ProgramRoutine){symbols[symbol].st_value, symbols[symbol].st_size, names + symbols[symbol].st_name};
+    }
+    qsort(program_routines, program_routine_count, sizeof(ProgramRoutine), by_start);
+    break;
+  }
+  dl_iterate_phdr(program_base_of, NULL);
+}
+
+static int routine_at(const void *address, Dl_info *info) {
+  pthread_once(&program_routines_once, read_program_routines);
+  uintptr_t at = (uintptr_t)address - program_base;
+  size_t low = 0, high = program_routine_count;
+  while (low < high) {
+    size_t middle = (low + high) / 2;
+    if (program_routines[middle].start <= at) low = middle + 1;
+    else high = middle;
+  }
+  if (low == 0 || at - program_routines[low - 1].start >= program_routines[low - 1].size) return 0;
+  info->dli_sname = program_routines[low - 1].name;
+  info->dli_saddr = (void *)(program_routines[low - 1].start + program_base);
+  return 1;
+}
+#else
+static int routine_at(const void *address, Dl_info *info) { return dladdr(address, info); }
+#endif
+
 // Whether a routine is the runtime's own, left out of a trace.
 static int runtime_routine(const char *name) {
   static const char *const own[] = {"print_trace", "trace_text", "program_frames", "task_panic", "fail", "park", "switch_out", "arms_wait", "stuck_run", "describe_wait", "scope_drain", "outside_call", "yield_now", "task_stop", "message_of", "on_fault", "overflow_landing", "_sigtramp", NULL};
@@ -195,7 +272,7 @@ static int program_frames(void **frames, int count, const char **names, int room
   for (int at = 0; at < count && found < room; at++) {
     Dl_info info;
     // a return address: the call is the instruction before it, in the same routine
-    if (!dladdr((char *)frames[at] - 1, &info) || !info.dli_sname) continue;
+    if (!routine_at((char *)frames[at] - 1, &info) || !info.dli_sname) continue;
     const char *name = info.dli_sname;
     if (strcmp(name, "main") == 0 || strcmp(name, "start") == 0 || strcmp(name, "task_main") == 0 || strcmp(name, "strata_boot") == 0) break;
     if (runtime_routine(name)) continue;
@@ -251,10 +328,10 @@ static void list_sites(void) {
   // the call sites of one routine are added up at its first site
   for (size_t at = 0; at < SITES; at++) {
     Dl_info info;
-    if (!site_bytes[at] || !dladdr(site_address[at], &info) || !info.dli_saddr) continue;
+    if (!site_bytes[at] || !routine_at(site_address[at], &info) || !info.dli_saddr) continue;
     for (size_t other = 0; other < at; other++) {
       Dl_info first;
-      if (site_bytes[other] && dladdr(site_address[other], &first) && first.dli_saddr == info.dli_saddr) {
+      if (site_bytes[other] && routine_at(site_address[other], &first) && first.dli_saddr == info.dli_saddr) {
         site_bytes[other] += site_bytes[at];
         site_count[other] += site_count[at];
         site_bytes[at] = 0;
@@ -268,7 +345,7 @@ static void list_sites(void) {
     for (size_t at = 0; at < SITES; at++) if (site_bytes[at] > site_bytes[best]) best = at;
     if (!site_bytes[best]) break;
     Dl_info info;
-    const char *name = dladdr(site_address[best], &info) && info.dli_sname ? info.dli_sname : "?";
+    const char *name = routine_at(site_address[best], &info) && info.dli_sname ? info.dli_sname : "?";
     fprintf(stderr, "%8llu MB %10llu blocks  %s\n", (unsigned long long)(site_bytes[best] >> 20), (unsigned long long)site_count[best], name);
     site_bytes[best] = 0;
   }
@@ -384,12 +461,12 @@ static void report_memory(void) {
   for (size_t at = 0; at < leak_room; at++) {
     Dl_info info;
     if (!leak_blocks[at]) continue;
-    void *routine = dladdr(leak_sites[at], &info) && info.dli_saddr ? info.dli_saddr : leak_sites[at];
+    void *routine = routine_at(leak_sites[at], &info) && info.dli_saddr ? info.dli_saddr : leak_sites[at];
     size_t first = at;
     for (size_t other = 0; other < at; other++) {
       Dl_info before;
       if (!counts[other]) continue;
-      void *start = dladdr(leak_sites[other], &before) && before.dli_saddr ? before.dli_saddr : leak_sites[other];
+      void *start = routine_at(leak_sites[other], &before) && before.dli_saddr ? before.dli_saddr : leak_sites[other];
       if (start == routine) {
         first = other;
         break;
@@ -403,7 +480,7 @@ static void report_memory(void) {
     for (size_t at = 0; at < leak_room; at++) if (counts[at] > counts[best]) best = at;
     if (!counts[best]) break;
     Dl_info info;
-    const char *name = dladdr(leak_sites[best], &info) && info.dli_sname ? info.dli_sname : "?";
+    const char *name = routine_at(leak_sites[best], &info) && info.dli_sname ? info.dli_sname : "?";
     fprintf(stderr, "%10zu blocks  %s\n", counts[best], name);
     counts[best] = 0;
   }
@@ -426,7 +503,7 @@ static CountPlace count_places[COUNT_PLACES];
 
 static CountPlace *count_place(void *address) {
   Dl_info info;
-  void *routine = dladdr(address, &info) && info.dli_saddr ? info.dli_saddr : address;
+  void *routine = routine_at(address, &info) && info.dli_saddr ? info.dli_saddr : address;
   size_t at = ((uintptr_t)routine >> 2) * 0x9E3779B97F4A7C15ull >> 20 & (COUNT_PLACES - 1);
   while (count_places[at].routine && count_places[at].routine != routine) at = (at + 1) & (COUNT_PLACES - 1);
   count_places[at].routine = routine;
@@ -458,7 +535,7 @@ static void count_list(const char *title, int which) {
     }
     if (!best) break;
     Dl_info info;
-    const char *name = dladdr(best->routine, &info) && info.dli_sname ? info.dli_sname : "?";
+    const char *name = routine_at(best->routine, &info) && info.dli_sname ? info.dli_sname : "?";
     int64_t all = which == 0 ? strata_counted_dups : strata_counted_drops;
     fprintf(stderr, "%12lld  %4.1f%%  %s\n", (long long)most * 61, all ? 100.0 * (double)most * 61 / (double)all : 0.0, name);
     if (which == 0) best->dups = 0;
@@ -1075,6 +1152,13 @@ word strata_text_hash(word text) {
 
 extern char **environ;
 
+// The folder a program is started in: glibc has the call under its older name.
+#if defined(__GLIBC__)
+#define spawn_in_folder posix_spawn_file_actions_addchdir_np
+#else
+#define spawn_in_folder posix_spawn_file_actions_addchdir
+#endif
+
 // The folder the next program runs in; an empty text is the current one.
 word strata_run_folder(word folder) {
   free(run_folder);
@@ -1140,7 +1224,7 @@ static void program_run_work(void *given) {
   posix_spawn_file_actions_adddup2(&actions, in, 0);
   posix_spawn_file_actions_adddup2(&actions, out, 1);
   posix_spawn_file_actions_adddup2(&actions, err, 2);
-  if (ran->folder) posix_spawn_file_actions_addchdir(&actions, ran->folder);
+  if (ran->folder) spawn_in_folder(&actions, ran->folder);
   pid_t child;
   int failed = posix_spawnp(&child, ran->arguments[0], &actions, NULL, ran->arguments, environ);
   posix_spawn_file_actions_destroy(&actions);
