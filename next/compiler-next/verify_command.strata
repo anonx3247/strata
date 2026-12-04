@@ -48,7 +48,9 @@ use obligation_walk.{
   kernel_reason,
   code_hash_of,
   current_hash,
+  trust_stored_hashes,
 }
+use store.PackageFiles
 
 /// The milliseconds since 1970, asked of `perl`: the interim world has no clock. 0 when it can't be asked.
 fn milliseconds() -> Int {
@@ -199,6 +201,7 @@ fn kept_lines(
 /// Verifies the last of the packages, the program's own, kept in `folder`. The exit code: 0 when `verify` accepts what it found.
 pub fn verify_packages(
   packages: []Package,
+  files: []PackageFiles,
   folder: String,
   arguments: []String,
 ) -> Int {
@@ -250,6 +253,9 @@ pub fn verify_packages(
   }
   mut reused := 0
   mut walk := start_walk(packages, hashing: keeps)
+  if keeps {
+    trust_stored_hashes(mut walk, files)
+  }
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
       print_line(line)
@@ -530,6 +536,7 @@ pub fn command(
   }
   verify_packages(
     packages: loaded.packages,
+    files: loaded.files,
     folder: options.folder,
     arguments: options.rest,
   )

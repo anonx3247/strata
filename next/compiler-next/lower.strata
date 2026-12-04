@@ -255,6 +255,8 @@ type Frame = {
 
 type InstanceKind =
   | FunctionInstance
+  /// A function for the calls that proved its `requires` and its parameters' refinements: it checks neither on entry.
+  | UncheckedInstance
   | ConstantInstance
   /// The structural `==` of the type `subject`.
   | EqualInstance { subject: Expression }
@@ -1971,9 +1973,11 @@ fn check_in_definition(
   module_ := l.module
   source := l.source
   definition := l.definition
+  function := l.function
   next := l.next
   bindings := l.bindings
   variables := f.variables
+  mut l.function = ""
   mut l.module = module
   mut l.source = l.index.modules.get(module_text(module)) or source
   mut l.definition = top.id
@@ -1990,6 +1994,7 @@ fn check_in_definition(
   mut l.module = module_
   mut l.source = source
   mut l.definition = definition
+  mut l.function = function
   mut l.next = next
   mut l.bindings = bindings
   mut f.variables = variables
@@ -4335,9 +4340,11 @@ fn lower_default(
   module := l.module
   source := l.source
   definition := l.definition
+  function := l.function
   next := l.next
   bindings := l.bindings
   variables := f.variables
+  mut l.function = ""
   mut l.module = home.module
   mut l.source = l.index.modules.get(module_text(home.module)) or source
   mut l.definition = home.top.id
@@ -4348,6 +4355,7 @@ fn lower_default(
   mut l.module = module
   mut l.source = source
   mut l.definition = definition
+  mut l.function = function
   mut l.next = next
   mut l.bindings = bindings
   mut f.variables = variables
@@ -4947,9 +4955,23 @@ fn lower_function_call(
     }
     position += 1
   }
+  entered := if l.left_out.contains(f"{l.function} call {l.next}")
+    && checks_on_entry(l, interface) {
+    request(
+      mut l,
+      instance: Instance {
+        name: routine + "$proven",
+        home,
+        arguments: type_arguments_given,
+        kind: UncheckedInstance,
+      },
+    )
+  } else {
+    routine
+  }
   result := word(
     b: mut f.builder,
-    operation: CallNamed { function: routine, arguments: values },
+    operation: CallNamed { function: entered, arguments: values },
   )
   if pending.len() == 0 {
     return result
@@ -5837,7 +5859,7 @@ fn find_olds(node: Node, start: Int, mut found: []OldValue) {
   }
 }
 
-/// A function compiled for its instance's type arguments: its `requires` checked on entry, its `ensures` before it returns.
+/// A function compiled for its instance's type arguments: its `requires` and its parameters' refinements checked on entry (SPEC.md 7.6: at the call, after the arguments are evaluated), its `ensures` before it returns. An unchecked instance leaves the checks on entry out: the calls that reach it proved them.
 fn lower_function_instance(mut l: Lowering, instance: Instance) {
   enter(mut l, instance)
   interface := match interface_at(instance.home) {
@@ -5894,9 +5916,10 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     }
     position += 1
   }
+  checked := !(instance.kind is UncheckedInstance)
   position = 0
   for parameter in interface.parameters {
-    if refines(l, declared: parameter.type_) {
+    if checked && refines(l, declared: parameter.type_) {
       given := if parameter.mode is Mutable {
         loaded := word(
           b: mut f.builder,
@@ -5922,7 +5945,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   for contract in interface.contracts {
     match contract.form {
       Requires { condition } => {
-        if !contract.assumed_ {
+        if checked && !contract.assumed_ {
           mut l.next = layout.contracts.get(position) or 0
           tested := lower_expression(mut l, mut f, expression: condition)
           name := l.index.names.get(l.function) or instance.name
@@ -7020,6 +7043,7 @@ fn lower_pending(mut _l: Lowering) {
     match _l.pending.get(position) {
       Some(instance) => match instance.kind {
         FunctionInstance => lower_function_instance(l: mut _l, instance),
+        UncheckedInstance => lower_function_instance(l: mut _l, instance),
         RefinementInstance => lower_refinement_instance(l: mut _l, instance),
         HashInstance { subject } => lower_hash_instance(
           l: mut _l,
@@ -7422,4 +7446,12 @@ fn shareable(mut l: Lowering, release: String, mut seen: []String) -> Bool {
     },
     None => false,
   }
+}
+
+/// Whether a function checks anything on entry: a `requires` that is not assumed, or a parameter of a refined type.
+fn checks_on_entry(l: Lowering, interface: Interface) -> Bool {
+  interface.parameters.any(parameter -> refines(l, declared: parameter.type_))
+    || interface.contracts.any(
+      contract -> contract.form is Requires && !contract.assumed_,
+    )
 }

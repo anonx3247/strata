@@ -49,7 +49,7 @@ fn build_through_llvm(
   left_out: Set[String] = if options.flags.contains("--no-verify") {
     Set {}
   } else {
-    proven_checks(packages: loaded.packages, folder: options.folder)
+    proven_checks(packages: loaded.packages, files: loaded.files)
   }
   settings := match disk.read(options.folder + "/strata.toml") {
     Ok(found) => found,

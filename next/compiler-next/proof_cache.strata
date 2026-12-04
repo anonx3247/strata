@@ -63,7 +63,7 @@ type Reader = { bytes: []Int, at: Int }
 
 /// The version of this prover: a cache made by another is not read.
 pub fn prover_version() -> String {
-  "next-prover 3"
+  "next-prover 4"
 }
 
 /// A cache with no verdict.

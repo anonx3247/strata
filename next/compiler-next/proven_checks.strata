@@ -2,8 +2,20 @@
 //! A proof takes each loop invariant of its function as a fact, and the backend runs no invariant: so a function with an invariant that is not proven keeps every check.
 
 use program.Package
-use proof_cache.{CachedVerdict, CachedProven, prover_version, load}
-use obligation_walk.{start_walk, code_hash_of, current_hash}
+use proof_cache.{
+  CachedVerdict,
+  CachedDefinition,
+  CachedProven,
+  prover_version,
+  load,
+}
+use obligation_walk.{
+  start_walk,
+  code_hash_of,
+  current_hash,
+  trust_stored_hashes,
+}
+use store.PackageFiles
 
 /// The key of an `assert`'s check: the function's key and the statement's node.
 pub fn assert_check(function: String, node: Int) -> String {
@@ -15,20 +27,30 @@ pub fn ensures_check(_function: String) -> String {
   f"{_function} ensures"
 }
 
-/// The checks to leave out of a build of the packages, the last of them kept in `folder`: each `assert` whose every obligation is proven, and the `ensures` of each function whose every `ensures` obligation, at every return, is proven.
-pub fn proven_checks(packages: []Package, folder: String) -> Set[String] {
+/// The checks to leave out of a build of the packages, each one's proofs read from its own folder: each `assert` whose every obligation is proven, the `ensures` of each function whose every `ensures` obligation, at every return, is proven, and the checks on entry at each call whose obligations (the callee's `requires`, its parameters' refinements, an index in range) are all proven.
+pub fn proven_checks(
+  packages: []Package,
+  files: []PackageFiles,
+) -> Set[String] {
   mut left_out: Set[String] = Set {}
-  cache := load(folder, prover: prover_version())
-  if cache.definitions.len() == 0 {
+  mut definitions: []CachedDefinition = []
+  mut entries: Dict[String, []CachedVerdict] = Dict {}
+  for package in files {
+    cache := load(folder: package.folder, prover: prover_version())
+    for kept in cache.definitions {
+      mut definitions.push(kept)
+    }
+    for entry in cache.verdicts {
+      longer := (entries.get(entry.definition) or []) + [entry]
+      mut entries.insert(key: entry.definition, value: longer)
+    }
+  }
+  if definitions.len() == 0 {
     return left_out
   }
-  mut entries: Dict[String, []CachedVerdict] = Dict {}
-  for entry in cache.verdicts {
-    longer := (entries.get(entry.definition) or []) + [entry]
-    mut entries.insert(key: entry.definition, value: longer)
-  }
   mut walk := start_walk(packages, hashing: true)
-  for kept in cache.definitions {
+  trust_stored_hashes(mut walk, files)
+  for kept in definitions {
     placed := walk.places.get(kept.definition) or continue
     if code_hash_of(mut walk, placed) != kept.code_hash {
       continue
@@ -50,6 +72,7 @@ pub fn proven_checks(packages: []Package, folder: String) -> Set[String] {
     mut ensured := 0
     mut all_ensured := true
     mut asserted: Dict[Int, Bool] = Dict {}
+    mut called: Dict[Int, Bool] = Dict {}
     for entry in found {
       proven := entry.kind == CachedProven
       if entry.what == 1 {
@@ -58,6 +81,9 @@ pub fn proven_checks(packages: []Package, folder: String) -> Set[String] {
       } else if entry.what == 3 {
         before := asserted.get(entry.node) or true
         mut asserted.insert(key: entry.node, value: before && proven)
+      } else if entry.what == 0 || entry.what == 2 || entry.what == 12 {
+        before := called.get(entry.node) or true
+        mut called.insert(key: entry.node, value: before && proven)
       }
     }
     if ensured > 0 && all_ensured {
@@ -70,6 +96,16 @@ pub fn proven_checks(packages: []Package, folder: String) -> Set[String] {
         )
       }
     }
+    for item in called.items() {
+      if item.1 {
+        mut left_out.insert(call_check(function: kept.definition, node: item.0))
+      }
+    }
   }
   left_out
+}
+
+/// The key of a call's checks, all of them: the callee's `requires` and the refinements of its parameters' types, which a call that proved them does not run.
+pub fn call_check(function: String, node: Int) -> String {
+  f"{function} call {node}"
 }

@@ -10,6 +10,7 @@ use files.{SourcePackage, package_name, package_dependencies}
 use program.{Package, Problem}
 use current.{load_package, load_current}
 use print_scope.{Settings, default_settings}
+use store.PackageFiles
 
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
@@ -38,10 +39,11 @@ pub type Options = {
 }
 
 /// A loaded program: core, std when it is there, and the program's package,
-/// as read and as stored.
+/// as read and as stored, and each one's files as its folder holds them.
 pub type LoadedProgram = {
   pub sources: []SourcePackage,
   pub packages: []Package,
+  pub files: []PackageFiles,
 }
 
 /// A path the system runs as a program: one with no `/` is in this folder.
@@ -328,6 +330,7 @@ pub type Dependencies = {
   pub sources: []SourcePackage,
   pub packages: []Package,
   pub direct: []Package,
+  pub files: []PackageFiles,
 }
 
 /// A dependency loaded: its folder, its name and its package.
@@ -352,8 +355,9 @@ pub fn load_dependencies(
   )!
   mut sources := [core.source]
   mut packages := [core.package]
+  mut files := [core.files]
   if same_folder(left: options.folder, right: core_folder) {
-    return Dependencies { sources, packages, direct: packages }
+    return Dependencies { sources, packages, direct: packages, files }
   }
   std_folder := options.std or {
     process.variable("NEXT_STD") or beside(path: core_folder, name: "std")
@@ -367,8 +371,9 @@ pub fn load_dependencies(
     )!
     mut sources.push(std_package.source)
     mut packages.push(std_package.package)
+    mut files.push(std_package.files)
     if same_folder(left: options.folder, right: std_folder) {
-      return Dependencies { sources, packages, direct: packages }
+      return Dependencies { sources, packages, direct: packages, files }
     }
   }
   given := packages
@@ -380,9 +385,10 @@ pub fn load_dependencies(
     mut known,
     mut sources,
     mut packages,
+    mut files,
     cap disk,
   )!
-  Dependencies { sources, packages, direct: given + direct }
+  Dependencies { sources, packages, direct: given + direct, files }
 }
 
 /// Loads the packages the package in `folder` lists, those not loaded yet,
@@ -395,6 +401,7 @@ fn load_listed(
   mut known: []Known,
   mut sources: []SourcePackage,
   mut packages: []Package,
+  mut files: []PackageFiles,
   cap disk: Files,
 ) -> []Package ! []String {
   file := folder + "/strata.toml"
@@ -490,6 +497,7 @@ fn load_listed(
           mut known,
           mut sources,
           mut packages,
+          mut files,
           cap disk,
         )!
         made := load_package(
@@ -514,6 +522,7 @@ fn load_listed(
         }
         mut sources.push(made.source)
         mut packages.push(made.package)
+        mut files.push(made.files)
         mut known.push(
           Known {
             folder: folder_,
@@ -615,6 +624,7 @@ pub fn load(
     return LoadedProgram {
       sources: [program.loaded.source],
       packages: around.packages + [program.loaded.package],
+      files: [program.loaded.files],
     }
   }
   dependencies := load_dependencies(options, cap disk, cap process)!
@@ -628,6 +638,7 @@ pub fn load(
   LoadedProgram {
     sources: dependencies.sources + [program.loaded.source],
     packages: dependencies.packages + [program.loaded.package],
+    files: dependencies.files + [program.loaded.files],
   }
 }
 

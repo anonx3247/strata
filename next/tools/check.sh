@@ -8,7 +8,10 @@
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
 #                exit-code.txt; then run with freed blocks poisoned: the same
-#                output, and no block left at the end
+#                output, and no block left at the end; an example with a
+#                proven-calls.txt is verified first, and each function
+#                the file names must be called through its entry that
+#                checks nothing
 #   kernel       next/tools/kernel-check.sh: the kernel's goals, the laws of
 #                next/examples/laws proven from their text, none of
 #                next/examples/laws-refused proven
@@ -77,7 +80,21 @@ example() {
   if [ -f "$folder/arguments.txt" ]; then
     while IFS= read -r line; do arguments+=("$line"); done < "$folder/arguments.txt"
   fi
+  # an example with a proven-calls.txt is verified first, so its build reads
+  # its proofs: each name the file lists is then called through the entry
+  # that checks nothing (SPEC.md 7.6: a proven check never runs)
+  if [ -f "$folder/proven-calls.txt" ]; then
+    run 3000 300 "$next" verify "$folder" --core "$core" --std "$std" > "$out/verify.txt" 2>&1
+  fi
   run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" || return 1
+  if [ -f "$folder/proven-calls.txt" ]; then
+    while IFS= read -r line; do
+      if ! grep -F "$line#" "$out/program.ll" | grep -F 'call ' | grep -qF '$proven"'; then
+        echo "no call of $line goes to its entry without checks"
+        return 1
+      fi
+    done < "$folder/proven-calls.txt"
+  fi
   (cd "$folder" && perl -e 'alarm 60; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/output.txt" 2>&1
   code=$?
   diff -u "$folder/expected.txt" "$out/output.txt" || return 1

@@ -208,11 +208,9 @@ impl[T] []T {
     int_of(self.length)
   }
   /// The item at an index inside the list.
-  pub fn item(self, _index: Int) -> T {
+  pub fn item(self, _index: Int where 0 <= it) -> T
+    requires _index < self.len() {
     index_ := int_word(_index)
-    if index_ < 0 || index_ >= self.length {
-      _ := runtime_fail(1)
-    }
     value_of(
       runtime_load(address: word_of(self.buffer), offset: index_ + header_words),
     )
@@ -266,11 +264,9 @@ impl[T] []T {
     Some(last)
   }
   /// Sets the item at an index inside the list: where it is when nothing else holds the list or its buffer, else in a copy.
-  pub fn put(mut self, index: Int, item: T) {
+  pub fn put(mut self, index: Int where 0 <= it, item: T)
+    requires index < self.len() {
     index_ := int_word(index)
-    if index_ < 0 || index_ >= self.length {
-      _ := runtime_fail(1)
-    }
     if held_once(self) && held_once(self.buffer) {
       before: T = value_of(
         runtime_load(
@@ -352,11 +348,9 @@ impl[T] []T {
     )
   }
   /// The list with one item set, in a buffer of its own.
-  pub fn with_item(self, index: Int, item: T) -> []T {
+  pub fn with_item(self, index: Int where 0 <= it, item: T) -> []T
+    requires index < self.len() {
     index_ := int_word(index)
-    if index_ < 0 || index_ >= self.length {
-      _ := runtime_fail(1)
-    }
     made := copied(list: self, count: self.length, room: self.length)
     before: T = value_of(
       runtime_load(address: word_of(made.buffer), offset: index_ + header_words),

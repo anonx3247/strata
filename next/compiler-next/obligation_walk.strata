@@ -147,6 +147,7 @@ use logic_sorts.{
   whole_constructor,
   type_definition_of,
 }
+use store.PackageFiles
 
 /// A function among a program's definitions: its module, the top-level definition that holds it, the function itself, and where it starts among the top's nodes.
 pub type Placed = {
@@ -1624,6 +1625,26 @@ fn eval_call(
   definition := match target {
     Static { definition: called_key, .. } => called_key,
     _ => {
+      if values.len() == 1 && is_to_int(walk, target) {
+        if sort_at(walk, term: values[0]) == IntegerSort {
+          return values[0]
+        }
+        match applied(
+          mut walk,
+          callee: "core.Integer.to_int",
+          arguments: values,
+          result: IntegerSort,
+        ) {
+          Some(term) => {
+            mut walk.gaps.insert(
+              key: term,
+              value: "the result of to_int, known by its contract alone",
+            )
+            return term
+          },
+          None => (),
+        }
+      }
       havoc_arguments(
         mut walk,
         mut frame,
@@ -1723,7 +1744,9 @@ fn eval_call(
     },
     _ => (),
   }
-  if written_as_equal(walk, target)
+  plain := !checks_on_entry(walk, key: name)
+  if plain
+    && written_as_equal(walk, target)
     && values.len() == 2
     && sort_at(walk, term: values[0]) == sort_at(walk, term: values[1]) {
     return made(
@@ -1735,8 +1758,9 @@ fn eval_call(
       node,
     )
   }
-  if (Some(definition) == walk.logic.keys.list_len
-    || Some(definition) == walk.logic.keys.byte_len)
+  if plain
+    && (Some(definition) == walk.logic.keys.list_len
+      || Some(definition) == walk.logic.keys.byte_len)
     && values.len() == 1 {
     match sort_at(walk, term: values[0]) {
       SequenceSort { .. } => return made(
@@ -1760,7 +1784,9 @@ fn eval_call(
       blocked: None,
     )
   }
-  if Some(definition) == walk.logic.keys.list_push && values.len() == 2 {
+  if plain
+    && Some(definition) == walk.logic.keys.list_push
+    && values.len() == 2 {
     match root_of_argument(arguments, place: 0) {
       Some(binder) => {
         unit := apply(
@@ -1797,60 +1823,26 @@ fn eval_call(
     },
     _ => false,
   }
-  if (indexed || Some(definition) == walk.logic.keys.list_item)
+  sequence_read := (indexed && definition.module.package == "core"
+    || Some(definition) == walk.logic.keys.list_item)
     && values.len() == 2
-    && sort_at(walk, term: values[1]) == IntegerSort {
-    match sort_at(walk, term: values[0]) {
-      SequenceSort { .. } => {
-        zero := integer(terms: mut walk.logic.terms, value: 0)
-        length := apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.SequenceLength,
-          arguments: [values[0]],
-        ) except zero
-        low := apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.LessEqual,
-          arguments: [zero, values[1]],
-        ) except walk.yes
-        high := apply(
-          terms: mut walk.logic.terms,
-          operator: smt_terms.Less,
-          arguments: [values[1], length],
-        ) except walk.yes
-        measured := both(mut walk, left: low, right: high)
-        oblige(
-          mut walk,
-          frame,
-          kind: IndexInRange,
-          node,
-          goal: measured,
-          blocked: None,
-        )
-        result := made(
-          mut walk,
-          frame,
-          operator: smt_terms.SequenceAt,
-          arguments: values,
-          expression,
-          node,
-        )
-        match expression.type_ {
-          Some(declared) => take_type_facts(
-            mut walk,
-            mut frame,
-            type_: declared,
-            start: -1,
-            value: result,
-          ),
-          None => (),
-        }
-        return result
-      },
+    && sort_at(walk, term: values[1]) == IntegerSort
+    && match sort_at(walk, term: values[0]) {
+      SequenceSort { .. } => true,
+      _ => false,
+    }
+  placed := walk.places.get(name) or {
+    match entry_of(index: walk.logic.index, key: definition) {
+      Some(lower_index.FunctionEntry { .. }) => oblige_constant(
+        mut walk,
+        frame,
+        kind: CalleeRequires { callee: name },
+        node,
+        holds_: false,
+        blocked: "the callee's contract was not found",
+      ),
       _ => (),
     }
-  }
-  placed := walk.places.get(name) or {
     havoc_arguments(
       mut walk,
       mut frame,
@@ -1873,6 +1865,14 @@ fn eval_call(
     return result
   }
   signature := signature_of(placed.function) or {
+    oblige_constant(
+      mut walk,
+      frame,
+      kind: CalleeRequires { callee: name },
+      node,
+      holds_: false,
+      blocked: "the callee's contract was not found",
+    )
     return unread(mut walk, frame, expression, node, role: call_role)
   }
   layout := layout_of(placed)
@@ -1913,17 +1913,44 @@ fn eval_call(
   place = 0
   for parameter in signature.parameters {
     if place < layout.parameters.len() {
+      stated_whole := states_refinements(
+        walk,
+        type_: parameter.type_,
+        start: layout.parameter_types[place],
+      )
       match callee.env.get(layout.parameters[place]) {
-        Some(term) => oblige_type(
-          mut walk,
-          frame,
-          reader: callee,
-          type_: parameter.type_,
-          start: layout.parameter_types[place],
-          value: term,
-          node,
-        ),
-        None => (),
+        Some(term) => {
+          oblige_type(
+            mut walk,
+            frame,
+            reader: callee,
+            type_: parameter.type_,
+            start: layout.parameter_types[place],
+            value: term,
+            node,
+          )
+          if !stated_whole {
+            oblige_constant(
+              mut walk,
+              frame,
+              kind: RefinementGiven { refined: "of an argument" },
+              node,
+              holds_: false,
+              blocked: "the encoder does not read this refinement",
+            )
+          }
+        },
+        None => if !stated_whole
+          || refined_at_top(walk, type_: parameter.type_) {
+          oblige_constant(
+            mut walk,
+            frame,
+            kind: RefinementGiven { refined: "of an argument" },
+            node,
+            holds_: false,
+            blocked: "the encoder does not read this argument",
+          )
+        },
       }
     }
     place += 1
@@ -1941,7 +1968,11 @@ fn eval_call(
         oblige(
           mut walk,
           frame: Frame { ...frame, facts: frame.facts + callee.facts },
-          kind: CalleeRequires { callee: name },
+          kind: if sequence_read {
+            IndexInRange
+          } else {
+            CalleeRequires { callee: name }
+          },
           node,
           goal,
           blocked: None,
@@ -1950,6 +1981,27 @@ fn eval_call(
       _ => (),
     }
     place += 1
+  }
+  if sequence_read {
+    item := made(
+      mut walk,
+      frame,
+      operator: smt_terms.SequenceAt,
+      arguments: values,
+      expression,
+      node,
+    )
+    match expression.type_ {
+      Some(declared) => take_type_facts(
+        mut walk,
+        mut frame,
+        type_: declared,
+        start: -1,
+        value: item,
+      ),
+      None => (),
+    }
+    return item
   }
   if frame.emit {
     match frame.own {
@@ -4116,5 +4168,95 @@ pub fn doubt_of(walk: Walk, obligation: Obligation) -> String? {
     None
   } else {
     join(parts: roles.sorted(), separator: "; ")
+  }
+}
+
+/// Whether a type refines its values at its top: a refinement written in place, or a name or an application of a type declared as one. Those are the types whose values are checked where they are given (SPEC.md 7.6).
+fn refined_at_top(walk: Walk, type_: Expression) -> Bool {
+  match type_.form {
+    Refinement { .. } => true,
+    _ => match head_key(type_) {
+      Some(key) => match type_definition_of(index: walk.logic.index, key) {
+        Some(definition) => match definition.form {
+          TypeDefinition { value: value_, .. } => value_.form is Refinement,
+          _ => false,
+        },
+        None => false,
+      },
+      None => false,
+    },
+  }
+}
+
+/// Whether `type_claims` states every refinement at the top of a type written at `start`: an obligation for each condition a value given the type is checked against.
+fn states_refinements(walk: Walk, type_: Expression, start: Int) -> Bool {
+  match type_.form {
+    Refinement { base, .. } => start >= 0
+      && states_refinements(walk, type_: base, start),
+    Global { key } => match type_definition_of(index: walk.logic.index, key) {
+      Some(definition) => match definition.form {
+        TypeDefinition { value: value_, .. } => match value_.form {
+          Refinement { base, .. } => states_refinements(
+            walk,
+            type_: base,
+            start: 0,
+          ),
+          _ => true,
+        },
+        _ => true,
+      },
+      None => true,
+    },
+    _ => !refined_at_top(walk, type_),
+  }
+}
+
+/// Whether a call of the function checks anything on entry (SPEC.md 7.6): a `requires`, or a parameter of a type refined at its top. A function the walk has no place for is taken to.
+fn checks_on_entry(walk: Walk, key: String) -> Bool {
+  placed := walk.places.get(key) or { return true }
+  signature := signature_of(placed.function) or { return true }
+  signature.contracts.any(contract -> contract.form is Requires)
+    || signature.parameters.any(
+      parameter -> refined_at_top(walk, type_: parameter.type_),
+    )
+}
+
+/// Takes the hashes the entries of the packages' module files hold as their definitions' (SPEC.md 4.10: hashes are trusted on read), so a walk hashes only what was read from text.
+pub fn trust_stored_hashes(mut walk: Walk, files: []PackageFiles) {
+  for package in files {
+    for file in package.stored {
+      mut index := 0
+      for definition in file.stored.module.definitions {
+        match file.hashes.get(index) {
+          Some(held) => {
+            key := key_text(Key { module: file.stored.path, id: definition.id })
+            mut walk.interface_hashes.insert(
+              key,
+              value: hexadecimal(held.interface_hash),
+            )
+            mut walk.code_hashes.insert(key, value: hexadecimal(held.code_hash))
+          },
+          None => (),
+        }
+        index += 1
+      }
+    }
+  }
+}
+
+/// Whether a call's target is `to_int` of core's `Integer`, through a bound: in the logic an integer of any type is its value (SPEC.md 8.3), so the call is its argument; for a value of a type parameter it is one function of the logic, the same for equal arguments.
+fn is_to_int(walk: Walk, target: Target) -> Bool {
+  match target {
+    tree.Bound { method, .. } => match entry_of(
+      index: walk.logic.index,
+      key: method,
+    ) {
+      Some(TraitMethodEntry { implemented, name: method_name, .. }) => method_name
+        == "to_int"
+        && implemented.module.package == "core"
+        && name_of(index: walk.logic.index, key: implemented) == "Integer",
+      _ => false,
+    },
+    _ => false,
   }
 }
