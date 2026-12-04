@@ -487,14 +487,16 @@ pub fn runtime_make_folder(_path: s64) -> s64 {
 extern c fn strata_int_word(_value: s64) -> s64
 
 /// The word of an `Int` that fits 64 bits; a panic for one that doesn't.
-pub fn int_word(_value: Int) -> s64 {
+pub fn int_word(_value: Int) -> s64
+  assumed ensures Int(it) == _value {
   strata_int_word(word_of(_value))
 }
 
 extern c fn strata_int_from_word(value, signed: s64) -> s64
 
 /// The `Int` of a signed word.
-pub fn int_of(_word: s64) -> Int {
+pub fn int_of(_word: s64) -> Int
+  assumed ensures it == Int(_word) {
   owned_of(strata_int_from_word(value: _word, signed: 1))
 }
 

@@ -82,6 +82,7 @@ use lower_index.{
   TraitMethodEntry,
   entry_of,
   key_text,
+  module_text,
   build_index,
   head_key,
   name_of,
@@ -173,6 +174,8 @@ pub type Walk = {
   pub relied_on: []String,
   pub first_of_definition: Int,
   pub made_unknowns: Int,
+  /// What a read of an unknown gave, by the unknown's term and what was read of it (a field, its word): the unknown stands for one value, so a second read is the first.
+  pub read_once: Dict[String, Int],
   pub gaps: Dict[Int, String],
   pub soft: Dict[Int, String],
   pub hashing: Bool,
@@ -268,6 +271,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
     relied_on: [],
     first_of_definition: 0,
     made_unknowns: 0,
+    read_once: Dict {},
     gaps: Dict {},
     soft: Dict {},
     hashing,
@@ -1719,6 +1723,37 @@ fn eval_call(
         },
         None => (),
       }
+      if primitive == "word_of"
+        && values.len() == 1
+        && stands_for_one_value(walk, term: values[0]) {
+        read := f"{values[0]} word"
+        match walk.read_once.get(read) {
+          Some(word) => {
+            return word
+          },
+          None => {
+            word := result_unknown(
+              mut walk,
+              frame,
+              expression,
+              node,
+              role: "result of word_of",
+            )
+            match expression.type_ {
+              Some(declared) => take_type_facts(
+                mut walk,
+                mut frame,
+                type_: declared,
+                start: -1,
+                value: word,
+              ),
+              None => (),
+            }
+            mut walk.read_once.insert(key: read, value: word)
+            return word
+          },
+        }
+      }
       if (primitive == "word_of" || primitive == "value_of")
         && values.len() == 1 {
         match (
@@ -2747,7 +2782,14 @@ fn eval(
           }
           read
         },
-        None => unread(mut walk, frame, expression, node, role: "field"),
+        None => field_of_unread(
+          mut walk,
+          mut frame,
+          whole,
+          field,
+          expression,
+          node,
+        ),
       }
     },
     TupleElement { tuple, index } => {
@@ -3118,6 +3160,79 @@ fn eval(
       )
     },
     _ => unread(mut walk, frame, expression, node, role: form_name(expression)),
+  }
+}
+
+/// Whether a term is an unknown: it stands for one value of the run, where a term made of others may be made again as another value with the same parts.
+fn stands_for_one_value(walk: Walk, term: Int) -> Bool {
+  if !smt_terms.has_term(terms: walk.logic.terms, id: term) {
+    return false
+  }
+  match walk.logic.terms.nodes[term].form {
+    smt_terms.Unknown { .. } => true,
+    _ => false,
+  }
+}
+
+/// A field of a value the logic gives no fields: a list is a sequence, whose `length` is its length; any other field is an unknown, the same one at each read of one unknown value. The field's declared type is taken as facts.
+fn field_of_unread(
+  mut walk: Walk,
+  mut frame: Frame,
+  whole: Int,
+  field: Key,
+  expression: Expression,
+  node: Int,
+) -> Int {
+  of_a_list := match sort_at(walk, term: whole) {
+    SequenceSort { .. } => match walk.logic.keys.list {
+      Some(list) => field.module == list.module
+        && field_name(walk, field) == "length",
+      None => false,
+    },
+    _ => false,
+  }
+  read := f"{whole} field {key_text(field)}"
+  value := if of_a_list {
+    made(
+      mut walk,
+      frame,
+      operator: smt_terms.SequenceLength,
+      arguments: [whole],
+      expression,
+      node,
+    )
+  } else if stands_for_one_value(walk, term: whole) {
+    match walk.read_once.get(read) {
+      Some(before) => {
+        return before
+      },
+      None => {
+        first := unread(mut walk, frame, expression, node, role: "field")
+        mut walk.read_once.insert(key: read, value: first)
+        first
+      },
+    }
+  } else {
+    return unread(mut walk, frame, expression, node, role: "field")
+  }
+  match expression.type_ {
+    Some(declared) => take_type_facts(
+      mut walk,
+      mut frame,
+      type_: declared,
+      start: -1,
+      value,
+    ),
+    None => (),
+  }
+  value
+}
+
+/// A field's name, from its module's names.
+fn field_name(walk: Walk, field: Key) -> String {
+  match walk.logic.index.modules.get(module_text(field.module)) {
+    Some(module) => module.names.get(field.id) or "",
+    None => "",
   }
 }
 
@@ -3940,6 +4055,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   mut walk.yes = boolean(terms: mut fresh_terms, value: true)
   mut walk.no = boolean(terms: mut fresh_terms, value: false)
   mut walk.logic.terms = fresh_terms
+  mut walk.read_once = Dict {}
   mut walk.stated = []
   mut walk.gaps = Dict {}
   first := 0
