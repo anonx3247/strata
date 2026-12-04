@@ -3,7 +3,6 @@
 use std.fs.Files
 use std.process.Process
 use std.io.Console
-use core.interim.{print_line, print_error_line, run_program}
 use tree.{
   Key,
   Definition,
@@ -44,8 +43,8 @@ use proof_cache.{
   CachedFailedProof,
   empty_cache,
   prover_version,
-  load,
-  save,
+  read_cache,
+  write_cache,
 }
 use ladder.{
   Settings,
@@ -98,9 +97,9 @@ use obligation_walk.{
 use store.PackageFiles
 use fuzz_run.{Target, RanClean, CaseFailed, fuzz, sealed_functions}
 
-/// The milliseconds since 1970, asked of `perl`: the interim world has no clock. 0 when it can't be asked.
-fn milliseconds() -> Int {
-  match run_program(
+/// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
+fn milliseconds(cap process: Process) -> Int {
+  match process.run(
     program: "/usr/bin/perl",
     arguments: [
       "-MTime::HiRes",
@@ -109,7 +108,7 @@ fn milliseconds() -> Int {
     ],
     input: "",
   ) {
-    Ok(finished) => finished.1.trimmed().parse_int() or 0,
+    Ok(finished) => finished.output.trimmed().parse_int() or 0,
     Err(_) => 0,
   }
 }
@@ -254,26 +253,27 @@ pub fn verify_packages(
   arguments: []String,
   seed: Int,
   runtime: String,
+  cap console: Console,
   cap disk: Files,
   cap process: Process,
 ) -> Int {
   given := with_rung_names(arguments)
   if given.contains("--samples") {
-    return run_samples(given)
+    return run_samples(given, cap console, cap disk, cap process)
   }
   options := read_options(given) except problem {
-    print_error_line("next verify: " + problem)
+    console.print_error("next verify: " + problem)
     return 1
   }
   package := packages.last() or {
-    print_error_line("next verify: no package")
+    console.print_error("next verify: no package")
     return 1
   }
-  solver_path := find_solver(given) except problem {
+  solver_path := find_solver(given, cap disk, cap process) except problem {
     if options.rung == Some(Static) {
       ""
     } else {
-      print_error_line("next verify: " + problem)
+      console.print_error("next verify: " + problem)
       return 1
     }
   }
@@ -290,7 +290,7 @@ pub fn verify_packages(
     && options.rung is None
     && !given.contains("--scripts")
   loaded := if keeps {
-    load(folder, prover: prover_version())
+    read_cache(folder, prover: prover_version(), cap disk)
   } else {
     empty_cache(prover_version())
   }
@@ -310,7 +310,7 @@ pub fn verify_packages(
   }
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
-      print_line(line)
+      console.print(line)
     }
   }
   mut lines: []Line = []
@@ -358,7 +358,7 @@ pub fn verify_packages(
         reused += kept.len()
         text := report(kept)
         for position in 0..text.len() - 1 {
-          print_line(text[position].replace(old_: own_key, new: name))
+          console.print(text[position].replace(old_: own_key, new: name))
         }
         continue
       },
@@ -366,7 +366,7 @@ pub fn verify_packages(
     }
     if wanted {
       started := if timed {
-        milliseconds()
+        milliseconds(cap process)
       } else {
         0
       }
@@ -385,17 +385,17 @@ pub fn verify_packages(
             facts: asked.obligation.facts,
             goal: asked.obligation.goal,
           ) {
-            Ok(assertions) => print_line(
+            Ok(assertions) => console.print(
               f"; {name} node {asked.obligation.node}\n{script(terms: store, assertions)}",
             ),
-            Err(_) => print_line(
+            Err(_) => console.print(
               f"; {name} node {asked.obligation.node}: no script",
             ),
           }
         }
       }
       walked := if timed {
-        milliseconds()
+        milliseconds(cap process)
       } else {
         0
       }
@@ -404,6 +404,7 @@ pub fn verify_packages(
         terms: mut walk.logic.terms,
         mut cache,
         stated,
+        cap process,
       )
       mut decided: []Line = []
       mut asked_at := 0
@@ -532,7 +533,7 @@ pub fn verify_packages(
             Some(line) => line.node,
             None => 0,
           }
-          print_line(
+          console.print(
             "{\"definition\": "
               + json_text(name)
               + f", \"node\": {node}, \"line\": "
@@ -540,12 +541,12 @@ pub fn verify_packages(
               + "}",
           )
         } else {
-          print_line(shown)
+          console.print(shown)
         }
       }
       if timed {
-        finished := milliseconds()
-        print_line(
+        finished := milliseconds(cap process)
+        console.print(
           f"  {name}: {decided.len()} obligations, {walked - started} ms to state, {finished - walked} ms to decide",
         )
       }
@@ -574,13 +575,13 @@ pub fn verify_packages(
         }
       }
       if waits && !harmless.contains(target.key) {
-        print_line(
+        console.print(
           f"{target.name}: not fuzzed: it is not pure, and a run could reach the outside world",
         )
       } else if waits && ends {
         mut open.push(target)
       } else if waits {
-        print_line(f"{target.name}: not fuzzed: it is not shown to end")
+        console.print(f"{target.name}: not fuzzed: it is not shown to end")
       }
     }
     for module in package.modules {
@@ -633,7 +634,7 @@ pub fn verify_packages(
       mut names.insert(key: target.key, value: target.name)
     }
     for each in found {
-      print_line(each.line)
+      console.print(each.line)
       if each.ending is CaseFailed {
         failures += 1
         marked := after_failed_run(lines, failed: each.failed, case: each.case)
@@ -719,25 +720,26 @@ pub fn verify_packages(
       }
     }
     if timed {
-      print_line(f"  {reused} verdicts kept from strata.proofs")
+      console.print(f"  {reused} verdicts kept from strata.proofs")
     }
-    match save(
+    match write_cache(
       folder,
       cache: ProofCache { prover: prover_version(), verdicts, definitions },
+      cap disk,
     ) {
       Ok(_) => (),
-      Err(problem) => print_error_line("next verify: " + problem),
+      Err(problem) => console.print_error("next verify: " + problem),
     }
   }
   counts := counts_of(lines)
   if json {
-    print_line(
+    console.print(
       "{"
         + f"\"proven\": {counts.proven}, \"proven_if_they_end\": {counts.proven_if_it_ends}, \"refuted\": {counts.refuted}, \"fuzzed\": {counts.fuzzed}, \"unknown\": {counts.unknown}, \"failed_proofs\": {counts.failed_proofs}, \"accepted\": {accepted(counts, options)}"
         + "}",
     )
   } else {
-    print_line(report(lines).last() or "")
+    console.print(report(lines).last() or "")
   }
   if accepted(counts, options) && failures == 0 {
     0
@@ -765,6 +767,7 @@ pub fn command(
     runtime: options.runtime or {
       process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c"
     },
+    cap console,
     cap disk,
     cap process,
   )

@@ -162,6 +162,83 @@ void strata_start(int argc, char **argv) {
 
 #include <dlfcn.h>
 
+// The routine an address is in, as `dladdr` gives it. On Linux `dladdr` knows
+// only the names a program exports, so they come from the symbol table of
+// the program's own file, read once and sorted by address.
+#if defined(__linux__)
+#include <elf.h>
+#include <fcntl.h>
+#include <link.h>
+#include <pthread.h>
+#include <sys/mman.h>
+
+typedef struct {
+  uintptr_t start, size;
+  const char *name;
+} ProgramRoutine;
+
+static ProgramRoutine *program_routines;
+static size_t program_routine_count;
+static uintptr_t program_base;
+static pthread_once_t program_routines_once = PTHREAD_ONCE_INIT;
+
+static int by_start(const void *left, const void *right) {
+  uintptr_t a = ((const ProgramRoutine *)left)->start, b = ((const ProgramRoutine *)right)->start;
+  return a < b ? -1 : a > b;
+}
+
+// The first object listed is the program itself.
+static int program_base_of(struct dl_phdr_info *info, size_t size, void *given) {
+  (void)size;
+  (void)given;
+  program_base = info->dlpi_addr;
+  return 1;
+}
+
+static void read_program_routines(void) {
+  int file = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+  if (file < 0) return;
+  struct stat status;
+  char *image = fstat(file, &status) == 0 ? mmap(NULL, (size_t)status.st_size, PROT_READ, MAP_PRIVATE, file, 0) : MAP_FAILED;
+  close(file);
+  if (image == MAP_FAILED) return;
+  ElfW(Ehdr) *header = (ElfW(Ehdr) *)image;
+  ElfW(Shdr) *sections = (ElfW(Shdr) *)(image + header->e_shoff);
+  for (int at = 0; at < header->e_shnum; at++) {
+    if (sections[at].sh_type != SHT_SYMTAB) continue;
+    ElfW(Sym) *symbols = (ElfW(Sym) *)(image + sections[at].sh_offset);
+    size_t count = sections[at].sh_size / sizeof(ElfW(Sym));
+    const char *names = image + sections[sections[at].sh_link].sh_offset;
+    program_routines = malloc(count * sizeof(ProgramRoutine) + 1);
+    for (size_t symbol = 0; symbol < count; symbol++) {
+      if (ELF64_ST_TYPE(symbols[symbol].st_info) != STT_FUNC || !symbols[symbol].st_size) continue;
+      program_routines[program_routine_count++] =
+          (ProgramRoutine){symbols[symbol].st_value, symbols[symbol].st_size, names + symbols[symbol].st_name};
+    }
+    qsort(program_routines, program_routine_count, sizeof(ProgramRoutine), by_start);
+    break;
+  }
+  dl_iterate_phdr(program_base_of, NULL);
+}
+
+static int routine_at(const void *address, Dl_info *info) {
+  pthread_once(&program_routines_once, read_program_routines);
+  uintptr_t at = (uintptr_t)address - program_base;
+  size_t low = 0, high = program_routine_count;
+  while (low < high) {
+    size_t middle = (low + high) / 2;
+    if (program_routines[middle].start <= at) low = middle + 1;
+    else high = middle;
+  }
+  if (low == 0 || at - program_routines[low - 1].start >= program_routines[low - 1].size) return 0;
+  info->dli_sname = program_routines[low - 1].name;
+  info->dli_saddr = (void *)(program_routines[low - 1].start + program_base);
+  return 1;
+}
+#else
+static int routine_at(const void *address, Dl_info *info) { return dladdr(address, info); }
+#endif
+
 // Whether a routine is the runtime's own, left out of a trace.
 static int runtime_routine(const char *name) {
   static const char *const own[] = {"print_trace", "trace_text", "program_frames", "task_panic", "fail", "park", "switch_out", "arms_wait", "stuck_run", "describe_wait", "scope_drain", "outside_call", "yield_now", "task_stop", "message_of", "on_fault", "overflow_landing", "_sigtramp", NULL};
@@ -195,7 +272,7 @@ static int program_frames(void **frames, int count, const char **names, int room
   for (int at = 0; at < count && found < room; at++) {
     Dl_info info;
     // a return address: the call is the instruction before it, in the same routine
-    if (!dladdr((char *)frames[at] - 1, &info) || !info.dli_sname) continue;
+    if (!routine_at((char *)frames[at] - 1, &info) || !info.dli_sname) continue;
     const char *name = info.dli_sname;
     if (strcmp(name, "main") == 0 || strcmp(name, "start") == 0 || strcmp(name, "task_main") == 0 || strcmp(name, "strata_boot") == 0) break;
     if (runtime_routine(name)) continue;
@@ -251,10 +328,10 @@ static void list_sites(void) {
   // the call sites of one routine are added up at its first site
   for (size_t at = 0; at < SITES; at++) {
     Dl_info info;
-    if (!site_bytes[at] || !dladdr(site_address[at], &info) || !info.dli_saddr) continue;
+    if (!site_bytes[at] || !routine_at(site_address[at], &info) || !info.dli_saddr) continue;
     for (size_t other = 0; other < at; other++) {
       Dl_info first;
-      if (site_bytes[other] && dladdr(site_address[other], &first) && first.dli_saddr == info.dli_saddr) {
+      if (site_bytes[other] && routine_at(site_address[other], &first) && first.dli_saddr == info.dli_saddr) {
         site_bytes[other] += site_bytes[at];
         site_count[other] += site_count[at];
         site_bytes[at] = 0;
@@ -268,7 +345,7 @@ static void list_sites(void) {
     for (size_t at = 0; at < SITES; at++) if (site_bytes[at] > site_bytes[best]) best = at;
     if (!site_bytes[best]) break;
     Dl_info info;
-    const char *name = dladdr(site_address[best], &info) && info.dli_sname ? info.dli_sname : "?";
+    const char *name = routine_at(site_address[best], &info) && info.dli_sname ? info.dli_sname : "?";
     fprintf(stderr, "%8llu MB %10llu blocks  %s\n", (unsigned long long)(site_bytes[best] >> 20), (unsigned long long)site_count[best], name);
     site_bytes[best] = 0;
   }
@@ -384,12 +461,12 @@ static void report_memory(void) {
   for (size_t at = 0; at < leak_room; at++) {
     Dl_info info;
     if (!leak_blocks[at]) continue;
-    void *routine = dladdr(leak_sites[at], &info) && info.dli_saddr ? info.dli_saddr : leak_sites[at];
+    void *routine = routine_at(leak_sites[at], &info) && info.dli_saddr ? info.dli_saddr : leak_sites[at];
     size_t first = at;
     for (size_t other = 0; other < at; other++) {
       Dl_info before;
       if (!counts[other]) continue;
-      void *start = dladdr(leak_sites[other], &before) && before.dli_saddr ? before.dli_saddr : leak_sites[other];
+      void *start = routine_at(leak_sites[other], &before) && before.dli_saddr ? before.dli_saddr : leak_sites[other];
       if (start == routine) {
         first = other;
         break;
@@ -403,7 +480,7 @@ static void report_memory(void) {
     for (size_t at = 0; at < leak_room; at++) if (counts[at] > counts[best]) best = at;
     if (!counts[best]) break;
     Dl_info info;
-    const char *name = dladdr(leak_sites[best], &info) && info.dli_sname ? info.dli_sname : "?";
+    const char *name = routine_at(leak_sites[best], &info) && info.dli_sname ? info.dli_sname : "?";
     fprintf(stderr, "%10zu blocks  %s\n", counts[best], name);
     counts[best] = 0;
   }
@@ -426,7 +503,7 @@ static CountPlace count_places[COUNT_PLACES];
 
 static CountPlace *count_place(void *address) {
   Dl_info info;
-  void *routine = dladdr(address, &info) && info.dli_saddr ? info.dli_saddr : address;
+  void *routine = routine_at(address, &info) && info.dli_saddr ? info.dli_saddr : address;
   size_t at = ((uintptr_t)routine >> 2) * 0x9E3779B97F4A7C15ull >> 20 & (COUNT_PLACES - 1);
   while (count_places[at].routine && count_places[at].routine != routine) at = (at + 1) & (COUNT_PLACES - 1);
   count_places[at].routine = routine;
@@ -458,7 +535,7 @@ static void count_list(const char *title, int which) {
     }
     if (!best) break;
     Dl_info info;
-    const char *name = dladdr(best->routine, &info) && info.dli_sname ? info.dli_sname : "?";
+    const char *name = routine_at(best->routine, &info) && info.dli_sname ? info.dli_sname : "?";
     int64_t all = which == 0 ? strata_counted_dups : strata_counted_drops;
     fprintf(stderr, "%12lld  %4.1f%%  %s\n", (long long)most * 61, all ? 100.0 * (double)most * 61 / (double)all : 0.0, name);
     if (which == 0) best->dups = 0;
@@ -1088,6 +1165,13 @@ word strata_text_hash(word text) {
 
 extern char **environ;
 
+// The folder a program is started in: glibc has the call under its older name.
+#if defined(__GLIBC__)
+#define spawn_in_folder posix_spawn_file_actions_addchdir_np
+#else
+#define spawn_in_folder posix_spawn_file_actions_addchdir
+#endif
+
 // The folder the next program runs in; an empty text is the current one.
 word strata_run_folder(word folder) {
   free(run_folder);
@@ -1186,7 +1270,7 @@ static void program_run_work(void *given) {
   posix_spawn_file_actions_adddup2(&actions, in, 0);
   posix_spawn_file_actions_adddup2(&actions, out, 1);
   posix_spawn_file_actions_adddup2(&actions, err, 2);
-  if (ran->folder) posix_spawn_file_actions_addchdir(&actions, ran->folder);
+  if (ran->folder) spawn_in_folder(&actions, ran->folder);
   pid_t child;
   int failed = posix_spawnp(&child, ran->arguments[0], &actions, NULL, ran->arguments, environ);
   posix_spawn_file_actions_destroy(&actions);
@@ -1594,41 +1678,115 @@ word strata_int_equal(word left, word right) { return compare_ints(left, right) 
 word strata_int_min(word left, word right) { return held(compare_ints(left, right) <= 0 ? left : right); }
 word strata_int_max(word left, word right) { return held(compare_ints(left, right) >= 0 ? left : right); }
 
-// Bit operations, on integers that fit 64 bits.
-word strata_int_and(word left, word right) { return int_of_wide((wide)(strata_int_word(left) & strata_int_word(right))); }
-word strata_int_or(word left, word right) { return int_of_wide((wide)(strata_int_word(left) | strata_int_word(right))); }
-word strata_int_xor(word left, word right) { return int_of_wide((wide)(strata_int_word(left) ^ strata_int_word(right))); }
+// A number in two's complement, in `room` limbs: room is more than its count,
+// so the top limb holds the sign alone.
+static void complement_of(number given, uint32_t *limbs, size_t room) {
+  uint64_t carry = 1;
+  for (size_t at = 0; at < room; at++) {
+    uint32_t limb = at < given.count ? given.limbs[at] : 0;
+    if (given.negative) {
+      uint64_t sum = (uint64_t)(uint32_t)~limb + carry;
+      limbs[at] = (uint32_t)sum;
+      carry = sum >> 32;
+    } else {
+      limbs[at] = limb;
+    }
+  }
+}
 
+// Bit operations read an integer of any size in two's complement, a negative
+// one with ones without end above it. `operation` is '&', '|' or '^'.
+static word bits_of_ints(word left, word right, char operation) {
+  if (left & right & 1) {
+    word a = left >> 1, b = right >> 1;
+    return int_of_wide((wide)(operation == '&' ? a & b : operation == '|' ? a | b : a ^ b));
+  }
+  uint32_t first[2], second[2];
+  number a = number_of(left, first), b = number_of(right, second);
+  size_t room = (a.count > b.count ? a.count : b.count) + 1;
+  uint32_t *x = scratch_limbs(room), *y = scratch_limbs(room);
+  complement_of(a, x, room);
+  complement_of(b, y, room);
+  for (size_t at = 0; at < room; at++) x[at] = operation == '&' ? x[at] & y[at] : operation == '|' ? x[at] | y[at] : x[at] ^ y[at];
+  int negative = (x[room - 1] >> 31) != 0;
+  if (negative) {
+    uint64_t carry = 1;
+    for (size_t at = 0; at < room; at++) {
+      uint64_t sum = (uint64_t)(uint32_t)~x[at] + carry;
+      x[at] = (uint32_t)sum;
+      carry = sum >> 32;
+    }
+  }
+  word result = int_of(negative, x, room);
+  free(x);
+  free(y);
+  return result;
+}
+
+word strata_int_and(word left, word right) { return bits_of_ints(left, right, '&'); }
+word strata_int_or(word left, word right) { return bits_of_ints(left, right, '|'); }
+word strata_int_xor(word left, word right) { return bits_of_ints(left, right, '^'); }
+
+// The low 64 bits of an integer of any size, in two's complement.
+word strata_int_low_word(word value) {
+  if (value & 1) return value >> 1;
+  uint32_t scratch[2], limbs[3];
+  complement_of(number_of(value, scratch), limbs, 3);
+  return (word)(limbs[0] | ((uint64_t)limbs[1] << 32));
+}
+
+// value * 2^count; a count below 0 gives 0, as a shift past the end does.
 word strata_int_shl(word value, word count) {
   word places = strata_int_word(count);
   if (places < 0) return 1;
   if ((value & 1) && places < 60) return int_of_wide((wide)(value >> 1) << places);
-  word result = held(value);
-  for (word at = 0; at < places; at++) {
-    word doubled = strata_int_add(result, result);
-    strata_drop(result);
-    result = doubled;
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  size_t whole = (size_t)places / 32, part = (size_t)places % 32, room = given.count + whole + 1;
+  uint32_t *limbs = scratch_limbs(room);
+  for (size_t at = 0; at < given.count; at++) {
+    uint64_t moved = (uint64_t)given.limbs[at] << part;
+    limbs[at + whole] |= (uint32_t)moved;
+    limbs[at + whole + 1] |= (uint32_t)(moved >> 32);
   }
+  word result = int_of(given.negative, limbs, room);
+  free(limbs);
   return result;
 }
 
+// value / 2^count, rounded down, as a shift of a negative number in two's
+// complement does.
 word strata_int_shr(word value, word count) {
   word places = strata_int_word(count);
+  if (places <= 0) return held(value);
   if (value & 1) {
-    // a small number: the machine's shift rounds down too
-    if (places <= 0) return value;
     if (places >= 63) return int_of_wide((value >> 1) < 0 ? -1 : 0);
     return int_of_wide((wide)((value >> 1) >> places));
   }
-  word result = held(value);
-  for (word at = 0; at < places && result != 1; at++) {
-    uint32_t a[2], two_limb = 2;
-    number given = number_of(result, a);
-    // rounds down, as a shift of a negative number does
-    word halved = divide_numbers(given, (number){0, 1, &two_limb}, 0);
-    strata_drop(result);
-    result = halved;
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  size_t whole = (size_t)places / 32, part = (size_t)places % 32;
+  if (whole >= given.count) return int_of_wide(given.negative ? -1 : 0);
+  size_t room = given.count - whole + 1;
+  uint32_t *limbs = scratch_limbs(room);
+  int dropped = 0;
+  for (size_t at = 0; at < whole; at++) dropped |= given.limbs[at] != 0;
+  if (part && (given.limbs[whole] & (((uint32_t)1 << part) - 1))) dropped = 1;
+  for (size_t at = whole; at < given.count; at++) {
+    uint64_t pair = given.limbs[at] | (at + 1 < given.count ? (uint64_t)given.limbs[at + 1] << 32 : 0);
+    limbs[at - whole] = (uint32_t)(pair >> part);
   }
+  if (given.negative && dropped) {
+    // rounding down: one more away from 0
+    uint64_t carry = 1;
+    for (size_t at = 0; at < room && carry; at++) {
+      uint64_t sum = (uint64_t)limbs[at] + carry;
+      limbs[at] = (uint32_t)sum;
+      carry = sum >> 32;
+    }
+  }
+  word result = int_of(given.negative, limbs, room);
+  free(limbs);
   return result;
 }
 

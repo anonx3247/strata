@@ -1,5 +1,5 @@
 //! Counting (SPEC.md 10.1): the pass that gives a lowered routine its count operations. Lowering says what each value is (its kind) and which stores take a place's old value; this pass says who holds what, and adds `Dup`, `Drop` and the taking of a slot's old word.
-//! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends. Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
+//! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use mir.{
@@ -30,6 +30,7 @@ use mir.{
   SlotAddress,
   Same,
   Take,
+  Move,
   Unique,
   CallNamed,
   CallAddress,
@@ -151,6 +152,7 @@ fn work_of(
   match instruction.operation {
     Dup { .. } => None,
     Drop { .. } => None,
+    Move { value } => Same { value },
     WordConstant { .. } => if zeros.contains(instruction.defines) {
       None
     } else {
@@ -951,6 +953,19 @@ fn counted_block(
       Take { .. } => {
         mut r.instructions.push(instruction)
         hold(facts, mut r, value: own)
+      },
+      Same { value } => {
+        if facts.values.contains(own)
+          && r.held.contains(value)
+          && !r.given.contains(value) {
+          mut r.given.insert(value)
+          mut r.instructions.push(
+            Instruction { defines: own, gives: Word, operation: Move { value } },
+          )
+          hold(facts, mut r, value: own)
+        } else {
+          mut r.instructions.push(instruction)
+        }
       },
       CallNamed { function, .. } => {
         mut r.instructions.push(instruction)

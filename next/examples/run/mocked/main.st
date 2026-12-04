@@ -47,3 +47,19 @@ test a_mock_written_out {
   console := mock Console
   assert greet(name: "abc", cap console) == 3
 }
+
+trait Ledger: Capability {
+  fn names(self) -> List[String]
+  fn seen(self) -> Set[Int]
+  fn table(self) -> Dict[String, Int]
+  fn pair(self) -> (Int, String)
+}
+
+/// A do-nothing method gives an empty list, set or dict, and a tuple of zeros.
+test collections_are_empty {
+  ledger := mock Ledger
+  assert ledger.names().len() == 0
+  assert ledger.seen().len() == 0
+  assert ledger.table().len() == 0
+  assert ledger.pair() == (0, "")
+}

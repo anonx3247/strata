@@ -1,5 +1,6 @@
 //! The `verify` command's own part (SPEC.md 8.2): its options, each obligation up the ladder, a line for each verdict with its rung, the count for each verdict, and what `--require proven` accepts.
 
+use std.process.Process
 use smt_terms.Terms
 use verdict.{
   Proven,
@@ -112,6 +113,7 @@ pub fn verify_stated(
   mut terms: Terms,
   mut cache: ProofCache,
   stated: []Stated,
+  cap process: Process,
 ) -> []Line {
   mut decided: []Line = []
   for stated_ in stated {
@@ -127,6 +129,7 @@ pub fn verify_stated(
         mut terms,
         mut cache,
         obligation: stated_.obligation,
+        cap process,
       ),
     }
     settled := match outcome {

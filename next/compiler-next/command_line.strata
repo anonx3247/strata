@@ -312,6 +312,8 @@ pub fn usage() -> String {
       "                          and ok or failed; exit 1 when one failed",
       "    --integration         run the integration tests too: their capabilities are the real ones, where a",
       "                          plain test's are do-nothing mocks",
+      "    --seed N              run each plain test's tasks in the order the seed N gives: a failed test names",
+      "                          its seed, and the seed replays its order",
       "  dump FOLDER -o OUT      write the stored packages as debug text",
       "  verify FOLDER [SELECTOR] [--rung static|z3|kernel] [--require proven] [--assumed] [--times] [--scripts] [--z3 PATH]",
       "                          [--runs N] [--seed N] [--case-seconds N] [--no-fuzz]: a function with a check no rung",
