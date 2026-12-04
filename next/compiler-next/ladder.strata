@@ -23,6 +23,7 @@ use verdict.{
   Static,
   Solver,
   Kernel,
+  Fuzz,
   NoRungAsked,
   KeptUnknown,
   verdict_of,
@@ -66,16 +67,17 @@ pub type How =
 /// An obligation's verdict and how it was reached.
 pub type Outcome = { pub verdict: Verdict, pub how: How }
 
-/// A rung's number in the cache: 1 to 3.
-pub fn rung_number(_rung: Rung) -> Int where 1 <= it <= 3 {
+/// A rung's number in the cache: 1 to 3 for the ladder's, 4 for fuzzing.
+pub fn rung_number(_rung: Rung) -> Int where 1 <= it <= 4 {
   match _rung {
     Static => 1,
     Solver => 2,
     Kernel => 3,
+    Fuzz => 4,
   }
 }
 
-/// The rung of a number.
+/// The rung of a number, when it is a rung that proves: fuzzing's number gives none, so no kept verdict stands proven by a run.
 fn rung_of(_number: Int) -> Rung? {
   if _number == 1 {
     Static
@@ -363,4 +365,12 @@ law kept_verdicts_are_for_this_code(
       None => false,
     },
     None => true,
+  }
+
+/// No kept verdict stands proven by fuzzing, whatever the file holds.
+law kept_is_never_proven_by_a_run(entry: CachedVerdict)
+  holds match kept_verdict(entry) {
+    Some(Proven { rung, .. }) => rung != Fuzz,
+    Some(ProvenIfItEnds { rung, .. }) => rung != Fuzz,
+    _ => true,
   }

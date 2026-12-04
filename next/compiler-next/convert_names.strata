@@ -50,7 +50,7 @@ pub type Converted = {
 /// when it is its function's only parameter after `self`; when it is the
 /// first parameter after `self` and every parameter after it has a default
 /// (the others are options of an operation on that one value); and in
-/// core's `min`, `max`, `range` and `range_inclusive`. Any
+/// core's `min` and `max`. Any
 /// other loses the `_` and is passed by name: `name`, or `name_` when `name`
 /// is a keyword, another parameter's name, a name the module imports or
 /// the name of a definition its function uses. A variable of the definition
@@ -109,10 +109,9 @@ pub fn converted(package: Package, dependencies: []Package) -> Converted {
 }
 
 /// Core's functions whose parameters all stay positional: `min` and `max`,
-/// as SPEC.md section 12 writes them, and the functions a range is a call
-/// of, which `a..b` gives its two sides in order.
+/// as SPEC.md section 12 writes them.
 fn positional_in_core() -> []String {
-  ["min", "max", "range", "range_inclusive"]
+  ["min", "max"]
 }
 
 /// The names of the variables of a top-level definition.

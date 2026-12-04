@@ -14,7 +14,7 @@ pub type CachedKind =
   | CachedUnknown
   | CachedFailedProof
 
-/// One obligation's verdict as kept: for which definition, code hash, stamp and node, by which rung (1 to 3, 0 for none), with the names of the facts the solver used and the stamp each origin had.
+/// One obligation's verdict as kept: for which definition, code hash, stamp and node, by which rung (1 to 3, 4 for a run on generated values, 0 for none), with the names of the facts the solver used and the stamp each origin had.
 pub type CachedVerdict = {
   pub definition: String,
   pub code_hash: String where is_hash(it),
@@ -24,7 +24,7 @@ pub type CachedVerdict = {
   pub what: Int where it >= 0,
   pub named: String,
   pub kind: CachedKind,
-  pub rung: Int where 0 <= it <= 3,
+  pub rung: Int where 0 <= it <= 4,
   pub core: []String,
   pub origins: []OriginStamp,
 }
@@ -340,7 +340,7 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
       return NotCanonical { at: kind_at }
     }
     rung := read_unsigned(mut reader)!
-    if rung > 3 {
+    if rung > 4 {
       return NotCanonical { at: kind_at }
     }
     core_count := read_unsigned(mut reader)!
@@ -393,37 +393,6 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
     return BytesLeftOver { at: reader.at }
   }
   ProofCache { prover, verdicts, definitions }
-}
-
-/// The proof cache of the package folder at `folder`: an empty one when the file is absent, unreadable, or another prover's.
-pub fn read_cache(folder, prover: String, cap disk: Files) -> ProofCache {
-  stored := disk.read_bytes(folder + "/strata.proofs") except {
-    return empty_cache(prover)
-  }
-  match decode([Int(byte) for byte in stored]) {
-    Ok(cache) => if cache.prover == prover {
-      cache
-    } else {
-      empty_cache(prover)
-    },
-    Err(_) => empty_cache(prover),
-  }
-}
-
-/// Writes a package's proof cache beside its `strata.toml`.
-pub fn write_cache(
-  folder: String,
-  cache: ProofCache,
-  cap disk: Files,
-) -> () ! String {
-  mut bytes: []u8 = []
-  for byte in encode(cache) {
-    mut bytes.push(u8(byte) except 0)
-  }
-  match disk.write_bytes(path: folder + "/strata.proofs", contents: bytes) {
-    Ok(_) => (),
-    Err(problem) => problem.message,
-  }
 }
 
 /// The entry kept for a definition's node.
@@ -549,3 +518,34 @@ law recorded_is_found(cache: ProofCache, entry: CachedVerdict)
     )
       == Some(entry)
   }
+
+/// The proof cache of the package folder at `folder`: an empty one when the file is absent, unreadable, or another prover's.
+pub fn read_cache(folder, prover: String, cap disk: Files) -> ProofCache {
+  stored := disk.read_bytes(folder + "/strata.proofs") except {
+    return empty_cache(prover)
+  }
+  match decode([Int(byte) for byte in stored]) {
+    Ok(cache) => if cache.prover == prover {
+      cache
+    } else {
+      empty_cache(prover)
+    },
+    Err(_) => empty_cache(prover),
+  }
+}
+
+/// Writes a package's proof cache beside its `strata.toml`.
+pub fn write_cache(
+  folder: String,
+  cache: ProofCache,
+  cap disk: Files,
+) -> () ! String {
+  mut bytes: []u8 = []
+  for byte in encode(cache) {
+    mut bytes.push(u8(byte) except 0)
+  }
+  match disk.write_bytes(path: folder + "/strata.proofs", contents: bytes) {
+    Ok(_) => (),
+    Err(problem) => problem.message,
+  }
+}

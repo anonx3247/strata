@@ -1,5 +1,7 @@
 //! A record with a field of a trait's type: the field's value is called, changed and released as the type it is.
 
+use std.io.Console
+
 trait Source {
   fn pull(mut self) -> Option[Int]
 }
@@ -21,13 +23,13 @@ impl Source for Wrapped {
   }
 }
 
-fn main() {
+fn main(cap console: Console) {
   mut wrapped := Wrapped { source: Counter { at: 0 } }
-  print_line(f"{(mut wrapped.pull()) or 0} {(mut wrapped.pull()) or 0}")
+  console.print(f"{(mut wrapped.pull()) or 0} {(mut wrapped.pull()) or 0}")
   before := wrapped
-  print_line(f"{(mut wrapped.pull()) or 0}")
+  console.print(f"{(mut wrapped.pull()) or 0}")
   mut twice := Wrapped { source: before }
-  print_line(f"{(mut twice.pull()) or 0} {(mut twice.pull()) or 0} {(mut wrapped.pull()) or 0}")
+  console.print(f"{(mut twice.pull()) or 0} {(mut twice.pull()) or 0} {(mut wrapped.pull()) or 0}")
   sources: List[Source] = [Counter { at: 10 }, twice, wrapped]
-  print_line(f"{sources.len()}")
+  console.print(f"{sources.len()}")
 }

@@ -1,7 +1,28 @@
 //! The numbers: `Int`, `Real`, the machine integers and the floats, their arithmetic, the conversions between them, and the refinements of `Int` (SPEC.md 12.2, 12.4).
 //! Each integer operation is a `?primitive` the backend lowers to a call of the C runtime, which panics when a result is outside its type. The floats and `Real` have no code yet. Until `Int` has any size, a backend holds it in 64 bits and panics past them.
 
-use runtime.{word_of, value_of, int_of, int_low_word}
+use runtime.{
+  word_of,
+  value_of,
+  int_of,
+  int_word,
+  int_low_word,
+  int_bit_length,
+  runtime_float_add,
+  runtime_float_sub,
+  runtime_float_mul,
+  runtime_float_div,
+  runtime_float_neg,
+  runtime_float_less,
+  runtime_float_less_or_equal,
+  runtime_float_round,
+  runtime_float_mantissa,
+  runtime_float_exponent,
+  runtime_float_scaled,
+  runtime_float_math,
+  runtime_float_power,
+  runtime_float_atan2,
+}
 
 /// The integers, of any size.
 pub type Int = ?primitive
@@ -53,6 +74,10 @@ pub type NonZero = Int where it != 0
 
 /// A number made from a value, the same for equal values. Every type has the structural impl; a type's own impl replaces it.
 pub trait Hash: Eq {
+  /// SPEC.md 8.4 `agrees_with_eq`: equal values have one hash.
+  law agrees_with_eq(a, b: Self)
+    requires a == b
+    holds a.hash() == b.hash()
   fn hash(self) -> u64
 }
 
@@ -167,115 +192,216 @@ impl Int {
   }
 }
 
+impl Add for Real {
+  fn add(self, other: Real) -> Real {
+    ratio(
+      numerator: self.numerator * other.denominator
+        + other.numerator * self.denominator,
+      denominator: self.denominator * other.denominator,
+    )
+  }
+}
+
+impl Sub for Real {
+  fn sub(self, other: Real) -> Real {
+    ratio(
+      numerator: self.numerator * other.denominator -
+        other.numerator * self.denominator,
+      denominator: self.denominator * other.denominator,
+    )
+  }
+}
+
+impl Mul for Real {
+  fn mul(self, other: Real) -> Real {
+    ratio(
+      numerator: self.numerator * other.numerator,
+      denominator: self.denominator * other.denominator,
+    )
+  }
+}
+
+impl Div for Real {
+  fn div(self, other: Real) -> Real {
+    if other.numerator == 0 {
+      panic("a division by zero")
+    }
+    ratio(
+      numerator: self.numerator * other.denominator,
+      denominator: self.denominator * other.numerator,
+    )
+  }
+}
+
+impl Neg for Real {
+  fn neg(self) -> Real {
+    Real { numerator: -self.numerator, denominator: self.denominator }
+  }
+}
+
+impl Ord for Real {
+  fn lt(self, other: Real) -> Bool {
+    self.numerator * other.denominator < other.numerator * self.denominator
+  }
+  fn le(self, other: Real) -> Bool {
+    self.numerator * other.denominator <= other.numerator * self.denominator
+  }
+  fn gt(self, other: Real) -> Bool {
+    other.numerator * self.denominator < self.numerator * other.denominator
+  }
+  fn ge(self, other: Real) -> Bool {
+    other.numerator * self.denominator <= self.numerator * other.denominator
+  }
+}
+
+impl Real {
+  /// The smaller of two.
+  pub fn min(self, _other: Real) -> Real {
+    if _other < self {
+      _other
+    } else {
+      self
+    }
+  }
+  /// The larger of two.
+  pub fn max(self, _other: Real) -> Real {
+    if self < _other {
+      _other
+    } else {
+      self
+    }
+  }
+  /// The distance from 0.
+  pub fn abs(self) -> Real {
+    Real { numerator: self.numerator.abs(), denominator: self.denominator }
+  }
+  /// The numerator and the denominator in lowest terms, the denominator positive.
+  pub fn parts(self) -> (Int, Positive) {
+    (self.numerator, self.denominator)
+  }
+  /// Whether the number is an integer.
+  pub fn is_whole(self) -> Bool {
+    self.denominator == 1
+  }
+  /// The greatest integer not above the number.
+  pub fn floor(self) -> Int {
+    self.numerator / self.denominator
+  }
+  /// The least integer not below the number.
+  pub fn ceiling(self) -> Int {
+    -(-self.numerator / self.denominator)
+  }
+  /// The integer part, toward 0.
+  pub fn truncated(self) -> Int {
+    if self.numerator < 0 {
+      self.ceiling()
+    } else {
+      self.floor()
+    }
+  }
+  /// The nearest integer; a number halfway between two goes to the even one.
+  pub fn rounded(self) -> Int {
+    below := self.floor()
+    twice := 2 * (self.numerator - below * self.denominator)
+    if twice < self.denominator {
+      below
+    } else if twice > self.denominator {
+      below + 1
+    } else if below % 2 == 0 {
+      below
+    } else {
+      below + 1
+    }
+  }
+}
+
 impl Add for f32 {
   fn add(self, other: f32) -> f32 {
-    ?primitive
+    float_add(self, other)
   }
 }
 
 impl Sub for f32 {
   fn sub(self, other: f32) -> f32 {
-    ?primitive
+    float_sub(self, other)
   }
 }
 
 impl Mul for f32 {
   fn mul(self, other: f32) -> f32 {
-    ?primitive
+    float_mul(self, other)
   }
 }
 
 impl Div for f32 {
   fn div(self, other: f32) -> f32 {
-    ?primitive
+    float_div(self, other)
   }
 }
 
 impl Neg for f32 {
   fn neg(self) -> f32 {
-    ?primitive
+    float_neg(self)
   }
 }
 
 impl Ord for f32 {
   fn lt(self, other: f32) -> Bool {
-    ?primitive
+    float_less(self, other)
   }
   fn le(self, other: f32) -> Bool {
-    ?primitive
+    float_at_most(self, other)
   }
   fn gt(self, other: f32) -> Bool {
-    ?primitive
+    float_less(other, self)
   }
   fn ge(self, other: f32) -> Bool {
-    ?primitive
-  }
-}
-
-impl f32 {
-  /// The smaller of two.
-  pub fn min(self, _other: f32) -> f32 {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: f32) -> f32 {
-    ?primitive
+    float_at_most(other, self)
   }
 }
 
 impl Add for f64 {
   fn add(self, other: f64) -> f64 {
-    ?primitive
+    float_add(self, other)
   }
 }
 
 impl Sub for f64 {
   fn sub(self, other: f64) -> f64 {
-    ?primitive
+    float_sub(self, other)
   }
 }
 
 impl Mul for f64 {
   fn mul(self, other: f64) -> f64 {
-    ?primitive
+    float_mul(self, other)
   }
 }
 
 impl Div for f64 {
   fn div(self, other: f64) -> f64 {
-    ?primitive
+    float_div(self, other)
   }
 }
 
 impl Neg for f64 {
   fn neg(self) -> f64 {
-    ?primitive
+    float_neg(self)
   }
 }
 
 impl Ord for f64 {
   fn lt(self, other: f64) -> Bool {
-    ?primitive
+    float_less(self, other)
   }
   fn le(self, other: f64) -> Bool {
-    ?primitive
+    float_at_most(self, other)
   }
   fn gt(self, other: f64) -> Bool {
-    ?primitive
+    float_less(other, self)
   }
   fn ge(self, other: f64) -> Bool {
-    ?primitive
-  }
-}
-
-impl f64 {
-  /// The smaller of two.
-  pub fn min(self, _other: f64) -> f64 {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: f64) -> f64 {
-    ?primitive
+    float_at_most(other, self)
   }
 }
 
@@ -1191,7 +1317,13 @@ impl Conversion[s8, Int] for Int {
 
 impl Conversion[s8, f64] for f64 {
   fn convert(_value: s8) -> f64 {
-    ?primitive
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[s8, Real] for Real {
+  fn convert(_value: s8) -> Real {
+    whole(_value)
   }
 }
 
@@ -1251,7 +1383,13 @@ impl Conversion[u8, Int] for Int {
 
 impl Conversion[u8, f64] for f64 {
   fn convert(_value: u8) -> f64 {
-    ?primitive
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[u8, Real] for Real {
+  fn convert(_value: u8) -> Real {
+    whole(_value)
   }
 }
 
@@ -1311,7 +1449,13 @@ impl Conversion[s16, Int] for Int {
 
 impl Conversion[s16, f64] for f64 {
   fn convert(_value: s16) -> f64 {
-    ?primitive
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[s16, Real] for Real {
+  fn convert(_value: s16) -> Real {
+    whole(_value)
   }
 }
 
@@ -1371,7 +1515,13 @@ impl Conversion[u16, Int] for Int {
 
 impl Conversion[u16, f64] for f64 {
   fn convert(_value: u16) -> f64 {
-    ?primitive
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[u16, Real] for Real {
+  fn convert(_value: u16) -> Real {
+    whole(_value)
   }
 }
 
@@ -1431,7 +1581,13 @@ impl Conversion[s32, Int] for Int {
 
 impl Conversion[s32, f64] for f64 {
   fn convert(_value: s32) -> f64 {
-    ?primitive
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[s32, Real] for Real {
+  fn convert(_value: s32) -> Real {
+    whole(_value)
   }
 }
 
@@ -1491,7 +1647,13 @@ impl Conversion[u32, Int] for Int {
 
 impl Conversion[u32, f64] for f64 {
   fn convert(_value: u32) -> f64 {
-    ?primitive
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[u32, Real] for Real {
+  fn convert(_value: u32) -> Real {
+    whole(_value)
   }
 }
 
@@ -1551,7 +1713,13 @@ impl Conversion[s64, Int] for Int {
 
 impl Conversion[s64, f64] for f64 {
   fn convert(_value: s64) -> f64 {
-    ?primitive
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[s64, Real] for Real {
+  fn convert(_value: s64) -> Real {
+    whole(_value)
   }
 }
 
@@ -1611,55 +1779,66 @@ impl Conversion[u64, Int] for Int {
 
 impl Conversion[u64, f64] for f64 {
   fn convert(_value: u64) -> f64 {
-    ?primitive
+    float_of_integer(_value)
   }
 }
 
-impl Conversion[Int, f64] for f64 {
-  fn convert(_value: Int) -> f64 {
-    ?primitive
+impl Conversion[u64, Real] for Real {
+  fn convert(_value: u64) -> Real {
+    whole(_value)
+  }
+}
+
+impl Conversion[Int, Real] for Real {
+  fn convert(_value: Int) -> Real {
+    whole(_value)
+  }
+}
+
+/// A rational that is an integer as that integer; `OutOfRange` for any other.
+impl Conversion[Real, Int ! OutOfRange] for Int {
+  fn convert(_value: Real) -> Int ! OutOfRange {
+    if _value.denominator == 1 {
+      _value.numerator
+    } else {
+      OutOfRange
+    }
   }
 }
 
 impl Conversion[f64, Int ! OutOfRange] for Int {
   fn convert(_value: f64) -> Int ! OutOfRange {
-    ?primitive
+    Int(_value.to_real())
   }
 }
 
 impl Conversion[f32, f64] for f64 {
   fn convert(_value: f32) -> f64 {
-    ?primitive
+    value_of(word_of(_value))
   }
 }
 
 impl Conversion[f64, f32 ! OutOfRange] for f32 {
   fn convert(_value: f64) -> f32 ! OutOfRange {
-    ?primitive
+    rounded_float(_value)
   }
 }
 
 impl Conversion[f64, Real] for Real {
   fn convert(_value: f64) -> Real {
-    ?primitive
+    _value.to_real()
   }
 }
 
 impl Conversion[f32, Real] for Real {
   fn convert(_value: f32) -> Real {
-    ?primitive
-  }
-}
-
-impl Conversion[Real, f64] for f64 {
-  fn convert(_value: Real) -> f64 {
-    ?primitive
+    _value.to_real()
   }
 }
 
 impl Conversion[Real, f32 ! OutOfRange] for f32 {
   fn convert(_value: Real) -> f32 ! OutOfRange {
-    ?primitive
+    nearest_float(_value)
   }
 }
 
@@ -2093,6 +2272,10 @@ pub fn low_bits[T: MachineInteger](_value: Int) -> T {
   T.wrapped(_value)
 }
 
+/// SPEC.md 7.8 `euclidean`: division and remainder are Euclid's: the remainder is never negative and is below the divisor's distance from 0.
+law euclidean(a: Int, b: Int where it != 0)
+  holds a == b * (a / b) + a % b && 0 <= a % b < b.abs()
+
 /// The greatest common divisor of two integers: never negative, and 0 only for two zeros.
 pub fn gcd(_a, _b: Int) -> Natural {
   mut left := _a.abs()
@@ -2126,47 +2309,6 @@ pub fn real_of_decimal(digits: String, exponent: Int) -> Real {
   }
 }
 
-impl Add for Real {
-  fn add(self, other: Real) -> Real {
-    ratio(
-      numerator: self.numerator * other.denominator
-        + other.numerator * self.denominator,
-      denominator: self.denominator * other.denominator,
-    )
-  }
-}
-
-impl Sub for Real {
-  fn sub(self, other: Real) -> Real {
-    ratio(
-      numerator: self.numerator * other.denominator -
-        other.numerator * self.denominator,
-      denominator: self.denominator * other.denominator,
-    )
-  }
-}
-
-impl Mul for Real {
-  fn mul(self, other: Real) -> Real {
-    ratio(
-      numerator: self.numerator * other.numerator,
-      denominator: self.denominator * other.denominator,
-    )
-  }
-}
-
-impl Div for Real {
-  fn div(self, other: Real) -> Real {
-    if other.numerator == 0 {
-      panic("a division by zero")
-    }
-    ratio(
-      numerator: self.numerator * other.denominator,
-      denominator: self.denominator * other.numerator,
-    )
-  }
-}
-
 /// `a ** n` for a whole `n`; a negative `n` gives the reciprocal's power, and panics for 0.
 impl Pow[Int, Real] for Real {
   fn pow(self, other: Int) -> Real {
@@ -2183,88 +2325,6 @@ impl Pow[Int, Real] for Real {
         numerator: self.denominator ** -other,
         denominator: self.numerator ** -other,
       )
-    }
-  }
-}
-
-impl Neg for Real {
-  fn neg(self) -> Real {
-    Real { numerator: -self.numerator, denominator: self.denominator }
-  }
-}
-
-impl Ord for Real {
-  fn lt(self, other: Real) -> Bool {
-    self.numerator * other.denominator < other.numerator * self.denominator
-  }
-  fn le(self, other: Real) -> Bool {
-    self.numerator * other.denominator <= other.numerator * self.denominator
-  }
-  fn gt(self, other: Real) -> Bool {
-    other.numerator * self.denominator < self.numerator * other.denominator
-  }
-  fn ge(self, other: Real) -> Bool {
-    other.numerator * self.denominator <= self.numerator * other.denominator
-  }
-}
-
-impl Real {
-  /// The smaller of two.
-  pub fn min(self, _other: Real) -> Real {
-    if _other < self {
-      _other
-    } else {
-      self
-    }
-  }
-  /// The larger of two.
-  pub fn max(self, _other: Real) -> Real {
-    if self < _other {
-      _other
-    } else {
-      self
-    }
-  }
-  /// The distance from 0.
-  pub fn abs(self) -> Real {
-    Real { numerator: self.numerator.abs(), denominator: self.denominator }
-  }
-  /// The numerator and the denominator in lowest terms, the denominator positive.
-  pub fn parts(self) -> (Int, Positive) {
-    (self.numerator, self.denominator)
-  }
-  /// Whether the number is an integer.
-  pub fn is_whole(self) -> Bool {
-    self.denominator == 1
-  }
-  /// The greatest integer not above the number.
-  pub fn floor(self) -> Int {
-    self.numerator / self.denominator
-  }
-  /// The least integer not below the number.
-  pub fn ceiling(self) -> Int {
-    -(-self.numerator / self.denominator)
-  }
-  /// The integer part, toward 0.
-  pub fn truncated(self) -> Int {
-    if self.numerator < 0 {
-      self.ceiling()
-    } else {
-      self.floor()
-    }
-  }
-  /// The nearest integer; a number halfway between two goes to the even one.
-  pub fn rounded(self) -> Int {
-    below := self.floor()
-    twice := 2 * (self.numerator - below * self.denominator)
-    if twice < self.denominator {
-      below
-    } else if twice > self.denominator {
-      below + 1
-    } else if below % 2 == 0 {
-      below
-    } else {
-      below + 1
     }
   }
 }
@@ -2308,71 +2368,6 @@ impl Display for Real {
 /// An integer as a rational.
 pub fn whole[T: Integer](_value: T) -> Real {
   Real { numerator: _value.to_int(), denominator: 1 }
-}
-
-impl Conversion[Int, Real] for Real {
-  fn convert(_value: Int) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s8, Real] for Real {
-  fn convert(_value: s8) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[u8, Real] for Real {
-  fn convert(_value: u8) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s16, Real] for Real {
-  fn convert(_value: s16) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[u16, Real] for Real {
-  fn convert(_value: u16) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s32, Real] for Real {
-  fn convert(_value: s32) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[u32, Real] for Real {
-  fn convert(_value: u32) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[s64, Real] for Real {
-  fn convert(_value: s64) -> Real {
-    whole(_value)
-  }
-}
-
-impl Conversion[u64, Real] for Real {
-  fn convert(_value: u64) -> Real {
-    whole(_value)
-  }
-}
-
-/// A rational that is an integer as that integer; `OutOfRange` for any other.
-impl Conversion[Real, Int ! OutOfRange] for Int {
-  fn convert(_value: Real) -> Int ! OutOfRange {
-    if _value.denominator == 1 {
-      _value.numerator
-    } else {
-      OutOfRange
-    }
-  }
 }
 
 /// A `Real` is held in lowest terms, so equal numbers are equal values.
@@ -2437,3 +2432,908 @@ law real_mul_keeps_order(a, b, c: Real)
 /// Between a number's floor and the next integer.
 law real_floor_bounds(a: Real)
   holds Real(a.floor()) <= a < Real(a.floor() + 1)
+
+/// The finite 16-bit floats (IEEE 754 binary16).
+pub type f16 = ?primitive
+
+/// The finite 16-bit floats with an `f32`'s exponent and 8 bits of significand (bfloat16).
+pub type bf16 = ?primitive
+
+/// A float type, `f16`, `bf16`, `f32`, `f64`: finite values only (SPEC.md 7.3). Each operation gives the exact result rounded to the nearest value of the type, ties to the even one, and panics when that is past `largest()`.
+pub trait Float {
+  /// A value's exact number is within the type's range.
+  law within_largest(a: Self)
+    holds a.to_real().abs() <= Self.largest().to_real()
+  /// A value is the nearest value to itself.
+  law nearest_keeps(a: Self)
+    holds match Self.nearest(a.to_real()) {
+      Ok(read) => read.to_real() == a.to_real(),
+      Err(_) => false,
+    }
+  /// A value's shortest decimal reads back as the value.
+  law shortest_decimal_reads_back(a: Self)
+    holds match Self.nearest(a.shortest_decimal()) {
+      Ok(read) => read.to_real() == a.to_real(),
+      Err(_) => false,
+    }
+  /// The bits of the significand, the leading one included: 11, 8, 24, 53.
+  fn precision() -> Positive
+  /// The greatest power of two a value's leading bit stands for: 15, 127, 127, 1023.
+  fn greatest_exponent() -> Positive
+  /// The format's number in the runtime: 16, 17, 32, 64.
+  fn format() -> s64
+  /// The bits of the double the value is held as.
+  fn double_bits(self) -> s64 {
+    word_of(self)
+  }
+  /// The exact value.
+  fn to_real(self) -> Real {
+    mantissa := word_of(self) |> runtime_float_mantissa |> int_of
+    exponent := word_of(self) |> runtime_float_exponent |> int_of
+    if exponent >= 0 {
+      ratio(numerator: mantissa * 2 ** exponent, denominator: 1)
+    } else {
+      ratio(numerator: mantissa, denominator: 2 ** -exponent)
+    }
+  }
+  /// The greatest value: `(2 ** precision - 1) * 2 ** (greatest_exponent - precision + 1)`.
+  fn largest() -> Self {
+    int_word(2 ** Self.precision() - 1)
+      |> runtime_float_scaled(
+        int_word(Self.greatest_exponent() - Self.precision() + 1),
+      )
+      |> value_of
+  }
+  /// The value nearest a rational, ties to the even one; `OutOfRange` for a rational that rounds past `largest()`.
+  fn nearest(_value: Real) -> Self ! OutOfRange {
+    (numerator, denominator) := _value.parts()
+    if numerator == 0 {
+      return Ok(value_of(0))
+    }
+    size := numerator.abs()
+    least: Int = 2 - Self.greatest_exponent() - Self.precision()
+    lengths := int_of(int_bit_length(size) - int_bit_length(denominator))
+    mut exponent: Int = lengths - Self.precision()
+    if exponent < least {
+      exponent = least
+    }
+    mut scaled := scaled_quotient(size, denominator, exponent)
+    if scaled.whole >= 2 ** Self.precision() {
+      exponent += 1
+      scaled = scaled_quotient(size, denominator, exponent)
+    }
+    mut mantissa := scaled.whole
+    if scaled.twice_rest > scaled.divisor
+      || scaled.twice_rest == scaled.divisor && mantissa % 2 == 1 {
+      mantissa += 1
+    }
+    if mantissa >= 2 ** Self.precision() {
+      mantissa /= 2
+      exponent += 1
+    }
+    if exponent + Self.precision() - 1 > Self.greatest_exponent() {
+      return Err(OutOfRange)
+    }
+    signed := if numerator < 0 {
+      -mantissa
+    } else {
+      mantissa
+    }
+    Ok(value_of(runtime_float_scaled(int_word(signed), int_word(exponent))))
+  }
+  /// The square root; a panic for a negative number.
+  fn sqrt(self) -> Self {
+    value_of(runtime_float_math(0, word_of(self), Self.format()))
+  }
+  /// `e` to the power of the value.
+  fn exp(self) -> Self {
+    value_of(runtime_float_math(1, word_of(self), Self.format()))
+  }
+  /// The natural logarithm; a panic for 0 and for a negative number.
+  fn ln(self) -> Self {
+    value_of(runtime_float_math(2, word_of(self), Self.format()))
+  }
+  /// The logarithm in base 2; a panic for 0 and for a negative number.
+  fn log2(self) -> Self {
+    value_of(runtime_float_math(9, word_of(self), Self.format()))
+  }
+  /// The logarithm in base 10; a panic for 0 and for a negative number.
+  fn log10(self) -> Self {
+    value_of(runtime_float_math(10, word_of(self), Self.format()))
+  }
+  /// The sine of an angle in radians.
+  fn sin(self) -> Self {
+    value_of(runtime_float_math(3, word_of(self), Self.format()))
+  }
+  /// The cosine of an angle in radians.
+  fn cos(self) -> Self {
+    value_of(runtime_float_math(4, word_of(self), Self.format()))
+  }
+  /// The tangent of an angle in radians.
+  fn tan(self) -> Self {
+    value_of(runtime_float_math(5, word_of(self), Self.format()))
+  }
+  /// The angle in radians whose sine is the value; a panic outside -1 to 1.
+  fn asin(self) -> Self {
+    value_of(runtime_float_math(11, word_of(self), Self.format()))
+  }
+  /// The angle in radians whose cosine is the value; a panic outside -1 to 1.
+  fn acos(self) -> Self {
+    value_of(runtime_float_math(12, word_of(self), Self.format()))
+  }
+  /// The angle in radians whose tangent is the value.
+  fn atan(self) -> Self {
+    value_of(runtime_float_math(6, word_of(self), Self.format()))
+  }
+  /// The angle in radians of the point `(_x, self)`.
+  fn atan2(self, _x: Self) -> Self {
+    word_of(self) |> runtime_float_atan2(word_of(_x), Self.format()) |> value_of
+  }
+  /// The value to the power of another; a panic where that is no finite number.
+  fn power(self, _exponent: Self) -> Self {
+    word_of(self)
+      |> runtime_float_power(word_of(_exponent), Self.format())
+      |> value_of
+  }
+  /// The greatest whole value not above the value.
+  fn floor(self) -> Self {
+    value_of(runtime_float_math(7, word_of(self), Self.format()))
+  }
+  /// The least whole value not below the value.
+  fn ceiling(self) -> Self {
+    value_of(runtime_float_math(8, word_of(self), Self.format()))
+  }
+  /// The distance from 0.
+  fn abs(self) -> Self {
+    if runtime_float_less(word_of(self), 0) == 1 {
+      word_of(self) |> runtime_float_neg |> value_of
+    } else {
+      self
+    }
+  }
+  /// The smaller of two.
+  fn min(self, _other: Self) -> Self {
+    if runtime_float_less(word_of(_other), word_of(self)) == 1 {
+      _other
+    } else {
+      self
+    }
+  }
+  /// The larger of two.
+  fn max(self, _other: Self) -> Self {
+    if runtime_float_less(word_of(self), word_of(_other)) == 1 {
+      _other
+    } else {
+      self
+    }
+  }
+  /// The decimal of fewest digits that reads back as the value, and its count of digits.
+  fn shortest_decimal(self) -> Real {
+    exact := self.to_real()
+    if exact == 0.0 {
+      return exact
+    }
+    size := exact.abs()
+    mut power := 0
+    while size >= tenth_power(power + 1) {
+      power += 1
+    }
+    while size < tenth_power(power) {
+      power -= 1
+    }
+    mut count := 1
+    mut candidate := exact
+    while count <= 17 {
+      digits := (size * tenth_power(count - 1 - power)).rounded()
+      rounded := Real(digits) * tenth_power(power + 1 - count)
+      match Self.nearest(rounded) {
+        Ok(read) => if read.to_real() == size {
+          candidate = if exact < 0.0 {
+            -rounded
+          } else {
+            rounded
+          }
+          break
+        },
+        Err(_) => (),
+      }
+      count += 1
+    }
+    candidate
+  }
+}
+
+/// `size / (denominator * 2 ** exponent)` as a whole part and what is left: `whole` is the quotient rounded down, and `twice_rest` against `divisor` says which half the rest is in.
+type ScaledQuotient = { whole: Int, twice_rest: Int, divisor: Int }
+
+fn scaled_quotient(size, denominator, exponent: Int) -> ScaledQuotient {
+  top := if exponent < 0 {
+    size * 2 ** -exponent
+  } else {
+    size
+  }
+  divisor := if exponent < 0 {
+    denominator
+  } else {
+    denominator * 2 ** exponent
+  }
+  ScaledQuotient {
+    whole: top / divisor,
+    twice_rest: 2 * (top % divisor),
+    divisor,
+  }
+}
+
+/// `10 ** _power` as a rational, for a power of either sign.
+fn tenth_power(_power: Int) -> Real {
+  if _power >= 0 {
+    Real(10 ** _power)
+  } else {
+    ratio(numerator: 1, denominator: 10 ** -_power)
+  }
+}
+
+/// A float as the decimal of fewest digits that reads back as it: positional from 1e-7 up to 1e21, with an exponent outside.
+fn float_text[T: Float](_value: T) -> String {
+  shortest := _value.shortest_decimal()
+  size := shortest.abs()
+  if size == 0.0 || size >= tenth_power(-7) && size < tenth_power(21) {
+    return f"{shortest}"
+  }
+  mut power := 0
+  while size >= tenth_power(power + 1) {
+    power += 1
+  }
+  while size < tenth_power(power) {
+    power -= 1
+  }
+  mantissa := f"{shortest * tenth_power(-power)}"
+  if mantissa.ends_with(".0") {
+    f"{mantissa.slice(from: 0, to: mantissa.byte_len() - 2)}e{power}"
+  } else {
+    f"{mantissa}e{power}"
+  }
+}
+
+/// The float nearest a rational; `OutOfRange` past the type's largest value.
+pub fn nearest_float[T: Float](_value: Real) -> T ! OutOfRange {
+  T.nearest(_value)
+}
+
+/// A float rounded to another float type; `OutOfRange` past its largest value.
+fn rounded_float[A: Float, B: Float](_value: A) -> B ! OutOfRange {
+  rounded := runtime_float_round(word_of(_value), B.format())
+  if rounded == -1 {
+    Err(OutOfRange)
+  } else {
+    Ok(value_of(rounded))
+  }
+}
+
+/// The float nearest a machine integer, in a type whose largest value is above 2 ** 64.
+fn float_of_integer[I: Integer, T: Float](_value: I) -> T {
+  match T.nearest(whole(_value)) {
+    Ok(value) => value,
+    Err(_) => panic("an integer past a float type's range"),
+  }
+}
+
+/// The value of a machine integer type that is an integer, or `OutOfRange`.
+fn fitting[T: MachineInteger](_value: Int) -> T ! OutOfRange {
+  match T.checked(_value) {
+    Some(value) => Ok(value),
+    None => Err(OutOfRange),
+  }
+}
+
+fn float_add[T: Float](_left, _right: T) -> T {
+  word_of(_left) |> runtime_float_add(word_of(_right), T.format()) |> value_of
+}
+
+fn float_sub[T: Float](_left, _right: T) -> T {
+  word_of(_left) |> runtime_float_sub(word_of(_right), T.format()) |> value_of
+}
+
+fn float_mul[T: Float](_left, _right: T) -> T {
+  word_of(_left) |> runtime_float_mul(word_of(_right), T.format()) |> value_of
+}
+
+fn float_div[T: Float](_left, _right: T) -> T {
+  word_of(_left) |> runtime_float_div(word_of(_right), T.format()) |> value_of
+}
+
+fn float_neg[T: Float](_value: T) -> T {
+  word_of(_value) |> runtime_float_neg |> value_of
+}
+
+fn float_less[T: Float](_left, _right: T) -> Bool {
+  runtime_float_less(word_of(_left), word_of(_right)) == 1
+}
+
+fn float_at_most[T: Float](_left, _right: T) -> Bool {
+  runtime_float_less_or_equal(word_of(_left), word_of(_right)) == 1
+}
+
+/// A sum that does not panic is the value nearest the exact sum.
+law float_add_rounds[T: Float](a, b: T)
+  holds match T.nearest(a.to_real() + b.to_real()) {
+    Ok(sum) => sum.to_real() == float_add(a, b).to_real(),
+    Err(_) => true,
+  }
+
+/// A difference that does not panic is the value nearest the exact difference.
+law float_sub_rounds[T: Float](a, b: T)
+  holds match T.nearest(a.to_real() - b.to_real()) {
+    Ok(difference) => difference.to_real() == float_sub(a, b).to_real(),
+    Err(_) => true,
+  }
+
+/// A product that does not panic is the value nearest the exact product.
+law float_mul_rounds[T: Float](a, b: T)
+  holds match T.nearest(a.to_real() * b.to_real()) {
+    Ok(product) => product.to_real() == float_mul(a, b).to_real(),
+    Err(_) => true,
+  }
+
+/// A quotient that does not panic is the value nearest the exact quotient.
+law float_div_rounds[T: Float](a, b: T)
+  requires b.to_real() != 0.0
+  holds match T.nearest(a.to_real() / b.to_real()) {
+    Ok(quotient) => quotient.to_real() == float_div(a, b).to_real(),
+    Err(_) => true,
+  }
+
+/// The order of floats is the order of their exact values, so it is total.
+law float_order_is_exact[T: Float](a, b: T)
+  holds float_less(a, b) == (a.to_real() < b.to_real())
+
+/// Floats with the same exact value are held as the same bits: there is one zero and no NaN.
+law float_one_form[T: Float](a, b: T)
+  requires a.to_real() == b.to_real()
+  holds a.double_bits() == b.double_bits()
+
+impl Float for f16 {
+  fn precision() -> Positive {
+    11
+  }
+  fn greatest_exponent() -> Positive {
+    15
+  }
+  fn format() -> s64 {
+    16
+  }
+}
+
+impl Add for f16 {
+  fn add(self, other: f16) -> f16 {
+    float_add(self, other)
+  }
+}
+
+impl Sub for f16 {
+  fn sub(self, other: f16) -> f16 {
+    float_sub(self, other)
+  }
+}
+
+impl Mul for f16 {
+  fn mul(self, other: f16) -> f16 {
+    float_mul(self, other)
+  }
+}
+
+impl Div for f16 {
+  fn div(self, other: f16) -> f16 {
+    float_div(self, other)
+  }
+}
+
+impl Neg for f16 {
+  fn neg(self) -> f16 {
+    float_neg(self)
+  }
+}
+
+impl Ord for f16 {
+  fn lt(self, other: f16) -> Bool {
+    float_less(self, other)
+  }
+  fn le(self, other: f16) -> Bool {
+    float_at_most(self, other)
+  }
+  fn gt(self, other: f16) -> Bool {
+    float_less(other, self)
+  }
+  fn ge(self, other: f16) -> Bool {
+    float_at_most(other, self)
+  }
+}
+
+impl Display for f16 {
+  fn text(self) -> String {
+    float_text(self)
+  }
+}
+
+impl Conversion[f16, Real] for Real {
+  fn convert(_value: f16) -> Real {
+    _value.to_real()
+  }
+}
+
+impl Conversion[Real, f16 ! OutOfRange] for f16 {
+  fn convert(_value: Real) -> f16 ! OutOfRange {
+    nearest_float(_value)
+  }
+}
+
+impl Conversion[Int, f16 ! OutOfRange] for f16 {
+  fn convert(_value: Int) -> f16 ! OutOfRange {
+    nearest_float(whole(_value))
+  }
+}
+
+impl Conversion[f16, Int ! OutOfRange] for Int {
+  fn convert(_value: f16) -> Int ! OutOfRange {
+    Int(_value.to_real())
+  }
+}
+
+impl Conversion[f16, bf16 ! OutOfRange] for bf16 {
+  fn convert(_value: f16) -> bf16 ! OutOfRange {
+    rounded_float(_value)
+  }
+}
+
+impl Conversion[f16, f32] for f32 {
+  fn convert(_value: f16) -> f32 {
+    value_of(word_of(_value))
+  }
+}
+
+impl Conversion[f16, f64] for f64 {
+  fn convert(_value: f16) -> f64 {
+    value_of(word_of(_value))
+  }
+}
+
+impl Float for bf16 {
+  fn precision() -> Positive {
+    8
+  }
+  fn greatest_exponent() -> Positive {
+    127
+  }
+  fn format() -> s64 {
+    17
+  }
+}
+
+impl Add for bf16 {
+  fn add(self, other: bf16) -> bf16 {
+    float_add(self, other)
+  }
+}
+
+impl Sub for bf16 {
+  fn sub(self, other: bf16) -> bf16 {
+    float_sub(self, other)
+  }
+}
+
+impl Mul for bf16 {
+  fn mul(self, other: bf16) -> bf16 {
+    float_mul(self, other)
+  }
+}
+
+impl Div for bf16 {
+  fn div(self, other: bf16) -> bf16 {
+    float_div(self, other)
+  }
+}
+
+impl Neg for bf16 {
+  fn neg(self) -> bf16 {
+    float_neg(self)
+  }
+}
+
+impl Ord for bf16 {
+  fn lt(self, other: bf16) -> Bool {
+    float_less(self, other)
+  }
+  fn le(self, other: bf16) -> Bool {
+    float_at_most(self, other)
+  }
+  fn gt(self, other: bf16) -> Bool {
+    float_less(other, self)
+  }
+  fn ge(self, other: bf16) -> Bool {
+    float_at_most(other, self)
+  }
+}
+
+impl Display for bf16 {
+  fn text(self) -> String {
+    float_text(self)
+  }
+}
+
+impl Conversion[bf16, Real] for Real {
+  fn convert(_value: bf16) -> Real {
+    _value.to_real()
+  }
+}
+
+impl Conversion[Real, bf16 ! OutOfRange] for bf16 {
+  fn convert(_value: Real) -> bf16 ! OutOfRange {
+    nearest_float(_value)
+  }
+}
+
+impl Conversion[Int, bf16 ! OutOfRange] for bf16 {
+  fn convert(_value: Int) -> bf16 ! OutOfRange {
+    nearest_float(whole(_value))
+  }
+}
+
+impl Conversion[bf16, Int ! OutOfRange] for Int {
+  fn convert(_value: bf16) -> Int ! OutOfRange {
+    Int(_value.to_real())
+  }
+}
+
+impl Conversion[bf16, f16 ! OutOfRange] for f16 {
+  fn convert(_value: bf16) -> f16 ! OutOfRange {
+    rounded_float(_value)
+  }
+}
+
+impl Conversion[bf16, f32] for f32 {
+  fn convert(_value: bf16) -> f32 {
+    value_of(word_of(_value))
+  }
+}
+
+impl Conversion[bf16, f64] for f64 {
+  fn convert(_value: bf16) -> f64 {
+    value_of(word_of(_value))
+  }
+}
+
+impl Float for f32 {
+  fn precision() -> Positive {
+    24
+  }
+  fn greatest_exponent() -> Positive {
+    127
+  }
+  fn format() -> s64 {
+    32
+  }
+}
+
+impl Display for f32 {
+  fn text(self) -> String {
+    float_text(self)
+  }
+}
+
+impl Conversion[Int, f32 ! OutOfRange] for f32 {
+  fn convert(_value: Int) -> f32 ! OutOfRange {
+    nearest_float(whole(_value))
+  }
+}
+
+impl Conversion[f32, Int ! OutOfRange] for Int {
+  fn convert(_value: f32) -> Int ! OutOfRange {
+    Int(_value.to_real())
+  }
+}
+
+impl Conversion[f32, f16 ! OutOfRange] for f16 {
+  fn convert(_value: f32) -> f16 ! OutOfRange {
+    rounded_float(_value)
+  }
+}
+
+impl Conversion[f32, bf16 ! OutOfRange] for bf16 {
+  fn convert(_value: f32) -> bf16 ! OutOfRange {
+    rounded_float(_value)
+  }
+}
+
+impl Float for f64 {
+  fn precision() -> Positive {
+    53
+  }
+  fn greatest_exponent() -> Positive {
+    1023
+  }
+  fn format() -> s64 {
+    64
+  }
+}
+
+impl Display for f64 {
+  fn text(self) -> String {
+    float_text(self)
+  }
+}
+
+impl Conversion[Real, f64 ! OutOfRange] for f64 {
+  fn convert(_value: Real) -> f64 ! OutOfRange {
+    nearest_float(_value)
+  }
+}
+
+impl Conversion[Int, f64 ! OutOfRange] for f64 {
+  fn convert(_value: Int) -> f64 ! OutOfRange {
+    nearest_float(whole(_value))
+  }
+}
+
+impl Conversion[f64, f16 ! OutOfRange] for f16 {
+  fn convert(_value: f64) -> f16 ! OutOfRange {
+    rounded_float(_value)
+  }
+}
+
+impl Conversion[f64, bf16 ! OutOfRange] for bf16 {
+  fn convert(_value: f64) -> bf16 ! OutOfRange {
+    rounded_float(_value)
+  }
+}
+
+impl Conversion[s8, f32] for f32 {
+  fn convert(_value: s8) -> f32 {
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[u8, f32] for f32 {
+  fn convert(_value: u8) -> f32 {
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[s16, f32] for f32 {
+  fn convert(_value: s16) -> f32 {
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[u16, f32] for f32 {
+  fn convert(_value: u16) -> f32 {
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[s32, f32] for f32 {
+  fn convert(_value: s32) -> f32 {
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[u32, f32] for f32 {
+  fn convert(_value: u32) -> f32 {
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[s64, f32] for f32 {
+  fn convert(_value: s64) -> f32 {
+    float_of_integer(_value)
+  }
+}
+
+impl Conversion[u64, f32] for f32 {
+  fn convert(_value: u64) -> f32 {
+    float_of_integer(_value)
+  }
+}
+
+/// A float as a whole number, toward 0.
+pub fn truncated_int[F: Float](_value: F) -> Int {
+  _value.to_real().truncated()
+}
+
+/// A float as an `s8`, toward 0; `OutOfRange` when the type does not hold it.
+pub fn truncated_s8[F: Float](_value: F) -> s8 ! OutOfRange {
+  fitting(_value.to_real().truncated())
+}
+
+/// A float as a `u8`, toward 0; `OutOfRange` when the type does not hold it.
+pub fn truncated_u8[F: Float](_value: F) -> u8 ! OutOfRange {
+  fitting(_value.to_real().truncated())
+}
+
+/// A float as an `s16`, toward 0; `OutOfRange` when the type does not hold it.
+pub fn truncated_s16[F: Float](_value: F) -> s16 ! OutOfRange {
+  fitting(_value.to_real().truncated())
+}
+
+/// A float as a `u16`, toward 0; `OutOfRange` when the type does not hold it.
+pub fn truncated_u16[F: Float](_value: F) -> u16 ! OutOfRange {
+  fitting(_value.to_real().truncated())
+}
+
+/// A float as an `s32`, toward 0; `OutOfRange` when the type does not hold it.
+pub fn truncated_s32[F: Float](_value: F) -> s32 ! OutOfRange {
+  fitting(_value.to_real().truncated())
+}
+
+/// A float as a `u32`, toward 0; `OutOfRange` when the type does not hold it.
+pub fn truncated_u32[F: Float](_value: F) -> u32 ! OutOfRange {
+  fitting(_value.to_real().truncated())
+}
+
+/// A float as an `s64`, toward 0; `OutOfRange` when the type does not hold it.
+pub fn truncated_s64[F: Float](_value: F) -> s64 ! OutOfRange {
+  fitting(_value.to_real().truncated())
+}
+
+/// A float as a `u64`, toward 0; `OutOfRange` when the type does not hold it.
+pub fn truncated_u64[F: Float](_value: F) -> u64 ! OutOfRange {
+  fitting(_value.to_real().truncated())
+}
+
+/// A float as a whole number, to the nearest, halfway to the even one.
+pub fn rounded_int[F: Float](_value: F) -> Int {
+  _value.to_real().rounded()
+}
+
+/// A float as an `s8`, to the nearest, halfway to the even one; `OutOfRange` when the type does not hold it.
+pub fn rounded_s8[F: Float](_value: F) -> s8 ! OutOfRange {
+  fitting(_value.to_real().rounded())
+}
+
+/// A float as a `u8`, to the nearest, halfway to the even one; `OutOfRange` when the type does not hold it.
+pub fn rounded_u8[F: Float](_value: F) -> u8 ! OutOfRange {
+  fitting(_value.to_real().rounded())
+}
+
+/// A float as an `s16`, to the nearest, halfway to the even one; `OutOfRange` when the type does not hold it.
+pub fn rounded_s16[F: Float](_value: F) -> s16 ! OutOfRange {
+  fitting(_value.to_real().rounded())
+}
+
+/// A float as a `u16`, to the nearest, halfway to the even one; `OutOfRange` when the type does not hold it.
+pub fn rounded_u16[F: Float](_value: F) -> u16 ! OutOfRange {
+  fitting(_value.to_real().rounded())
+}
+
+/// A float as an `s32`, to the nearest, halfway to the even one; `OutOfRange` when the type does not hold it.
+pub fn rounded_s32[F: Float](_value: F) -> s32 ! OutOfRange {
+  fitting(_value.to_real().rounded())
+}
+
+/// A float as a `u32`, to the nearest, halfway to the even one; `OutOfRange` when the type does not hold it.
+pub fn rounded_u32[F: Float](_value: F) -> u32 ! OutOfRange {
+  fitting(_value.to_real().rounded())
+}
+
+/// A float as an `s64`, to the nearest, halfway to the even one; `OutOfRange` when the type does not hold it.
+pub fn rounded_s64[F: Float](_value: F) -> s64 ! OutOfRange {
+  fitting(_value.to_real().rounded())
+}
+
+/// A float as a `u64`, to the nearest, halfway to the even one; `OutOfRange` when the type does not hold it.
+pub fn rounded_u64[F: Float](_value: F) -> u64 ! OutOfRange {
+  fitting(_value.to_real().rounded())
+}
+
+/// A float as a whole number, down.
+pub fn floor_int[F: Float](_value: F) -> Int {
+  _value.to_real().floor()
+}
+
+/// A float as an `s8`, down; `OutOfRange` when the type does not hold it.
+pub fn floor_s8[F: Float](_value: F) -> s8 ! OutOfRange {
+  fitting(_value.to_real().floor())
+}
+
+/// A float as a `u8`, down; `OutOfRange` when the type does not hold it.
+pub fn floor_u8[F: Float](_value: F) -> u8 ! OutOfRange {
+  fitting(_value.to_real().floor())
+}
+
+/// A float as an `s16`, down; `OutOfRange` when the type does not hold it.
+pub fn floor_s16[F: Float](_value: F) -> s16 ! OutOfRange {
+  fitting(_value.to_real().floor())
+}
+
+/// A float as a `u16`, down; `OutOfRange` when the type does not hold it.
+pub fn floor_u16[F: Float](_value: F) -> u16 ! OutOfRange {
+  fitting(_value.to_real().floor())
+}
+
+/// A float as an `s32`, down; `OutOfRange` when the type does not hold it.
+pub fn floor_s32[F: Float](_value: F) -> s32 ! OutOfRange {
+  fitting(_value.to_real().floor())
+}
+
+/// A float as a `u32`, down; `OutOfRange` when the type does not hold it.
+pub fn floor_u32[F: Float](_value: F) -> u32 ! OutOfRange {
+  fitting(_value.to_real().floor())
+}
+
+/// A float as an `s64`, down; `OutOfRange` when the type does not hold it.
+pub fn floor_s64[F: Float](_value: F) -> s64 ! OutOfRange {
+  fitting(_value.to_real().floor())
+}
+
+/// A float as a `u64`, down; `OutOfRange` when the type does not hold it.
+pub fn floor_u64[F: Float](_value: F) -> u64 ! OutOfRange {
+  fitting(_value.to_real().floor())
+}
+
+/// A float as a whole number, up.
+pub fn ceiling_int[F: Float](_value: F) -> Int {
+  _value.to_real().ceiling()
+}
+
+/// A float as an `s8`, up; `OutOfRange` when the type does not hold it.
+pub fn ceiling_s8[F: Float](_value: F) -> s8 ! OutOfRange {
+  fitting(_value.to_real().ceiling())
+}
+
+/// A float as a `u8`, up; `OutOfRange` when the type does not hold it.
+pub fn ceiling_u8[F: Float](_value: F) -> u8 ! OutOfRange {
+  fitting(_value.to_real().ceiling())
+}
+
+/// A float as an `s16`, up; `OutOfRange` when the type does not hold it.
+pub fn ceiling_s16[F: Float](_value: F) -> s16 ! OutOfRange {
+  fitting(_value.to_real().ceiling())
+}
+
+/// A float as a `u16`, up; `OutOfRange` when the type does not hold it.
+pub fn ceiling_u16[F: Float](_value: F) -> u16 ! OutOfRange {
+  fitting(_value.to_real().ceiling())
+}
+
+/// A float as an `s32`, up; `OutOfRange` when the type does not hold it.
+pub fn ceiling_s32[F: Float](_value: F) -> s32 ! OutOfRange {
+  fitting(_value.to_real().ceiling())
+}
+
+/// A float as a `u32`, up; `OutOfRange` when the type does not hold it.
+pub fn ceiling_u32[F: Float](_value: F) -> u32 ! OutOfRange {
+  fitting(_value.to_real().ceiling())
+}
+
+/// A float as an `s64`, up; `OutOfRange` when the type does not hold it.
+pub fn ceiling_s64[F: Float](_value: F) -> s64 ! OutOfRange {
+  fitting(_value.to_real().ceiling())
+}
+
+/// A float as a `u64`, up; `OutOfRange` when the type does not hold it.
+pub fn ceiling_u64[F: Float](_value: F) -> u64 ! OutOfRange {
+  fitting(_value.to_real().ceiling())
+}
+
+impl Eq for f16 {
+  fn eq(self, other: f16) -> Bool {
+    word_of(self) == word_of(other)
+  }
+}
+
+impl Eq for bf16 {
+  fn eq(self, other: bf16) -> Bool {
+    word_of(self) == word_of(other)
+  }
+}
+
+impl Eq for f32 {
+  fn eq(self, other: f32) -> Bool {
+    word_of(self) == word_of(other)
+  }
+}
+
+impl Eq for f64 {
+  fn eq(self, other: f64) -> Bool {
+    word_of(self) == word_of(other)
+  }
+}

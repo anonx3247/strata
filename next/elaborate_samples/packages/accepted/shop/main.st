@@ -1,13 +1,14 @@
 //! A program of three packages: `shop` uses `money` and `tax`, and `tax` uses `money` too, which is loaded once.
 
-use core.interim.{print_line}
+use std.io.Console
 
-use money.amounts.{amount, added}
+
+use money.amounts.{Amount, added}
 
 use tax.rates
 
-fn main() {
-  price := amount(1000)
+fn main(cap console: Console) {
+  price := Amount { cents: 1000 }
   total := added(price, rates.tax_on(price))
-  print_line(f"{total.cents}")
+  console.print(f"{total.cents}")
 }

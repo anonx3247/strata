@@ -25,6 +25,44 @@ pub type ObligationKind =
   | RequiresCanBeMet
   | EnsuresSaysSomething
 
+/// The check a failed run stopped at, as far as the run says: an `assert` by its node, the `ensures` of a function, the refinement of its result (an `ensures` of the result alone is kept as one), or at a call's node the callee's `requires` or a refined parameter of it. `definition` is the key of the function the check is an obligation of.
+pub type FailedCheck =
+  | AssertFailed { pub definition: String, pub node: Int }
+  | EnsuresFailed { pub definition: String }
+  | ResultFailed { pub definition: String }
+  | RequiresFailed { pub definition: String, pub node: Int }
+  | ArgumentFailed { pub definition: String, pub node: Int }
+  | NotTied
+
+/// Whether an obligation of this kind, at this node of this definition, is one the failed check may be of.
+pub fn may_be_of(
+  failed: FailedCheck,
+  definition: String,
+  node: Int,
+  kind: ObligationKind,
+) -> Bool {
+  match failed {
+    AssertFailed { definition: where_, node: at } => where_ == definition
+      && at == node
+      && kind is Asserted,
+    EnsuresFailed { definition: where_ } => where_ == definition
+      && kind is EnsuresAtReturn,
+    ResultFailed { definition: where_ } => where_ == definition
+      && (kind is EnsuresAtReturn || kind is RefinementGiven { .. }),
+    RequiresFailed { definition: where_, node: at } => where_ == definition
+      && at == node
+      && (kind is CalleeRequires { .. } || kind is IndexInRange),
+    ArgumentFailed { definition: where_, node: at } => where_ == definition
+      && at == node
+      && kind is RefinementGiven { .. },
+    NotTied => false,
+  }
+}
+
+/// A run tied to no check is of no obligation.
+law not_tied_is_of_none(definition: String, node: Int, kind: ObligationKind)
+  holds !may_be_of(failed: NotTied, definition, node, kind)
+
 /// An obligation with its kind. `blocked` says why the encoder could not state its goal: it is then unknown, and no rung is asked.
 pub type Stated = {
   pub kind: ObligationKind,
@@ -116,6 +154,14 @@ pub fn vacuity_finding(kind: ObligationKind, verdict: Verdict) -> String? {
     _ => None,
   }
 }
+
+/// A vacuity check finds something only when it is proven: its goal follows from what says nothing.
+law an_unproven_vacuity_check_finds_nothing(
+  kind: ObligationKind,
+  verdict: Verdict,
+)
+  requires !(verdict is Proven { .. })
+  holds vacuity_finding(kind, verdict) == None
 
 /// A body is read only once its termination is proven.
 law unproven_bodies_stay_closed(callee: String, wanted: Bool)

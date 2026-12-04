@@ -1178,6 +1178,17 @@ fn written(position: Int, form: WrittenExpressionForm) -> WrittenExpression {
 /// is a value. The module is noted as reached, with where it was written.
 fn module_of(mut state: State, written: WrittenExpression) -> ModulePath? {
   found := written_module(mut state, written)?
+  own := state.module_scope.path.package
+  if found.package == "core"
+    && found.path == ["runtime"]
+    && own != "core"
+    && own != "std" {
+    report(
+      mut state,
+      position: written.position,
+      message: "only core and std reach `core.runtime`",
+    )
+  }
   mut state.module_scope.reached.push((found, written.position))
   found
 }
@@ -2581,7 +2592,7 @@ fn member_arguments(
 }
 
 /// A function's type, its type parameters replaced by `arguments`.
-fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
+pub fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
   mut parameters: []FunctionParameter = []
   for parameter in info.parameters {
     mut parameters.push(
@@ -9239,6 +9250,62 @@ law sender_holds_sender(state: State, arguments: []Type)
     declared: TypeNamed { key: state.core.sender, arguments },
     key: state.core.sender,
   )
+
+/// SPEC.md 11.4 `resource_duty_met`: a value whose type implements `Resource` carries the duty to close it, the one `close_duty_met` follows to every way out of its block.
+law resource_duty_met(state: State, declared: Type)
+  requires match top(state, declared) {
+    TypeNamed { key, .. } => key != state.core.reply
+      && meets(
+        state,
+        solver: state.solver,
+        declared: top(state, declared),
+        bound: world.TraitBound {
+          trait_: state.core.resource_close.trait_,
+          arguments: [],
+        },
+        depth: 0,
+      ),
+    _ => false,
+  }
+  holds has_duty(state, declared)
+
+/// SPEC.md 9.16 `no_sender_in_messages`: a `send` whose message's type holds a `Sender` is refused; a `Reply` holds none.
+law no_sender_in_messages(
+  state: State,
+  position: Int,
+  info: FunctionInfo,
+  instantiation: []Type,
+  definition: Key,
+  receiver: Typed,
+  values: []Argument,
+)
+  requires match top(state, declared: receiver.type_) {
+    TypeNamed { key, .. } => key == state.core.sender,
+    _ => false,
+  }
+    && info.parameters.drop(1).any(
+      parameter -> type_holds(
+        state,
+        declared: substitute(
+          declared: parameter.type_,
+          arguments: instantiation,
+        ),
+        key: state.core.sender,
+      ),
+    )
+  holds {
+    mut after := state
+    after_call(
+      state: mut after,
+      position,
+      info,
+      instantiation,
+      target: Static { definition, written_as: None },
+      receiver: receiver,
+      values,
+    )
+    after.problems.len() > state.problems.len()
+  }
 
 /// `move e` (SPEC.md 10.7, to try): the value given away, stored as a `Move` node; `e` is an `Owned` variable, which nothing uses after.
 fn moved_value(

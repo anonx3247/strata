@@ -698,8 +698,8 @@ pub fn refused_goal(
   failed(library, step, goal, reason: explain(library, error))
 }
 
-/// Every way the library grows is `kernel_core`'s: the environment it gives is the one `define` gives.
-law with_constant_agrees(
+/// SPEC.md 8.11 `checker_agrees`: every way the library grows is `kernel_core`'s: the environment it gives is the one `define` gives.
+law checker_agrees(
   library, larger: Library,
   name: String,
   statement, value: Term,

@@ -843,17 +843,6 @@ fn has_fields(
   }
 }
 
-/// SPEC.md 6.12 `subtype_reflexive`.
-law fits_reflexive(solver: Solver, world: World, core: CoreKeys, declared: Type)
-  requires !has_variable(declared)
-  holds fits_without_change(
-    solver,
-    world,
-    core,
-    actual: declared,
-    expected: declared,
-  )
-
 /// Whether a settled type still holds a variable.
 pub fn has_variable(_declared: Type) -> Bool {
   match _declared {
@@ -883,20 +872,6 @@ pub fn fits_without_change(
   mut trial := solver
   fits(solver: mut trial, world, core, actual, expected)
 }
-
-/// SPEC.md 6.12 `subtype_transitive`.
-law fits_transitive(
-  solver: Solver,
-  world: World,
-  core: CoreKeys,
-  low, middle, high: Type,
-)
-  requires !has_variable(low)
-    && !has_variable(middle)
-    && !has_variable(high)
-    && fits_without_change(solver, world, core, actual: low, expected: middle)
-    && fits_without_change(solver, world, core, actual: middle, expected: high)
-  holds fits_without_change(solver, world, core, actual: low, expected: high)
 
 /// A unifier unifies: after `unify` says yes, the two types settle to the
 /// same type (sums apart, which are equal as sets of members).
@@ -1004,21 +979,17 @@ law occurs_check(
   index: Int,
   declared: Type,
 )
-  requires resolve(solver, declared: variable(index)) == variable(index)
+  requires resolve(solver, declared: TypeVariable { index })
+    == TypeVariable { index }
     && occurs(solver, index, declared)
-    && head(solver, world, declared) != variable(index)
+    && head(solver, world, declared) != TypeVariable { index }
   holds unified(
     solver,
     world,
     core,
-    left: variable(index),
+    left: TypeVariable { index },
     right: declared,
   ) is None
-
-/// The type variable numbered `index`.
-pub fn variable(_index: Int) -> Type {
-  TypeVariable { index: _index }
-}
 
 /// The expression naming core's `Type`: the one expression with no type.
 pub fn type_of_types(_core: CoreKeys) -> Expression {
@@ -1215,3 +1186,53 @@ fn types_text(world: World, generics: []String, items: []Type) -> String {
   }
   join(parts, separator: ", ")
 }
+
+/// SPEC.md 6.12 `subtype_reflexive`.
+law subtype_reflexive(
+  solver: Solver,
+  world: World,
+  core: CoreKeys,
+  declared: Type,
+)
+  requires !has_variable(declared)
+  holds fits_without_change(
+    solver,
+    world,
+    core,
+    actual: declared,
+    expected: declared,
+  )
+
+/// SPEC.md 6.12 `subtype_transitive`.
+law subtype_transitive(
+  solver: Solver,
+  world: World,
+  core: CoreKeys,
+  low, middle, high: Type,
+)
+  requires !has_variable(low)
+    && !has_variable(middle)
+    && !has_variable(high)
+    && fits_without_change(solver, world, core, actual: low, expected: middle)
+    && fits_without_change(solver, world, core, actual: middle, expected: high)
+  holds fits_without_change(solver, world, core, actual: low, expected: high)
+
+/// SPEC.md 6.12 `variance_safe`: a generic type with a covariant first parameter keeps the order of its arguments.
+law variance_safe(
+  solver: Solver,
+  world: World,
+  core: CoreKeys,
+  generic: Key,
+  low, high: Type,
+)
+  requires variances_of(world, key: generic) == [tree.Covariant]
+    && !has_variable(low)
+    && !has_variable(high)
+    && fits_without_change(solver, world, core, actual: low, expected: high)
+  holds fits_without_change(
+    solver,
+    world,
+    core,
+    actual: TypeNamed { key: generic, arguments: [low] },
+    expected: TypeNamed { key: generic, arguments: [high] },
+  )

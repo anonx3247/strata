@@ -115,3 +115,63 @@ pub fn proven_checks(
 pub fn call_check(function: String, node: Int) -> String {
   f"{function} call {node}"
 }
+
+/// The check a kept verdict's obligation is of, by its key; None for an
+/// obligation that is no run-time check.
+pub fn check_of(_entry: CachedVerdict) -> String? {
+  if _entry.what == 1 {
+    ensures_check(_entry.definition)
+  } else if _entry.what == 3 {
+    assert_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 0 || _entry.what == 2 || _entry.what == 12 {
+    call_check(function: _entry.definition, node: _entry.node)
+  } else {
+    None
+  }
+}
+
+/// Every verdict the packages' proof caches hold.
+pub fn kept_verdicts(
+  files: []PackageFiles,
+  cap disk: Files,
+) -> []CachedVerdict {
+  mut kept: []CachedVerdict = []
+  for package in files {
+    for entry in read_cache(
+      folder: package.folder,
+      prover: prover_version(),
+      cap disk,
+    ).verdicts {
+      mut kept.push(entry)
+    }
+  }
+  kept
+}
+
+/// SPEC.md 7.8 `checks_removed_only_when_proven`: a check is left out of
+/// the compiled code only when every obligation kept for it is proven.
+law checks_removed_only_when_proven(
+  packages: []Package,
+  files: []PackageFiles,
+  check: String,
+  entry: CachedVerdict,
+  cap disk: Files,
+)
+  requires proven_checks(packages, files, cap disk).contains(check)
+    && kept_verdicts(files, cap disk).contains(entry)
+    && check_of(entry) == Some(check)
+  holds entry.kind == CachedProven
+
+/// SPEC.md 8.11 `proven_removed`: a proven obligation's check is not in
+/// the compiled code.
+law proven_removed(
+  packages: []Package,
+  files: []PackageFiles,
+  check: String,
+  entry: CachedVerdict,
+  cap disk: Files,
+)
+  requires kept_verdicts(files, cap disk).contains(entry)
+    && entry.kind == CachedProven
+    && check_of(entry) == Some(check)
+  holds proven_checks(packages, files, cap disk).contains(check)
