@@ -10,6 +10,10 @@ use file_layout.StoredModule
 use store.{
   PackageFiles,
   FileText,
+  BodyUse,
+  body_uses_of,
+  read_body_uses,
+  write_body_uses,
   read_files,
   write_cache,
   cache_file,
@@ -76,6 +80,9 @@ pub fn load_current(
   }
   if changes.len() == 0 && stale.len() == 0 {
     loaded := load_files(files, dependencies)!
+    if read_body_uses(folder, cap disk) is None {
+      list_body_uses(files, cap disk) except problem { return Err([problem]) }
+    }
     return Current { loaded, reprinted: [], read_again: 0 }
   }
   planned := plan(files, changes, also: stale, dependencies, seed: "")!
@@ -85,8 +92,20 @@ pub fn load_current(
   again := read_files(folder, name, cap disk) except problem {
     return Err([problem])
   }
+  list_body_uses(files: again, cap disk) except problem {
+    return Err([problem])
+  }
   loaded := load_files(files: again, dependencies)!
   Current { loaded, reprinted, read_again: planned.modules.len() }
+}
+
+/// Writes the list of the uses of bodies the cached modules' checks hold.
+pub fn list_body_uses(files: PackageFiles, cap disk: Files) -> () ! String {
+  mut uses: []BodyUse = []
+  for file in files.stored {
+    uses += body_uses_of(file.stored)
+  }
+  write_body_uses(folder: files.folder, uses, cap disk)
 }
 
 /// The package in `folder` loaded as its text is now.
