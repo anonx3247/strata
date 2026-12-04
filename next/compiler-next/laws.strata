@@ -17,7 +17,8 @@ use tree.{
   Extern,
   Law,
 }
-use program.{Package, WrittenPackage}
+use program.{Package, PackageModule, WrittenPackage}
+use nodes.declared_ids
 use walk.{
   Node,
   DefinitionNode,
@@ -31,7 +32,7 @@ use walk.{
   children,
   size,
 }
-use number.{nodes, own_index}
+use number.{nodes, own_index, parents}
 use state.deferred_module
 use elaborate.elaborate_package
 
@@ -46,6 +47,390 @@ type Known = {
 /// The laws of SPEC.md section 3 hold of every package `elaborate` stores.
 law stored_keeps_laws(written: WrittenPackage, dependencies: []Package)
   holds elaborated_keeps_laws(written, dependencies)
+
+/// Whether `definition` is a definition of `member`, a module of the package
+/// `stored` that `elaborate` gives for a written package.
+pub fn stores(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+) -> Bool {
+  elaborate_package(written, dependencies) == Ok(stored)
+    && stored.modules.contains(member)
+    && member.module.definitions.contains(definition)
+}
+
+/// Whether the node at `child` is a child of the node at `parent`.
+pub fn is_child(definition: Definition, parent, child: Int) -> Bool {
+  parents(definition).get(child) == Some(parent)
+}
+
+/// Whether the node at `index` is a body: a function's or a test's body, a
+/// law's proof, an impl's proof of a law.
+pub fn is_body(definition: Definition, index: Int) -> Bool {
+  index > own_index(definition)
+    && match parents(definition).get(index) {
+      Some(parent) => parent <= own_index(definition),
+      None => false,
+    }
+}
+
+/// Whether the node at `index` is a body or below one.
+pub fn inside_a_body(definition: Definition, index: Int) -> Bool {
+  index > own_index(definition)
+}
+
+/// SPEC.md 3.1 `children_first`: a node's children are numbered before it,
+/// bodies apart.
+law children_first(definition: Definition, parent, child: Int)
+  requires is_child(definition, parent, child)
+    && !is_body(definition, index: child)
+  holds child < parent
+
+/// SPEC.md 3.1 `bodies_last`: every node outside the bodies is numbered
+/// before each body.
+law bodies_last(definition: Definition, body, other: Int)
+  requires is_body(definition, index: body)
+    && 0 <= other < nodes(definition).len()
+    && !inside_a_body(definition, index: other)
+  holds other < body
+
+/// SPEC.md 3.8 `indices_dense`: the indices are 0 to n - 1, each once: every
+/// node at or below the definition has one place in `nodes`, and one parent.
+law indices_dense(definition: Definition)
+  holds nodes(definition).len() == size(DefinitionNode(definition))
+    && parents(definition).len() == nodes(definition).len()
+
+/// Where a module declares an id: the top-level definition and the node in
+/// it. A field is declared once in its definition, at its first node: a
+/// shared field has one id in every member of its sum.
+pub type Declaration = { pub id: Id, pub definition: Id, pub node: Int }
+
+/// Every declaration of an id in a module, ids derived from a name apart
+/// (a structural field's, a function type's parameter's).
+pub fn declarations(_module: Module) -> []Declaration {
+  mut found: []Declaration = []
+  for definition in _module.definitions {
+    mut fields_here: []Id = []
+    mut index := 0
+    for node in nodes(definition) {
+      match node {
+        FieldNode(field) => if field.id < 2147483648
+          && !fields_here.contains(field.id) {
+          mut fields_here.push(field.id)
+          mut found.push(
+            Declaration { id: field.id, definition: definition.id, node: index },
+          )
+        },
+        _ => {
+          for id in declared_ids(node) {
+            if id < 2147483648 {
+              mut found.push(
+                Declaration { id, definition: definition.id, node: index },
+              )
+            }
+          }
+        },
+      }
+      index += 1
+    }
+  }
+  found
+}
+
+/// Whether a module holds a merge's conflict.
+pub fn has_conflicts(_module: Module) -> Bool {
+  _module.definitions.any(definition -> definition.form is tree.Conflict { .. })
+}
+
+/// Whether an id of a module is an impl's.
+pub fn is_impl(module: Module, id: Id) -> Bool {
+  module.definitions.any(definition -> nodes(
+    definition,
+  ).any(node -> match node {
+    DefinitionNode(inner) => inner.id == id && inner.form is Impl { .. },
+    _ => false,
+  }))
+}
+
+/// SPEC.md 3.8 `ids_unique`: two declarations of one id in a stored module
+/// are one declaration.
+law ids_unique(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  first, second: Declaration,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+    && stored.modules.contains(member)
+    && !has_conflicts(member.module)
+    && declarations(member.module).contains(first)
+    && declarations(member.module).contains(second)
+    && first.id == second.id
+  holds first == second
+
+/// SPEC.md 3.2 `every_id_named`: every id a stored module declares has a
+/// name, an impl's apart.
+law every_id_named(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  declared: Declaration,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+    && stored.modules.contains(member)
+    && declarations(member.module).contains(declared)
+    && !is_impl(module: member.module, id: declared.id)
+  holds member.module.names.contains(declared.id)
+
+/// The expressions a node holds: each expression at or below it, and the
+/// type of each expression and pattern with everything that type holds.
+pub fn held_expressions(_node: Node) -> []Expression {
+  mut found: []Expression = []
+  add_held(mut found, node: _node)
+  found
+}
+
+fn add_held(mut found: []Expression, node: Node) {
+  match node {
+    ExpressionNode(expression) => {
+      mut found.push(expression)
+      match expression.type_ {
+        Some(declared) => add_held(mut found, node: ExpressionNode(declared)),
+        None => (),
+      }
+    },
+    PatternNode(pattern) => match pattern.type_ {
+      Some(declared) => add_held(mut found, node: ExpressionNode(declared)),
+      None => (),
+    },
+    _ => (),
+  }
+  for child in children(node) {
+    add_held(mut found, node: child)
+  }
+}
+
+/// The types a node holds: the type of each expression and pattern at or
+/// below it, with every expression inside that type.
+pub fn held_types(_node: Node) -> []Expression {
+  mut found: []Expression = []
+  for child in children(_node) {
+    for inner in held_types(child) {
+      mut found.push(inner)
+    }
+  }
+  stored_type := match _node {
+    ExpressionNode(expression) => expression.type_,
+    PatternNode(pattern) => pattern.type_,
+    _ => None,
+  }
+  match stored_type {
+    Some(declared) => {
+      for inner in held_expressions(ExpressionNode(declared)) {
+        mut found.push(inner)
+      }
+    },
+    None => (),
+  }
+  found
+}
+
+/// SPEC.md 3.4 `types_end`: in a stored definition, core's `Type` is the one
+/// expression with no type.
+law types_end(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  expression: Expression,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && held_expressions(DefinitionNode(definition)).contains(expression)
+  holds (expression.type_ == None)
+    == (expression
+      == Expression {
+        type_: None,
+        form: tree.Global {
+          key: known_of(dependencies + [stored]).type_of_types,
+        },
+      })
+
+/// Whether an expression stands for what `elaborate` had still to find: a
+/// call's target or a type left for when its definition is settled.
+pub fn is_deferred(_expression: Expression) -> Bool {
+  match _expression.form {
+    tree.Global { key } => key.module == deferred_module(),
+    tree.Call { target, .. } => match target {
+      Static { definition: called, .. } => called.module == deferred_module(),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// SPEC.md 3.7 `stored_has_no_markers`: a stored definition holds nothing
+/// left to find: no deferred target or type, and no type that is a hole,
+/// which is how a type inference did not find is written.
+law stored_has_no_markers(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+)
+  requires stores(written, dependencies, stored, member, definition)
+  holds !held_expressions(DefinitionNode(definition)).any(
+    expression -> is_deferred(expression),
+  )
+    && !held_types(DefinitionNode(definition)).any(
+      declared -> declared.form is tree.Hole { .. },
+    )
+
+/// Whether each number of a list is above the one before it.
+pub fn strictly_increasing(_numbers: []Int) -> Bool {
+  mut place := 1
+  while place < _numbers.len() {
+    if _numbers[place - 1] >= _numbers[place] {
+      return false
+    }
+    place += 1
+  }
+  true
+}
+
+/// SPEC.md 3.8 `arguments_in_order`: a stored call gives each parameter at
+/// most once, in parameter order.
+law arguments_in_order(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  call: Expression,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && nodes(definition).contains(ExpressionNode(call))
+  holds match call.form {
+    tree.Call { target, arguments } => match target {
+      Static { definition: called, .. } => strictly_increasing(
+        [place_of(
+          ids: known_of(dependencies + [stored]).parameters.get(called) or [],
+          id: argument.parameter.id,
+        ) for argument in arguments],
+      ),
+      _ => true,
+    },
+    _ => true,
+  }
+
+/// SPEC.md 3.8 `fields_in_order`: a stored record literal gives each field
+/// at most once, in declared order.
+law fields_in_order(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  built: Expression,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && nodes(definition).contains(ExpressionNode(built))
+  holds match built.form {
+    tree.Construct { named, value } => match value.form {
+      tree.RecordLiteral { fields, .. } => strictly_increasing(
+        [place_of(
+          ids: known_of(dependencies + [stored]).fields.get(named) or [],
+          id: given.field.id,
+        ) for given in fields],
+      ),
+      _ => true,
+    },
+    _ => true,
+  }
+
+/// The members of a sum type; none for any other expression.
+pub fn members_of(_sum_type: Expression) -> []Expression {
+  match _sum_type.form {
+    tree.SumType { members } => members,
+    _ => [],
+  }
+}
+
+/// The ids of the fields of a sum's member that is a `Named` record, in
+/// order; none for any other member.
+pub fn member_fields(_member: Expression) -> []Id {
+  match _member.form {
+    tree.Named { inner, .. } => match inner.form {
+      tree.RecordType { fields: declared, .. } => field_ids(declared),
+      _ => [],
+    },
+    _ => [],
+  }
+}
+
+/// Whether a field is shared by a sum: its id is in two members or more.
+pub fn shared_field(sum_type: Expression, field: Id) -> Bool {
+  mut holders := 0
+  for member in members_of(sum_type) {
+    if member_fields(member).contains(field) {
+      holders += 1
+    }
+  }
+  holders >= 2
+}
+
+/// The position of a shared field in the first member that has it.
+pub fn shared_position(sum_type: Expression, field: Id) -> Int {
+  for member in members_of(sum_type) {
+    if member_fields(member).contains(field) {
+      return place_of(ids: member_fields(member), id: field)
+    }
+  }
+  -1
+}
+
+/// SPEC.md 3.8 `shared_fields_one_id`: a shared field has one id in every
+/// member of its sum.
+law shared_fields_one_id(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  sum_type: Expression,
+  field: Id,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && nodes(definition).contains(ExpressionNode(sum_type))
+    && shared_field(sum_type, field)
+  holds members_of(sum_type).all(
+    holder -> member_fields(holder).contains(field),
+  )
+
+/// SPEC.md 3.8 `shared_fields_first`: shared fields come first, at one
+/// position in every member.
+law shared_fields_first(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  sum_type: Expression,
+  field: Id,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && nodes(definition).contains(ExpressionNode(sum_type))
+    && shared_field(sum_type, field)
+  holds members_of(sum_type).all(
+    holder -> place_of(ids: member_fields(holder), id: field)
+      == shared_position(sum_type, field),
+  )
 
 /// Whether what `elaborate` gives for a package keeps the laws: true when it
 /// gives problems, since nothing is stored then.
