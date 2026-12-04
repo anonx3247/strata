@@ -1254,9 +1254,32 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int? {
       if elements.len() == 0 {
         return constant(b: mut f.builder, value: 0)
       }
-      return None
+      mut values: []Int = []
+      for element in elements {
+        held := without_names(index: l.index, type_: element)
+        mut values.push(zero_value(mut l, mut f, type_: held)?)
+      }
+      return make_block(mut l, mut f, tag: 0, values)
     },
     _ => {},
+  }
+  for (collection, empty) in [
+    ("List", "empty_list"),
+    ("Dict", "empty_dict"),
+    ("Set", "empty_set"),
+  ] {
+    if is_core(l, type_, module: "collections", name: collection) {
+      routine := core_routine(
+        mut l,
+        module: "collections",
+        name: empty,
+        arguments: type_arguments(type_),
+      )
+      return word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [] },
+      )
+    }
   }
   if is_core(l, type_, module: "types", name: "Option") {
     tag := core_tag(mut l, module: "types", name: "None")
