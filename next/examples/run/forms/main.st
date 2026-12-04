@@ -1,5 +1,7 @@
 //! Guards, type tests, `is`, distinct types, methods, constants, records, tuples, contracts.
 
+use std.io.Console
+
 distinct type Meters = Int
 
 type Positive = Int where it > 0
@@ -72,28 +74,28 @@ fn length_of(_value: Option[Int]) -> Int {
   }
 }
 
-fn main() {
-  print_line(f"{sign(0)} {sign(-4)} {sign(500)} {sign(7)}")
-  print_line(explain(NotFound { path: "a.txt" }))
-  print_line(explain(Denied))
-  print_line(explain(Timeout { after: 3 }))
+fn main(cap console: Console) {
+  console.print(f"{sign(0)} {sign(-4)} {sign(500)} {sign(7)}")
+  console.print(explain(NotFound { path: "a.txt" }))
+  console.print(explain(Denied))
+  console.print(explain(Timeout { after: 3 }))
   distance := Meters(40)
-  print_line(f"{distance.value + 2}")
+  console.print(f"{distance.value + 2}")
   mut money := Money { cents: 5 }.doubled()
   mut money.raise(3)
-  print_line(f"{money.cents}")
-  print_line(f"{half(8)}")
+  console.print(f"{money.cents}")
+  console.print(f"{half(8)}")
   mut counter := 0
   bump(mut counter)
   bump(mut counter, step: 10)
-  print_line(f"{counter}")
+  console.print(f"{counter}")
   (sum, count) := sum_and_count([1, 2, 3])
-  print_line(f"{sum} over {count}")
+  console.print(f"{sum} over {count}")
   loose := { x: 1, y: 2 }
-  print_line(f"{loose.x + loose.y}")
-  print_line(f"{length_of(4)} {length_of(None)}")
+  console.print(f"{loose.x + loose.y}")
+  console.print(f"{length_of(4)} {length_of(None)}")
   flag := sum > 5 && count != 0 || false
-  print_line(f"{flag}")
+  console.print(f"{flag}")
 }
 
 law half_doubles(n: Positive)
