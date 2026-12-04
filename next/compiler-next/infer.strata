@@ -7,7 +7,6 @@ use walk
 use tree.{
   Key,
   ModulePath,
-  Id,
   Expression,
   Integer,
   Text,
@@ -281,6 +280,7 @@ use state.{
   SettledTarget,
   Obligation,
   report,
+  remember_structural,
   not_built,
   make,
   make_pattern,
@@ -1406,18 +1406,18 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
             what: "a default in a structural record type",
           )
         }
-        id := structural_id(field.name)
-        remember_structural(
+        id := remember_structural(
           mut state,
           position: field.position,
-          id,
           name: field.name,
         )
         mut nodes.push(
           Field { id, public: true, type_: typed.expression, default: None },
         )
         _ := count_node(mut state)
-        mut declared.push(RecordField { name: field.name, type_: typed.type_ })
+        mut declared.push(
+          RecordField { id, name: field.name, type_: typed.type_ },
+        )
       }
       Typed {
         expression: make(
@@ -1500,8 +1500,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
             message: "a function type's parameter has a type",
           ),
         }
-        id := structural_id(name)
-        remember_structural(mut state, position: parameter.position, id, name)
+        id := remember_structural(mut state, position: parameter.position, name)
         if parameter.mode == AtComptime {
           not_built(
             mut state,
@@ -1519,7 +1518,12 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         )
         _ := count_node(mut state)
         mut declared.push(
-          FunctionParameter { name, type_: typed.type_, mode: parameter.mode },
+          FunctionParameter {
+            id,
+            name,
+            type_: typed.type_,
+            mode: parameter.mode,
+          },
         )
         place += 1
       }
@@ -1720,21 +1724,6 @@ fn mentions_self(_declared: Type) -> Bool {
     TypeRefined { base, .. } => mentions_self(base),
     TypeGeneric { index } => index == 0,
     TypeVariable { .. } => false,
-  }
-}
-
-/// Records the name a structural field's or a function type's parameter's id
-/// stands for.
-fn remember_structural(mut state: State, position: Int, id: Id, name: String) {
-  match state.names.get(id) {
-    Some(known) => if known != name {
-      report(
-        mut state,
-        position,
-        message: f"`{name}` and `{known}` get the same structural id: rename one",
-      )
-    },
-    None => mut state.names.insert(key: id, value: name),
   }
 }
 
@@ -2458,6 +2447,7 @@ fn global_value(
           WrapperPayload { inner } => TypeFunction {
             parameters: [
               FunctionParameter {
+                id: structural_id("_0"),
                 name: "_0",
                 type_: substitute(declared: inner, arguments),
                 mode: Plain,
@@ -2469,6 +2459,7 @@ fn global_value(
             mut parameters: []FunctionParameter = []
             for element in elements {
               value := FunctionParameter {
+                id: structural_id(f"_{parameters.len()}"),
                 name: f"_{parameters.len()}",
                 type_: substitute(declared: element, arguments),
                 mode: Plain,
@@ -2482,6 +2473,7 @@ fn global_value(
             for field in fields {
               mut parameters.push(
                 FunctionParameter {
+                  id: structural_id(field.name),
                   name: field.name,
                   type_: substitute(declared: field.type_, arguments),
                   mode: Plain,
@@ -2586,6 +2578,7 @@ pub fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
   for parameter in info.parameters {
     mut parameters.push(
       FunctionParameter {
+        id: structural_id(parameter.name),
         name: parameter.name,
         type_: substitute(declared: parameter.type_, arguments),
         mode: parameter.mode,
@@ -2774,7 +2767,7 @@ fn field_access(
   }
   match distinct_underlying(state, wanted: whole) {
     Some(over) => if name == "value" {
-      mut state.names.insert(key: structural_id("value"), value: "value")
+      _ := remember_structural(mut state, position, name: "value")
       return Typed {
         expression: make(
           mut state,
@@ -4068,10 +4061,15 @@ fn record(
               )
             }
           }
-          mut structural_fields.push(RecordField { name, type_: typed.type_ })
-          mut state.names.insert(key: structural_id(name), value: name)
+          id := remember_structural(mut state, position: field_position, name)
+          mut structural_fields.push(
+            RecordField { id, name, type_: typed.type_ },
+          )
           mut values.push(
-            FieldValue { field: structural_key(name), value: typed.expression },
+            FieldValue {
+              field: Key { module: structural_key(name).module, id },
+              value: typed.expression,
+            },
           )
         } else {
           mut place := 0
@@ -5622,7 +5620,12 @@ fn lambda(
     }
     comment(mut state, index, lines: parameter.comments)
     mut declared.push(
-      FunctionParameter { name: parameter.name, type_: typed.type_, mode },
+      FunctionParameter {
+        id: structural_id(parameter.name),
+        name: parameter.name,
+        type_: typed.type_,
+        mode,
+      },
     )
   }
   value := match wanted_result {
@@ -5704,12 +5707,7 @@ fn synthesized(mut state: State, position: Int, declared: Type) -> Expression {
       for field in fields {
         inner := synthesized(mut state, position, declared: field.type_)
         mut nodes.push(
-          Field {
-            id: structural_id(field.name),
-            public: true,
-            type_: inner,
-            default: None,
-          },
+          Field { id: field.id, public: true, type_: inner, default: None },
         )
         _ := count_node(mut state)
       }
@@ -5750,7 +5748,7 @@ fn synthesized(mut state: State, position: Int, declared: Type) -> Expression {
         inner := synthesized(mut state, position, declared: parameter.type_)
         mut nodes.push(
           Parameter {
-            id: structural_id(parameter.name),
+            id: parameter.id,
             type_: inner,
             mode: parameter.mode,
             default: None,
