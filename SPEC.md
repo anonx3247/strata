@@ -653,8 +653,8 @@ From tightest to loosest (17 levels):
 | `a == b`, `a != b` | `Eq.eq(a, b)`, `Not { Eq.eq(a, b) }` |
 | `a < b`, `a <= b`, `a > b`, `a >= b` | `Ord.lt(a, b)`, `Ord.le`, `Ord.gt`, `Ord.ge` |
 | `a & b`, `a \| b`, `a ^ b`, `a << b`, `a >> b` | `BitAnd.bit_and(a, b)`, `BitOr.bit_or`, `BitXor.bit_xor`, `Shl.shl`, `Shr.shr` |
-| `xs[i]`, `xs[a..b]` | `Index.at(xs, i)`, `Index.at(xs, range(a, b))` |
-| `a..b`, `a..=b`, `..b`, `a..` | `range(a, b)`, `range_inclusive(a, b)`, `range_to(b)`, `range_from(a)` |
+| `xs[i]`, `xs[a..b]` | `Index.at(xs, i)`, `Index.at(xs, Range { start: a, end: b })` |
+| `a..b`, `a..=b`, `..b`, `a..` | `Range { start: a, end: b }`, `RangeInclusive { start: a, last: b }`, `RangeTo { end: b }`, `RangeFrom { start: a }`: record literals of core's range types |
 | `a && b`, `a \|\| b`, `a ==> b`, `a <=> b`, `!a` | the nodes `And`, `Or`, `Implies`, `Iff`, `Not` |
 
 Each call is stored with the trait method as `written_as` (section 3.4), so the printer writes the operator back.
@@ -1251,7 +1251,7 @@ law ids_unique(m: Module where !has_conflicts(it), a: Id, b: Id)
 
 // node indices are 0 to n - 1, each once
 law indices_dense(d: Definition)
-  holds sorted(indices(d)) == range(0, node_count(d))
+  holds sorted(indices(d)) == [index for index in 0..node_count(d)]
 
 // a call gives each parameter at most once, in parameter order
 law arguments_in_order(c: Call)
@@ -3117,7 +3117,7 @@ trait Hash: Eq {
 - **`List[T]`:** `len`, `push`, `pop`, `insert`, `remove`, `map`, `filter`, `flat_map`, `fold`, `all`, `any`, `find`, `sorted`, `reversed`, `take`, `drop`, `slice`, `contains`, `enumerate`, `zip`, and `+` to concatenate. An update is in place when the list is held once (section 10.1).
 - **`Dict[K: Hash, V]`:** `d[k]`, `get`, `contains`, `insert`, `inserted` (a copy with one entry set), `remove`, `keys`, `values`, `items`, `len`. Its items come in an order that depends on its contents alone, so two equal dicts give the same order (section 7.2); which order isn't promised. A `Set` likewise.
 - **`Set[T: Hash]`:** `contains`, `insert`, `remove`, `union`, `intersection`, `difference`, `len`.
-- **Ranges:** `range(a, b)` is `a..b`, `range_inclusive(a, b)` is `a..=b`, `range_to(b)` is `..b`, `range_from(a)` is `a..`. A range is a value: iterable, and a slice when indexed with.
+- **Ranges:** `Range[T]` is `{ start: T, end: T }`, written `a..b`; `RangeInclusive[T]` is `{ start: T, last: T }`, written `a..=b`; `RangeTo[T]` is `{ end: T }`, written `..b`; `RangeFrom[T]` is `{ start: T }`, written `a..`. Each operator is the record literal, and core has no function that builds one. A range is a value: iterable, and a slice when indexed with.
 - `dict(pairs)` and `set(items)` build what `Dict { … }` and `Set { … }` write (section 2.7).
 - **Laws** sit next to the functions they are about, so the ladder finds them by the types in an obligation (section 8.3): `slice_step`, `slice_all`, `map_append`, `set_push`, and the like. std's `lemmas` module moves here.
 
@@ -3182,7 +3182,7 @@ law insert_then_get[K: Hash, V](d: Dict[K, V], k, other: K, v: V)
 // a range has as many elements as its bounds say
 law range_len(a, b: Int)
   requires a <= b
-  holds len(range(a, b)) == b - a
+  holds (a..b).len() == b - a
 ```
 
 ## 13. The standard library
