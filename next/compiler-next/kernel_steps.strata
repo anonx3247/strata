@@ -1575,35 +1575,6 @@ law run_is_checked(
     fuel: default_fuel,
   ) is Ok
 
-/// The steps by name, for a module that also reads the stored tree's proof statements of the same names.
-pub fn step_simplify(laws: []NamedTerm, once_only: Bool) -> Step {
-  Simplify { laws, once_only }
-}
-
-pub fn step_fact(name: String, proof: NamedTerm) -> Step {
-  Fact { name, proof }
-}
-
-pub fn step_unfold(_functions: []String) -> Step {
-  Unfold { functions: _functions }
-}
-
-pub fn step_witness(_value: NamedTerm) -> Step {
-  Witness { value: _value }
-}
-
-pub fn step_assume(name: String, condition: NamedTerm) -> Step {
-  Assume { name, condition }
-}
-
-pub fn step_lemma(name: String, statement: NamedTerm, proof: []Step) -> Step {
-  Lemma { name, statement, proof }
-}
-
-pub fn step_calc(first: NamedTerm, links: []CalcLink) -> Step {
-  Calc { first, links }
-}
-
 /// A link of a chain: `==` when `is_equal`, else `<=`.
 pub fn calc_link(is_equal: Bool, value: NamedTerm, proof: []Step) -> CalcLink {
   if is_equal {
@@ -1626,26 +1597,6 @@ pub fn step_decide(_procedure: Int) -> Step {
   } else {
     Decide(Auto)
   }
-}
-
-pub fn step_match(subject: String, arms: []ProofArm) -> Step {
-  Match { subject, arms }
-}
-
-pub fn step_match_value(subject: NamedTerm, arms: []ProofArm) -> Step {
-  MatchValue { subject, arms }
-}
-
-pub fn step_arm(names: []String, proof: []Step) -> ProofArm {
-  ProofArm { names, proof }
-}
-
-pub fn step_cases(
-  condition: NamedTerm,
-  name: String,
-  holds_proof, fails_proof: []Step,
-) -> Step {
-  Cases { condition, name, holds_proof, fails_proof }
 }
 
 /// A fact with each leading condition that linear arithmetic proves from the goal's hypotheses met: a law's `requires` about integers is no longer the caller's to state.

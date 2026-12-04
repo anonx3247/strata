@@ -100,10 +100,6 @@ fn tools_of(library: Library, goal: Goal) -> Tools ! ProofError {
   }
 }
 
-fn literal(_value: Int) -> Term {
-  IntegerLiteral(_value)
-}
-
 fn same(_term: Term) -> Term {
   apply(function: Reflexive(0), arguments: [Integer, _term])
 }
@@ -118,10 +114,13 @@ fn joined(tools: Tools, a, b, c, first, second: Term) -> Term {
 
 /// The term a form stands for: `k1 * x1 + (k2 * x2 + (… + constant))`.
 fn rendered(form: Linear, atoms: []Term) -> Term {
-  mut result := literal(form.constant)
+  mut result := IntegerLiteral(form.constant)
   for term in form.terms.reversed() {
     result = add(
-      left: multiply(left: literal(term.coefficient), right: atoms[term.atom]),
+      left: multiply(
+        left: IntegerLiteral(term.coefficient),
+        right: atoms[term.atom],
+      ),
       right: result,
     )
   }
@@ -150,7 +149,10 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
     || right.terms.len() > 0 && right.terms[0].atom < left.terms[0].atom
   if take_right {
     first := right.terms[0]
-    head := multiply(left: literal(first.coefficient), right: atoms[first.atom])
+    head := multiply(
+      left: IntegerLiteral(first.coefficient),
+      right: atoms[first.atom],
+    )
     tail := rendered(form: rest_of(right), atoms)
     (inner, inner_proof) := merged(tools, atoms, left, right: rest_of(right))
     inner_term := rendered(form: inner, atoms)
@@ -178,7 +180,10 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
     return (with_first(term: first, form: inner), proof)
   }
   first := left.terms[0]
-  head := multiply(left: literal(first.coefficient), right: atoms[first.atom])
+  head := multiply(
+    left: IntegerLiteral(first.coefficient),
+    right: atoms[first.atom],
+  )
   tail := rendered(form: rest_of(left), atoms)
   take_left := right.terms.len() == 0 || first.atom < right.terms[0].atom
   if take_left {
@@ -218,7 +223,7 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
   )
   inner_term := rendered(form: inner, atoms)
   coefficient := first.coefficient + other.coefficient
-  both := multiply(left: literal(coefficient), right: atom)
+  both := multiply(left: IntegerLiteral(coefficient), right: atom)
   proof := joined(
     tools,
     a: add(left: left_term, right: right_term),
@@ -227,8 +232,8 @@ fn merged(tools: Tools, atoms: []Term, left, right: Linear) -> (Linear, Term) {
     first: apply(
       function: tools.add_same,
       arguments: [
-        literal(first.coefficient),
-        literal(other.coefficient),
+        IntegerLiteral(first.coefficient),
+        IntegerLiteral(other.coefficient),
         atom,
         tail,
         other_tail,
@@ -285,7 +290,7 @@ fn scaled(
   if form.terms.len() == 0 {
     return (
       Linear { terms: [], constant: factor * form.constant },
-      same(multiply(left: literal(factor), right: term)),
+      same(multiply(left: IntegerLiteral(factor), right: term)),
     )
   }
   first := form.terms[0]
@@ -293,22 +298,33 @@ fn scaled(
   tail := rendered(form: rest_of(form), atoms)
   (inner, inner_proof) := scaled(tools, atoms, factor, form: rest_of(form))
   inner_term := rendered(form: inner, atoms)
-  head := multiply(left: literal(factor * first.coefficient), right: atom)
+  head := multiply(
+    left: IntegerLiteral(factor * first.coefficient),
+    right: atom,
+  )
   proof := joined(
     tools,
-    a: multiply(left: literal(factor), right: term),
-    b: add(left: head, right: multiply(left: literal(factor), right: tail)),
+    a: multiply(left: IntegerLiteral(factor), right: term),
+    b: add(
+      left: head,
+      right: multiply(left: IntegerLiteral(factor), right: tail),
+    ),
     c: add(left: head, right: inner_term),
     first: apply(
       function: tools.scale_step,
-      arguments: [literal(factor), literal(first.coefficient), atom, tail],
+      arguments: [
+        IntegerLiteral(factor),
+        IntegerLiteral(first.coefficient),
+        atom,
+        tail,
+      ],
     ),
     second: apply(
       function: tools.add_congruent,
       arguments: [
         head,
         head,
-        multiply(left: literal(factor), right: tail),
+        multiply(left: IntegerLiteral(factor), right: tail),
         inner_term,
         same(head),
         inner_proof,
@@ -635,21 +651,21 @@ fn bounded(
           reason: "the goal follows only by rounding to whole numbers, which this procedure doesn't do",
         )
       }
-      mut lower_sum := literal(0)
-      mut upper_sum := literal(slack)
+      mut lower_sum := IntegerLiteral(0)
+      mut upper_sum := IntegerLiteral(slack)
       mut proof := LiteralLessEqual { left: 0, right: slack }
       for index in 0..bounds.len() {
         times := found.combination[index]
         if times > 0 {
           bound := bounds[index]
-          lower := multiply(left: literal(times), right: bound.left)
-          upper := multiply(left: literal(times), right: bound.right)
+          lower := multiply(left: IntegerLiteral(times), right: bound.left)
+          upper := multiply(left: IntegerLiteral(times), right: bound.right)
           multiple := apply(
             function: Axiom(LessEqualMultiply),
             arguments: [
               bound.left,
               bound.right,
-              literal(times),
+              IntegerLiteral(times),
               LiteralLessEqual { left: 0, right: times },
               bound.proof,
             ],
@@ -664,15 +680,15 @@ fn bounded(
       }
       if factor > 0 {
         shift := add(
-          left: multiply(left: literal(factor), right: left),
-          right: multiply(left: literal(-1), right: lower_sum),
+          left: multiply(left: IntegerLiteral(factor), right: left),
+          right: multiply(left: IntegerLiteral(-1), right: lower_sum),
         )
         shifted := apply(
           function: Axiom(LessEqualAdd),
           arguments: [lower_sum, upper_sum, shift, proof],
         )
-        scaled_left := multiply(left: literal(factor), right: left)
-        scaled_right := multiply(left: literal(factor), right)
+        scaled_left := multiply(left: IntegerLiteral(factor), right: left)
+        scaled_right := multiply(left: IntegerLiteral(factor), right)
         match ring_equal(
           tools,
           left: scaled_left,
@@ -690,7 +706,7 @@ fn bounded(
               arguments: [
                 left,
                 right,
-                literal(factor),
+                IntegerLiteral(factor),
                 LiteralLessEqual { left: 1, right: factor },
                 apply(
                   function: tools.rewritten,
@@ -721,13 +737,13 @@ fn bounded(
           ),
         }
       } else {
-        shift := multiply(left: literal(-1), right: lower_sum)
+        shift := multiply(left: IntegerLiteral(-1), right: lower_sum)
         shifted := apply(
           function: Axiom(LessEqualAdd),
           arguments: [lower_sum, upper_sum, shift, proof],
         )
-        zero := literal(0)
-        negative := literal(found.form.constant)
+        zero := IntegerLiteral(0)
+        negative := IntegerLiteral(found.form.constant)
         match ring_equal(
           tools,
           left: zero,

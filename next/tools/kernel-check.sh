@@ -24,5 +24,22 @@ if grep ", law: proven" "$out/refused.txt"; then
   echo "FAIL a false law was proven"; failed=1
 fi
 grep -q ", law: " "$out/refused.txt" || { echo "FAIL no law of next/examples/laws-refused was read"; tail -5 "$out/refused.txt"; failed=1; }
+# A kept verdict stands only while what the kernel read is unchanged: the
+# laws of next/examples/laws-kept are proven and kept; then a function and an
+# impl's method change so that three laws are false, and none of the three may
+# be shown as proven again.
+kept="$out/kept"
+rm -rf "$kept"; mkdir -p "$kept"
+cp "$root/next/examples/laws-kept/main.st" "$root/next/examples/laws-kept/strata.toml" "$kept/"
+run 3000 300 "$next" verify "$kept" --core next/core > "$out/kept-first.txt" 2>&1
+[ "$(grep -c ", law: proven \[kernel" "$out/kept-first.txt")" = 4 ] || { echo "FAIL the laws of next/examples/laws-kept are not proven at first"; tail -5 "$out/kept-first.txt"; failed=1; }
+run 3000 300 "$next" verify "$kept" --core next/core > "$out/kept-again.txt" 2>&1
+[ "$(grep -c ", law: proven \[kernel\] (kept)" "$out/kept-again.txt")" = 4 ] || { echo "FAIL unchanged laws are not kept"; tail -5 "$out/kept-again.txt"; failed=1; }
+sed -i.bak -e 's/\[head\] + rebuilt(items: rest)/[head + 1] + rebuilt(items: rest)/' -e 's/Shelf { items: self.items }/Shelf { items: [] }/' "$kept/main.st"
+run 3000 300 "$next" verify "$kept" --core next/core > "$out/kept-changed.txt" 2>&1
+if grep -E "(rebuilt_is_same|rebuilt_twice|shelves_copied) .*, law: proven" "$out/kept-changed.txt"; then
+  echo "FAIL a kept verdict outlived the code its proof read"; failed=1
+fi
+grep -q "all_copied_is_same .*, law: proven \[kernel\] (kept)" "$out/kept-changed.txt" || { echo "FAIL a law whose proof read nothing that changed was not kept"; failed=1; }
 [ $failed = 0 ] && echo "ok   next/examples/laws proven, next/examples/laws-refused not"
 exit $failed
