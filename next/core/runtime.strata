@@ -32,6 +32,11 @@ pub fn owned_of[T](_word: s64) -> T {
   value_of(_word)
 }
 
+/// A value its place lends: a function whose result is `lent(…)` gives the caller a word an argument holds, with no holder of its own. The backend gives its code.
+pub fn lent[T](_value: T) -> T {
+  _value
+}
+
 extern c fn strata_free(_block: s64 where it != 0) -> s64
 
 /// Gives back the memory of a block nothing holds.

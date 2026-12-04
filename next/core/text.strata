@@ -281,7 +281,8 @@ impl String {
   pub fn bytes(self) -> []u8 {
     mut found: []u8 = []
     mut at: s64 = 0
-    while at < length_of(self) {
+    while at < length_of(self)
+      invariant at >= 0 {
       mut found.push(
         value_of(runtime_load_byte(address: bytes_of(self), offset: at)),
       )
@@ -327,7 +328,9 @@ impl String {
       part: word_of(_separator),
       from: from_,
     )
-    while found >= 0 {
+    while found >= 0
+      invariant found >= 0 - 1
+      invariant from_ >= 0 {
       mut parts.push(part(text: self, from: from_, to: found))
       from_ = found + length_of(_separator)
       found = runtime_text_find(
@@ -344,7 +347,9 @@ impl String {
     mut from_: s64 = 0
     mut to_ := length_of(self)
     while from_ < to_
-      && is_space(runtime_load_byte(address: bytes_of(self), offset: from_)) {
+      && is_space(runtime_load_byte(address: bytes_of(self), offset: from_))
+      invariant from_ <= to_
+      invariant from_ >= 0 {
       from_ += 1
     }
     while to_ > from_
@@ -415,7 +420,8 @@ impl String {
       return None
     }
     mut total: s64 = 0
-    while at < count {
+    while at < count
+      invariant at >= 0 {
       digit := runtime_load_byte(address: bytes_of(self), offset: at) - 48
       if digit < 0 || digit > 9 {
         return None
@@ -440,7 +446,8 @@ fn shifted(text: String, low, high, shift: s64) -> String {
   count := length_of(text)
   copy := runtime_text_new(count)
   mut at: s64 = 0
-  while at < count {
+  while at < count
+    invariant at >= 0 {
     byte := runtime_load_byte(address: bytes_of(text), offset: at)
     if byte >= low && byte <= high {
       _ := runtime_store_byte(
