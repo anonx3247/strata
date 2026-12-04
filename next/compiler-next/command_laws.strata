@@ -847,7 +847,7 @@ fn walk_text() -> String {
 integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -895,7 +895,7 @@ fn conflicted_text() -> String {
 integration test conflicts_are_listed_refused_and_resolved_by_an_edit(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
