@@ -6,9 +6,11 @@ use std.fs.Files
 use std.process.Process
 use current.load_current
 use command_line.{Options, load_around, failed}
+use fix_invariants
 
 /// `next fix FOLDER`: reprints the module files that are not canonical, and
-/// names each.
+/// names each. With `--invariants [NAME]`, then searches for loop invariants
+/// and writes those it proves (`fix_invariants`).
 pub fn command(
   options: Options,
   cap console: Console,
@@ -27,6 +29,9 @@ pub fn command(
   ) except messages { return failed(messages, cap console) }
   for module in current.reprinted {
     console.print("reprinted " + module.file)
+  }
+  if options.flags.contains("--invariants") {
+    return fix_invariants.command(options, cap console, cap disk, cap process)
   }
   0
 }

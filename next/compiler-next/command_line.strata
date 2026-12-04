@@ -254,6 +254,9 @@ pub fn plain_flags() -> []String {
     "--proofs",
     "--raw-strings",
     "--no-verify",
+    "--invariants",
+    "--dry-run",
+    "--trace",
   ]
 }
 
@@ -284,6 +287,9 @@ pub fn usage() -> String {
       "                          problems as path:line:column: message; a file out of canonical form is one;",
       "                          --full reads every module again from its text",
       "  fix FOLDER              reprint the module files that are not in canonical form",
+      "    --invariants [NAME]   then search the loops of the functions with a check not proven (or of NAME) for",
+      "                          invariants, and write those that are proven and prove more; --dry-run writes",
+      "                          nothing, --trace says what each round drops",
       "  view FOLDER [SELECTOR]  print the package's map, a module, or a definition;",
       "                          -l 0|1|2 (names, interfaces, everything), -k fn,type,trait,impl,law,test,extern,let;",
       "                          --types --as-core --raw-strings",
