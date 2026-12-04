@@ -141,6 +141,7 @@ use written.{
   WrittenFunctionType,
   WrittenRefinement,
   WrittenHole,
+  WrittenConflict,
   WrittenArgument,
   ArgumentMark,
   Unmarked,
@@ -2190,6 +2191,17 @@ fn infer_form(
           form: Old { value: typed.expression },
         ),
         type_: typed.type_,
+      }
+    },
+    WrittenConflict { sides } => {
+      declared := expected or variable(mut state)
+      mut choices: []Expression = []
+      for side in sides {
+        mut choices.push(check(mut state, written: side, expected: declared))
+      }
+      Typed {
+        expression: make(mut state, position, declared, form: Hole { choices }),
+        type_: declared,
       }
     },
     WrittenHole { name } => {
