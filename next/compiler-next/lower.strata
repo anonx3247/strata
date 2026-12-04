@@ -1256,9 +1256,32 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int? {
       if elements.len() == 0 {
         return constant(b: mut f.builder, value: 0)
       }
-      return None
+      mut values: []Int = []
+      for element in elements {
+        held := without_names(index: l.index, type_: element)
+        mut values.push(zero_value(mut l, mut f, type_: held)?)
+      }
+      return make_block(mut l, mut f, tag: 0, values)
     },
     _ => {},
+  }
+  for (collection, empty) in [
+    ("List", "empty_list"),
+    ("Dict", "empty_dict"),
+    ("Set", "empty_set"),
+  ] {
+    if is_core(l, type_, module: "collections", name: collection) {
+      routine := core_routine(
+        mut l,
+        module: "collections",
+        name: empty,
+        arguments: type_arguments(type_),
+      )
+      return word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [] },
+      )
+    }
   }
   if is_core(l, type_, module: "types", name: "Option") {
     tag := core_tag(mut l, module: "types", name: "None")
@@ -7277,7 +7300,7 @@ pub type LoweredTest = {
 /// A program of tests, and the tests in the order of their positions.
 pub type TestProgram = { pub program: Program, pub tests: []LoweredTest }
 
-/// The tests of the last package whose names hold `filter`, as a program: given a test's position as its first argument, it runs that test and exits with 0. A failed `assert` panics, so the run ends with another code. A plain test's capabilities are do-nothing mocks; an `integration test`'s are the real ones, and it is among the tests only with `integration_`.
+/// The tests of the last package whose names hold `filter`, as a program: given a test's position as its first argument, it runs that test and exits with 0. A failed `assert` panics, so the run ends with another code. A plain test's capabilities are those of `test_capability`; an `integration test`'s are the real ones, and it is among the tests only with `integration_`.
 pub fn lower_tests(
   packages: []Package,
   filter: String,
@@ -7423,7 +7446,7 @@ pub fn lower_tests(
       if real.get(position) or false {
         mut mocks.push(capability_value(mut l, mut f, type_: asked))
       } else {
-        mut mocks.push(constant(b: mut f.builder, value: mock_tag()))
+        mut mocks.push(test_capability(mut l, mut f, type_: asked))
       }
     }
     _ := word(
@@ -7788,4 +7811,45 @@ fn lower_float_literal(
       constant(b: mut f.builder, value: 0)
     },
   }
+}
+
+/// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
+fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
+  asked := match head_key(type_) {
+    Some(key) => key_text(key),
+    None => "",
+  }
+  files := match l.index.named.get("std:fs.Files") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  clock := match l.index.named.get("std:time.Clock") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  if asked == files {
+    _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
+    return capability_value(mut l, mut f, type_)
+  }
+  if asked == clock {
+    for candidate in l.index.impls.get(asked) or [] {
+      match head_key(candidate.target) {
+        Some(target) => {
+          if name_of(index: l.index, key: target) == "VirtualClock" {
+            for tag in tags_of(index: l.index, type_: candidate.target) {
+              _ := foreign_call(
+                mut l,
+                mut f,
+                symbol: "strata_time_virtual",
+                arguments: [],
+              )
+              return constant(b: mut f.builder, value: tag)
+            }
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  constant(b: mut f.builder, value: mock_tag())
 }

@@ -1,7 +1,9 @@
 //! The prover's parts run on sample terms: hash-consed terms, the three kinds of verdict from z3, the proof cache with a core replayed, and rung 1 beside z3.
 //! `prover [--z3 PATH] [--rung static|z3|kernel]`: `--rung` is for the last part, `verify` over sample obligations. The exit code is the number of checks that failed.
 
-use core.interim.{print_line, is_folder}
+use std.io.Console
+use std.fs.Files
+use std.process.Process
 use smt_terms.{
   Terms,
   TermId,
@@ -68,8 +70,8 @@ use proof_cache.{
   prover_version,
   encode,
   decode,
-  load,
-  save,
+  read_cache,
+  write_cache,
 }
 use ladder.{
   Settings,
@@ -135,11 +137,11 @@ fn sample_obligation(facts: []Fact, goal: TermId, node: Int) -> Obligation {
 }
 
 /// Prints a check's result, and counts it when it failed.
-fn check(mut failed: Int, label: String, passed: Bool) {
+fn check(mut failed: Int, label: String, passed: Bool, cap console: Console) {
   if passed {
-    print_line("  ok    " + label)
+    console.print("  ok    " + label)
   } else {
-    print_line("  FAIL  " + label)
+    console.print("  FAIL  " + label)
     failed += 1
   }
 }
@@ -228,8 +230,13 @@ fn solver_sample(mut terms: Terms, which: Int) -> Obligation ! TermError {
 }
 
 /// The three kinds of verdict, each asked of z3 through the ladder with no cache kept.
-fn solver_verdicts(mut failed: Int, settings: Settings) {
-  print_line("solver: one z3 process a query, 2 000 000 units")
+fn solver_verdicts(
+  mut failed: Int,
+  settings: Settings,
+  cap console: Console,
+  cap process: Process,
+) {
+  console.print("solver: one z3 process a query, 2 000 000 units")
   for which in 0..3 {
     mut store := empty_terms()
     mut cache := empty_cache(settings.prover)
@@ -239,9 +246,10 @@ fn solver_verdicts(mut failed: Int, settings: Settings) {
         terms: mut store,
         mut cache,
         obligation,
+        cap process,
       ) {
         Ok(outcome) => {
-          print_line("        " + verdict_text(outcome.verdict))
+          console.print("        " + verdict_text(outcome.verdict))
           expected := if which == 0 {
             match outcome.verdict {
               Proven { rung, core, .. } => rung == Solver && core.len() == 1,
@@ -265,18 +273,20 @@ fn solver_verdicts(mut failed: Int, settings: Settings) {
           } else {
             "a hard goal is unknown once the budget is spent"
           }
-          check(mut failed, label, passed: expected)
+          check(mut failed, label, passed: expected, cap console)
         },
         Err(_) => check(
           mut failed,
           label: "the query's terms are made",
           passed: false,
+          cap console,
         ),
       },
       Err(_) => check(
         mut failed,
         label: "the sample's terms are made",
         passed: false,
+        cap console,
       ),
     }
   }
@@ -284,11 +294,13 @@ fn solver_verdicts(mut failed: Int, settings: Settings) {
     mut failed,
     label: "an answer that is cut is no verdict",
     passed: read_answer("unsat\n(a b") is Failed { .. },
+    cap console,
   )
   check(
     mut failed,
     label: "`unsat` with no core is no proof",
     passed: read_answer("unsat\n") is Failed { .. },
+    cap console,
   )
   check(
     mut failed,
@@ -300,6 +312,7 @@ fn solver_verdicts(mut failed: Int, settings: Settings) {
         budget: 10,
       ),
     ),
+    cap console,
   )
 }
 
@@ -375,6 +388,8 @@ fn cache_step(
   expected: (Outcome) -> Bool,
   contract: Int,
   other: String,
+  cap console: Console,
+  cap process: Process,
 ) {
   mut store := empty_terms()
   match cache_sample(terms: mut store, contract, other) {
@@ -383,24 +398,25 @@ fn cache_step(
       terms: mut store,
       mut cache,
       obligation,
+      cap process,
     ) {
       Ok(outcome) => {
-        print_line(
+        console.print(
           f"        {verdict_text(outcome.verdict)} ({how_text(outcome.how)})",
         )
-        check(mut failed, label, passed: expected(outcome))
+        check(mut failed, label, passed: expected(outcome), cap console)
       },
-      Err(_) => check(mut failed, label, passed: false),
+      Err(_) => check(mut failed, label, passed: false, cap console),
     },
-    Err(_) => check(mut failed, label, passed: false),
+    Err(_) => check(mut failed, label, passed: false, cap console),
   }
 }
 
 /// The folder the sample cache is written in: this package's, when it is found from where the program runs.
-fn proofs_folder() -> String? {
-  if is_folder("next/compiler-next/.next") {
+fn proofs_folder(cap disk: Files) -> String? {
+  if disk.is_folder("next/compiler-next/.next") {
     "next/compiler-next/.next"
-  } else if is_folder(".next") {
+  } else if disk.is_folder(".next") {
     ".next"
   } else {
     None
@@ -408,8 +424,14 @@ fn proofs_folder() -> String? {
 }
 
 /// The proof cache: a verdict kept, used again while its stamps stand, its core asked again when one changes, the full query when the core no longer proves.
-fn cache_story(mut failed: Int, settings: Settings) {
-  print_line(
+fn cache_story(
+  mut failed: Int,
+  settings: Settings,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) {
+  console.print(
     "proof cache: verdicts by code hash, stamp and prover version; cores replayed",
   )
   mut cache := empty_cache(settings.prover)
@@ -425,34 +447,45 @@ fn cache_story(mut failed: Int, settings: Settings) {
     },
     contract: 0,
     other: stamp("5"),
+    cap console,
+    cap process,
   )
   written := encode(cache)
   check(
     mut failed,
     label: "the cache's bytes read back as the cache",
     passed: decode(written) == Ok(cache),
+    cap console,
   )
   check(
     mut failed,
     label: "a cut cache is refused",
     passed: decode(written.take(written.len() - 1)) is Err(_),
+    cap console,
   )
-  match proofs_folder() {
+  match proofs_folder(cap disk) {
     Some(folder) => {
-      saved := save(folder, cache)
-      cache = load(folder, prover: settings.prover)
+      saved := write_cache(folder, cache, cap disk)
+      cache = read_cache(folder, prover: settings.prover, cap disk)
       check(
         mut failed,
         label: f"kept in {folder}/strata.proofs and read back",
         passed: saved is Ok(_) && cache.verdicts.len() == 1,
+        cap console,
       )
       check(
         mut failed,
         label: "another prover's cache is not read",
-        passed: load(folder, prover: "another prover").verdicts.len() == 0,
+        passed: read_cache(
+          folder,
+          prover: "another prover",
+          cap disk,
+        ).verdicts.len()
+          == 0,
+        cap console,
       )
     },
-    None => print_line(
+    None => console.print(
       "        (no package folder found: the file is not written)",
     ),
   }
@@ -464,6 +497,8 @@ fn cache_story(mut failed: Int, settings: Settings) {
     expected: outcome -> is_proven(outcome.verdict) && outcome.how == FromCache,
     contract: 0,
     other: stamp("5"),
+    cap console,
+    cap process,
   )
   cache_step(
     mut failed,
@@ -474,6 +509,8 @@ fn cache_story(mut failed: Int, settings: Settings) {
       && outcome.how == ByCore { sent: 3, of: 5 },
     contract: 0,
     other: stamp("6"),
+    cap console,
+    cap process,
   )
   cache_step(
     mut failed,
@@ -484,6 +521,8 @@ fn cache_story(mut failed: Int, settings: Settings) {
       && outcome.how == ByCore { sent: 2, of: 5 },
     contract: 1,
     other: stamp("6"),
+    cap console,
+    cap process,
   )
   cache_step(
     mut failed,
@@ -497,6 +536,8 @@ fn cache_story(mut failed: Int, settings: Settings) {
       },
     contract: 2,
     other: stamp("6"),
+    cap console,
+    cap process,
   )
 }
 
@@ -732,8 +773,13 @@ fn static_sample_count() -> Int {
 }
 
 /// Rung 1 on each sample, beside z3 on the same obligation: what rung 1 proves z3 proves, and what it refutes z3 refutes.
-fn static_beside_solver(mut failed: Int, settings: Settings) {
-  print_line("rung 1: one pass, no search; each answer beside z3's")
+fn static_beside_solver(
+  mut failed: Int,
+  settings: Settings,
+  cap console: Console,
+  cap process: Process,
+) {
+  console.print("rung 1: one pass, no search; each answer beside z3's")
   mut decided := 0
   for which in 0..static_sample_count() {
     mut store := empty_terms()
@@ -747,6 +793,7 @@ fn static_beside_solver(mut failed: Int, settings: Settings) {
           terms: mut store,
           mut cache,
           obligation,
+          cap process,
         )
         match second {
           Ok(outcome) => {
@@ -767,15 +814,17 @@ fn static_beside_solver(mut failed: Int, settings: Settings) {
               mut failed,
               label: f"{name}: {mine}; z3: {verdict_text(outcome.verdict)}",
               passed: agree,
+              cap console,
             )
           },
-          Err(_) => check(mut failed, label: name, passed: false),
+          Err(_) => check(mut failed, label: name, passed: false, cap console),
         }
       },
       Err(_) => check(
         mut failed,
         label: f"sample {which} is made",
         passed: false,
+        cap console,
       ),
     }
   }
@@ -783,11 +832,17 @@ fn static_beside_solver(mut failed: Int, settings: Settings) {
     mut failed,
     label: f"rung 1 decided {decided} of {static_sample_count()}",
     passed: decided == 12,
+    cap console,
   )
 }
 
 /// `--rung static` lets rung 1 alone decide: what it passes up stays unknown.
-fn one_rung_alone(mut failed: Int, settings: Settings) {
+fn one_rung_alone(
+  mut failed: Int,
+  settings: Settings,
+  cap console: Console,
+  cap process: Process,
+) {
   mut store := empty_terms()
   mut cache := empty_cache(settings.prover)
   match static_sample(terms: mut store, which: 12) {
@@ -796,15 +851,27 @@ fn one_rung_alone(mut failed: Int, settings: Settings) {
       terms: mut store,
       mut cache,
       obligation: sample.1,
+      cap process,
     ) {
       Ok(outcome) => check(
         mut failed,
         label: "with rung 1 alone, what it passes up is unknown",
         passed: outcome.verdict is Unknown { .. } && cache.verdicts.len() == 0,
+        cap console,
       ),
-      Err(_) => check(mut failed, label: "with rung 1 alone", passed: false),
+      Err(_) => check(
+        mut failed,
+        label: "with rung 1 alone",
+        passed: false,
+        cap console,
+      ),
     },
-    Err(_) => check(mut failed, label: "with rung 1 alone", passed: false),
+    Err(_) => check(
+      mut failed,
+      label: "with rung 1 alone",
+      passed: false,
+      cap console,
+    ),
   }
 }
 
@@ -897,14 +964,25 @@ fn stated_sample(mut _terms: Terms) -> []Stated ! TermError {
 }
 
 /// `verify` over the sample obligations: a line each with its rung, the counts, and what `--require proven` accepts.
-fn verify_story(mut failed: Int, settings: Settings, options: Options) {
-  print_line(
+fn verify_story(
+  mut failed: Int,
+  settings: Settings,
+  options: Options,
+  cap console: Console,
+  cap process: Process,
+) {
+  console.print(
     "verify: each obligation up the ladder, its verdict with its rung, the counts",
   )
   mut store := empty_terms()
   mut cache := empty_cache(settings.prover)
   stated := stated_sample(mut store) except {
-    check(mut failed, label: "the sample obligations are made", passed: false)
+    check(
+      mut failed,
+      label: "the sample obligations are made",
+      passed: false,
+      cap console,
+    )
     return
   }
   lines := verify_stated(
@@ -912,9 +990,10 @@ fn verify_story(mut failed: Int, settings: Settings, options: Options) {
     terms: mut store,
     mut cache,
     stated,
+    cap process,
   )
   for line in report(lines) {
-    print_line("        " + line)
+    console.print("        " + line)
   }
   counts := counts_of(lines)
   if options.rung is None {
@@ -924,11 +1003,13 @@ fn verify_story(mut failed: Int, settings: Settings, options: Options) {
       passed: counts.proven == 4
         && counts.proven_if_it_ends == 1
         && counts.unknown == 1,
+      cap console,
     )
     check(
       mut failed,
       label: "a `requires` no value meets is found",
       passed: counts.refuted == 1,
+      cap console,
     )
   }
   check(
@@ -938,29 +1019,37 @@ fn verify_story(mut failed: Int, settings: Settings, options: Options) {
       counts,
       options: Options { ...options, require_proven: true },
     ),
+    cap console,
   )
 }
 
 /// Runs every sample; the number of checks that failed.
-pub fn run_samples(_arguments: []String) -> Int {
+pub fn run_samples(
+  _arguments: []String,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
   mut failed := 0
   options := read_options(_arguments) except problem {
-    print_line(problem)
+    console.print(problem)
     return 1
   }
-  print_line("terms: hash-consed, printed once")
+  console.print("terms: hash-consed, printed once")
   check(
     mut failed,
     label: "equal terms get one id, one hash in any order, and are printed once",
     passed: terms_are_shared(),
+    cap console,
   )
   check(
     mut failed,
     label: "a term of the wrong sorts is refused",
     passed: wrong_sorts_are_refused(),
+    cap console,
   )
-  z3 := find_solver(_arguments) except problem {
-    print_line(problem)
+  z3 := find_solver(_arguments, cap disk, cap process) except problem {
+    console.print(problem)
     return failed + 1
   }
   settings := Settings {
@@ -969,12 +1058,12 @@ pub fn run_samples(_arguments: []String) -> Int {
     prover: prover_version(),
     only: None,
   }
-  solver_verdicts(mut failed, settings)
-  cache_story(mut failed, settings)
-  static_beside_solver(mut failed, settings)
-  one_rung_alone(mut failed, settings)
-  verify_story(mut failed, settings, options)
-  print_line(if failed == 0 {
+  solver_verdicts(mut failed, settings, cap console, cap process)
+  cache_story(mut failed, settings, cap console, cap disk, cap process)
+  static_beside_solver(mut failed, settings, cap console, cap process)
+  one_rung_alone(mut failed, settings, cap console, cap process)
+  verify_story(mut failed, settings, options, cap console, cap process)
+  console.print(if failed == 0 {
     "all checks passed"
   } else {
     f"{failed} checks failed"
