@@ -34,6 +34,37 @@ pub fn module_hashes(
   hashes
 }
 
+/// The entry hashes of each definition of a module at `own`, taken from
+/// `known_hashes` for a definition that is one of `known`, node for node.
+pub fn module_hashes_from(
+  own: ModulePath,
+  definitions, known: []Definition,
+  known_hashes: []EntryHashes,
+) -> []EntryHashes {
+  mut places: Dict[Int, Int] = Dict {}
+  for index in 0..known.len() {
+    match known.get(index) {
+      Some(definition) => {
+        mut places[definition.id] = index
+        ()
+      },
+      None => (),
+    }
+  }
+  mut hashes: []EntryHashes = []
+  for definition in definitions {
+    mut held: EntryHashes? = None
+    match places.get(definition.id) {
+      Some(index) => if known.get(index) == Some(definition) {
+        held = known_hashes.get(index)
+      },
+      None => (),
+    }
+    mut hashes.push(held or entry_hashes(own, definition))
+  }
+  hashes
+}
+
 /// The two hashes a definition's entry stores.
 pub fn entry_hashes(own: ModulePath, definition: Definition) -> EntryHashes {
   interface := interface_hash(own, definition)

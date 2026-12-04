@@ -1,0 +1,11 @@
+main.shade node 45, ensures: unknown: not encoded (no counterexample: it rests on a form the encoder does not read (matches); a form the encoder does not read (value); a parameter with refined or sized parts, known only where the code reads them; the result of ge, known by its contract alone) (full query)
+main.over node 11, refinement written in place: unknown: not encoded (no counterexample: it rests on a parameter with refined or sized parts, known only where the code reads them) (full query)
+main.over node 11, index in range: unknown: not encoded (no counterexample: it rests on a parameter with refined or sized parts, known only where the code reads them) (full query)
+main.rare node 25, requires can be met: says something (static pass)
+main.rare node 56, ensures: unknown: not encoded (no counterexample: it rests on a form the encoder does not read (matches); a form the encoder does not read (value); a parameter with refined or sized parts, known only where the code reads them; the result of ge, known by its contract alone) (full query)
+main.shade: fuzzed: 50 cases from seed 7, no failure
+main.over: failed on a generated value (case 1 of 50, seed 7): over(xs: [-7, -3, -4, 50000], p: Point { x: 2, y: 2147483647 })
+main.rare: not fuzzed: none of 50 generated cases met its `requires`
+labs: fuzzed: 50 cases from seed 7, no failure
+llabs: failed on a generated value (case 17 of 50, seed 7): llabs(0)
+0 proven, 0 proven if they end, 0 refuted, 1 fuzzed, 3 unknown, 0 failed proofs
