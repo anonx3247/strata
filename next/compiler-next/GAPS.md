@@ -46,6 +46,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).
 - **Under a seed** an `OwnThread` task runs on the one carrier. `next test` sets no seed: `STRATA_SEED` does.
 - **A stall's place** (`--stalls`) is the routine running when the stall ended, not the calls when it was first seen, and has no spawn site.
+- **An arena that ends with a block of its own still held** keeps its memory, and the block is counted as left at the program's end (`STRATA_MEMORY`); 10.3 says the region is freed whole. Each block is tallied in the heap it is in (its header carries how many arenas deep), and a task's awaited value goes to its scope's heap, so neither an outside block let go of inside nor an `await` inside leaves one.
 - **A task's record** is freed by its scope's task or by its carrier, whichever lets go last; its stack by its own carrier.
 - **`for` over an iterator**: a receiver is lowered, any other `Iterator` is not. `await` takes a task, a list of tasks, and a tuple of those.
 - **A value let go of at the end of its basic block**: a sender a `spawn` took closes in the spawner right after the `spawn`; another temporary that holds an end keeps it open to the end of its block.

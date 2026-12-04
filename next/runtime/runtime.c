@@ -388,6 +388,8 @@ static void list_sites(void) {
 // What the heaps that ended had, added up under `totals_lock`.
 static pthread_mutex_t totals_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t ended_live_blocks, ended_live_words, ended_allocated, ended_peak_words, ended_heap_words;
+// Frees that found their heap's tally at 0: a block tallied in another heap than the one it is in. They are reported as live blocks.
+static size_t frees_untallied;
 
 // The blocks alive and the call site that allocated each, kept only to list leaks.
 static word *leak_blocks;
@@ -453,7 +455,7 @@ static void report_memory(void) {
   strata_drop(outside->run_errors);
   outside->last_error = outside->run_output = outside->run_errors = 0;
   Heap *heap = &main_heap;
-  size_t live_blocks = heap->live_blocks + ended_live_blocks, live_words = heap->live_words + ended_live_words;
+  size_t live_blocks = heap->live_blocks + ended_live_blocks + frees_untallied, live_words = heap->live_words + ended_live_words;
   size_t peak_words = heap->peak_words > ended_peak_words ? heap->peak_words : ended_peak_words;
   fprintf(stderr, "memory: %zu blocks live at the end%s (%zu KB), %zu allocated, peak %zu MB in blocks, %zu MB of chunks\n", live_blocks, ended_early ? ", which an exit inside the program reached" : "", live_words >> 7, heap->allocated_blocks + ended_allocated, peak_words >> 17, (heap->heap_words + ended_heap_words) >> 17);
   if (!listing_leaks || !live_blocks) return;
@@ -567,8 +569,8 @@ static void tally(Heap *heap, size_t size, word block, void *site) {
   if (listing_leaks) leak_note(block, site);
 }
 
-// A zeroed block of `size` words with memory of its own, in the list `list`. Its count is not set.
-static word *block_apart(Links *list, size_t size) {
+// A zeroed block of `size` words with memory of its own, in the list `list` of a heap `depth` arenas deep. Its count is not set.
+static word *block_apart(Links *list, size_t size, word depth) {
   word *whole = calloc(size + 4, 8);
   if (!whole) out_of_memory();
   Links *links = (Links *)whole;
@@ -577,7 +579,7 @@ static word *block_apart(Links *list, size_t size) {
   list->before->after = links;
   list->before = links;
   word *block = whole + 4;
-  block[-2] = (word)size | APART;
+  block[-2] = (word)size | APART | (depth << DEPTH_SHIFT);
   return block;
 }
 
@@ -609,7 +611,7 @@ word strata_allocate(word words) {
     }
     block[-2] = (word)size | (heap->depth << DEPTH_SHIFT);
   } else {
-    block = block_apart(&heap->apart, size);
+    block = block_apart(&heap->apart, size, (word)heap->depth);
   }
   block[-1] = 1;
   tally(heap, size, (word)block, __builtin_return_address(0));
@@ -628,14 +630,35 @@ static void freed_block_used(word value) {
   fail("a block is used after it was freed");
 }
 
+// The heap of the running task that a block is in, by the depth its header carries: the heap the block is tallied in and whose lists its memory goes back to. NULL when that heap, an arena, has ended.
+static Heap *heap_of(word header) {
+  Heap *heap = now()->heap;
+  if ((size_t)DEPTH_OF(header) > (size_t)heap->depth) return NULL;
+  while ((size_t)heap->depth > (size_t)DEPTH_OF(header)) heap = heap->outer;
+  return heap;
+}
+
 // Gives a block's memory back. Nothing holds it.
 word strata_free(word value) {
   word *block = (word *)value;
   word header = block[-2];
   size_t size = (size_t)(header & SIZE_MASK);
-  Heap *heap = now()->heap;
-  heap->live_blocks--;
-  heap->live_words -= size + 2;
+  Heap *heap = heap_of(header);
+  if (!heap) {
+    // its arena ended with it live, and kept its memory: the totals carry it
+    pthread_mutex_lock(&totals_lock);
+    ended_live_blocks--;
+    ended_live_words -= size + 2;
+    pthread_mutex_unlock(&totals_lock);
+    if (listing_leaks) leak_forget(value);
+    return 0;
+  }
+  if (heap->live_blocks == 0) {
+    frees_untallied++;
+  } else {
+    heap->live_blocks--;
+    heap->live_words -= size + 2;
+  }
   if (listing_leaks) leak_forget(value);
   if (poisoning) {
     void **frames = calloc(FREED_FRAMES, sizeof *frames);
@@ -651,7 +674,6 @@ word strata_free(word value) {
     links->after->before = links->before;
     free(links);
   } else {
-    while (heap->depth > DEPTH_OF(header)) heap = heap->outer;
     block[0] = (word)heap->free_lists[size];
     heap->free_lists[size] = block;
   }
