@@ -353,6 +353,20 @@ fn start_cache(s: Scope) -> Cache {
 - **Read-mostly state** (configuration, route tables, a game world's static map): the owner publishes frozen snapshots on a watch channel (it keeps only the latest value); readers take the current snapshot and read it without counting or copying.
 - **std could give the generic form**: `actor(initial, (state, request) -> state)` returning a handle, with `ask` for requests that reply, so most programs write only the state type and the update.
 - Cost: one message hop per access on the green scheduler; batched requests or snapshots where that is too much. (user asked for the sketch, 2026-11-27; REBUILD.md L3)
+### Specifications that matter: suggested laws, unused contracts, weak specs (user, 2026-12-04)
+Benchmarks of agents writing verified code (vericoding, arXiv 2509.22908; "Verified but Vacuous", 2611.05590) find the weak point is the specification, not the proof: agents forget laws, write contracts nothing needs, or write ones too weak to mean anything. Contracts belong where something uses them, not on every function: refinements cover most input restrictions.
+- **Suggested laws** (`strata suggest`, on demand). From a function's examples (SPEC section 2, `example`, built late) and its shape, `strata` proposes laws an agent would miss, each only if fuzzing finds no counterexample and the examples agree, proven ones first:
+  - from shapes: inverse pairs (`encode`/`decode`, `parse`/`print`: a round-trip law), idempotence (`normalize`, `sort`, `dedupe`), length kept (`map`, `sort`), the output sorted or a permutation of the input (`sort`), commutativity and associativity of a binary operation on one type, monotonicity;
+  - from examples: a generalisation of what the examples share (`clamp(5, lo: 0, hi: 3) => 3` gives `clamp(x, lo, hi) in lo..=hi`).
+  - Prior art: QuickSpec, Hipster, Daikon (invariants guessed from runs).
+- **Unused contracts** (`strata audit`, on demand, never in every `verify`). The prover records which facts each proof used (the unsat cores section 8 keeps), so:
+  - an `ensures` no proof in the package uses is reported: removed for a private function; for a `pub` one it is a promise to others, so reported as unused here only;
+  - a `requires` the body proves without, and that guards no partial operation, is reported for removal;
+  - a refinement implied by the type or the other contracts is reported as redundant.
+- **Checks nothing relies on.** A contract left unproven is checked at run time so that what relies on it stays sound. When nothing relies on it (no proof uses the fact, no partial operation needs it), the check buys nothing: `audit` reports it, and `build` may leave it out. Validating input is not a contract's job: that is a `Result` (errors are values).
+- **Weak specifications** (`audit --strength`). Mutate a function's body (flip a comparison, drop a branch, return an argument): if every contract, law and example still holds for a mutant, the specification doesn't pin the behaviour that mutant changed, and `audit` shows it. Catches `ensures true` and its subtler kin.
+- **Measuring it:** once the rebuild compiles, run a vericoding-style set (a slice of arXiv 2509.22908's Dafny and Verus tasks, translated) with agents in Strata, Dafny and Verus: success, proven fraction, vacuous-spec rate, cost.
+
 ## Tools
 
 ### Structure-aware views and automatic generalization (user, 2026-12-01)
