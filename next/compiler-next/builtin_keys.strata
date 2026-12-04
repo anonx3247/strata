@@ -24,6 +24,11 @@ use written.{
   OperatorRangeInclusive,
   OperatorRangeTo,
   OperatorRangeFrom,
+  CoreItem,
+  CoreRange,
+  CoreRangeInclusive,
+  CoreRangeTo,
+  CoreRangeFrom,
 }
 use world.{World, no_key}
 
@@ -49,6 +54,8 @@ pub type CoreKeys = {
   pub real: Key, // `Real`: an exact rational
   pub floats: []Key,
   pub range_inclusive_type: Key,
+  pub range_to_type: Key,
+  pub range_from_type: Key,
   pub debug_text: OperatorMethod,
   pub capability: Key, // the trait every capability trait is under
   pub iterable: Key, // `Iterable` and `Iterator`: what `for` goes through
@@ -85,10 +92,6 @@ pub type CoreKeys = {
   pub index_set: OperatorMethod,
   pub display_text: OperatorMethod,
   pub convert: OperatorMethod,
-  pub range: Key,
-  pub range_inclusive: Key,
-  pub range_to: Key,
-  pub range_from: Key,
   pub concat: Key,
   pub dict_function: Key,
   pub set_function: Key,
@@ -144,6 +147,18 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     world: _world,
     module: "collections",
     name: "RangeInclusive",
+    mut missing,
+  )
+  range_to_type := lookup(
+    world: _world,
+    module: "collections",
+    name: "RangeTo",
+    mut missing,
+  )
+  range_from_type := lookup(
+    world: _world,
+    module: "collections",
+    name: "RangeFrom",
     mut missing,
   )
   debug_text := find_method(
@@ -412,30 +427,6 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     method: "convert",
     mut missing,
   )
-  range := lookup(
-    world: _world,
-    module: "collections",
-    name: "range",
-    mut missing,
-  )
-  range_inclusive := lookup(
-    world: _world,
-    module: "collections",
-    name: "range_inclusive",
-    mut missing,
-  )
-  range_to := lookup(
-    world: _world,
-    module: "collections",
-    name: "range_to",
-    mut missing,
-  )
-  range_from := lookup(
-    world: _world,
-    module: "collections",
-    name: "range_from",
-    mut missing,
-  )
   concat := lookup(world: _world, module: "text", name: "concat", mut missing)
   dict_function := lookup(
     world: _world,
@@ -478,6 +469,8 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     real,
     floats,
     range_inclusive_type,
+    range_to_type,
+    range_from_type,
     debug_text,
     capability,
     iterable,
@@ -514,10 +507,6 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
     index_set,
     display_text,
     convert,
-    range,
-    range_inclusive,
-    range_to,
-    range_from,
     concat,
     dict_function,
     set_function,
@@ -598,33 +587,26 @@ pub fn operator_method(core: CoreKeys, operator: Operator) -> OperatorMethod? {
   }
 }
 
-/// The function of core a range operator is a call of: None for the other
-/// operators.
-pub fn range_function(core: CoreKeys, operator: Operator) -> Key? {
+/// The record literal a range operator is: core's type and the fields its
+/// operands fill, in order. None for the other operators.
+pub fn range_literal(operator: Operator) -> RangeLiteral? {
   match operator {
-    OperatorRange => core.range,
-    OperatorRangeInclusive => core.range_inclusive,
-    OperatorRangeTo => core.range_to,
-    OperatorRangeFrom => core.range_from,
-    OperatorAdd => None,
-    OperatorSubtract => None,
-    OperatorMultiply => None,
-    OperatorDivide => None,
-    OperatorRemainder => None,
-    OperatorPower => None,
-    OperatorNegate => None,
-    OperatorEqual => None,
-    OperatorLess => None,
-    OperatorLessOrEqual => None,
-    OperatorGreater => None,
-    OperatorGreaterOrEqual => None,
-    OperatorBitAnd => None,
-    OperatorBitOr => None,
-    OperatorBitXor => None,
-    OperatorShiftLeft => None,
-    OperatorShiftRight => None,
+    OperatorRange => RangeLiteral { item: CoreRange, fields: ["start", "end"] },
+    OperatorRangeInclusive => RangeLiteral {
+      item: CoreRangeInclusive,
+      fields: ["start", "last"],
+    },
+    OperatorRangeTo => RangeLiteral { item: CoreRangeTo, fields: ["end"] },
+    OperatorRangeFrom => RangeLiteral {
+      item: CoreRangeFrom,
+      fields: ["start"],
+    },
+    _ => None,
   }
 }
+
+/// One of core's range types and the names of its fields.
+pub type RangeLiteral = { pub item: CoreItem, pub fields: []String }
 
 /// Whether a key is one of core's number types: a machine integer, `Int`, a
 /// float or `Real`.

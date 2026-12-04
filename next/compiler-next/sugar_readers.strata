@@ -175,8 +175,6 @@ pub type OperatorShape =
   | PrefixShape
   | IndexShape
   | IndexSetShape
-  | RangeToShape
-  | RangeFromShape
 
 /// The parts of `mut xs[i] = v`: the call `Index.set(mut xs, i, v)`.
 pub type IndexSet = { pub base: Placed, pub keys: []Placed, pub value: Placed }
@@ -283,14 +281,6 @@ pub fn operator_sign(site: Site, key: Key) -> OperatorSign? {
     OperatorSign { symbol: "[", level: 2, shape: IndexShape }
   } else if owner == "Index" && name == "set" {
     OperatorSign { symbol: "[", level: 2, shape: IndexSetShape }
-  } else if owner == "" && name == "range" {
-    infix(symbol: "..", level: 11)
-  } else if owner == "" && name == "range_inclusive" {
-    infix(symbol: "..=", level: 11)
-  } else if owner == "" && name == "range_to" {
-    OperatorSign { symbol: "..", level: 11, shape: RangeToShape }
-  } else if owner == "" && name == "range_from" {
-    OperatorSign { symbol: "..", level: 11, shape: RangeFromShape }
   } else {
     None
   }
@@ -403,6 +393,7 @@ pub fn read(site: Site, part: Placed, chained: Bool) -> Reading {
       read_call(site, part) or PlainForm
     },
     Not { .. } => read_operator(site, part) or PlainForm,
+    Construct { .. } => read_range(site, part) or PlainForm,
     Match { .. } => read_propagated(site, part) or {
       read_handled(site, part) or PlainForm
     },
@@ -610,22 +601,6 @@ pub fn read_operator(site: Site, part: Placed) -> Reading? {
           _ => None,
         },
         IndexSetShape => None,
-        RangeToShape => match values.get(0) {
-          Some(end) => if values.len() == 1 {
-            RangeTo { end }
-          } else {
-            None
-          },
-          None => None,
-        },
-        RangeFromShape => match values.get(0) {
-          Some(begin) => if values.len() == 1 {
-            RangeFrom { begin }
-          } else {
-            None
-          },
-          None => None,
-        },
       }
     },
     Not { value } => match read_operator(
@@ -636,6 +611,47 @@ pub fn read_operator(site: Site, part: Placed) -> Reading? {
         Infix { symbol: "!=", level: 13, left, right }
       } else {
         None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// `a..b`, `a..=b`, `..b`, `a..`: the bounds, when a record literal is of
+/// one of core's range types and gives every field.
+pub fn read_range(site: Site, part: Placed) -> Reading? {
+  match part.written.form {
+    Construct { named, value } => match value.form {
+      RecordLiteral { base, fields } => {
+        if base is Some(_) {
+          return None
+        }
+        bounds := placed_in_order(
+          items: [field.value for field in fields],
+          start: part.start,
+        )
+        match (bounds.get(0), bounds.get(1)) {
+          (Some(left), Some(right)) => if is_core(
+            site,
+            key: named,
+            name: "Range",
+          ) {
+            Infix { symbol: "..", level: 11, left, right }
+          } else if is_core(site, key: named, name: "RangeInclusive") {
+            Infix { symbol: "..=", level: 11, left, right }
+          } else {
+            None
+          },
+          (Some(only), None) => if is_core(site, key: named, name: "RangeTo") {
+            RangeTo { end: only }
+          } else if is_core(site, key: named, name: "RangeFrom") {
+            RangeFrom { begin: only }
+          } else {
+            None
+          },
+          _ => None,
+        }
       },
       _ => None,
     },

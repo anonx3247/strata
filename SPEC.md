@@ -468,6 +468,8 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
   - **`=> prints text`** checks instead what the call writes to the console. The example takes exactly one `Console` parameter, in `with(…)`.
   - **Capabilities** an example needs are its parameters, in `with(…)`, mocked as a test's are (section 6.10).
 - `derive Tr for` before a definition derives `Tr` for it: the trait's module provides `comptime fn derived(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. Core derives `Ord`; std derives `Json`, `Toml` and `CommandLine`; any trait may provide one. The impl stores the derive it came from (`Impl.derived`), and the printer writes the `derive Tr for` line back above the type instead of the impl.
+- **Derives with exceptions.** `derive Tr for T { Member { … } => … }` keeps the arms written by hand, and `derived` fills in the members not written. The stored impl records which arms were written by hand. The printer writes the `derive` line with those arms and nothing else. A call that reaches a hand-written arm, or an impl that isn't the derived one, is marked by `view` and the editor, so the exceptions stay visible.
+- Repeated code is turned into an abstraction, never hidden by a view: text is the source, and there is no reader setting to fold code with (`fix --generalize`, section 14.3).
 - **Ghost state.** A trait may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. A mock runs its trait's ghost state (section 6.10). `ghost` is the one keyword for it: `model` is an ordinary name.
 - **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`. A trait's `ghost` declarations and its own `ensures` come before its laws and methods; `parse` refuses one written after a method.
 - **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a trait, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A trait-level invariant is a law over `Self`.
@@ -651,8 +653,8 @@ From tightest to loosest (17 levels):
 | `a == b`, `a != b` | `Eq.eq(a, b)`, `Not { Eq.eq(a, b) }` |
 | `a < b`, `a <= b`, `a > b`, `a >= b` | `Ord.lt(a, b)`, `Ord.le`, `Ord.gt`, `Ord.ge` |
 | `a & b`, `a \| b`, `a ^ b`, `a << b`, `a >> b` | `BitAnd.bit_and(a, b)`, `BitOr.bit_or`, `BitXor.bit_xor`, `Shl.shl`, `Shr.shr` |
-| `xs[i]`, `xs[a..b]` | `Index.at(xs, i)`, `Index.at(xs, range(a, b))` |
-| `a..b`, `a..=b`, `..b`, `a..` | `range(a, b)`, `range_inclusive(a, b)`, `range_to(b)`, `range_from(a)` |
+| `xs[i]`, `xs[a..b]` | `Index.at(xs, i)`, `Index.at(xs, Range { start: a, end: b })` |
+| `a..b`, `a..=b`, `..b`, `a..` | `Range { start: a, end: b }`, `RangeInclusive { start: a, last: b }`, `RangeTo { end: b }`, `RangeFrom { start: a }`: record literals of core's range types |
 | `a && b`, `a \|\| b`, `a ==> b`, `a <=> b`, `!a` | the nodes `And`, `Or`, `Implies`, `Iff`, `Not` |
 
 Each call is stored with the trait method as `written_as` (section 3.4), so the printer writes the operator back.
@@ -1249,7 +1251,7 @@ law ids_unique(m: Module where !has_conflicts(it), a: Id, b: Id)
 
 // node indices are 0 to n - 1, each once
 law indices_dense(d: Definition)
-  holds sorted(indices(d)) == range(0, node_count(d))
+  holds sorted(indices(d)) == [index for index in 0..node_count(d)]
 
 // a call gives each parameter at most once, in parameter order
 law arguments_in_order(c: Call)
@@ -3115,7 +3117,7 @@ trait Hash: Eq {
 - **`List[T]`:** `len`, `push`, `pop`, `insert`, `remove`, `map`, `filter`, `flat_map`, `fold`, `all`, `any`, `find`, `sorted`, `reversed`, `take`, `drop`, `slice`, `contains`, `enumerate`, `zip`, and `+` to concatenate. An update is in place when the list is held once (section 10.1).
 - **`Dict[K: Hash, V]`:** `d[k]`, `get`, `contains`, `insert`, `inserted` (a copy with one entry set), `remove`, `keys`, `values`, `items`, `len`. Its items come in an order that depends on its contents alone, so two equal dicts give the same order (section 7.2); which order isn't promised. A `Set` likewise.
 - **`Set[T: Hash]`:** `contains`, `insert`, `remove`, `union`, `intersection`, `difference`, `len`.
-- **Ranges:** `range(a, b)` is `a..b`, `range_inclusive(a, b)` is `a..=b`, `range_to(b)` is `..b`, `range_from(a)` is `a..`. A range is a value: iterable, and a slice when indexed with.
+- **Ranges:** `Range[T]` is `{ start: T, end: T }`, written `a..b`; `RangeInclusive[T]` is `{ start: T, last: T }`, written `a..=b`; `RangeTo[T]` is `{ end: T }`, written `..b`; `RangeFrom[T]` is `{ start: T }`, written `a..`. Each operator is the record literal, and core has no function that builds one. A range is a value: iterable, and a slice when indexed with.
 - `dict(pairs)` and `set(items)` build what `Dict { … }` and `Set { … }` write (section 2.7).
 - **Laws** sit next to the functions they are about, so the ladder finds them by the types in an obligation (section 8.3): `slice_step`, `slice_all`, `map_append`, `set_push`, and the like. std's `lemmas` module moves here.
 
@@ -3180,7 +3182,7 @@ law insert_then_get[K: Hash, V](d: Dict[K, V], k, other: K, v: V)
 // a range has as many elements as its bounds say
 law range_len(a, b: Int)
   requires a <= b
-  holds len(range(a, b)) == b - a
+  holds (a..b).len() == b - a
 ```
 
 ## 13. The standard library
@@ -3292,6 +3294,14 @@ Every command behaves in one of two ways, decided when it starts:
 **`move NAME MODULE`** gives a definition a new key in another module and rewrites every reference to it in the package.
 
 **`fix`** writes what the tools can find (and `edit` writes the loop invariants it finds, listing each among its warnings): loop invariants (section 8.3), contracts made refinements, unused capabilities removed (`--dead`), each shown as a diff and written through `edit`'s path.
+
+**`fix --generalize`** compares siblings (a `match`'s arms, a module's definitions) with names and literals left out. Once two siblings share a shape, it proposes, in this order:
+
+1. a generic over a bound, when the shape is the same over different types;
+2. a derive, when the holes depend on each member's or field's type (`map_statement` becomes `derive Children for Statement`);
+3. data and a loop, when the holes are arbitrary constants.
+
+A rewrite is offered only when expanding the generic or `comptime` code gives back the current tree exactly, exceptions included, so behaviour can't change and no proof is needed. It is shown as a diff, never applied on its own, and `check` may suggest it. It uses the derive hook, type values and `comptime for` (section 6.7), nothing more. *Open:* how much of each sibling a shared shape must cover, and whether siblings are compared only within a module or across modules.
 
 **`new NAME`** outside a package makes a package: its `strata.toml`, a `main` module, and a `.gitignore` holding `strata.proofs` and `.strata/`.
 

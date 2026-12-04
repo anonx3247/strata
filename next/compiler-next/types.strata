@@ -684,11 +684,11 @@ pub fn implements(
         match world.traits.get(above.get(place) or key) {
           Some(info) => {
             for parent in info.supertraits {
-              if parent == wanted {
+              if parent.trait_ == wanted {
                 return true
               }
-              if !above.contains(parent) {
-                mut above.push(parent)
+              if !above.contains(parent.trait_) {
+                mut above.push(parent.trait_)
               }
             }
           },

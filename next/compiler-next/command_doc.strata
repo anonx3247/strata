@@ -407,8 +407,10 @@ pub fn command(
 
 /// The documentation of one definition of a small package: its doc lines,
 /// its interface without its body, the tests that mention it and no law.
-test a_definitions_documentation_is_its_doc_its_interface_and_what_mentions_it {
-  core := stored_core() except return
+integration test a_definitions_documentation_is_its_doc_its_interface_and_what_mentions_it(
+  cap disk: Files,
+) {
+  core := stored_core(cap disk) except return
   text := "/// Twice a number.\nfn double(number: Int) -> Int\n  ensures it == number + number {\n  number + number\n}\n\nfn other() -> Int {\n  1\n}\n\n/// Doubling adds.\ntest doubling {\n  assert double(number: 2) == 4\n}\n"
   stored := elaborate_sources(
     name: "sample",

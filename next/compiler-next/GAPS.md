@@ -4,7 +4,7 @@
 
 Left from the lab's modules when the `.st` files became the source: the laws' `decreases` clauses (a law has none in SPEC.md 2.3), and the lab proofs of the laws the lab's prover had proven (the laws are stated here, with their proof holes; `verify` is not built yet).
 
-Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters and `mock T` are do-nothing values; a do-nothing method gives `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""` or a record of zeros. Not built: `with Ghost`, `with Generated`, the zero of a collection or a tuple, and the concrete capabilities the runtime is to give tests (`Files` with a temporary folder): a test's `Files` is a mock too.
+Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters and `mock T` are do-nothing values; a do-nothing method gives `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""` or a record of zeros. Not built: `with Ghost`, `with Generated`, and the concrete capabilities the runtime is to give tests (`Files` with a temporary folder): a test's `Files` is a mock too.
 
 # Open after text became the source
 
@@ -78,7 +78,7 @@ Built: `Capability`; a named record refused a capability field; a structural rec
 
 Open:
 
-11. **A do-nothing method whose result is a `List`, a `Set` or a `Dict`** crashes the test with a memory fault; one whose result is a tuple is refused by the backend ("has no zero").
+11. (built) A do-nothing method gives an empty `List`, `Set` or `Dict`, and a tuple of its elements' zeros.
 12. **`mock T with Ghost`** and **`with Generated`**: the backend says they are not built, and a test's read of the mock's ghost state (`ledger.total`) finds no field.
 13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
 14. **Pure functions**: purity is not worked out, and `view` does not show it.
@@ -103,6 +103,21 @@ Open:
 
 A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a function's or method's parameter"). The compiler's own code, an example and a sample write `(_text: String) -> …` so that the lambda is called without the name; forbidding it turns every call of a lambda bound to a name into a call by name. It is accepted for now.
 
+## Open after conflict markers are read
+
+- A conflict around whole definitions reads as ours: the tree holds no `Conflict` definition for it (SPEC.md 4.9). `check` lists it with both sides, from the text.
+- Markers are read where a statement or a definition goes. Elsewhere (between parameters, fields or match arms, or inside an expression that spans lines) they are a parse error at the marker.
+- A name a conflicted side binds is not in scope after the conflict: each side is a block of its own.
+- `fix` on a package holding a conflict reprints its other modules, then stops with the list of conflicts.
+- The printer writes the labels `ours`, `base` and `theirs`, whatever git wrote; a module holding markers is never reprinted or cached, so its file keeps git's labels until an edit.
+
+## Open after `rename` and the pre-commit hook
+
+- `rename` renames a top-level definition, named `module.name`. A field, a variant, a method, a parameter or a module is not renamed by it yet.
+- The pre-commit hook checks the files of the working tree, not the staged ones, and checks each whole package a staged module file is in. A hook someone else wrote is left as it is.
+- `setup-git` still sets `merge-file` as the merge driver every time; SPEC.md 14.3 makes that a choice.
+- Found on the way: the printer writes `shapes.area(4)` as `area(4)` when `area` is imported too, which leaves `use shapes` unused; `check` then says ok from the cache while `run` reports the unused import.
+
 # Spec laws not yet stated
 
 Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAME' next/`), in the module it is about, except these. Each waits for a definition that does not exist yet; none is stated in a weaker form.
@@ -113,12 +128,12 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - `stored_is_typed` (3.8): there is no `well_typed` over stored trees; a stored definition is checked by printing it and elaborating the text again (`stored_round_trip`).
 - `proofs_outside_hashes` (4.11) and `certificate_replays` (8.11): certificates (4.8, 8.8) are not built.
 - `printed_names_resolve` (5.9): names are resolved inside `elaborate`, on written names and its state; there is no `resolve(module, definition, at, name)` to ask.
-- `rename_keeps_meaning` (5.9), `rename_keeps_proofs` (8.11), `rename_one_entry` (14.7): `strata rename` is not built. `binary_laws.rename_changes_one_text_hash` states what one changed entry of `names` does to the hashes.
+- `rename_keeps_proofs` (8.11): the proof cache names a definition by its name (`CachedVerdict.definition`), not by its key, so there is no `verdict_in` that asks for one obligation's verdict before a rename and after it.
 - `one_impl`, `one_target` (6.12): no function gives the impls for a trait and a type, or a call's targets: `elaborate.package_problems` compares the impls pairwise, and `infer` settles a call's target as it goes.
 - `matches_exhaustive` (6.12): `patterns.uncovered` reads shapes made from written patterns; nothing reads the shapes of a stored `Match`.
 - `sum_members_disjoint` (6.12): `disjoint` of two types has no definition (rule R1 is checked on members' keys).
 - `hash_read_is_current` (6.12): reading a definition's hash at compile time is not built.
-- `values_have_their_types`, `narrowing_holds` (6.12), `pure_is_deterministic`, `values_never_change`, `floats_stay_finite`, `in_place` (7.8), `proven_holds` (8.11), `memory_invisible` (10.8): these are about runs of a program against section 7's model, and there is no model of evaluation (`Run` with `value_at`, `evaluates`, `call`): `core.run_model` covers what the C runtime does with tasks, channels and blocks, by time.
+- `values_have_their_types`, `narrowing_holds` (6.12), `pure_is_deterministic`, `values_never_change`, `floats_stay_finite`, `in_place` (7.8), `proven_holds` (8.11), `memory_invisible` (10.8): these are about runs of a program against section 7's model, and there is no model of evaluation (`Run` with `value_at`, `evaluates`, `call`): `core.runtime.run_model` covers what the C runtime does with tasks, channels and blocks, by time.
 - `proven_removed` (8.11): `proven_checks` leaves a check out only when every obligation of its node is proven, its definition's hashes stand and no loop invariant of its function is open; the law as written (each proven obligation's check is gone) does not hold of it. `proven_checks.checks_removed_only_when_proven` states the other direction.
 - `fuzz_only_pure` (11.4): `verify_command` picks what to fuzz inline (`harmless`, which is `purity.pure_functions`); `purity.pure_is_pure` states that such a function reaches no extern that isn't pure.
 - `notes_agree`, `handles_are_capabilities`, `released_once`, `send_respected`, `cstrings_hold_no_nul` (11.4): foreign notes, Python and Rust handles and `CString` are not built. `versions_agree` (11.2) is the spec's example over SQLite, which std does not bind.

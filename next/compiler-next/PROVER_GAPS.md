@@ -32,9 +32,7 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
 
 4. **A law takes one `requires`.** SPEC.md 2.3's grammar says so (`[ "requires" expression ]`), while a function takes several. Not a compiler gap: a difference to settle. The laws here join their conditions with `&&`.
 
-5. **The interim world has no environment variable and no file of bytes.** `core.interim` gives `read_file` and `write_file` on text only, and nothing reads `$STRATA_Z3`.
-
-   Instead: `solver.find_solver` asks `/bin/sh` for the variable, and `proof_cache` writes `strata.proofs` as the hex text of its bytes.
+5. Closed: the prover reaches the outside world through std's capabilities (`Process` for `$STRATA_Z3`, the PATH and z3; `Files` for `strata.proofs`).
 
 6. **A law that calls a function reaching the outside world.** `next0 build` fails: "lab backend: a call that reaches the outside world, outside a function". A law over `ladder.decide`, which runs the solver through `run_program`, can't be emitted.
 

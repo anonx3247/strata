@@ -153,6 +153,9 @@ pub type WrittenExpressionForm =
     pub predicate: WrittenExpression,
   }
   | WrittenHole { pub name: String }
+  // the sides of a conflict git left in the text: ours, theirs, then the
+  // base when git wrote it (SPEC.md 4.9)
+  | WrittenConflict { pub sides: []WrittenExpression }
 
 /// One argument: `value`, `name: value`, with a mark (`mut`, `cap`, `move`),
 /// or `...value`.
@@ -208,6 +211,10 @@ pub type CoreItem =
   | CoreOption
   | CoreList
   | CoreResult
+  | CoreRange
+  | CoreRangeInclusive
+  | CoreRangeTo
+  | CoreRangeFrom
 
 /// A parameter; `declared` is None for `self` and for a lambda's parameter
 /// with no type.

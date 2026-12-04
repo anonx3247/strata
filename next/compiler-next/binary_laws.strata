@@ -1,6 +1,5 @@
 //! The laws of SPEC.md section 4.11, stated, and run over generated modules.
 
-use core.interim.print_line
 use tree.{
   Module,
   ModulePath,
@@ -355,8 +354,7 @@ test decode_encode_m_ok_m_over_generated_modules {
         assert decode_file(bytes, path: sample_path()) == Ok(stored)
       },
       Err(problem) => {
-        print_line(f"seed {seed}: {problem.message}")
-        assert false
+        panic(f"seed {seed}: {problem.message}")
       },
     }
     seed += 1
@@ -892,9 +890,8 @@ test a_constants_file_byte_by_byte {
   mut index := 0
   while index < bytes.len() && index < expected.len() {
     if bytes[index] != expected[index] {
-      print_line(f"byte {index}: {bytes[index]}, expected {expected[index]}")
+      panic(f"byte {index}: {bytes[index]}, expected {expected[index]}")
     }
-    assert bytes[index] == expected[index]
     index += 1
   }
 }
