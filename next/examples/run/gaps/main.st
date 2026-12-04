@@ -1,5 +1,7 @@
 //! Forms the lab backend prints with more than one lab form: a match on a tuple of known members, a refined type in a dict, an `is` that binds before `&&`, text from bytes, a `break` out of two loops, a default that reads a parameter, a pattern of a structural record, an alternative that binds, a refined record, a range's `len`, `contains`, `all` and `any`.
 
+use std.io.Console
+
 type Term =
   | Sort(Int)
   | Variable(Int)
@@ -99,36 +101,36 @@ fn number_of(_term: Term) -> Int {
   }
 }
 
-fn main() {
-  print_line(f"{sum_of_sorts()}")
-  print_line(f"{stored().ids.len()}")
-  print_line(first_word(Some(["one", "two"])))
-  print_line(first_word(Some([])))
-  print_line(first_word(None))
-  print_line(
+fn main(cap console: Console) {
+  console.print(f"{sum_of_sorts()}")
+  console.print(f"{stored().ids.len()}")
+  console.print(first_word(Some(["one", "two"])))
+  console.print(first_word(Some([])))
+  console.print(first_word(None))
+  console.print(
     f"{both_hold(left: 1, right: 2)} {both_hold(left: 3, right: 2)} {both_hold(left: None, right: 2)}",
   )
-  print_line(
+  console.print(
     f"{first_pair(rows: [[1, 2], [3, 4], [5, 6]], wanted: 4)} {first_pair(rows: [[1, 2]], wanted: 9)}",
   )
-  print_line(f"{countdown([3, 2, 0, 5])}")
-  print_line(f"{boxed(width: 3)} {boxed(width: 3, height: 1)}")
-  print_line(f"{norm({ x: 3, y: 4 })}")
-  print_line(f"{scanned(3).ends[2]} {width(scanned(2))}")
-  print_line(
+  console.print(f"{countdown([3, 2, 0, 5])}")
+  console.print(f"{boxed(width: 3)} {boxed(width: 3, height: 1)}")
+  console.print(f"{norm({ x: 3, y: 4 })}")
+  console.print(f"{scanned(3).ends[2]} {width(scanned(2))}")
+  console.print(
     f"{(2..5).len()} {(2..5).contains(4)} {(2..5).contains(5)} {(0..4).all(i -> i < 4)} {(0..4).any(i -> i > 4)}",
   )
-  print_line(
+  console.print(
     f"{number_of(Sort(3))} {number_of(Variable(4))} {number_of(Pair(5, 6))}",
   )
-  print_line("ab".repeat(3))
-  print_line(f"{12 & 10} {12 | 3} {12 ^ 10} {3 << 2} {12 >> 2}")
+  console.print("ab".repeat(3))
+  console.print(f"{12 & 10} {12 | 3} {12 ^ 10} {3 << 2} {12 >> 2}")
   match text_of_bytes([104, 105, 32, 195, 169]) {
-    Ok(text) => print_line(text),
-    Err(problem) => print_line(f"not UTF-8 at {problem.at}"),
+    Ok(text) => console.print(text),
+    Err(problem) => console.print(f"not UTF-8 at {problem.at}"),
   }
   match text_of_bytes([104, 255]) {
-    Ok(text) => print_line(text),
-    Err(problem) => print_line(f"not UTF-8 at {problem.at}"),
+    Ok(text) => console.print(text),
+    Err(problem) => console.print(f"not UTF-8 at {problem.at}"),
   }
 }

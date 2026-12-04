@@ -2642,13 +2642,29 @@ fn lower_expression(
 
 fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
   match expression.form {
-    Decimal { digits, exponent } => lower_real_literal(
-      mut l,
-      mut f,
-      digits,
-      exponent,
-    ),
+    Decimal { digits, exponent } => match float_format(l, expression) {
+      Some(format) => lower_float_literal(
+        mut l,
+        mut f,
+        format,
+        digits,
+        exponent,
+      ),
+      None => lower_real_literal(mut l, mut f, digits, exponent),
+    },
     Integer { value } => {
+      match float_format(l, expression) {
+        Some(format) => {
+          return lower_float_literal(
+            mut l,
+            mut f,
+            format,
+            digits: value,
+            exponent: 0,
+          )
+        },
+        None => {},
+      }
       if is_core(
         l,
         type_: concrete(l, type_: expression.type_),
@@ -8119,11 +8135,7 @@ fn lower_real_literal(
   digits: LiteralNumber,
   exponent: Int,
 ) -> Int {
-  written := match digits {
-    Small(number) => f"{number}",
-    Large(bytes) => decimal_of_bytes(bytes),
-  }
-  text := text_address(mut l, mut f, text: written)
+  text := text_address(mut l, mut f, text: digits_text(digits))
   power := int_constant(mut f, value: exponent)
   routine := core_routine(
     mut l,
@@ -8176,4 +8188,65 @@ fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
     }
   }
   constant(b: mut f.builder, value: mock_tag())
+}
+
+/// The float type an expression has, by its name in core, when it has one.
+fn float_format(l: Lowering, expression: Expression) -> String? {
+  declared := concrete(l, type_: expression.type_)
+  for name in ["f64", "f32", "f16", "bf16"] {
+    if is_core(l, type_: declared, module: "numbers", name) {
+      return name
+    }
+  }
+  None
+}
+
+/// The digits of a literal as their decimal text.
+fn digits_text(_digits: LiteralNumber) -> String {
+  match _digits {
+    Small(number) => f"{number}",
+    Large(bytes) => decimal_of_bytes(bytes),
+  }
+}
+
+/// The bits a float is held as, when its type holds the number it was rounded from.
+fn held_bits[T: Float](_rounded: T ! OutOfRange) -> Int? {
+  match _rounded {
+    Ok(value) => Int(value.double_bits()),
+    Err(_) => None,
+  }
+}
+
+/// A literal of a float type: the constant nearest the number its digits write, found while compiling; a literal past the type's largest value is reported.
+fn lower_float_literal(
+  mut l: Lowering,
+  mut f: Frame,
+  format: String,
+  digits: LiteralNumber,
+  exponent: Int,
+) -> Int {
+  written := real_of_decimal(digits: digits_text(digits), exponent)
+  pattern := if format == "f64" {
+    rounded: f64 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
+  } else if format == "f32" {
+    rounded: f32 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
+  } else if format == "f16" {
+    rounded: f16 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
+  } else {
+    rounded: bf16 ! OutOfRange = nearest_float(written)
+    held_bits(rounded)
+  }
+  match pattern {
+    Some(found) => constant(b: mut f.builder, value: found),
+    None => {
+      report(
+        mut l,
+        message: f"a literal past the largest `{format}`: it would round to infinity",
+      )
+      constant(b: mut f.builder, value: 0)
+    },
+  }
 }

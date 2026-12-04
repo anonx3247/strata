@@ -144,6 +144,79 @@ pub fn own_index(_definition: Definition) -> Int {
   ordered.len() - 1
 }
 
+/// The index of each node's parent, at the node's own index: -1 for the
+/// definition's own node, and for a body's root the index of the definition
+/// whose body it is.
+pub fn parents(_definition: Definition) -> []Int {
+  mut found: []Int = []
+  mut bodies: []Expression = []
+  mut owners: []Int = []
+  _ := place_under(
+    node: DefinitionNode(_definition),
+    mut found,
+    mut bodies,
+    mut owners,
+  )
+  mut place := 0
+  for body in bodies {
+    mut none: []Expression = []
+    mut no_owners: []Int = []
+    root := place_under(
+      node: ExpressionNode(body),
+      mut found,
+      bodies: mut none,
+      owners: mut no_owners,
+    )
+    if root >= 0 && root < found.len() {
+      mut found.put(index: root, item: owners.get(place) or -1)
+    }
+    place += 1
+  }
+  found
+}
+
+/// Numbers the nodes below `node` and then `node`, as `collect` does, and
+/// writes each one's parent in `found`; gives the index of `node`. `owners`
+/// gets, for each body left out, the index of its definition.
+fn place_under(
+  node: Node,
+  mut found: []Int,
+  mut bodies: []Expression,
+  mut owners: []Int,
+) -> Int {
+  had := bodies.len()
+  mut inner: []Node = []
+  match node {
+    DefinitionNode(definition) => {
+      inner = interface_children(definition, mut bodies)
+    },
+    _ => {
+      inner = children(node)
+    },
+  }
+  own_bodies := bodies.len() - had
+  for _ in 0..own_bodies {
+    mut owners.push(-1)
+  }
+  mut below: []Int = []
+  for child in inner {
+    mut below.push(place_under(node: child, mut found, mut bodies, mut owners))
+  }
+  index := found.len()
+  mut found.push(-1)
+  for child in below {
+    if child >= 0 && child < found.len() {
+      mut found.put(index: child, item: index)
+    }
+  }
+  for body in 0..own_bodies {
+    if had + body >= 0 && had + body < owners.len() {
+      mut owners.put(index: had + body, item: index)
+    }
+  }
+  index
+}
+
 /// The indices of a definition's type parameters, in the order of the nodes.
 pub fn type_parameter_indices(_ordered: []Node) -> []Int {
   mut indices: []Int = []
