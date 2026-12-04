@@ -152,3 +152,14 @@ law once_is_same[T: Twice](_value: T)
 law up_twice(_value: Step)
   holds _value.again().again() == _value
   by once_is_same(_value)
+
+/// False, `by auto`: neither the kernel's `auto` nor the ladder proves it.
+law above_itself(a: Int)
+  holds a > a
+  by auto
+
+/// A false `assert` with a written proof.
+fn narrowed(low: Int, high: Int) -> Int {
+  assert high - low >= 0 by arithmetic
+  high - low
+}
