@@ -76,6 +76,7 @@ use world.{
   TraitMethod,
   ImplMethod,
   TraitInfo,
+  Supertrait,
   MethodName,
   ImplInfo,
   ConstantInfo,
@@ -352,12 +353,20 @@ fn read_definition(
           None => mut defaults.push(None),
         }
       }
-      mut parents: []Key = []
+      mut parents: []Supertrait = []
       for supertrait in supertraits {
         match supertrait.form {
-          Global { key: parent } => mut parents.push(parent),
-          TypeApplication { generic, .. } => match generic.form {
-            Global { key: parent } => mut parents.push(parent),
+          Global { key: parent } => mut parents.push(
+            Supertrait { trait_: parent, arguments: [] },
+          ),
+          TypeApplication { generic, arguments: written } => match generic.form {
+            Global { key: parent } => {
+              mut given: []Type = []
+              for argument in written {
+                mut given.push(stored_type(context, expression: argument)!)
+              }
+              mut parents.push(Supertrait { trait_: parent, arguments: given })
+            },
             _ => (),
           },
           _ => (),

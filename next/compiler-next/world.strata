@@ -133,6 +133,10 @@ pub type FunctionHome =
   | TraitMethod { pub trait_: Key }
   | ImplMethod { pub implementation: Key }
 
+/// A trait above another, with the type arguments the lower trait writes for
+/// it, in the lower trait's own type parameters (`Self` first).
+pub type Supertrait = { pub trait_: Key, pub arguments: []Type }
+
 /// A trait. Its first type parameter is `Self`; `defaults` has one entry for
 /// each type parameter.
 pub type TraitInfo = {
@@ -141,7 +145,7 @@ pub type TraitInfo = {
   pub public: Bool,
   pub generics: Int,
   pub defaults: []Type?,
-  pub supertraits: []Key,
+  pub supertraits: []Supertrait,
   pub methods: []MethodName,
   pub laws: []MethodName,
   pub models: []ModelInfo, // the ghost state the trait declares
