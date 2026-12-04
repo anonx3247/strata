@@ -2581,7 +2581,7 @@ fn member_arguments(
 }
 
 /// A function's type, its type parameters replaced by `arguments`.
-fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
+pub fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
   mut parameters: []FunctionParameter = []
   for parameter in info.parameters {
     mut parameters.push(
