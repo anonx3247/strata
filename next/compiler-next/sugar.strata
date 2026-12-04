@@ -954,6 +954,123 @@ pub fn compound_assignment(
   }
 }
 
+/// A sugar whose core form is an expression, one for each pair of a builder
+/// and its reader.
+pub type Sugar =
+  | PropagatedError
+  | PropagatedNone
+  | HandledNoneSugar
+  | HandledErrorSugar
+  | NotEqual
+  | OptionTypeSugar
+  | ListTypeSugar
+  | ResultTypeSugar
+
+/// A sugar whose core form is a statement.
+pub type StatementSugar =
+  | CompoundAssignment
+  | EndlessLoop
+
+/// What a sugar's builder makes of what its reader reads in an expression;
+/// None when the expression does not read as that sugar.
+pub fn rebuilt(form: Sugar, written: WrittenExpression) -> WrittenExpression? {
+  match form {
+    PropagatedError => match read_propagate_error(written) {
+      Some(subject) => propagate_error(position: written.position, subject),
+      None => None,
+    },
+    PropagatedNone => match read_propagate_none(written) {
+      Some(subject) => propagate_none(position: written.position, subject),
+      None => None,
+    },
+    HandledNoneSugar => match read_handle_none(written) {
+      Some(parts) => handle_none(
+        position: written.position,
+        subject: parts.subject,
+        fallback: parts.fallback,
+      ),
+      None => None,
+    },
+    HandledErrorSugar => match read_handle_error(written) {
+      Some(parts) => handle_error(
+        position: written.position,
+        subject: parts.subject,
+        binder: parts.binder,
+        fallback: parts.fallback,
+      ),
+      None => None,
+    },
+    NotEqual => match read_not_equal(written) {
+      Some(sides) => not_equal(
+        position: written.position,
+        left: sides.left,
+        right: sides.right,
+      ),
+      None => None,
+    },
+    OptionTypeSugar => match read_option_type(written) {
+      Some(inner) => option_type(position: written.position, inner),
+      None => None,
+    },
+    ListTypeSugar => match read_list_type(written) {
+      Some(inner) => list_type(position: written.position, inner),
+      None => None,
+    },
+    ResultTypeSugar => match read_result_type(written) {
+      Some(sides) => result_type(
+        position: written.position,
+        value: sides.left,
+        error: sides.right,
+      ),
+      None => None,
+    },
+  }
+}
+
+/// What a statement sugar's builder makes of what its reader reads in a
+/// statement; None when the statement does not read as that sugar.
+pub fn rebuilt_statement(
+  form: StatementSugar,
+  written: WrittenStatementForm,
+) -> WrittenStatementForm? {
+  match form {
+    CompoundAssignment => match read_compound_assignment(written) {
+      Some(parts) => compound_assignment(
+        marked: parts.marked,
+        place: parts.place,
+        applied: parts.applied,
+        value: parts.value,
+      ),
+      None => None,
+    },
+    EndlessLoop => match read_endless_loop(written) {
+      Some(body) => match written {
+        WrittenWhile { condition, .. } => endless_loop(
+          position: condition.position,
+          body,
+        ),
+        _ => None,
+      },
+      None => None,
+    },
+  }
+}
+
+/// SPEC.md 2.11 `sugar_pairs`: each sugar's builder and reader are inverse:
+/// an expression that reads as a sugar is what the builder makes of its parts.
+law sugar_pairs(form: Sugar, written: WrittenExpression)
+  holds match rebuilt(form, written) {
+    Some(again) => again == written,
+    None => true,
+  }
+
+/// SPEC.md 2.11 `sugar_pairs`, for the sugars that are statements.
+law statement_sugar_pairs(form: StatementSugar, written: WrittenStatementForm)
+  holds match rebuilt_statement(form, written) {
+    Some(again) => again == written,
+    None => true,
+  }
+
 /// SPEC.md 2.11 `sugar_pairs` for `x!`: reading what `propagate_error` built gives its parts back.
 law propagate_error_reads_back(position: Int, subject: WrittenExpression)
   holds read_propagate_error(propagate_error(position, subject))
