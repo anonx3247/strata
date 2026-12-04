@@ -117,9 +117,6 @@ Per package or module, like SPARK's levels: default (unproven checks run, a brok
 ### Two solvers, each for its strengths
 Z3 and cvc5 are both wired in. A query could go to cvc5 when it holds strings or large Unicode regex classes, to Z3 otherwise, or to both with the first definite answer taken. This pairs with full-Unicode regex proofs, which Z3 can't decide. (user, 2026-11-20)
 
-### Cost of a function
-A function can terminate and still take exponential time. A cost class per function (constant, linear in a list, ...) would also let `build` flag a contract that walks the whole data through a helper, not only through `all`, `map` and the like. Nothing is designed. (user, 2026-11-20)
-
 ### Verification fast enough to run with every check
 Two tiers: a fast pass next to the type check with a small budget per query, then a slow pass in the background with full limits and fuzzing. A long-running verification server would keep the tree, the call graph and the verdicts, and re-verify on each change. Open: what an agent sees while the slow pass runs, and whether `edit` waits for the fast pass. (user, 2026-11-20)
 
@@ -244,9 +241,6 @@ Store the program desugared and let only the printer put sugar back. Fewer node 
 ### Codegen through LLVM's builder
 Codegen writes IR text that is then read back. Calling the builder from codegen's emit sites, with operands as handles, would save the string building (about 0.3 s on compiler/). (Claude, 2026-11-24)
 
-### Fully in-place functions
-After Koka's `fip`: a marked function is checked to run without allocating, each constructor reusing memory an input gave up. Then no counting in hot loops and bounded memory, as properties the checker or `verify` proves. (user, 2026-11-21)
-
 ### Less counting
 Ideas not built: values of types whose values are all constants (enums) as immortal; a dict lookup that returns a borrowed slot instead of an `Option`; arenas for decoding and compile-time values; string interpolation as one runtime call; tracking fields in the static uniqueness analysis; moving a variable at its last use (needs liveness). (Claude, 2026-11-24)
 
@@ -353,6 +347,14 @@ fn start_cache(s: Scope) -> Cache {
 - **Read-mostly state** (configuration, route tables, a game world's static map): the owner publishes frozen snapshots on a watch channel (it keeps only the latest value); readers take the current snapshot and read it without counting or copying.
 - **std could give the generic form**: `actor(initial, (state, request) -> state)` returning a handle, with `ask` for requests that reply, so most programs write only the state type and the update.
 - Cost: one message hop per access on the green scheduler; batched requests or snapshots where that is too much. (user asked for the sketch, 2026-11-27; REBUILD.md L3)
+### Proofs about allocation and copies (user, 2026-12-04; replaces "Cost of a function" and "Fully in-place functions")
+Facts about memory a function uses, proven, in three levels from cheapest:
+1. **No allocation** (`noalloc`; Koka's `fip` its strict form, constructors reusing what an input gave up). A fact about the counted MIR: no allocating instruction, every callee `noalloc`. Checked statically on the MIR stage types (no solver, no run-time cost); a failure names the instruction and its source line.
+2. **No copies** (`inplace`): every `Unique` in the function is proven held once, so no copy happens at run time. Needs the static held-once proof that `update_in_place` wants; a failure names the value held twice.
+3. **Bounds:** a contract over a ghost count of bytes allocated, `ensures allocated <= 2 * len(xs) + 64`, with sizes from the MIR's layouts; loops need invariants over the count. RAML (Hoffmann's automatic amortized resource analysis) shows bounds polynomial in input sizes can often be inferred; time bounds ("cost of a function": terminating but exponential) the same way, counting steps.
+- Prior art: Koka `fip`/`fbip`; RAML; Liquid Haskell's amortized complexity; time and space credits in Iris and CFML; SPARK and Ada's `No_Allocators`; Zig's explicit allocators. Rust, Lean, Dafny, Verus and F* prove nothing about allocation.
+- These are facts about compiled code, so they hold for one compiler (stamped like any proof). Until §10's compact layouts land (every record and `Some(x)` is a heap block today), little passes level 1.
+
 ## Tools
 
 ### Structure-aware views and automatic generalization (user, 2026-12-01)
