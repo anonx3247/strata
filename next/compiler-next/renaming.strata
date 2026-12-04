@@ -96,6 +96,9 @@ pub fn rename(
       [f"{file.file}: not in canonical form: `next fix {folder}` reprints it" for file in current.reprinted],
     )
   }
+  if current.conflicts.len() > 0 {
+    return Err(current.conflicts)
+  }
   files := current.loaded.files
   parts := selector.split(".")
   old_ := parts.get(parts.len() - 1) or ""

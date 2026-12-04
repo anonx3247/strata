@@ -1,0 +1,80 @@
+//! The conflicts git left in a module's text (SPEC.md 4.9): where each
+//! is, and each side's lines, for `check` to list and `run`, `build` and
+//! `test` to refuse.
+
+use token.ConflictToken
+use lex.{lex, line_column}
+
+/// A conflict in a text: the line of its first marker, and the text of
+/// each side.
+pub type ConflictPlace = { pub line: Int, pub ours: String, pub theirs: String }
+
+/// The conflicts of a text, in order; none for a text the lexer refuses.
+pub fn conflicts_in(_text: String) -> []ConflictPlace {
+  tokens := lex(_text) except { return [] }
+  mut places: []ConflictPlace = []
+  mut start := -1
+  mut ours_end := -1
+  mut theirs_start := -1
+  for token in tokens {
+    match token.kind {
+      ConflictToken(marker) => {
+        if marker == "<<<<<<<" {
+          start = token.position
+          ours_end = -1
+          theirs_start = -1
+        } else if marker == "|||||||" && start >= 0 && ours_end < 0 {
+          ours_end = token.position
+        } else if marker == "=======" && start >= 0 {
+          if ours_end < 0 {
+            ours_end = token.position
+          }
+          theirs_start = after_line(text: _text, position: token.position)
+        } else if marker == ">>>>>>>" && start >= 0 && theirs_start >= 0 {
+          mut places.push(
+            ConflictPlace {
+              line: line_column(text: _text, position: start).line,
+              ours: _text.slice(
+                from: after_line(text: _text, position: start),
+                to: ours_end,
+              ),
+              theirs: _text.slice(from: theirs_start, to: token.position),
+            },
+          )
+          start = -1
+        }
+      },
+      _ => (),
+    }
+  }
+  places
+}
+
+/// Where the line after the one holding `position` starts.
+fn after_line(text: String, position: Int) -> Int {
+  mut end := position
+  while end < text.byte_len() && Int(text.byte_at(end)) != 10 {
+    end += 1
+  }
+  (end + 1).min(text.byte_len())
+}
+
+/// A conflict as `check` lists it: its place, then each side's lines.
+pub fn conflict_lines(file: String, place: ConflictPlace) -> String {
+  f"{file}:{place.line}:1: a conflict; an edit that keeps one side resolves it\n  ours:"
+    + indented(place.ours)
+    + "\n"
+    + "  theirs:"
+    + indented(place.theirs)
+}
+
+/// Each line of a text four columns in.
+fn indented(_text: String) -> String {
+  mut lines := ""
+  for line in _text.split("\n") {
+    if line != "" {
+      lines += "\n    " + line
+    }
+  }
+  lines
+}
