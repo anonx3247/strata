@@ -15,6 +15,7 @@ use run_model.{
   ScopeId,
   RaceId,
   CallId,
+  Block,
   Lock,
   ChannelLock,
   RunLock,
@@ -27,6 +28,7 @@ use run_model.{
   losers,
   body_start,
   carrier_at,
+  counting_carrier,
   placed_carrier,
   carriers_of,
   placed_own_thread,
@@ -192,3 +194,8 @@ law blocking_frees_carrier(run: Run, call: CallId, at: Time)
     && !placed_own_thread(run, task: task_of(run, call))
     && during(run, call, at)
   holds parked(run, task: task_of(run, call), at)
+
+/// No object is counted by two carriers: a block is counted by its task, which stays on one carrier, and a value that crosses is copied.
+law one_counter(run: Run, counted: Block, first, second: Time)
+  holds counting_carrier(run, block: counted, at: first)
+    == counting_carrier(run, block: counted, at: second)

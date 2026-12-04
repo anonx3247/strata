@@ -770,3 +770,48 @@ impl[I: Integer, T] Index[I, T] for []T {
     mut self.put(index: key.to_int(), item: value)
   }
 }
+
+/// SPEC.md 8.4 `append_associative`: appending is associative.
+law append_associative[T](a, b, c: []T)
+  holds a + b + c == a + (b + c)
+
+/// SPEC.md 12.13 `sorted_permutes`: sorting keeps every element, and only those.
+law sorted_permutes[T: Ord](xs: []T)
+  holds xs.sorted().len() == xs.len()
+    && xs.all(
+      x -> xs.sorted().filter(y -> y == x).len() == xs.filter(y -> y == x).len(),
+    )
+
+/// SPEC.md 12.13 `append_len`: concatenation keeps lengths.
+law append_len[T](a, b: []T)
+  holds (a + b).len() == a.len() + b.len()
+
+/// SPEC.md 12.13 `map_append`: mapping distributes over concatenation.
+law map_append[T, U](a, b: []T, f: (T) -> U)
+  holds (a + b).map(f) == a.map(f) + b.map(f)
+
+/// SPEC.md 12.13 `insert_then_get`: a dict holds what was inserted, and nothing else changed.
+law insert_then_get[K: Hash, V](d: Dict[K, V], k, other: K, v: V)
+  holds d.inserted(key: k, value: v).get(other)
+    == if other == k {
+      Some(v)
+    } else {
+      d.get(other)
+    }
+
+/// SPEC.md 12.13 `range_len`: a range has as many elements as its bounds say.
+law range_len(a, b: Int)
+  requires a <= b
+  holds (a..b).len() == b - a
+
+/// SPEC.md 12.6, 7.2: a dict's items come in an order that depends on its contents alone: two equal dicts give the same keys, values and items.
+law equal_dicts_same_order[K: Hash, V](a, b: Dict[K, V])
+  requires a == b
+  holds a.keys() == b.keys()
+    && a.values() == b.values()
+    && a.items() == b.items()
+
+/// SPEC.md 12.6, 7.2: two equal sets give their values in the same order.
+law equal_sets_same_order[T: Hash](a, b: Set[T])
+  requires a == b
+  holds a.to_list() == b.to_list()
