@@ -21,6 +21,10 @@ use command_line.{
 }
 use command_edit.{say_problems, json_text}
 use files.task_stack
+use mir.{Program, Routine}
+use lower.lower_program
+use passes.{pass_names, program_after}
+use mir_text.program_text
 
 /// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`.
 fn build_through_llvm(
@@ -96,9 +100,70 @@ fn build_through_llvm(
   }
 }
 
+/// `next dump FOLDER [WORDS] --mir [--after PASS]`: the program's mid-level
+/// IR as text, after the pass named (after the last one when none is): the
+/// routines whose names hold `WORDS`, to the file `-o` names or printed.
+fn dump_mir(
+  options: Options,
+  loaded: LoadedProgram,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
+  names := pass_names()
+  pass := options.values.get("--after") or { names.last() or "translate" }
+  if !names.contains(pass) {
+    return mistaken(
+      messages: [
+        "next: no pass `"
+          + pass
+          + "`: the passes are "
+          + join(parts: names, separator: ", "),
+      ],
+      cap console,
+    )
+  }
+  left_out: Set[String] = if options.flags.contains("--no-verify") {
+    Set {}
+  } else {
+    proven_checks(packages: loaded.packages, files: loaded.files, cap disk)
+  }
+  translated := match lower_program(packages: loaded.packages, left_out) {
+    Ok(found) => found,
+    Err(problems) => {
+      mut messages: []String = []
+      for problem in problems {
+        mut messages.push(
+          join(parts: problem.module.path, separator: ".")
+            + ": "
+            + problem.message,
+        )
+      }
+      return not_built(options, messages, cap console)
+    },
+  }
+  reached := program_after(translated, pass)
+  mut kept: []Routine = []
+  for function in reached.functions {
+    if function.name.contains(options.filter) {
+      mut kept.push(function)
+    }
+  }
+  text := program_text(Program { ...reached, functions: kept })
+  match options.output {
+    Some(path) => match disk.write(path, text) {
+      Ok(_) => 0,
+      Err(problem) => failed(messages: [problem.message], cap console),
+    },
+    None => {
+      print_lines(output: text, cap console)
+      0
+    },
+  }
+}
+
 /// `next build|run|dump FOLDER`: the program built through LLVM; `run` runs
 /// it then, and exits with its code; `dump` writes the stored packages as
-/// debug text.
+/// debug text, or the mid-level IR with `--mir`.
 pub fn command(
   options: Options,
   cap console: Console,
@@ -109,6 +174,9 @@ pub fn command(
     return not_built(options, messages, cap console)
   }
   if options.command == "dump" {
+    if options.flags.contains("--mir") {
+      return dump_mir(options, loaded, cap console, cap disk)
+    }
     return match disk.write(
       path: options.output or "stored.txt",
       text: loaded.packages.debug(),
