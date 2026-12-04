@@ -510,7 +510,7 @@ fn filled(made: Constructor, given: Dict[String, String]) -> String? {
         }
         position := start_of(text: made.body, tokens, index)
         out += made.body.slice(from: copied, to: position)
-        if field_starts && (next == "," || next == "}") {
+        if field_starts && (next == "," || next == "}") && value != parameter {
           out += parameter + ": " + value
         } else {
           out += value

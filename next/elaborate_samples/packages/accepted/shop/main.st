@@ -2,12 +2,12 @@
 
 use core.interim.{print_line}
 
-use money.amounts.{amount, added}
+use money.amounts.{Amount, added}
 
 use tax.rates
 
 fn main() {
-  price := amount(1000)
+  price := Amount { cents: 1000 }
   total := added(price, rates.tax_on(price))
   print_line(f"{total.cents}")
 }
