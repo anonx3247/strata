@@ -1,5 +1,7 @@
 //! A trait of the program: a default method that calls another method of the trait, impls that keep it or replace it, an impl for a generic type, methods called through a bound.
 
+use std.io.Console
+
 trait Shape {
   fn area(self) -> Int
   fn describe(self, _prefix: String) -> String {
@@ -54,12 +56,12 @@ fn smaller[T: Ord](left, right: T) -> T {
   }
 }
 
-fn main() {
-  print_line(f"{Circle { radius: 1 }.area() + Circle { radius: 2 }.area()}")
-  print_line(Circle { radius: 2 }.describe("shape"))
-  print_line(Square { side: 3 }.describe("shape"))
-  print_line(Stack { items: [1, 2, 3] }.describe("shape"))
-  print_line(f"{total([Circle { radius: 1 }, Circle { radius: 2 }])}")
-  print_line(told(Square { side: 3 }))
-  print_line(f"{smaller(left: 4, right: 3)} {smaller(left: "a", right: "b")}")
+fn main(cap console: Console) {
+  console.print(f"{Circle { radius: 1 }.area() + Circle { radius: 2 }.area()}")
+  console.print(Circle { radius: 2 }.describe("shape"))
+  console.print(Square { side: 3 }.describe("shape"))
+  console.print(Stack { items: [1, 2, 3] }.describe("shape"))
+  console.print(f"{total([Circle { radius: 1 }, Circle { radius: 2 }])}")
+  console.print(told(Square { side: 3 }))
+  console.print(f"{smaller(left: 4, right: 3)} {smaller(left: "a", right: "b")}")
 }

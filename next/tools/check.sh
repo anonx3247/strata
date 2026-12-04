@@ -98,11 +98,12 @@ constructors() {
 }
 
 # `next verify` on a copy of the fuzz example: its lines, the traces of the
-# failed cases left out, are those of expected.txt, and it exits with 1.
+# failed cases left out, are those of expected.txt (a failed check refuted, a
+# case stopped at its one second), and it exits with 1.
 fuzzed() {
   local out="$root/next/target/fuzz"
   rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fuzz/cases" "$out/cases" || return 1
-  run 3000 300 "$next" verify "$out/cases" --core "$core" --std "$std" --runtime "$runtime" --seed 7 --runs 50 > "$out/all.txt" 2>&1
+  run 3000 300 "$next" verify "$out/cases" --core "$core" --std "$std" --runtime "$runtime" --seed 7 --runs 50 --case-seconds 1 > "$out/all.txt" 2>&1
   [ $? = 1 ] || { echo "verify did not exit with 1"; return 1; }
   grep -v '^  ' "$out/all.txt" > "$out/fuzzed.txt"
   diff -u "$root/next/examples/fuzz/cases/expected.txt" "$out/fuzzed.txt" || return 1
