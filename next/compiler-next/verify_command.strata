@@ -96,7 +96,8 @@ use obligation_walk.{
   code_hash_of,
   current_hash,
   trust_stored_hashes,
-  static_callees,
+  calls_of,
+  trait_method_calls,
 }
 use store.PackageFiles
 use fuzz_run.{Target, RanClean, CaseFailed, fuzz, sealed_functions}
@@ -203,7 +204,7 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
   lines
 }
 
-/// Whether a function ends, and every function its body calls by name: each of its termination lines is proven, and none of its calls leads back to a function being asked about. A function with no body (an extern, a primitive) ends. What is found is kept in `ends`.
+/// Whether a function ends, and everything it calls: each of its termination lines is proven (one is stated, and never proven, where a callee cannot be known), and none of its calls leads back to a function being asked about. A trait method ends when each impl's method of its name does, and its default body has no loop and calls only what ends. A function with no body (an extern, a primitive) ends. What is found is kept in `ends`.
 fn ends_wholly(
   mut walk: Walk,
   mut ends: Dict[String, Bool],
@@ -219,21 +220,36 @@ fn ends_wholly(
   if asking.contains(key) {
     return false
   }
-  placed := walk.places.get(key) or { return true }
-  walk_function(mut walk, placed)
-  mut scratch := empty_cache(prover_version())
-  measured: []Stated = walk.stated.filter(stated -> stated.kind == Terminates)
-  own_lines := verify_stated(
-    settings,
-    terms: mut walk.logic.terms,
-    cache: mut scratch,
-    stated: measured,
-    callees_end: true,
-    cap process,
-  )
-  mut whole := ends_by_its_lines(own_lines)
+  mut whole := true
+  mut callees: []String = []
+  match walk.places.get(key) {
+    Some(placed) => {
+      walk_function(mut walk, placed)
+      mut scratch := empty_cache(prover_version())
+      measured: []Stated = walk.stated.filter(
+        stated -> stated.kind == Terminates,
+      )
+      own_lines := verify_stated(
+        settings,
+        terms: mut walk.logic.terms,
+        cache: mut scratch,
+        stated: measured,
+        callees_end: true,
+        cap process,
+      )
+      whole = ends_by_its_lines(own_lines)
+      callees = calls_of(mut walk, placed).named
+    },
+    None => match trait_method_calls(mut walk, key) {
+      Some(stood_for) => {
+        whole = stood_for.unknown is None
+        callees = stood_for.named
+      },
+      None => return true,
+    },
+  }
   mut asking.push(key)
-  for callee in static_callees(placed) {
+  for callee in callees {
     if whole
       && callee != key
       && !ends_wholly(
@@ -395,7 +411,7 @@ pub fn verify_packages(
     }
     mut callees_end := true
     if wanted {
-      for callee in static_callees(placed) {
+      for callee in calls_of(mut walk, placed).named {
         mut asking := [own_key]
         if callee != own_key
           && !ends_wholly(

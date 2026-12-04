@@ -44,6 +44,59 @@ pub fn fourfold(n: Int) -> Int
   doubled(n: doubled(n))
 }
 
+/// What a function gives for one, the function held in a local.
+pub fn through_a_value(n: Int) -> Int
+  ensures it == 0 {
+  held := spin
+  held(n)
+}
+
+/// What a function gives for a number.
+pub fn applied(f: (Int) -> Int, n: Int) -> Int {
+  f(n)
+}
+
+/// Twice a number, by a lambda given to `applied`.
+pub fn applies_a_lambda(n: Int) -> Int
+  ensures it == n + n {
+  applied(f: x -> x + x, n)
+}
+
+/// Zero, by `spin` given to `applied`.
+pub fn applies_spin(n: Int) -> Int
+  ensures it == 0 {
+  applied(f: spin, n)
+}
+
+/// A thing with a size.
+pub trait Sized {
+  fn size(self) -> Int
+}
+
+/// A size found at once.
+pub type Plain = { held: Int }
+
+/// A size found by a loop with no measure.
+pub type Slow = { held: Int }
+
+impl Sized for Plain {
+  fn size(self) -> Int {
+    self.held
+  }
+}
+
+impl Sized for Slow {
+  fn size(self) -> Int {
+    spin(self.held)
+  }
+}
+
+/// The size of anything with one: `Slow`'s impl is not known to end.
+pub fn size_of[T: Sized](thing: T) -> Int
+  ensures it == thing.size() {
+  thing.size()
+}
+
 law absurd(n: Int)
   holds loops(n) == 0 && 1 == 2
 
