@@ -1505,7 +1505,9 @@ fn show_value(mut l: Lowering, mut f: Frame, subject: Expression) -> Int {
     operation: FunctionAddress { function: show },
   )
   none := constant(b: mut f.builder, value: 0)
-  make_block(mut l, mut f, tag: 0, values: [address, none, none])
+  made := make_block(mut l, mut f, tag: 0, values: [address, none, none])
+  set_kind(b: mut f.builder, value: made, kind: closure_kind(mut l))
+  made
 }
 
 /// The `Debug` text of one of core's collections, as its literal: core's function for it, given how to show its elements. `None` for any other type.
@@ -1562,14 +1564,12 @@ fn lower_text_instance(
   mut f := new_frame(name: instance.name, parameters: 1)
   mut f.builder.result_kind = leaf_kind(mut l)
   set_kind(b: mut f.builder, value: 0, kind: kind_of(mut l, given: subject))
-  if debug {
-    match collection_text(mut l, mut f, subject) {
-      Some(shown) => {
-        finish_frame(mut l, mut f, value: shown)
-        return return_frame(mut l, mut f)
-      },
-      None => {},
-    }
+  match collection_text(mut l, mut f, subject) {
+    Some(shown) => {
+      finish_frame(mut l, mut f, value: shown)
+      return return_frame(mut l, mut f)
+    },
+    None => {},
   }
   empty := text_address(mut l, mut f, text: "")
   total := kept(mut f, value: empty)
