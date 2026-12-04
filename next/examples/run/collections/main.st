@@ -62,5 +62,7 @@ fn main() {
   )
   pair := (3, "three")
   print_line(f"{pair.0} is {pair.1}")
+  shown: Set[String] = Set { "x" }
+  print_line(f"{row} {counts} {shown} {[("a", 1)]}")
   print_line("tab\there, quote \" and \\ done".uppercase())
 }

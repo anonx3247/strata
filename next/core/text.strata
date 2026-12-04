@@ -441,8 +441,14 @@ fn is_space(_byte: s64) -> Bool {
   _byte == 32 || _byte == 9 || _byte == 10 || _byte == 13
 }
 
-/// `text` with each byte from `low` to `high` moved by `shift`.
-fn shifted(text: String, low, high, shift: s64) -> String {
+/// `text` with each byte from `low` to `high` moved by `shift`. The bytes moved stay bytes.
+fn shifted(
+  text: String,
+  low: s64 where 0 <= it,
+  high: s64 where it <= 255,
+  shift: s64,
+) -> String
+  requires 0 <= low + shift && high + shift <= 255 {
   count := length_of(text)
   copy := runtime_text_new(count)
   mut at: s64 = 0

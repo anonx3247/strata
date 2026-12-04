@@ -3036,6 +3036,20 @@ fn apply(
           state,
           name: base_name,
         ) is Some(_)) {
+          mut generic_index := 0
+          for generic in state.generics {
+            if generic.name == base_name {
+              return static_call(
+                mut state,
+                position,
+                declared: TypeGeneric { index: generic_index },
+                name,
+                call_mark,
+                arguments,
+              )
+            }
+            generic_index += 1
+          }
           match find_global(mut state, name: base_name) {
             Some(entry) => {
               if entry.kind == TraitEntry {
@@ -6115,9 +6129,9 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
     WrittenSimplify { laws, once_ } => {
       mut stored_laws: []Expression = []
       for used in laws {
-        mut stored_laws.push(
-          infer(mut state, written: used, expected: None).expression,
-        )
+        named := infer(mut state, written: used, expected: None)
+        close_unknowns(mut state, declared: named.type_)
+        mut stored_laws.push(named.expression)
       }
       Simplify { laws: stored_laws, once_ }
     },

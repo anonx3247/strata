@@ -6,10 +6,11 @@
 
 use std.fs.Files
 use std.process.Process
-use tree.ModulePath
+use tree.{ModulePath, Key}
 use files.{SourceModule, package_name}
 use file_layout.{StoredModule, EntryHashes}
-use encode.{encode_module, preamble_length}
+use encode.{encode_module_with, preamble_length}
+use hashes.module_hashes
 use decode.read_file_once
 use text_hash.text_digest
 
@@ -215,7 +216,29 @@ pub fn write_cache(
   digest: []Int,
   cap disk: Files,
 ) -> () ! String {
-  encoded := encode_module(stored) except problem {
+  write_cache_with(
+    root,
+    file,
+    stored,
+    hashes: module_hashes(
+      own: stored.path,
+      definitions: stored.module.definitions,
+    ),
+    digest,
+    cap disk,
+  )
+}
+
+/// Writes a module's cache file with the given hashes in its entries, one
+/// pair per definition.
+pub fn write_cache_with(
+  root, file: String,
+  stored: StoredModule,
+  hashes: []EntryHashes,
+  digest: []Int,
+  cap disk: Files,
+) -> () ! String {
+  encoded := encode_module_with(stored, hashes) except problem {
     return join(parts: stored.path.path, separator: ".")
       + ": "
       + problem.message
@@ -238,6 +261,106 @@ pub fn write_cache(
   place := cache_file(root, file)
   make_folders_of(file: place, cap disk)!
   match disk.write_bytes(path: place + ".new", contents: content) {
+    Ok(_) => (),
+    Err(problem) => return place + ".new: " + problem.message,
+  }
+  renamed(from: place + ".new", to: place, cap disk)
+}
+
+/// A module whose check relied on the body of a definition (SPEC.md 4.7:
+/// an `unfold`, a `comptime` evaluation), and that definition's key.
+pub type BodyUse = { pub user: ModulePath, pub key: Key }
+
+/// Where the cache lists every use of a body in the package in `folder`.
+fn body_uses_file(_folder: String) -> String {
+  _folder + "/.strata/cache/body-uses"
+}
+
+/// The uses of bodies a module's checks hold.
+pub fn body_uses_of(_stored: StoredModule) -> []BodyUse {
+  mut uses: []BodyUse = []
+  for check in _stored.checks {
+    for dependency in check.dependencies {
+      if dependency.on_body {
+        mut uses.push(BodyUse { user: _stored.path, key: dependency.key })
+      }
+    }
+  }
+  uses
+}
+
+/// The uses of bodies the cache of the package in `folder` lists; none
+/// when the list is not there or is not read.
+pub fn read_body_uses(folder: String, cap disk: Files) -> ([]BodyUse)? {
+  text := disk.read(body_uses_file(folder)) except { return None }
+  mut uses: []BodyUse = []
+  for line in text.split("\n") {
+    if line == "" {
+      continue
+    }
+    parts := line.split(" ")
+    if parts.len() != 5 {
+      return None
+    }
+    id := (parts.get(4) or "").parse_int()?
+    mut uses.push(
+      BodyUse {
+        user: ModulePath {
+          package: parts.get(0) or "",
+          path: dotted_parts(parts.get(1) or ""),
+        },
+        key: Key {
+          module: ModulePath {
+            package: parts.get(2) or "",
+            path: dotted_parts(parts.get(3) or ""),
+          },
+          id,
+        },
+      },
+    )
+  }
+  uses
+}
+
+/// The names of a dotted path; none for `-`, which stands for no name.
+fn dotted_parts(_text: String) -> []String {
+  if _text == "-" {
+    []
+  } else {
+    _text.split(".")
+  }
+}
+
+/// A path's names dotted, `-` for none.
+fn dotted_path(_parts: []String) -> String {
+  if _parts.len() == 0 {
+    "-"
+  } else {
+    join(parts: _parts, separator: ".")
+  }
+}
+
+/// Writes the list of the uses of bodies in the package in `folder`, whole
+/// beside its place, then renamed.
+pub fn write_body_uses(
+  folder: String,
+  uses: []BodyUse,
+  cap disk: Files,
+) -> () ! String {
+  mut text := ""
+  for use_ in uses {
+    text += use_.user.package
+      + " "
+      + dotted_path(use_.user.path)
+      + " "
+      + use_.key.module.package
+      + " "
+      + dotted_path(use_.key.module.path)
+      + f" {use_.key.id}\n"
+  }
+  place := body_uses_file(folder)
+  make_folders_of(file: place, cap disk)!
+  match disk.write(path: place + ".new", text) {
     Ok(_) => (),
     Err(problem) => return place + ".new: " + problem.message,
   }

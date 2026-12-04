@@ -252,6 +252,7 @@ static word spin_forever(word c) {
     CHECK();
     __atomic_add_fetch(&spun, 1, __ATOMIC_RELAXED);
   }
+  return 0;
 }
 
 static word wait_forever(word c) {

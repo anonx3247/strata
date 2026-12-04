@@ -21,6 +21,8 @@
 #                printer and binary round trips over the samples). The
 #                tests that fail must be those of the package's
 #                known-failures.txt, no more and no fewer.
+#                A plain test's tasks run in the order a seed gives: the
+#                example `seeded` under six seeds, each twice.
 #   storage      text is the source: five edits of one module at once,
 #                none lost; a file out of canonical form is refused by
 #                `check`, reprinted by `fix` and by `build`; two branches of
@@ -206,6 +208,26 @@ tests() {
   fi
 }
 
+# The example `seeded`, whose one test passes or fails by the order of two
+# tasks: a seed run twice gives one verdict, some seed of 1 to 6 passes and
+# some fails, and a failed run names its seed.
+seeds() {
+  local folder="$root/next/examples/run/seeded" seed first second passed=0 refused=0
+  mkdir -p "$folder/.next"
+  for seed in 1 2 3 4 5 6; do
+    first=$(cd "$folder" && "$next" test . --seed $seed --core "$core" --std "$std" --runtime "$runtime" 2>&1)
+    second=$(cd "$folder" && "$next" test . --seed $seed --core "$core" --std "$std" --runtime "$runtime" 2>&1)
+    [ "$first" = "$second" ] || { echo "seed $seed gives two outputs:"; echo "$first"; echo "$second"; return 1; }
+    case "$first" in
+      "ok "*) passed=1 ;;
+      "failed "*) refused=1
+        echo "$first" | grep -qF "the seed is $seed: \`--seed $seed\` replays this order" || { echo "the failed run of seed $seed does not name it:"; echo "$first"; return 1; } ;;
+      *) echo "seed $seed: $first"; return 1 ;;
+    esac
+  done
+  [ $passed = 1 ] && [ $refused = 1 ] || { echo "the seeds 1 to 6 give one order only (passed: $passed, failed: $refused)"; return 1; }
+}
+
 # Five edits of one module at once: the lock makes them one after the other,
 # so the module holds what each added.
 two_edits() {
@@ -336,6 +358,7 @@ for part in $parts; do
         folder=$(dirname "$expected")
         step "test the example $(basename "$folder")" tests "$folder" "$expected"
       done
+      step "a seed gives one order of tasks" seeds
       step "test compiler-next" tests "$root/next/compiler-next" ;;
     integration)
       integration=1
