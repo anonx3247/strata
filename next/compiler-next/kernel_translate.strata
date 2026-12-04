@@ -189,6 +189,10 @@ pub type Translator = {
   taken: Dict[String, []Bool],
   /// The `Bool`-valued equality of each type it was asked at: the type's text, and the library name of the function.
   sames: Dict[String, String],
+  /// The definitions read for what is being translated now.
+  reading: []Key,
+  /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
+  read_for: Dict[String, []Key],
 }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
@@ -319,11 +323,54 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     outside: Dict {},
     taken: Dict {},
     sames: Dict {},
+    reading: [],
+    read_for: Dict {},
   }
 }
 
 fn qualified(t: Translator, key: Key) -> String {
   module_text(key.module) + "." + name_of(index: t.index, key)
+}
+
+/// Records that the definition `key` is read for what is being translated now.
+fn note_read(mut t: Translator, key: Key) {
+  if !t.reading.contains(key) {
+    mut t.reading.push(key)
+  }
+}
+
+/// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
+fn begin_reading(mut t: Translator) -> []Key {
+  outer := t.reading
+  mut t.reading = []
+  outer
+}
+
+/// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
+fn end_reading(mut t: Translator, item: String, outer: []Key, made: Bool) {
+  mine := t.reading
+  if made && !t.read_for.contains(item) {
+    mut t.read_for.insert(key: item, value: mine)
+    if item.starts_with("type:") {
+      for other in t.types.keys() {
+        if !t.read_for.contains("type:" + other) {
+          mut t.read_for.insert(key: "type:" + other, value: mine)
+        }
+      }
+    }
+  }
+  mut joined := outer
+  for key in mine + (t.read_for.get(item) or []) {
+    if !joined.contains(key) {
+      mut joined.push(key)
+    }
+  }
+  mut t.reading = joined
+}
+
+/// The definitions the kernel read to prove the law `key`: the law, and every function, type, trait, impl and law its statement and proof reach. Empty for a law not proven here.
+pub fn read_for_law(t: Translator, key: Key) -> []Key {
+  t.read_for.get("law:" + key_text(key)) or []
 }
 
 fn top_definition(t: Translator, key: Key) -> (Module, Definition)? {
@@ -389,6 +436,14 @@ fn machine_range(_name: String) -> (Int, Int)? {
 
 /// The kernel type a named type stands for, made on the way when it is new. A type that can't be made is a type about which nothing is known.
 fn named_type(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
+  outer := begin_reading(mut t)
+  note_read(mut t, key)
+  result := named_type_read(mut t, key)
+  end_reading(mut t, item: "type:" + key_text(key), outer, made: result is Ok)
+  result
+}
+
+fn named_type_read(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
   match named_type_made(mut t, key) {
     Ok(term) => term,
     Err(error) => {
@@ -3336,6 +3391,18 @@ fn arms_of(
 
 /// The library name of a function, defined in the kernel on the way when it is new: a function that doesn't call itself as its body, one that calls itself through the recursor of the parameter its body matches.
 fn function_added(mut t: Translator, key: Key) -> String ! ProofError {
+  outer := begin_reading(mut t)
+  result := function_made(mut t, key)
+  end_reading(
+    mut t,
+    item: "function:" + key_text(key),
+    outer,
+    made: result is Ok,
+  )
+  result
+}
+
+fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   text := key_text(key)
   match t.functions.get(text) {
     Some(name) => {
@@ -3358,6 +3425,7 @@ fn function_added(mut t: Translator, key: Key) -> String ! ProofError {
   module := t.index.modules.get(module_text(home.module)) or {
     return unsupported(f"`{name}`, whose module is not found,")
   }
+  note_read(mut t, key: Key { module: home.module, id: home.top.id })
   layouts := function_layouts(home.top)
   shapes := interfaces(home.top)
   if home.method >= layouts.len() || home.method >= shapes.len() {
@@ -3813,6 +3881,7 @@ fn dictionary(
   found := top_definition(t, key) or {
     return unsupported(f"the bound `{qualified(t, key)}`")
   }
+  note_read(mut t, key)
   match found.1.form {
     Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
       mut binders: [](String, NamedTerm) = []
@@ -4226,6 +4295,14 @@ fn statement_inside(
 
 /// The theorem of the law `key`: its statement from its parameters, their refinements, its bounds' dictionaries and its `requires`; its proof from its `by`, or `auto` with none. Laws its proof names are proven first.
 pub fn law_proven(mut t: Translator, key: Key) -> Theorem ! ProofError {
+  outer := begin_reading(mut t)
+  note_read(mut t, key)
+  result := law_made(mut t, key)
+  end_reading(mut t, item: "law:" + key_text(key), outer, made: result is Ok)
+  result
+}
+
+fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
   text := key_text(key)
   match t.laws.get(text) {
     Some(theorem) => {
@@ -4766,6 +4843,10 @@ fn instance(
       f"`{qualified(t, key)}` for `{target_text}`: no impl without type parameters is found",
     )
   }
+  note_read(
+    mut t,
+    key: Key { module: entry.home.module, id: entry.home.top.id },
+  )
   whole := dictionary(mut t, name: "Self", bound, with_laws)!.drop(inherited)
   every_method := dictionary(mut t, name: "Self", bound, with_laws: false)!
   methods := every_method.len() - inherited_methods
@@ -4775,6 +4856,7 @@ fn instance(
     match binder.1 {
       where position >= methods => {
         name := f"{qualified(t, key)}.{short}@{target_text}"
+        before := begin_reading(mut t)
         if !t.laws.contains(name) {
           statement := substituted(binder.1, replaced)
           mut stated_id: Id? = None
@@ -4788,17 +4870,30 @@ fn instance(
             },
             _ => {},
           }
-          steps := written_instance_proof(
+          attempt := written_instance_proof(
             mut t,
             home: entry.home,
             stated: stated_id,
             statement,
             self_name: target_text,
-          )!
-          made := proven(library: t.library, name, statement, steps)!
+          )
+          steps := attempt except error {
+            end_reading(mut t, item: "law:" + name, outer: before, made: false)
+            return error
+          }
+          made := proven(
+            library: t.library,
+            name,
+            statement,
+            steps,
+          ) except error {
+            end_reading(mut t, item: "law:" + name, outer: before, made: false)
+            return error
+          }
           mut t.library = made.0
           mut t.laws.insert(key: name, value: made.1)
         }
+        end_reading(mut t, item: "law:" + name, outer: before, made: true)
         mut theorems.push(name)
         mut arguments.push(Name(name))
       },
