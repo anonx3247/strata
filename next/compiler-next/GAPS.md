@@ -124,3 +124,4 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - `notes_agree`, `handles_are_capabilities`, `released_once`, `send_respected`, `cstrings_hold_no_nul` (11.4): foreign notes, Python and Rust handles and `CString` are not built. `versions_agree` (11.2) is the spec's example over SQLite, which std does not bind.
 - `presentation_only`, `picker_given_up` (14.7): colour, paging and pickers are not built.
 - `weak_never_keeps` (10.8): `Weak` and `Shared` (10.6) are built late.
+- `freezing_keeps_values` (10.8): freezing is the block `frozen e as name { … }`, not a function `freeze`, and a value has no `size` to ask.
