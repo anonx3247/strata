@@ -1,5 +1,7 @@
 ok      main.greets_a_mock: A mocked console prints nothing, and the function still gives its value.
 ok      main.files_do_nothing: A mocked `Files` writes nothing and says it did; it reads nothing, and says so with an error of zeros.
+ok      main.files_are_a_temporary_folder: A plain test's `Files` is a temporary folder of its own: nothing is there before, and what the test writes it reads back.
+ok      main.the_clock_is_virtual: A plain test's `Clock` is virtual: an hour's sleep takes no real time, and moves the clock an hour.
 ok      main.a_mock_written_out: `mock T` makes one in a test's body.
-3 passed, 0 failed
+5 passed, 0 failed
 exit 0
