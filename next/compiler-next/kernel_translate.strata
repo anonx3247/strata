@@ -135,24 +135,16 @@ use kernel_names.{
   with_inductive_group,
 }
 use kernel_decisions.{decision_library, at_most_value}
+use kernel_steps
 use kernel_steps.{
+  Cases,
+  MatchValue,
   Step,
   CalcLink,
   ProofArm,
   proven,
-  step_simplify,
-  step_fact,
-  step_unfold,
-  step_witness,
-  step_assume,
-  step_lemma,
-  step_calc,
   calc_link,
   step_decide,
-  step_match,
-  step_match_value,
-  step_arm,
-  step_cases,
 }
 use lower_layout.interfaces
 
@@ -192,6 +184,8 @@ pub type Translator = {
   taken: Dict[String, []Bool],
   /// The `Bool`-valued equality of each type it was asked at: the type's text, and the library name of the function.
   sames: Dict[String, String],
+  /// The library names of the types whose `==` is not the kernel's equality: a type with its own `Eq`, a type taken with no definition (a float, a dict), and every type that holds one.
+  unequal: []String,
   /// The definitions read for what is being translated now.
   reading: []Key,
   /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
@@ -326,6 +320,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     outside: Dict {},
     taken: Dict {},
     sames: Dict {},
+    unequal: [],
     reading: [],
     read_for: Dict {},
   }
@@ -333,6 +328,83 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
 
 fn qualified(t: Translator, key: Key) -> String {
   module_text(key.module) + "." + name_of(index: t.index, key)
+}
+
+/// Whether a type outside core has a written impl of core's `Eq`: its `==` is that impl, not the structural one.
+fn has_own_equality(t: Translator, key: Key) -> Bool {
+  trait_ := core_key(index: t.index, module: "ops", name: "Eq") or {
+    return false
+  }
+  for entry in t.index.impls.get(key_text(trait_)) or [] {
+    if head_key(entry.target) == Some(key)
+      && !module_text(entry.home.module).starts_with("core:") {
+      return true
+    }
+  }
+  false
+}
+
+/// Whether `==` on the type `term` is something other than the kernel's equality.
+fn equality_differs(t: Translator, term: NamedTerm) -> Bool {
+  t.unequal.any(name -> mentions(term, name))
+}
+
+/// Notes the types `names`, made from the keys `keys` with the fields `fields`, as types whose `==` is not the kernel's equality, when one has its own `Eq` or a field's type is such a type.
+fn note_equality(
+  mut t: Translator,
+  names: []String,
+  keys: []Key,
+  fields: []NamedTerm,
+) {
+  own := keys.any(key -> has_own_equality(t, key))
+  if own || fields.any(field -> equality_differs(t, term: field)) {
+    for name in names {
+      if !t.unequal.contains(name) {
+        mut t.unequal.push(name)
+      }
+    }
+  }
+}
+
+/// Records that the definition `key` is read for what is being translated now.
+fn note_read(mut t: Translator, key: Key) {
+  if !t.reading.contains(key) {
+    mut t.reading.push(key)
+  }
+}
+
+/// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
+fn begin_reading(mut t: Translator) -> []Key {
+  outer := t.reading
+  mut t.reading = []
+  outer
+}
+
+/// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
+fn end_reading(mut t: Translator, item: String, outer: []Key, made: Bool) {
+  mine := t.reading
+  if made && !t.read_for.contains(item) {
+    mut t.read_for.insert(key: item, value: mine)
+    if item.starts_with("type:") {
+      for other in t.types.keys() {
+        if !t.read_for.contains("type:" + other) {
+          mut t.read_for.insert(key: "type:" + other, value: mine)
+        }
+      }
+    }
+  }
+  mut joined := outer
+  for key in mine + (t.read_for.get(item) or []) {
+    if !joined.contains(key) {
+      mut joined.push(key)
+    }
+  }
+  mut t.reading = joined
+}
+
+/// The definitions the kernel read to prove the law `key`: the law, and every function, type, trait, impl and law its statement and proof reach. Empty for a law not proven here.
+pub fn read_for_law(t: Translator, key: Key) -> []Key {
+  t.read_for.get("law:" + key_text(key)) or []
 }
 
 fn top_definition(t: Translator, key: Key) -> (Module, Definition)? {
@@ -405,6 +477,45 @@ fn named_type(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
   result
 }
 
+fn named_type_read(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
+  match named_type_made(mut t, key) {
+    Ok(term) => term,
+    Err(error) => {
+      if error.reason.contains("refers to itself") {
+        return error
+      }
+      name := qualified(t, key)
+      mut statement := Name("Type")
+      match top_definition(t, key) {
+        Some(found) => match found.1.form {
+          TypeDefinition { type_parameters, .. } => {
+            for parameter in type_parameters {
+              statement = implies(
+                condition: Name("Type"),
+                conclusion: statement,
+              )
+            }
+          },
+          _ => {
+            return error
+          },
+        },
+        None => {
+          return error
+        },
+      }
+      library := with_declaration(library: t.library, name, statement)!
+      mut t.library = library
+      mut t.types.insert(
+        key: key_text(key),
+        value: TypeInfo { name, constructors: [] },
+      )
+      mut t.unequal.push(name)
+      Name(name)
+    },
+  }
+}
+
 fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
   name := qualified(t, key)
   if name == "core:numbers.Int" || machine_range(name) is Some(_) {
@@ -433,6 +544,7 @@ fn named_type_made(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
           key: opaque,
           value: TypeInfo { name: opaque, constructors: [] },
         )
+        mut t.unequal.push(opaque)
       }
       return Name(opaque)
     }
@@ -600,6 +712,13 @@ fn added_type_inside(
   made := constructors_of(mut t, module, key, frame, members, group: [name])!
   constructors := made.0
   infos := made.1
+  mut field_types: []NamedTerm = []
+  for constructor in constructors {
+    for field in constructor.1 {
+      mut field_types.push(field.1)
+    }
+  }
+  note_equality(mut t, names: [name], keys: [key], fields: field_types)
   library := with_inductive(
     library: t.library,
     name,
@@ -1046,6 +1165,15 @@ fn added_group_inside(
       )
     }
   }
+  mut group_fields: []NamedTerm = []
+  for member in declared {
+    for constructor in member.1 {
+      for field in constructor.1 {
+        mut group_fields.push(field.1)
+      }
+    }
+  }
+  note_equality(mut t, names, keys: members, fields: group_fields)
   library := with_inductive_group(library: t.library, members: declared)!
   mut t.library = library
   for info in infos {
@@ -1142,7 +1270,7 @@ fn tuple_info(mut t: Translator, count: Int) -> TypeInfo ! ProofError {
   info
 }
 
-/// The `Bool`-valued `==` of a type: the integers' own, or a function taken on the word of the compiler's structural equality, which decides equality (named in the basis of every theorem that uses it).
+/// The `Bool`-valued `==` of a type: the integers' own, or a function taken on the word of the oracle `structural equality` (SPEC.md 8.6), which decides equality and is named in the basis of every theorem that uses it. Refused for a type whose `==` is not core's structural one.
 fn same_at(
   mut t: Translator,
   frame: Frame,
@@ -1154,6 +1282,11 @@ fn same_at(
   }
   text := term_text(carrier) or {
     return unsupported("`==` as a value on this type")
+  }
+  if equality_differs(t, term: carrier) {
+    return unsupported(
+      f"`==` on `{text}`, whose equality is not the structural one,",
+    )
   }
   match t.sames.get(text) {
     Some(name) => {
@@ -3463,6 +3596,11 @@ fn comparison(
       frame: f,
       type_: arguments[0].value.type_ or arguments[0].value,
     )!
+    if equality_differs(t, term: carrier) {
+      return unsupported(
+        f"`==` on `{term_text(carrier) or "a type"}`, whose equality is not the structural one,",
+      )
+    }
     return equals(carrier, left: operands[0], right: operands[1])
   }
   if !is_integer(mut t, frame: f, type_: arguments[0].value.type_) {
@@ -3883,7 +4021,9 @@ fn proof_inside(
           mut chosen := false
           for candidate in found {
             if !chosen && (candidate.0 == position || candidate.0 == -1) {
-              mut ordered.push(step_arm(names: candidate.1, proof: candidate.2))
+              mut ordered.push(
+                ProofArm { names: candidate.1, proof: candidate.2 },
+              )
               chosen = true
             }
           }
@@ -3892,10 +4032,15 @@ fn proof_inside(
           }
         }
         match matched_value {
-          Some(one) => Ok([step_match_value(subject: one, arms: ordered)]),
+          Some(one) => Ok([MatchValue { subject: one, arms: ordered }]),
           None => match subject.form {
             Local { binder } => Ok(
-              [step_match(subject: bound_name(frame: f, binder), arms: ordered)],
+              [
+                kernel_steps.Match {
+                  subject: bound_name(frame: f, binder),
+                  arms: ordered,
+                },
+              ],
             ),
             _ => unsupported("a proof by cases on this value"),
           },
@@ -3910,35 +4055,35 @@ fn proof_inside(
         Applied { function, arguments } => {
           if function == Name("Integer.at_most_value") && arguments.len() == 2 {
             first = [
-              step_fact(
+              kernel_steps.Fact {
                 name: "condition.holds",
                 proof: call(
                   function: "Integer.at_most_value_gives",
                   arguments: arguments + [Name("condition")],
                 ),
-              ),
+              },
             ]
               + first
             second = [
-              step_fact(
+              kernel_steps.Fact {
                 name: "condition.fails",
                 proof: call(
                   function: "Integer.at_most_value_denies",
                   arguments: arguments + [Name("condition")],
                 ),
-              ),
+              },
             ]
               + second
           }
           if function == Name("Integer.same_value") && arguments.len() == 2 {
             first = [
-              step_fact(
+              kernel_steps.Fact {
                 name: "condition.holds",
                 proof: call(
                   function: "Integer.same_value_gives",
                   arguments: arguments + [Name("condition")],
                 ),
-              ),
+              },
             ]
               + first
           }
@@ -3947,12 +4092,12 @@ fn proof_inside(
       }
       Ok(
         [
-          step_cases(
+          Cases {
             condition: tested,
             name: "condition",
             holds_proof: first,
             fails_proof: second,
-          ),
+          },
         ],
       )
     },
@@ -3990,7 +4135,7 @@ fn statement_inside(
       if !once_only {
         facts += known_rewrites(t)
       }
-      steps + [step_simplify(laws: facts, once_only)]
+      steps + [kernel_steps.Simplify { laws: facts, once_only }]
     },
     Fact { law_: used } => {
       one := fact_term(mut t, mut f, e: used)!
@@ -3998,7 +4143,7 @@ fn statement_inside(
         NodeKey { definition: f.definition, node: own },
       ) or f"fact{own}"
       mut f.binders.insert(key: own, value: name)
-      Ok([step_fact(name, proof: one)])
+      Ok([kernel_steps.Fact { name, proof: one }])
     },
     Unfold { functions } => {
       mut names: []String = []
@@ -4006,16 +4151,16 @@ fn statement_inside(
         name := function_added(mut t, key: function)!
         mut names.push(name)
       }
-      Ok([step_unfold(names)])
+      Ok([kernel_steps.Unfold { functions: names }])
     },
     Witness { value: given } => {
       one := value(mut t, mut f, e: given)!
-      Ok([step_witness(one)])
+      Ok([kernel_steps.Witness { value: one }])
     },
     Assume { condition } => match condition {
       Some(given) => {
         one := proposition(mut t, mut f, e: given)!
-        Ok([step_assume(name: f"assumed{own}", condition: one)])
+        Ok([kernel_steps.Assume { name: f"assumed{own}", condition: one }])
       },
       None => unsupported(
         "a bare `assume`, which trusts the goal as it stands",
@@ -4034,7 +4179,7 @@ fn statement_inside(
       }
       mut f.binders.insert(key: own, value: name)
       mut f.binders.insert(key: stated, value: name)
-      Ok([step_lemma(name, statement: one, proof: steps)])
+      Ok([kernel_steps.Lemma { name, statement: one, proof: steps }])
     },
     Calc { first, steps } => {
       start := value(mut t, mut f, e: first)!
@@ -4053,7 +4198,7 @@ fn statement_inside(
           calc_link(is_equal: relation == "eq", value: next_value, proof),
         )
       }
-      Ok([step_calc(first: start, links)])
+      Ok([kernel_steps.Calc { first: start, links }])
     },
     Decide { procedure } => Ok(
       [
@@ -4445,24 +4590,24 @@ fn conversions_added(
       },
     ]
     outer_proofs = [
-      step_arm(names: [], proof: [step_decide(3)]),
-      step_arm(
+      ProofArm { names: [], proof: [step_decide(3)] },
+      ProofArm {
         names: ["head", "tail", "tail.again"],
         proof: [
-          step_fact(name: "again", proof: Name("tail.again")),
-          step_simplify(laws: [], once_only: false),
+          kernel_steps.Fact { name: "again", proof: Name("tail.again") },
+          kernel_steps.Simplify { laws: [], once_only: false },
         ],
-      ),
+      },
     ]
     inner_proofs = [
-      step_arm(names: [], proof: [step_decide(3)]),
-      step_arm(
+      ProofArm { names: [], proof: [step_decide(3)] },
+      ProofArm {
         names: ["head", "tail", "head.again", "tail.again"],
         proof: [
-          step_fact(name: "again", proof: Name("tail.again")),
-          step_simplify(laws: [], once_only: false),
+          kernel_steps.Fact { name: "again", proof: Name("tail.again") },
+          kernel_steps.Simplify { laws: [], once_only: false },
         ],
-      ),
+      },
     ]
   } else {
     option_key := core_key(index: t.index, module: "types", name: "Option") or {
@@ -4489,7 +4634,7 @@ fn conversions_added(
         none = constructor.name
         mut inward_arms.push(NamedArm { names: [], body: Name(f"{name}.None") })
       }
-      mut outer_proofs.push(step_arm(names: [], proof: [step_decide(3)]))
+      mut outer_proofs.push(ProofArm { names: [], proof: [step_decide(3)] })
     }
     outward_arms = [
       NamedArm {
@@ -4499,8 +4644,8 @@ fn conversions_added(
       NamedArm { names: [], body: call(function: none, arguments: [held]) },
     ]
     inner_proofs = [
-      step_arm(names: [], proof: [step_decide(3)]),
-      step_arm(names: [], proof: [step_decide(3)]),
+      ProofArm { names: [], proof: [step_decide(3)] },
+      ProofArm { names: [], proof: [step_decide(3)] },
     ]
   }
   first := with_definition(
@@ -4547,7 +4692,7 @@ fn conversions_added(
         right: Name("outer"),
       ),
     ),
-    steps: [step_match(subject: "outer", arms: outer_proofs)],
+    steps: [kernel_steps.Match { subject: "outer", arms: outer_proofs }],
   )!
   fourth := proven(
     library: third.0,
@@ -4563,7 +4708,7 @@ fn conversions_added(
         right: Name("inner"),
       ),
     ),
-    steps: [step_match(subject: "inner", arms: inner_proofs)],
+    steps: [kernel_steps.Match { subject: "inner", arms: inner_proofs }],
   )!
   mut t.library = fourth.0
   mut t.outside.insert(key: name, value: outside)
@@ -4919,6 +5064,11 @@ fn generic_arguments(
   for position in 0..generics.len() {
     actual := actuals[position]
     one := type_term(mut t, frame: f, type_: actual)!
+    if equality_differs(t, term: one) {
+      return unsupported(
+        f"`{term_text(one) or "a type"}`, whose equality is not the structural one, given for a type parameter",
+      )
+    }
     mut arguments.push(one)
     for bound in generics[position].bounds {
       match stripped(actual).form {
@@ -4993,20 +5143,23 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
               law_name := qualified(t, key)
               fact_name := f"instance.{law_name}.{steps.len()}"
               mut steps.push(
-                step_fact(
+                kernel_steps.Fact {
                   name: fact_name,
                   proof: Applied {
                     function: Name(law_name),
                     arguments: [target or Name("Self")] + met,
                   },
-                ),
+                },
               )
             } else {
               for theorem in theorems {
                 if !seen.contains(theorem) {
                   mut seen.push(theorem)
                   mut steps.push(
-                    step_fact(name: f"instance.{theorem}", proof: Name(theorem)),
+                    kernel_steps.Fact {
+                      name: f"instance.{theorem}",
+                      proof: Name(theorem),
+                    },
                   )
                 }
               }
@@ -5039,84 +5192,9 @@ fn mentions(_term: NamedTerm, name: String) -> Bool {
 }
 
 /// Records that the definition `key` is read for what is being translated now.
-fn note_read(mut t: Translator, key: Key) {
-  if !t.reading.contains(key) {
-    mut t.reading.push(key)
-  }
-}
-
 /// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
-fn begin_reading(mut t: Translator) -> []Key {
-  outer := t.reading
-  mut t.reading = []
-  outer
-}
-
 /// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
-fn end_reading(mut t: Translator, item: String, outer: []Key, made: Bool) {
-  mine := t.reading
-  if made && !t.read_for.contains(item) {
-    mut t.read_for.insert(key: item, value: mine)
-    if item.starts_with("type:") {
-      for other in t.types.keys() {
-        if !t.read_for.contains("type:" + other) {
-          mut t.read_for.insert(key: "type:" + other, value: mine)
-        }
-      }
-    }
-  }
-  mut joined := outer
-  for key in mine + (t.read_for.get(item) or []) {
-    if !joined.contains(key) {
-      mut joined.push(key)
-    }
-  }
-  mut t.reading = joined
-}
-
 /// The definitions the kernel read to prove the law `key`: the law, and every function, type, trait, impl and law its statement and proof reach. Empty for a law not proven here.
-pub fn read_for_law(t: Translator, key: Key) -> []Key {
-  t.read_for.get("law:" + key_text(key)) or []
-}
-
-fn named_type_read(mut t: Translator, key: Key) -> NamedTerm ! ProofError {
-  match named_type_made(mut t, key) {
-    Ok(term) => term,
-    Err(error) => {
-      if error.reason.contains("refers to itself") {
-        return error
-      }
-      name := qualified(t, key)
-      mut statement := Name("Type")
-      match top_definition(t, key) {
-        Some(found) => match found.1.form {
-          TypeDefinition { type_parameters, .. } => {
-            for parameter in type_parameters {
-              statement = implies(
-                condition: Name("Type"),
-                conclusion: statement,
-              )
-            }
-          },
-          _ => {
-            return error
-          },
-        },
-        None => {
-          return error
-        },
-      }
-      library := with_declaration(library: t.library, name, statement)!
-      mut t.library = library
-      mut t.types.insert(
-        key: key_text(key),
-        value: TypeInfo { name, constructors: [] },
-      )
-      Name(name)
-    },
-  }
-}
-
 fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   text := key_text(key)
   match t.functions.get(text) {

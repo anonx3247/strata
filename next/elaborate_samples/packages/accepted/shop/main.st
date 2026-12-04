@@ -3,12 +3,12 @@
 use std.io.Console
 
 
-use money.amounts.{amount, added}
+use money.amounts.{Amount, added}
 
 use tax.rates
 
 fn main(cap console: Console) {
-  price := amount(1000)
+  price := Amount { cents: 1000 }
   total := added(price, rates.tax_on(price))
   console.print(f"{total.cents}")
 }

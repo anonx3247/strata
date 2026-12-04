@@ -198,7 +198,10 @@ fn scan(bytes: []Int, start: Int where it >= 0, opening: Int) -> Scan ! LexError
     if byte == 10
       || byte == 13 && byte_or_end(bytes, position: position + 1) == 10 {
       if opening >= 0 {
-        return failure(position: opening, message: "an unclosed interpolation")
+        return LexError {
+          position: opening,
+          message: "an unclosed interpolation",
+        }
       }
       size := if byte == 10 {
         1
@@ -215,7 +218,7 @@ fn scan(bytes: []Int, start: Int where it >= 0, opening: Int) -> Scan ! LexError
     }
     if opening >= 0 && byte == 125 && depth == 0 {
       if tokens.len() == 0 {
-        return failure(position: opening, message: "an empty interpolation")
+        return LexError { position: opening, message: "an empty interpolation" }
       }
       return Scan { tokens, starts, ends, end: position + 1 }
     }
@@ -235,7 +238,7 @@ fn scan(bytes: []Int, start: Int where it >= 0, opening: Int) -> Scan ! LexError
         if run.end < cursor || run.end >= bytes.len() {
           return within(
             opening,
-            error: failure(position, message: unclosed_string()),
+            error: LexError { position, message: unclosed_string() },
           )
         }
         if run.text != "" {
@@ -248,10 +251,10 @@ fn scan(bytes: []Int, start: Int where it >= 0, opening: Int) -> Scan ! LexError
         }
         inner := scan(bytes, start: run.end + 1, opening: run.end)!
         if inner.end <= run.end {
-          return failure(
+          return LexError {
             position: run.end,
             message: "an unclosed interpolation",
-          )
+          }
         }
         mut parts.push(Interpolation(inner.tokens))
         cursor = inner.end
@@ -259,7 +262,7 @@ fn scan(bytes: []Int, start: Int where it >= 0, opening: Int) -> Scan ! LexError
       if !closed {
         return within(
           opening,
-          error: failure(position, message: unclosed_string()),
+          error: LexError { position, message: unclosed_string() },
         )
       }
       kind = FormatStringToken(parts)
@@ -272,24 +275,24 @@ fn scan(bytes: []Int, start: Int where it >= 0, opening: Int) -> Scan ! LexError
       end = read.end
     }
     if end <= position {
-      return failure(
+      return LexError {
         position,
         message: "a character not allowed outside strings and comments",
-      )
+      }
     }
     if is_comment(kind) {
       if opening >= 0 {
-        return failure(position, message: "a comment in an interpolation")
+        return LexError { position, message: "a comment in an interpolation" }
       }
       if kind is ModuleDocToken(_) && !module_doc_allowed {
-        return failure(position, message: "`//!` after the first token")
+        return LexError { position, message: "`//!` after the first token" }
       }
     } else {
       module_doc_allowed = false
     }
     if kind == Punctuation("{") {
       if opening >= 0 && position == opening + 1 {
-        return failure(position: opening, message: "`{{` in an f-string")
+        return LexError { position: opening, message: "`{{` in an f-string" }
       }
       depth += 1
     }
@@ -304,16 +307,12 @@ fn scan(bytes: []Int, start: Int where it >= 0, opening: Int) -> Scan ! LexError
     position = end
   }
   if opening >= 0 {
-    return failure(position: opening, message: "an unclosed interpolation")
+    return LexError { position: opening, message: "an unclosed interpolation" }
   }
   mut tokens.push(Token { kind: End, position, space_before: space })
   mut starts.push(position)
   mut ends.push(position)
   Scan { tokens, starts, ends, end: position }
-}
-
-fn failure(position: Int, message: String) -> LexError {
-  LexError { position, message }
 }
 
 /// Reads an f-string's text from `position` up to its closing quote or its
@@ -327,10 +326,10 @@ fn read_format_text(bytes: []Int, start, position: Int) -> TextRun ! LexError {
       return TextRun { text, end: index, closes: byte == 34 }
     }
     if byte == 125 {
-      return failure(
+      return LexError {
         position: index,
         message: "`}` alone in an f-string's text",
-      )
+      }
     }
     if byte == 92 {
       escape := read_escape(bytes, position: index)!
@@ -340,18 +339,18 @@ fn read_format_text(bytes: []Int, start, position: Int) -> TextRun ! LexError {
     }
     character := read_character(bytes, position: index)!
     if character.code == 10 {
-      return failure(position: start, message: unclosed_string())
+      return LexError { position: start, message: unclosed_string() }
     }
     if is_control(character.code) {
-      return failure(
+      return LexError {
         position: index,
         message: "a control character in a string",
-      )
+      }
     }
     text += character_text(character.code)
     index += character.size
   }
-  failure(position: start, message: unclosed_string())
+  LexError { position: start, message: unclosed_string() }
 }
 
 /// Reads an escape from its `\`: the code point it stands for and its size.
@@ -374,7 +373,7 @@ fn read_escape(bytes: []Int, position: Int) -> Character ! LexError {
     return Character { code: simple, size: 2 }
   }
   if next != 117 || byte_or_end(bytes, position: position + 2) != 123 {
-    return failure(position, message: "an unknown escape")
+    return LexError { position, message: "an unknown escape" }
   }
   mut code := 0
   mut count := 0
@@ -392,13 +391,13 @@ fn read_escape(bytes: []Int, position: Int) -> Character ! LexError {
     }
   }
   if count == 0 || byte_or_end(bytes, position: index) != 125 {
-    return failure(position, message: "an unknown escape")
+    return LexError { position, message: "an unknown escape" }
   }
   if count > 6 || !is_scalar_value(code) {
-    return failure(
+    return LexError {
       position,
       message: "an escape `\\u{…}` out of range or a surrogate",
-    )
+    }
   }
   Character { code, size: index + 1 - position }
 }
@@ -421,16 +420,16 @@ fn character_text(_code: Int) -> String {
 fn read_character(bytes: []Int, position: Int) -> Character ! LexError {
   character := decode(bytes, position)
   if character.code < 0 {
-    return failure(position, message: "invalid UTF-8")
+    return LexError { position, message: "invalid UTF-8" }
   }
   if character.code == 65279 {
-    return failure(position, message: "a byte order mark not at the start")
+    return LexError { position, message: "a byte order mark not at the start" }
   }
   if character.code == 13 {
     if byte_or_end(bytes, position: position + 1) == 10 {
       return Character { code: 10, size: 2 }
     }
-    return failure(position, message: "a CR not followed by LF")
+    return LexError { position, message: "a CR not followed by LF" }
   }
   character
 }
@@ -497,7 +496,7 @@ fn is_control(_code: Int) -> Bool {
 /// unclosed.
 fn within(opening: Int, error: LexError) -> LexError {
   if opening >= 0 && error.message == unclosed_string() {
-    failure(position: opening, message: "an unclosed interpolation")
+    LexError { position: opening, message: "an unclosed interpolation" }
   } else {
     error
   }
@@ -547,10 +546,44 @@ fn read_token(bytes: []Int, position: Int, after_dot: Bool) -> Read ! LexError {
     }
   }
   _ := read_character(bytes, position)!
-  failure(
+  LexError {
     position,
     message: "a character not allowed outside strings and comments",
-  )
+  }
+}
+
+/// The line of git's that marks a conflict, when one starts at `position`:
+/// seven of `<`, `|`, `=` or `>` at the start of a line, then a space and a
+/// label, or for `=` the end of the line (SPEC.md 4.9). The token ends
+/// where the line does.
+fn conflict_marker(bytes: []Int, position: Int) -> Read? {
+  byte := byte_or_end(bytes, position)
+  if byte != 60 && byte != 124 && byte != 61 && byte != 62 {
+    return None
+  }
+  if position > 0 && byte_or_end(bytes, position: position - 1) != 10 {
+    return None
+  }
+  for offset in 1..7 {
+    if byte_or_end(bytes, position: position + offset) != byte {
+      return None
+    }
+  }
+  after := byte_or_end(bytes, position: position + 7)
+  ends := after == 10 || after == 13 || position + 7 >= bytes.len()
+  if !(after == 32 || byte == 61 && ends) {
+    return None
+  }
+  mut end := position + 7
+  while end < bytes.len()
+    && byte_or_end(bytes, position: end) != 10
+    && byte_or_end(bytes, position: end) != 13 {
+    end += 1
+  }
+  Read {
+    kind: ConflictToken(ascii_text(bytes, start: position, end: position + 7)),
+    end,
+  }
 }
 
 /// Reads a string literal from its opening quote.
@@ -570,15 +603,15 @@ fn read_string(bytes: []Int, start: Int) -> Read ! LexError {
     }
     character := read_character(bytes, position)!
     if character.code == 10 {
-      return failure(position: start, message: unclosed_string())
+      return LexError { position: start, message: unclosed_string() }
     }
     if is_control(character.code) {
-      return failure(position, message: "a control character in a string")
+      return LexError { position, message: "a control character in a string" }
     }
     value += character_text(character.code)
     position += character.size
   }
-  failure(position: start, message: unclosed_string())
+  LexError { position: start, message: unclosed_string() }
 }
 
 /// Reads a raw string from its `r`.
@@ -591,15 +624,15 @@ fn read_raw_string(bytes: []Int, start: Int) -> Read ! LexError {
     }
     character := read_character(bytes, position)!
     if character.code == 10 {
-      return failure(position: start, message: unclosed_string())
+      return LexError { position: start, message: unclosed_string() }
     }
     if is_control(character.code) {
-      return failure(position, message: "a control character in a string")
+      return LexError { position, message: "a control character in a string" }
     }
     value += character_text(character.code)
     position += character.size
   }
-  failure(position: start, message: unclosed_string())
+  LexError { position: start, message: unclosed_string() }
 }
 
 /// A byte that can start an identifier.
@@ -743,7 +776,7 @@ fn read_number(
   start: Int,
   integer_only: Bool,
 ) -> Read ! LexError {
-  malformed := failure(position: start, message: "a malformed number")
+  malformed := LexError { position: start, message: "a malformed number" }
   second := byte_or_end(bytes, position: start + 1)
   if byte_or_end(bytes, position: start) == 48
     && (second == 120 || second == 98) {
@@ -1787,29 +1820,6 @@ pub fn is_canonical_number(_number: LiteralNumber) -> Bool {
   }
 }
 
-/// The number a literal stands for.
-pub fn number_of(_number: LiteralNumber) -> Int {
-  match _number {
-    Small(value) => value,
-    Large(bytes) => {
-      mut total := 0
-      for byte in bytes.reversed() {
-        total = total * 256 + byte
-      }
-      total
-    },
-  }
-}
-
-/// SPEC.md 3.4 `one_form`: a literal the lexer reads is `Large` only from
-/// 2^64 up.
-pub law one_form(_text: String)
-  holds match literal_value(_text) {
-    Some(number) => number is Large(_)
-      ==> number_of(number) >= 18446744073709551616,
-    None => true,
-  }
-
 /// The value of an integer literal's text; `None` when the text is no
 /// integer literal.
 pub fn literal_value(_text: String) -> LiteralNumber? {
@@ -2424,40 +2434,6 @@ test each_error_of_section_1_12_is_reported_at_its_position {
   assert error_of(text_bytes("// c\n//! doc\nx")) == ""
 }
 
-/// The line of git's that marks a conflict, when one starts at `position`:
-/// seven of `<`, `|`, `=` or `>` at the start of a line, then a space and a
-/// label, or for `=` the end of the line (SPEC.md 4.9). The token ends
-/// where the line does.
-fn conflict_marker(bytes: []Int, position: Int) -> Read? {
-  byte := byte_or_end(bytes, position)
-  if byte != 60 && byte != 124 && byte != 61 && byte != 62 {
-    return None
-  }
-  if position > 0 && byte_or_end(bytes, position: position - 1) != 10 {
-    return None
-  }
-  for offset in 1..7 {
-    if byte_or_end(bytes, position: position + offset) != byte {
-      return None
-    }
-  }
-  after := byte_or_end(bytes, position: position + 7)
-  ends := after == 10 || after == 13 || position + 7 >= bytes.len()
-  if !(after == 32 || byte == 61 && ends) {
-    return None
-  }
-  mut end := position + 7
-  while end < bytes.len()
-    && byte_or_end(bytes, position: end) != 10
-    && byte_or_end(bytes, position: end) != 13 {
-    end += 1
-  }
-  Read {
-    kind: ConflictToken(ascii_text(bytes, start: position, end: position + 7)),
-    end,
-  }
-}
-
 /// git's conflict markers at the start of a line are tokens of their own; elsewhere the same characters are punctuation
 test conflict_markers_are_tokens_at_the_start_of_a_line {
   assert kinds_of("<<<<<<< ours\na\n||||||| base\n=======\nb\n>>>>>>> theirs")
@@ -2478,3 +2454,26 @@ test conflict_markers_are_tokens_at_the_start_of_a_line {
   assert !kinds_of("a\n  ======= b").contains(ConflictToken("======="))
   assert !kinds_of("a\n=======b").contains(ConflictToken("======="))
 }
+
+/// The number a literal stands for.
+pub fn number_of(_number: LiteralNumber) -> Int {
+  match _number {
+    Small(value) => value,
+    Large(bytes) => {
+      mut total := 0
+      for byte in bytes.reversed() {
+        total = total * 256 + byte
+      }
+      total
+    },
+  }
+}
+
+/// SPEC.md 3.4 `one_form`: a literal the lexer reads is `Large` only from
+/// 2^64 up.
+pub law one_form(_text: String)
+  holds match literal_value(_text) {
+    Some(number) => number is Large(_)
+      ==> number_of(number) >= 18446744073709551616,
+    None => true,
+  }
