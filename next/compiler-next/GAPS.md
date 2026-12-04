@@ -32,7 +32,7 @@ Module files are canonical text (SPEC.md 2.10) and trees are cached under `.stra
 Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lowering of `scope`, `spawn`, `await`, `select`, `race`, `arena` and `frozen`. What is not built, or built another way than the spec's words:
 
 - **Linux**: the C tests pass in a container (`tools/tasks-linux.sh`): on arm64 plain, under both sanitizers and under seeds; on x86-64, emulated, plain and under seeds (the sanitizers' runtimes do not start under the emulation). No compiled Strata program has run on Linux: the compiler has no Linux build, and `link` does not pass `-fno-omit-frame-pointer`, which the runtime's C needs there.
-- **Captures shared by the scope** (10.5): a captured value whose type holds no channel's end, no function, no trait value and no `Owned` is shared by its scope, uncopied; any other is copied. Marking a value shared walks its blocks once for a scope.
+- **Captures shared by the scope** (10.5): a value a `spawn` captures from outside its scope (bound before the scope began, in the routine the `spawn` is written in; every capture of a `race`'s arm), whose type holds no channel's end, no function, no trait value and no `Owned`, is shared by the scope, uncopied. Any other capture is copied: a value bound inside the scope, and every capture of a `spawn` written in a lambda's body, whose scope is another routine's. Marking a value shared walks its blocks once for a scope.
 - **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere. Its result is copied out at its end; it holds each outer `mut` variable its body names once more while it runs, so no change of one is in place, and one that holds another word at the end is copied out; a `return` copies its value out of each arena it leaves. **There is no write barrier**, and no block is freed uncounted: every drop is emitted inside an arena as outside, so by its end no arena block still owes a count. The barrier has a job only if the release routines are skipped inside an arena (10.3's saving). That takes four pieces, none built:
   1. the runtime's release entry points (`strata_release_last`, `strata_drop`, `strata_drop_closure`) leave a block of the open arena alone;
   2. a barrier on every store of a counted word into a block (`Store` and `Replace` in `llvm_text`: a load of a global and a branch when no arena is open), which records the outside block with its type's release routine, and takes a replaced word off the list;
@@ -91,7 +91,7 @@ Built: `mut` belonging to the variable, the marks, overlapping `mut` arguments r
 
 Open:
 
-17. **`Display` of a collection** prints its representation: `f"{[1, 2]}"` gives `List { buffer: , length: 2 }`, a `Dict` gives `DictOf { held_keys: …`, a `Set` gives `SetOf { …`. `Debug` of a list is right.
+17. (built) `Display` of a `List`, a `Dict` or a `Set` is its `Debug`: the literal, its items shown by their `Debug` (`["a"]`, `Dict { "a": 3 }`). The spec says nothing of a collection's `Display`.
 18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
 19. **`for c in text`** over a `String` is refused: `String` implements no `Iterable`.
 20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
