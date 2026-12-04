@@ -4573,6 +4573,16 @@ fn lower_call(
             None => {},
           }
           values := lower_arguments(mut l, mut f, arguments)
+          if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
+            noted := divisor_site(function: l.function, node: l.next)
+            site := text_address(mut l, mut f, text: noted)
+            _ := foreign_call(
+              mut l,
+              mut f,
+              symbol: "strata_site_note",
+              arguments: [site],
+            )
+          }
           if name == "copy_routine_of" {
             kind := kind_of(mut l, given: subject)
             copy_address(mut l, mut f, kind)
@@ -7873,6 +7883,11 @@ fn entry_tag(routine: String) -> String {
 /// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
 fn call_site(function: String, node: Int, routine: String) -> String {
   f"{function} call {node} {routine}"
+}
+
+/// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
+fn divisor_site(function: String, node: Int) -> String {
+  f"{function} divisor {node}"
 }
 
 /// The float type an expression has, by its name in core, when it has one.
