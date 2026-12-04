@@ -903,6 +903,26 @@ law subtype_transitive(
     && fits_without_change(solver, world, core, actual: middle, expected: high)
   holds fits_without_change(solver, world, core, actual: low, expected: high)
 
+/// SPEC.md 6.12 `variance_safe`: a generic type with a covariant first parameter keeps the order of its arguments.
+law variance_safe(
+  solver: Solver,
+  world: World,
+  core: CoreKeys,
+  generic: Key,
+  low, high: Type,
+)
+  requires variances_of(world, key: generic) == [tree.Covariant]
+    && !has_variable(low)
+    && !has_variable(high)
+    && fits_without_change(solver, world, core, actual: low, expected: high)
+  holds fits_without_change(
+    solver,
+    world,
+    core,
+    actual: TypeNamed { key: generic, arguments: [low] },
+    expected: TypeNamed { key: generic, arguments: [high] },
+  )
+
 /// A unifier unifies: after `unify` says yes, the two types settle to the
 /// same type (sums apart, which are equal as sets of members).
 law unifier_unifies(

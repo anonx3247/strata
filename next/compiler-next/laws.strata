@@ -33,7 +33,9 @@ use walk.{
   size,
 }
 use number.{nodes, own_index, parents}
-use state.deferred_module
+use state.{deferred_module, is_snake_case, is_upper_camel}
+use renumber.is_derived
+use nodes.own_keys
 use elaborate.elaborate_package
 
 /// What the checks look up in every package: the key of core's `Type`, each
@@ -431,6 +433,247 @@ law shared_fields_first(
     holder -> place_of(ids: member_fields(holder), id: field)
       == shared_position(sum_type, field),
   )
+
+/// SPEC.md 6.12 `ids_one_to_one`: each stored definition has its own key,
+/// and different definitions have different keys.
+law ids_one_to_one(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member, other_member: PackageModule,
+  definition, other: Definition,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && stores(
+      written,
+      dependencies,
+      stored,
+      member: other_member,
+      definition: other,
+    )
+  holds (Key { module: member.path, id: definition.id }
+    == Key { module: other_member.path, id: other.id })
+    == (member.path == other_member.path && definition == other)
+
+/// Whether a name follows the convention of what a module declares under
+/// it (SPEC.md 5.6): a type, a trait, a type declared in a sum and an atom
+/// in `UpperCamel`, core's machine types apart; anything else in
+/// `snake_case`.
+pub fn follows_convention(
+  member: PackageModule,
+  declared: Declaration,
+  name: String,
+) -> Bool {
+  for definition in member.module.definitions {
+    if definition.id == declared.definition {
+      is_type := match nodes(definition).get(declared.node) {
+        Some(DefinitionNode(inner)) => inner.id == declared.id
+          && (inner.form is TypeDefinition { .. }
+            || inner.form is Trait { .. }),
+        Some(ExpressionNode(_)) => true,
+        _ => false,
+      }
+      return if is_type {
+        is_upper_camel(name)
+          || member.path.package == "core" && is_snake_case(name)
+      } else {
+        is_snake_case(name)
+      }
+    }
+  }
+  false
+}
+
+/// SPEC.md 5.9 `names_follow_conventions`: every stored name follows its
+/// convention.
+law names_follow_conventions(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  declared: Declaration,
+  name: String,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+    && stored.modules.contains(member)
+    && declarations(member.module).contains(declared)
+    && member.module.names.get(declared.id) == Some(name)
+  holds follows_convention(member, declared, name)
+
+/// Whether another module may refer to a key (SPEC.md 5.5): the top-level
+/// definition that declares its id is `pub`, or is an impl, whose methods
+/// are as visible as its trait and its target; a field is `pub` itself too.
+pub fn is_public(packages: []Package, key: Key) -> Bool {
+  for package in packages {
+    for member in package.modules {
+      if member.path == key.module {
+        for definition in member.module.definitions {
+          for node in nodes(definition) {
+            if declared_ids(node).contains(key.id) {
+              return (definition.public || definition.form is Impl { .. })
+                && match node {
+                  FieldNode(field) => field.public,
+                  _ => true,
+                }
+            }
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
+/// SPEC.md 5.9 `references_are_visible`: a stored reference to another
+/// module's definition is to a `pub` one.
+law references_are_visible(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  key: Key,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && nodes(definition).any(node -> own_keys(node).contains(key))
+    && key.module != member.path
+    && !is_derived(key.id)
+  holds is_public(packages: dependencies + [stored], key)
+
+/// One folder of a package depending on another: a module in `from`
+/// imports a module in `to` or refers to one of its keys.
+pub type FolderEdge = { pub from: []String, pub to: []String }
+
+/// The folder a module's file sits in, as the written package has it.
+fn folder_at(written: WrittenPackage, path: ModulePath) -> ([]String)? {
+  for module in written.modules {
+    if module.path == path {
+      return module.folder
+    }
+  }
+  None
+}
+
+/// The modules a stored module depends on (SPEC.md 5.7): those it imports
+/// and those whose keys it refers to.
+pub fn module_dependencies(_member: PackageModule) -> []ModulePath {
+  mut found: []ModulePath = []
+  for imported in _member.module.imports {
+    match imported {
+      tree.WholeModule { module, .. } => mut found.push(module),
+      tree.Names { module, .. } => mut found.push(module),
+    }
+  }
+  for definition in _member.module.definitions {
+    for node in nodes(definition) {
+      for key in own_keys(node) {
+        if key.module != _member.path && !found.contains(key.module) {
+          mut found.push(key.module)
+        }
+      }
+    }
+  }
+  found
+}
+
+/// The dependencies between the folders of a package, each folder as the
+/// written package has it.
+pub fn folder_dependencies(
+  written: WrittenPackage,
+  stored: Package,
+) -> []FolderEdge {
+  mut edges: []FolderEdge = []
+  for member in stored.modules {
+    match folder_at(written, path: member.path) {
+      Some(from) => {
+        for needed in module_dependencies(member) {
+          match folder_at(written, path: needed) {
+            Some(to) => if to != from {
+              mut edges.push(FolderEdge { from, to })
+            },
+            None => (),
+          }
+        }
+      },
+      None => (),
+    }
+  }
+  edges
+}
+
+/// Whether a folder reaches another along one dependency or more.
+pub fn reaches(edges: []FolderEdge, from, to: []String) -> Bool {
+  mut reached: [][]String = []
+  for edge in edges {
+    if edge.from == from && !reached.contains(edge.to) {
+      mut reached.push(edge.to)
+    }
+  }
+  mut next := 0
+  while next < reached.len() {
+    for edge in edges {
+      if edge.from == reached[next] && !reached.contains(edge.to) {
+        mut reached.push(edge.to)
+      }
+    }
+    next += 1
+  }
+  reached.contains(to)
+}
+
+/// SPEC.md 5.9 `no_cycles`: the folders of a stored package form a graph
+/// without cycles.
+law no_cycles(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  folder: []String,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+  holds !reaches(
+    edges: folder_dependencies(written, stored),
+    from: folder,
+    to: folder,
+  )
+
+/// Whether a function has a body.
+pub fn has_body(_definition: Definition) -> Bool {
+  match _definition.form {
+    Function { body, .. } => body is Some(_),
+    _ => false,
+  }
+}
+
+/// Whether a definition reads the binder at a node: as itself, as a
+/// record's field, or as an argument given to a callee.
+pub fn uses(definition: Definition, binder: Int) -> Bool {
+  nodes(definition).any(node -> match node {
+    ExpressionNode(expression) => match expression.form {
+      tree.Local { binder: read } => read == binder,
+      _ => false,
+    },
+    _ => false,
+  })
+}
+
+/// SPEC.md 6.12 `capabilities_used`: every capability parameter of a stored
+/// function with a body is used, itself or through a callee.
+law capabilities_used(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  member: PackageModule,
+  definition: Definition,
+  parameter: Int,
+)
+  requires stores(written, dependencies, stored, member, definition)
+    && has_body(definition)
+    && is_child(definition, parent: own_index(definition), child: parameter)
+    && match nodes(definition).get(parameter) {
+      Some(ParameterNode(declared)) => declared.mode == tree.Capability,
+      _ => false,
+    }
+  holds uses(definition, binder: parameter)
 
 /// Whether what `elaborate` gives for a package keeps the laws: true when it
 /// gives problems, since nothing is stored then.

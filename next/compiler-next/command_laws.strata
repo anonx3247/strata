@@ -131,6 +131,18 @@ law view_then_edit_is_the_module(
     && viewed(files, dependencies, path) is Some(_)
   holds stored_again(files, dependencies, path) == stored_at(files, path)
 
+/// SPEC.md 4.7 `stamp_unchanged_check_holds`: a cached module whose stamps
+/// are still the hashes of what its definitions relied on checks: read
+/// again from its text, it is the module its cache holds.
+law stamp_unchanged_check_holds(
+  files: PackageFiles,
+  dependencies: []Package,
+  path: ModulePath,
+)
+  requires stored_at(files, path) is Some(_)
+    && !stale_modules(files, dependencies).contains(path)
+  holds stored_again(files, dependencies, path) == stored_at(files, path)
+
 /// The id of each name a stored module declares.
 pub fn ids_by_name(_stored: StoredModule) -> Dict[String, []Id] {
   mut found: Dict[String, []Id] = Dict {}
