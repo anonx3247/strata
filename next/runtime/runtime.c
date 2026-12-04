@@ -1486,41 +1486,115 @@ word strata_int_equal(word left, word right) { return compare_ints(left, right) 
 word strata_int_min(word left, word right) { return held(compare_ints(left, right) <= 0 ? left : right); }
 word strata_int_max(word left, word right) { return held(compare_ints(left, right) >= 0 ? left : right); }
 
-// Bit operations, on integers that fit 64 bits.
-word strata_int_and(word left, word right) { return int_of_wide((wide)(strata_int_word(left) & strata_int_word(right))); }
-word strata_int_or(word left, word right) { return int_of_wide((wide)(strata_int_word(left) | strata_int_word(right))); }
-word strata_int_xor(word left, word right) { return int_of_wide((wide)(strata_int_word(left) ^ strata_int_word(right))); }
+// A number in two's complement, in `room` limbs: room is more than its count,
+// so the top limb holds the sign alone.
+static void complement_of(number given, uint32_t *limbs, size_t room) {
+  uint64_t carry = 1;
+  for (size_t at = 0; at < room; at++) {
+    uint32_t limb = at < given.count ? given.limbs[at] : 0;
+    if (given.negative) {
+      uint64_t sum = (uint64_t)(uint32_t)~limb + carry;
+      limbs[at] = (uint32_t)sum;
+      carry = sum >> 32;
+    } else {
+      limbs[at] = limb;
+    }
+  }
+}
 
+// Bit operations read an integer of any size in two's complement, a negative
+// one with ones without end above it. `operation` is '&', '|' or '^'.
+static word bits_of_ints(word left, word right, char operation) {
+  if (left & right & 1) {
+    word a = left >> 1, b = right >> 1;
+    return int_of_wide((wide)(operation == '&' ? a & b : operation == '|' ? a | b : a ^ b));
+  }
+  uint32_t first[2], second[2];
+  number a = number_of(left, first), b = number_of(right, second);
+  size_t room = (a.count > b.count ? a.count : b.count) + 1;
+  uint32_t *x = scratch_limbs(room), *y = scratch_limbs(room);
+  complement_of(a, x, room);
+  complement_of(b, y, room);
+  for (size_t at = 0; at < room; at++) x[at] = operation == '&' ? x[at] & y[at] : operation == '|' ? x[at] | y[at] : x[at] ^ y[at];
+  int negative = (x[room - 1] >> 31) != 0;
+  if (negative) {
+    uint64_t carry = 1;
+    for (size_t at = 0; at < room; at++) {
+      uint64_t sum = (uint64_t)(uint32_t)~x[at] + carry;
+      x[at] = (uint32_t)sum;
+      carry = sum >> 32;
+    }
+  }
+  word result = int_of(negative, x, room);
+  free(x);
+  free(y);
+  return result;
+}
+
+word strata_int_and(word left, word right) { return bits_of_ints(left, right, '&'); }
+word strata_int_or(word left, word right) { return bits_of_ints(left, right, '|'); }
+word strata_int_xor(word left, word right) { return bits_of_ints(left, right, '^'); }
+
+// The low 64 bits of an integer of any size, in two's complement.
+word strata_int_low_word(word value) {
+  if (value & 1) return value >> 1;
+  uint32_t scratch[2], limbs[3];
+  complement_of(number_of(value, scratch), limbs, 3);
+  return (word)(limbs[0] | ((uint64_t)limbs[1] << 32));
+}
+
+// value * 2^count; a count below 0 gives 0, as a shift past the end does.
 word strata_int_shl(word value, word count) {
   word places = strata_int_word(count);
   if (places < 0) return 1;
   if ((value & 1) && places < 60) return int_of_wide((wide)(value >> 1) << places);
-  word result = held(value);
-  for (word at = 0; at < places; at++) {
-    word doubled = strata_int_add(result, result);
-    strata_drop(result);
-    result = doubled;
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  size_t whole = (size_t)places / 32, part = (size_t)places % 32, room = given.count + whole + 1;
+  uint32_t *limbs = scratch_limbs(room);
+  for (size_t at = 0; at < given.count; at++) {
+    uint64_t moved = (uint64_t)given.limbs[at] << part;
+    limbs[at + whole] |= (uint32_t)moved;
+    limbs[at + whole + 1] |= (uint32_t)(moved >> 32);
   }
+  word result = int_of(given.negative, limbs, room);
+  free(limbs);
   return result;
 }
 
+// value / 2^count, rounded down, as a shift of a negative number in two's
+// complement does.
 word strata_int_shr(word value, word count) {
   word places = strata_int_word(count);
+  if (places <= 0) return held(value);
   if (value & 1) {
-    // a small number: the machine's shift rounds down too
-    if (places <= 0) return value;
     if (places >= 63) return int_of_wide((value >> 1) < 0 ? -1 : 0);
     return int_of_wide((wide)((value >> 1) >> places));
   }
-  word result = held(value);
-  for (word at = 0; at < places && result != 1; at++) {
-    uint32_t a[2], two_limb = 2;
-    number given = number_of(result, a);
-    // rounds down, as a shift of a negative number does
-    word halved = divide_numbers(given, (number){0, 1, &two_limb}, 0);
-    strata_drop(result);
-    result = halved;
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  size_t whole = (size_t)places / 32, part = (size_t)places % 32;
+  if (whole >= given.count) return int_of_wide(given.negative ? -1 : 0);
+  size_t room = given.count - whole + 1;
+  uint32_t *limbs = scratch_limbs(room);
+  int dropped = 0;
+  for (size_t at = 0; at < whole; at++) dropped |= given.limbs[at] != 0;
+  if (part && (given.limbs[whole] & (((uint32_t)1 << part) - 1))) dropped = 1;
+  for (size_t at = whole; at < given.count; at++) {
+    uint64_t pair = given.limbs[at] | (at + 1 < given.count ? (uint64_t)given.limbs[at + 1] << 32 : 0);
+    limbs[at - whole] = (uint32_t)(pair >> part);
   }
+  if (given.negative && dropped) {
+    // rounding down: one more away from 0
+    uint64_t carry = 1;
+    for (size_t at = 0; at < room && carry; at++) {
+      uint64_t sum = (uint64_t)limbs[at] + carry;
+      limbs[at] = (uint32_t)sum;
+      carry = sum >> 32;
+    }
+  }
+  word result = int_of(given.negative, limbs, room);
+  free(limbs);
   return result;
 }
 
