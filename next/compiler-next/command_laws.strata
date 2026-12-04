@@ -835,7 +835,7 @@ fn links(file, target: String, cap process: Process) -> Int? {
 integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
