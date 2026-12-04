@@ -10,7 +10,7 @@ Notation. Code examples follow section 2's syntax, and functions they call with 
 
 Strata is a language for programs that are proven correct where they can be and checked where they can't, written by people and coding agents together.
 
-- **Code is a tree, not text.** Each module is stored as a typed tree with stable ids. Text is a view, printed under each reader's settings, and `strata edit` is the one way code changes. A rename changes one name; hashes, proofs and compiled code are untouched.
+- **One canonical text, checked as a tree.** Each module is a text file in the one form the printer writes, so it reads the same to everyone and in any tool. `strata` reads it into a typed tree with ids, kept in a cache that is never committed; `run`, `build` and an editor's save reprint the file canonically, and `check` refuses text that isn't. `strata edit` and `strata rename` check a change before writing it.
 - **Contracts are proven.** Refinements, `requires`, `ensures` and laws are obligations, proven by a ladder (a static pass, then Z3, then a small kernel for written proofs). What is proven runs with no check; what isn't is checked when it runs.
 - **Effects are capabilities.** Files, the network, the console and the clock are values a function is given. A function given none is pure, and tests give mocks.
 - **Values never change.** Memory is counted, never by two threads; tasks are structured and run on one thread each; channels have a duty to close.
@@ -85,7 +85,7 @@ The keywords are reserved: none of them can be an identifier anywhere, including
 
 | group | keywords |
 |---|---|
-| definitions | `fn` `type` `distinct` `trait` `impl` `test` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `with` `blocking` `pure` `ghost` |
+| definitions | `fn` `type` `distinct` `trait` `impl` `test` `example` `prints` `law` `lemma` `extern` `pub` `use` `as` `mock` `derive` `with` `blocking` `pure` `ghost` |
 | bindings | `let` `mut` `cap` `comptime` `move` |
 | control | `if` `else` `match` `while` `for` `in` `loop` `return` `break` `continue` `assert` `dbg` `except` `or` |
 | values | `true` `false` `is` `self` `Self` `it` `old` |
@@ -153,7 +153,7 @@ Examples: `"total: 3\n"`, `"tab\there"`, `"\u{e9}"`, `r"\d+\.\d+"`.
 - A raw string has no escapes. Its value is exactly the characters between its quotes, so it can't hold a `"` or a control character.
 - Where a token starts, `r"` starts a raw string and `f"` an f-string. So a variable `r` or `f` followed by a string needs a space between them. Inside a longer identifier (`for"x"`) the identifier is read first.
 - `\{` and `\}` mean `{` and `}` in plain strings too, so text can move between a string and an f-string unchanged.
-- Which form the printer writes (plain or raw) is a notation setting (section 2).
+- The printer writes a raw string when the value holds a `\` and can be raw (no `"`, no control character), else a plain one (section 2.10).
 
 ### 1.7 f-strings
 
@@ -297,7 +297,7 @@ law layout_drops_only_newlines(ts: Tokens)
   holds without_newlines(layout(ts)) == without_newlines(ts)
 
 // lexing never fails on what the printer wrote
-law printed_text_lexes(t: Module, view: Settings)
+law printed_text_lexes(t: Module, view: View)
   holds lex(print(t, view)) is Ok
 ```
 
@@ -327,7 +327,7 @@ The parser reads the tokens of section 1 into a tree of section 3. This section 
 
 ### 2.1 The pipeline
 
-`parse` gives a tree of core nodes, with `Inferred` where a type was left out (section 3.7). `desugar` turns each sugar into its core form, by syntax alone. `elaborate` checks the tree (section 6), fills in what inference gives (types, constructors, call targets) and stores it. `print` writes a stored tree as text, under a reader's settings.
+`parse` gives a tree of core nodes, with `Inferred` where a type was left out (section 3.7). `desugar` turns each sugar into its core form, by syntax alone. `elaborate` checks the tree (section 6), fills in what inference gives (types, constructors, call targets) and stores it. `print` writes a stored tree as its one canonical text (section 2.10).
 
 1. Parsing only ever turns sugar into core. A hand-written `match` is stored as a `match`, even when it is written like a handler.
 2. Choosing sugar is the printer's: it writes a sugar, or leaves out a type or a constructor, only where reading the text back gives the same tree.
@@ -349,7 +349,7 @@ Every `///` line belongs to the definition, field, parameter or member that foll
 ### 2.3 Definitions
 
 ```ebnf
-definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | extern | law | constant ) ;
+definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | example | extern | law | constant ) ;
 constant    = "let" identifier ":" type "=" ( [ "-" ] literal | "comptime" expression ) ;
 derive      = "derive" bound { "," bound } "for" ;
 function    = "fn" identifier [ type_params ] "(" [ params ] ")" [ "->" result ]
@@ -377,6 +377,8 @@ proof       = step | proof_block ;   (section 8.4)
 method      = { doc_comment } ( function | "fn" identifier [ type_params ] "(" [ params ] ")"
               [ "->" result ] { contract } ) ;
 test        = "test" identifier [ "(" [ params ] ")" ] block ;
+example     = "example" [ "for" path ":" ] [ "with" "(" params ")" ] expression "=>" [ "prints" ] expression ;
+path        = identifier { "." identifier } ;
 extern      = "extern" language [ "blocking" ] [ "pure" ] "fn" identifier "(" [ params ] ")"
               [ "->" type ] { contract } ;
 language    = "c" | "rust" | "python" | "ts" ;
@@ -435,6 +437,15 @@ test clamps_high {
   assert clamp(5, lo: 0, hi: 3) == 3
 }
 
+/// Values above the range are clamped to `hi`.
+example clamp(5, lo: 0, hi: 3) => 3
+
+/// Amounts add in their own currency.
+example for Money.add: Money(100, Eur) + Money(250, Eur) => Money(350, Eur)
+
+/// Printing writes the total with its currency.
+example with(console: Console) show(cap console, Money(1250, Eur)) => prints "12.50 €\n"
+
 extern c blocking fn sqlite3_step(statement: Statement) -> s32
 ```
 
@@ -451,6 +462,11 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - `impl Tr for T` with no methods to give is written with no block.
 - **Constants.** `let name: T = value` at the top level, `pub let` for a public one, is a constant: never `mut`, its type always written. Its value is a literal, or `comptime e` for any other expression, evaluated while compiling (section 7.7): `let pi: f64 = 3.141592653589793`, `pub let table: List[u32] = comptime crc_table()`. A constant is used like any value, anywhere.
 - **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
+- **Examples** (built late) show how to use one function or method: a call, `=>`, and the value it gives, with a `///` doc saying what it shows. They are documentation that is checked; std's less obvious functions are their main use. ⇒ `Definition.Example`.
+  - **Which symbol.** An example belongs to its **target**: the function or method its outermost call resolves to. When the call is an operator, or the example is about another function than the outer one, `for path:` names the target, a function or method (`for Money.add:`). The printer writes `for` only when the target isn't the one the call gives. The target is a definition of the example's module.
+  - **The result** is compared with `==`, so its type implements `Eq`.
+  - **`=> prints text`** checks instead what the call writes to the console. The example takes exactly one `Console` parameter, in `with(…)`.
+  - **Capabilities** an example needs are its parameters, in `with(…)`, mocked as a test's are (section 6.10).
 - `derive Tr for` before a definition derives `Tr` for it: the trait's module provides `comptime fn derived(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. Core derives `Ord`; std derives `Json`, `Toml` and `CommandLine`; any trait may provide one. The impl stores the derive it came from (`Impl.derived`), and the printer writes the `derive Tr for` line back above the type instead of the impl.
 - **Ghost state.** A trait may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. A mock runs its trait's ghost state (section 6.10). `ghost` is the one keyword for it: `model` is an ordinary name.
 - **Trait-level `ensures`** states a rule every `mut` method of the trait keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`. A trait's `ghost` declarations and its own `ensures` come before its laws and methods; `parse` refuses one written after a method.
@@ -469,7 +485,7 @@ A type is an expression (section 6). In the places that hold a type (after `:` i
 type        = error_type ;
 error_type  = sum_type [ "!" sum_type ] ;
 sum_type    = [ "|" ] list_type { "|" list_type } ;
-list_type   = { "[" "]" } option_type ;
+list_type   = { "[" [ expression ] "]" } option_type ;
 option_type = type_atom { "?" } ;
 type_atom   = named_type | "(" [ type { "," type } ] ")" | record_type
             | function_type | type_atom "where" expression ;
@@ -488,6 +504,7 @@ member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 |---|---|
 | `T?` | `Option[T]` |
 | `[]T` | `List[T]` |
+| `[n]T` | `Array[T, n]` |
 | `A ! E` | `Result[A, E]` |
 | `A \| B` | `SumType { members: [A, B] }` |
 | `T where p` | `Refinement { base: T, predicate: p }` |
@@ -495,8 +512,10 @@ member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 
 - A function type's parameters may be unnamed, `(Reply[s64]) -> Get`: each is then a `_` parameter, passed positionally (section 2.6). Unnamed parameters are named by position, `_0`, `_1`, …, so each has its own id.
 - A `type_value` that isn't a type is a type function's body (section 6.7), an expression giving a `Type`. A `type_argument` that isn't a type is a value argument (`Matrix[3, 4]`).
-- Postfix `?` binds tightest, then prefix `[]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
+- Postfix `?` binds tightest, then prefix `[]` and `[n]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
+- `[n]T` is a list of exactly `n` items, `Array[T, n]`; `n` is a compile-time `u64` expression (`[3]f64`, `[N * 2]u8`).
 - A `?` must touch the type before it, with no space or newline.
+- These shorthands are the canonical text: the printer always writes `T?`, `[]T`, `[n]T` and `A ! E`, never the applications they stand for.
 - Elsewhere, `|`, `!` and `?` are the value operators of section 2.5.
 
 ### 2.5 Expressions and precedence
@@ -733,34 +752,34 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 
 ### 2.10 Printing
 
-- `print(t, view)` writes a stored tree under the reader's settings. They are kept in the reader's own configuration, never in `strata.toml`, and a command's flags override them:
-  - each type notation of section 2.4 (`T?` or `Option[T]`, `[]T` or `List[T]`, `A ! E` or `Result[A, E]`), all explicit by default;
-  - `--types`, which writes every type as `(e: T)`;
-  - how strings are written, plain or raw where they can be (section 1.6);
-  - `--core`, which writes every sugar as its core form and every constructor inference put in;
-  - the indentation, 2 spaces by default.
-- The parser reads every notation under every setting.
+- **One canonical text.** `print(t)` writes a stored tree in the one form a module file holds. There are no reader settings: no notations, no indentation or width to choose. Text read anywhere (an editor, a diff, GitHub) is the text everyone reads.
 - The printer writes the shortest form inference gives back exactly: a type left out wherever inference rebuilds it, a constructor left out wherever section 6.4 puts it back, and each sugar for the core form it stands for.
-- Layout is canonical: the reader's indentation (2 spaces by default), lines broken at the reader's width (80 columns by default) as laid out at that indentation (line breaks are printing, never stored), a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
+- Layout is fixed: 2 spaces of indentation, lines broken at 80 columns (line breaks are printing, never stored), a broken line continued with its operator first, a list broken one item per line with a trailing comma. Comments go above definitions and statements, and at the end of the line for parameters, fields and members (section 3.2).
+- `view` alone may show more, never differently: `--types` writes every type as `(e: T)`, `--core` every sugar as its core form and every constructor inference put in, `--proofs` the proof material views hide. These are views, never written to a file.
+- **Canonical files.** A module file is canonical when it is `print` of the tree read from it. `run`, `build`, `test` and an editor's save (through the language server) reprint a file that isn't, before anything else, as `go run` and gofmt do. `check` refuses a file that isn't canonical, naming it, and `fix` reprints it.
 
 ### 2.11 Laws
 
 ```strata
-// printing then reading gives back the stored tree, under every setting but `--core`, its ids matched by name in the module (section 3.1)
-law stored_round_trip(t: Module where stored(it), view: Settings where !it.core)
+// a module file is canonical: reading it and printing it gives the same bytes
+law files_canonical(file: ModuleText where canonical(it))
+  holds file |> parse |> desugar |> elaborate |> print(_!) == file
+
+// printing then reading gives back the stored tree, under every view but `--core`, its ids matched by name in the module (section 3.1)
+law stored_round_trip(t: Module where stored(it), view: View where !it.core)
   holds print(t, view) |> parse |> desugar |> elaborate_into(t, _) == Ok(t)
 
 // text the printer wrote prints the same again
-law printing_is_stable(t: Module where stored(it), view: Settings where !it.core)
+law printing_is_stable(t: Module where stored(it), view: View where !it.core)
   holds print(t, view) |> parse |> desugar |> elaborate_into(t, _) |> print(_!, view) == print(t, view)
 
 // the printer chooses a sugar only where reading it back gives the same node
-law sugar_choice(n: Node, context: Context, view: Settings, text: String)
+law sugar_choice(n: Node, context: Context, view: View, text: String)
   requires chosen_sugar(n, context, view) == Some(text)
   holds text |> parse_node |> desugar |> elaborate_in(context) == Ok(n)
 
-// one tree for each text: two stored trees with the same ids for the same names never print the same under one setting
-law print_injective(a: Module where stored(it), b: Module where stored(it), view: Settings where !it.core)
+// one tree for each text: two stored trees with the same ids for the same names never print the same under one view
+law print_injective(a: Module where stored(it), b: Module where stored(it), view: View where !it.core)
   requires print(a, view) == print(b, view) && same_names_same_ids(a, b)
   holds a == b
 
@@ -790,19 +809,20 @@ type Name = String where is_identifier(it)
 ```
 
 - These have an `Id`: definitions (methods included), named types and atoms declared inside a sum (section 3.4), fields, parameters of functions, methods and function types, a trait's models, and laws (section 8). `edit` gives each its id, so a call's target, a field access and a stamp's dependency can name any of them.
-- An id is unique among the ids of its module, and it stays the same through edits, renames and moves within the module. `edit` draws a new id at random, never 0, and draws again while it is taken.
-- **How text keeps its ids.** Text carries no ids, so `edit` matches names, each only within its own scope:
+- **Ids live in the cache, never in the text.** An id is unique among the ids of its module. `strata` derives them when it reads a module into its cache (section 4), by hashing the package, the module and the place in it, never 0, hashing again while one is taken, so two readers of one text write the same cache without a lock; it keeps them while the cache lives. They are never committed: a definition's identity across commits and machines is its name in its scope.
+- **How a read keeps its ids.** Text carries no ids, so each read of a changed file matches names against the cached tree, each only within its own scope:
   - a definition written in a module keeps the id of the module's definition of that name;
   - a field keeps the id of its type's field of that name, a member its sum's, a parameter its function's, a method its trait's or impl's;
   - an impl, which has no name, keeps the id of the module's impl of the same trait for the same target type (section 6.6 allows one); its methods are matched by name within it, its law proofs by the law they prove;
+  - an example, which has no name either, keeps the id of the module's example with the same target and the same call;
   - a name is never matched outside its scope: a field `name` of one record is never matched to a field `name` of another, nor a parameter to a definition.
   - A name with no match gets a new id. A name that disappears takes its id with it: `edit` reports each definition, field or member removed.
-  - A rename is never a text edit: `strata rename old new` changes one entry of `names` (section 3.2), and every id stays.
+  - `strata rename old new` rewrites the name and every use of it in the package's text, and moves the cached id to the new name, so this machine's caches stay valid. Elsewhere (after a pull, or a rename made by hand) the new name gets a new id: a rename is then a removal and an addition, and what was cached for the old name is computed again.
 - A `Key` names something in any module: the module and the id.
 - A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Contract` reachable from it, except through the `type_` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
 - The nodes are numbered from 0 in postorder: a node's children first, in the order of their fields in this section and of their lists, then the node. Bodies are numbered last, so the interface can be read alone (section 4):
   1. first the definition with each body left out, in postorder, which ends with the definition itself;
-  2. then each body (section 4.4: a function's or a test's body, a law's proof, an impl's proof of a law), in postorder, in the order the definition's fields hold them.
+  2. then each body (section 4.4: a function's or a test's body, an example's call and expected value, a law's proof, an impl's proof of a law), in postorder, in the order the definition's fields hold them.
 - A `NodeKey` names a node in its module: its definition's id and its index. Passes keep their results in tables keyed by it.
 - A local variable, a type parameter, a lambda's parameter and a pattern's binding have no id (a lambda's `Parameter.id` is `None`). A use refers to its binder by node index: `Local { binder }`.
 - **Children.** Each node's children are its node-valued fields, in the order this section lists them, each list's items in order. `children(n)` gives them, and `map_children(n, f)` gives `n` with `f` applied to each. Postorder numbering follows the same order. Every pass reads and changes trees through these two, and has its own recursion only where it gives each form a meaning of its own (lowering, inference, printing, encoding) or decides an order and joins (a flow analysis); for the forms it doesn't treat, it calls them. Nodes inside a field that is a record but not a node (`Argument.value`, `FieldValue.value`, `FieldPattern.pattern`, `CalcStep`) are children too, in that record's field order.
@@ -863,7 +883,7 @@ distinct type Comment = List[String]
 
 Example: `use std.time as t` is `WholeModule { module: std.time, alias: Some("t") }`. `use std.time.Clock` is `Names { module: std.time, names: [ImportedDefinition { key: <Clock's key>, alias: None }] }`. `use core.mem.{arena}` is `Names { module: core.mem, names: [ImportedModule { name: "arena", alias: None }] }`.
 
-- `names` gives the name of every id in the module, except an `Impl`'s, which has none, and of every structural field and function type's parameter the module uses, under its derived id (section 3.4).
+- `names` gives the name of every id in the module, except an `Impl`'s and an `Example`'s, which have none, and of every structural field and function type's parameter the module uses, under its derived id (section 3.4).
 - `local_names` gives the name of every node that binds a variable without an id (`Binding`, `TypeParameter`, the elements of named results) and of every `Hole`. A binder that a sugar's core form introduces (section 2.9) has no name: the text never shows it, and `view --core` gives it a fresh one. `--core` text is for reading: the round-trip laws of section 2.11 hold under every setting but `--core`. A hand-written `match` whose binders have names is printed as a `match`, never as the handler whose binders have none.
 - `docs` holds the `///` lines of definitions and fields. `comments` holds the `//` lines of definitions, statements, arms, fields and parameters. A comment written above a node and one at the end of its line are both stored for that node. A comment after a `,` belongs to the item before the comma: `a, // the first` comments `a`. The printer chooses where to write it by the kind of node: above definitions and statements, at the end of the line for parameters and fields. A comment anywhere else (between arguments, inside a multi-line expression, before a closing `}`) is moved by `edit` to the nearest statement, arm, field or parameter that holds it, written above it, and `edit` says so: no comment is ever dropped.
 - `doc` is the module's `//!` lines. The file gives the module's path, so a module doesn't store it.
@@ -871,7 +891,7 @@ Example: `use std.time as t` is `WholeModule { module: std.time, alias: Some("t"
 
 ```strata
 law every_id_named(m: Module, id: Id)
-  requires declared_in(m, id) && !is_impl(m, id)
+  requires declared_in(m, id) && !is_impl(m, id) && !is_example(m, id)
   holds m.names.contains(id)
 
 law every_binder_named(m: Module, n: NodeKey)
@@ -921,6 +941,14 @@ type Definition =
       methods: List[Definition.Function],
     }
   | Test { parameters: List[Parameter], body: Expression }
+  // built late (section 2.3)
+  | Example {
+      target: Key,
+      parameters: List[Parameter],
+      call: Expression,
+      expected: Expression,
+      prints: Bool,
+    }
   // a merge conflict that no smaller node can hold (section 4.9)
   | Conflict { ours: Definition, theirs: Definition }
   | Constant { type_: Expression, value: Expression }
@@ -1246,9 +1274,11 @@ law stored_is_typed(d: Definition where stored(it) && !has_conflicts(it))
   holds well_typed(d)
 ```
 
-## 4. The binary format and hashing
+## 4. The cache format and hashing
 
-A module is stored as one module file, `NAME.strata` (or a folder's `module.strata`), holding the tree of section 3 in the encoding below. Text is never stored. A package is a folder of module files and folders, with a `strata.toml` (section 5).
+A module's source is its text file, `NAME.strata` (or a folder's `module.strata`), canonical as section 2.10 says. A package is a folder of module files and folders, with a `strata.toml` (section 5). Only the text is committed.
+
+`strata` keeps each module's tree, as section 3 gives it, in a **cache file** under the package's `.strata/cache/`, in the encoding below: its ids, types, call targets, hashes and stamps. The cache is never committed (`strata new` puts `.strata/` in `.gitignore`). It is rebuilt from the text whenever it is missing, older than the text, or unreadable, so deleting it loses nothing but time. Below, "file" means a cache file.
 
 ### 4.1 Primitives
 
@@ -1277,7 +1307,7 @@ module-file = "STRATA" version:uint kind:uint
               header  interfaces  bodies  constants
 ```
 
-- A file starts with the six ASCII bytes `STRATA` (`53 54 52 41 54 41`), then the format version, `2`, then `0` for a module file (`1` for a certificate, section 4.8). Version 1 is the lab's format, which this one doesn't read.
+- A file starts with the six ASCII bytes `STRATA` (`53 54 52 41 54 41`), then the format version, `2`, then `0` for a module's cache file (`1` for a certificate, section 4.8). Version 1 is the lab's format, which this one doesn't read. The cache file also records the SHA-256 of the text it was read from, in its header, so a changed text is seen at once.
 - The four offsets say where the interfaces, the bodies and the constants begin, and where in the constants the texts' own constants begin (section 4.5), so a reader jumps to the part it needs. The header starts right after them.
 - The sections hold, in order:
   1. **the header** (section 4.3): the module's doc, imports, ids and one entry per definition;
@@ -1312,7 +1342,7 @@ Dependency = key:uint  body:bool
 - `doc` is the module's `//!` lines.
 - `modules` lists every other module the file names, in imports or in references, sorted by package, then by path, comparing the bytes of their names. An `Import`'s and a `Ref`'s `module` is an index into it.
 - `declared` lists every id of the module (section 3.1). For each definition in order: the definition's own id, then each id it declares (methods, models, named types and atoms, fields, parameters), in node order: its interface's, then its bodies'.
-  - `name` is the id's name, from the module's `names` table. It is none only for an `Impl`.
+  - `name` is the id's name, from the module's `names` table. It is none only for an `Impl` or an `Example`.
   - `owner` is the index in `declared` of the definition that declares the id. A definition is its own owner.
 - `refs` lists every key of another module that the file refers to, sorted by module index, then by id. `name` is the name its module gave it when this file was written. Section 5 says which name a reader uses when the two differ.
 - **The id table** is `declared`, then `refs`. Everywhere else in the file, a key is a `uint`: its index in this table.
@@ -1335,7 +1365,7 @@ TypeEntry = nodes:list(Node)
 - Type indices count the interfaces' shared list, then the bodies' shared list, then a definition's own `local_types` (its interface's, then its bodies'), in that order.
 
 
-- A definition's **interface** is its nodes with each body left out. A **body** is the `body` of a `Function` (methods included) or of a `Test`, the proof of a `Law`, and an impl's proofs of its trait's laws (`LawProof.proof`); a definition's bodies come in the order its fields hold them (section 3): an impl's law proofs, then its methods' bodies, and a trait's laws' proofs, then its methods' bodies.
+- A definition's **interface** is its nodes with each body left out. A **body** is the `body` of a `Function` (methods included) or of a `Test`, the `call` and `expected` of an `Example`, the proof of a `Law`, and an impl's proofs of its trait's laws (`LawProof.proof`); a definition's bodies come in the order its fields hold them (section 3): an impl's law proofs, then its methods' bodies, and a trait's laws' proofs, then its methods' bodies.
 - **Nodes** are written in postorder (section 3.1), so the n-th node written is node index n, counting the interface's nodes and then each body's. Each node is:
 
 ```text
@@ -1350,7 +1380,7 @@ Node = tag:uint  flags:uint  fields
   - a `List` of nodes: a `uint`, the number of children;
   - a `List` of non-node records (`Argument`, `FieldValue`, `LawProof`, `ModelValue`) or of keys (`Unfold.functions`): `list(…)`, each item by these same rules;
   - an `Option` of a non-node (`Parameter.id`, `Option[Key]`): `option(…)`;
-  - a body (`Function.body`, `Test.body`): nothing here, its bit is in `flags`; its nodes are in the bodies section;
+  - a body (`Function.body`, `Test.body`): nothing here, its bit is in `flags`; (an `Example`'s `call` and `expected` are bodies it always has, so they take no bit); its nodes are in the bodies section;
   - the `type_` of an expression or pattern: a `uint`, `0` for none (only `Type` itself), else 1 plus an index into the module's type list, or into the definition's own (`local_types`, numbered after the module's) for a type holding a `Local`;
   - a `Key`, or an `Id` the node declares: a `uint`, its index in the id table;
   - a `NodeIndex`: a `uint`;
@@ -1385,7 +1415,7 @@ NodeLines = node:uint  lines:list(uint)
 
 | tags | nodes |
 |---|---|
-| 0–6, 8 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test`, `Conflict`; `Constant` is 8 |
+| 0–6, 8 | `Definition`: `Function`, `Extern`, `TypeDefinition`, `Trait`, `Impl`, `Test`, `Conflict`; `Constant` is 8, `Example` 9 |
 | 16–51 | `Expression`: `Integer`, `Decimal`, `Text`, `Local`, `Global`, `SelfType`, `Call`, `Lambda`, `Construct`, `RecordLiteral`, `Tuple`, `ListLiteral`, `FieldAccess`, `TupleElement`, `Block`, `If`, `Match`, `Return`, `Break`, `Continue`, `And`, `Or`, `Implies`, `Not`, `Is`, `Old`, `Comptime`, `RecordType`, `TupleType`, `Named`, `Atom`, `SumType`, `FunctionType`, `Refinement`, `TypeApplication`, `Hole` |
 | 52–56 | `Expression`, tasks: `Scope`, `Spawn`, `Await`, `Select`, `Race` |
 | 57–63 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It`, `SelfValue`, `Move` |
@@ -1407,9 +1437,9 @@ The hashes are taken over a definition's **hashed form**: its interface and bodi
 | `code_hash` | `interface_hash` and the hashed body part | anything the definition does changes |
 | `text_hash`, computed when needed, not stored | `code_hash`, the names of the ids the definition declares (in `declared` order), and its local names, docs and comments, each written out in full | anything a reader of this definition sees changes, names, docs and comments included |
 
-- No hash holds a name of another definition. So a rename changes the `text_hash` of the renamed definition only. Every cache keyed by `interface_hash` or `code_hash` (checks, proofs, compiled code) stays valid. Compiled code names its symbols by key.
+- No hash holds a name of another definition. So a rename made by `strata rename` changes the `text_hash` of the renamed definition only. Every cache keyed by `interface_hash` or `code_hash` (checks, proofs, compiled code) stays valid. Compiled code names its symbols by key.
 - `stamp` is the hash of the definition's `dependencies`' hashes, written one after another, in their order, as they were when the definition was last checked. A dependency on a whole definition contributes its `interface_hash`. One on a part (a member, a field, a method) contributes the hash of that part's hashed form alone, computed from the interface when stamps are recomputed. So a change to one field re-checks only the definitions that used that field. A dependency whose body the check relied on (its `body` bit; a proof that saw through a callee, `unfold f`, a `comptime` evaluation, an inlined call) contributes that callee's `code_hash`, not its `interface_hash`, so a change to the body re-checks the definition and invalidates its cached verdicts, constants and compiled code.
-- A reader recomputes each stamp from the current headers of the modules it reads. A definition whose stamp differs is checked again before it is used (after a pull, a merge, a checkout or a fetched dependency). The result goes into the local cache (`~/.cache/strata`), keyed by the definition's code hash and its dependencies' interface hashes, so the next read doesn't check it again; files change only through `edit`, which writes the new stamp. `strata check --full` checks every definition whatever its stamp.
+- A reader recomputes each stamp from the current headers of the modules it reads. A definition whose stamp differs is checked again before it is used (after an edit, a pull, a merge, a checkout or a fetched dependency), and the new stamp is written to its cache file. `strata check --full` checks every definition whatever its stamp.
 
 ```strata
 law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
@@ -1417,21 +1447,16 @@ law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
   holds checks(d, now)
 ```
 
-### 4.8 Proofs outside the module file
+### 4.8 Proofs outside the cache file
 
-- A module file holds no proof result. Verdicts are kept in the package's proof cache, `strata.proofs`, and the proofs themselves only in a certificate, written on request (sections 8.7 and 8.8).
-- Neither enters any hash. Adding, changing or deleting either never changes a definition's hashes, and a module file is complete without them.
-- A certificate's file starts like a module file, with kind `1`. Section 8.8 gives what it holds.
+- A cache file holds no proof result. Verdicts are kept in the package's proof cache, `strata.proofs`, and the proofs themselves only in a certificate, written on request (sections 8.7 and 8.8).
+- Neither enters any hash. Adding, changing or deleting either never changes a definition's hashes, and a cache file is complete without them.
+- A certificate's file starts like a cache file, with kind `1`. Section 8.8 gives what it holds.
 
 ### 4.9 Merging
 
-- git merges a module file through `strata merge-file` (set up by `strata setup-git`), definition by definition, matched by id.
-- A definition changed on one side only takes that side. One changed on both sides is merged node by node against the base: each part changed on one side only takes that side, and the conflict is kept at the smallest subtree changed differently on both. Where that subtree is an expression (a type included, since types are expressions), it becomes a `Hole` holding both sides (section 3.4), re-elaborated into the merged definition so all its nodes share one numbering. Where it isn't (a parameter, a field, a statement, an arm), the conflict moves up to the nearest enclosing expression, or else to the definition, which becomes a `Conflict` holding both whole definitions.
-- Two branches that drew the same id for different definitions: the incoming side's (theirs) gets a new id, taken from the SHA-256 of its old id and its code hash (the next 4 bytes while taken or 0), and its references are rewritten, so the merge gives the same result on every machine.
-- Two definitions given the same name on the two sides: one `Conflict` definition holding both, until it is resolved.
-- `check` and `holes` list every conflict, `build` refuses a program holding one, and an `edit` resolves it.
-- **In text**, a conflict is printed by the reader's setting `conflicts`:
-  - `markers`, the default: git's markers around each side's code, at the conflict's place, so editors show and resolve it as any git conflict:
+- git merges module files as text, line by line, as it merges any text. `strata setup-git` can set `strata merge-file` as the merge driver instead, which merges definition by definition, matched by name in scope, and writes the result canonically; it falls back to git's own merge for a definition changed on both sides in a way it can't join.
+- A conflict is left as git leaves one, with its markers in the text:
 
 ```text
 <<<<<<< ours
@@ -1441,15 +1466,13 @@ law stamp_unchanged_check_holds(d: StoredDefinition, now: Headers)
 >>>>>>> theirs
 ```
 
-  - `block`: a Strata form, `?conflict { ours: total + tax, theirs: total + tax(rate) }`, with `base: …` third when the base differs from both. Its grammar: `"?conflict" "{" "ours" ":" expression "," "theirs" ":" expression [ "," "base" ":" expression ] "}"`. With markers, the base is the `|||||||` part git writes between ours and `=======`. `?conflict` followed by `{` is read as this form, never as a hole; the marker lines (`<<<<<<< `, `||||||| `, `=======`, `>>>>>>> ` at the start of a line) are tokens of their own. Both forms round-trip, so the laws of section 2.11 hold for modules with conflicts too.
-
-  `edit` reads either back as the same conflict, and text with one side chosen resolves it.
-- A definition deleted on one side and changed on the other keeps the changed one, and the merge says so.
-- The constants, tables and header are rebuilt from the merged definitions, never merged as bytes.
+- The marker lines (`<<<<<<< `, `||||||| `, `=======`, `>>>>>>> ` at the start of a line) are read by the lexer as tokens of their own, and the sides between them become a `Hole` holding both (section 3.4), or a `Conflict` when they are whole definitions. A module holding them reads as far as names go: `check` and `holes` list each conflict with both sides, `build` and `run` refuse the program, and an edit choosing one side resolves it.
+- Two definitions given the same name on the two sides are a conflict too, listed by `check` until one is renamed or removed.
+- Caches are never merged: each side's cache is rebuilt from the merged text.
 
 ### 4.10 Reading safely
 
-A decoder never crashes on a file. It reports the first of these as an error:
+A decoder never crashes on a cache file. It reports the first of these, and the file is then read again from its text:
 
 - a wrong magic, version or kind;
 - a primitive not in canonical form, or a length past the end of the file;
@@ -1463,7 +1486,7 @@ A decoder never crashes on a file. It reports the first of these as an error:
 - an `owner` that isn't the definition whose nodes declare the id, or ids in `declared` out of the order the nodes declare them;
 - a key, module or constant that nothing uses.
 
-The decoder checks no hash: hashes are computed when a definition is stored, and trusted on read, which keeps reading fast. `strata check --full`, and every merge, recompute them and refuse a file whose hashes are wrong. Fuzzing the reader found every other kind of change refused or written back the same.
+The decoder checks no hash: hashes are computed when a definition is read from text, and trusted while the cache lives, which keeps reading fast. `strata check --full` rebuilds every cache file from text. Fuzzing the reader found every other kind of change refused or written back the same.
 
 ### 4.11 Laws
 
@@ -1698,7 +1721,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 - R4. A member of a sum that is never used is a warning in `check` and in a build, and an error in `build --release`.
 - A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
 - **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Replace(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
-- `T?` is `Option[T]`, `[]T` is `List[T]` and `A ! E` is `Result[A, E]`: notations section 2 gives, chosen per reader. They never change the tree.
+- `T?` is `Option[T]`, `[]T` is `List[T]`, `[n]T` is `Array[T, n]` (a list whose length is `n`, known when compiling) and `A ! E` is `Result[A, E]`, written so in canonical text (section 2.4). They never change the tree.
 - There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
 
 ### 6.2 Subtyping
@@ -1814,7 +1837,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 ### 6.9 Capabilities
 
 - A **capability** is a value whose type implements core's trait `Capability`, which has no methods: `trait Files: Capability { … }`.
-- Capabilities come from four places only: the runtime gives them to `main`'s and a test's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a foreign library's calls return handles (section 11.2); a `mock` of a capability trait makes one, in tests only. No other code makes one. A capability may come inside an `Option` or a `Result`, held as the capability is.
+- Capabilities come from four places only: the runtime gives them to `main`'s, a test's and an example's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a foreign library's calls return handles (section 11.2); a `mock` of a capability trait makes one, in tests only. No other code makes one. A capability may come inside an `Option` or a `Result`, held as the capability is.
 - A capability is held only in parameters and locals. A named record can't hold one in a field. Several travel together only as a structural record holding nothing but capabilities: `cap io: { files: Files, net: Net }`.
 - A lambda can't capture a capability. A lambda that needs one takes it as a `cap` parameter. So a function value reaches the outside world only through the capabilities its caller passes it, and a function type with no `cap` parameter reaches none (it may still `spawn` into an enclosing scope, section 9.1, and call `pure` externs).
 - A lambda captures the values of the variables it uses when it is made. A `mut` variable it uses is read then, and the lambda can't assign it: changes go through a `mut` parameter.
@@ -2037,6 +2060,7 @@ What `verify` proves, how, and what a verdict means. Every condition a program s
   - a refinement, wherever a value is given the refined type: an argument, a return, a binding, a field, a conversion, a subtype `T where p <: T where q` (section 6.2);
   - an `assert`, where it is written, and a loop's `invariant`, on entry and after each pass;
   - a law (section 8.4), and each trait law at each impl of the trait;
+  - an example's `call == expected` (section 2.3), where its call reaches no capability and no task;
   - the contracts of a mock's do-nothing methods, and its trait's laws, at the mock (section 6.10).
 - **Implicit conditions** (section 7):
   - an integer operation stays in its type's range, and a divisor isn't zero;
@@ -2049,6 +2073,8 @@ What `verify` proves, how, and what a verdict means. Every condition a program s
 - **Outside the logic** (`verify` makes no obligation): a capability's own effects, a non-`pure` extern's `ensures` (callers' proofs trust them, and each call checks them after it returns, section 11.1), and the conditions the checker decides at edit (types, exhaustiveness, the duty to close).
 
 `assumed` is written only in capability code, where a contract states what the outside world does. An `assumed` contract is trusted and never checked; `verify --assumed` lists every one.
+
+- **Examples** (built late) are ground facts, so their obligation is closed by `compute` (section 8.4): proven once, never run, and refuted when the values differ. One that reaches a capability or a task, a `prints` example included, or that `compute` can't close, is run by `strata test` instead.
 
 ### 8.2 The ladder
 
@@ -3224,21 +3250,21 @@ Every command behaves in one of two ways, decided when it starts:
 
 **Exit codes.** 0 when there is nothing to report; 1 for findings (an error, a refuted or unproven obligation under `--require proven`, a failing test, a certificate that doesn't replay); 2 for a mistake in the command itself; 130 when a picker or the editor is given up.
 
-**Reader settings** live in `~/.config/strata/settings.toml`, never in a package: the notations of section 2.4, the indentation and the line width, `types` and `core` (section 2.10), how conflicts are shown (`conflicts`: `markers` or `block`, section 4.9), colours, the pager. A command's flags override them for that command.
+**Settings** live in `~/.config/strata/settings.toml`, never in a package, and cover only presentation at a terminal: colours and the pager. How code is written is never a setting (section 2.10).
 
 ### 14.2 Reading code
 
 **`view [SELECTOR]`** prints code as section 2.10 says.
 - The selector is a package (nothing), a module (`shop`), a definition (`shop.total`), a member or method (`Shape.Circle`, `Money.add`), or a binding (`sqlite`, section 11.2).
 - `-l`, `--level`: 0 a map of names and kinds, 1 interfaces (signatures, contracts, docs, laws' statements), 2 everything (the default for one definition). `-k`, `--kind`: `fn`, `type`, `trait`, `impl`, `law`, `test`, `extern`, comma-separated (`view shop -k law -l 1` lists a module's laws).
-- `--types`, `--core`, `--proofs` (loop clauses, `assert … by` and proofs, hidden otherwise), and each notation, as one-off settings.
+- `--types`, `--core`, `--proofs` (loop clauses, `assert … by` and proofs, hidden otherwise) and `--examples` (each definition's examples, after it; hidden otherwise), as section 2.10 says.
 - With no selector at a terminal, the picker lists every definition. Its preview is the definition, then what it calls and what calls it; `ctrl-r` shows its uses, each inside the definition that makes it; `ctrl-t` the tests and laws that name it; `ctrl-v` the definition again. Enter prints the choice, through the pager.
 
 **`find [TEXT]`** finds names: definitions, members, fields and methods, in the package and its dependencies, bindings included. Each result is one line: name, kind, signature, doc's first line, and its place. With no text at a terminal it opens the picker over every name; the preview is the place shown as code with six lines around it.
 
 **`refs [NAME]`** lists every use of what `NAME` refers to, each shown inside the definition that makes it. `--used-by` lists the definitions instead. With no name at a terminal, a picker over every name, whose preview is its uses. At a terminal its results open in a picker too, one line per use, whose preview is the definition around that use, highlighted, with the use marked; Enter shows it through the pager.
 
-**`doc [SELECTOR]`** shows docs as a reader of the API wants them: a module's doc and its `pub` definitions' signatures and docs, then one definition's with its laws and examples. With no selector at a terminal, the picker lists every documented name; the preview is its doc.
+**`doc [SELECTOR]`** shows docs as a reader of the API wants them: a module's doc and its `pub` definitions' signatures and docs, then one definition's with its laws and examples. An editor's hover shows the same. With no selector at a terminal, the picker lists every documented name; the preview is its doc.
 
 **`history [NAME]`** lists a definition's changes from git, newest first: an uncommitted change first, then each commit that changed it, with its hash, date, author, subject and structural diff. A commit that only re-encoded the file is skipped. `-n N` shows the last N; `--no-patch` one line per change, saying what changed in words (`body changed`, `doc changed`, `added`). With no name at a terminal, a picker over the definitions, then a second over that definition's changes, whose preview is the change's diff.
 
@@ -3248,18 +3274,18 @@ Every command behaves in one of two ways, decided when it starts:
 
 ### 14.3 Changing code
 
-**`edit [SELECTOR]`** is the one way code is written.
+**`edit [SELECTOR]`** writes code after checking it. A module file may also be changed by any editor or tool: the next read reprints and checks it (section 2.10), and `edit` is the way that checks before anything is written.
 - **Text piped in** (`strata edit shop < defs.st`): the definitions given replace those of the same names in the module, or are added, names matched in their own scopes (section 3.1). An import line given replaces that import.
-- **At a terminal, with nothing piped in**: the selected definitions open in `$VISUAL`, else `$EDITOR`, as text printed under the reader's settings. What is saved is the edit.
+- **At a terminal, with nothing piped in**: the selected definitions open in `$VISUAL`, else `$EDITOR`, as their canonical text. What is saved is the edit.
   - With no selector, a picker lists the package, each module and each definition (preview: its text); Enter opens the editor on the choice.
   - If the saved text doesn't check, the editor opens again on that text with the errors at the top as comments, each with its line. Saving the text unchanged, or quitting the editor without saving, gives up: nothing is written (exit 130).
-  - The editor's text is the whole of what was opened: a definition removed from it is removed, and `edit` lists each and asks before writing. Piped text only adds or replaces; `--rm` removes.
+  - The editor's text is the whole of what was opened: a definition removed from it is removed, and `edit` lists each and asks before writing. Piped text only adds or replaces; `--rm` removes. Examples the text didn't show (without `--examples`) are kept. Removing a definition removes its examples, listed with it.
 - Elsewhere with nothing piped in, `edit` is an error saying to pipe the definitions in, or to pass `--editor`.
 - **Writing.** `edit` parses, desugars and elaborates the whole change in memory, checks it with the module and everything that depends on it, and writes only if it checks. A change to several files is written through a journal (`.strata/edit.journal`): each new file is written beside its old one, then all are renamed into place, and a command started after a crash finishes or undoes the journal first. One `edit` runs at a time per package; a second waits on the package's lock. Every command that changes code goes through this path.
 - **What it says.** Each warning shows the text as stored where `edit` stored something other than what was written: a `requires` made a refinement (section 2.3), a constructor left out, a reordered field refused with the order to write. Each definition, field or member removed is listed.
 - `--rm NAME` removes a definition, and `--rm 'use m'` an import; piped text never removes one otherwise.
 
-**`rename OLD NEW`**, given a definition, changes one entry of a module's `names` (section 3.2). No code changes, and no other definition's hash. `rename` refuses a name taken in the scope, and a name that breaks section 5.6's conventions.
+**`rename OLD NEW`**, given a definition, rewrites its name and every use of it in the package's text, and keeps its cached id (section 3.1). No other definition's hash changes. `rename` refuses a name taken in the scope, and a name that breaks section 5.6's conventions.
 
 **Modules.** `new NAME` inside a package makes a module (an empty file; `new core.mem`, naming a folder, makes its `module.strata`), `rename` given a module renames its file and rewrites every `use` of it in the package (keys hold the module's path, so a module's rename changes the hashes of the definitions that refer into it, unlike a definition's rename), and `edit --rm MODULE` deletes an empty one; a module with definitions is emptied by `move` or `--rm` first.
 
@@ -3267,18 +3293,18 @@ Every command behaves in one of two ways, decided when it starts:
 
 **`fix`** writes what the tools can find (and `edit` writes the loop invariants it finds, listing each among its warnings): loop invariants (section 8.3), contracts made refinements, unused capabilities removed (`--dead`), each shown as a diff and written through `edit`'s path.
 
-**`new NAME`** outside a package makes a package: its `strata.toml`, a `main` module, and a `.gitignore` holding `strata.proofs`.
+**`new NAME`** outside a package makes a package: its `strata.toml`, a `main` module, and a `.gitignore` holding `strata.proofs` and `.strata/`.
 
 **`revert NAME [COMMIT]`** puts one definition back as it was before a commit changed it, through `edit`'s path, and shows the diff.
 
 ### 14.4 Checking and proving
 
-**`check`** checks the package, or a selector: names, types, mutability, capabilities, the duty to close. It reports each error with its place, the code around it highlighted, and what to write instead where there is one.
+**`check`** checks the package, or a selector: that each module file is canonical (section 2.10), then names, types, mutability, capabilities, the duty to close. It reports each error with its place, the code around it highlighted, and what to write instead where there is one.
 
 **`verify [SELECTOR]`** proves obligations (section 8) and streams one line per obligation as it is decided: its place, the condition, the verdict in its colour with the rung that gave it, and for a refuted one its counterexample as code. A law's line shows its `///` doc. It ends with the count per verdict.
 - `--rung static|z3|kernel`, `--require proven`, `--assumed` (lists every trusted contract), `--no-cache`, `--jobs N`.
 
-**`test [NAME]`** runs tests, each with its capabilities mocked (section 6.10) and its tasks on a seeded scheduler. It streams one line per test with its `///` doc. A failure shows the assertion, the values in it, the trace, and the seed; `--seed N` replays a failing order.
+**`test [NAME]`** runs tests, each with its capabilities mocked (section 6.10) and its tasks on a seeded scheduler. It also runs each example the proof cache hasn't proven (section 8.1), the same way. It streams one line per test and example with its `///` doc. A failing example shows what its call gave and what was expected. A failure shows the assertion, the values in it, the trace, and the seed; `--seed N` replays a failing order.
 
 **`holes`** lists the holes left in the package, each with its goal, the types in scope, and its place.
 
@@ -3292,8 +3318,8 @@ Every command behaves in one of two ways, decided when it starts:
 
 ### 14.6 Packages and git
 
-- **`setup-git`** makes git merge module files through **`merge-file`** (section 4.9), and sets a text conversion so `git diff`, `git log -p` and `git show` print module files as code under the reader's settings.
-- How a pull request is reviewed on a forge that shows only the stored files (GitHub) is open.
+- Module files are text, so git, GitHub and any tool show, diff and review them as they are.
+- **`setup-git`** adds a pre-commit hook running `strata check` on the changed modules (canonical, and checked), and can set **`merge-file`** as the merge driver (section 4.9).
 - **`update`** moves git dependencies to their newest allowed commits and writes `strata.lock`; nothing else changes it (section 5.1).
 - **`check-certificate FILE`** rebuilds the program from its source, compares the executable's hash, and replays each proof (section 8.8), reporting each that doesn't.
 
