@@ -1,0 +1,12 @@
+main.larger node 11, ensures says something: says something (full query)
+main.larger node 22, ensures: proven [z3] by 0 facts (full query)
+main.counted node 10, ensures says something: the types alone imply this `ensures` (static pass)
+main.counted node 15, ensures: proven [static] (static pass)
+main.counted node 15, ensures: proven [static] (static pass)
+main.clamped node 13, ensures says something: the types alone imply this `ensures` (static pass)
+main.clamped node 16, requires can be met: says something (static pass)
+main.clamped node 17, ensures: proven [static] (static pass)
+main.grown node 12, ensures says something: says something (static pass)
+main.grown node 18, ensures: proven [z3] by 0 facts (full query)
+main.main node 9, refinement written in place: proven [static] (static pass)
+6 proven, 0 proven if they end, 2 refuted, 0 fuzzed, 0 unknown, 0 failed proofs

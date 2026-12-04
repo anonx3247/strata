@@ -54,7 +54,7 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples invariants fuzz kernel tests integration storage}
+parts=${*:-check packages examples invariants fuzz vacuity kernel tests integration storage}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
@@ -94,6 +94,16 @@ fuzzed() {
   [ $? = 1 ] || { echo "verify did not exit with 1"; return 1; }
   grep -v '^  ' "$out/all.txt" > "$out/fuzzed.txt"
   diff -u "$root/next/examples/fuzz/cases/expected.txt" "$out/fuzzed.txt" || return 1
+}
+
+# `next verify` on a copy of the vacuity example: an `ensures` that the types
+# alone imply is found, one that says something is not, and it exits with 1.
+vacuity() {
+  local out="$root/next/target/vacuity"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/verify/vacuity" "$out/vacuity" || return 1
+  run 3000 300 "$next" verify "$out/vacuity" --core "$core" --std "$std" --no-fuzz --no-cache > "$out/found.txt" 2>&1
+  [ $? = 1 ] || { echo "verify did not exit with 1"; return 1; }
+  diff -u "$root/next/examples/verify/vacuity/expected.txt" "$out/found.txt" || return 1
 }
 
 # example FOLDER: builds the program through LLVM, runs it with its
@@ -354,6 +364,8 @@ for part in $parts; do
       step "fix --invariants" invariants ;;
     fuzz)
       step "fuzz" fuzzed ;;
+    vacuity)
+      step "an ensures the types imply" vacuity ;;
     kernel)
       step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
@@ -376,7 +388,7 @@ for part in $parts; do
       step "check refuses, fix and build reprint" canonical
       step "git merges module files as text" git_text
       step "git merges through merge-file" git_driver ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, kernel, tests, integration, storage)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, vacuity, kernel, tests, integration, storage)"; exit 2 ;;
   esac
 done
 exit $failed
