@@ -20,7 +20,11 @@ fn closer(left, right: f64) -> Bool {
 }
 
 fn rounded(value: Int) -> f64 {
-  f64(value) / 2.0
+  converted: Result[f64, OutOfRange] = f64(value)
+  match converted {
+    Ok(held) => held / 2.0,
+    Err(_) => 0.0,
+  }
 }
 
 fn narrowed(value: f64) -> Result[f32, OutOfRange] {

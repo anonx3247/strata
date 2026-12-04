@@ -161,3 +161,17 @@ law checks_removed_only_when_proven(
     && kept_verdicts(files, cap disk).contains(entry)
     && check_of(entry) == Some(check)
   holds entry.kind == CachedProven
+
+/// SPEC.md 8.11 `proven_removed`: a proven obligation's check is not in
+/// the compiled code.
+law proven_removed(
+  packages: []Package,
+  files: []PackageFiles,
+  check: String,
+  entry: CachedVerdict,
+  cap disk: Files,
+)
+  requires kept_verdicts(files, cap disk).contains(entry)
+    && entry.kind == CachedProven
+    && check_of(entry) == Some(check)
+  holds proven_checks(packages, files, cap disk).contains(check)

@@ -136,6 +136,7 @@ use obligations.{
   PanicUnreachable,
   Terminates,
   RequiresCanBeMet,
+  EnsuresSaysSomething,
 }
 use logic_sorts.{
   Logic,
@@ -4045,6 +4046,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
     }
     place += 1
   }
+  state_ensures_say_something(mut walk, typed: frame)
   place = 0
   for contract in signature.contracts {
     match contract.form {
@@ -4300,4 +4302,80 @@ fn is_to_int(walk: Walk, target: Target) -> Bool {
 /// Where a function's body starts among its top's nodes.
 pub fn body_start(_placed: Placed) -> Int {
   layout_of(_placed).body
+}
+
+/// The vacuity check of each `ensures` (SPEC.md 8.1): its goal is the `ensures` of any result of the result's type, and of any value of its type for each `mut` parameter afterwards, under the types of the parameters alone. `typed` is the function's frame before its `requires` are taken.
+fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
+  own := typed.own or return
+  signature := signature_of(own.function) or return
+  layout := layout_of(own)
+  mut place := 0
+  for contract in signature.contracts {
+    match contract.form {
+      Ensures { condition } => if place < layout.contracts.len() {
+        mut alone := Frame { ...typed, emit: false }
+        mut at := 0
+        for parameter in signature.parameters {
+          if parameter.mode == Mutable && at < layout.parameters.len() {
+            declared := own_type(placed: own, type_: parameter.type_)
+            sort := sort_of(logic: mut walk.logic, type_: declared)
+            after := fresh(
+              mut walk,
+              frame: typed,
+              node: layout.parameters[at],
+              role: "any value afterwards",
+              sort,
+            )
+            take_type_facts(
+              mut walk,
+              frame: mut alone,
+              type_: declared,
+              start: -1,
+              value: after,
+            )
+            mut alone.env.insert(key: layout.parameters[at], value: after)
+          }
+          at += 1
+        }
+        match signature.result {
+          Some(result_type) => {
+            declared := own_type(placed: own, type_: result_type)
+            sort := sort_of(logic: mut walk.logic, type_: declared)
+            result := fresh(
+              mut walk,
+              frame: typed,
+              node: layout.result,
+              role: "any result",
+              sort,
+            )
+            take_type_facts(
+              mut walk,
+              frame: mut alone,
+              type_: declared,
+              start: -1,
+              value: result,
+            )
+            mut alone.subject = result
+          },
+          None => (),
+        }
+        goal := eval(
+          mut walk,
+          frame: mut alone,
+          expression: condition,
+          start: layout.contracts[place],
+        )
+        oblige(
+          mut walk,
+          frame: Frame { ...alone, emit: true },
+          kind: EnsuresSaysSomething,
+          node: node_at(expression: condition, start: layout.contracts[place]),
+          goal,
+          blocked: None,
+        )
+      },
+      _ => (),
+    }
+    place += 1
+  }
 }
