@@ -229,10 +229,10 @@ type Variable =
 /// The blocks a `continue` and a `break` of a loop go to.
 type Loop = { continue_to: Int, break_to: Int, regions: Int }
 
-/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began), a frozen region is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
+/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began; `first` is the first slot its body made: each slot from it on is emptied before the arena's memory goes), a frozen region is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
 type Region =
   | ScopeRegion { slot: Int, bound: Int }
-  | ArenaRegion { slot: Int, changed: []Int, saved: []Int }
+  | ArenaRegion { slot: Int, changed: []Int, saved: []Int, first: Int }
   | FrozenRegion { slot: Int }
 
 /// A routine being lowered: its builder, its variables by the node that binds each and the kind of each one's value, the loops around the code, the slot `it` reads (-1 with none) and the kind of its value, and where a `return` leaves its value and goes.
@@ -2785,14 +2785,15 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
         set_kind(b: mut f.builder, value: before, kind: kind_before)
         mut saved.push(kept(mut f, value: before))
       }
-      mut f.regions.push(ArenaRegion { slot, changed, saved })
+      first := f.builder.slots
+      mut f.regions.push(ArenaRegion { slot, changed, saved, first })
       value := lower_expression(mut l, mut f, expression: body)
       _ := mut f.regions.pop()
       kind := kind_read(mut l, type_: expression.type_)
       leave_region(
         mut l,
         mut f,
-        region: ArenaRegion { slot, changed, saved },
+        region: ArenaRegion { slot, changed, saved, first },
         value,
         kind,
       )
@@ -3407,7 +3408,8 @@ fn leave_region(
       )
       read_slot(mut f, slot: out)
     },
-    ArenaRegion { slot, changed, saved } => {
+    ArenaRegion { slot, changed, saved, first } => {
+      made_until := f.builder.slots
       arena_handle := read_slot(mut f, slot)
       routine := copy_address(mut l, mut f, kind)
       copied := foreign_call(
@@ -3512,6 +3514,15 @@ fn leave_region(
             next: kept_as_it_was,
           )
         }
+      }
+      mut made := first
+      while made < made_until {
+        nothing := constant(b: mut f.builder, value: 0)
+        _ := word(
+          b: mut f.builder,
+          operation: SwapSlot { slot: made, value: nothing },
+        )
+        made += 1
       }
       next := new_block(mut f.builder)
       end_block(b: mut f.builder, end: Jump { block: next }, next)

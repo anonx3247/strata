@@ -38,6 +38,8 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
   2. a barrier on every store of a counted word into a block (`Store` and `Replace` in `llvm_text`: a load of a global and a branch when no arena is open), which records the outside block with its type's release routine, and takes a replaced word off the list;
   3. the same in core's hand-written stores (`collections`' buffers store through `runtime_store` and count by hand);
   4. the arena's end lets go of the list.
+
+  Measured (2026-12-04, macOS arm64) before building any of it: a load of a global and a branch after every store into a block (an upper bound: 42218 places in the compiler, counted words or not) costs the compiler compiling itself 0.9% more instructions (236.9 to 239.1 thousand million; the time is inside the noise, 15.3 s) and 15% more code (6.8 to 7.8 MB). Skipping the release routines inside an arena saves, in a program that only fills and reads lists in arenas, 15% of its instructions (21.6 to 18.4 thousand million) and 17% of its time; memory a body lets go of is then not used again inside that arena. Not needed for correctness.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
 - **A `spawn` in a lambda's body** goes to the innermost scope its task has open when the lambda runs, not the scope it is written in.
 - **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
