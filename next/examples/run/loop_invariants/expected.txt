@@ -1,0 +1,3 @@
+6 2
+panic: a loop invariant is false
+  in loop_invariants:main.total

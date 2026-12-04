@@ -5632,6 +5632,14 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       after := new_block(mut f.builder)
       end_block(b: mut f.builder, end: Jump { block: head }, next: head)
       poll(mut l, mut f)
+      condition_start := l.next
+      check_invariants(
+        mut l,
+        mut f,
+        invariants,
+        start: condition_start + size(ExpressionNode(condition)),
+      )
+      mut l.next = condition_start
       tested := lower_expression(mut l, mut f, expression: condition)
       bit := truth(b: mut f.builder, word: tested)
       end_block(
@@ -5654,14 +5662,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       _ := take(mut l)
     },
     For { pattern, iterable, invariants, decreases_, body, .. } => {
-      lower_for(
-        mut l,
-        mut f,
-        pattern,
-        iterable,
-        clauses: invariants + decreases_,
-        body,
-      )
+      lower_for(mut l, mut f, pattern, iterable, invariants, decreases_, body)
       _ := take(mut l)
     },
     Assert { condition, proof } => {
@@ -5690,6 +5691,29 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
   }
 }
 
+/// Checks at a loop's head, on entry and after each pass, each invariant whose first node is counted from `start` and that is not proven (SPEC.md 8.3); the node counter is left where it was.
+fn check_invariants(
+  mut l: Lowering,
+  mut f: Frame,
+  invariants: []Expression,
+  start: Int,
+) {
+  resume := l.next
+  mut l.next = start
+  for clause in invariants {
+    node := l.next + size(ExpressionNode(clause)) - 1
+    key := f"{l.function} invariant {node}"
+    if l.left_out.contains(key) {
+      skip(mut l, node: ExpressionNode(clause))
+    } else {
+      held := lower_expression(mut l, mut f, expression: clause)
+      message := "a loop invariant is false" + check_tag(l, check: key)
+      check(mut l, mut f, value: held, message)
+    }
+  }
+  mut l.next = resume
+}
+
 fn same_key(left, right: Key?) -> Bool {
   match left {
     Some(first) => match right {
@@ -5706,7 +5730,7 @@ fn lower_for(
   mut f: Frame,
   pattern: Pattern,
   iterable: Expression,
-  clauses: []Expression,
+  invariants, decreases_: []Expression,
   body: Expression,
 ) {
   start := l.next
@@ -5714,7 +5738,8 @@ fn lower_for(
   subject := concrete(l, type_: iterable.type_)
   whole := lower_expression(mut l, mut f, expression: iterable)
   source := kept(mut f, value: whole)
-  for clause in clauses {
+  invariants_start := l.next
+  for clause in invariants + decreases_ {
     skip(mut l, node: ExpressionNode(clause))
   }
   head_of := head_key(subject)
@@ -5875,6 +5900,7 @@ fn lower_for(
     ended := new_block(mut f.builder)
     end_block(b: mut f.builder, end: Jump { block: again }, next: again)
     poll(mut l, mut f)
+    check_invariants(mut l, mut f, invariants, start: invariants_start)
     receiver := read_slot(mut f, slot: source)
     got := foreign_call(
       mut l,
@@ -5921,6 +5947,7 @@ fn lower_for(
   after := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump { block: head }, next: head)
   poll(mut l, mut f)
+  check_invariants(mut l, mut f, invariants, start: invariants_start)
   now := read_slot(mut f, slot: counter)
   bound := read_slot(mut f, slot: limit)
   more := emit(
