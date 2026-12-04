@@ -100,3 +100,25 @@ test zeros {
   assert sink.count() == 0
   assert sink.last() == None
 }
+
+/// A trait above `Iterable` goes through its own values: the item type is the one the trait writes for the trait above it.
+trait Summed[T]: Iterable[T] {
+  fn count_where(self, _keep: (T) -> Bool) -> Int {
+    mut count := 0
+    for item in self {
+      if _keep(item) {
+        count += 1
+      }
+    }
+    count
+  }
+}
+
+/// A `for` over a type parameter takes its item type from the bound.
+fn total_of[C: Iterable[Int]](items: C) -> Int {
+  mut total := 0
+  for item in items {
+    total += item
+  }
+  total
+}
