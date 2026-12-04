@@ -14,7 +14,7 @@ pub type CachedKind =
   | CachedUnknown
   | CachedFailedProof
 
-/// One obligation's verdict as kept: for which definition, code hash, stamp and node, by which rung (1 to 3, 0 for none), with the names of the facts the solver used and the stamp each origin had.
+/// One obligation's verdict as kept: for which definition, code hash, stamp and node, by which rung (1 to 3, 4 for a run on generated values, 0 for none), with the names of the facts the solver used and the stamp each origin had.
 pub type CachedVerdict = {
   pub definition: String,
   pub code_hash: String where is_hash(it),
@@ -24,7 +24,7 @@ pub type CachedVerdict = {
   pub what: Int where it >= 0,
   pub named: String,
   pub kind: CachedKind,
-  pub rung: Int where 0 <= it <= 3,
+  pub rung: Int where 0 <= it <= 4,
   pub core: []String,
   pub origins: []OriginStamp,
 }
@@ -340,7 +340,7 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
       return NotCanonical { at: kind_at }
     }
     rung := read_unsigned(mut reader)!
-    if rung > 3 {
+    if rung > 4 {
       return NotCanonical { at: kind_at }
     }
     core_count := read_unsigned(mut reader)!

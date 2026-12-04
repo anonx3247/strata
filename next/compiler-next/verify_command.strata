@@ -21,7 +21,17 @@ use lower_index.{name_of, key_text}
 use solver.{find_solver, default_budget}
 use smt_terms.script
 use facts.assertions_of
-use verdict.{Static, Refuted, Fuzzed, Unknown, NotEncoded, KeptUnknown}
+use verdict.{
+  Static,
+  Fuzz,
+  Proven,
+  ProvenIfItEnds,
+  Refuted,
+  Fuzzed,
+  Unknown,
+  NotEncoded,
+  KeptUnknown,
+}
 use facts.{OriginStamp, origin_stamps}
 use proof_cache.{
   ProofCache,
@@ -37,18 +47,42 @@ use proof_cache.{
   load,
   save,
 }
-use ladder.{Settings, Outcome, NotAsked, FromCache, kept_verdict, kept_form}
+use ladder.{
+  Settings,
+  Outcome,
+  NotAsked,
+  FromCache,
+  kept_verdict,
+  kept_form,
+  rung_number,
+}
 use kernel_translate.{Translator, translator_for, prove_with}
 use obligations.{
   Stated,
   LawHolds,
+  FailedCheck,
+  AssertFailed,
+  EnsuresFailed,
+  ResultFailed,
+  RequiresFailed,
+  ArgumentFailed,
+  NotTied,
+  may_be_of,
   kind_code,
   kind_from,
   vacuity_finding,
   is_vacuity_check,
 }
 use prover_samples.run_samples
-use verify.{Line, read_options, verify_stated, counts_of, accepted, report}
+use verify.{
+  Line,
+  read_options,
+  verify_stated,
+  counts_of,
+  accepted,
+  report,
+  after_failed_run,
+}
 use obligation_walk.{
   Walk,
   Placed,
@@ -103,7 +137,8 @@ fn selector_of(_arguments: []String) -> String? {
     } else if argument == "--rung"
       || argument == "--require"
       || argument == "--z3"
-      || argument == "--runs" {
+      || argument == "--runs"
+      || argument == "--case-seconds" {
       skip = true
     } else if !argument.starts_with("--") {
       return argument
@@ -583,6 +618,7 @@ pub fn verify_packages(
           targets: open,
           runs,
           seed,
+          limit: case_limit(given),
           runtime,
           cap disk,
           cap process,
@@ -592,10 +628,55 @@ pub fn verify_packages(
       },
       None => [],
     }
+    mut names: Dict[String, String] = Dict {}
+    for target in targets {
+      mut names.insert(key: target.key, value: target.name)
+    }
     for each in found {
       print_line(each.line)
       if each.ending is CaseFailed {
         failures += 1
+        marked := after_failed_run(lines, failed: each.failed, case: each.case)
+        mut refuted := 0
+        for position in 0..lines.len() {
+          line := marked.get(position) or continue
+          before := lines.get(position) or continue
+          if is_refuted(line) && !is_refuted(before) {
+            refuted += 1
+            (what, named) := kind_code(line.kind)
+            text := report([line]).get(0) or ""
+            print_line(
+              text.replace(
+                old_: line.definition,
+                new: names.get(line.definition) or line.definition,
+              ),
+            )
+            mut entries: []CachedVerdict = []
+            for entry in kept_entries.get(line.definition) or [] {
+              if entry.node == line.node
+                && entry.what == what
+                && entry.named == named
+                && (entry.kind == CachedUnknown || entry.kind == CachedFuzzed) {
+                mut entries.push(
+                  CachedVerdict {
+                    ...entry,
+                    kind: CachedRefuted,
+                    rung: rung_number(Fuzz),
+                  },
+                )
+              } else {
+                mut entries.push(entry)
+              }
+            }
+            if kept_entries.contains(line.definition) {
+              mut kept_entries.insert(key: line.definition, value: entries)
+            }
+          }
+        }
+        if refuted == 0 {
+          print_line("  " + untied_text(failed: each.failed, lines))
+        }
+        lines = marked
       }
       if each.ending is RanClean {
         mut marked: []Line = []
@@ -728,6 +809,67 @@ fn is_pure_promise(_definition: Definition) -> Bool {
     },
     _ => false,
   }
+}
+
+/// Whether a line's verdict is refuted.
+fn is_refuted(_line: Line) -> Bool {
+  match _line.outcome.verdict {
+    Refuted { .. } => true,
+    _ => false,
+  }
+}
+
+/// Whether a line's verdict says its obligation holds wherever a run reaches it.
+fn holds_where_reached(_line: Line) -> Bool {
+  match _line.outcome.verdict {
+    Proven { .. } => true,
+    ProvenIfItEnds { .. } => true,
+    _ => false,
+  }
+}
+
+/// Why a failed run refuted no line: its check is one the run does not name, or one that several lines not proven may be.
+fn untied_text(failed: FailedCheck, lines: []Line) -> String {
+  (what, node) := match failed {
+    AssertFailed { node: at, .. } => ("an `assert`", at),
+    EnsuresFailed { .. } => ("an `ensures`", -1),
+    ResultFailed { .. } => ("the refinement of a result", -1),
+    RequiresFailed { node: at, .. } => ("a callee's `requires`", at),
+    ArgumentFailed { node: at, .. } => ("a callee's refined parameter", at),
+    NotTied => {
+      return "the run does not say which check failed: no line is refuted"
+    },
+  }
+  mut open := 0
+  for line in lines {
+    if may_be_of(
+      failed,
+      definition: line.definition,
+      node: line.node,
+      kind: line.kind,
+    )
+      && !holds_where_reached(line) {
+      open += 1
+    }
+  }
+  place := if node >= 0 {
+    f" at node {node}"
+  } else {
+    ""
+  }
+  f"the failed check is {what}{place}, which {open} lines not proven may be: no line is refuted"
+}
+
+/// The longest the cases of a function together, then a case alone, may run, in milliseconds: `--case-seconds N`, 10 when it is not given.
+fn case_limit(_arguments: []String) -> Int where it > 0 {
+  mut after := false
+  for argument in _arguments {
+    if after {
+      return (argument.parse_int() or 10).max(1) * 1000
+    }
+    after = argument == "--case-seconds"
+  }
+  10000
 }
 
 /// The cases each open function is run on: `--runs N`, 100 when it is not given, 0 with `--no-fuzz`.

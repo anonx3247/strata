@@ -750,6 +750,17 @@ word strata_panic(word message) {
   task_panic(text_bytes(message), (size_t)text_length(message));
 }
 
+// In a build for fuzzing, a call notes which call it is before it enters a
+// routine that checks on entry; the routine takes the note, and shows it when
+// one of those checks fails.
+static word noted_site;
+word strata_site_note(word site) { noted_site = site; return 0; }
+word strata_site_take(void) { word site = noted_site; noted_site = 0; return site; }
+word strata_site_show(word site) {
+  if (site) fprintf(stderr, "site %.*s\n", (int)text_length(site), text_bytes(site));
+  return 0;
+}
+
 // Raw memory.
 word strata_load(word address, word offset) { return ((word *)address)[offset]; }
 word strata_store(word address, word offset, word value) { ((word *)address)[offset] = value; return 0; }
@@ -1069,8 +1080,10 @@ word strata_text_hash(word text) {
 
 // Running a program: its name and arguments are given one by one, then it is
 // run with a text as its standard input, and its output is read back.
+#include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
+#include <time.h>
 #include <sys/wait.h>
 
 extern char **environ;
@@ -1079,6 +1092,13 @@ extern char **environ;
 word strata_run_folder(word folder) {
   free(run_folder);
   run_folder = text_length(folder) > 0 ? c_string(folder) : NULL;
+  return 0;
+}
+
+// The longest the next program may run, in milliseconds; 0 for no limit.
+static long long run_limit;
+word strata_run_limit(word milliseconds) {
+  run_limit = milliseconds > 0 ? (long long)milliseconds : 0;
   return 0;
 }
 
@@ -1115,16 +1135,42 @@ static int scratch_file(void) {
   return descriptor;
 }
 
-// Runs the program whose name and arguments were given: its exit code, or -1
-// with the reason in `strata_last_error` when it can't be started.
+// Runs the program whose name and arguments were given: its exit code, or
+// with the reason in `strata_last_error`, -1 when it can't be started and -2
+// when it was stopped at its time limit.
 typedef struct {
   char **arguments;
   const char *folder, *input;
   size_t input_size, output_size, errors_size;
   char *output, *errors;
   int status;
-  int failed;  // 1: no scratch file; 2: the program could not be started
+  int failed;  // 1: no scratch file; 2: the program could not be started; 3: it ran past its limit and was stopped
+  long long limit;  // milliseconds, 0 for none
 } ProgramRun;
+
+static long long run_clock(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (long long)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+// Waits for a child up to a limit, asking again after longer and longer naps: whether it ended in time. A child that did not is stopped.
+static int waited_within(pid_t child, int *status, long long milliseconds) {
+  long long end = run_clock() + milliseconds * 1000;
+  long nap = 100;
+  for (;;) {
+    pid_t ended = waitpid(child, status, WNOHANG);
+    if (ended == child) return 1;
+    if (ended < 0 && errno != EINTR) return 1;
+    if (run_clock() >= end) break;
+    struct timespec rest = {0, nap * 1000};
+    nanosleep(&rest, NULL);
+    if (nap < 2000) nap *= 2;
+  }
+  kill(child, SIGKILL);
+  waitpid(child, status, 0);
+  return 0;
+}
 
 static void program_run_work(void *given) {
   ProgramRun *ran = given;
@@ -1151,7 +1197,11 @@ static void program_run_work(void *given) {
     close(err);
     return;
   }
-  waitpid(child, &ran->status, 0);
+  if (ran->limit > 0) {
+    if (!waited_within(child, &ran->status, ran->limit)) ran->failed = 3;
+  } else {
+    waitpid(child, &ran->status, 0);
+  }
   ran->output = file_bytes(out, &ran->output_size);
   ran->errors = file_bytes(err, &ran->errors_size);
 }
@@ -1162,14 +1212,19 @@ word strata_run(word input) {
     note_error("cannot be run", "a program");
     return -1;
   }
-  ProgramRun ran = {.arguments = run_arguments, .folder = run_folder, .input = text_bytes(input), .input_size = (size_t)text_length(input)};
+  ProgramRun ran = {.arguments = run_arguments, .folder = run_folder, .input = text_bytes(input), .input_size = (size_t)text_length(input), .limit = run_limit};
+  run_limit = 0;
   outside_call(program_run_work, &ran);
-  if (ran.failed) note_error("cannot be run", ran.failed == 1 ? "a program" : run_arguments[0]);
+  if (ran.failed == 3) {
+    note_error("ran past its time limit", run_arguments[0]);
+    free(ran.output);
+    free(ran.errors);
+  } else if (ran.failed) note_error("cannot be run", ran.failed == 1 ? "a program" : run_arguments[0]);
   for (size_t at = 0; at < run_count; at++) free(run_arguments[at]);
   run_count = 0;
   free(run_folder);
   run_folder = NULL;
-  if (ran.failed) return -1;
+  if (ran.failed) return ran.failed == 3 ? -2 : -1;
   strata_drop(run_output);
   strata_drop(run_errors);
   run_output = text_of(ran.output, ran.output_size);

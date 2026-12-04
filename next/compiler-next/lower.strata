@@ -316,6 +316,8 @@ type Lowering = {
   function: String,
   /// The checks left out: those whose obligations are proven (SPEC.md 7.6), as `proven_checks` names them.
   left_out: Set[String],
+  /// Whether each check says which obligation it is of (`check_tag`, `entry_tag`): a build for fuzzing, which ties a failed run to a line of `verify`.
+  located: Bool,
   /// The type each generated release routine is of, by the routine's name.
   released: Dict[String, Expression],
 }
@@ -749,7 +751,13 @@ fn branch_or_fail(mut f: Frame, bit, fail: Int) {
 }
 
 /// Stops the program with `message` unless the word `value` is true.
-fn check(mut l: Lowering, mut f: Frame, value: Int, message: String) {
+fn check(
+  mut l: Lowering,
+  mut f: Frame,
+  value: Int,
+  message: String,
+  site: Int = -1,
+) {
   bit := truth(b: mut f.builder, word: value)
   ok := new_block(mut f.builder)
   fail := new_block(mut f.builder)
@@ -758,6 +766,15 @@ fn check(mut l: Lowering, mut f: Frame, value: Int, message: String) {
     end: Branch { condition: bit, then: ok, otherwise: fail },
     next: fail,
   )
+  if site >= 0 {
+    noted := read_slot(mut f, slot: site)
+    _ := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_site_show",
+      arguments: [noted],
+    )
+  }
   panic(mut l, mut f, message)
   end_block(b: mut f.builder, end: Unreachable, next: ok)
 }
@@ -1955,6 +1972,7 @@ fn check_refinement(
   declared: Expression,
   start, slot: Int,
   what: String,
+  site: Int = -1,
 ) {
   match refinement_holds(mut l, mut f, declared, start, slot) {
     Some(truth_word) => check(
@@ -1962,9 +1980,29 @@ fn check_refinement(
       mut f,
       value: truth_word,
       message: "a value is outside its refined type: " + what,
+      site,
     ),
     None => {},
   }
+}
+
+/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
+fn check_tag(l: Lowering, check: String) -> String {
+  if l.located && l.function != "" {
+    " [" + check + "]"
+  } else {
+    ""
+  }
+}
+
+/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
+fn entry_tag(routine: String) -> String {
+  " [entry " + routine + "]"
+}
+
+/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
+fn call_site(function: String, node: Int, routine: String) -> String {
+  f"{function} call {node} {routine}"
 }
 
 /// Whether a type refines anything at its top.
@@ -4981,6 +5019,16 @@ fn lower_function_call(
   } else {
     routine
   }
+  if l.located && entered == routine {
+    noted := call_site(function: l.function, node: l.next, routine)
+    site := text_address(mut l, mut f, text: noted)
+    _ := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_site_note",
+      arguments: [site],
+    )
+  }
   result := word(
     b: mut f.builder,
     operation: CallNamed { function: entered, arguments: values },
@@ -5537,7 +5585,9 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
           None => 0,
         }
       if !l.left_out.contains(f"{l.function} assert {node}") {
-        check(mut l, mut f, value: tested, message: "an assertion is false")
+        message := "an assertion is false"
+          + check_tag(l, check: f"{l.function} assert {node}")
+        check(mut l, mut f, value: tested, message)
       }
       match proof {
         Some(steps) => skip(mut l, node: ExpressionNode(steps)),
@@ -5931,6 +5981,22 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   checked := !(instance.kind is UncheckedInstance)
+  site := if l.located && checked {
+    noted := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_site_take",
+      arguments: [],
+    )
+    kept(mut f, value: noted)
+  } else {
+    -1
+  }
+  entry := if site >= 0 {
+    entry_tag(routine: instance.name)
+  } else {
+    ""
+  }
   position = 0
   for parameter in interface.parameters {
     if checked && refines(l, declared: parameter.type_) {
@@ -5950,7 +6016,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         declared: parameter.type_,
         start: layout.parameter_types.get(position) or 0,
         slot: given,
-        what: f"an argument of `{instance.name}`",
+        what: f"an argument of `{instance.name}`{entry}",
+        site,
       )
     }
     position += 1
@@ -5967,7 +6034,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
             mut l,
             mut f,
             value: tested,
-            message: f"a `requires` of `{name}` is false",
+            message: f"a `requires` of `{name}` is false{entry}",
+            site,
           )
         }
       },
@@ -6020,7 +6088,9 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
           mut f.it_kind = f.builder.result_kind
           tested := lower_expression(mut l, mut f, expression: condition)
           if !l.left_out.contains(f"{l.function} ensures") {
-            check(mut l, mut f, value: tested, message: "an `ensures` is false")
+            message := "an `ensures` is false"
+              + check_tag(l, check: f"{l.function} ensures")
+            check(mut l, mut f, value: tested, message)
           }
         }
       },
@@ -6029,13 +6099,15 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   result_slot := f.result_slot
+  result_text := f"the result of `{instance.name}`"
+    + check_tag(l, check: f"{l.function} result")
   check_refinement(
     mut l,
     mut f,
     declared: interface.result,
     start: layout.result,
     slot: result_slot,
-    what: f"the result of `{instance.name}`",
+    what: result_text,
   )
   return_frame(mut l, mut f)
 }
@@ -7197,6 +7269,7 @@ pub fn lower_program(
     count_operations: Dict {},
     function: "",
     left_out,
+    located: false,
     released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
@@ -7239,6 +7312,7 @@ pub fn lower_tests(
   packages: []Package,
   filter: String,
   integration_: Bool,
+  located: Bool = false,
 ) -> TestProgram ! []Problem {
   index := build_index(packages)
   nowhere := ModulePath { package: "", path: [] }
@@ -7327,6 +7401,7 @@ pub fn lower_tests(
     count_operations: Dict {},
     function: "",
     left_out: Set {},
+    located,
     released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
