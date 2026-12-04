@@ -212,6 +212,11 @@ pub fn body_start(run: Run, race_: RaceId) -> Time {
   ?primitive
 }
 
+/// The carrier whose tasks count a block at a time.
+pub fn counting_carrier(run: Run, block: Block, at: Time) -> s64 {
+  ?primitive
+}
+
 /// The thread that counts a block at a time.
 pub fn counting_thread(run: Run, block: Block, at: Time) -> s64 {
   ?primitive
