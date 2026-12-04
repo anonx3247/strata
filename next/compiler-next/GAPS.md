@@ -111,3 +111,10 @@ A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a fu
 - `fix` on a package holding a conflict reprints its other modules, then stops with the list of conflicts.
 - The printer writes the labels `ours`, `base` and `theirs`, whatever git wrote; a module holding markers is never reprinted or cached, so its file keeps git's labels until an edit.
 
+## Open after `rename` and the pre-commit hook
+
+- `rename` renames a top-level definition, named `module.name`. A field, a variant, a method, a parameter or a module is not renamed by it yet.
+- The pre-commit hook checks the files of the working tree, not the staged ones, and checks each whole package a staged module file is in. A hook someone else wrote is left as it is.
+- `setup-git` still sets `merge-file` as the merge driver every time; SPEC.md 14.3 makes that a choice.
+- Found on the way: the printer writes `shapes.area(4)` as `area(4)` when `area` is imported too, which leaves `use shapes` unused; `check` then says ok from the cache while `run` reports the unused import.
+
