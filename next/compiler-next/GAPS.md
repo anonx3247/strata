@@ -31,13 +31,15 @@ Module files are canonical text (SPEC.md 2.10) and trees are cached under `.stra
 
 Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lowering of `scope`, `spawn`, `await`, `select`, `race`, `arena` and `frozen`. What is not built, or built another way than the spec's words:
 
-- **Linux**: the C tests pass in a container (`tools/tasks-linux.sh`): on arm64 plain, under both sanitizers and under seeds; on x86-64, emulated, plain and under seeds (the sanitizers' runtimes do not start under the emulation). No compiled Strata program has run on Linux: the compiler has no Linux build, and `link` does not pass `-fno-omit-frame-pointer`, which the runtime's C needs there.
+- **Linux**: the C tests pass in a container (`tools/tasks-linux.sh`): on arm64 plain, under both sanitizers and under seeds; on x86-64, emulated, plain and under seeds (the sanitizers' runtimes do not start under the emulation). The compiler, built on Linux arm64 from the LLVM text the bootstrap gives on macOS, checks itself and builds and runs every example (`tools/linux-check.sh`). Not done on Linux: a bootstrap (the compiler building itself there), the other parts of `check.sh`, x86-64 for the compiler and the examples, and a release.
 - **Captures shared by the scope** (10.5): a value a `spawn` captures from outside its scope (bound before the scope began, in the routine the `spawn` is written in; every capture of a `race`'s arm), whose type holds no channel's end, no function, no trait value and no `Owned`, is shared by the scope, uncopied. Any other capture is copied: a value bound inside the scope, and every capture of a `spawn` written in a lambda's body, whose scope is another routine's. Marking a value shared walks its blocks once for a scope.
 - **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere. Its result is copied out at its end; it holds each outer `mut` variable its body names once more while it runs, so no change of one is in place, and one that holds another word at the end is copied out; a `return` copies its value out of each arena it leaves. **There is no write barrier**, and no block is freed uncounted: every drop is emitted inside an arena as outside, so by its end no arena block still owes a count. The barrier has a job only if the release routines are skipped inside an arena (10.3's saving). That takes four pieces, none built:
   1. the runtime's release entry points (`strata_release_last`, `strata_drop`, `strata_drop_closure`) leave a block of the open arena alone;
   2. a barrier on every store of a counted word into a block (`Store` and `Replace` in `llvm_text`: a load of a global and a branch when no arena is open), which records the outside block with its type's release routine, and takes a replaced word off the list;
   3. the same in core's hand-written stores (`collections`' buffers store through `runtime_store` and count by hand);
   4. the arena's end lets go of the list.
+
+  Measured (2026-12-04, macOS arm64) before building any of it: a load of a global and a branch after every store into a block (an upper bound: 42218 places in the compiler, counted words or not) costs the compiler compiling itself 0.9% more instructions (236.9 to 239.1 thousand million; the time is inside the noise, 15.3 s) and 15% more code (6.8 to 7.8 MB). Skipping the release routines inside an arena saves, in a program that only fills and reads lists in arenas, 15% of its instructions (21.6 to 18.4 thousand million) and 17% of its time; memory a body lets go of is then not used again inside that arena. Not needed for correctness.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
 - **A `spawn` in a lambda's body** goes to the innermost scope its task has open when the lambda runs, not the scope it is written in.
 - **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
@@ -113,10 +115,34 @@ A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a fu
 
 ## Open after `rename` and the pre-commit hook
 
-- `rename` renames a top-level definition, named `module.name`. A field, a variant, a method, a parameter or a module is not renamed by it yet.
+- `rename` renames a definition (`module.name`), a variant (`module.Type.Variant`), a field (`module.Type.field`, `module.Type.Variant.field`), a method (`module.Type.method`) and a parameter (`module.function.parameter`). A local, a type parameter and a module are not renamed by it. It prints again every module that refers to the renamed one, which is slow for a module many use (the printer, 0.8 ms a line).
+- Closed, not reproduced: changing `proof_cache.load`/`save` in place was reported to leave `ProofCache` as `?` in the interfaces of `ladder` and `verify`. With the two functions named `load` and `save` again, the package reads from text with no cache and checks, with this build and with the shared seed. The report predates the fix that stopped a module out of canonical form being elaborated a second time (#904), which gave the same kind of unknown key.
 - The pre-commit hook checks the files of the working tree, not the staged ones, and checks each whole package a staged module file is in. A hook someone else wrote is left as it is.
 - `setup-git` still sets `merge-file` as the merge driver every time; SPEC.md 14.3 makes that a choice.
 - Found on the way: the printer writes `shapes.area(4)` as `area(4)` when `area` is imported too, which leaves `use shapes` unused; `check` then says ok from the cache while `run` reports the unused import.
+
+# Spec laws not yet stated
+
+Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAME' next/`), in the module it is about, except these. Each waits for a definition that does not exist yet; none is stated in a weaker form.
+
+- `sugar_choice` (2.11): the printer chooses a sugar inside each form's printing (`print_expressions`, over `sugar_readers.read`); no function gives the text chosen for one node, and none reads one node's text back (`parse_node`, `elaborate_in`).
+- `binder_in_scope` (3.1) and `one_meaning` (5.3): `in_scope` (5.4) has no definition on stored trees. `elaborate` keeps its scopes on the written tree, in its state; `command_holes.walk_scope` covers blocks, arms, lambdas and loops only. The test `laws.violations` checks that a binder comes before its use.
+- `every_binder_named` (3.2): `made_by_sugar` has no definition: a stored binder a sugar introduced is known only by having no name.
+- `stored_is_typed` (3.8): there is no `well_typed` over stored trees; a stored definition is checked by printing it and elaborating the text again (`stored_round_trip`).
+- `proofs_outside_hashes` (4.11) and `certificate_replays` (8.11): certificates (4.8, 8.8) are not built.
+- `printed_names_resolve` (5.9): names are resolved inside `elaborate`, on written names and its state; there is no `resolve(module, definition, at, name)` to ask.
+- `rename_keeps_proofs` (8.11): the proof cache names a definition by its name (`CachedVerdict.definition`), not by its key, so there is no `verdict_in` that asks for one obligation's verdict before a rename and after it.
+- `one_impl`, `one_target` (6.12): no function gives the impls for a trait and a type, or a call's targets: `elaborate.package_problems` compares the impls pairwise, and `infer` settles a call's target as it goes.
+- `matches_exhaustive` (6.12): `patterns.uncovered` reads shapes made from written patterns; nothing reads the shapes of a stored `Match`.
+- `sum_members_disjoint` (6.12): `disjoint` of two types has no definition (rule R1 is checked on members' keys).
+- `hash_read_is_current` (6.12): reading a definition's hash at compile time is not built.
+- `values_have_their_types`, `narrowing_holds` (6.12), `pure_is_deterministic`, `values_never_change`, `floats_stay_finite`, `in_place` (7.8), `proven_holds` (8.11), `memory_invisible` (10.8): these are about runs of a program against section 7's model, and there is no model of evaluation (`Run` with `value_at`, `evaluates`, `call`): `core.run_model` covers what the C runtime does with tasks, channels and blocks, by time.
+- `proven_removed` (8.11): `proven_checks` leaves a check out only when every obligation of its node is proven, its definition's hashes stand and no loop invariant of its function is open; the law as written (each proven obligation's check is gone) does not hold of it. `proven_checks.checks_removed_only_when_proven` states the other direction.
+- `fuzz_only_pure` (11.4): `verify_command` picks what to fuzz inline (`harmless`, which is `purity.pure_functions`); `purity.pure_is_pure` states that such a function reaches no extern that isn't pure.
+- `notes_agree`, `handles_are_capabilities`, `released_once`, `send_respected`, `cstrings_hold_no_nul` (11.4): foreign notes, Python and Rust handles and `CString` are not built. `versions_agree` (11.2) is the spec's example over SQLite, which std does not bind.
+- `presentation_only`, `picker_given_up` (14.7): colour, paging and pickers are not built.
+- `weak_never_keeps` (10.8): `Weak` and `Shared` (10.6) are built late.
+- `freezing_keeps_values` (10.8): freezing is the block `frozen e as name { … }`, not a function `freeze`, and a value has no `size` to ask.
 
 ## Open after the kept annotation
 

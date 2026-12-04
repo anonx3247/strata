@@ -47,5 +47,51 @@ fn rare(
   }
 }
 
+/// What a colour holds: negative for some mixes.
+fn amount_of(_colour: Colour) -> Int {
+  match _colour {
+    Red => 1,
+    Green => 2,
+    Mixed(amount, _) => amount,
+  }
+}
+
+/// Its one `ensures` fails on a mix of a negative amount: the run refutes it.
+fn tint(_colour: Colour) -> Int
+  ensures it >= 0 {
+  match _colour {
+    Red => 1,
+    Green => 2,
+    Mixed(amount, _) => amount,
+  }
+}
+
+/// Its `assert` fails on a mix of a negative amount.
+fn sure(_colour: Colour) -> Int {
+  amount := amount_of(_colour)
+  assert amount >= 0
+  amount
+}
+
+/// Half of a number that is not negative.
+fn half(n: Int) -> Int
+  requires n >= 0 {
+  n / 2
+}
+
+/// Its call of `half` fails that `requires` on a mix of a negative amount.
+fn halved(_colour: Colour) -> Int {
+  half(n: amount_of(_colour))
+}
+
+/// Counts up to a number too large to reach in a second.
+fn slow(_colour: Colour, n: Natural) -> Int {
+  mut passes := 0
+  while passes < n * 1000000000 {
+    passes += 1
+  }
+  half(n: amount_of(_colour) * amount_of(_colour) + passes)
+}
+
 fn main() {
 }

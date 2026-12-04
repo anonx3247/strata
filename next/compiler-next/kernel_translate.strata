@@ -98,6 +98,7 @@ use lower_index.{
   Index,
   FunctionEntry,
   ImplEntry,
+  Home,
   build_index,
   entry_of,
   name_of,
@@ -4776,12 +4777,25 @@ fn instance(
         name := f"{qualified(t, key)}.{short}@{target_text}"
         if !t.laws.contains(name) {
           statement := substituted(binder.1, replaced)
-          made := proven(
-            library: t.library,
-            name,
+          mut stated_id: Id? = None
+          match found.1.form {
+            Trait { laws, .. } => {
+              for stated in laws {
+                if (found.0.names.get(stated.id) or "law") == short {
+                  stated_id = Some(stated.id)
+                }
+              }
+            },
+            _ => {},
+          }
+          steps := written_instance_proof(
+            mut t,
+            home: entry.home,
+            stated: stated_id,
             statement,
-            steps: [step_decide(4)],
+            self_name: target_text,
           )!
+          made := proven(library: t.library, name, statement, steps)!
           mut t.library = made.0
           mut t.laws.insert(key: name, value: made.1)
         }
@@ -4801,6 +4815,87 @@ fn instance(
     }
   }
   arguments
+}
+
+/// The steps that prove a trait's law at an impl: the impl's written `law … by` proof, its parameters named as the statement names them, or `auto` when the impl writes none.
+fn written_instance_proof(
+  mut t: Translator,
+  home: Home,
+  stated: Id?,
+  statement: NamedTerm,
+  self_name: String,
+) -> []Step ! ProofError {
+  wanted := stated or { return Ok([step_decide(4)]) }
+  proofs := match home.top.form {
+    Impl { laws, .. } => laws,
+    _ => [],
+  }
+  layouts := function_layouts(home.top)
+  mut start := match layouts.get(0) {
+    Some(first) => first.body,
+    None => 0,
+  }
+  for proven_ in proofs {
+    match proven_.proof {
+      Some(written) => {
+        start -= size(ExpressionNode(written))
+      },
+      None => {},
+    }
+  }
+  for proven_ in proofs {
+    written := proven_.proof or continue
+    if proven_.law_.id != wanted {
+      start += size(ExpressionNode(written))
+      continue
+    }
+    if layouts.len() == 0 {
+      return unsupported("a written proof in an impl without methods")
+    }
+    module := t.index.modules.get(module_text(home.module)) or {
+      return unsupported("an impl whose module is not found")
+    }
+    match written.form {
+      Lambda { parameters, body } => {
+        mut frame := frame_of(
+          module,
+          path: home.module,
+          definition: home.top.id,
+        )
+        mut frame.self_name = self_name
+        mut names: []String = []
+        mut rest := statement
+        loop {
+          match rest {
+            ForAll { name, body: inner, .. } => {
+              if !name.contains(".refined") && !name.starts_with("required") {
+                mut names.push(name)
+              }
+              rest = inner
+            },
+            _ => {
+              break
+            },
+          }
+        }
+        if names.len() < parameters.len() {
+          return unsupported("a written proof of a law with these parameters")
+        }
+        mut next := start
+        for position in 0..parameters.len() {
+          index := next + size(ParameterNode(parameters[position])) - 1
+          mut frame.binders.insert(key: index, value: names[position])
+          next = index + 1
+        }
+        mut frame.next = next
+        return proof_steps(mut t, f: mut frame, e: body)
+      },
+      _ => {
+        return unsupported("an impl's proof of a law stored in this form")
+      },
+    }
+  }
+  Ok([step_decide(4)])
 }
 
 /// The arguments a call gives for its callee's type parameters: each type, then its bounds' dictionaries. A type parameter of the caller passes the caller's own dictionary; any other type passes its impl's.
@@ -4848,7 +4943,7 @@ fn generic_arguments(
   arguments
 }
 
-/// The facts a `simplify` by a law over bounds may need: the laws of every impl of those bounds, each a step that states it.
+/// The facts a `simplify` by a law over bounds may need. A law over one bound is stated at each impl of the bound: the law at that type, its dictionary given. Any other law brings the laws of every impl of its bounds, each a step that states it.
 fn instance_facts(mut t: Translator, used: Expression) -> []Step {
   mut steps: []Step = []
   key := match used.form {
@@ -4880,14 +4975,31 @@ fn instance_facts(mut t: Translator, used: Expression) -> []Step {
           mut replaced,
           mut theorems,
         ) {
-          Ok(_) => {
+          Ok(met) => {
             t = attempt
-            for theorem in theorems {
-              if !seen.contains(theorem) {
-                mut seen.push(theorem)
-                mut steps.push(
-                  step_fact(name: f"instance.{theorem}", proof: Name(theorem)),
-                )
+            target := replaced.get("Self")
+            if type_parameters.len() == 1
+              && type_parameter.bounds.len() == 1
+              && target is Some {
+              law_name := qualified(t, key)
+              fact_name := f"instance.{law_name}.{steps.len()}"
+              mut steps.push(
+                step_fact(
+                  name: fact_name,
+                  proof: Applied {
+                    function: Name(law_name),
+                    arguments: [target or Name("Self")] + met,
+                  },
+                ),
+              )
+            } else {
+              for theorem in theorems {
+                if !seen.contains(theorem) {
+                  mut seen.push(theorem)
+                  mut steps.push(
+                    step_fact(name: f"instance.{theorem}", proof: Name(theorem)),
+                  )
+                }
               }
             }
           },

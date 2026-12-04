@@ -9,11 +9,12 @@ use solver.{
   ModelValue,
 }
 
-/// A rung of the ladder (SPEC.md 8.2).
+/// A rung of the ladder (SPEC.md 8.2), or fuzzing, which sits beside it: a run that failed refutes, and no run proves.
 pub type Rung =
   | Static
   | Solver
   | Kernel
+  | Fuzz
 
 /// Why no rung decided an obligation.
 pub type UnknownReason =
@@ -52,6 +53,11 @@ pub fn verdict_of(answer: SolverAnswer, goal: String, budget: Int) -> Verdict {
   }
 }
 
+/// The verdict of an obligation whose check failed in a run on generated values: refuted by fuzzing, with the call that was run as its counterexample (SPEC.md 8.2).
+pub fn refuted_by_run(_case: String) -> Verdict {
+  Refuted { rung: Fuzz, model: [ModelValue { name: "", value: _case }] }
+}
+
 /// A verdict about a function's `ensures`, given whether the function's termination is proven (SPEC.md 8.1).
 pub fn with_termination(verdict: Verdict, ends: Bool) -> Verdict {
   match verdict {
@@ -75,6 +81,7 @@ pub fn rung_text(_rung: Rung) -> String {
     Static => "static",
     Solver => "z3",
     Kernel => "kernel",
+    Fuzz => "fuzz",
   }
 }
 
@@ -97,10 +104,18 @@ pub fn verdict_text(_verdict: Verdict) -> String {
     ProvenIfItEnds { rung, .. } => f"proven if it ends [{rung_text(rung)}]",
     Refuted { rung, model } => {
       values := join(
-        parts: [f"{value.name} = {value.value}" for value in model],
+        parts: [if value.name == "" {
+          value.value
+        } else {
+          f"{value.name} = {value.value}"
+        } for value in model],
         separator: ", ",
       )
-      f"refuted [{rung_text(rung)}] when {values}"
+      if rung == Fuzz {
+        f"refuted [fuzz] by the run {values}"
+      } else {
+        f"refuted [{rung_text(rung)}] when {values}"
+      }
     },
     Fuzzed => "fuzzed",
     Unknown { reason } => match reason {
@@ -125,6 +140,20 @@ law proven_only_from_unsat(answer: SolverAnswer, goal: String, budget: Int)
 law refuted_only_from_sat(answer: SolverAnswer, goal: String, budget: Int)
   requires verdict_of(answer, goal, budget) is Refuted { .. }
   holds answer is Satisfiable { .. }
+
+/// No answer of the solver is a verdict by fuzzing.
+law solver_never_fuzzes(answer: SolverAnswer, goal: String, budget: Int)
+  holds match verdict_of(answer, goal, budget) {
+    Proven { rung, .. } => rung == Solver,
+    ProvenIfItEnds { rung, .. } => rung == Solver,
+    Refuted { rung, .. } => rung == Solver,
+    _ => true,
+  }
+
+/// A run never proves: the verdict a failed run gives is refuted.
+law a_run_only_refutes(case: String)
+  holds !is_proven(refuted_by_run(case))
+    && refuted_by_run(case) is Refuted { .. }
 
 /// Every other answer is unknown.
 law undecided_is_unknown(answer: SolverAnswer, goal: String, budget: Int)

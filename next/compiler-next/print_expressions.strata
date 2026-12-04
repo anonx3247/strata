@@ -1259,7 +1259,6 @@ fn lambda_form(
   )
 }
 
-/// Parameters that follow one another, each placed after the one before.
 pub fn placed_parameters(
   parameters: []Parameter,
   start: Int,
@@ -4598,3 +4597,18 @@ law tighter_operand_is_bare(site: Site, part: Placed, place: Place, limit: Int)
       place,
       reading: read(site, part, chained: place.chained),
     )
+
+/// Parameters that follow one another, each placed after the one before.
+/// An impl's proof of a law: the steps inside the function over the law's parameters that holds them.
+pub fn law_proof_steps(part: Placed) -> Placed {
+  match part.written.form {
+    Lambda { parameters, body } => {
+      mut start := part.start
+      for item in placed_parameters(parameters, start: part.start) {
+        start = item.start + size(ParameterNode(item.parameter))
+      }
+      placed(written: body, start)
+    },
+    _ => part,
+  }
+}

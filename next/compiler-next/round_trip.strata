@@ -102,6 +102,39 @@ law printed_text_is_read(
     settings,
   ) is Ok(_)
 
+/// SPEC.md 1.11 `printed_text_lexes`: lexing never fails on what the printer wrote, under any setting.
+law printed_text_lexes(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  settings: Settings,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+  holds printed_texts(package: stored, dependencies, settings).all(
+    text -> lex(text) is Ok(_),
+  )
+
+/// Whether two packages have the same modules, each with the same ids for the same names.
+pub fn same_names_same_ids(first, second: Package) -> Bool {
+  [(module.path, module.module.names) for module in first.modules]
+    == [(module.path, module.module.names) for module in second.modules]
+}
+
+/// SPEC.md 2.11 `print_injective`: one tree for each text: two stored packages with the same ids for the same names never print the same under one setting.
+law print_injective(
+  written, other_written: WrittenPackage,
+  dependencies: []Package,
+  stored, other: Package,
+  settings: Settings,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+    && elaborate_package(written: other_written, dependencies) == Ok(other)
+    && !settings.core
+    && printed_texts(package: stored, dependencies, settings)
+      == printed_texts(package: other, dependencies, settings)
+    && same_names_same_ids(first: stored, second: other)
+  holds stored == other
+
 /// SPEC.md 2.11 `stored_round_trip`: printing a stored package and reading the text back gives the same stored package, under every setting but `core`.
 law stored_round_trip(
   written: WrittenPackage,
