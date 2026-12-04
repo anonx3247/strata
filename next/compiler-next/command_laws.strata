@@ -1054,7 +1054,7 @@ fn id_named(files: PackageFiles, path: ModulePath, name: String) -> Id? {
 
 /// a rename rewrites the name and each use of it in the package's text, and the id stays with the new name; a name the module has already is refused and nothing is written
 integration test a_rename_rewrites_every_use_and_keeps_the_id(cap disk: Files) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
