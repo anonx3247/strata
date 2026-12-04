@@ -7213,8 +7213,12 @@ law lowering_is_well_formed(_packages: []Package)
     Err(_) => true,
   }
 
-/// A test of the program's own package: its name after its module's, and its description.
-pub type LoweredTest = { pub name: String, pub description: []String }
+/// A test of the program's own package: its name after its module's, its description, and whether it is an `integration test`.
+pub type LoweredTest = {
+  pub name: String,
+  pub description: []String,
+  pub integration_: Bool,
+}
 
 /// A program of tests, and the tests in the order of their positions.
 pub type TestProgram = { pub program: Program, pub tests: []LoweredTest }
@@ -7269,6 +7273,7 @@ pub fn lower_tests(
                   description: item.module.docs.get(
                     NodeKey { definition: definition.id, node: own_node },
                   ) or [],
+                  integration_: marked,
                 },
               )
             }
