@@ -1,6 +1,7 @@
 //! Asks Z3: one process for each query, under a budget of resource units, with named assertions so an unsat core names the facts used.
 
-use core.interim.{run_program, environment_variable, file_exists}
+use std.fs.Files
+use std.process.Process
 use smt_terms.{Terms, Assertion, Unknown, script, reached, standing_name}
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
@@ -34,7 +35,11 @@ pub type Listed =
   | Group { pub items: []Listed }
 
 /// The solver's path: after `--z3` in the arguments, else `$STRATA_Z3`, else the one installed beside `strata` (`~/.strata/lib/strata/z3`, `~/.strata/bin/z3`), else one on the PATH.
-pub fn find_solver(_arguments: []String) -> String ! String {
+pub fn find_solver(
+  _arguments: []String,
+  cap disk: Files,
+  cap process: Process,
+) -> String ! String {
   mut expecting := false
   for argument in _arguments {
     if expecting {
@@ -42,20 +47,20 @@ pub fn find_solver(_arguments: []String) -> String ! String {
     }
     expecting = argument == "--z3"
   }
-  match environment_variable("STRATA_Z3") {
+  match process.variable("STRATA_Z3") {
     Some(given) => if given != "" {
       return Ok(given)
     },
     None => (),
   }
-  home := environment_variable("HOME") or ""
+  home := process.variable("HOME") or ""
   for candidate in [home + "/.strata/lib/strata/z3", home + "/.strata/bin/z3"] {
-    if home != "" && file_exists(candidate) {
+    if home != "" && disk.exists(candidate) {
       return Ok(candidate)
     }
   }
-  for folder in (environment_variable("PATH") or "").split(":") {
-    if folder != "" && file_exists(folder + "/z3") {
+  for folder in (process.variable("PATH") or "").split(":") {
+    if folder != "" && disk.exists(folder + "/z3") {
       return Ok(folder + "/z3")
     }
   }
@@ -335,9 +340,10 @@ pub fn ask(
   terms: Terms,
   assertions: []Assertion,
   budget: Int where it > 0,
+  cap process: Process,
 ) -> SolverAnswer {
   text := query_text(terms, assertions)
-  match run_program(
+  match process.run(
     program: solver,
     arguments: [
       "-in",
@@ -349,7 +355,8 @@ pub fn ask(
     input: text,
   ) {
     Ok(finished) => {
-      (_, output, errors) := finished
+      output := finished.output
+      errors := finished.errors
       if output.trimmed() == "" {
         return Failed { message: "the solver printed nothing: " + errors }
       }
@@ -364,7 +371,7 @@ pub fn ask(
         other => other,
       }
     },
-    Err(problem) => Failed { message: problem },
+    Err(problem) => Failed { message: problem.message },
   }
 }
 

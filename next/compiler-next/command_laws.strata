@@ -4,7 +4,7 @@
 
 use std.io.Console
 use std.fs.Files
-use std.process.{Process, TheSystemProcess}
+use std.process.Process
 use tree.{ModulePath, Id, Key}
 use program.{Package, PackageModule}
 use elaborate_tests.stored_core
@@ -292,7 +292,7 @@ integration test a_modules_text_given_back_to_edit_is_the_module_every_id_kept(
   cap console: Console,
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -317,7 +317,7 @@ integration test an_edit_keeps_ids_draws_new_ones_and_reports_removals(
   cap console: Console,
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -387,7 +387,7 @@ integration test an_edit_keeps_ids_draws_new_ones_and_reports_removals(
 
 /// a refused edit writes nothing
 integration test a_refused_edit_writes_nothing(cap disk: Files) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -455,7 +455,7 @@ integration test a_stamp_that_holds_stands_and_a_changed_interface_checks_its_us
   cap console: Console,
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -536,7 +536,7 @@ integration test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface
   cap console: Console,
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -672,7 +672,7 @@ law a_stopped_write_is_all_or_nothing(
 integration test a_write_killed_between_its_steps_leaves_the_files_as_before_or_as_after(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -723,7 +723,7 @@ integration test a_write_killed_between_its_steps_leaves_the_files_as_before_or_
 integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -788,8 +788,10 @@ integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted
 }
 
 /// the lock is held by one process, and the lock of a process that is gone is taken
-integration test the_lock_of_a_process_that_is_gone_is_taken(cap disk: Files) {
-  process := TheSystemProcess
+integration test the_lock_of_a_process_that_is_gone_is_taken(
+  cap disk: Files,
+  cap process: Process,
+) {
   folder := empty_package(name: "locked", cap disk)
   held := lock_package(folder, cap disk, cap process) except {
     assert false
@@ -845,7 +847,7 @@ fn walk_text() -> String {
 integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -893,7 +895,7 @@ fn conflicted_text() -> String {
 integration test conflicts_are_listed_refused_and_resolved_by_an_edit(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }
@@ -951,7 +953,7 @@ integration test conflicts_are_listed_refused_and_resolved_by_an_edit(
 integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
   cap disk: Files,
 ) {
-  core := stored_core() except {
+  core := stored_core(cap disk) except {
     assert false
     return
   }

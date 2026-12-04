@@ -1,5 +1,6 @@
 //! The ladder for one obligation (SPEC.md 8.2, 8.7): the kept verdict when its code hash and stamp stand, else rung 1, else rung 2, by the kept core first when one stamp changed.
 
+use std.process.Process
 use smt_terms.{Terms, TermError, NoSuchTerm, has_term}
 use facts.{
   Obligation,
@@ -232,6 +233,7 @@ pub fn decide(
   mut terms: Terms,
   mut cache: ProofCache,
   obligation: Obligation,
+  cap process: Process,
 ) -> Outcome ! TermError {
   if !has_term(terms, id: obligation.goal) {
     return NoSuchTerm { id: obligation.goal }
@@ -283,6 +285,7 @@ pub fn decide(
           terms,
           assertions: part,
           budget: settings.budget,
+          cap process,
         ),
         goal: goal_name(),
         budget: settings.budget,
@@ -304,6 +307,7 @@ pub fn decide(
       terms,
       assertions,
       budget: settings.budget,
+      cap process,
     ),
     goal: goal_name(),
     budget: settings.budget,

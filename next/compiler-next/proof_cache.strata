@@ -2,8 +2,8 @@
 //!
 //! The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `2`; the prover's version as `text`; a `list` of verdicts, each the definition's key as `text`, its code hash and its stamp as `hash`, the node and the part as `uint`, the verdict and the rung as `uint`, the core as a `list` of `text`, and the origins as a `list` of `text` and `hash`.
 
-use core.interim.{read_bytes, write_bytes}
 use facts.{OriginStamp, is_hash}
+use std.fs.Files
 
 /// The verdict kinds a cache keeps, in the order of their numbers in the file.
 pub type CachedKind =
@@ -396,8 +396,8 @@ pub fn decode(_bytes: []Int) -> ProofCache ! CacheError {
 }
 
 /// The proof cache of the package folder at `folder`: an empty one when the file is absent, unreadable, or another prover's.
-pub fn load(folder, prover: String) -> ProofCache {
-  stored := read_bytes(folder + "/strata.proofs") except {
+pub fn read_cache(folder, prover: String, cap disk: Files) -> ProofCache {
+  stored := disk.read_bytes(folder + "/strata.proofs") except {
     return empty_cache(prover)
   }
   match decode([Int(byte) for byte in stored]) {
@@ -411,12 +411,19 @@ pub fn load(folder, prover: String) -> ProofCache {
 }
 
 /// Writes a package's proof cache beside its `strata.toml`.
-pub fn save(folder: String, cache: ProofCache) -> () ! String {
+pub fn write_cache(
+  folder: String,
+  cache: ProofCache,
+  cap disk: Files,
+) -> () ! String {
   mut bytes: []u8 = []
   for byte in encode(cache) {
     mut bytes.push(u8(byte) except 0)
   }
-  write_bytes(path: folder + "/strata.proofs", contents: bytes)
+  match disk.write_bytes(path: folder + "/strata.proofs", contents: bytes) {
+    Ok(_) => (),
+    Err(problem) => problem.message,
+  }
 }
 
 /// The entry kept for a definition's node.
