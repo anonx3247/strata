@@ -103,7 +103,7 @@ pub fn is_vacuity_check(_kind: ObligationKind) -> Bool {
 
 /// Whether a kind's proof also needs the function to end (SPEC.md 8.1, "correctness is total").
 pub fn needs_the_end(_kind: ObligationKind) -> Bool {
-  _kind is EnsuresAtReturn
+  _kind is EnsuresAtReturn || _kind is LawHolds
 }
 
 /// A kind as `verify` prints it.
@@ -167,6 +167,10 @@ law ensures_needs_the_end(verdict: Verdict)
     verdict,
     ends: false,
   ) is Proven { .. })
+
+/// A law proven from functions not known to end is proven if they end: a law never runs, so nothing else stands for their contracts.
+law a_law_needs_the_end(verdict: Verdict)
+  holds !(final_verdict(kind: LawHolds, verdict, ends: false) is Proven { .. })
 
 /// A kind as the proof cache keeps it: its number and what it names.
 pub fn kind_code(_kind: ObligationKind) -> (Int, String) {

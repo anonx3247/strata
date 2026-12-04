@@ -512,6 +512,7 @@ fn decided(
     terms: mut walk.logic.terms,
     mut cache,
     stated,
+    callees_end: true,
     cap process,
   )
 }

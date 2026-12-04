@@ -990,6 +990,7 @@ fn verify_story(
     terms: mut store,
     mut cache,
     stated,
+    callees_end: true,
     cap process,
   )
   for line in report(lines) {

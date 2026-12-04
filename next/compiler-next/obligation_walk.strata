@@ -1510,6 +1510,44 @@ fn called(node: Node, mut found: []String) {
   }
 }
 
+/// The functions a placed function's body calls by name, each once: none for a function with no body.
+pub fn static_callees(_placed: Placed) -> []String {
+  mut found: []String = []
+  match signature_of(_placed.function) {
+    Some(signature) => match signature.body {
+      Some(body) => called(node: ExpressionNode(body), mut found),
+      None => (),
+    },
+    None => (),
+  }
+  found
+}
+
+/// Whether the calls written in one function's body, and in the bodies of those it calls, lead to another function.
+fn leads_to(mut walk: Walk, from, to: String) -> Bool {
+  mut waiting := [from]
+  mut seen: Set[String] = Set {}
+  while waiting.len() > 0 {
+    key := mut waiting.pop() or { return false }
+    if seen.contains(key) {
+      continue
+    }
+    mut seen.insert(key)
+    match walk.places.get(key) {
+      Some(placed) => {
+        for callee in static_callees(placed) {
+          if callee == to {
+            return true
+          }
+          mut waiting.push(callee)
+        }
+      },
+      None => (),
+    }
+  }
+  false
+}
+
 /// Whether a function ends with no proof needed: its body has no loop, and it calls only functions that end so, never one that is being asked about (itself, or one that calls back). The first rung of termination (SPEC.md 8.3): a body is read in a proof only once this, or a proof, says it ends.
 fn ends_plainly(mut walk: Walk, key: String, mut asking: []String) -> Bool {
   match walk.ends_plainly.get(key) {
@@ -2011,6 +2049,21 @@ fn eval_call(
       Some(own) => if key_text(Key { module: own.module, id: own.function.id })
         == name {
         state_decrease(mut walk, frame, own, signature, layout, callee, node)
+      } else if frame.depth == 0
+        && leads_to(
+          mut walk,
+          from: name,
+          to: key_text(Key { module: own.module, id: own.function.id }),
+        ) {
+        callee_name := name_of(index: walk.logic.index, key: definition)
+        oblige_constant(
+          mut walk,
+          frame,
+          kind: Terminates,
+          node,
+          holds_: false,
+          blocked: f"`{callee_name}` calls back here: no measure is read across functions",
+        )
       },
       None => (),
     }

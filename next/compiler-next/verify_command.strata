@@ -59,6 +59,7 @@ use kernel_translate.{Translator, translator_for, prove_with}
 use obligations.{
   Stated,
   LawHolds,
+  Terminates,
   FailedCheck,
   AssertFailed,
   EnsuresFailed,
@@ -81,6 +82,8 @@ use verify.{
   accepted,
   report,
   after_failed_run,
+  with_the_end,
+  ends_by_its_lines,
 }
 use obligation_walk.{
   Walk,
@@ -93,6 +96,7 @@ use obligation_walk.{
   code_hash_of,
   current_hash,
   trust_stored_hashes,
+  static_callees,
 }
 use store.PackageFiles
 use fuzz_run.{Target, RanClean, CaseFailed, fuzz, sealed_functions}
@@ -197,6 +201,55 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
     }
   }
   lines
+}
+
+/// Whether a function ends, and every function its body calls by name: each of its termination lines is proven, and none of its calls leads back to a function being asked about. A function with no body (an extern, a primitive) ends. What is found is kept in `ends`.
+fn ends_wholly(
+  mut walk: Walk,
+  mut ends: Dict[String, Bool],
+  settings: Settings where it.budget > 0,
+  key: String,
+  mut asking: []String,
+  cap process: Process,
+) -> Bool {
+  match ends.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  if asking.contains(key) {
+    return false
+  }
+  placed := walk.places.get(key) or { return true }
+  walk_function(mut walk, placed)
+  mut scratch := empty_cache(prover_version())
+  measured: []Stated = walk.stated.filter(stated -> stated.kind == Terminates)
+  own_lines := verify_stated(
+    settings,
+    terms: mut walk.logic.terms,
+    cache: mut scratch,
+    stated: measured,
+    callees_end: true,
+    cap process,
+  )
+  mut whole := ends_by_its_lines(own_lines)
+  mut asking.push(key)
+  for callee in static_callees(placed) {
+    if whole
+      && callee != key
+      && !ends_wholly(
+        mut walk,
+        mut ends,
+        settings,
+        key: callee,
+        mut asking,
+        cap process,
+      ) {
+      whole = false
+    }
+  }
+  _ := mut asking.pop()
+  mut ends.insert(key, value: whole)
+  whole
 }
 
 /// The lines of a definition's kept verdicts, when all of them stand (SPEC.md 8.7): the definition's code hash and the hash of everything its proofs read are the ones they were found with. None when one is refuted or a failed proof: those are found again, for what they show.
@@ -316,6 +369,7 @@ pub fn verify_packages(
   mut lines: []Line = []
   mut targets: []Target = []
   mut translator: Translator? = None
+  mut ended: Dict[String, Bool] = Dict {}
   for placed in provable(walk, package) {
     name := shown_name(walk, placed)
     wanted := match selector {
@@ -339,6 +393,23 @@ pub fn verify_packages(
         _ => (),
       }
     }
+    mut callees_end := true
+    if wanted {
+      for callee in static_callees(placed) {
+        mut asking := [own_key]
+        if callee != own_key
+          && !ends_wholly(
+            mut walk,
+            ends: mut ended,
+            settings,
+            key: callee,
+            mut asking,
+            cap process,
+          ) {
+          callees_end = false
+        }
+      }
+    }
     standing := if wanted && keeps {
       kept_lines(
         mut walk,
@@ -351,7 +422,8 @@ pub fn verify_packages(
       None
     }
     match standing {
-      Some(kept) => {
+      Some(as_kept) => {
+        kept := with_the_end(lines: as_kept, callees_end)
         for line in kept {
           mut lines.push(line)
         }
@@ -404,6 +476,7 @@ pub fn verify_packages(
         terms: mut walk.logic.terms,
         mut cache,
         stated,
+        callees_end,
         cap process,
       )
       mut decided: []Line = []

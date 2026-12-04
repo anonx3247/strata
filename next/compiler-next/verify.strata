@@ -33,6 +33,7 @@ use obligations.{
   final_verdict,
   is_vacuity_check,
   vacuity_finding,
+  needs_the_end,
 }
 
 /// What `verify` was asked: the one rung allowed to decide, whether every verdict must be proven, whether to list what is assumed, the solver's path.
@@ -113,6 +114,7 @@ pub fn verify_stated(
   mut terms: Terms,
   mut cache: ProofCache,
   stated: []Stated,
+  callees_end: Bool,
   cap process: Process,
 ) -> []Line {
   mut decided: []Line = []
@@ -152,29 +154,44 @@ pub fn verify_stated(
     }
     mut decided.push(line)
   }
-  mut lines: []Line = []
-  for line in decided {
-    ends := decided.all(
-      other -> !(other.definition == line.definition
-        && other.kind == Terminates)
-        || is_proven(other.outcome.verdict),
-    )
-    mut lines.push(
-      Line {
-        ...line,
-        outcome: Outcome {
-          verdict: final_verdict(
-            kind: line.kind,
-            verdict: line.outcome.verdict,
-            ends,
-          ),
-          how: line.outcome.how,
-        },
-      },
-    )
-  }
-  lines
+  with_the_end(lines: decided, callees_end)
 }
+
+/// Whether each termination line among a definition's lines is proven.
+pub fn ends_by_its_lines(_lines: []Line) -> Bool {
+  _lines.all(line -> line.kind != Terminates || is_proven(line.outcome.verdict))
+}
+
+/// A definition's lines once its end is known: it ends when each of its termination lines is proven and every function it calls ends. An `ensures` or a law proven in one not known to end is proven if it ends, and one kept so is proven once it is known to end.
+pub fn with_the_end(lines: []Line, callees_end: Bool) -> []Line {
+  ends := callees_end && ends_by_its_lines(lines)
+  [Line {
+    ...line,
+    outcome: Outcome {
+      verdict: final_verdict(
+        kind: line.kind,
+        verdict: match line.outcome.verdict {
+          ProvenIfItEnds { rung, core } => Proven {
+            rung,
+            core,
+            facts_contradict: false,
+          },
+          other => other,
+        },
+        ends,
+      ),
+      how: line.outcome.how,
+    },
+  } for line in lines]
+}
+
+/// Nothing that needs the end is proven in a definition that calls a function not known to end.
+law callees_must_end(lines: []Line, at: Int)
+  requires 0 <= at < lines.len()
+  holds !needs_the_end(lines[at].kind)
+    || !(with_the_end(lines, callees_end: false)[
+      at,
+    ].outcome.verdict is Proven { .. })
 
 /// Whether a verdict says its obligation holds wherever a run reaches it.
 fn holds_in_a_run(_verdict: Verdict) -> Bool {
