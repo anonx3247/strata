@@ -71,6 +71,26 @@ trait Tally {
   fn reset(mut self)
 }
 
+/// A journal: a capability whose ghost state is the amounts entered.
+trait Journal: Capability {
+  ghost entered: []Int
+  fn enter(mut self, amount: Int)
+    ensures self.entered == old self.entered + [amount]
+}
+
+fn enter_twice(amount: Int, cap journal: Journal) {
+  journal.enter(amount)
+  journal.enter(amount: amount + 1)
+}
+
+/// A capability is passed in place: what a function it is passed to enters, its caller reads.
+test a_ghost_capability_changes_in_place {
+  journal := mock Journal with Ghost
+  enter_twice(amount: 4, cap journal)
+  journal.enter(amount: 9)
+  assert journal.entered == [4, 5, 9]
+}
+
 /// A ghost mock of the console keeps what was written.
 test a_ghost_console_keeps_what_was_written {
   console := mock Console with Ghost

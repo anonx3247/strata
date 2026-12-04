@@ -566,7 +566,7 @@ fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
       },
       _ => Plain,
     },
-    None => if l.index.impls.contains(key_text(key)) {
+    None => if has_trait_values(l, key) {
       released_kind(mut l, type_)
     } else {
       Plain
@@ -1292,6 +1292,11 @@ fn mock_tag() -> Int {
 /// The tag of a ghost mock's block (SPEC.md 6.10): after it, the trait's ghost values in the order the trait declares them.
 fn ghost_tag() -> Int {
   tag_limit() - 2
+}
+
+/// Whether a key names a trait whose values hold blocks: one with an impl, or one with ghost values, which a ghost mock holds.
+fn has_trait_values(l: Lowering, key: Key) -> Bool {
+  l.index.impls.contains(key_text(key)) || ghost_types(l, trait_: key).len() > 0
 }
 
 /// The types of a trait's ghost values, in the order it declares them.
@@ -6953,7 +6958,65 @@ fn count_parts(
   }
 }
 
-/// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A trait value is released as the type its tag says it is of; a list's buffer releases the items written to it.
+/// In a trait's release routine, the case of a ghost mock: when no holder is left, each counted ghost value is released and the block is freed.
+fn release_ghost_mock(
+  mut l: Lowering,
+  mut f: Frame,
+  name: String,
+  trait_: Key,
+) {
+  types := ghost_types(l, trait_)
+  if types.len() == 0 {
+    return
+  }
+  exit := f.exit_block
+  own := tag_of(mut f, value: 0)
+  wanted := constant(b: mut f.builder, value: ghost_tag())
+  is_ghost := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: own, right: wanted },
+  )
+  here := new_block(mut f.builder)
+  other := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: is_ghost, then: here, otherwise: other },
+    next: here,
+  )
+  routine := word(
+    b: mut f.builder,
+    operation: FunctionAddress { function: name },
+  )
+  reached := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_release_last",
+    arguments: [0, routine],
+  )
+  bit := truth(b: mut f.builder, word: reached)
+  last := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: bit, then: last, otherwise: exit },
+    next: last,
+  )
+  mut offset := 1
+  for declared in types {
+    match kind_read(mut l, type_: declared) {
+      Counted { release } => {
+        held := word(b: mut f.builder, operation: Load { address: 0, offset })
+        effect(b: mut f.builder, operation: Release { value: held, release })
+      },
+      Plain => {},
+    }
+    offset += 1
+  }
+  _ := foreign_call(mut l, mut f, symbol: "strata_free_last", arguments: [0])
+  end_block(b: mut f.builder, end: Jump { block: exit }, next: other)
+}
+
+/// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A trait value is released as the type its tag says it is of, a ghost mock with its ghost values; a list's buffer releases the items written to it.
 fn lower_release_instance(
   mut l: Lowering,
   instance: Instance,
@@ -6969,7 +7032,7 @@ fn lower_release_instance(
   value := kept(mut f, value: 0)
   is_trait := match head_key(subject) {
     Some(key) => entry_of(index: l.index, key) is None
-      && l.index.impls.contains(key_text(key)),
+      && has_trait_values(l, key),
     None => false,
   }
   if is_trait {
@@ -7012,6 +7075,7 @@ fn lower_release_instance(
             Plain => {},
           }
         }
+        release_ghost_mock(mut l, mut f, name: instance.name, trait_: key)
       },
       None => {},
     }
@@ -7193,7 +7257,7 @@ fn lower_copy_instance(
   effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
   is_trait := match head_key(subject) {
     Some(key) => entry_of(index: l.index, key) is None
-      && l.index.impls.contains(key_text(key)),
+      && has_trait_values(l, key),
     None => false,
   }
   if is_trait {
@@ -7929,8 +7993,7 @@ fn shareable(mut l: Lowering, release: String, mut seen: []String) -> Bool {
   }
   match head_key(subject) {
     Some(key) => {
-      if entry_of(index: l.index, key) is None
-        && l.index.impls.contains(key_text(key)) {
+      if entry_of(index: l.index, key) is None && has_trait_values(l, key) {
         return false
       }
     },
