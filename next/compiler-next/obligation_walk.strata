@@ -3219,7 +3219,7 @@ fn field_of_unread(
     Some(declared) => take_type_facts(
       mut walk,
       mut frame,
-      type_: declared,
+      type_: unrefined(declared),
       start: -1,
       value,
     ),

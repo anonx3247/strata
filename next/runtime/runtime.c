@@ -1574,7 +1574,9 @@ word strata_int_word(word value) {
   number big = number_of(value, scratch);
   if (big.count > 2) fail("an integer does not fit 64 bits");
   uint64_t magnitude = big.limbs[0] | ((uint64_t)big.limbs[1] << 32);
-  return big.negative ? -(word)magnitude : (word)magnitude;
+  uint64_t most = big.negative ? (uint64_t)1 << 63 : ((uint64_t)1 << 63) - 1;
+  if (magnitude > most) fail("an integer does not fit 64 bits");
+  return (word)(big.negative ? 0 - magnitude : magnitude);
 }
 
 word strata_int_add(word left, word right) {

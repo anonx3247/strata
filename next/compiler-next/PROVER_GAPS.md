@@ -99,3 +99,11 @@ Each is valid code by SPEC.md that `next0` refuses or the lab backend does not b
 27. **`xs[i]` is two obligations now**: the refinement `0 <= key` of `at`'s parameter and its `requires key < self.len()` (shown as "index in range"), where it was one. The first can be refuted on its own, by a negative index.
 
 28. **A parameter's refinement the encoder does not read** (a generic refined type, a default left out) is a blocked obligation at the call, so the call keeps its checks.
+
+## Round 9
+
+29. **A wall-clock limit can decide a verdict.** `solver.ask` runs z3 with `rlimit` (steps, the same on any machine) and with `-T:60` (seconds of wall time). An answer cut by the seconds is `Undecided { reason: "time limit" }`, so on a loaded machine a proof can become unknown. Seen once, cause not established: `check.sh invariants` wrote 0 invariants for `examples/fix/loops` while 14 heavy commands were queued (139 s), and 2 when run again (27 s and 38 s, one of them under load); `fix --invariants` prints no reason for a candidate it drops, so the run does not say whether the seconds cut it. To do: `fix --invariants --trace` names each dropped candidate's reason; the seconds become a stop for a runaway process that is reported as a failure of the run, never as unknown.
+
+30. **A field's refinement is assumed at each read and checked only where the record is built.** `mut record.field = value` is neither an obligation in the walk nor a check in `lower`, so a refined field can hold a value outside its type after an assignment, and a proof that read the field would have assumed otherwise. A read of a field of a value the logic gives no fields (a list's `buffer`, a text's parts) takes the facts of the field's type without its refinements for that reason.
+
+31. **`runtime.int_word` wrapped.** `strata_int_word` gave the low 64 bits of an `Int` from 2^63 to 2^64 - 1 as a negative word where its doc says it panics. It panics now, and `int_word` states `assumed ensures Int(it) == _value`.
