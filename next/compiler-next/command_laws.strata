@@ -766,7 +766,8 @@ integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted
     return
   }
   assert left.reprinted.len() == 1
-  assert left.loaded.files.stored.len() == 2
+  assert left.loaded.files.stored.len() == 3
+  assert left.loaded.files.stored.any(file -> file.file == alone && !file.fresh)
   assert left.loaded.package.modules.len() == 3
   assert disk.read(alone) == Ok(out_of_form)
   fixed := load_current(
@@ -826,4 +827,58 @@ fn links(file, target: String, cap process: Process) -> Int? {
     Ok(finished) => finished.code,
     Err(_) => None,
   }
+}
+
+fn bag_text(_body: String) -> String {
+  "pub type Bag = { pub items: []Int }\n\npub fn total(_bag: Bag) -> Int {\n  mut sum := 0\n"
+    + _body
+    + "  sum\n}\n"
+}
+
+fn walk_text() -> String {
+  "use bag.Bag\n\nimpl Iterable[Int] for Bag {\n  fn iter(self) -> Iterator[Int] {\n    self.items.iter()\n  }\n}\n"
+}
+
+/// a module out of canonical form whose loop goes through an impl of a module that uses it is reported as out of form, and nothing else
+integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it(
+  cap disk: Files,
+) {
+  core := stored_core() except {
+    assert false
+    return
+  }
+  folder := empty_package(name: "out_of_form", cap disk)
+  bag := at(package: "out_of_form", module: "bag")
+  walk := at(package: "out_of_form", module: "walk")
+  in_form := bag_text("  for item in _bag {\n    sum += item\n  }\n")
+  stored := edit(
+    folder,
+    name: None,
+    changes: [
+      Change { module: bag, text: in_form, removals: [] },
+      Change { module: walk, text: walk_text(), removals: [] },
+    ],
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  )
+  assert stored is Ok(_)
+  file := module_file(folder, path: bag, cap disk)
+  out_of_form := bag_text("  for item in _bag { sum += item }\n")
+  assert disk.write(path: file, text: out_of_form) is Ok(_)
+  for _ in 0..2 {
+    read := load_current(
+      folder,
+      name: None,
+      dependencies: [core],
+      reprint: false,
+      cap disk,
+    ) except {
+      assert false
+      return
+    }
+    assert read.reprinted.len() == 1
+    assert read.loaded.package.modules.len() == 2
+  }
+  assert disk.read(file) == Ok(out_of_form)
 }

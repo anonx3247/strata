@@ -7,8 +7,10 @@ use std.fs.Files
 use tree.ModulePath
 use program.Package
 use file_layout.StoredModule
+use files.SourceModule
 use store.{
   PackageFiles,
+  ModuleFile,
   FileText,
   read_files,
   write_cache,
@@ -17,6 +19,7 @@ use store.{
   digest_of,
 }
 use loading.{Loaded, load_files}
+use hashes.module_hashes
 use planning.{Change, Planned, plan, stale_modules}
 
 /// A module whose text is not canonical (SPEC.md 2.10): its file, and the
@@ -85,8 +88,43 @@ pub fn load_current(
   again := read_files(folder, name, cap disk) except problem {
     return Err([problem])
   }
-  loaded := load_files(files: again, dependencies)!
+  loaded := load_files(
+    files: with_planned(files: again, planned),
+    dependencies,
+  )!
   Current { loaded, reprinted, read_again: planned.modules.len() }
+}
+
+/// The files with each module that has no cache held as the plan elaborated
+/// it: a module left out of canonical form is cached nowhere, and is not
+/// elaborated a second time.
+fn with_planned(files: PackageFiles, planned: Planned) -> PackageFiles {
+  mut stored := files.stored
+  mut texts: []SourceModule = []
+  for source in files.texts {
+    mut held := false
+    for module in planned.modules {
+      if module.path == source.path && !held {
+        held = true
+        mut stored.push(
+          ModuleFile {
+            file: source.file,
+            stored: module,
+            hashes: module_hashes(
+              own: module.path,
+              definitions: module.module.definitions,
+            ),
+            text: source.text,
+            fresh: false,
+          },
+        )
+      }
+    }
+    if !held {
+      mut texts.push(source)
+    }
+  }
+  PackageFiles { name: files.name, folder: files.folder, stored, texts }
 }
 
 /// The package in `folder` loaded as its text is now.
