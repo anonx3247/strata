@@ -1,5 +1,5 @@
 //! Counting (SPEC.md 10.1): the pass that gives a lowered routine its count operations. Lowering says what each value is (its kind) and which stores take a place's old value; this pass says who holds what, and adds `Dup`, `Drop` and the taking of a slot's old word.
-//! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
+//! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use mir.{
@@ -35,6 +35,7 @@ use mir.{
   CallNamed,
   CallAddress,
   Dup,
+  TakeOut,
   Drop,
   Retain,
   Release,
@@ -152,6 +153,7 @@ fn work_of(
   match instruction.operation {
     Dup { .. } => None,
     Drop { .. } => None,
+    TakeOut { .. } => None,
     Move { value } => Same { value },
     WordConstant { .. } => if zeros.contains(instruction.defines) {
       None
@@ -777,7 +779,13 @@ fn held_at_starts(
   starts
 }
 
-/// A block being rewritten: its instructions so far, the next value's index, the kinds of the values the pass made, the values the block holds and has not given away, those it gave away, and the drops it owes at its end.
+/// Where a value was read: the word at `offset` of `block`.
+type Part = { block: Int, offset: Int }
+
+/// A value read out of a block the rewritten block holds, given to a slot with its holder owed: the holder is given where the rewritten block ends, by taking the word out of the block when one place holds it.
+type Waiting = { value: Int, block: Int, offset: Int }
+
+/// A block being rewritten: its instructions so far, the next value's index, the kinds of the values the pass made, the values the block holds and has not given away, those it gave away, and the drops it owes at its end. `parts` says where each value read out of a held block was read; `waiting` lists the holders owed, `carried` and `slot_carried` the values and slots that go on one of them, by its index, and `settled` those already given.
 type Rewrite = {
   instructions: []Instruction,
   values: Int,
@@ -786,6 +794,11 @@ type Rewrite = {
   held: Set[Int],
   given: Set[Int],
   drops: []Operation,
+  parts: Dict[Int, Part],
+  waiting: []Waiting,
+  carried: Dict[Int, Int],
+  slot_carried: Dict[Int, Int],
+  settled: Set[Int],
 }
 
 fn add(mut r: Rewrite, gives: ValueType, operation: Operation) -> Int {
@@ -812,6 +825,57 @@ fn give(facts: Facts, mut r: Rewrite, value: Int) {
     mut r.given.insert(value)
   } else {
     _ := add(mut r, gives: Nothing, operation: Dup { value })
+  }
+}
+
+/// Gives an owed holder now, as a `Dup`.
+fn settle(mut r: Rewrite, index: Int) {
+  if index < 0 || r.settled.contains(index) {
+    return
+  }
+  mut r.settled.insert(index)
+  match r.waiting.get(index) {
+    Some(owed) => {
+      _ := add(mut r, gives: Nothing, operation: Dup { value: owed.value })
+    },
+    None => {},
+  }
+}
+
+/// Before a value goes to a place a callee can reach, or a block is given away or written to: the holder the value goes on, and the holders owed for words read out of it, are given now.
+fn settle_all(mut r: Rewrite, value: Int) {
+  on := r.carried.get(value) or -1
+  settle(mut r, index: on)
+  mut index := 0
+  for owed in r.waiting {
+    if owed.block == value {
+      settle(mut r, index)
+    }
+    index += 1
+  }
+}
+
+/// `give` to a place other than a slot the pass follows.
+fn give_out(facts: Facts, mut r: Rewrite, value: Int) {
+  settle_all(mut r, value)
+  give(facts, mut r, value)
+}
+
+/// Whether a value read out of a held block can be given to a followed slot with its holder owed: the block is still held, and no holder is owed for the same word.
+fn can_wait(r: Rewrite, value: Int) -> Bool {
+  match r.parts.get(value) {
+    Some(part) => {
+      if !r.held.contains(part.block) || r.given.contains(part.block) {
+        return false
+      }
+      for owed in r.waiting {
+        if owed.block == part.block && owed.offset == part.offset {
+          return false
+        }
+      }
+      true
+    },
+    None => false,
   }
 }
 
@@ -877,6 +941,11 @@ fn counted_block(
     held: Set {},
     given: Set {},
     drops: [],
+    parts: Dict {},
+    waiting: [],
+    carried: Dict {},
+    slot_carried: Dict {},
+    settled: Set {},
   }
   position = 0
   for instruction in block.instructions {
@@ -898,13 +967,48 @@ fn counted_block(
           )
           mut held.insert(key: slot, value: false)
           hold(facts, mut r, value: own)
+          on := r.slot_carried.get(slot) or -1
+          if on >= 0 {
+            mut r.carried.insert(key: own, value: on)
+            mut r.slot_carried.insert(key: slot, value: -1)
+          }
         } else {
           mut r.instructions.push(instruction)
         }
       },
+      Load { address, offset } => {
+        mut r.instructions.push(instruction)
+        if facts.values.contains(own)
+          && r.held.contains(address)
+          && !r.given.contains(address) {
+          mut r.parts.insert(key: own, value: Part { block: address, offset })
+        }
+      },
       WriteSlot { slot, value } => {
         if facts.slots.contains(slot) && !facts.lent.contains(slot) {
-          give(facts, mut r, value)
+          on := r.carried.get(value) or -1
+          mut carries := -1
+          if !followed(facts, slot) {
+            give_out(facts, mut r, value)
+          } else if on >= 0
+            && r.held.contains(value)
+            && !r.given.contains(value) {
+            mut r.given.insert(value)
+            carries = on
+          } else if can_wait(r, value) {
+            match r.parts.get(value) {
+              Some(part) => {
+                carries = r.waiting.len()
+                mut r.waiting.push(
+                  Waiting { value, block: part.block, offset: part.offset },
+                )
+              },
+              None => {},
+            }
+          } else {
+            give_out(facts, mut r, value)
+          }
+          mut r.slot_carried.insert(key: slot, value: carries)
           if facts.pinned.contains(slot) || holds_now(held, slot) {
             former := add(
               mut r,
@@ -926,7 +1030,9 @@ fn counted_block(
       },
       SwapSlot { slot, value } => {
         if facts.slots.contains(slot) {
-          give(facts, mut r, value)
+          slot_on := r.slot_carried.get(slot) or -1
+          settle(mut r, index: slot_on)
+          give_out(facts, mut r, value)
           mut r.instructions.push(instruction)
           hold(facts, mut r, value: own)
           if followed(facts, slot) {
@@ -936,17 +1042,19 @@ fn counted_block(
           mut r.instructions.push(instruction)
         }
       },
-      Store { value, .. } => {
-        give(facts, mut r, value)
+      Store { address, value, .. } => {
+        settle_all(mut r, value: address)
+        give_out(facts, mut r, value)
         mut r.instructions.push(instruction)
       },
-      Replace { value, .. } => {
-        give(facts, mut r, value)
+      Replace { address, value, .. } => {
+        settle_all(mut r, value: address)
+        give_out(facts, mut r, value)
         mut r.instructions.push(instruction)
         hold(facts, mut r, value: own)
       },
       Unique { value, .. } => {
-        give(facts, mut r, value)
+        give_out(facts, mut r, value)
         mut r.instructions.push(instruction)
         hold(facts, mut r, value: own)
       },
@@ -958,11 +1066,22 @@ fn counted_block(
         if facts.values.contains(own)
           && r.held.contains(value)
           && !r.given.contains(value) {
+          on := r.carried.get(value) or -1
+          mut index := 0
+          for owed in r.waiting {
+            if owed.block == value {
+              settle(mut r, index)
+            }
+            index += 1
+          }
           mut r.given.insert(value)
           mut r.instructions.push(
             Instruction { defines: own, gives: Word, operation: Move { value } },
           )
           hold(facts, mut r, value: own)
+          if on >= 0 {
+            mut r.carried.insert(key: own, value: on)
+          }
         } else {
           mut r.instructions.push(instruction)
         }
@@ -1008,7 +1127,7 @@ fn counted_block(
       match block.end {
         ReturnValue { value } => {
           if is_counted(routine.result_kind) && !routine.lends {
-            give(facts, mut r, value)
+            give_out(facts, mut r, value)
           }
         },
         _ => {},
@@ -1033,6 +1152,23 @@ fn counted_block(
           }
           mut r.drops.push(Drop { value, release: release_of(kind) })
         }
+      }
+      mut index := 0
+      for owed in r.waiting {
+        if !r.settled.contains(index) {
+          operation: Operation = if r.held.contains(owed.block)
+            && !r.given.contains(owed.block) {
+            TakeOut {
+              value: owed.value,
+              block: owed.block,
+              offset: owed.offset,
+            }
+          } else {
+            Dup { value: owed.value }
+          }
+          _ := add(mut r, gives: Nothing, operation)
+        }
+        index += 1
       }
       for drop in r.drops {
         _ := add(mut r, gives: Nothing, operation: drop)
