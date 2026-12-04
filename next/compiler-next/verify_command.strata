@@ -56,7 +56,7 @@ use ladder.{
   kept_form,
   rung_number,
 }
-use kernel_translate.{Translator, translator_for, prove_with}
+use kernel_translate.{Translator, translator_for, prove_with, read_for_law}
 use obligations.{
   Stated,
   LawHolds,
@@ -446,6 +446,14 @@ pub fn verify_packages(
                 t: mut prover,
                 key: Key { module: placed.module, id: placed.function.id },
               )
+              for read in read_for_law(
+                t: prover,
+                key: Key { module: placed.module, id: placed.function.id },
+              ) {
+                origin := "definition:" + key_text(read)
+                stamp_now := current_hash(mut walk, origin)
+                mut walk.depends.insert(key: origin, value: stamp_now)
+              }
               translator = Some(prover)
               mut decided.push(
                 Line {

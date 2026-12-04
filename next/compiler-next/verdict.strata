@@ -107,6 +107,8 @@ pub fn verdict_text(_verdict: Verdict) -> String {
       }
       used := if rung == Solver {
         f" by {core.len()} facts"
+      } else if rung == Kernel && core.len() > 0 {
+        " on the word of " + join(parts: core, separator: ", ")
       } else {
         ""
       }
