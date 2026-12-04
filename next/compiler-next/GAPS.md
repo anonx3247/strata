@@ -50,3 +50,55 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - The laws of 9.16 and 10.8 are stated in core (`task`, `channel`, `memory`, over `run_model`), not proven: tested by `runtime/tests/run.sh` and `tools/tasks-check.sh`.
 - The thread sanitizer's own runtime never returns on `tasks_placed` (a thread 200000 calls deep); with 2000 it passes.
 - The check at every function entry and loop back edge costs the compiler 3 to 7% of its own time.
+
+# L2
+
+What REBUILD.md's L2 names for typing (SPEC.md 6.6 to 6.11, 12), tried on main on 2026-12-04 with one small program each. A line says what happens now. The order is the order to build in, most used first.
+
+## Traits (6.6, 6.7)
+
+Built, and refused where the spec refuses: one impl for a trait and a type; the orphan rule, blanket impls included; two traits giving one method name (`Trait.m(x)` says which, and runs); variance, inferred and checked; an open record as a parameter's type, and a record refused as a bound; a trait's `ghost` state, its own `ensures` and its laws, with each impl's `ghost name = e`; a trait refused as a type when a method gives a `Self` or has type parameters; methods through a bound; a `distinct` type without its base's impls.
+
+Open:
+
+1. **A trait value does not run.** `fn pass(value: Shown)` called with a record, or `value: Shown = p`, checks, and the backend then says "the lowered program is not well formed: strata$release<…>". Every trait value is behind this.
+2. **A trait value of a type without a tag** (a number, a text, a `Bool`, a tuple): a variable of such a type passes the check; a literal does not (`shown(thing: 4)`: "`Named` is expected, found `_`"), and no impl can be written for a tuple.
+3. **A type's own method and a trait's method of one name** are both accepted; the spec makes the second an error where it is declared.
+4. **A parameter with a default that an impl adds** runs on the type; through a bound the backend refuses the program (`through#…<…>` is not well formed).
+5. **`Eq` and `Hash` of a type holding a function**: `a == b` on a record with a function field, and `Dict[K, V]` with such a `K`, are accepted. A function compared with a function is refused.
+6. **`x.hash()` written as a call** is accepted and the backend has no impl for it, for any type; a record or a tuple as a `Dict`'s key or in a `Set` works.
+7. **`Ord`** has no default for `gt` and `ge` (12.3 writes them from `lt` and `le`), and `Low < High` on two atoms of one sum finds no impl: the operands keep their members' types.
+8. **`derive`** is reported as not built (`derive Ord`, `derive Add for distinct type`): it needs `comptime`.
+9. **A law's proof in an impl** (`law name by …`) is reported as not built.
+10. **The underscore rule** (5.6) is checked on fields and variables only: a function, a constant, a law, a test, a module or a package named with a leading `_` is accepted.
+
+## Capabilities and mocks (6.9, 6.10)
+
+Built: `Capability`; a named record refused a capability field; a structural record of capabilities as one `cap` parameter, each field counted on its own; a lambda refused a captured capability and given a `cap` parameter; `cap` and `mut` marks asked for and checked; a capability passed and never used; a capability that changes state of its own lent to one task at a time; `mock T` in a test and for a test's `cap` parameters; a mock outside a test, and a mock of a method without a zero, refused.
+
+Open:
+
+11. **A do-nothing method whose result is a `List`, a `Set` or a `Dict`** crashes the test with a memory fault; one whose result is a tuple is refused by the backend ("has no zero").
+12. **`mock T with Ghost`** and **`with Generated`**: the backend says they are not built, and a test's read of the mock's ghost state (`ledger.total`) finds no field.
+13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
+14. **Pure functions**: purity is not worked out, and `view` does not show it.
+15. **`assumed`** is not tried here: where it may be written belongs with the prover's contracts.
+16. From tasks (L3, listed so they are not lost): a lambda that spawns bound to a name; a lent capability given back at `await` and not only at the scope's end; a use after `close` of a captured sender in the same task.
+
+## Values (6.11, 12)
+
+Built: `mut` belonging to the variable, the marks, overlapping `mut` arguments refused; `Dict` and `Set` with their literals, `dict` and `set`, every method of 12.6, and `for` over each; lambdas with captures taken when made, returned, stored in a record's field, passed where a function type is expected, with a block as a body; a capture refused an assignment; list comprehensions over lists, nested and with several `for`; `Display` and `Debug` of records, sums, tuples, `Option`, `distinct` types and a type's own impl; `for` over a type's own `Iterator` or `Iterable`.
+
+Open:
+
+17. **`Display` of a collection** prints its representation: `f"{[1, 2]}"` gives `List { buffer: , length: 2 }`, a `Dict` gives `DictOf { held_keys: …`, a `Set` gives `SetOf { …`. `Debug` of a list is right.
+18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
+19. **`for c in text`** over a `String` is refused: `String` implements no `Iterable`.
+20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
+21. **`len` on a trait of finite collections**, `FiniteIterator` as that trait and `Iterator` both, and `xs.iter()` giving one (the user's decision of 2026-12-03): `len` is each collection's own method.
+22. **Adapters of an iterator** (`map`, `filter`, `take`, `drop`, `enumerate`, `zip`, `flat_map`) are written in `core.iter` and do not run: their records hold a trait value (item 1).
+23. Floats are L4: `x: f64 = 1.5` checks and the backend has no `Display` for it.
+
+## A question for the spec
+
+A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a function's or method's parameter"). The compiler's own code, an example and a sample write `(_text: String) -> …` so that the lambda is called without the name; forbidding it turns every call of a lambda bound to a name into a call by name. It is accepted for now.

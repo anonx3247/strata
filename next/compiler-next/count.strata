@@ -234,7 +234,9 @@ pub fn same_work(before, after: Routine) -> Bool {
 pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
   mut kinds: Dict[String, Kind] = Dict {}
   for function in _program.functions {
-    if is_counted(function.result_kind) {
+    if function.lends {
+      mut kinds.insert(key: function.name, value: Plain)
+    } else if is_counted(function.result_kind) {
       mut kinds.insert(key: function.name, value: function.result_kind)
     }
   }
@@ -308,7 +310,7 @@ fn complete_kinds(results: Dict[String, Kind], routine: Routine) -> Facts {
         CallNamed { function, .. } => {
           match results.get(function) {
             Some(kind) => {
-              if !values.contains(instruction.defines) {
+              if kind is Counted && !values.contains(instruction.defines) {
                 mut values.insert(key: instruction.defines, value: kind)
               }
             },
@@ -454,21 +456,54 @@ fn complete_kinds(results: Dict[String, Kind], routine: Routine) -> Facts {
       mut lent.insert(slot)
     }
   }
+  if routine.lends {
+    for block in routine.blocks {
+      match block.end {
+        ReturnValue { value } => {
+          for instruction in block.instructions {
+            match instruction.operation {
+              ReadSlot { slot } => {
+                if instruction.defines == value && !pinned.contains(slot) {
+                  mut lent.insert(slot)
+                }
+              },
+              _ => {},
+            }
+          }
+        },
+        _ => {},
+      }
+    }
+  }
   Facts { results, values, slots, lent, pinned }
 }
 
-/// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
+/// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself. So is one written with a lent result (an item read out of a list) when no call but of such readers comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
 fn without_copies(facts: Facts, routine: Routine) -> Routine {
   mut written: Dict[Int, Int] = Dict {}
   mut source: Dict[Int, Int] = Dict {}
   mut refused: Set[Int] = Set {}
+  mut calls_before: Dict[Int, Int] = Dict {}
   mut at := 0
   for block in routine.blocks {
     mut borrowed: Set[Int] = Set {}
+    mut lent_results: Set[Int] = Set {}
+    mut calls := 0
     for instruction in block.instructions {
       match instruction.operation {
+        CallNamed { function, .. } => {
+          if facts.results.get(function) is Some(Plain) {
+            mut lent_results.insert(instruction.defines)
+          } else {
+            calls += 1
+          }
+        },
+        CallAddress { .. } => {
+          calls += 1
+        },
         ReadSlot { slot } => {
-          if (written.get(slot) or -1) != at {
+          if (written.get(slot) or -1) != at
+            || (calls_before.get(slot) or calls) != calls {
             mut refused.insert(slot)
           }
           if facts.slots.contains(slot) && !facts.pinned.contains(slot) {
@@ -477,8 +512,13 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         },
         WriteSlot { slot, value } => {
           if written.contains(slot)
-            || !(value < routine.parameters.len() || borrowed.contains(value)) {
+            || !(value < routine.parameters.len()
+              || borrowed.contains(value)
+              || lent_results.contains(value)) {
             mut refused.insert(slot)
+          }
+          if lent_results.contains(value) {
+            mut calls_before.insert(key: slot, value: calls)
           }
           mut written.insert(key: slot, value: at)
           mut source.insert(key: slot, value)
@@ -546,6 +586,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
     slot_kinds: routine.slot_kinds,
     result_kind: routine.result_kind,
     by_hand: routine.by_hand,
+    lends: routine.lends,
   }
 }
 
@@ -913,7 +954,7 @@ fn counted_block(
       },
       CallNamed { function, .. } => {
         mut r.instructions.push(instruction)
-        if facts.results.contains(function) {
+        if facts.results.get(function) is Some(Counted { .. }) {
           hold(facts, mut r, value: own)
         }
       },
@@ -951,7 +992,7 @@ fn counted_block(
     _ => {
       match block.end {
         ReturnValue { value } => {
-          if is_counted(routine.result_kind) {
+          if is_counted(routine.result_kind) && !routine.lends {
             give(facts, mut r, value)
           }
         },
@@ -1043,6 +1084,7 @@ pub fn counted(results: Dict[String, Kind], routine: Routine) -> Routine {
     slot_kinds,
     result_kind: routine.result_kind,
     by_hand: false,
+    lends: routine.lends,
   }
 }
 

@@ -32,6 +32,7 @@ pub type Builder = {
   pub kinds: Dict[Int, Kind],
   pub result_kind: Kind,
   pub by_hand: Bool,
+  pub lends: Bool = false,
 }
 
 /// A builder of a function of `parameters` word parameters, its block 0 open.
@@ -153,5 +154,6 @@ pub fn finish(_builder: Builder) -> Routine {
     slot_kinds: [],
     result_kind: _builder.result_kind,
     by_hand: _builder.by_hand,
+    lends: _builder.lends,
   }
 }

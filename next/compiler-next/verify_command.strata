@@ -4,7 +4,16 @@ use std.fs.Files
 use std.process.Process
 use std.io.Console
 use core.interim.{print_line, print_error_line, run_program}
-use tree.{Key, Function, Extern, Impl, Requires, Ensures}
+use tree.{
+  Key,
+  Definition,
+  Function,
+  Extern,
+  Impl,
+  Requires,
+  Ensures,
+  Refinement,
+}
 use program.Package
 use command_line
 use command_edit.json_text
@@ -12,7 +21,7 @@ use lower_index.{name_of, key_text}
 use solver.{find_solver, default_budget}
 use smt_terms.script
 use facts.assertions_of
-use verdict.{Static, Refuted, Unknown, NotEncoded, KeptUnknown}
+use verdict.{Static, Refuted, Fuzzed, Unknown, NotEncoded, KeptUnknown}
 use facts.{OriginStamp, origin_stamps}
 use proof_cache.{
   ProofCache,
@@ -20,6 +29,8 @@ use proof_cache.{
   CachedDefinition,
   CachedProven,
   CachedRefuted,
+  CachedFuzzed,
+  CachedUnknown,
   CachedFailedProof,
   empty_cache,
   prover_version,
@@ -51,6 +62,7 @@ use obligation_walk.{
   trust_stored_hashes,
 }
 use store.PackageFiles
+use fuzz_run.{Target, RanClean, CaseFailed, fuzz, sealed_functions}
 
 /// The milliseconds since 1970, asked of `perl`: the interim world has no clock. 0 when it can't be asked.
 fn milliseconds() -> Int {
@@ -90,7 +102,8 @@ fn selector_of(_arguments: []String) -> String? {
       skip = false
     } else if argument == "--rung"
       || argument == "--require"
-      || argument == "--z3" {
+      || argument == "--z3"
+      || argument == "--runs" {
       skip = true
     } else if !argument.starts_with("--") {
       return argument
@@ -204,6 +217,10 @@ pub fn verify_packages(
   files: []PackageFiles,
   folder: String,
   arguments: []String,
+  seed: Int,
+  runtime: String,
+  cap disk: Files,
+  cap process: Process,
 ) -> Int {
   given := with_rung_names(arguments)
   if given.contains("--samples") {
@@ -262,6 +279,7 @@ pub fn verify_packages(
     }
   }
   mut lines: []Line = []
+  mut targets: []Target = []
   mut translator: Translator? = None
   for placed in provable(walk, package) {
     name := shown_name(walk, placed)
@@ -272,6 +290,20 @@ pub fn verify_packages(
       None => true,
     }
     own_key := key_text(Key { module: placed.module, id: placed.function.id })
+    if wanted && placed.top.id == placed.function.id {
+      match placed.function.form {
+        Function { .. } => mut targets.push(
+          Target {
+            key: own_key,
+            name,
+            module: placed.module,
+            definition: placed.function,
+            foreign: false,
+          },
+        ),
+        _ => (),
+      }
+    }
     standing := if wanted && keeps {
       kept_lines(
         mut walk,
@@ -484,6 +516,113 @@ pub fn verify_packages(
       }
     }
   }
+  runs := runs_of(given)
+  mut failures := 0
+  if runs > 0 && options.rung is None && !given.contains("--scripts") {
+    mut open: []Target = []
+    mut harmless: Set[String] = Set {}
+    for key in sealed_functions(packages) {
+      mut harmless.insert(key_text(key))
+    }
+    for target in targets {
+      mut waits := false
+      mut ends := true
+      for line in lines {
+        if line.definition == target.key && is_open(line) {
+          (what, _) := kind_code(line.kind)
+          if fuzzable(what) {
+            waits = true
+          }
+          if what == 15 {
+            ends = false
+          }
+        }
+      }
+      if waits && !harmless.contains(target.key) {
+        print_line(
+          f"{target.name}: not fuzzed: it is not pure, and a run could reach the outside world",
+        )
+      } else if waits && ends {
+        mut open.push(target)
+      } else if waits {
+        print_line(f"{target.name}: not fuzzed: it is not shown to end")
+      }
+    }
+    for module in package.modules {
+      for definition in module.module.definitions {
+        if is_pure_promise(definition) {
+          key := Key { module: module.path, id: definition.id }
+          name := name_of(index: walk.logic.index, key)
+          wanted := match selector {
+            Some(text) => name == text
+              || name.ends_with("." + text)
+              || name.starts_with(text + "."),
+            None => true,
+          }
+          if wanted {
+            mut open.push(
+              Target {
+                key: key_text(key),
+                name,
+                module: module.path,
+                definition,
+                foreign: true,
+              },
+            )
+          }
+        }
+      }
+    }
+    found := match files.last() {
+      Some(own) => if open.len() > 0 {
+        fuzz(
+          packages,
+          files: own,
+          targets: open,
+          runs,
+          seed,
+          runtime,
+          cap disk,
+          cap process,
+        )
+      } else {
+        []
+      },
+      None => [],
+    }
+    for each in found {
+      print_line(each.line)
+      if each.ending is CaseFailed {
+        failures += 1
+      }
+      if each.ending is RanClean {
+        mut marked: []Line = []
+        for line in lines {
+          (what, _) := kind_code(line.kind)
+          if line.definition == each.key && is_open(line) && fuzzable(what) {
+            mut marked.push(
+              Line {
+                ...line,
+                outcome: Outcome { verdict: Fuzzed, how: NotAsked },
+              },
+            )
+          } else {
+            mut marked.push(line)
+          }
+        }
+        lines = marked
+        mut entries: []CachedVerdict = []
+        for entry in kept_entries.get(each.key) or [] {
+          if entry.kind == CachedUnknown && fuzzable(entry.what) {
+            mut entries.push(CachedVerdict { ...entry, kind: CachedFuzzed })
+          } else {
+            mut entries.push(entry)
+          }
+        }
+        mut kept_entries.insert(key: each.key, value: entries)
+      }
+    }
+  }
   if keeps {
     mut verdicts: []CachedVerdict = []
     mut definitions: []CachedDefinition = []
@@ -517,7 +656,7 @@ pub fn verify_packages(
   } else {
     print_line(report(lines).last() or "")
   }
-  if accepted(counts, options) {
+  if accepted(counts, options) && failures == 0 {
     0
   } else {
     1
@@ -539,5 +678,67 @@ pub fn command(
     files: loaded.files,
     folder: options.folder,
     arguments: options.rest,
+    seed: (options.values.get("--seed") or "0").parse_int() or 0,
+    runtime: options.runtime or {
+      process.variable("NEXT_RUNTIME") or "next/runtime/runtime.c"
+    },
+    cap disk,
+    cap process,
   )
+}
+
+/// Whether a kind, by its number in the cache, is a check that runs: a callee's `requires`, an `ensures`, a refinement, an `assert`, a divisor, an index, a `panic`.
+fn fuzzable(_what: Int) -> Bool {
+  _what == 0
+    || _what == 1
+    || _what == 2
+    || _what == 3
+    || _what == 10
+    || _what == 12
+    || _what == 13
+}
+
+/// Whether a line's verdict is unknown.
+fn is_open(_line: Line) -> Bool {
+  match _line.outcome.verdict {
+    Unknown { .. } => true,
+    _ => false,
+  }
+}
+
+/// Whether a definition is an `extern c pure fn` that promises something of its result, by an `ensures` or a refined result type: the externs `verify` runs (SPEC.md 11.1).
+fn is_pure_promise(_definition: Definition) -> Bool {
+  match _definition.form {
+    Extern { pure_, contracts, result, .. } => {
+      mut promises := match result.form {
+        Refinement { .. } => true,
+        _ => false,
+      }
+      for contract in contracts {
+        match contract.form {
+          Ensures { .. } => {
+            promises = true
+          },
+          _ => (),
+        }
+      }
+      pure_ && promises
+    },
+    _ => false,
+  }
+}
+
+/// The cases each open function is run on: `--runs N`, 100 when it is not given, 0 with `--no-fuzz`.
+fn runs_of(_arguments: []String) -> Int {
+  if _arguments.contains("--no-fuzz") {
+    return 0
+  }
+  mut after := false
+  for argument in _arguments {
+    if after {
+      return (argument.parse_int() or 100).max(0)
+    }
+    after = argument == "--runs"
+  }
+  100
 }
