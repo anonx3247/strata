@@ -1254,9 +1254,32 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int? {
       if elements.len() == 0 {
         return constant(b: mut f.builder, value: 0)
       }
-      return None
+      mut values: []Int = []
+      for element in elements {
+        held := without_names(index: l.index, type_: element)
+        mut values.push(zero_value(mut l, mut f, type_: held)?)
+      }
+      return make_block(mut l, mut f, tag: 0, values)
     },
     _ => {},
+  }
+  for (collection, empty) in [
+    ("List", "empty_list"),
+    ("Dict", "empty_dict"),
+    ("Set", "empty_set"),
+  ] {
+    if is_core(l, type_, module: "collections", name: collection) {
+      routine := core_routine(
+        mut l,
+        module: "collections",
+        name: empty,
+        arguments: type_arguments(type_),
+      )
+      return word(
+        b: mut f.builder,
+        operation: CallNamed { function: routine, arguments: [] },
+      )
+    }
   }
   if is_core(l, type_, module: "types", name: "Option") {
     tag := core_tag(mut l, module: "types", name: "None")
@@ -7483,30 +7506,60 @@ fn checks_on_entry(l: Lowering, interface: Interface) -> Bool {
     )
 }
 
-/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
-fn bound_before(f: Frame, binder, mark: Int) -> Bool {
-  mut position := 0
-  for node in f.bound {
-    if node == binder {
-      return position < mark
-    }
-    position += 1
+/// The part of the type `actual` that stands where the type `declared` says `Self`.
+fn self_within(declared, actual: Expression) -> Expression? {
+  match declared.form {
+    SelfType => actual,
+    Refinement { base, .. } => self_within(declared: base, actual),
+    TypeApplication { arguments: wanted, .. } => match actual.form {
+      TypeApplication { arguments: given, .. } => {
+        mut position := 0
+        for part in wanted {
+          match given.get(position) {
+            Some(found) => match self_within(declared: part, actual: found) {
+              Some(subject) => {
+                return subject
+              },
+              None => {},
+            },
+            None => {},
+          }
+          position += 1
+        }
+        None
+      },
+      _ => None,
+    },
+    _ => None,
   }
-  true
 }
 
-/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
-fn scope_mark(f: Frame) -> Int {
-  mut found := -1
-  for region in f.regions {
-    match region {
-      ScopeRegion { bound, .. } => {
-        found = bound
-      },
-      _ => {},
-    }
+/// The type a trait's method is called for: its receiver's, or, for a method that takes none, the type the call's result has where the method's result says `Self`.
+fn method_subject(
+  l: Lowering,
+  home: Home,
+  expression: Expression,
+  arguments: []Argument,
+) -> Expression {
+  match interface_at(home) {
+    Some(interface) => {
+      takes_self := match interface.parameters.get(0) {
+        Some(first) => first.type_.form is SelfType,
+        None => false,
+      }
+      if !takes_self {
+        return self_within(
+          declared: interface.result,
+          actual: concrete(l, type_: expression.type_),
+        ) or unknown_type()
+      }
+    },
+    None => {},
   }
-  found
+  match arguments.get(0) {
+    Some(first) => concrete(l, type_: first.value.type_),
+    None => unknown_type(),
+  }
 }
 
 /// The arguments of a call of a trait's method, at `home`: a place given for a `mut` parameter is passed as its address, read where the call is; the others as `lower_operands` keeps them.
@@ -7624,58 +7677,28 @@ fn changes_variables(l: Lowering, node: Node) -> Bool {
   false
 }
 
-/// The part of the type `actual` that stands where the type `declared` says `Self`.
-fn self_within(declared, actual: Expression) -> Expression? {
-  match declared.form {
-    SelfType => actual,
-    Refinement { base, .. } => self_within(declared: base, actual),
-    TypeApplication { arguments: wanted, .. } => match actual.form {
-      TypeApplication { arguments: given, .. } => {
-        mut position := 0
-        for part in wanted {
-          match given.get(position) {
-            Some(found) => match self_within(declared: part, actual: found) {
-              Some(subject) => {
-                return subject
-              },
-              None => {},
-            },
-            None => {},
-          }
-          position += 1
-        }
-        None
-      },
-      _ => None,
-    },
-    _ => None,
+/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
+fn bound_before(f: Frame, binder, mark: Int) -> Bool {
+  mut position := 0
+  for node in f.bound {
+    if node == binder {
+      return position < mark
+    }
+    position += 1
   }
+  true
 }
 
-/// The type a trait's method is called for: its receiver's, or, for a method that takes none, the type the call's result has where the method's result says `Self`.
-fn method_subject(
-  l: Lowering,
-  home: Home,
-  expression: Expression,
-  arguments: []Argument,
-) -> Expression {
-  match interface_at(home) {
-    Some(interface) => {
-      takes_self := match interface.parameters.get(0) {
-        Some(first) => first.type_.form is SelfType,
-        None => false,
-      }
-      if !takes_self {
-        return self_within(
-          declared: interface.result,
-          actual: concrete(l, type_: expression.type_),
-        ) or unknown_type()
-      }
-    },
-    None => {},
+/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
+fn scope_mark(f: Frame) -> Int {
+  mut found := -1
+  for region in f.regions {
+    match region {
+      ScopeRegion { bound, .. } => {
+        found = bound
+      },
+      _ => {},
+    }
   }
-  match arguments.get(0) {
-    Some(first) => concrete(l, type_: first.value.type_),
-    None => unknown_type(),
-  }
+  found
 }
