@@ -15,6 +15,7 @@ use run_model.{
   ScopeId,
   RaceId,
   CallId,
+  Block,
   Lock,
   ChannelLock,
   RunLock,
@@ -27,6 +28,7 @@ use run_model.{
   losers,
   body_start,
   carrier_at,
+  counting_carrier,
   placed_carrier,
   carriers_of,
   placed_own_thread,
@@ -145,6 +147,11 @@ law placement_kept(run: Run, placed: TaskId, at: Time)
 law own_thread_alone(run: Run, alone, other: TaskId, at: Time)
   requires placed_own_thread(run, task: alone) && other != alone
   holds thread_at(run, task: other, at) != thread_at(run, task: alone, at)
+
+/// No object is counted by two carriers: a block is counted by its task, which stays on one carrier, and a value that crosses is copied.
+law one_counter(run: Run, counted: Block, first, second: Time)
+  holds counting_carrier(run, block: counted, at: first)
+    == counting_carrier(run, block: counted, at: second)
 
 /// A cancelled task does no work past its next cancellation point (`strata_attend`, and every wait).
 law cancellation_prompt(run: Run, stopped: TaskId)
