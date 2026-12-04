@@ -1,7 +1,7 @@
 //! The numbers: `Int`, `Real`, the machine integers and the floats, their arithmetic, the conversions between them, and the refinements of `Int` (SPEC.md 12.2, 12.4).
 //! Each integer operation is a `?primitive` the backend lowers to a call of the C runtime, which panics when a result is outside its type. The floats and `Real` have no code yet. Until `Int` has any size, a backend holds it in 64 bits and panics past them.
 
-use runtime.{word_of, int_of}
+use runtime.{word_of, value_of, int_of, int_low_word}
 
 /// The integers, of any size.
 pub type Int = ?primitive
@@ -1889,6 +1889,322 @@ impl Integer for s64 {
 
 impl Integer for u64 {
   fn to_int(self) -> Int {
-    int_of(word_of(self))
+    Int(self)
   }
+}
+
+/// A machine integer type, `s8` … `u64`: the integers from `minimum()` to `maximum()`, each held in `width()` bits.
+pub trait MachineInteger: Integer + Eq {
+  /// Every value is in the type's range.
+  law in_range(a: Self)
+    holds Self.fits(a.to_int())
+  /// A word's value is the integer the word holds.
+  law word_kept(a: Self)
+    holds Self.exact(a.to_int()) == a
+  /// The number of bits of a value.
+  fn width() -> Positive
+  /// Whether the type holds negative numbers.
+  fn is_signed() -> Bool
+  /// The value a word holds.
+  fn of_word(_word: s64) -> Self
+  /// The least value.
+  fn minimum() -> Self {
+    if Self.is_signed() {
+      Self.of_word(int_low_word(-2 ** (Self.width() - 1)))
+    } else {
+      Self.of_word(0)
+    }
+  }
+  /// The greatest value.
+  fn maximum() -> Self {
+    if Self.is_signed() {
+      Self.of_word(int_low_word(2 ** (Self.width() - 1) - 1))
+    } else {
+      Self.of_word(int_low_word(2 ** Self.width() - 1))
+    }
+  }
+  /// Whether an integer is a value of the type.
+  fn fits(_value: Int) -> Bool {
+    Self.minimum().to_int() <= _value <= Self.maximum().to_int()
+  }
+  /// The value that is an integer the type holds.
+  fn exact(_value: Int) -> Self
+    requires Self.fits(_value)
+    ensures it.to_int() == _value {
+    Self.of_word(int_low_word(_value))
+  }
+  /// The value of an integer when the type holds it.
+  fn checked(_value: Int) -> Self?
+    ensures it is Some(value) <=> Self.fits(_value) {
+    if Self.fits(_value) {
+      Some(Self.exact(_value))
+    } else {
+      None
+    }
+  }
+  /// The value with an integer's low bits: the one that differs from it by a multiple of `2 ** width()`.
+  fn wrapped(_value: Int) -> Self
+    ensures (it.to_int() - _value) % 2 ** Self.width() == 0 {
+    low: Int = _value % 2 ** Self.width()
+    if low > Self.maximum().to_int() {
+      Self.exact(low - 2 ** Self.width())
+    } else {
+      Self.exact(low)
+    }
+  }
+  /// The value nearest an integer.
+  fn saturated(_value: Int) -> Self
+    ensures it.to_int()
+      == _value.max(Self.minimum().to_int()).min(Self.maximum().to_int()) {
+    Self.exact(_value.max(Self.minimum().to_int()).min(Self.maximum().to_int()))
+  }
+  /// `+` that gives the nearest value when the sum is out of range.
+  fn saturating_add(self, _other: Self) -> Self {
+    Self.saturated(self.to_int() + _other.to_int())
+  }
+  /// `-` that gives the nearest value when the difference is out of range.
+  fn saturating_sub(self, _other: Self) -> Self {
+    Self.saturated(self.to_int() - _other.to_int())
+  }
+  /// `*` that gives the nearest value when the product is out of range.
+  fn saturating_mul(self, _other: Self) -> Self {
+    Self.saturated(self.to_int() * _other.to_int())
+  }
+  /// `+` that gives `None` when the sum is out of range.
+  fn checked_add(self, _other: Self) -> Self? {
+    Self.checked(self.to_int() + _other.to_int())
+  }
+  /// `-` that gives `None` when the difference is out of range.
+  fn checked_sub(self, _other: Self) -> Self? {
+    Self.checked(self.to_int() - _other.to_int())
+  }
+  /// `*` that gives `None` when the product is out of range.
+  fn checked_mul(self, _other: Self) -> Self? {
+    Self.checked(self.to_int() * _other.to_int())
+  }
+  /// `/` that gives `None` for a divisor of 0 and for a quotient out of range.
+  fn checked_div(self, _other: Self) -> Self? {
+    if _other.to_int() == 0 {
+      None
+    } else {
+      Self.checked(self.to_int() / _other.to_int())
+    }
+  }
+  /// `%` that gives `None` for a divisor of 0.
+  fn checked_rem(self, _other: Self) -> Self? {
+    if _other.to_int() == 0 {
+      None
+    } else {
+      Self.checked(self.to_int() % _other.to_int())
+    }
+  }
+  /// The value's bits as a natural number below `2 ** width()`.
+  fn unsigned_bits(self) -> Natural where it < 2 ** Self.width() {
+    self.to_int() % 2 ** Self.width()
+  }
+  /// The bits moved left by `_count` places, those that leave at the top coming back at the bottom.
+  fn rotate_left(self, _count: Int) -> Self {
+    places: Int = _count % Self.width()
+    pattern := self.unsigned_bits()
+    Self.wrapped(pattern * 2 ** places + pattern / 2 ** (Self.width() - places))
+  }
+  /// The bits moved right by `_count` places, those that leave at the bottom coming back at the top.
+  fn rotate_right(self, _count: Int) -> Self {
+    self.rotate_left(-_count)
+  }
+}
+
+/// Two values that are the same integer are equal.
+law same_integer_same_value[T: MachineInteger](a, b: T)
+  requires a.to_int() == b.to_int()
+  holds a == b
+
+/// A value's low bits are the value.
+law wrapped_keeps[T: MachineInteger](a: T)
+  holds T.wrapped(a.to_int()) == a
+
+/// The nearest value to a value is itself.
+law saturated_keeps[T: MachineInteger](a: T)
+  holds T.saturated(a.to_int()) == a
+
+/// A saturating sum is the exact sum, held to the type's range.
+law saturating_add_is_nearest[T: MachineInteger](a, b: T)
+  holds a.saturating_add(b).to_int()
+    == (a.to_int() + b.to_int()).max(T.minimum().to_int()).min(
+      T.maximum().to_int(),
+    )
+
+/// A checked sum is the exact sum when the type holds it, and `None` otherwise.
+law checked_add_is_exact[T: MachineInteger](a, b: T)
+  holds match a.checked_add(b) {
+    Some(sum) => sum.to_int() == a.to_int() + b.to_int(),
+    None => !T.fits(a.to_int() + b.to_int()),
+  }
+
+/// A checked product is the exact product when the type holds it, and `None` otherwise.
+law checked_mul_is_exact[T: MachineInteger](a, b: T)
+  holds match a.checked_mul(b) {
+    Some(product) => product.to_int() == a.to_int() * b.to_int(),
+    None => !T.fits(a.to_int() * b.to_int()),
+  }
+
+/// Rotating right undoes rotating left.
+law rotations_invert[T: MachineInteger](a: T, count: Int)
+  holds a.rotate_left(count).rotate_right(count) == a
+
+/// Rotating by the width changes nothing.
+law rotation_by_width[T: MachineInteger](a: T)
+  holds a.rotate_left(T.width()) == a
+
+/// `/` and `%` on `Int` are Euclidean: the remainder is never negative (SPEC.md 7.3).
+law division_is_euclidean(a: Int, b: NonZero)
+  holds a == b * (a / b) + a % b && 0 <= a % b && (a % b < b || a % b < -b)
+
+/// A shift left multiplies by a power of two.
+law shift_left_multiplies(a: Int, places: Natural)
+  holds a << places == a * 2 ** places
+
+/// A shift right divides by a power of two, rounding down.
+law shift_right_divides(a: Int, places: Natural)
+  holds a >> places == a / 2 ** places
+
+impl MachineInteger for s8 {
+  fn width() -> Positive {
+    8
+  }
+  fn is_signed() -> Bool {
+    true
+  }
+  fn of_word(_word: s64) -> s8 {
+    value_of(_word)
+  }
+}
+
+impl MachineInteger for u8 {
+  fn width() -> Positive {
+    8
+  }
+  fn is_signed() -> Bool {
+    false
+  }
+  fn of_word(_word: s64) -> u8 {
+    value_of(_word)
+  }
+}
+
+impl MachineInteger for s16 {
+  fn width() -> Positive {
+    16
+  }
+  fn is_signed() -> Bool {
+    true
+  }
+  fn of_word(_word: s64) -> s16 {
+    value_of(_word)
+  }
+}
+
+impl MachineInteger for u16 {
+  fn width() -> Positive {
+    16
+  }
+  fn is_signed() -> Bool {
+    false
+  }
+  fn of_word(_word: s64) -> u16 {
+    value_of(_word)
+  }
+}
+
+impl MachineInteger for s32 {
+  fn width() -> Positive {
+    32
+  }
+  fn is_signed() -> Bool {
+    true
+  }
+  fn of_word(_word: s64) -> s32 {
+    value_of(_word)
+  }
+}
+
+impl MachineInteger for u32 {
+  fn width() -> Positive {
+    32
+  }
+  fn is_signed() -> Bool {
+    false
+  }
+  fn of_word(_word: s64) -> u32 {
+    value_of(_word)
+  }
+}
+
+impl MachineInteger for s64 {
+  fn width() -> Positive {
+    64
+  }
+  fn is_signed() -> Bool {
+    true
+  }
+  fn of_word(_word: s64) -> s64 {
+    _word
+  }
+}
+
+impl MachineInteger for u64 {
+  fn width() -> Positive {
+    64
+  }
+  fn is_signed() -> Bool {
+    false
+  }
+  fn of_word(_word: s64) -> u64 {
+    value_of(_word)
+  }
+}
+
+/// An integer's low 8 bits as an `s8`.
+pub fn wrap_s8[T: Integer](_value: T) -> s8 {
+  low_bits(_value.to_int())
+}
+
+/// An integer's low 8 bits as a `u8`.
+pub fn wrap_u8[T: Integer](_value: T) -> u8 {
+  low_bits(_value.to_int())
+}
+
+/// An integer's low 16 bits as an `s16`.
+pub fn wrap_s16[T: Integer](_value: T) -> s16 {
+  low_bits(_value.to_int())
+}
+
+/// An integer's low 16 bits as a `u16`.
+pub fn wrap_u16[T: Integer](_value: T) -> u16 {
+  low_bits(_value.to_int())
+}
+
+/// An integer's low 32 bits as an `s32`.
+pub fn wrap_s32[T: Integer](_value: T) -> s32 {
+  low_bits(_value.to_int())
+}
+
+/// An integer's low 32 bits as a `u32`.
+pub fn wrap_u32[T: Integer](_value: T) -> u32 {
+  low_bits(_value.to_int())
+}
+
+/// An integer's low 64 bits as an `s64`.
+pub fn wrap_s64[T: Integer](_value: T) -> s64 {
+  low_bits(_value.to_int())
+}
+
+/// An integer's low 64 bits as a `u64`.
+pub fn wrap_u64[T: Integer](_value: T) -> u64 {
+  low_bits(_value.to_int())
+}
+
+/// The value of a machine integer type with an integer's low bits.
+pub fn low_bits[T: MachineInteger](_value: Int) -> T {
+  T.wrapped(_value)
 }

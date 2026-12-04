@@ -169,8 +169,8 @@ pub fn run_check(
     say_problems(messages: problems, json, cap console)
     return 1
   }
-  if current.reprinted.len() > 0 {
-    mut messages: []String = []
+  if current.reprinted.len() > 0 || current.conflicts.len() > 0 {
+    mut messages := current.conflicts
     for module in current.reprinted {
       mut messages.push(
         f"{module.file}: not in canonical form: `next fix {folder}` reprints it",

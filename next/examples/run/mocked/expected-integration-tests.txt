@@ -2,5 +2,6 @@ ok      main.greets_a_mock: A mocked console prints nothing, and the function st
 ok      main.files_do_nothing: A mocked `Files` writes nothing and says it did; it reads nothing, and says so with an error of zeros.
 ok      main.files_are_real: An integration test's `Files` is the real one, in the folder the test runs in.
 ok      main.a_mock_written_out: `mock T` makes one in a test's body.
-4 passed, 0 failed
+ok      main.collections_are_empty: A do-nothing method gives an empty list, set or dict, and a tuple of zeros.
+5 passed, 0 failed
 exit 0
