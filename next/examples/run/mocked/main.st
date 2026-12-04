@@ -42,6 +42,35 @@ integration test files_are_real(cap files: Files) {
   assert !files.exists("nowhere.txt")
 }
 
+/// A tally: its ghost state is the amounts added.
+trait Tally {
+  ghost added: []Int
+  fn add(mut self, amount: Int)
+    ensures self.added == old self.added + [amount]
+  fn count(self) -> Int
+    ensures it == self.added.len()
+  fn reset(mut self)
+}
+
+/// A ghost mock of the console keeps what was written.
+test a_ghost_console_keeps_what_was_written {
+  console := mock Console with Ghost
+  assert greet(name: "you", cap console) == 3
+  assert greet(name: "them", cap console) == 4
+  assert console.written == ["hello, you", "hello, them"]
+}
+
+/// A ghost mock runs what each `ensures` determines: the next ghost values and the result; a method that says nothing changes nothing.
+test a_ghost_mock_runs_its_ensures {
+  mut tally := mock Tally with Ghost
+  assert tally.count() == 0
+  mut tally.add(amount: 4)
+  mut tally.add(amount: 9)
+  mut tally.reset()
+  assert tally.added == [4, 9]
+  assert tally.count() == 2
+}
+
 /// `mock T` makes one in a test's body.
 test a_mock_written_out {
   console := mock Console
