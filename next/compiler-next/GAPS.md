@@ -115,7 +115,8 @@ A lambda's parameter with a leading `_` (5.6 allows the underscore "only on a fu
 
 ## Open after `rename` and the pre-commit hook
 
-- `rename` renames a top-level definition, named `module.name`. A field, a variant, a method, a parameter or a module is not renamed by it yet.
+- `rename` renames a definition (`module.name`), a variant (`module.Type.Variant`), a field (`module.Type.field`, `module.Type.Variant.field`), a method (`module.Type.method`) and a parameter (`module.function.parameter`). A local, a type parameter and a module are not renamed by it. It prints again every module that refers to the renamed one, which is slow for a module many use (the printer, 0.8 ms a line).
+- Closed, not reproduced: changing `proof_cache.load`/`save` in place was reported to leave `ProofCache` as `?` in the interfaces of `ladder` and `verify`. With the two functions named `load` and `save` again, the package reads from text with no cache and checks, with this build and with the shared seed. The report predates the fix that stopped a module out of canonical form being elaborated a second time (#904), which gave the same kind of unknown key.
 - The pre-commit hook checks the files of the working tree, not the staged ones, and checks each whole package a staged module file is in. A hook someone else wrote is left as it is.
 - `setup-git` still sets `merge-file` as the merge driver every time; SPEC.md 14.3 makes that a choice.
 - Found on the way: the printer writes `shapes.area(4)` as `area(4)` when `area` is imported too, which leaves `use shapes` unused; `check` then says ok from the cache while `run` reports the unused import.

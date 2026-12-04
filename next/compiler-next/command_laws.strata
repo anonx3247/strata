@@ -1112,3 +1112,93 @@ integration test a_rename_rewrites_every_use_and_keeps_the_id(cap disk: Files) {
     full: true,
   ) is Ok(_)
 }
+
+fn figures_text() -> String {
+  "pub type Shape =\n  | Circle { pub radius: Int }\n  | Square { pub side: Int }\n\nimpl Shape {\n  pub fn area(self, scale: Int) -> Int {\n    match self {\n      Circle { radius } => 3 * radius * radius * scale,\n      Square { side } => side * side * scale,\n    }\n  }\n}\n"
+}
+
+fn figures_user_text() -> String {
+  "use figures.{Shape, Circle}\n\npub fn round_area(_radius: Int) -> Int {\n  shape: Shape = Circle { radius: _radius }\n  shape.area(scale: 2)\n}\n"
+}
+
+/// a variant, a field, a method, a parameter and a type with an impl are renamed as a definition is: every use rewritten, every id kept
+integration test members_are_renamed_with_every_use_and_every_id_kept(
+  cap disk: Files,
+) {
+  core := stored_core(cap disk) except {
+    assert false
+    return
+  }
+  folder := empty_package(name: "members", cap disk)
+  figures := at(package: "members", module: "figures")
+  user := at(package: "members", module: "user")
+  assert edit(
+    folder,
+    name: None,
+    changes: [
+      Change { module: figures, text: figures_text(), removals: [] },
+      Change { module: user, text: figures_user_text(), removals: [] },
+    ],
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  ) is Ok(_)
+  before := read_files(folder, name: None, cap disk) except {
+    assert false
+    return
+  }
+  renames := [
+    ("figures.Shape.Circle.radius", "reach"),
+    ("figures.Shape.Circle", "Disc"),
+    ("figures.Shape.area", "surface"),
+    ("figures.Shape.surface.scale", "times"),
+    ("figures.Shape", "Figure"),
+  ]
+  for (selector, new) in renames {
+    assert rename(
+      folder,
+      name: None,
+      selector,
+      new,
+      dependencies: [core],
+      cap disk,
+    ) is Ok(_)
+  }
+  assert disk.read(module_file(folder, path: figures, cap disk))
+    == Ok(
+      "pub type Figure =\n  | Disc { pub reach: Int }\n  | Square { pub side: Int }\n\nimpl Figure {\n  pub fn surface(self, times: Int) -> Int {\n    match self {\n      Disc { reach: radius } => 3 * radius * radius * times,\n      Square { side } => side * side * times,\n    }\n  }\n}\n",
+    )
+  assert disk.read(module_file(folder, path: user, cap disk))
+    == Ok(
+      "use figures.{Figure, Disc}\n\npub fn round_area(_radius: Int) -> Int {\n  shape: Figure = Disc { reach: _radius }\n  shape.surface(times: 2)\n}\n",
+    )
+  after := load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: false,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert after.read_again == 0
+  assert after.reprinted == []
+  earlier := stored_at(files: before, path: figures) or {
+    assert false
+    return
+  }
+  later := stored_at(files: after.loaded.files, path: figures) or {
+    assert false
+    return
+  }
+  assert earlier.module.definitions == later.module.definitions
+  assert rename(
+    folder,
+    name: None,
+    selector: "figures.Figure.Square.side",
+    new: "side",
+    dependencies: [core],
+    cap disk,
+  ) is Err(_)
+}

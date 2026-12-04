@@ -48,10 +48,11 @@ pub fn build_tests_llvm(
   filter: String,
   integration_: Bool,
   runtime_path, output: String,
+  located: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> []LoweredTest ! []String {
-  lowered := match lower_tests(packages, filter, integration_) {
+  lowered := match lower_tests(packages, filter, integration_, located) {
     Ok(found) => found,
     Err(problems) => {
       mut messages: []String = []
