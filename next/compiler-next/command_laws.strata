@@ -27,6 +27,7 @@ use planning.{Change, plan, stale_modules}
 use current.load_current
 use conflicts.conflicts_in
 use command_edit.edit
+use renaming.rename
 use edit_alone.edit_alone
 use command_check.check_package
 
@@ -1038,4 +1039,76 @@ integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
     seed: "",
     cap disk,
   ) is Some(_)
+}
+
+/// The id a stored module's definition of that name has.
+fn id_named(files: PackageFiles, path: ModulePath, name: String) -> Id? {
+  stored := stored_at(files, path) or { return None }
+  for definition in stored.module.definitions {
+    if stored.module.names.get(definition.id) == Some(name) {
+      return definition.id
+    }
+  }
+  None
+}
+
+/// a rename rewrites the name and each use of it in the package's text, and the id stays with the new name; a name the module has already is refused and nothing is written
+integration test a_rename_rewrites_every_use_and_keeps_the_id(cap disk: Files) {
+  core := stored_core(cap disk) except {
+    assert false
+    return
+  }
+  folder := stored_shapes(name: "renamed", core, cap disk)
+  shapes := at(package: "renamed", module: "shapes")
+  user := at(package: "renamed", module: "user")
+  before := read_files(folder, name: None, cap disk) except {
+    assert false
+    return
+  }
+  id := id_named(files: before, path: shapes, name: "area")
+  assert id is Some(_)
+  assert rename(
+    folder,
+    name: None,
+    selector: "shapes.area",
+    new: "helper",
+    dependencies: [core],
+    cap disk,
+  ) is Err(_)
+  assert read_files(folder, name: None, cap disk) == Ok(before)
+  written := rename(
+    folder,
+    name: None,
+    selector: "shapes.area",
+    new: "surface",
+    dependencies: [core],
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert written.len() == 2
+  assert disk.read(module_file(folder, path: shapes, cap disk))
+    == Ok(shapes_text().replace(old_: "fn area(", new: "fn surface("))
+  assert disk.read(module_file(folder, path: user, cap disk))
+    == Ok(user_text().replace(old_: " area", new: " surface"))
+  after := load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: false,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert after.read_again == 0
+  assert after.reprinted == []
+  assert id_named(files: after.loaded.files, path: shapes, name: "surface")
+    == id
+  assert check_package(
+    files: after.loaded.files,
+    dependencies: [core],
+    full: true,
+  ) is Ok(_)
 }
