@@ -25,6 +25,7 @@ use store.{
 use loading.{load_files, written_module, elaborate_into}
 use planning.{Change, plan, stale_modules}
 use current.load_current
+use conflicts.conflicts_in
 use command_edit.edit
 use edit_alone.edit_alone
 use command_check.check_package
@@ -767,7 +768,8 @@ integration test text_changed_by_hand_is_read_again_and_out_of_form_is_reprinted
     return
   }
   assert left.reprinted.len() == 1
-  assert left.loaded.files.stored.len() == 2
+  assert left.loaded.files.stored.len() == 3
+  assert left.loaded.files.stored.any(file -> file.file == alone && !file.fresh)
   assert left.loaded.package.modules.len() == 3
   assert disk.read(alone) == Ok(out_of_form)
   fixed := load_current(
@@ -829,6 +831,122 @@ fn links(file, target: String, cap process: Process) -> Int? {
     Ok(finished) => finished.code,
     Err(_) => None,
   }
+}
+
+fn bag_text(_body: String) -> String {
+  "pub type Bag = { pub items: []Int }\n\npub fn total(_bag: Bag) -> Int {\n  mut sum := 0\n"
+    + _body
+    + "  sum\n}\n"
+}
+
+fn walk_text() -> String {
+  "use bag.Bag\n\nimpl Iterable[Int] for Bag {\n  fn iter(self) -> Iterator[Int] {\n    self.items.iter()\n  }\n}\n"
+}
+
+/// a module out of canonical form whose loop goes through an impl of a module that uses it is reported as out of form, and nothing else
+integration test a_module_out_of_form_is_read_once_among_the_modules_that_use_it(
+  cap disk: Files,
+) {
+  core := stored_core(cap disk) except {
+    assert false
+    return
+  }
+  folder := empty_package(name: "out_of_form", cap disk)
+  bag := at(package: "out_of_form", module: "bag")
+  walk := at(package: "out_of_form", module: "walk")
+  in_form := bag_text("  for item in _bag {\n    sum += item\n  }\n")
+  stored := edit(
+    folder,
+    name: None,
+    changes: [
+      Change { module: bag, text: in_form, removals: [] },
+      Change { module: walk, text: walk_text(), removals: [] },
+    ],
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  )
+  assert stored is Ok(_)
+  file := module_file(folder, path: bag, cap disk)
+  out_of_form := bag_text("  for item in _bag { sum += item }\n")
+  assert disk.write(path: file, text: out_of_form) is Ok(_)
+  for _ in 0..2 {
+    read := load_current(
+      folder,
+      name: None,
+      dependencies: [core],
+      reprint: false,
+      cap disk,
+    ) except {
+      assert false
+      return
+    }
+    assert read.reprinted.len() == 1
+    assert read.loaded.package.modules.len() == 2
+  }
+  assert disk.read(file) == Ok(out_of_form)
+}
+
+fn conflicted_text() -> String {
+  "pub fn price(total, tax: Int) -> Int {\n<<<<<<< HEAD\n  total + tax\n=======\n  total + tax * 2\n>>>>>>> theirs\n}\n\n<<<<<<< HEAD\npub fn fee() -> Int {\n  1\n}\n=======\npub fn fee() -> Int {\n  2\n}\n>>>>>>> theirs\n"
+}
+
+/// a module holding git's conflict markers is read with both sides, listed, and refused where the program would run; edits that keep one side resolve it
+integration test conflicts_are_listed_refused_and_resolved_by_an_edit(
+  cap disk: Files,
+) {
+  core := stored_core(cap disk) except {
+    assert false
+    return
+  }
+  folder := stored_shapes(name: "conflicted", core, cap disk)
+  alone := at(package: "conflicted", module: "alone")
+  file := module_file(folder, path: alone, cap disk)
+  assert disk.write(path: file, text: conflicted_text()) is Ok(_)
+  assert conflicts_in(conflicted_text()).len() == 2
+  read := load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: false,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert read.conflicts.len() == 2
+  assert read.reprinted == []
+  assert read.loaded.package.modules.len() == 3
+  assert disk.read(file) == Ok(conflicted_text())
+  assert load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: true,
+    cap disk,
+  ) is Err(_)
+  assert disk.read(file) == Ok(conflicted_text())
+  resolved := "pub fn price(total, tax: Int) -> Int {\n  total + tax\n}\n\npub fn fee() -> Int {\n  2\n}\n"
+  assert edit(
+    folder,
+    name: None,
+    changes: [Change { module: alone, text: resolved, removals: [] }],
+    dependencies: [core],
+    seed: "",
+    cap disk,
+  ) is Ok(_)
+  assert disk.read(file) == Ok(resolved)
+  after := load_current(
+    folder,
+    name: None,
+    dependencies: [core],
+    reprint: true,
+    cap disk,
+  ) except {
+    assert false
+    return
+  }
+  assert after.conflicts == []
 }
 
 /// an edit of one body is made with its module read alone, and the files are those the whole package's edit writes; a changed interface, or a body another module unfolds, is left to the whole package's edit
