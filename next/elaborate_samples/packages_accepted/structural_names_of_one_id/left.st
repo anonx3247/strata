@@ -1,5 +1,5 @@
 fn point() -> s64 {
-  made := { vls: 1 }
+  made: { vls: s64 } = { vls: 1 }
   made.vls
 }
 
