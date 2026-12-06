@@ -73,6 +73,7 @@ use obligations.{
   ResultFailed,
   RequiresFailed,
   ArgumentFailed,
+  DivisorFailed,
   NotTied,
   may_be_of,
   kind_code,
@@ -896,6 +897,7 @@ fn untied_text(failed: FailedCheck, lines: []Line) -> String {
     ResultFailed { .. } => ("the refinement of a result", -1),
     RequiresFailed { node: at, .. } => ("a callee's `requires`", at),
     ArgumentFailed { node: at, .. } => ("a callee's refined parameter", at),
+    DivisorFailed { node: at, .. } => ("a divisor", at),
     NotTied => {
       return "the run does not say which check failed: no line is refuted"
     },
