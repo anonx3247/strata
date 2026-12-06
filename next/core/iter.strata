@@ -23,44 +23,21 @@ pub trait Iterable[T] {
 
 impl[T] Iterable[T] for []T {
   fn iter(self) -> Iterator[T] {
-    Listed { items: self, at: 0 }
+    ?primitive
   }
 }
 
 impl[T] Iterable[T] for Set[T] {
   fn iter(self) -> Iterator[T] {
-    Listed { items: self.to_list(), at: 0 }
+    ?primitive
   }
 }
 
 impl[K, V] Iterable[(K, V)] for Dict[K, V] {
   fn iter(self) -> Iterator[(K, V)] {
-    Listed { items: self.items(), at: 0 }
+    ?primitive
   }
 }
-
-/// The items of a list from a place on, one after another: what a list's, a set's and a dict's `iter()` give.
-pub type Listed[T] = { items: []T, at: Int }
-
-impl[T] Iterator[T] for Listed[T] {
-  fn next(mut self) -> T? {
-    item := self.items.get(self.at)?
-    mut self.at += 1
-    Some(item)
-  }
-}
-
-impl[T] Finite for Listed[T] {
-  fn len(self) -> Natural {
-    if self.at >= self.items.len() {
-      0
-    } else {
-      self.items.len() - self.at
-    }
-  }
-}
-
-impl[T] FiniteIterator[T] for Listed[T]
 
 impl[T] Iterable[T] for Range[T] {
   fn iter(self) -> Iterator[T] {
