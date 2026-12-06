@@ -5640,14 +5640,17 @@ fn lower_pattern(
         RecordType { fields, .. } => match inner.form {
           RecordPattern { fields: wanted_fields, .. } => {
             mut declared: []Id = []
+            mut types: []Expression = []
             for field in fields {
               mut declared.push(field.id)
+              mut types.push(field.type_)
             }
             lower_field_patterns(
               mut l,
               mut f,
               slot,
               declared,
+              types,
               fields: wanted_fields,
               fail,
             )
@@ -5661,6 +5664,7 @@ fn lower_pattern(
               mut l,
               mut f,
               slot,
+              types: elements,
               elements: wanted_elements,
               fail,
             )
@@ -5680,6 +5684,7 @@ fn lower_pattern(
     },
     RecordPattern { fields, .. } => {
       mut declared: []Id = []
+      mut types: []Expression = []
       match record_fields(
         index: l.index,
         source: l.source,
@@ -5688,6 +5693,7 @@ fn lower_pattern(
         Some(found) => {
           for field in found {
             mut declared.push(field.id)
+            mut types.push(field.declared)
           }
         },
         None => report(
@@ -5695,11 +5701,15 @@ fn lower_pattern(
           message: "a record pattern whose type is not a record",
         ),
       }
-      lower_field_patterns(mut l, mut f, slot, declared, fields, fail)
+      lower_field_patterns(mut l, mut f, slot, declared, types, fields, fail)
       _ := take(mut l)
     },
     TuplePattern { elements } => {
-      lower_element_patterns(mut l, mut f, slot, elements, fail)
+      types := match concrete(l, type_: pattern.type_).form {
+        TupleType { elements: declared } => declared,
+        _ => [],
+      }
+      lower_element_patterns(mut l, mut f, slot, types, elements, fail)
       _ := take(mut l)
     },
     TypeTest { tested, binding } => {
@@ -5873,11 +5883,13 @@ fn lower_inner_pattern(
   lower_pattern(mut l, mut f, slot: slot_, pattern: inner, fail)
 }
 
+/// Matches the fields a record pattern names: each word loaded is of its field's declared type, `types`, in the order of `declared`, whatever narrower type its pattern tests for.
 fn lower_field_patterns(
   mut l: Lowering,
   mut f: Frame,
   slot: Int,
   declared: []Id,
+  types: []Expression,
   fields: []FieldPattern,
   fail: Int,
 ) {
@@ -5901,16 +5913,22 @@ fn lower_field_patterns(
       b: mut f.builder,
       operation: Load { address: subject, offset },
     )
-    held := typed_read(mut l, mut f, value: loaded, type_: field.pattern.type_)
+    field_type := match types.get(offset - 1) {
+      Some(declared_type) => Some(declared_type),
+      None => field.pattern.type_,
+    }
+    held := typed_read(mut l, mut f, value: loaded, type_: field_type)
     slot_ := kept(mut f, value: held)
     lower_pattern(mut l, mut f, slot: slot_, pattern: field.pattern, fail)
   }
 }
 
+/// Matches a tuple pattern's elements: each word loaded is of the tuple's element type, `types`, whatever narrower type its pattern tests for.
 fn lower_element_patterns(
   mut l: Lowering,
   mut f: Frame,
   slot: Int,
+  types: []Expression,
   elements: []Pattern,
   fail: Int,
 ) {
@@ -5921,7 +5939,11 @@ fn lower_element_patterns(
       b: mut f.builder,
       operation: Load { address: subject, offset },
     )
-    held := typed_read(mut l, mut f, value: loaded, type_: element.type_)
+    element_type := match types.get(offset - 1) {
+      Some(declared_type) => Some(declared_type),
+      None => element.type_,
+    }
+    held := typed_read(mut l, mut f, value: loaded, type_: element_type)
     slot_ := kept(mut f, value: held)
     lower_pattern(mut l, mut f, slot: slot_, pattern: element, fail)
     offset += 1
