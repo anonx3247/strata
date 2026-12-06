@@ -1267,11 +1267,11 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     panic("the compiler does not load:\n" + join(parts: lines, separator: "\n"))
   }
   packages := [core, std, compiler.package]
-  loader := [["store"], ["current"], ["command_laws"]]
+  loader := [["storage", "store"], ["package", "current"], ["command", "laws"]]
   mut readers: []tree.Key = []
   mut outside: []String = []
   for member in compiler.package.modules {
-    if member.path.path == ["store"] {
+    if member.path.path == ["storage", "store"] {
       for definition in member.module.definitions {
         name := member.module.names.get(definition.id) or ""
         if name == "read_files" || name == "read_module_file" {
