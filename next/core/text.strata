@@ -55,17 +55,17 @@ impl Debug for String {
       escape := if byte == 34 {
         "\\\""
       } else if byte == 92 {
-        "\\\\"
+        r"\\"
       } else if byte == 10 {
-        "\\n"
+        r"\n"
       } else if byte == 9 {
-        "\\t"
+        r"\t"
       } else if byte == 13 {
-        "\\r"
+        r"\r"
       } else if byte == 0 {
-        "\\0"
+        r"\0"
       } else if byte < 32 || byte == 127 {
-        "\\u{" + hexadecimal(byte) + "}"
+        r"\u{" + hexadecimal(byte) + "}"
       } else {
         ""
       }
