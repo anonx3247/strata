@@ -1364,6 +1364,15 @@ word strata_run(word input) {
 word strata_run_output(void) { return run_output ? held(run_output) : text_of("", 0); }
 word strata_run_errors(void) { return run_errors ? held(run_errors) : text_of("", 0); }
 
+/* The generator a `mock T with Generated` draws its results from (SPEC.md
+   6.10): a sequence of its own on each thread, from a fixed start, so a
+   test's draws are the same on each run. */
+static _Thread_local uint64_t generated_state = 0x2545F4914F6CDD1DULL;
+word strata_generated_word(void) {
+  generated_state = generated_state * 6364136223846793005ULL + 1442695040888963407ULL;
+  return (word)(generated_state >> 33);
+}
+
 word strata_print_error_line(word text) {
   fflush(stdout);
   fwrite(text_bytes(text), 1, (size_t)text_length(text), stderr);

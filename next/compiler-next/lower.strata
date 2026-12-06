@@ -1183,6 +1183,35 @@ fn lower_dynamic_instance(
     b: mut f.builder,
     operation: WriteSlot { slot: receiver, value: first_value },
   )
+  drawn_tag := tag_of(mut f, value: first_value)
+  generated_value_ := constant(b: mut f.builder, value: generated_tag())
+  is_generated := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare {
+      comparison: Equal,
+      left: drawn_tag,
+      right: generated_value_,
+    },
+  )
+  generated := new_block(mut f.builder)
+  not_generated := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch {
+      condition: is_generated,
+      then: generated,
+      otherwise: not_generated,
+    },
+    next: generated,
+  )
+  lower_generated_method(mut l, mut f, instance, method)
+  generated_exit := f.exit_block
+  end_block(
+    b: mut f.builder,
+    end: Jump { block: generated_exit },
+    next: not_generated,
+  )
   mocked := tag_of(mut f, value: first_value)
   mock_value := constant(b: mut f.builder, value: mock_tag())
   is_mock := emit(
@@ -1292,6 +1321,11 @@ fn mock_tag() -> Int {
 /// The tag of a ghost mock's block (SPEC.md 6.10): after it, the trait's ghost values in the order the trait declares them.
 fn ghost_tag() -> Int {
   tag_limit() - 2
+}
+
+/// The tag of a generated mock (SPEC.md 6.10): a value of any trait, whose methods give results drawn from the runtime's generator.
+fn generated_tag() -> Int {
+  tag_limit() - 3
 }
 
 /// Whether a key names a trait whose values hold blocks: one with an impl, or one with ghost values, which a ghost mock holds.
@@ -1476,6 +1510,261 @@ fn determined(l: Lowering, condition: Expression, start: Int) -> Determined {
   }
 }
 
+/// Binds a trait method's parameters, as its interface and layout give them, in a mock's frame: a `mut` one by its address, the others by value.
+fn bind_method_parameters(
+  mut l: Lowering,
+  mut f: Frame,
+  interface: Interface,
+  layout: FunctionLayout,
+) {
+  mut position := 0
+  for parameter in interface.parameters {
+    kind := kind_read(mut l, type_: parameter.type_)
+    node := layout.parameters.get(position) or 0
+    mut f.kinds.insert(key: node, value: kind)
+    if parameter.mode is Mutable {
+      slot := kept(mut f, value: position)
+      mut f.variables.insert(key: node, value: AddressVariable { slot })
+    } else {
+      set_kind(b: mut f.builder, value: position, kind)
+      slot_ := kept(mut f, value: position)
+      mut f.variables.insert(key: node, value: SlotVariable { slot: slot_ })
+    }
+    position += 1
+  }
+}
+
+/// How many results a generated mock draws for one call before it gives up: one for a type whose generated value never changes.
+fn generated_tries(l: Lowering, type_: Expression) -> Int {
+  if varied_kind(l, type_) is Some(_) {
+    1000
+  } else {
+    1
+  }
+}
+
+/// How a generated value of a type varies: an integer of a machine type (signed or not), core's `Int`, or a `Bool`. `None` for a type whose generated value is its zero.
+type Varied =
+  | MachineInteger { signed_: Bool }
+  | WholeInteger
+  | Truth
+
+/// How the generated values of a type vary, when they do.
+fn varied_kind(l: Lowering, type_: Expression) -> Varied? {
+  if is_core(l, type_, module: "numbers", name: "Int") {
+    return Some(WholeInteger)
+  }
+  if is_core(l, type_, module: "types", name: "Bool") {
+    return Some(Truth)
+  }
+  for name in ["s8", "s16", "s32", "s64"] {
+    if is_core(l, type_, module: "numbers", name) {
+      return Some(MachineInteger { signed_: true })
+    }
+  }
+  for name in ["u8", "u16", "u32", "u64"] {
+    if is_core(l, type_, module: "numbers", name) {
+      return Some(MachineInteger { signed_: false })
+    }
+  }
+  None
+}
+
+/// A generated value of a type (SPEC.md 6.10, `with Generated`): an integer from -100 to 155 (0 to 255 unsigned), or a `Bool`, drawn from the runtime's generator; any other type's zero. `None` for a type with no zero.
+fn generated_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int? {
+  match varied_kind(l, type_) {
+    Some(varied) => {
+      drawn := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_generated_word",
+        arguments: [],
+      )
+      match varied {
+        Truth => {
+          one := constant(b: mut f.builder, value: 1)
+          Some(
+            word(
+              b: mut f.builder,
+              operation: WordArithmetic { operator: AndBits, left: drawn, right: one },
+            ),
+          )
+        },
+        MachineInteger { signed_ } => {
+          mask := constant(b: mut f.builder, value: 255)
+          low := word(
+            b: mut f.builder,
+            operation: WordArithmetic { operator: AndBits, left: drawn, right: mask },
+          )
+          if signed_ {
+            shift := constant(b: mut f.builder, value: 100)
+            Some(
+              word(
+                b: mut f.builder,
+                operation: WordArithmetic {
+                  operator: WrappingSubtract,
+                  left: low,
+                  right: shift,
+                },
+              ),
+            )
+          } else {
+            Some(low)
+          }
+        },
+        WholeInteger => {
+          mask := constant(b: mut f.builder, value: 255)
+          low := word(
+            b: mut f.builder,
+            operation: WordArithmetic { operator: AndBits, left: drawn, right: mask },
+          )
+          shift := constant(b: mut f.builder, value: 100)
+          small := word(
+            b: mut f.builder,
+            operation: WordArithmetic {
+              operator: WrappingSubtract,
+              left: low,
+              right: shift,
+            },
+          )
+          one := constant(b: mut f.builder, value: 1)
+          Some(
+            foreign_call(
+              mut l,
+              mut f,
+              symbol: "strata_int_from_word",
+              arguments: [small, one],
+            ),
+          )
+        },
+      }
+    },
+    None => zero_value(mut l, mut f, type_),
+  }
+}
+
+/// A trait's method on a generated mock (SPEC.md 6.10): it draws results until one meets the result type's refinements and the method's `ensures`, with the parameters as given and `it` the result drawn, and gives that one. A method none of whose draws meets them stops the program, naming it.
+fn lower_generated_method(mut l: Lowering, mut f: Frame, instance: Instance, method: String) {
+  interface := match interface_at(instance.home) {
+    Some(found) => found,
+    None => {
+      return report(
+        mut l,
+        message: "a trait's method whose declaration was not found",
+      )
+    },
+  }
+  layout := match layout_at(instance.home) {
+    Some(found) => found,
+    None => {
+      return report(
+        mut l,
+        message: "a trait's method whose layout was not found",
+      )
+    },
+  }
+  bind_method_parameters(mut l, mut f, interface, layout)
+  wanted := without_names(index: l.index, type_: interface.result)
+  limit := generated_tries(l, type_: wanted)
+  candidate := new_slot(mut f.builder)
+  zero := constant(b: mut f.builder, value: 0)
+  tries := kept(mut f, value: zero)
+  head := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Jump { block: head }, next: head)
+  drawn := match generated_value(mut l, mut f, type_: wanted) {
+    Some(value) => value,
+    None => {
+      report(
+        mut l,
+        message: f"a generated mock's `{method}`: its result type has no value the backend generates",
+      )
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+  effect(
+    b: mut f.builder,
+    operation: WriteSlot {
+      slot: candidate,
+      value: typed(mut l, mut f, value: drawn, type_: wanted),
+    },
+  )
+  holds := match refinement_holds(
+    mut l,
+    mut f,
+    declared: interface.result,
+    start: -1,
+    slot: candidate,
+  ) {
+    Some(value) => kept(mut f, value),
+    None => kept(mut f, value: constant(b: mut f.builder, value: 1)),
+  }
+  next := l.next
+  it_before := f.it_slot
+  kind_before := f.it_kind
+  mut f.it_slot = candidate
+  mut f.it_kind = kind_read(mut l, type_: wanted)
+  mut position := 0
+  for contract in interface.contracts {
+    match contract.form {
+      Ensures { condition } => {
+        mut l.next = layout.contracts.get(position) or 0
+        value := lower_expression(mut l, mut f, expression: condition)
+        before := read_slot(mut f, slot: holds)
+        both := word(
+          b: mut f.builder,
+          operation: WordArithmetic { operator: AndBits, left: before, right: value },
+        )
+        effect(b: mut f.builder, operation: WriteSlot { slot: holds, value: both })
+      },
+      _ => {},
+    }
+    position += 1
+  }
+  mut l.next = next
+  mut f.it_slot = it_before
+  mut f.it_kind = kind_before
+  met := new_block(mut f.builder)
+  again := new_block(mut f.builder)
+  bit := truth(b: mut f.builder, word: read_slot(mut f, slot: holds))
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: bit, then: met, otherwise: again },
+    next: met,
+  )
+  result_slot := f.result_slot
+  exit := f.exit_block
+  given := read_slot(mut f, slot: candidate)
+  effect(b: mut f.builder, operation: WriteSlot { slot: result_slot, value: given })
+  end_block(b: mut f.builder, end: Jump { block: exit }, next: again)
+  one := constant(b: mut f.builder, value: 1)
+  counted := word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: read_slot(mut f, slot: tries),
+      right: one,
+    },
+  )
+  effect(b: mut f.builder, operation: WriteSlot { slot: tries, value: counted })
+  bound := constant(b: mut f.builder, value: limit)
+  more := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: LessSigned, left: counted, right: bound },
+  )
+  given_up := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: more, then: head, otherwise: given_up },
+    next: given_up,
+  )
+  panic(
+    mut l,
+    mut f,
+    message: f"a generated mock's `{method}`: no result drawn meets its `ensures`",
+  )
+}
+
 /// A trait's method on a ghost mock (SPEC.md 6.10): each ghost value an `ensures` determines takes its next value, worked out from the values before the call, and the result is the one an `ensures` determines, else what a do-nothing method gives. A ghost value no `ensures` mentions keeps its value. A ghost value is replaced through its word's own address. An `ensures` that reads a ghost value without determining it stops the program, naming the method.
 fn lower_ghost_method(
   mut l: Lowering,
@@ -1503,25 +1792,11 @@ fn lower_ghost_method(
       )
     },
   }
-  mut position := 0
-  for parameter in interface.parameters {
-    kind := kind_read(mut l, type_: parameter.type_)
-    node := layout.parameters.get(position) or 0
-    mut f.kinds.insert(key: node, value: kind)
-    if parameter.mode is Mutable {
-      slot := kept(mut f, value: position)
-      mut f.variables.insert(key: node, value: AddressVariable { slot })
-    } else {
-      set_kind(b: mut f.builder, value: position, kind)
-      slot_ := kept(mut f, value: position)
-      mut f.variables.insert(key: node, value: SlotVariable { slot: slot_ })
-    }
-    position += 1
-  }
+  bind_method_parameters(mut l, mut f, interface, layout)
   mut places: []Int = []
   mut slots: []Int = []
   mut result: OldValue? = None
-  position = 0
+  mut position := 0
   for contract in interface.contracts {
     match contract.form {
       Ensures { condition } => {
@@ -3242,10 +3517,7 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
       match behaviour {
         DoesNothing => constant(b: mut f.builder, value: mock_tag()),
         Ghost => ghost_mock(mut l, mut f, trait_: mocked),
-        Generated => {
-          report(mut l, message: "a mock `with Generated`, which is not built")
-          constant(b: mut f.builder, value: mock_tag())
-        },
+        Generated => constant(b: mut f.builder, value: generated_tag()),
       }
     },
     Old { value } => {

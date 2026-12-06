@@ -4,7 +4,7 @@
 
 Left from the lab's modules when the `.st` files became the source: the laws' `decreases` clauses (a law has none in SPEC.md 2.3), and the lab proofs of the laws the lab's prover had proven (the laws are stated here, with their proof holes; `verify` is not built yet).
 
-Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters and `mock T` are do-nothing values; a do-nothing method gives `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""` or a record of zeros. Not built: `with Ghost`, `with Generated`, and the concrete capabilities the runtime is to give tests (`Files` with a temporary folder): a test's `Files` is a mock too.
+Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters and `mock T` are do-nothing values; a do-nothing method gives `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""` or a record of zeros. Not built: the concrete capabilities the runtime is to give tests (`Files` with a temporary folder): a test's `Files` is a mock too.
 
 # Open after text became the source
 
@@ -81,7 +81,7 @@ Built: `Capability`; a named record refused a capability field; a structural rec
 Open:
 
 11. (built) A do-nothing method gives an empty `List`, `Set` or `Dict`, and a tuple of its elements' zeros.
-12. **`mock T with Ghost`** and **`with Generated`**: the backend says they are not built, and a test's read of the mock's ghost state (`ledger.total`) finds no field.
+12. (built) `mock T with Ghost` and `with Generated`. A generated result varies for integers and `Bool` only; a result of any other type is its zero.
 13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
 14. **Pure functions**: purity is not worked out, and `view` does not show it.
 15. **`assumed`** is not tried here: where it may be written belongs with the prover's contracts.

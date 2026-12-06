@@ -131,3 +131,27 @@ test collections_are_empty {
   assert ledger.table().len() == 0
   assert ledger.pair() == (0, "")
 }
+
+/// A die: what each method promises of its result.
+trait Die {
+  fn roll(self) -> Int
+    ensures 1 <= it && it <= 6
+  fn steps(self, from: s64) -> s64
+    ensures it > from && (it - from) % 2 == 0
+  fn heads(self) -> Bool
+}
+
+/// A generated mock gives, for each call, a result drawn to meet the method's `ensures`.
+test a_generated_mock_meets_its_ensures {
+  die := mock Die with Generated
+  mut rolls: []Int = []
+  for _ in 0..20 {
+    rolled := die.roll()
+    assert 1 <= rolled && rolled <= 6
+    mut rolls.push(rolled)
+  }
+  assert rolls.any(rolled -> rolled != rolls[0])
+  moved := die.steps(from: 10)
+  assert moved > 10 && (moved - 10) % 2 == 0
+  _ := die.heads()
+}
