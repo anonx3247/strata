@@ -893,6 +893,17 @@ fn is_core(l: Lowering, type_: Expression, module, name: String) -> Bool {
   same_key(left: head_key(type_), right: core_key(index: l.index, module, name))
 }
 
+/// Whether the runtime hashes a type's values with no routine of their own: a text, a machine integer, an `Int`.
+fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
+  is_core(l, type_, module: "text", name: "String")
+    || is_core(l, type_, module: "numbers", name: "Int")
+    || match head_key(type_) {
+      Some(key) => key.module.package == "core"
+        && integer_kind(name_of(index: l.index, key)) is Some,
+      None => false,
+    }
+}
+
 /// The hash of a value of a type, a word that is never negative.
 fn hash_value(
   mut l: Lowering,
@@ -997,6 +1008,15 @@ fn lower_hash_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
+  if hashed_by_runtime(
+    l,
+    type_: without_names(index: l.index, type_: subject),
+  ) {
+    hashed := hash_value(mut l, mut f, given: subject, value: 0)
+    finish_frame(mut l, mut f, value: hashed)
+    return_frame(mut l, mut f)
+    return
+  }
   seed := constant(b: mut f.builder, value: 7)
   total := kept(mut f, value: seed)
   if is_core(l, type_: subject, module: "collections", name: "List") {
@@ -1909,6 +1929,16 @@ fn method_target(
         stem: "strata$equal",
         subject,
         kind: EqualInstance { subject },
+      ),
+    }
+  }
+  if name == "hash" && !(subject.form is Hole) {
+    return RoutineTarget {
+      name: request_generated(
+        mut l,
+        stem: "strata$hash",
+        subject,
+        kind: HashInstance { subject },
       ),
     }
   }
@@ -3063,66 +3093,6 @@ fn lower_global(
     },
     None => {
       report(mut l, message: f"nothing defines {key_text(key)}")
-      constant(b: mut f.builder, value: 0)
-    },
-  }
-}
-
-/// A member of a sum used as a function (`xs.map(Some)`, SPEC.md 6.8): a
-/// closure over a routine built here that takes the closure's block and the
-/// payload and gives the member, as `payload -> Member(payload)` would; the
-/// stored tree holds no lambda.
-fn member_value(
-  mut l: Lowering,
-  mut f: Frame,
-  expression: Expression,
-  key: Key,
-) -> Int {
-  match concrete(l, type_: expression.type_).form {
-    FunctionType { parameters, result } => {
-      given := match parameters.get(0) {
-        Some(parameter) => parameter.type_,
-        None => {
-          report(mut l, message: "a member used as a function with no payload")
-          return constant(b: mut f.builder, value: 0)
-        },
-      }
-      mut l.lambdas += 1
-      name := f"{l.instance}$member{l.lambdas}"
-      mut inner := new_frame(name, parameters: 2)
-      set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
-      mut inner.builder.result_kind = kind_read(mut l, type_: result)
-      kind := kind_read(mut l, type_: given)
-      set_kind(b: mut inner.builder, value: 1, kind)
-      slot := kept(f: mut inner, value: 1)
-      mut inner.variables.insert(key: 0, value: SlotVariable { slot })
-      mut inner.kinds.insert(key: 0, value: kind)
-      payload := Expression { type_: given, form: Local { binder: 0 } }
-      member := Expression {
-        type_: result,
-        form: Construct { named: key, value: payload },
-      }
-      next := l.next
-      built := lower_construct(
-        mut l,
-        f: mut inner,
-        expression: member,
-        named: key,
-        value: payload,
-      )
-      mut l.next = next
-      finish_frame(mut l, f: mut inner, value: built)
-      return_frame(mut l, f: mut inner)
-      address := word(
-        b: mut f.builder,
-        operation: FunctionAddress { function: name },
-      )
-      none := constant(b: mut f.builder, value: 0)
-      make_block(mut l, mut f, tag: 0, values: [address, none, none])
-    },
-    _ => {
-      name := name_of(index: l.index, key)
-      report(mut l, message: f"`{name}` used as a value that is not a function")
       constant(b: mut f.builder, value: 0)
     },
   }
@@ -7936,6 +7906,111 @@ fn lower_float_literal(
         mut l,
         message: f"a literal past the largest `{format}`: it would round to infinity",
       )
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+}
+
+/// A member of a sum used as a function (`xs.map(Some)`, SPEC.md 6.8): a
+/// closure over a routine built here that takes the closure's block and the
+/// payload and gives the member, as `payload -> Member(payload)` would; the
+/// stored tree holds no lambda.
+fn member_value(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  key: Key,
+) -> Int {
+  match concrete(l, type_: expression.type_).form {
+    FunctionType { parameters, result } => {
+      if parameters.len() == 0 {
+        report(mut l, message: "a member used as a function with no payload")
+        return constant(b: mut f.builder, value: 0)
+      }
+      mut l.lambdas += 1
+      name := f"{l.instance}$member{l.lambdas}"
+      mut inner := new_frame(name, parameters: parameters.len() + 1)
+      set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
+      mut inner.builder.result_kind = kind_read(mut l, type_: result)
+      mut position := 0
+      for parameter in parameters {
+        kind := kind_read(mut l, type_: parameter.type_)
+        set_kind(b: mut inner.builder, value: position + 1, kind)
+        slot := kept(f: mut inner, value: position + 1)
+        mut inner.variables.insert(key: position, value: SlotVariable { slot })
+        mut inner.kinds.insert(key: position, value: kind)
+        position += 1
+      }
+      whole := payload_type(
+        index: l.index,
+        type_: concrete(l, type_: result),
+        key,
+      )
+      payload := match whole {
+        Some(found) => match found.form {
+          RecordType { fields, .. } => {
+            mut values: []FieldValue = []
+            mut index := 0
+            for field in fields {
+              mut at := index
+              mut place := 0
+              for parameter in parameters {
+                if parameter.id == Some(field.id) {
+                  at = place
+                }
+                place += 1
+              }
+              mut values.push(
+                FieldValue {
+                  field: Key { module: key.module, id: field.id },
+                  value: Expression {
+                    type_: field.type_,
+                    form: Local { binder: at },
+                  },
+                },
+              )
+              index += 1
+            }
+            Expression {
+              type_: found,
+              form: RecordLiteral { base: None, fields: values },
+            }
+          },
+          _ => Expression {
+            type_: parameters[0].type_,
+            form: Local { binder: 0 },
+          },
+        },
+        None => Expression {
+          type_: parameters[0].type_,
+          form: Local { binder: 0 },
+        },
+      }
+      member := Expression {
+        type_: result,
+        form: Construct { named: key, value: payload },
+      }
+      next := l.next
+      built := lower_construct(
+        mut l,
+        f: mut inner,
+        expression: member,
+        named: key,
+        value: payload,
+      )
+      mut l.next = next
+      finish_frame(mut l, f: mut inner, value: built)
+      return_frame(mut l, f: mut inner)
+      address := word(
+        b: mut f.builder,
+        operation: FunctionAddress { function: name },
+      )
+      none := constant(b: mut f.builder, value: 0)
+      make_block(mut l, mut f, tag: 0, values: [address, none, none])
+    },
+    _ => {
+      name := name_of(index: l.index, key)
+      report(mut l, message: f"`{name}` used as a value that is not a function")
       constant(b: mut f.builder, value: 0)
     },
   }

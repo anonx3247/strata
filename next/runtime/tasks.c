@@ -373,6 +373,7 @@ struct Scope {
   Task *tasks;
   int64_t live;
   Task *waiter;
+  Heap *heap;  // the heap its task allocated in when it began: where its tasks' values go
   int race, arms, winner, deadline_arm;
   int64_t deadline;
   // the blocks it shares with its tasks (10.5), each with the count it had and has: only the scope's own task reads or changes these
@@ -1387,12 +1388,14 @@ word strata_move_leaf(word value) {
   if (!is_block(value) || n->copy_frozen || poisoning || listing_leaks) return strata_copy_leaf(value);
   word *block = (word *)value;
   if (!(block[-2] & APART) || block[-1] != 1) return strata_copy_leaf(value);
+  Heap *heap = heap_of(block[-2]);
+  if (!heap || heap->live_blocks == 0) return strata_copy_leaf(value);
   size_t size = (size_t)(block[-2] & SIZE_MASK);
   Links *links = (Links *)(block - 4);
   links->before->after = links->after;
   links->after->before = links->before;
-  n->heap->live_blocks--;
-  n->heap->live_words -= size + 2;
+  heap->live_blocks--;
+  heap->live_words -= size + 2;
   Message *message = n->copy_to;
   links->before = message->last;
   links->after = NULL;
@@ -1438,6 +1441,10 @@ static word adopt(Message *message) {
   Now *n = now();
   Heap *heap = n->heap;
   if (message->first) {
+    for (Links *links = message->first; links; links = links->after) {
+      word *block = (word *)links + 4;
+      block[-2] = (block[-2] & ~((word)0xFF << DEPTH_SHIFT)) | ((word)heap->depth << DEPTH_SHIFT);
+    }
     Links *list = &heap->apart;
     message->first->before = list->before;
     list->before->after = message->first;
@@ -1895,6 +1902,7 @@ static Scope *scope_new(int race) {
   Task *me = me_now();
   Scope *scope = calloc(1, sizeof *scope);
   scope->owner = me;
+  scope->heap = now()->heap;
   scope->outer = me->scopes;
   scope->race = race;
   scope->winner = -1;
@@ -1987,9 +1995,9 @@ static void task_end(Task *me, int outcome) __attribute__((noreturn));
 static void task_end(Task *me, int outcome) {
   Now *n = now();
   Outside *outside = me->outside;
-  strata_drop(outside->last_error);
-  strata_drop(outside->run_output);
-  strata_drop(outside->run_errors);
+  free(outside->last_error.bytes);
+  free(outside->run_output.bytes);
+  free(outside->run_errors.bytes);
   for (size_t at = 0; at < outside->run_count; at++) free(outside->run_arguments[at]);
   free(outside->run_arguments);
   free(outside->run_folder);
@@ -2212,6 +2220,10 @@ word strata_task_await(word given) {
   }
   pthread_mutex_unlock(&run.lock);
   if (task->taken) return task->value;
+  // the task's record holds the value until its scope ends: it goes to the scope's heap, not to an arena opened since
+  Now *n = now();
+  Heap *running = n->heap;
+  if (task->scope && task->scope->owner == me && task->scope->heap) n->heap = task->scope->heap;
   if (task->outcome == ENDED_WELL) {
     task->value = adopt(&task->result);
   } else if (task->outcome == PANICKED && task->on_panic) {
@@ -2222,10 +2234,12 @@ word strata_task_await(word given) {
     strata_drop(message_text);
     strata_drop(trace_text);
   } else {
+    n->heap = running;
     // a task that was stopped has no value: the task that waited for it is being stopped too
     if (cancelled(me)) task_stop(me);
     fail("`await` of a task that was cancelled");
   }
+  n->heap = running;
   task->taken = 1;
   return task->value;
 }
