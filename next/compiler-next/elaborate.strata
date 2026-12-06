@@ -1882,53 +1882,73 @@ fn method_name_clashes(
   works: []Work,
 ) -> []Problem {
   mut problems: []Problem = []
+  mut by_head: Dict[Key, []Int] = Dict {}
+  mut headless: []Int = []
+  mut every_trait_impl: []Int = []
+  mut place := 0
+  for implementation in world.impls {
+    if implementation.trait_ is Some(_) {
+      mut every_trait_impl.push(place)
+      match implementation.target {
+        TypeNamed { key, .. } => {
+          mut found := by_head.get(key) or []
+          mut found.push(place)
+          mut by_head.insert(key, value: found)
+        },
+        _ => {
+          mut headless.push(place)
+        },
+      }
+    }
+    place += 1
+  }
   mut first := 0
   for left in world.impls {
-    mut second := 0
-    for right in world.impls {
-      if first != second
-        && left.trait_ is None
-        && works_hold(
-          works,
-          path: if first < second {
-            right
-          } else {
-            left
-          }.module,
-        ) {
-        match right.trait_ {
-          Some(trait_key) => {
-            given: []MethodName = match world.traits.get(trait_key) {
-              Some(info) => info.methods,
-              None => right.methods,
+    if left.trait_ is None {
+      candidates := match left.target {
+        TypeNamed { key, .. } => (by_head.get(key) or []) + headless,
+        _ => every_trait_impl,
+      }
+      for second in candidates {
+        match world.impls.get(second) {
+          Some(right) => {
+            later := if first < second {
+              right
+            } else {
+              left
             }
-            for own in left.methods {
-              if given.any(method -> method.name == own.name)
-                && targets_unify(world, core, left, right) {
-                later := if first < second {
-                  right
-                } else {
-                  left
-                }
-                trait_name := implemented_name(world, implementation: right)
-                mut problems.push(
-                  Problem {
-                    module: later.module,
-                    position: position_of(
-                      works,
-                      path: later.module,
-                      id: later.key.id,
-                    ),
-                    message: f"`{own.name}` is both a method of the type's own and a method of `{trait_name}`: rename the type's own",
-                  },
-                )
+            if works_hold(works, path: later.module) {
+              match right.trait_ {
+                Some(trait_key) => {
+                  given: []MethodName = match world.traits.get(trait_key) {
+                    Some(info) => info.methods,
+                    None => right.methods,
+                  }
+                  for own in left.methods {
+                    if given.any(method -> method.name == own.name)
+                      && targets_unify(world, core, left, right) {
+                      trait_name := implemented_name(world, implementation: right)
+                      mut problems.push(
+                        Problem {
+                          module: later.module,
+                          position: position_of(
+                            works,
+                            path: later.module,
+                            id: later.key.id,
+                          ),
+                          message: f"`{own.name}` is both a method of the type's own and a method of `{trait_name}`: rename the type's own",
+                        },
+                      )
+                    }
+                  }
+                },
+                None => (),
               }
             }
           },
           None => (),
         }
       }
-      second += 1
     }
     first += 1
   }
