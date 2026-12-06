@@ -19,7 +19,7 @@ Module files are canonical text (SPEC.md 2.10) and trees are cached under `.stra
 - The pre-commit hook that refuses non-canonical files, and the language server's save, are not built. `fix`, `run`, `build` and `test` reprint; `check` refuses.
 - The samples under `elaborate_samples`, `examples` and `kernel-check` are still `NAME.st`: read as text each time, never cached, never checked for canonical form (the refused samples are wrong on purpose).
 - The printer's settings for the short type forms are still fields of `Settings` (the tests of the long forms use them); no command sets them.
-- `view --types` with the short forms is not read back by any test; `print_round_trip.the_round_trip_laws_hold_with_every_type_written` fails on `samples.two_arenas_return` since #876 and is in `known-failures.txt`.
+- `view --types` with the short forms is not read back by any test.
 - Speed, on this package (104 modules, 2.8 MB of text): the first command in a fresh clone takes 128 s: it reads everything from text (about 12 s) and prints every module to compare it with its file (the rest, 0.8 ms a line: the printer); `check` with nothing changed 3.6 s and an `edit` of one body 4.7 s, of which 2.4 s read the package (decoding every cache file 1.3 s, the SHA-256 of every text 0.7 s at 4 MB/s); `view` of one definition 0.2 to 0.5 s; `view` of one module prints its file. An `edit` of one module whose interfaces stay as they were reads only that module and the ones it refers to (`edit_alone`): 0.9 s in a module with no imports, 1.0 to 1.7 s in one with ten or more (about 23 ms for each module read: its cache decoded and its text hashed; core and std read whole, 0.25 s). An edit that changes an interface, changes a body another module unfolds, removes a definition, touches several modules, or is refused is planned with the whole package as before (the refusal is then reported after 4.7 s).
 - `merge-file` merges whole definitions by name and leaves the rest to `git merge-file`; it does not check the merge.
 - One `edit` at a time per package (the lock); a command that only reads takes no lock.
@@ -33,19 +33,24 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 
 - **Linux**: the C tests pass in a container (`tools/tasks-linux.sh`): on arm64 plain, under both sanitizers and under seeds; on x86-64, emulated, plain and under seeds (the sanitizers' runtimes do not start under the emulation). The compiler, built on Linux arm64 from the LLVM text the bootstrap gives on macOS, checks itself and builds and runs every example (`tools/linux-check.sh`). Not done on Linux: a bootstrap (the compiler building itself there), the other parts of `check.sh`, x86-64 for the compiler and the examples, and a release.
 - **Captures shared by the scope** (10.5): a value a `spawn` captures from outside its scope (bound before the scope began, in the routine the `spawn` is written in; every capture of a `race`'s arm), whose type holds no channel's end, no function, no trait value and no `Owned`, is shared by the scope, uncopied. Any other capture is copied: a value bound inside the scope, and every capture of a `spawn` written in a lambda's body, whose scope is another routine's. Marking a value shared walks its blocks once for a scope.
-- **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere. Its result is copied out at its end; it holds each outer `mut` variable its body names once more while it runs, so no change of one is in place, and one that holds another word at the end is copied out; a `return` copies its value out of each arena it leaves. **There is no write barrier**, and no block is freed uncounted: every drop is emitted inside an arena as outside, so by its end no arena block still owes a count. The barrier has a job only if the release routines are skipped inside an arena (10.3's saving). That takes four pieces, none built:
-  1. the runtime's release entry points (`strata_release_last`, `strata_drop`, `strata_drop_closure`) leave a block of the open arena alone;
-  2. a barrier on every store of a counted word into a block (`Store` and `Replace` in `llvm_text`: a load of a global and a branch when no arena is open), which records the outside block with its type's release routine, and takes a replaced word off the list;
-  3. the same in core's hand-written stores (`collections`' buffers store through `runtime_store` and count by hand);
-  4. the arena's end lets go of the list.
-
-  Measured (2026-12-04, macOS arm64) before building any of it: a load of a global and a branch after every store into a block (an upper bound: 42218 places in the compiler, counted words or not) costs the compiler compiling itself 0.9% more instructions (236.9 to 239.1 thousand million; the time is inside the noise, 15.3 s) and 15% more code (6.8 to 7.8 MB). Skipping the release routines inside an arena saves, in a program that only fills and reads lists in arenas, 15% of its instructions (21.6 to 18.4 thousand million) and 17% of its time; memory a body lets go of is then not used again inside that arena. Not needed for correctness.
+- **Arenas** (10.3): built today is the earlier form, not the sealed arena of SPEC 10.3 (user, 2026-12-04, #937). An arena is a heap inside its task's, with the same counting as anywhere: it holds each outer `mut` variable its body names once more while it runs, copies its result and changed outer variables out at its end, and a `return` copies its value out of each arena it leaves. #929 tallies a block in the heap it is in; #947 keeps a failed call's reason out of every heap.
+  The sealed arena to build (L3, after L2), one PR each:
+  1. grammar and tree: `arena (a, b, …) { body }`, `Arena { inputs, body }`, printer and round trip; the old `arena { … }` form refused;
+  2. the checker: the body sees only its inputs (read-only), constants and functions; it refuses an outer assignment, a `Shared` change, a send, a `spawn` that outlives the body, and `return`/`break`/`continue` leaving it, naming each;
+  3. lowering: no `Dup` or `Drop` of a block made in the arena (`arena_counts_nothing`); inputs read uncounted; one free of the region at the end;
+  4. updates in place by a bit per block, set when made and cleared when a second place takes it (later: held-once proven statically, as outside arenas);
+  5. the deep copy of the result into the task's heap, a block reached twice copied once;
+  6. std's request handlers moved onto it; `in_arena` removed;
+  7. the laws `arena_sealed` and `arena_counts_nothing` proven or fuzzed; examples.
+  The write barrier measured on 2026-12-04 (0.9% more instructions and 15% more code for the compiler; 15% fewer instructions for a program filling lists in arenas) is not needed: a sealed arena stores nothing outside.
+- **Frozen** (10.4): the form to build is `frozen (a, b, …) { body }` (#941), the checker refusing a frozen name that leaves the block; the runtime copy-out at the block's end stays only as a safety net until then.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
 - **A `spawn` in a lambda's body** goes to the innermost scope its task has open when the lambda runs, not the scope it is written in.
 - **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
 - **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).
 - **Under a seed** an `OwnThread` task runs on the one carrier. `next test` sets no seed: `STRATA_SEED` does.
 - **A stall's place** (`--stalls`) is the routine running when the stall ended, not the calls when it was first seen, and has no spawn site.
+- **A frozen value that leaves its block** (10.4): the checker refuses the name as the block's value, returned, kept by a task that outlives the block, and assigned to a variable bound outside; what it can't see by the words (a part given back by a function the frozen value was passed to) is copied out at the block's end, the region's blocks with it, as the lab does. The result is always copied whole, whether it holds a frozen block or not.
 - **A task's record** is freed by its scope's task or by its carrier, whichever lets go last; its stack by its own carrier.
 - **`for` over an iterator**: a receiver is lowered, any other `Iterator` is not. `await` takes a task, a list of tasks, and a tuple of those.
 - **A value let go of at the end of its basic block**: a sender a `spawn` took closes in the spawner right after the `spawn`; another temporary that holds an end keeps it open to the end of its block.
@@ -59,19 +64,16 @@ What REBUILD.md's L2 names for typing (SPEC.md 6.6 to 6.11, 12), tried on main o
 
 ## Traits (6.6, 6.7)
 
-Built, and refused where the spec refuses: one impl for a trait and a type; the orphan rule, blanket impls included; two traits giving one method name (`Trait.m(x)` says which, and runs); variance, inferred and checked; an open record as a parameter's type, and a record refused as a bound; a trait's `ghost` state, its own `ensures` and its laws, with each impl's `ghost name = e`; a trait refused as a type when a method gives a `Self` or has type parameters; methods through a bound; a `distinct` type without its base's impls.
+Built, and refused where the spec refuses: a trait value of a tagged type (a record, a sum's member) passed, stored and called (#895); a type's own method and a trait's method of one name, refused where the second impl is declared; one impl for a trait and a type; the orphan rule, blanket impls included; two traits giving one method name (`Trait.m(x)` says which, and runs); variance, inferred and checked; an open record as a parameter's type, and a record refused as a bound; a trait's `ghost` state, its own `ensures` and its laws, with each impl's `ghost name = e`; a trait refused as a type when a method gives a `Self` or has type parameters; methods through a bound; a `distinct` type without its base's impls.
 
 Open:
 
-1. **A trait value does not run.** `fn pass(value: Shown)` called with a record, or `value: Shown = p`, checks, and the backend then says "the lowered program is not well formed: strata$release<…>". Every trait value is behind this.
 2. **A trait value of a type without a tag** (a number, a text, a `Bool`, a tuple): a variable of such a type passes the check; a literal does not (`shown(thing: 4)`: "`Named` is expected, found `_`"), and no impl can be written for a tuple.
-3. **A type's own method and a trait's method of one name** are both accepted; the spec makes the second an error where it is declared.
 4. **A parameter with a default that an impl adds** runs on the type; through a bound the backend refuses the program (`through#…<…>` is not well formed).
-5. **`Eq` and `Hash` of a type holding a function**: `a == b` on a record with a function field, and `Dict[K, V]` with such a `K`, are accepted. A function compared with a function is refused.
 7. **`Ord`** has no default for `gt` and `ge` (12.3 writes them from `lt` and `le`), and `Low < High` on two atoms of one sum finds no impl: the operands keep their members' types.
 8. **`derive`** is reported as not built (`derive Ord`, `derive Add for distinct type`): it needs `comptime`.
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.
-10. **The underscore rule** (5.6) is checked on fields and variables only: a function, a constant, a law, a test, a module or a package named with a leading `_` is accepted.
+10. (built) The underscore rule (5.6): a leading `_` is refused on a field, a variable, a function, a constant, a law, a test, a module and a package.
 
 ## Capabilities and mocks (6.9, 6.10)
 
@@ -82,8 +84,8 @@ Open:
 11. (built) A do-nothing method gives an empty `List`, `Set` or `Dict`, and a tuple of its elements' zeros.
 12. **`mock T with Ghost`** and **`with Generated`**: the backend says they are not built, and a test's read of the mock's ghost state (`ledger.total`) finds no field.
 13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
-14. **Pure functions**: purity is not worked out, and `view` does not show it.
-15. **`assumed`** is not tried here: where it may be written belongs with the prover's contracts.
+14. (built) `view` shows a pure function as `pure fn NAME` at level 0, `pure` before its `fn` at level 1, and `"pure": true` with `--json`; the text at level 2 (what `edit` reads) leaves it out.
+15. (built) `assumed` is refused outside capability code (an impl of a capability trait for a concrete type) and externs.
 16. From tasks (L3, listed so they are not lost): a lambda that spawns bound to a name; a lent capability given back at `await` and not only at the scope's end; a use after `close` of a captured sender in the same task.
 
 ## Values (6.11, 12)
@@ -94,7 +96,7 @@ Open:
 
 17. (built) `Display` of a `List`, a `Dict` or a `Set` is its `Debug`: the literal, its items shown by their `Debug` (`["a"]`, `Dict { "a": 3 }`). The spec says nothing of a collection's `Display`.
 18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
-19. **`for c in text`** over a `String` is refused: `String` implements no `Iterable`.
+19. (answered by the spec) `for c in text` over a `String` is refused: SPEC.md 12.5 reads a text through its parts, and the message names `s.bytes()`, `s.code_points()` and `s.graphemes()`.
 20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
 21. **`len` on a trait of finite collections**, `FiniteIterator` as that trait and `Iterator` both, and `xs.iter()` giving one (the user's decision of 2026-12-03): `len` is each collection's own method.
 22. **Adapters of an iterator** (`map`, `filter`, `take`, `drop`, `enumerate`, `zip`, `flat_map`) are written in `core.iter` and do not run: their records hold a trait value (item 1).
@@ -147,3 +149,18 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 # Coarser than the spec
 
 - `proven_removed` (8.11) is stated as the spec writes it (`proven_checks.proven_removed`) and does not hold of `proven_checks`, which is coarser: a check is left out only when every obligation kept for its node is proven, its definition's code hash and the hashes its proofs read still stand, and no loop invariant of its function is open. So a proven obligation's check can stay in the compiled code; no check that is not proven is left out (`checks_removed_only_when_proven`).
+
+# Rung 1's laws are not proven by the kernel (8.6)
+
+SPEC.md 8.6: rung 1 "is not trusted on its own word": its laws are proven by the kernel alone, with written proofs. Today the nine laws of `static_rung` are stated and have no proof: `static_sound`, `refuted_has_counterexample`, `negated_is_negation`, `plus_adds`, `scaled_scales`, `with_fact_keeps_worlds`, `proves_is_sound`, `nothing_known_agrees`, `closed_keeps_worlds`. So every `proven [static]` rests on rung 1's own word until they are proven.
+
+- `verify --assumed` lists the nine as trusted (`verify_command.rung_one_laws`; `tools/kernel-check.sh` counts them). The list is written by hand: a law added to `static_rung` without a proof is added there.
+- Under `--rung kernel` each is `unknown: no rung was asked`. With no `--rung`, a law without a proof goes to rung 1 and Z3: that is rung 1 judging itself, and is not what 8.6 asks.
+- They are run on generated inputs (`next verify next/compiler-next static_rung --runs N`): a refutation there is a bug in rung 1.
+
+What the proofs wait for, in this order:
+
+1. Integer induction in the kernel's translation, and `while … decreases` read as a recursion over its measure: `static_rung` loops over places of a flat matrix.
+2. A model of `Dict` in the kernel (a world's `integers`, `flags` and `makers` are dicts; the translation takes `Dict` as a type with no definition, and `==` on it is refused).
+3. `return` inside a loop, and assignment to an element (`mut bound[i] = v`), read by the translation.
+4. The nine proofs, the three about values first (`plus_adds`, `scaled_scales`, `negated_is_negation`), then `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.

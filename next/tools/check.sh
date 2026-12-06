@@ -2,13 +2,16 @@
 # What to run before a pull request: builds the compiler if it is not built
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
 #   next check   compiler-next, with core and std
-#                (an example's check reads core and std alone)
+#                (an example's check reads core and std alone); before it,
+#                core, std and compiler-next read from text with no cache:
+#                each file must be in the built compiler's canonical form
 #   packages     the sample packages with `[dependencies]`: accepted ones
 #                check and run, refused ones are refused as expected
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
 #                exit-code.txt; then run with freed blocks poisoned: the same
-#                output, and no block left at the end; an example with a
+#                output, and no block left at the end; then as it first
+#                ran, with the blocks counted: none left; an example with a
 #                proven-calls.txt is verified first, and each function
 #                the file names must be called through its entry that
 #                checks nothing
@@ -59,6 +62,19 @@ integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
+
+# core, std and compiler-next read from their text alone by the built
+# compiler, with no cache: a file the printer would write another way fails
+# the step, so a change to the printer comes with its reprint.
+in_form() {
+  local out="$root/next/target/form" package
+  rm -rf "$out" && mkdir -p "$out" || return 1
+  for package in core std compiler-next; do
+    mkdir "$out/$package" && cp "$root/next/$package"/*.strata "$out/$package/" || return 1
+    [ ! -f "$root/next/$package/strata.toml" ] || cp "$root/next/$package/strata.toml" "$out/$package/" || return 1
+    run "$cap" 900 "$next" check "$out/$package" --core "$out/core" --std "$out/std" || { echo "run: next fix next/$package"; return 1; }
+  done
+}
 
 # step NAME COMMAND…: runs the command, its output in the logs; prints the
 # time it took, or the end of its output when it fails.
@@ -157,6 +173,15 @@ example() {
   diff -u "$folder/expected.txt" "$out/poisoned.txt" || return 1
   if ! grep -q '^memory: 0 blocks live\|^memory: .*an exit inside the program' "$out/memory.txt"; then
     echo "blocks are left when it ends: $(grep '^memory: ' "$out/memory.txt")"
+    return 1
+  fi  # and once more as a program runs, freed memory used again: a block tallied
+  # in another heap than its own, or an arena that kept its memory, is a
+  # block left
+  (cd "$folder" && STRATA_MEMORY=1 perl -e 'alarm 120; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/plain-memory.txt" 2>&1
+  grep -v '^memory: ' "$out/plain-memory.txt" > "$out/plain.txt"
+  diff -u "$folder/expected.txt" "$out/plain.txt" || return 1
+  if ! grep -q '^memory: 0 blocks live\|^memory: .*an exit inside the program' "$out/plain-memory.txt"; then
+    echo "blocks are left when it ends, with freed memory used again: $(grep '^memory: ' "$out/plain-memory.txt")"
     return 1
   fi
 }
@@ -358,6 +383,7 @@ git_driver() {
 for part in $parts; do
   case $part in
     check)
+      step "core, std and compiler-next are in canonical form" in_form
       step "check core and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
       for package in compiler-next; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"

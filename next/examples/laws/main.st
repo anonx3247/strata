@@ -204,3 +204,16 @@ law double_of_zero()
   holds double(0) == 0
 
 fn main() {}
+
+/// A law `by auto` that the kernel's `auto` leaves open: the ladder proves it.
+law positive_product(a, b: Int)
+  requires a > 0 && b > 0
+  holds a * b > 0
+  by auto
+
+/// An `assert` with a written proof, about the parameters: the kernel proves it.
+fn spread(low, high: Int) -> Int
+  requires high >= low {
+  assert high - low >= 0 by arithmetic
+  high - low
+}
