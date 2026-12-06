@@ -73,6 +73,7 @@ use verification.obligation.{
   ResultFailed,
   RequiresFailed,
   ArgumentFailed,
+  DivisorFailed,
   NotTied,
   may_be_of,
   kind_code,
@@ -173,6 +174,21 @@ fn with_rung_names(_arguments: []String) -> []String {
     after_rung = argument == "--rung"
   }
   named
+}
+
+/// The laws of rung 1 (`static_rung`) that every `proven [static]` rests on and that have no written proof yet (SPEC.md 8.6 asks for one each; GAPS.md says what they wait for).
+fn rung_one_laws() -> []String {
+  [
+    "static_sound",
+    "refuted_has_counterexample",
+    "negated_is_negation",
+    "plus_adds",
+    "scaled_scales",
+    "with_fact_keeps_worlds",
+    "proves_is_sound",
+    "nothing_known_agrees",
+    "closed_keeps_worlds",
+  ]
 }
 
 /// Each contract of the package that is trusted and never checked: an `assumed` one, and an extern's `ensures`.
@@ -321,6 +337,11 @@ pub fn verify_packages(
   if options.list_assumed {
     for line in assumed_lines(walk, package) {
       console.print(line)
+    }
+    for name in rung_one_laws() {
+      console.print(
+        f"next.static_rung.{name}: a law of rung 1, trusted: stated, and not yet proven by the kernel",
+      )
     }
   }
   mut lines: []Line = []
@@ -876,6 +897,7 @@ fn untied_text(failed: FailedCheck, lines: []Line) -> String {
     ResultFailed { .. } => ("the refinement of a result", -1),
     RequiresFailed { node: at, .. } => ("a callee's `requires`", at),
     ArgumentFailed { node: at, .. } => ("a callee's refined parameter", at),
+    DivisorFailed { node: at, .. } => ("a divisor", at),
     NotTied => {
       return "the run does not say which check failed: no line is refuted"
     },

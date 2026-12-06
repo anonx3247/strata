@@ -33,6 +33,7 @@ use verification.obligation.{
   ResultFailed,
   RequiresFailed,
   ArgumentFailed,
+  DivisorFailed,
   NotTied,
 }
 use verification.fuzz.cases.{Driver, driver, type_value}
@@ -108,6 +109,17 @@ pub fn failed_check(_said: String) -> FailedCheck {
   for line in _said.split("\n") {
     if line.starts_with("site ") {
       site = line.slice(from: 5, to: line.byte_len())
+    }
+  }
+  if _said.contains("panic: a division by zero") {
+    parts := site.split(" divisor ")
+    if parts.len() == 2 {
+      match (parts.get(1) or "").parse_int() {
+        Some(node) => {
+          return DivisorFailed { definition: parts.get(0) or "", node }
+        },
+        None => (),
+      }
     }
   }
   for line in _said.split("\n") {

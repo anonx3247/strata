@@ -3707,7 +3707,7 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
 }
 
 /// Whether a trait is core's `Capability` or under it.
-fn under_capability(state: State, key: Key) -> Bool {
+pub fn under_capability(state: State, key: Key) -> Bool {
   mut above := [key]
   mut place := 0
   while place < above.len() {
@@ -5960,7 +5960,11 @@ fn element_type(mut state: State, position: Int, iterable: Type) -> Type {
       None => (),
     }
   }
-  message := f"`for` goes through an `Iterable`, and `{show(state, declared: iterable)}` implements none"
+  message := if is_named(subject, key: state.core.string) {
+    "`for` goes through an `Iterable`, and a `String` is none: go through its parts, `s.bytes()`, `s.code_points()` or `s.graphemes()` (SPEC.md 12.5)"
+  } else {
+    f"`for` goes through an `Iterable`, and `{show(state, declared: iterable)}` implements none"
+  }
   report(mut state, position, message)
   never(state)
 }
@@ -6016,7 +6020,11 @@ fn block(
             expected: wanted,
             position: result_written.position,
           ),
-          type_: wanted,
+          type_: if is_never(state, declared: typed.type_) {
+            typed.type_
+          } else {
+            wanted
+          },
         },
         None => typed,
       }
@@ -9722,7 +9730,9 @@ fn refuse_made_capability(mut state: State, typed: Typed, position: Int) {
 }
 
 /// Reports a literal of the type or member `named` when its type implements
-/// a capability and the code is not a method of a capability's own type.
+/// a capability and the code is neither a method of a capability's own type
+/// nor std's module that declares the type: std makes the values the runtime
+/// gives (SPEC.md 6.9, 13.1).
 fn refuse_literal_of_capability(mut state: State, named: Key, position: Int) {
   owner := match state.world.members.get(named) {
     Some(member) => member.sum,
@@ -9735,7 +9745,9 @@ fn refuse_literal_of_capability(mut state: State, named: Key, position: Int) {
     Some(own) => is_capability(state, declared: own),
     None => false,
   }
-  if !inside {
+  given_by_std := owner.module.package == "std"
+    && owner.module == state.module_scope.path
+  if !inside && !given_by_std {
     name := state.world.names.get(owner) or "this type"
     report(
       mut state,
@@ -9769,5 +9781,13 @@ fn frozen_stored_outside(
       position: value.position,
       message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be stored in `{target.name}`, made outside the block",
     )
+  }
+}
+
+/// Whether a type is the named type of a key, with any arguments.
+fn is_named(subject: Type, key: Key) -> Bool {
+  match subject {
+    TypeNamed { key: named, .. } => named == key,
+    _ => false,
   }
 }

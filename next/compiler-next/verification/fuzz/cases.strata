@@ -19,8 +19,8 @@ pub type State = Int where 0 <= it < 2147483648
 /// A generated value: its literal, and each refinement it must meet with the value written for `it`.
 pub type Made = { pub text: String, pub guards: []String }
 
-/// The closed range an integer is generated in; an end left open is `None`.
-pub type Bounds = { pub low: Int?, pub high: Int? }
+/// The closed range an integer is generated in, and the numbers in it that are left out; an end left open is `None`.
+pub type Bounds = { pub low: Int?, pub high: Int?, pub apart: []Int }
 
 /// A function's fuzzing: the definitions and tests added to its module, and each case's call as a report shows it.
 pub type Driver = { pub name: String, pub text: String, pub cases: []String }
@@ -76,8 +76,10 @@ pub fn clipped(number: Int, bounds: Bounds) -> Int {
 /// A clipped number lies in bounds that hold a number. It replaces a test of `clipped` on sample bounds.
 law clipped_is_within(number, low, high: Int)
   requires low <= high
-  holds low <= clipped(number, bounds: Bounds { low: low, high: high })
-    && clipped(number, bounds: Bounds { low: low, high: high }) <= high
+  holds low
+    <= clipped(number, bounds: Bounds { low: low, high: high, apart: [] })
+    && clipped(number, bounds: Bounds { low: low, high: high, apart: [] })
+      <= high
 
 /// An integer in the bounds: an end or zero three times in ten, a far one once in ten, else one near an end.
 fn whole(mut state: State, bounds: Bounds) -> Int {
@@ -101,7 +103,7 @@ fn whole(mut state: State, bounds: Bounds) -> Int {
       },
     }
   }
-  clipped(number: picked, bounds)
+  kept_apart(number: clipped(number: picked, bounds), bounds)
 }
 
 /// Up to five characters among letters, digits, a space, `_` and `-`, as a literal.
@@ -134,7 +136,7 @@ fn both(first, second: Bounds) -> Bounds {
     },
     None => second.high,
   }
-  Bounds { low, high }
+  Bounds { low, high, apart: first.apart + second.apart }
 }
 
 fn mark_of(_token: Token) -> String {
@@ -291,6 +293,7 @@ fn is_comparison(_mark: String) -> Bool {
     || _mark == ">"
     || _mark == ">="
     || _mark == "=="
+    || _mark == "!="
 }
 
 /// The comparison with its sides exchanged.
@@ -311,24 +314,26 @@ fn turned(_mark: String) -> String {
 /// The bounds with `it OPERATOR number` added.
 fn tighter(bounds: Bounds, operator: String, number: Int) -> Bounds {
   stated := if operator == "<" {
-    Bounds { low: None, high: number - 1 }
+    Bounds { low: None, high: number - 1, apart: [] }
   } else if operator == "<=" {
-    Bounds { low: None, high: number }
+    Bounds { low: None, high: number, apart: [] }
   } else if operator == ">" {
-    Bounds { low: number + 1, high: None }
+    Bounds { low: number + 1, high: None, apart: [] }
   } else if operator == ">=" {
-    Bounds { low: number, high: None }
+    Bounds { low: number, high: None, apart: [] }
   } else if operator == "==" {
-    Bounds { low: number, high: number }
+    Bounds { low: number, high: number, apart: [] }
+  } else if operator == "!=" {
+    Bounds { low: None, high: None, apart: [number] }
   } else {
-    Bounds { low: None, high: None }
+    Bounds { low: None, high: None, apart: [] }
   }
   both(first: bounds, second: stated)
 }
 
 /// The bounds a predicate's conjuncts state by comparing `it` with a number. A predicate with `||` or `==>` states none.
 pub fn bounds_of(predicate: String) -> Bounds {
-  open := Bounds { low: None, high: None }
+  open := Bounds { low: None, high: None, apart: [] }
   tokens := match lex(predicate) {
     Ok(found) => significant(found),
     Err(_) => return open,
@@ -482,7 +487,7 @@ fn made_each(
       to: part.to,
       place: Place {
         named: "",
-        bounds: Bounds { low: None, high: None },
+        bounds: Bounds { low: None, high: None, apart: [] },
         depth,
         member: false,
       },
@@ -512,7 +517,7 @@ fn made_fields(
         to: item.to,
         place: Place {
           named: "",
-          bounds: Bounds { low: None, high: None },
+          bounds: Bounds { low: None, high: None, apart: [] },
           depth,
           member: false,
         },
@@ -528,21 +533,21 @@ fn made_fields(
 /// The range of a machine integer type, or `None` for another name. The 64-bit ones stop at 2^62.
 fn machine_range(_name: String) -> Bounds? {
   if _name == "s8" {
-    Bounds { low: -128, high: 127 }
+    Bounds { low: -128, high: 127, apart: [] }
   } else if _name == "u8" {
-    Bounds { low: 0, high: 255 }
+    Bounds { low: 0, high: 255, apart: [] }
   } else if _name == "s16" {
-    Bounds { low: -32768, high: 32767 }
+    Bounds { low: -32768, high: 32767, apart: [] }
   } else if _name == "u16" {
-    Bounds { low: 0, high: 65535 }
+    Bounds { low: 0, high: 65535, apart: [] }
   } else if _name == "s32" {
-    Bounds { low: -2147483648, high: 2147483647 }
+    Bounds { low: -2147483648, high: 2147483647, apart: [] }
   } else if _name == "u32" {
-    Bounds { low: 0, high: 4294967295 }
+    Bounds { low: 0, high: 4294967295, apart: [] }
   } else if _name == "s64" {
-    Bounds { low: -4611686018427387904, high: 4611686018427387904 }
+    Bounds { low: -4611686018427387904, high: 4611686018427387904, apart: [] }
   } else if _name == "u64" {
-    Bounds { low: 0, high: 4611686018427387904 }
+    Bounds { low: 0, high: 4611686018427387904, apart: [] }
   } else {
     None
   }
@@ -1023,7 +1028,7 @@ pub fn driver(
           to: parameter.to,
           place: Place {
             named: "",
-            bounds: Bounds { low: None, high: None },
+            bounds: Bounds { low: None, high: None, apart: [] },
             depth: 0,
             member: false,
           },
@@ -1080,4 +1085,21 @@ pub fn type_value(_text: String) -> String {
     at += 1
   }
   ""
+}
+
+/// A number of the bounds that is none of those left out: the number itself, or the nearest above it in the bounds, or below. The number itself when the bounds hold no other.
+fn kept_apart(number: Int, bounds: Bounds) -> Int {
+  for step in 0..bounds.apart.len() + 1 {
+    above := number + step
+    if !bounds.apart.contains(above)
+      && clipped(number: above, bounds) == above {
+      return above
+    }
+    below_ := number - step
+    if !bounds.apart.contains(below_)
+      && clipped(number: below_, bounds) == below_ {
+      return below_
+    }
+  }
+  number
 }

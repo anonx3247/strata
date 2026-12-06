@@ -3243,14 +3243,15 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: Int) {
           start + size(PatternNode(pattern))
         },
       )
+      given := frame
       _ := matches(mut walk, mut frame, pattern, start, value: term)
       match pattern.type_ {
         Some(declared) => if pattern.form is (Binding { .. }) {
           if value.type_ != Some(declared) {
             oblige_type(
               mut walk,
-              frame,
-              reader: frame,
+              frame: given,
+              reader: given,
               type_: declared,
               start: -1,
               value: term,
