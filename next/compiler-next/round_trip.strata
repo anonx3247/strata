@@ -1,7 +1,7 @@
 //! The round-trip laws of SPEC.md section 2.11, stated on the code: a stored package printed, lexed, parsed and elaborated again is the same package, and prints the same text.
 
 use program.{Package, WrittenPackage, WrittenPackageModule, Problem}
-use tree.ModulePath
+use tree.{ModulePath, Id}
 use print_scope.Settings
 use print.print_module
 use lex.lex
@@ -134,6 +134,80 @@ law print_injective(
       == printed_texts(package: other, dependencies, settings)
     && same_names_same_ids(first: stored, second: other)
   holds stored == other
+
+/// SPEC.md 2.11 `files_canonical`: a module file is canonical: reading what the printer wrote and printing it gives the same bytes.
+law files_canonical(
+  written, read_again: WrittenPackage,
+  dependencies: []Package,
+  stored, stored_again: Package,
+  settings: Settings,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+    && !settings.core
+    && printed_and_parsed(
+      package: stored,
+      folders: written,
+      dependencies,
+      settings,
+    )
+      == Ok(read_again)
+    && elaborate_package(written: read_again, dependencies) == Ok(stored_again)
+  holds printed_texts(package: stored_again, dependencies, settings)
+    == printed_texts(package: stored, dependencies, settings)
+
+/// The text of the sugar the printer chooses for the node at an index of a definition, when it chooses one.
+pub fn chosen_sugar(
+  package: Package,
+  dependencies: []Package,
+  path: ModulePath,
+  definition: Id,
+  node: Int,
+  settings: Settings,
+) -> String? {
+  ?chosen_sugar
+}
+
+/// Whether a text, read where the node at an index of a definition stands, parsed, desugared and elaborated there, is that node.
+pub fn reads_as_node(
+  package: Package,
+  dependencies: []Package,
+  path: ModulePath,
+  definition: Id,
+  node: Int,
+  text: String,
+) -> Bool {
+  ?reads_as_node
+}
+
+/// SPEC.md 2.11 `sugar_choice`: the printer chooses a sugar only where reading it back gives the same node.
+law sugar_choice(
+  written: WrittenPackage,
+  dependencies: []Package,
+  stored: Package,
+  path: ModulePath,
+  definition: Id,
+  node: Int,
+  settings: Settings,
+  text: String,
+)
+  requires elaborate_package(written, dependencies) == Ok(stored)
+    && chosen_sugar(
+      package: stored,
+      dependencies,
+      path,
+      definition,
+      node,
+      settings,
+    )
+      == Some(text)
+  holds reads_as_node(
+    package: stored,
+    dependencies,
+    path,
+    definition,
+    node,
+    text,
+  )
 
 /// SPEC.md 2.11 `stored_round_trip`: printing a stored package and reading the text back gives the same stored package, under every setting but `core`.
 law stored_round_trip(

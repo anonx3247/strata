@@ -160,6 +160,37 @@ pub law rename_changes_one_text_hash(
       == text_hash(own: path, module, index)
       || declares(definition: module.definitions[index], id))
 
+/// The proofs of a certificate (SPEC.md 4.8, 8.8), as its bytes.
+pub type Certificate = { pub bytes: []Byte }
+
+/// A stored module beside the proofs kept for it.
+pub fn with_proofs(stored: StoredModule, proofs: Certificate) -> StoredModule {
+  ?with_proofs
+}
+
+/// Section 4.11, `proofs_outside_hashes`: proofs are outside every hash.
+pub law proofs_outside_hashes(_stored: StoredModule, proofs: Certificate)
+  holds file_hashes(with_proofs(stored: _stored, proofs))
+    == file_hashes(_stored)
+
+/// Whether the executable built from a package's source has the hash a certificate names.
+pub fn names_executable_of(
+  proofs: Certificate,
+  source: []StoredModule,
+) -> Bool {
+  ?names_executable_of
+}
+
+/// Whether every proof of a certificate replays on a package's source.
+pub fn replays(proofs: Certificate, source: []StoredModule) -> Bool {
+  ?replays
+}
+
+/// SPEC.md 8.11 `certificate_replays`: a certificate's proofs replay on the code it names.
+pub law certificate_replays(proofs: Certificate, source: []StoredModule)
+  requires names_executable_of(proofs, source)
+  holds replays(proofs, source)
+
 /// Section 4.11, `decode_total`: every byte string gives a module or an
 /// error.
 pub law decode_total(bytes: []Byte, path: ModulePath)
