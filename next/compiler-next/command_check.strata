@@ -15,6 +15,7 @@ use loading.load_files
 use current.load_current
 use planning.plan
 use command_edit.{say_problems, json_text}
+use elaborate.{unused_members}
 use command_line.{Options, load_around, failed}
 use file_layout.module_ids
 use renumber.is_derived
@@ -191,6 +192,9 @@ pub fn run_check(
             + "}",
         )
       } else {
+        for line in unused_members(current.loaded.package) {
+          console.print(f"warning: {line}")
+        }
         console.print(
           f"ok: {files.stored.len() + files.texts.len()} modules, {checked} read again from text",
         )

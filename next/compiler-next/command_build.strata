@@ -2,6 +2,7 @@
 //! module files (and text where there is no module file), and built through
 //! LLVM.
 
+use elaborate.unused_members
 use std.io.Console
 use std.fs.Files
 use std.process.Process
@@ -183,6 +184,16 @@ pub fn command(
     ) {
       Ok(_) => 0,
       Err(problem) => failed(messages: [problem.message], cap console),
+    }
+  }
+  if options.command == "build" {
+    match loaded.packages.last() {
+      Some(own) => {
+        for line in unused_members(own) {
+          console.print_error(f"warning: {line}")
+        }
+      },
+      None => (),
     }
   }
   build_through_llvm(options, loaded, cap console, cap disk, cap process)
