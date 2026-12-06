@@ -889,6 +889,17 @@ fn is_core(l: Lowering, type_: Expression, module, name: String) -> Bool {
   same_key(left: head_key(type_), right: core_key(index: l.index, module, name))
 }
 
+/// Whether the runtime hashes a type's values with no routine of their own: a text, a machine integer, an `Int`.
+fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
+  is_core(l, type_, module: "text", name: "String")
+    || is_core(l, type_, module: "numbers", name: "Int")
+    || match head_key(type_) {
+      Some(key) => key.module.package == "core"
+        && integer_kind(name_of(index: l.index, key)) is Some,
+      None => false,
+    }
+}
+
 /// The hash of a value of a type, a word that is never negative.
 fn hash_value(
   mut l: Lowering,
@@ -993,6 +1004,12 @@ fn lower_hash_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
+  if hashed_by_runtime(l, type_: without_names(index: l.index, type_: subject)) {
+    hashed := hash_value(mut l, mut f, given: subject, value: 0)
+    finish_frame(mut l, mut f, value: hashed)
+    return_frame(mut l, mut f)
+    return
+  }
   seed := constant(b: mut f.builder, value: 7)
   total := kept(mut f, value: seed)
   if is_core(l, type_: subject, module: "collections", name: "List") {
@@ -1884,6 +1901,16 @@ fn method_target(
         stem: "strata$equal",
         subject,
         kind: EqualInstance { subject },
+      ),
+    }
+  }
+  if name == "hash" && !(subject.form is Hole) {
+    return RoutineTarget {
+      name: request_generated(
+        mut l,
+        stem: "strata$hash",
+        subject,
+        kind: HashInstance { subject },
       ),
     }
   }
