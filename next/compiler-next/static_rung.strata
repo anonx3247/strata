@@ -1,10 +1,10 @@
 //! Rung 1: one deterministic pass over an obligation's facts, with no search: integer ranges, values known nonzero, difference bounds, lengths, Booleans, the variants a value may be made by, and linear combinations of one or two facts (SPEC.md 8.2).
 //! It reads formulas over named variables, so the same pass serves terms now and the stored tree later.
 
-/// A variable times a whole number.
-pub type Part = { pub variable: String, pub coefficient: Int }
+/// A variable times a whole number other than zero.
+pub type Part = { pub variable: String, pub coefficient: Int where it != 0 }
 
-/// A sum of parts and a constant. Its parts are in the order of their variables, each variable once, no coefficient zero.
+/// A sum of parts and a constant. Its parts are in the order of their variables, each variable once.
 pub type Linear = { pub constant: Int, pub parts: []Part }
 
 /// What the pass reads of a condition. A variable named `len:…` is a length, never negative. A variable named `term:…` or `len:term:…` stands in for something the pass does not read: it may prove with it, never refute.
