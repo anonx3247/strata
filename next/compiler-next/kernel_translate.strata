@@ -80,6 +80,9 @@ use tree.{
   ListPattern,
   TuplePattern,
   For,
+  Assert,
+  Requires,
+  Mutable,
 }
 use program.Package
 use verdict.{Verdict, Proven, FailedProof, Unknown, NotEncoded, Kernel}
@@ -3456,153 +3459,6 @@ fn function_added(mut t: Translator, key: Key) -> String ! ProofError {
   result
 }
 
-fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
-  text := key_text(key)
-  match t.functions.get(text) {
-    Some(name) => {
-      return name
-    },
-    None => {},
-  }
-  name := qualified(t, key)
-  if t.busy.contains(text) {
-    return unsupported(
-      f"`{name}`, which calls itself through another function,",
-    )
-  }
-  home := match entry_of(index: t.index, key) {
-    Some(FunctionEntry { home: found }) => found,
-    _ => {
-      return unsupported(f"`{name}`, which is no function with a body,")
-    },
-  }
-  module := t.index.modules.get(module_text(home.module)) or {
-    return unsupported(f"`{name}`, whose module is not found,")
-  }
-  note_read(mut t, key: Key { module: home.module, id: home.top.id })
-  layouts := function_layouts(home.top)
-  shapes := interfaces(home.top)
-  if home.method >= layouts.len() || home.method >= shapes.len() {
-    return unsupported(f"the method `{name}`")
-  }
-  layout := layouts[home.method]
-  shape := shapes[home.method]
-  parameters := shape.parameters
-  result := shape.result
-  body := shape.body
-  mut generics := shape.type_parameters
-  mut implemented: Expression? = None
-  match home.top.form {
-    Impl { type_parameters: outer, target, .. } => {
-      generics = outer + shape.type_parameters
-      implemented = Some(target)
-    },
-    Function { .. } => {},
-    _ => {
-      return unsupported(f"`{name}`, which is no function,")
-    },
-  }
-  if generics.len() != layout.type_parameters.len() {
-    return unsupported(
-      f"`{name}`, whose type parameters are not laid out one by one,",
-    )
-  }
-  match home.top.form {
-    _ => {
-      given := body or { return unsupported(f"`{name}`, which has no body,") }
-      mut frame := frame_of(module, path: home.module, definition: home.top.id)
-      mut binders: [](String, NamedTerm) = []
-      for position in 0..generics.len() {
-        index := layout.type_parameters[position]
-        parameter := local_name(frame, index)
-        mut frame.binders.insert(key: index, value: parameter)
-        mut binders.push((parameter, Name("Type")))
-        for bound in generics[position].bounds {
-          methods := dictionary(
-            mut t,
-            name: parameter,
-            bound,
-            with_laws: false,
-          )!
-          binders += methods
-        }
-      }
-      mut name_ := name
-      match implemented {
-        Some(target) => {
-          target_term := type_term(mut t, frame, type_: target)!
-          match target_term {
-            Name(target_name) => {
-              mut frame.self_name = target_name
-              name_ = f"{name}@{target_name}"
-            },
-            _ => {
-              return unsupported(
-                f"the method `{name}` of an impl for a type applied to others",
-              )
-            },
-          }
-        },
-        None => {},
-      }
-      mut plain: [](String, NamedTerm) = []
-      if layout.parameters.len() != parameters.len() {
-        return unsupported(
-          f"`{name}`, whose parameters are not laid out one by one,",
-        )
-      }
-      for position in 0..parameters.len() {
-        index := layout.parameters[position]
-        parameter := parameter_name(
-          frame,
-          parameter: parameters[position],
-          index,
-        )
-        mut frame.binders.insert(key: index, value: parameter)
-        domain := type_term(mut t, frame, type_: parameters[position].type_)!
-        mut plain.push((parameter, domain))
-      }
-      result_type := type_term(mut t, frame, type_: result)!
-      mut t.busy.push(text)
-      mut frame.next = layout.body
-      attempt := if calls(node: ExpressionNode(given), key: text) {
-        recursive_value(
-          mut t,
-          f: mut frame,
-          own: text,
-          parameter_nodes: layout.parameters,
-          parameters: plain,
-          result: result_type,
-          body: given,
-        )
-      } else {
-        value(mut t, f: mut frame, e: given)
-      }
-      _ := mut t.busy.pop()
-      translated := attempt!
-      mut used: [](String, NamedTerm) = []
-      mut taken: []Bool = []
-      for binder in binders {
-        keep := binder.1 == Name("Type") || mentions(translated, name: binder.0)
-        mut taken.push(keep)
-        if keep {
-          mut used.push(binder)
-        }
-      }
-      mut t.taken.insert(key: text, value: taken)
-      library := with_definition(
-        library: t.library,
-        name: name_,
-        statement: for_all(binders: used + plain, body: result_type),
-        value: function_of(binders: used + plain, body: translated),
-      )!
-      mut t.library = library
-      mut t.functions.insert(key: text, value: name_)
-      name_
-    },
-  }
-}
-
 /// The value of a function that calls itself: its body is a match on one of its parameters, and each call of itself is on a field of the matched value, which the recursor gives as that field's induction hypothesis.
 fn recursive_value(
   mut t: Translator,
@@ -4368,87 +4224,224 @@ pub fn law_proven(mut t: Translator, key: Key) -> Theorem ! ProofError {
   result
 }
 
-fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
-  text := key_text(key)
-  match t.laws.get(text) {
-    Some(theorem) => {
-      return theorem
-    },
-    None => {},
-  }
-  name := qualified(t, key)
-  if t.busy.contains(text) {
-    return unsupported(
-      f"the law `{name}`, used in its own proof through another law,",
-    )
-  }
-  found := top_definition(t, key) or {
-    return unsupported(f"`{name}`, which is no law of a module,")
-  }
-  match found.1.form {
-    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
-      mut frame := frame_of(
-        module: found.0,
-        path: key.module,
-        definition: found.1.id,
-      )
-      mut binders: [](String, NamedTerm) = []
-      for type_parameter in type_parameters {
-        index := frame.next + size(TypeParameterNode(type_parameter)) - 1
-        parameter := local_name(frame, index)
-        mut frame.binders.insert(key: index, value: parameter)
-        mut binders.push((parameter, Name("Type")))
-        for bound in type_parameter.bounds {
-          given := dictionary(mut t, name: parameter, bound, with_laws: true)!
-          binders += given
-        }
-        mut frame.next = index + 1
-      }
-      plain := parameter_binders(mut t, f: mut frame, parameters)!
-      binders += plain
-      match required {
-        Some(condition) => {
-          one := proposition(mut t, f: mut frame, e: condition)!
-          parts := conjuncts_of([one])
-          for position in 0..parts.len() {
-            mut binders.push((
-              if position == 0 {
-                "required"
-              } else {
-                f"required.{position}"
-              },
-              parts[position],
-            ))
-          }
-        },
-        None => {},
-      }
-      statement := proposition(mut t, f: mut frame, e: held)!
-      mut frame.next += 1
-      mut frame.own = text
-      mut t.busy.push(text)
-      steps := match proof {
-        Some(written) => proof_steps(mut t, f: mut frame, e: written),
-        None => Ok([step_decide(4)]),
-      }
-      _ := mut t.busy.pop()
-      result := proven(
-        library: t.library,
-        name,
-        statement: for_all(binders, body: statement),
-        steps: steps!,
-      )!
-      mut t.library = result.0
-      mut t.laws.insert(key: text, value: result.1)
-      result.1
-    },
-    _ => unsupported(f"`{name}`, which is no law,"),
-  }
-}
-
 /// The kernel's verdict on the law `key`, with the translator kept for the laws after it.
 pub fn prove_with(mut t: Translator, key: Key) -> Verdict {
   match law_proven(mut t, key) {
+    Ok(theorem) => Proven {
+      rung: Kernel,
+      core: basis_of(theorem),
+      facts_contradict: false,
+    },
+    Err(error) => if error.step == "translate" {
+      Unknown { reason: NotEncoded { reason: error.reason } }
+    } else {
+      FailedProof { step: error.step, goal: error.goal, reason: error.reason }
+    },
+  }
+}
+
+/// The statement whose own node is `wanted`, below `node` (whose first node is `start`), with the index of that statement's first node.
+fn statement_at(node: Node, start, wanted: Int) -> (Statement, Int)? {
+  own := start + size(node) - 1
+  if wanted < start || wanted > own {
+    return None
+  }
+  if wanted == own {
+    return match node {
+      StatementNode(found) => (found, start),
+      _ => None,
+    }
+  }
+  mut next := start
+  for child in children(node) {
+    span := size(child)
+    if wanted < next + span {
+      return statement_at(node: child, start: next, wanted)
+    }
+    next += span
+  }
+  None
+}
+
+/// Whether `node` names a variable bound at a node from `from` up to `to`.
+fn names_local(node: Node, from, to: Int) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => if binder >= from && binder < to {
+        return true
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  children(node).any(child -> names_local(node: child, from, to))
+}
+
+/// The theorem that the condition of the `assert … by proof` at the node `node` of the function `key` holds: for every value of the function's parameters within their types' refinements and its `requires`, by the written proof. Only for a function of a module that changes no parameter, and an assert that names no variable of the body.
+pub fn assert_proven(
+  mut t: Translator,
+  key: Key,
+  node: Int,
+) -> Theorem ! ProofError {
+  outer := begin_reading(mut t)
+  result := assert_made(mut t, key, node)
+  end_reading(
+    mut t,
+    item: f"assert:{key_text(key)}:{node}",
+    outer,
+    made: result is Ok,
+  )
+  result
+}
+
+/// The definitions the kernel read to prove the assert at `node` of the function `key`.
+pub fn read_for_assert(t: Translator, key: Key, node: Int) -> []Key {
+  t.read_for.get(f"assert:{key_text(key)}:{node}") or []
+}
+
+fn assert_made(mut t: Translator, key: Key, node: Int) -> Theorem ! ProofError {
+  name := qualified(t, key)
+  home := match entry_of(index: t.index, key) {
+    Some(FunctionEntry { home: found }) => found,
+    _ => {
+      return unsupported("an `assert … by` outside a function with a body")
+    },
+  }
+  module := t.index.modules.get(module_text(home.module)) or {
+    return unsupported(f"`{name}`, whose module is not found,")
+  }
+  note_read(mut t, key: Key { module: home.module, id: home.top.id })
+  layouts := function_layouts(home.top)
+  layout := layouts.get(0) or {
+    return unsupported(f"`{name}`, which has no layout,")
+  }
+  match home.top.form {
+    Function { type_parameters, parameters, contracts, body, .. } => {
+      given := body or { return unsupported(f"`{name}`, which has no body,") }
+      if parameters.any(parameter -> parameter.mode == Mutable) {
+        return unsupported(
+          "an `assert … by` in a function that changes a parameter",
+        )
+      }
+      if layout.type_parameters.len() != type_parameters.len()
+        || layout.parameters.len() != parameters.len()
+        || layout.contracts.len() != contracts.len() {
+        return unsupported(
+          f"`{name}`, whose interface is not laid out one by one,",
+        )
+      }
+      found := statement_at(
+        node: ExpressionNode(given),
+        start: layout.body,
+        wanted: node,
+      ) or {
+        return unsupported("an `assert … by` that is not found in its function")
+      }
+      match found.0 {
+        Assert { condition, proof } => {
+          written := proof or {
+            return unsupported("an `assert` with no written proof")
+          }
+          if names_local(
+            node: ExpressionNode(condition),
+            from: layout.body,
+            to: found.1,
+          )
+            || names_local(
+              node: ExpressionNode(written),
+              from: layout.body,
+              to: found.1,
+            ) {
+            return unsupported(
+              "an `assert … by` that names a variable of the function's body: the kernel knows the parameters only, so far;",
+            )
+          }
+          mut frame := frame_of(
+            module,
+            path: home.module,
+            definition: home.top.id,
+          )
+          mut binders: [](String, NamedTerm) = []
+          for position in 0..type_parameters.len() {
+            index := layout.type_parameters[position]
+            parameter := local_name(frame, index)
+            mut frame.binders.insert(key: index, value: parameter)
+            mut binders.push((parameter, Name("Type")))
+            for bound in type_parameters[position].bounds {
+              given_ := dictionary(
+                mut t,
+                name: parameter,
+                bound,
+                with_laws: true,
+              )!
+              binders += given_
+            }
+          }
+          for position in 0..parameters.len() {
+            index := layout.parameters[position]
+            parameter := parameter_name(
+              frame,
+              parameter: parameters[position],
+              index,
+            )
+            mut frame.binders.insert(key: index, value: parameter)
+            domain := type_term(
+              mut t,
+              frame,
+              type_: parameters[position].type_,
+            )!
+            mut binders.push((parameter, domain))
+            refined := conjuncts_of(
+              refinements(
+                mut t,
+                f: frame,
+                type_: parameters[position].type_,
+                name: parameter,
+              )!,
+            )
+            for place in 0..refined.len() {
+              mut binders.push((f"{parameter}.refined{place}", refined[place]))
+            }
+          }
+          for position in 0..contracts.len() {
+            match contracts[position].form {
+              Requires { condition: required } => {
+                mut frame.next = layout.contracts[position]
+                one := proposition(mut t, f: mut frame, e: required)!
+                parts := conjuncts_of([one])
+                for place in 0..parts.len() {
+                  mut binders.push(
+                    (f"required.{position}.{place}", parts[place]),
+                  )
+                }
+              },
+              _ => {},
+            }
+          }
+          mut frame.next = found.1
+          statement := proposition(mut t, f: mut frame, e: condition)!
+          steps := proof_steps(mut t, f: mut frame, e: written)!
+          made := proven(
+            library: t.library,
+            name: f"{name}.assert{node}",
+            statement: for_all(binders, body: statement),
+            steps,
+          )!
+          mut t.library = made.0
+          made.1
+        },
+        _ => unsupported("an `assert … by` that is not found in its function"),
+      }
+    },
+    _ => unsupported(
+      "an `assert … by` in a method: only a function of a module is read, so far;",
+    ),
+  }
+}
+
+/// The kernel's verdict on the `assert … by proof` at `node` of the function `key`.
+pub fn prove_assert_with(mut t: Translator, key: Key, node: Int) -> Verdict {
+  match assert_proven(mut t, key, node) {
     Ok(theorem) => Proven {
       rung: Kernel,
       core: basis_of(theorem),
@@ -5195,5 +5188,234 @@ fn mentions(_term: NamedTerm, name: String) -> Bool {
       || parameters.any(parameter -> mentions(parameter, name))
       || arms.any(arm -> mentions(arm.body, name)),
     _ => false,
+  }
+}
+
+/// Records that the definition `key` is read for what is being translated now.
+/// Starts reading for one function, law or type: what was read so far, to give back to `end_reading`.
+/// Ends reading for `item`: what was read since `begin_reading` is kept as what `item` reads when it was made here (`made`), and what the item reads joins what was read before (`outer`). A type made with others of its group reads what they read.
+/// The definitions the kernel read to prove the law `key`: the law, and every function, type, trait, impl and law its statement and proof reach. Empty for a law not proven here.
+fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
+  text := key_text(key)
+  match t.functions.get(text) {
+    Some(name) => {
+      return name
+    },
+    None => {},
+  }
+  name := qualified(t, key)
+  if t.busy.contains(text) {
+    return unsupported(
+      f"`{name}`, which calls itself through another function,",
+    )
+  }
+  home := match entry_of(index: t.index, key) {
+    Some(FunctionEntry { home: found }) => found,
+    _ => {
+      return unsupported(f"`{name}`, which is no function with a body,")
+    },
+  }
+  module := t.index.modules.get(module_text(home.module)) or {
+    return unsupported(f"`{name}`, whose module is not found,")
+  }
+  note_read(mut t, key: Key { module: home.module, id: home.top.id })
+  layouts := function_layouts(home.top)
+  shapes := interfaces(home.top)
+  if home.method >= layouts.len() || home.method >= shapes.len() {
+    return unsupported(f"the method `{name}`")
+  }
+  layout := layouts[home.method]
+  shape := shapes[home.method]
+  parameters := shape.parameters
+  result := shape.result
+  body := shape.body
+  mut generics := shape.type_parameters
+  mut implemented: Expression? = None
+  match home.top.form {
+    Impl { type_parameters: outer, target, .. } => {
+      generics = outer + shape.type_parameters
+      implemented = Some(target)
+    },
+    Function { .. } => {},
+    _ => {
+      return unsupported(f"`{name}`, which is no function,")
+    },
+  }
+  if generics.len() != layout.type_parameters.len() {
+    return unsupported(
+      f"`{name}`, whose type parameters are not laid out one by one,",
+    )
+  }
+  match home.top.form {
+    _ => {
+      given := body or { return unsupported(f"`{name}`, which has no body,") }
+      mut frame := frame_of(module, path: home.module, definition: home.top.id)
+      mut binders: [](String, NamedTerm) = []
+      for position in 0..generics.len() {
+        index := layout.type_parameters[position]
+        parameter := local_name(frame, index)
+        mut frame.binders.insert(key: index, value: parameter)
+        mut binders.push((parameter, Name("Type")))
+        for bound in generics[position].bounds {
+          methods := dictionary(
+            mut t,
+            name: parameter,
+            bound,
+            with_laws: false,
+          )!
+          binders += methods
+        }
+      }
+      mut name_ := name
+      match implemented {
+        Some(target) => {
+          target_term := type_term(mut t, frame, type_: target)!
+          match target_term {
+            Name(target_name) => {
+              mut frame.self_name = target_name
+              name_ = f"{name}@{target_name}"
+            },
+            _ => {
+              return unsupported(
+                f"the method `{name}` of an impl for a type applied to others",
+              )
+            },
+          }
+        },
+        None => {},
+      }
+      mut plain: [](String, NamedTerm) = []
+      if layout.parameters.len() != parameters.len() {
+        return unsupported(
+          f"`{name}`, whose parameters are not laid out one by one,",
+        )
+      }
+      for position in 0..parameters.len() {
+        index := layout.parameters[position]
+        parameter := parameter_name(
+          frame,
+          parameter: parameters[position],
+          index,
+        )
+        mut frame.binders.insert(key: index, value: parameter)
+        domain := type_term(mut t, frame, type_: parameters[position].type_)!
+        mut plain.push((parameter, domain))
+      }
+      result_type := type_term(mut t, frame, type_: result)!
+      mut t.busy.push(text)
+      mut frame.next = layout.body
+      attempt := if calls(node: ExpressionNode(given), key: text) {
+        recursive_value(
+          mut t,
+          f: mut frame,
+          own: text,
+          parameter_nodes: layout.parameters,
+          parameters: plain,
+          result: result_type,
+          body: given,
+        )
+      } else {
+        value(mut t, f: mut frame, e: given)
+      }
+      _ := mut t.busy.pop()
+      translated := attempt!
+      mut used: [](String, NamedTerm) = []
+      mut taken: []Bool = []
+      for binder in binders {
+        keep := binder.1 == Name("Type") || mentions(translated, name: binder.0)
+        mut taken.push(keep)
+        if keep {
+          mut used.push(binder)
+        }
+      }
+      mut t.taken.insert(key: text, value: taken)
+      library := with_definition(
+        library: t.library,
+        name: name_,
+        statement: for_all(binders: used + plain, body: result_type),
+        value: function_of(binders: used + plain, body: translated),
+      )!
+      mut t.library = library
+      mut t.functions.insert(key: text, value: name_)
+      name_
+    },
+  }
+}
+
+fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
+  text := key_text(key)
+  match t.laws.get(text) {
+    Some(theorem) => {
+      return theorem
+    },
+    None => {},
+  }
+  name := qualified(t, key)
+  if t.busy.contains(text) {
+    return unsupported(
+      f"the law `{name}`, used in its own proof through another law,",
+    )
+  }
+  found := top_definition(t, key) or {
+    return unsupported(f"`{name}`, which is no law of a module,")
+  }
+  match found.1.form {
+    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
+      mut frame := frame_of(
+        module: found.0,
+        path: key.module,
+        definition: found.1.id,
+      )
+      mut binders: [](String, NamedTerm) = []
+      for type_parameter in type_parameters {
+        index := frame.next + size(TypeParameterNode(type_parameter)) - 1
+        parameter := local_name(frame, index)
+        mut frame.binders.insert(key: index, value: parameter)
+        mut binders.push((parameter, Name("Type")))
+        for bound in type_parameter.bounds {
+          given := dictionary(mut t, name: parameter, bound, with_laws: true)!
+          binders += given
+        }
+        mut frame.next = index + 1
+      }
+      plain := parameter_binders(mut t, f: mut frame, parameters)!
+      binders += plain
+      match required {
+        Some(condition) => {
+          one := proposition(mut t, f: mut frame, e: condition)!
+          parts := conjuncts_of([one])
+          for position in 0..parts.len() {
+            mut binders.push((
+              if position == 0 {
+                "required"
+              } else {
+                f"required.{position}"
+              },
+              parts[position],
+            ))
+          }
+        },
+        None => {},
+      }
+      statement := proposition(mut t, f: mut frame, e: held)!
+      mut frame.next += 1
+      mut frame.own = text
+      mut t.busy.push(text)
+      steps := match proof {
+        Some(written) => proof_steps(mut t, f: mut frame, e: written),
+        None => Ok([step_decide(4)]),
+      }
+      _ := mut t.busy.pop()
+      result := proven(
+        library: t.library,
+        name,
+        statement: for_all(binders, body: statement),
+        steps: steps!,
+      )!
+      mut t.library = result.0
+      mut t.laws.insert(key: text, value: result.1)
+      result.1
+    },
+    _ => unsupported(f"`{name}`, which is no law,"),
   }
 }
