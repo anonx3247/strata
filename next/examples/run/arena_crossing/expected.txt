@@ -1,0 +1,3 @@
+an outer variable changed inside: round 2999
+a value let go of inside: 31890
+a task's value awaited inside: 28890
