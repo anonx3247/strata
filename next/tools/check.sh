@@ -123,10 +123,14 @@ verdicts() {
 # example FOLDER: builds the program through LLVM, runs it with its
 # arguments, and compares what it prints and its exit code.
 example() {
-  local folder=$1 out="$1/.next/check" code arguments=()
+  local folder=$1 out="$1/.next/check" code arguments=() flags=()
   mkdir -p "$out"
   if [ -f "$folder/arguments.txt" ]; then
     while IFS= read -r line; do arguments+=("$line"); done < "$folder/arguments.txt"
+  fi
+  # build-flags.txt: flags the build is given, one a line (`--debug`)
+  if [ -f "$folder/build-flags.txt" ]; then
+    while IFS= read -r line; do flags+=("$line"); done < "$folder/build-flags.txt"
   fi
   # an example with a proven-calls.txt is verified first, so its build reads
   # its proofs: each name the file lists is then called through the entry
@@ -134,7 +138,7 @@ example() {
   if [ -f "$folder/proven-calls.txt" ]; then
     run 3000 300 "$next" verify "$folder" --core "$core" --std "$std" > "$out/verify.txt" 2>&1
   fi
-  run 4000 300 "$next" build "$folder" --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" || return 1
+  run 4000 300 "$next" build "$folder" ${flags[@]+"${flags[@]}"} --core "$core" --std "$std" --runtime "$runtime" -o "$out/program" || return 1
   if [ -f "$folder/proven-calls.txt" ]; then
     while IFS= read -r line; do
       if ! grep -F "$line#" "$out/program.ll" | grep -F 'call ' | grep -qF '$proven"'; then

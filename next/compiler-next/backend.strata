@@ -9,16 +9,17 @@ use count.counted_program
 use llvm_text.llvm_text
 use link.link
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0. Else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `debug` keeps the `dbg` statements. Else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
   left_out: Set[String],
   task_stack: Int = 0,
+  debug: Bool = false,
   cap disk: Files,
   cap process: Process,
 ) -> () ! []String {
-  lowered := match lower_program(packages, left_out) {
+  lowered := match lower_program(packages, left_out, debug) {
     Ok(found) => counted_program(found),
     Err(problems) => {
       mut messages: []String = []
