@@ -1030,21 +1030,17 @@ law occurs_check(
   index: Int,
   declared: Type,
 )
-  requires resolve(solver, declared: variable(index)) == variable(index)
+  requires resolve(solver, declared: TypeVariable { index })
+    == TypeVariable { index }
     && occurs(solver, index, declared)
-    && head(solver, world, declared) != variable(index)
+    && head(solver, world, declared) != TypeVariable { index }
   holds unified(
     solver,
     world,
     core,
-    left: variable(index),
+    left: TypeVariable { index },
     right: declared,
   ) is None
-
-/// The type variable numbered `index`.
-pub fn variable(_index: Int) -> Type {
-  TypeVariable { index: _index }
-}
 
 /// The expression naming core's `Type`: the one expression with no type.
 pub fn type_of_types(_core: CoreKeys) -> Expression {

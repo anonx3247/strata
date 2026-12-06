@@ -1381,6 +1381,47 @@ fn capability_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
   constant(b: mut f.builder, value: 0)
 }
 
+/// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
+fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
+  asked := match head_key(type_) {
+    Some(key) => key_text(key),
+    None => "",
+  }
+  files := match l.index.named.get("std:fs.Files") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  clock := match l.index.named.get("std:time.Clock") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  if asked == files {
+    _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
+    return capability_value(mut l, mut f, type_)
+  }
+  if asked == clock {
+    for candidate in l.index.impls.get(asked) or [] {
+      match head_key(candidate.target) {
+        Some(target) => {
+          if name_of(index: l.index, key: target) == "VirtualClock" {
+            for tag in tags_of(index: l.index, type_: candidate.target) {
+              _ := foreign_call(
+                mut l,
+                mut f,
+                symbol: "strata_time_virtual",
+                arguments: [],
+              )
+              return constant(b: mut f.builder, value: tag)
+            }
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  constant(b: mut f.builder, value: mock_tag())
+}
+
 /// `<` of a type as the routine of a function value: it takes the closure's block and the two values.
 fn lower_less_instance(
   mut l: Lowering,
@@ -2009,25 +2050,6 @@ fn check_refinement(
     ),
     None => {},
   }
-}
-
-/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
-fn check_tag(l: Lowering, check: String) -> String {
-  if l.located && l.function != "" {
-    " [" + check + "]"
-  } else {
-    ""
-  }
-}
-
-/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
-fn entry_tag(routine: String) -> String {
-  " [entry " + routine + "]"
-}
-
-/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
-fn call_site(function: String, node: Int, routine: String) -> String {
-  f"{function} call {node} {routine}"
 }
 
 /// Whether a type refines anything at its top.
@@ -3209,16 +3231,8 @@ fn lower_closure(
     Some(whole) => {
       slot := inner.result_slot
       value := word(b: mut inner.builder, operation: ReadSlot { slot })
-      wrap := core_routine(
-        mut l,
-        module: "task",
-        name: "succeeded",
-        arguments: [type_arguments(whole).get(0) or unknown_type()],
-      )
-      made := word(
-        b: mut inner.builder,
-        operation: CallNamed { function: wrap, arguments: [value] },
-      )
+      tag := core_tag(mut l, module: "types", name: "Ok")
+      made := make_block(mut l, f: mut inner, tag, values: [value])
       dead := new_block(mut inner.builder)
       end_block(
         b: mut inner.builder,
@@ -7624,32 +7638,6 @@ fn checks_on_entry(l: Lowering, interface: Interface) -> Bool {
     )
 }
 
-/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
-fn bound_before(f: Frame, binder, mark: Int) -> Bool {
-  mut position := 0
-  for node in f.bound {
-    if node == binder {
-      return position < mark
-    }
-    position += 1
-  }
-  true
-}
-
-/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
-fn scope_mark(f: Frame) -> Int {
-  mut found := -1
-  for region in f.regions {
-    match region {
-      ScopeRegion { bound, .. } => {
-        found = bound
-      },
-      _ => {},
-    }
-  }
-  found
-}
-
 /// The arguments of a call of a trait's method, at `home`: a place given for a `mut` parameter is passed as its address, read where the call is; the others as `lower_operands` keeps them.
 fn lower_method_arguments(
   mut l: Lowering,
@@ -7821,6 +7809,32 @@ fn method_subject(
   }
 }
 
+/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
+fn bound_before(f: Frame, binder, mark: Int) -> Bool {
+  mut position := 0
+  for node in f.bound {
+    if node == binder {
+      return position < mark
+    }
+    position += 1
+  }
+  true
+}
+
+/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
+fn scope_mark(f: Frame) -> Int {
+  mut found := -1
+  for region in f.regions {
+    match region {
+      ScopeRegion { bound, .. } => {
+        found = bound
+      },
+      _ => {},
+    }
+  }
+  found
+}
+
 /// A literal of type `Real`: core's `real_of_decimal` called with the digits' text and the power of ten.
 fn lower_real_literal(
   mut l: Lowering,
@@ -7840,6 +7854,25 @@ fn lower_real_literal(
     b: mut f.builder,
     operation: CallNamed { function: routine, arguments: [text, power] },
   )
+}
+
+/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
+fn check_tag(l: Lowering, check: String) -> String {
+  if l.located && l.function != "" {
+    " [" + check + "]"
+  } else {
+    ""
+  }
+}
+
+/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
+fn entry_tag(routine: String) -> String {
+  " [entry " + routine + "]"
+}
+
+/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
+fn call_site(function: String, node: Int, routine: String) -> String {
+  f"{function} call {node} {routine}"
 }
 
 /// The float type an expression has, by its name in core, when it has one.
@@ -7901,45 +7934,4 @@ fn lower_float_literal(
       constant(b: mut f.builder, value: 0)
     },
   }
-}
-
-/// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
-fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
-  asked := match head_key(type_) {
-    Some(key) => key_text(key),
-    None => "",
-  }
-  files := match l.index.named.get("std:fs.Files") {
-    Some(key) => key_text(key),
-    None => "none",
-  }
-  clock := match l.index.named.get("std:time.Clock") {
-    Some(key) => key_text(key),
-    None => "none",
-  }
-  if asked == files {
-    _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
-    return capability_value(mut l, mut f, type_)
-  }
-  if asked == clock {
-    for candidate in l.index.impls.get(asked) or [] {
-      match head_key(candidate.target) {
-        Some(target) => {
-          if name_of(index: l.index, key: target) == "VirtualClock" {
-            for tag in tags_of(index: l.index, type_: candidate.target) {
-              _ := foreign_call(
-                mut l,
-                mut f,
-                symbol: "strata_time_virtual",
-                arguments: [],
-              )
-              return constant(b: mut f.builder, value: tag)
-            }
-          }
-        },
-        None => {},
-      }
-    }
-  }
-  constant(b: mut f.builder, value: mock_tag())
 }
