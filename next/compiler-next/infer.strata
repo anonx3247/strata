@@ -617,10 +617,13 @@ fn meets(
       ),
       TypeFunction { .. } => false,
       _ => {
-        if implemented == state.core.equal.trait_
-          || implemented == state.core.display_text.trait_
-          || implemented == state.core.debug_text.trait_
-          || implemented == state.core.hash.trait_ {
+        if implemented == state.core.display_text.trait_
+          || implemented == state.core.debug_text.trait_ {
+          return true
+        }
+        if (implemented == state.core.equal.trait_
+          || implemented == state.core.hash.trait_)
+          && !holds_function(state, solver, declared: subject, seen: []) {
           return true
         }
         match subject {
@@ -1654,6 +1657,22 @@ fn named_type(
     mut nodes.push(typed.expression)
     mut arguments.push(typed.type_)
   }
+  if entry.key == state.core.dict || entry.key == state.core.set {
+    match arguments.get(0) {
+      Some(key_type) => {
+        if holds_function(
+          state,
+          solver: state.solver,
+          declared: key_type,
+          seen: [],
+        ) {
+          message_2 := f"a `{state.world.names.get(entry.key) or "?"}`'s keys are hashed, and `{show(state, declared: key_type)}` holds a function, which has no `Hash`"
+          report(mut state, position, message: message_2)
+        }
+      },
+      None => (),
+    }
+  }
   match state.world.types.get(entry.key) {
     Some(info) => {
       mut place := 0
@@ -1779,71 +1798,6 @@ pub fn infer(
       refuse_made_capability(mut state, typed, position: written.position)
       typed
     },
-  }
-}
-
-/// Reports a capability made where none may be (SPEC.md 6.9): a literal of a
-/// type that implements a capability, outside the methods of a capability's
-/// own type; and a list or a tuple that holds one.
-fn refuse_made_capability(mut state: State, typed: Typed, position: Int) {
-  match typed.expression.form {
-    ListLiteral { .. } => match top(state, declared: typed.type_) {
-      TypeNamed { arguments, .. } => if arguments.any(
-        argument -> is_capability(state, declared: argument),
-      ) {
-        report(
-          mut state,
-          position,
-          message: "a list can't hold a capability: one is held only in parameters and locals",
-        )
-      },
-      _ => (),
-    },
-    Tuple { .. } => match top(state, declared: typed.type_) {
-      TypeTuple { elements } => if elements.any(
-        element -> is_capability(state, declared: element),
-      ) {
-        report(
-          mut state,
-          position,
-          message: "a tuple can't hold a capability: several travel together as a record of capabilities",
-        )
-      },
-      _ => (),
-    },
-    Construct { named, .. } => refuse_literal_of_capability(
-      mut state,
-      named,
-      position,
-    ),
-    Global { key } => if state.world.members.contains(key) {
-      refuse_literal_of_capability(mut state, named: key, position)
-    },
-    _ => (),
-  }
-}
-
-/// Reports a literal of the type or member `named` when its type implements
-/// a capability and the code is not a method of a capability's own type.
-fn refuse_literal_of_capability(mut state: State, named: Key, position: Int) {
-  owner := match state.world.members.get(named) {
-    Some(member) => member.sum,
-    None => named,
-  }
-  if !is_capability(state, declared: TypeNamed { key: owner, arguments: [] }) {
-    return
-  }
-  inside := match state.self_type {
-    Some(own) => is_capability(state, declared: own),
-    None => false,
-  }
-  if !inside {
-    name := state.world.names.get(owner) or "this type"
-    report(
-      mut state,
-      position,
-      message: f"`{name}` is a capability, and a program makes none: one comes from a `cap` parameter, from a capability's method, or from a `mock` in a test",
-    )
   }
 }
 
@@ -5408,9 +5362,15 @@ fn operator_call(
   }
   if method.trait_ == state.core.equal.trait_ {
     second := declared.get(1) or first
-    if is_function(state, declared: first)
-      || is_function(state, declared: second) {
-      return refuse(mut state, position, message: "functions have no `==`")
+    if holds_function(state, solver: state.solver, declared: first, seen: [])
+      || holds_function(
+        state,
+        solver: state.solver,
+        declared: second,
+        seen: [],
+      ) {
+      message_4 := f"`==` compares no functions, and `{show(state, declared: first)}` holds one"
+      return refuse(mut state, position, message: message_4)
     }
     value_2 := state.world
     value_3 := state.core
@@ -5447,9 +5407,67 @@ fn operator_call(
   )
 }
 
-fn is_function(state: State, declared: Type) -> Bool {
-  match top(state, declared) {
+/// Whether a type's values hold a function, which has no structural `Eq` or `Hash` (SPEC.md 6.6): a function type, or a type with one in a field, an element, a member or a type argument. `seen` holds the named types being asked about: a type that holds itself is asked once.
+fn holds_function(
+  state: State,
+  solver: Solver,
+  declared: Type,
+  seen: []Key,
+) -> Bool {
+  match head(solver, world: state.world, declared) {
     TypeFunction { .. } => true,
+    TypeTuple { elements } => elements.any(
+      element -> holds_function(state, solver, declared: element, seen),
+    ),
+    TypeRecord { fields, .. } => fields.any(
+      field -> holds_function(state, solver, declared: field.type_, seen),
+    ),
+    TypeSum { members } => members.any(
+      member -> holds_function(state, solver, declared: member, seen),
+    ),
+    TypeNamed { key, arguments } => {
+      if seen.contains(key) {
+        return false
+      }
+      inner := seen + [key]
+      if arguments.any(
+        argument -> holds_function(
+          state,
+          solver,
+          declared: argument,
+          seen: inner,
+        ),
+      ) {
+        return true
+      }
+      parts := match state.world.types.get(key) {
+        Some(info) => match info.shape {
+          world.RecordShape { fields } => [field.type_ for field in fields],
+          TupleShape { elements } => elements,
+          SumShape { members } => members,
+          world.RefinementShape { base } => [base],
+          DistinctShape { underlying } => [underlying],
+          world.PrimitiveShape => [],
+        },
+        None => match state.world.members.get(key) {
+          Some(member) => match member.payload {
+            RecordPayload { fields } => [field.type_ for field in fields],
+            TuplePayload { elements } => elements,
+            WrapperPayload { inner: wrapped } => [wrapped],
+            AtomPayload => [],
+          },
+          None => [],
+        },
+      }
+      parts.any(
+        part -> holds_function(
+          state,
+          solver,
+          declared: substitute(declared: part, arguments),
+          seen: inner,
+        ),
+      )
+    },
     _ => false,
   }
 }
@@ -9496,33 +9514,6 @@ fn loop_closed(
   }
 }
 
-/// A frozen value can't be stored in a variable bound outside its `frozen` block (SPEC.md 10.4).
-fn frozen_stored_outside(
-  mut state: State,
-  target: LocalBinding,
-  value: WrittenExpression,
-) {
-  mut after_target := false
-  mut leaving: []String = []
-  for binding in state.locals {
-    if binding.binder == target.binder {
-      after_target = true
-    } else if after_target
-      && !binding.narrowing
-      && state.frozen_names.any(name -> name.binder == binding.binder)
-      && carries(written: value, name: binding.name) {
-      mut leaving.push(binding.name)
-    }
-  }
-  for name in leaving {
-    report(
-      mut state,
-      position: value.position,
-      message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be stored in `{target.name}`, made outside the block",
-    )
-  }
-}
-
 /// A task's handle can't be stored in a value made outside its scope (SPEC.md 9.1): a variable bound outside the innermost `scope` block that holds a `Task` is not changed inside it.
 fn stored_outside(mut state: State, position: Int, binding: LocalBinding) {
   if binding.scopes < state.scopes
@@ -9687,4 +9678,96 @@ fn ending_in_a_statement(body: WrittenExpression) -> WrittenExpression {
 
 fn spawns(written: WrittenExpression) -> Bool {
   written.form is WrittenSpawn { .. }
+}
+
+/// Reports a capability made where none may be (SPEC.md 6.9): a literal of a
+/// type that implements a capability, outside the methods of a capability's
+/// own type; and a list or a tuple that holds one.
+fn refuse_made_capability(mut state: State, typed: Typed, position: Int) {
+  match typed.expression.form {
+    ListLiteral { .. } => match top(state, declared: typed.type_) {
+      TypeNamed { arguments, .. } => if arguments.any(
+        argument -> is_capability(state, declared: argument),
+      ) {
+        report(
+          mut state,
+          position,
+          message: "a list can't hold a capability: one is held only in parameters and locals",
+        )
+      },
+      _ => (),
+    },
+    Tuple { .. } => match top(state, declared: typed.type_) {
+      TypeTuple { elements } => if elements.any(
+        element -> is_capability(state, declared: element),
+      ) {
+        report(
+          mut state,
+          position,
+          message: "a tuple can't hold a capability: several travel together as a record of capabilities",
+        )
+      },
+      _ => (),
+    },
+    Construct { named, .. } => refuse_literal_of_capability(
+      mut state,
+      named,
+      position,
+    ),
+    Global { key } => if state.world.members.contains(key) {
+      refuse_literal_of_capability(mut state, named: key, position)
+    },
+    _ => (),
+  }
+}
+
+/// Reports a literal of the type or member `named` when its type implements
+/// a capability and the code is not a method of a capability's own type.
+fn refuse_literal_of_capability(mut state: State, named: Key, position: Int) {
+  owner := match state.world.members.get(named) {
+    Some(member) => member.sum,
+    None => named,
+  }
+  if !is_capability(state, declared: TypeNamed { key: owner, arguments: [] }) {
+    return
+  }
+  inside := match state.self_type {
+    Some(own) => is_capability(state, declared: own),
+    None => false,
+  }
+  if !inside {
+    name := state.world.names.get(owner) or "this type"
+    report(
+      mut state,
+      position,
+      message: f"`{name}` is a capability, and a program makes none: one comes from a `cap` parameter, from a capability's method, or from a `mock` in a test",
+    )
+  }
+}
+
+/// A frozen value can't be stored in a variable bound outside its `frozen` block (SPEC.md 10.4).
+fn frozen_stored_outside(
+  mut state: State,
+  target: LocalBinding,
+  value: WrittenExpression,
+) {
+  mut after_target := false
+  mut leaving: []String = []
+  for binding in state.locals {
+    if binding.binder == target.binder {
+      after_target = true
+    } else if after_target
+      && !binding.narrowing
+      && state.frozen_names.any(name -> name.binder == binding.binder)
+      && carries(written: value, name: binding.name) {
+      mut leaving.push(binding.name)
+    }
+  }
+  for name in leaving {
+    report(
+      mut state,
+      position: value.position,
+      message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be stored in `{target.name}`, made outside the block",
+    )
+  }
 }
