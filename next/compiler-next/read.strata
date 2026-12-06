@@ -34,6 +34,7 @@ use tree.{
   TypeParameter,
 }
 use world.{
+  structural_id,
   World,
   Type,
   TypeNamed,
@@ -655,6 +656,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
       for field in fields {
         mut read.push(
           RecordField {
+            id: field.id,
             name: name_in(context, id: field.id),
             type_: stored_type(context, expression: field.type_)!,
           },
@@ -678,6 +680,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
         }
         mut read.push(
           FunctionParameter {
+            id: parameter.id or structural_id(name),
             name,
             type_: stored_type(context, expression: parameter.type_)!,
             mode: parameter.mode,
