@@ -70,7 +70,7 @@ pub type Index = {
   pub modules: Dict[String, Module],
   /// The impls of each trait, by the trait's key.
   pub impls: Dict[String, []ImplEntry],
-  /// The key of each named definition, member and inherent method: `core:types.True`, `core:collections.List.push`.
+  /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a trait's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
   pub named: Dict[String, Key],
   /// The name each key was declared with.
   pub names: Dict[String, String],
@@ -325,11 +325,9 @@ fn add_definition(
               key: key_text(method_key),
               value: method_name,
             )
-            if trait_ is None {
-              mut index.named.insert(
-                key: module_text(path) + "." + target_name + "." + method_name,
-                value: method_key,
-              )
+            method_path := module_text(path) + "." + target_name + "." + method_name
+            if trait_ is None || index.named.get(method_path) is None {
+              mut index.named.insert(key: method_path, value: method_key)
             }
             add_function(
               mut index,
