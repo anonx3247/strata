@@ -1,7 +1,8 @@
-fn point() -> { bvdp: s64 } {
-  { bvdp: 2 }
+fn point() -> s64 {
+  made := { bvdp: 2 }
+  made.bvdp
 }
 
 pub fn size() -> s64 {
-  point().bvdp
+  point()
 }

@@ -1,7 +1,9 @@
 // expect: `bvdp` and `vls` get the same structural id: rename one
-fn first() -> { vls: s64 } {
-  { vls: 1 }
+fn first() -> s64 {
+  point := { vls: 1 }
+  point.vls
 }
-fn second() -> { bvdp: s64 } {
-  { bvdp: 2 }
+fn second() -> s64 {
+  point := { bvdp: 2 }
+  point.bvdp
 }
