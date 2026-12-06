@@ -49,6 +49,25 @@ pub fn hash_of[T](_value: T) -> s64 {
   ?primitive
 }
 
+/// The structural order of two values of a type: -1, 0 or 1, and 0 only for values whose parts are all equal. The backend makes it from the values' type, beside `hash_of`.
+pub fn order_of[T](left, right: T) -> s64 {
+  ?primitive
+}
+
+extern c fn strata_int_order(left, right: s64) -> s64 where -1 <= it <= 1
+
+/// The order of two integers: -1, 0 or 1.
+pub fn runtime_int_order(left, right: s64) -> s64 {
+  strata_int_order(left, right)
+}
+
+extern c fn strata_word_order(left, right: s64) -> s64 where -1 <= it <= 1
+
+/// The order of two plain words: -1, 0 or 1.
+pub fn runtime_word_order(left, right: s64) -> s64 {
+  strata_word_order(left, right)
+}
+
 extern c fn strata_hash_mix(hash, word: s64) -> s64 where it >= 0
 
 /// A hash and one more word, mixed into a hash.

@@ -74,6 +74,7 @@
 //   word strata_arena_begin(void)     what the running task makes from here goes to a heap of its own
 //   word strata_arena_copy(arena, value, copy)   the value copied to the heap around the arena, held by the caller
 //   word strata_arena_end(arena)      frees the arena's heap
+//   word strata_frozen_copy(region, value, copy)   the value copied out of a frozen region, held by the caller
 //   word strata_freeze(value, copy)   copies the value once into a frozen region: the region
 //   word strata_frozen_value(region)  the frozen value: never counted, read by any task
 //   word strata_frozen_end(region)    frees the region
@@ -372,6 +373,7 @@ struct Scope {
   Task *tasks;
   int64_t live;
   Task *waiter;
+  Heap *heap;  // the heap its task allocated in when it began: where its tasks' values go
   int race, arms, winner, deadline_arm;
   int64_t deadline;
   // the blocks it shares with its tasks (10.5), each with the count it had and has: only the scope's own task reads or changes these
@@ -1333,7 +1335,7 @@ word strata_copy_start(word value) {
   n->copy_answer = value;
   if (!is_block(value)) return 0;
   word *block = (word *)value;
-  if (block[-1] == IMMORTAL) return 0;
+  if (block[-1] == IMMORTAL && !(n->copy_thaw && (block[-2] & FROZEN))) return 0;
   if (n->sharing) {
     // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
     if (block[-1] == SHARED) return 0;
@@ -1342,7 +1344,7 @@ word strata_copy_start(word value) {
     block[-1] = SHARED;
     return value;
   }
-  if (block[-1] <= 0 && block[-1] != SHARED) freed_block_used(value);
+  if (block[-1] <= 0 && block[-1] != SHARED && block[-1] != IMMORTAL) freed_block_used(value);
   Memo *memo = n->copy_memo;
   if (memo && memo->room) {
     size_t slot = memo_slot(memo, value);
@@ -1363,7 +1365,7 @@ word strata_copy_start(word value) {
   else message->first = links;
   message->last = links;
   word *copy = whole + 4;
-  copy[-2] = (word)size | APART;
+  copy[-2] = (word)size | APART | (n->copy_frozen ? FROZEN : 0);
   copy[-1] = n->copy_frozen ? IMMORTAL : 1;
   memcpy(copy, block, size * 8);
   message->blocks++;
@@ -1386,12 +1388,14 @@ word strata_move_leaf(word value) {
   if (!is_block(value) || n->copy_frozen || poisoning || listing_leaks) return strata_copy_leaf(value);
   word *block = (word *)value;
   if (!(block[-2] & APART) || block[-1] != 1) return strata_copy_leaf(value);
+  Heap *heap = heap_of(block[-2]);
+  if (!heap || heap->live_blocks == 0) return strata_copy_leaf(value);
   size_t size = (size_t)(block[-2] & SIZE_MASK);
   Links *links = (Links *)(block - 4);
   links->before->after = links->after;
   links->after->before = links->before;
-  n->heap->live_blocks--;
-  n->heap->live_words -= size + 2;
+  heap->live_blocks--;
+  heap->live_words -= size + 2;
   Message *message = n->copy_to;
   links->before = message->last;
   links->after = NULL;
@@ -1437,6 +1441,10 @@ static word adopt(Message *message) {
   Now *n = now();
   Heap *heap = n->heap;
   if (message->first) {
+    for (Links *links = message->first; links; links = links->after) {
+      word *block = (word *)links + 4;
+      block[-2] = (block[-2] & ~((word)0xFF << DEPTH_SHIFT)) | ((word)heap->depth << DEPTH_SHIFT);
+    }
     Links *list = &heap->apart;
     message->first->before = list->before;
     list->before->after = message->first;
@@ -1894,6 +1902,7 @@ static Scope *scope_new(int race) {
   Task *me = me_now();
   Scope *scope = calloc(1, sizeof *scope);
   scope->owner = me;
+  scope->heap = now()->heap;
   scope->outer = me->scopes;
   scope->race = race;
   scope->winner = -1;
@@ -1986,9 +1995,9 @@ static void task_end(Task *me, int outcome) __attribute__((noreturn));
 static void task_end(Task *me, int outcome) {
   Now *n = now();
   Outside *outside = me->outside;
-  strata_drop(outside->last_error);
-  strata_drop(outside->run_output);
-  strata_drop(outside->run_errors);
+  free(outside->last_error.bytes);
+  free(outside->run_output.bytes);
+  free(outside->run_errors.bytes);
   for (size_t at = 0; at < outside->run_count; at++) free(outside->run_arguments[at]);
   free(outside->run_arguments);
   free(outside->run_folder);
@@ -2211,6 +2220,10 @@ word strata_task_await(word given) {
   }
   pthread_mutex_unlock(&run.lock);
   if (task->taken) return task->value;
+  // the task's record holds the value until its scope ends: it goes to the scope's heap, not to an arena opened since
+  Now *n = now();
+  Heap *running = n->heap;
+  if (task->scope && task->scope->owner == me && task->scope->heap) n->heap = task->scope->heap;
   if (task->outcome == ENDED_WELL) {
     task->value = adopt(&task->result);
   } else if (task->outcome == PANICKED && task->on_panic) {
@@ -2221,10 +2234,12 @@ word strata_task_await(word given) {
     strata_drop(message_text);
     strata_drop(trace_text);
   } else {
+    n->heap = running;
     // a task that was stopped has no value: the task that waited for it is being stopped too
     if (cancelled(me)) task_stop(me);
     fail("`await` of a task that was cancelled");
   }
+  n->heap = running;
   task->taken = 1;
   return task->value;
 }
@@ -2478,6 +2493,17 @@ word strata_freeze(word value, word copy) {
 }
 
 word strata_frozen_value(word given) { return ((Region *)given)->message.root; }
+
+// A value that leaves a `frozen` block (10.4), copied with the region's blocks it holds, into the running heap: held by the caller.
+word strata_frozen_copy(word given, word value, word copy) {
+  (void)given;
+  if (!copy) return value;
+  Now *n = now();
+  n->copy_thaw = 1;
+  Message message = message_of(value, copy, "the end of a `frozen` block");
+  n->copy_thaw = 0;
+  return adopt(&message);
+}
 
 word strata_frozen_end(word given) {
   Task *me = me_now();

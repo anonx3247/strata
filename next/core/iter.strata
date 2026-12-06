@@ -80,11 +80,8 @@ impl[T] Iterator[T] for Taken[T] {
   }
 }
 
-/// An iterator that ends (SPEC.md 12.7).
-pub trait FiniteIterator[T]: Iterator[T] {
-  /// The number of values left.
-  fn len(self) -> Natural
-}
+/// An iterator that ends: a `for` over one is known to end (SPEC.md 12.7).
+pub trait FiniteIterator[T]: Iterator[T] + Finite {}
 
 /// An iterator's values after the first ones.
 pub type Dropped[T] = { source: Iterator[T], left: Int }
@@ -264,3 +261,9 @@ impl[K, V] Gathered[(K, V)] for Dict[K, V]
 impl[T] Gathered[T] for Range[T]
 
 impl[T] Gathered[T] for RangeInclusive[T]
+
+/// A collection that holds a known number of values (SPEC.md 12.7).
+pub trait Finite {
+  /// The number of values.
+  fn len(self) -> Natural
+}
