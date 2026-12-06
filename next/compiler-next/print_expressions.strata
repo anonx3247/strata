@@ -1159,9 +1159,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
   }
 }
 
-/// A string literal: raw when the reader asks and it can be, else plain.
+/// A string literal: raw when it can be and holds a backslash (SPEC.md 1.6), else plain.
 fn string_form(site: Site, value: String) -> String {
-  if site.settings.raw_strings && can_be_raw(value) {
+  if can_be_raw(value) {
     "r\"" + value + "\""
   } else {
     render_string(value)
