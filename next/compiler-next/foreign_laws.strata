@@ -1,0 +1,100 @@
+//! The checked laws of foreign code (SPEC.md 11.2, 11.4), stated over what the compiler is still to build for it: notes, handles and `CString`. Each function not built is a hole.
+
+use tree.{Definition, Expression, Key}
+use program.Package
+
+/// The signature a library declares for a symbol, as text.
+pub fn declared_signature(library, symbol: String) -> String {
+  ?declared_signature
+}
+
+/// Whether a note's extern replaces a library's declaration.
+pub fn replaces(note: Definition, library: String) -> Bool {
+  ?replaces
+}
+
+/// The signature an extern gives the foreign function, as text.
+pub fn foreign_signature(_note: Definition) -> String {
+  ?foreign_signature
+}
+
+/// The foreign symbol an extern names.
+pub fn symbol(_note: Definition) -> String {
+  ?symbol
+}
+
+/// SPEC.md 11.4 `notes_agree`: a note's extern agrees with the library's declaration it replaces.
+law notes_agree(note: Definition, library: String)
+  requires replaces(note, library)
+  holds foreign_signature(note)
+    == declared_signature(library, symbol: symbol(note))
+
+/// Whether a run of `verify` on these packages runs a definition.
+pub fn verify_runs(packages: []Package, function: Key) -> Bool {
+  ?verify_runs
+}
+
+/// Whether a key names an extern, and whether that extern is `pure`.
+pub fn extern_purity(packages: []Package, function: Key) -> Bool? {
+  ?extern_purity
+}
+
+/// SPEC.md 11.4 `fuzz_only_pure`: `verify` runs no extern that isn't pure.
+law fuzz_only_pure(packages: []Package, function: Key)
+  requires verify_runs(packages, function)
+    && extern_purity(packages, function) is Some(_)
+  holds extern_purity(packages, function) == Some(true)
+
+/// Whether a type is a foreign object's handle.
+pub fn is_foreign_handle(_declared: Expression) -> Bool {
+  ?is_foreign_handle
+}
+
+/// The type of the node at an index of a definition.
+pub fn type_at(definition: Definition, node: Int) -> Expression {
+  ?type_at
+}
+
+/// Whether the node at an index holds its value only where a capability may be held (SPEC.md 6.9).
+pub fn holds_capability_only(definition: Definition, node: Int) -> Bool {
+  ?holds_capability_only
+}
+
+/// SPEC.md 11.4 `handles_are_capabilities`: a foreign object's handle is held only where a capability may be.
+law handles_are_capabilities(definition: Definition, node: Int)
+  requires is_foreign_handle(type_at(definition, node))
+  holds holds_capability_only(definition, node)
+
+/// Whether the call at a node passes its argument at a place as a `CString`.
+pub fn passes_cstring(definition: Definition, call, argument: Int) -> Bool {
+  ?passes_cstring
+}
+
+/// Whether the obligation that an argument holds no NUL byte is proven.
+pub fn no_nul_proven(definition: Definition, call, argument: Int) -> Bool {
+  ?no_nul_proven
+}
+
+/// SPEC.md 11.4 `cstrings_hold_no_nul`: a `CString` argument holds no NUL.
+law cstrings_hold_no_nul(definition: Definition, call, argument: Int)
+  requires passes_cstring(definition, call, argument)
+  holds no_nul_proven(definition, call, argument)
+
+/// SQLite's version as text: `sqlite3_libversion`, when std binds SQLite.
+pub fn sqlite3_libversion() -> String {
+  ?sqlite3_libversion
+}
+
+/// SQLite's version as a number: `sqlite3_libversion_number`.
+pub fn sqlite3_libversion_number() -> Int {
+  ?sqlite3_libversion_number
+}
+
+/// The number of a version's text: `3.45.1` is 3045001.
+pub fn version_number(_text: String) -> Int {
+  ?version_number
+}
+
+/// SPEC.md 11.2 `versions_agree`: the version as text and as a number agree.
+law versions_agree()
+  holds version_number(sqlite3_libversion()) == sqlite3_libversion_number()
