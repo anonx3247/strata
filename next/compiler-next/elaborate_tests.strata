@@ -17,7 +17,7 @@ use program.{
 }
 use elaborate.{elaborate_package, unused_members}
 use dump.lines_of
-use purity.pure_functions
+use purity.{pure_functions, callers_of}
 use laws.violations
 use walk.{
   Node,
@@ -1250,4 +1250,42 @@ integration test purity_follows_the_stored_calls_spec_md_6_9(cap disk: Files) {
     }
   }
   assert names.sorted() == ["double", "quadruple", "root"]
+}
+
+/// only the loader reads module text: the functions of `store` that read a
+/// package's module files are called from `store` and `current` alone
+integration test only_the_loader_reads_module_text(cap disk: Files) {
+  core := stored_core(cap disk) except panic("core does not elaborate")
+  std := stored_std(core, cap disk) except panic("std does not elaborate")
+  compiler := load_package(
+    folder: ".",
+    name: None,
+    dependencies: [core, std],
+    cap disk,
+  ) except lines {
+    panic("the compiler does not load:\n" + join(parts: lines, separator: "\n"))
+  }
+  packages := [core, std, compiler.package]
+  loader := [["store"], ["current"]]
+  mut readers: []tree.Key = []
+  mut outside: []String = []
+  for member in compiler.package.modules {
+    if member.path.path == ["store"] {
+      for definition in member.module.definitions {
+        name := member.module.names.get(definition.id) or ""
+        if name == "read_files" || name == "read_module_file" {
+          mut readers.push(tree.Key { module: member.path, id: definition.id })
+        }
+      }
+    }
+  }
+  assert readers.len() == 2
+  for reader in readers {
+    for caller in callers_of(packages, key: reader) {
+      if !loader.contains(caller.module.path) {
+        mut outside.push(join(parts: caller.module.path, separator: "."))
+      }
+    }
+  }
+  assert outside == []
 }
