@@ -23,6 +23,7 @@ use store.{
   cache_file,
   write_texts,
   digest_of,
+  own_cache,
 }
 use loading.{Loaded, load_files, folder_among}
 use conflicts.{conflicts_in, conflict_lines}
@@ -209,6 +210,7 @@ pub fn fresh_module(
   path: ModulePath,
   cap disk: Files,
 ) -> ModuleFile? {
+  own_cache(folder, cap disk) except { return None }
   file := module_file(folder, path, cap disk)
   read := read_module_file(root: folder, file, path, cap disk) except {
     return None
