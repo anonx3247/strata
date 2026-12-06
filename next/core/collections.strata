@@ -147,7 +147,7 @@ fn start_of(hash, room: s64) -> s64 {
 let slack: s64 = 32
 
 /// Whether the key at a place comes before a key in a dict's order: by hash, and keys of one hash by their structural order.
-fn comes_before[T](hashes: []s64, keys: []T, place: s64, hash: s64, key: T) -> Bool {
+fn comes_before[T](hashes: []s64, keys: []T, place, hash: s64, key: T) -> Bool {
   held := hash_at(hashes, at: place)
   if held != hash {
     return held < hash
@@ -155,7 +155,7 @@ fn comes_before[T](hashes: []s64, keys: []T, place: s64, hash: s64, key: T) -> B
   other: T = value_of(
     runtime_load(address: word_of(keys.buffer), offset: place + header_words),
   )
-  order_of(left: other, right: key) < 0
+  order_of(left: other, right: key) is Less
 }
 
 /// Puts the place `index` of a key in a table of places, where the key comes in the dict's order: the places after it in its run of slots move up by one. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1. False when the run reaches the end of the table, which is then left as it was.
@@ -236,7 +236,7 @@ fn table_of[T](
         filled = false
       }
     }
-    size = size * 2
+    size *= 2
   }
   table
 }
@@ -310,9 +310,7 @@ fn in_table_order[T](slots: Buffer[s64], items: []T) -> []T {
     held := runtime_load(address: table, offset: at + header_words)
     if held != 0 {
       mut made.push(
-        value_of(
-          runtime_load(address: word_of(items.buffer), offset: held + 1),
-        ),
+        value_of(runtime_load(address: word_of(items.buffer), offset: held + 1)),
       )
     }
     at += 1
@@ -730,7 +728,7 @@ impl[K, V] Dict[K, V] {
       mut self.hashes.push(hash)
       mut self.held_keys.push(key)
       mut self.held_values.push(value)
-      if !(has_room(self.table)
+      if !(has_room(table: self.table)
         && fill_slot(
           slots: self.table,
           hashes: self.hashes,
@@ -740,7 +738,7 @@ impl[K, V] Dict[K, V] {
         mut self.table = table_of(
           hashes: self.hashes,
           keys: self.held_keys,
-          room: room_for(index + 1),
+          room: room_for(count: index + 1),
         )
       }
     }
@@ -764,7 +762,7 @@ impl[K, V] Dict[K, V] {
         hashes,
         held_keys: keys,
         held_values: values,
-        table: table_of(hashes, keys, room: room_for(keys.length)),
+        table: table_of(hashes, keys, room: room_for(count: keys.length)),
       }
     }
   }
@@ -815,7 +813,7 @@ impl[T] Set[T] {
       index := self.items.length
       mut self.hashes.push(spread_hash(_item))
       mut self.items.push(_item)
-      if !(has_room(self.table)
+      if !(has_room(table: self.table)
         && fill_slot(
           slots: self.table,
           hashes: self.hashes,
@@ -825,7 +823,7 @@ impl[T] Set[T] {
         mut self.table = table_of(
           hashes: self.hashes,
           keys: self.items,
-          room: room_for(index + 1),
+          room: room_for(count: index + 1),
         )
       }
     }
