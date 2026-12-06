@@ -3228,10 +3228,7 @@ fn member_value(
       mut l.next = next
       finish_frame(mut l, f: mut inner, value: built)
       return_frame(mut l, f: mut inner)
-      address := word(
-        b: mut f.builder,
-        operation: FunctionAddress(name),
-      )
+      address := word(b: mut f.builder, operation: FunctionAddress(name))
       none := constant(b: mut f.builder, value: 0)
       make_block(mut l, mut f, tag: 0, values: [address, none, none])
     },
@@ -4103,7 +4100,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
       handle := spawn_task(
         mut l,
         mut f,
-        scope_: Some(race_slot),
+        scope_: race_slot,
         closure,
         result: whole,
         is_supervised: arm.supervised_,
