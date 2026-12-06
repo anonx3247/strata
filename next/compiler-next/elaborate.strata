@@ -70,6 +70,7 @@ use world.{
   SumShape,
   flattened_members,
   ImplInfo,
+  MethodName,
   substitute,
   no_key,
   RecordShape,
@@ -1785,7 +1786,11 @@ fn reaches(
 }
 
 /// A type's own method and a trait's method of one name (SPEC.md 6.7): an error where the second of the two impls is declared.
-fn method_name_clashes(world: World, core: CoreKeys, works: []Work) -> []Problem {
+fn method_name_clashes(
+  world: World,
+  core: CoreKeys,
+  works: []Work,
+) -> []Problem {
   mut problems: []Problem = []
   mut first := 0
   for left in world.impls {
@@ -1793,7 +1798,14 @@ fn method_name_clashes(world: World, core: CoreKeys, works: []Work) -> []Problem
     for right in world.impls {
       if first != second
         && left.trait_ is None
-        && works_hold(works, path: (if first < second { right } else { left }).module) {
+        && works_hold(
+          works,
+          path: if first < second {
+            right
+          } else {
+            left
+          }.module,
+        ) {
         match right.trait_ {
           Some(trait_key) => {
             given: []MethodName = match world.traits.get(trait_key) {
@@ -1803,7 +1815,11 @@ fn method_name_clashes(world: World, core: CoreKeys, works: []Work) -> []Problem
             for own in left.methods {
               if given.any(method -> method.name == own.name)
                 && targets_unify(world, core, left, right) {
-                later := if first < second { right } else { left }
+                later := if first < second {
+                  right
+                } else {
+                  left
+                }
                 trait_name := implemented_name(world, implementation: right)
                 mut problems.push(
                   Problem {
@@ -1830,7 +1846,7 @@ fn method_name_clashes(world: World, core: CoreKeys, works: []Work) -> []Problem
 }
 
 /// Whether two impls' targets can be one type, their type parameters free.
-fn targets_unify(world: World, core: CoreKeys, left: ImplInfo, right: ImplInfo) -> Bool {
+fn targets_unify(world: World, core: CoreKeys, left, right: ImplInfo) -> Bool {
   mut solver := types.empty_solver()
   mut left_arguments: []Type = []
   mut count := 0
