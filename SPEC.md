@@ -99,7 +99,7 @@ The groups are only for reading; every keyword is reserved alike, `arena` and `f
 
 The proof steps are section 8.4's.
 
-The names of built-in types and core's collections (`Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`, `Option`, `Result`, `s1` … `s128`, `u1` … `u128`, `usize`, `isize`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these. So `Set { a, b }` and `Dict { k: v }` are always the collections' literals, never a record of a type of that name.
+The names of built-in types and core's collections (`Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`, `Option`, `Result`, `s1` … `s128`, `u1` … `u128`, `usize`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these. So `Set { a, b }` and `Dict { k: v }` are always the collections' literals, never a record of a type of that name.
 
 ### 1.4 Holes
 
@@ -1643,7 +1643,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | functions, methods, parameters, value parameters (`n: u64`), fields, locals, globals, tests, modules, packages | `snake_case`: `[a-z_][a-z0-9_]*` | `total`, `_x`, `unit_price` |
 | constants (`let`) | `CAPITAL_SNAKE_CASE`: `[A-Z][A-Z0-9_]*` | `PI`, `MAX_TABS`, `CRC_TABLE` |
 
-- Core's machine types (`s1` … `s128`, `u1` … `u128`, `usize`, `isize`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
+- Core's machine types (`s1` … `s128`, `u1` … `u128`, `usize`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
 - A leading `_` is allowed only on a function's or method's parameter, and makes it positional (section 2.6). `edit` refuses it on any other name: a field, a local, a definition.
 - A trailing `_` escapes a keyword and means nothing else: a field, a parameter or a foreign name that would be `type` is `type_`. A parameter named `type_` is passed by name, `f(type_: t)`; only a leading `_` makes one positional.
 - A test is named like a function, in `snake_case`; its sentence is its `///` doc (section 2.3). The lab's tests, named by sentences, are renamed by script.
@@ -1703,7 +1703,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 
 | type | written | values |
 |---|---|---|
-| core's built-in types | `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `usize`, `isize`, `f16`, `f32`, `f64`, `bf16`, `Int`, `Natural`, `Real`, `List[T]`, `Dict[K, V]`, `Set[T]`, `Option[T]`, `Result[T, E]` | section 12 |
+| core's built-in types | `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `usize`, `f16`, `f32`, `f64`, `bf16`, `Int`, `Natural`, `Real`, `List[T]`, `Dict[K, V]`, `Set[T]`, `Option[T]`, `Result[T, E]` | section 12 |
 | a nominal record | `type Point = { x: f64, y: f64 }` | `Point { x: 1.0, y: 2.0 }` |
 | a structural record | `{ x: f64, y: f64 }` | `{ x: 1.0, y: 2.0 }` |
 | an open record | `{ x: f64, .. }` | any record with at least a field `x: f64` |
@@ -1825,7 +1825,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 - A function or type has type parameters, each with bounds: contracts, a kind (`T: Record`, section 12), or a sum. A record type is never a bound, open or not: `edit` refuses `T: { x: f64, .. }`; a parameter of the open record type takes any record with that field. A value parameter is a type parameter that takes a value.
 - **Value parameters** (user, 2026-12-07). A type's arguments are known while compiling, always: a type never depends on a value known only while running.
   - A value parameter is named in `snake_case` and declared with its type, `n: u64`, so the case alone tells a value from a type: in `Array[T, n + m]`, `n + m` is arithmetic, never a bound. Type parameters stay `UpperCamel`.
-  - Its type is a machine integer (`s8` … `u64`, `usize`, `isize`), an atom sum (`type Layout = RowMajor | ColumnMajor`), or a tuple of machine integers. No `Bool`: an atom names what the value means, since arguments are written without their parameter names (`Matrix[f64, 3, 3, ColumnMajor]`, not `Matrix[f64, 3, 3, false]`). No `Int`, `String`, list, record or function: two applications are the same type when their arguments are equal, and that must be cheap and total.
+  - Its type is a machine integer (`s8` … `u64`, `usize`), an atom sum (`type Layout = RowMajor | ColumnMajor`), or a tuple of machine integers. No `Bool`: an atom names what the value means, since arguments are written without their parameter names (`Matrix[f64, 3, 3, ColumnMajor]`, not `Matrix[f64, 3, 3, false]`). No `Int`, `String`, list, record or function: two applications are the same type when their arguments are equal, and that must be cheap and total.
   - A value parameter may have a default, written last: `type Matrix[S: MachineScalar, rows: usize, columns: usize, layout: Layout = RowMajor]`.
   - **Tuples of any length** as parameters: `Tuple[T, ..]`, `T` repeated any number of times, is allowed only as a value parameter's type, since each use fixes its length: `type Tensor[S: MachineScalar, shape: Tuple[usize, ..]]`, used as `Tensor[f32, (2, 3, 4)]`. Its length is `shape.len`, known while compiling, so the rank isn't a second parameter.
   - In a generic signature, arithmetic over value parameters is written in the type: `fn concat[T, n: usize, m: usize](a: [n]T, b: [m]T) -> [n + m]T`. Each use has concrete values, so the arithmetic is computed there.
@@ -1974,7 +1974,7 @@ Evaluation is strict, and goes left to right in the order the text is written:
 
 ### 7.3 Numbers
 
-- **Machine integers** (`s1` … `s128`, `u1` … `u128`, `usize`, `isize`) hold their range exactly. `usize` and `isize` are the target's word size: `u64` and `s64` on a 64-bit target, `u32` and `s32` on a 32-bit one, as distinct types. An arithmetic operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12).
+- **Machine integers** (`s1` … `s128`, `u1` … `u128`, `usize`) hold their range exactly. `usize` is the target's word size, `u64` on a 64-bit target and `u32` on a 32-bit one, as a distinct type, for sizes, lengths and indexes. There is no signed word type: a difference of offsets is an `s64`. An arithmetic operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12).
 - **Bit operations** (`&`, `|`, `^`, `<<`, `>>`) never panic. A shift drops the bits shifted out; a shift by the width or more gives 0, or, for `>>` on a signed number, all sign bits. Rotations are named methods (`rotate_left`, `rotate_right`).
 - **`Int`** is an integer of any size; `Natural` is its refinement `Int where it >= 0` (section 12.2), so `n - 1` with `n: Natural` is an `Int`, and giving it to a `Natural` is an obligation. **`Real`** holds exact rationals.
 - **Division.** `/` and `%` on integers are Euclidean: `a == b * (a / b) + a % b` and `0 <= a % b < |b|`, so `-7 / 2 == -4` and `-7 % 2 == 1`. Division by zero panics.
@@ -3204,7 +3204,7 @@ contract Hash: Eq {
 - `Ptr`, a pointer C made; a handle type is `distinct type H = Ptr` (section 11.1).
 - `CString` is `String where !it.contains("\0")`.
 - `Packed[T: Machine]`, with views (section 6.1).
-- **Number sums** (user, 2026-12-07), bounds read as one member each (section 6.7): `MachineScalar` is the machine integers and floats (`s1` … `s128`, `u1` … `u128`, `usize`, `isize`, `usize`, `isize`, `f16`, `f32`, `f64`, `bf16`); `Scalar` is `MachineScalar | Int | Real`; `Machine` is `MachineScalar | Bool`, what `Packed` and C take.
+- **Number sums** (user, 2026-12-07), bounds read as one member each (section 6.7): `MachineScalar` is the machine integers and floats (`s1` … `s128`, `u1` … `u128`, `usize`, `usize`, `f16`, `f32`, `f64`, `bf16`); `Scalar` is `MachineScalar | Int | Real`; `Machine` is `MachineScalar | Bool`, what `Packed` and C take.
 - `ForeignError = { code: s32, message: String }`, the error of an extern that returns `Result[T, ForeignError]`.
 
 ### 12.12 The runtime module
