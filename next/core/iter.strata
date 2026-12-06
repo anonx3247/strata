@@ -60,7 +60,7 @@ impl[T] Finite for Listed[T] {
   }
 }
 
-impl[T] FiniteIterator[T] for Listed[T] {}
+impl[T] FiniteIterator[T] for Listed[T]
 
 impl[T] Iterable[T] for Range[T] {
   fn iter(self) -> Iterator[T] {

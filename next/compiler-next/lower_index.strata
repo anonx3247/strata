@@ -325,7 +325,11 @@ fn add_definition(
               key: key_text(method_key),
               value: method_name,
             )
-            method_path := module_text(path) + "." + target_name + "." + method_name
+            method_path := module_text(path)
+              + "."
+              + target_name
+              + "."
+              + method_name
             if trait_ is None || index.named.get(method_path) is None {
               mut index.named.insert(key: method_path, value: method_key)
             }
