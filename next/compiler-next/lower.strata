@@ -268,6 +268,8 @@ type InstanceKind =
   | RefinementInstance
   /// The structural hash of the type `subject`.
   | HashInstance { subject: Expression }
+  /// The structural order of the type `subject`.
+  | OrderInstance { subject: Expression }
   /// The structural text of the type `subject`.
   | TextInstance { subject: Expression, debug: Bool }
   /// `<` of the type `subject` as a function value's routine.
@@ -5173,6 +5175,14 @@ fn lower_call(
             copy_address(mut l, mut f, kind)
           } else if name == "hash_of" {
             hash_value(mut l, mut f, given: subject, value: values.get(0) or 0)
+          } else if name == "order_of" {
+            order_value(
+              mut l,
+              mut f,
+              given: subject,
+              left: values.get(0) or 0,
+              right: values.get(1) or 0,
+            )
           } else if name == "same_value" {
             equal_values(
               mut l,
@@ -6862,6 +6872,269 @@ fn compare_payload(mut l: Lowering, mut f: Frame, payload: Expression) {
   }
 }
 
+/// The structural order of two values of a type, a plain word: -1, 0 or 1, and 0 only for values whose parts are all equal.
+fn order_value(
+  mut l: Lowering,
+  mut f: Frame,
+  given: Expression,
+  left, right: Int,
+) -> Int {
+  type_ := without_names(index: l.index, type_: given)
+  if is_core(l, type_, module: "text", name: "String") {
+    return foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_text_compare",
+      arguments: [left, right],
+    )
+  }
+  integer := match head_key(type_) {
+    Some(key) => key.module.package == "core"
+      && integer_kind(name_of(index: l.index, key)) is Some,
+    None => false,
+  }
+  if integer {
+    return foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_word_order",
+      arguments: [left, right],
+    )
+  }
+  if is_core(l, type_, module: "numbers", name: "Int") {
+    return foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_int_order",
+      arguments: [left, right],
+    )
+  }
+  routine := request_generated(
+    mut l,
+    stem: "strata$order",
+    subject: type_,
+    kind: OrderInstance { subject: type_ },
+  )
+  word(
+    b: mut f.builder,
+    operation: CallNamed { function: routine, arguments: [left, right] },
+  )
+}
+
+/// Leaves the routine with the word `order` when it is not zero.
+fn unless_same_order(mut f: Frame, order: Int) {
+  found := kept(mut f, value: order)
+  zero := constant(b: mut f.builder, value: 0)
+  bit := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: order, right: zero },
+  )
+  same := new_block(mut f.builder)
+  differ := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: bit, then: same, otherwise: differ },
+    next: differ,
+  )
+  slot := f.result_slot
+  exit := f.exit_block
+  value := read_slot(mut f, slot: found)
+  effect(b: mut f.builder, operation: WriteSlot { slot, value })
+  end_block(b: mut f.builder, end: Jump { block: exit }, next: same)
+}
+
+/// Orders the words at `offset` of the blocks the routine's two parameters hold, as values of `type`.
+fn order_words(mut l: Lowering, mut f: Frame, type_: Expression, offset: Int) {
+  first := word(b: mut f.builder, operation: Load { address: 0, offset })
+  left := typed(mut l, mut f, value: first, type_)
+  second := word(b: mut f.builder, operation: Load { address: 1, offset })
+  right := typed(mut l, mut f, value: second, type_)
+  order := order_value(mut l, mut f, given: type_, left, right)
+  unless_same_order(mut f, order)
+}
+
+/// Orders what two blocks of one tag hold after it, part by part.
+fn order_payload(mut l: Lowering, mut f: Frame, payload: Expression) {
+  match payload.form {
+    RecordType { fields, .. } => {
+      mut offset := 1
+      for field in fields {
+        order_words(mut l, mut f, type_: field.type_, offset)
+        offset += 1
+      }
+    },
+    TupleType { elements } => {
+      mut offset := 1
+      for element in elements {
+        order_words(mut l, mut f, type_: element, offset)
+        offset += 1
+      }
+    },
+    _ => order_words(mut l, mut f, type_: payload, offset: 1),
+  }
+}
+
+/// The structural order of a type: by tag, then by the first part that differs. A shorter list comes before a longer one, and lists of one length go by their first items that differ.
+fn lower_order_instance(
+  mut l: Lowering,
+  instance: Instance,
+  subject: Expression,
+) {
+  enter(mut l, instance)
+  mut f := new_frame(name: instance.name, parameters: 2)
+  if is_core(l, type_: subject, module: "collections", name: "List") {
+    element := type_arguments(subject)
+    length := core_routine(
+      mut l,
+      module: "collections",
+      name: "List.len",
+      arguments: element,
+    )
+    item := core_routine(
+      mut l,
+      module: "collections",
+      name: "List.item",
+      arguments: element,
+    )
+    count := word(
+      b: mut f.builder,
+      operation: CallNamed { function: length, arguments: [0] },
+    )
+    other_count := word(
+      b: mut f.builder,
+      operation: CallNamed { function: length, arguments: [1] },
+    )
+    limit := kept(mut f, value: count)
+    lengths := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_int_order",
+      arguments: [count, other_count],
+    )
+    unless_same_order(mut f, order: lengths)
+    zero := int_constant(mut f, value: 0)
+    counter := kept(mut f, value: zero)
+    head := new_block(mut f.builder)
+    inside := new_block(mut f.builder)
+    after := new_block(mut f.builder)
+    end_block(b: mut f.builder, end: Jump { block: head }, next: head)
+    now := read_slot(mut f, slot: counter)
+    bound := read_slot(mut f, slot: limit)
+    more := emit(
+      b: mut f.builder,
+      gives: Bit,
+      operation: Compare { comparison: LessSigned, left: now, right: bound },
+    )
+    end_block(
+      b: mut f.builder,
+      end: Branch { condition: more, then: inside, otherwise: after },
+      next: inside,
+    )
+    position := read_slot(mut f, slot: counter)
+    item_type := element.get(0) or unknown_type()
+    lent_left := word(
+      b: mut f.builder,
+      operation: CallNamed { function: item, arguments: [0, position] },
+    )
+    left := typed(mut l, mut f, value: lent_left, type_: item_type)
+    lent_right := word(
+      b: mut f.builder,
+      operation: CallNamed { function: item, arguments: [1, position] },
+    )
+    right := typed(mut l, mut f, value: lent_right, type_: item_type)
+    order := order_value(mut l, mut f, given: item_type, left, right)
+    unless_same_order(mut f, order)
+    again := read_slot(mut f, slot: counter)
+    one := constant(b: mut f.builder, value: 2)
+    next := word(
+      b: mut f.builder,
+      operation: WordArithmetic {
+        operator: WrappingAdd,
+        left: again,
+        right: one,
+      },
+    )
+    effect(
+      b: mut f.builder,
+      operation: WriteSlot { slot: counter, value: next },
+    )
+    end_block(b: mut f.builder, end: Jump { block: head }, next: after)
+  } else {
+    match subject.form {
+      TupleType { elements } => {
+        if elements.len() > 0 {
+          order_payload(mut l, mut f, payload: subject)
+        }
+      },
+      RecordType { .. } => {
+        mut offset := 1
+        for field in record_fields(
+          index: l.index,
+          source: l.source,
+          type_: subject,
+        ) or [] {
+          order_words(mut l, mut f, type_: field.declared, offset)
+          offset += 1
+        }
+      },
+      _ => {
+        mut shapes: []MemberShape = []
+        member_shapes(l, type_: subject, found: mut shapes)
+        if shapes.len() == 0 {
+          report(
+            mut l,
+            message: f"an order of the type {type_key(subject)}, whose values the backend cannot order",
+          )
+        }
+        own := tag_of(mut f, value: 0)
+        other_tag := tag_of(mut f, value: 1)
+        tags := foreign_call(
+          mut l,
+          mut f,
+          symbol: "strata_word_order",
+          arguments: [own, other_tag],
+        )
+        unless_same_order(mut f, order: tags)
+        for shape in shapes {
+          match shape.payload {
+            Some(payload) => {
+              held := tag_of(mut f, value: 0)
+              wanted := constant(b: mut f.builder, value: shape.tag)
+              bit := emit(
+                b: mut f.builder,
+                gives: Bit,
+                operation: Compare {
+                  comparison: Equal,
+                  left: held,
+                  right: wanted,
+                },
+              )
+              here := new_block(mut f.builder)
+              other := new_block(mut f.builder)
+              end_block(
+                b: mut f.builder,
+                end: Branch { condition: bit, then: here, otherwise: other },
+                next: here,
+              )
+              order_payload(mut l, mut f, payload)
+              end_block(
+                b: mut f.builder,
+                end: Jump { block: other },
+                next: other,
+              )
+            },
+            None => {},
+          }
+        }
+      },
+    }
+  }
+  zero := constant(b: mut f.builder, value: 0)
+  finish_frame(mut l, mut f, value: zero)
+  return_frame(mut l, mut f)
+}
+
 /// The members of a sum type, each as its tag and what its values hold after it (nothing for an atom).
 type MemberShape = {
   tag: Int,
@@ -7874,6 +8147,11 @@ fn lower_pending(mut _l: Lowering) {
         UncheckedInstance => lower_function_instance(l: mut _l, instance),
         RefinementInstance => lower_refinement_instance(l: mut _l, instance),
         HashInstance { subject } => lower_hash_instance(
+          l: mut _l,
+          instance,
+          subject,
+        ),
+        OrderInstance { subject } => lower_order_instance(
           l: mut _l,
           instance,
           subject,
