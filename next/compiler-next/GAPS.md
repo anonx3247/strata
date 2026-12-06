@@ -72,7 +72,7 @@ Open:
 7. **`Ord`** has no default for `gt` and `ge` (12.3 writes them from `lt` and `le`), and `Low < High` on two atoms of one sum finds no impl: the operands keep their members' types.
 8. **`derive`** is reported as not built (`derive Ord`, `derive Add for distinct type`): it needs `comptime`.
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.
-10. **The underscore rule** (5.6) is checked on fields and variables only: a function, a constant, a law, a test, a module or a package named with a leading `_` is accepted.
+10. (built) The underscore rule (5.6): a leading `_` is refused on a field, a variable, a function, a constant, a law, a test, a module and a package.
 
 ## Capabilities and mocks (6.9, 6.10)
 
