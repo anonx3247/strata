@@ -1,0 +1,4 @@
+point = Point { x: 3, y: 4 }
+point.x + point.y = 7
+sum = 6
+6
