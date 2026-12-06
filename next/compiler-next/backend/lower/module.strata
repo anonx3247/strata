@@ -8053,10 +8053,7 @@ fn member_value(
       mut l.next = next
       finish_frame(mut l, f: mut inner, value: built)
       return_frame(mut l, f: mut inner)
-      address := word(
-        b: mut f.builder,
-        operation: FunctionAddress(name),
-      )
+      address := word(b: mut f.builder, operation: FunctionAddress(name))
       none := constant(b: mut f.builder, value: 0)
       make_block(mut l, mut f, tag: 0, values: [address, none, none])
     },
