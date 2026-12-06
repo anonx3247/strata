@@ -647,7 +647,7 @@ integration test how_a_method_call_an_operator_an_index_a_constructor_and_a_clos
       "26 Local #24 : Int",
       "27 Call Static mul written_as mul (self, other) : Int",
       "28 Local #8 : List[Int]",
-      "29 Call Static len (self) : Natural",
+      "29 Call Static len written_as len (self) : Natural",
       "30 Call Static add written_as add (self, other) : Int",
       "31 Lambda of 1 : (Int) -> Int",
       "32 Call Static map (self, _change) : List[Int]",
@@ -1296,3 +1296,4 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     )
   }
 }
+
