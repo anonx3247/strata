@@ -165,6 +165,15 @@ pub type Signature = {
   pub result_kind: Kind,
 }
 
+impl Program {
+  /// Whether `_test` holds of every instruction of every routine.
+  pub fn all_instructions(self, _test: (Instruction) -> Bool) -> Bool {
+    self.functions.all(
+      function -> function.blocks.all(block -> block.instructions.all(_test)),
+    )
+  }
+}
+
 pub fn is_counted(_kind: Kind) -> Bool {
   _kind is Counted
 }
