@@ -5870,9 +5870,21 @@ fn element_type(mut state: State, position: Int, iterable: Type) -> Type {
       None => (),
     }
   }
-  message := f"`for` goes through an `Iterable`, and `{show(state, declared: iterable)}` implements none"
+  message := if is_named(subject, key: state.core.string) {
+    "`for` goes through an `Iterable`, and a `String` is none: go through its parts, `s.bytes()`, `s.code_points()` or `s.graphemes()` (SPEC.md 12.5)"
+  } else {
+    f"`for` goes through an `Iterable`, and `{show(state, declared: iterable)}` implements none"
+  }
   report(mut state, position, message)
   never(state)
+}
+
+/// Whether a type is the named type of a key, with any arguments.
+fn is_named(subject: Type, key: Key) -> Bool {
+  match subject {
+    TypeNamed { key: named, .. } => named == key,
+    _ => false,
+  }
 }
 
 /// The type two branches give together.
