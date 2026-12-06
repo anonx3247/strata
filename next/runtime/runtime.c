@@ -81,6 +81,7 @@ typedef struct {
   struct Memo *copy_memo;
   word copy_answer;
   int copy_frozen;
+  int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
   int sharing;
   struct Scope *share_scope;
 } Now;
@@ -380,6 +381,8 @@ static void list_sites(void) {
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
 #define SIZE_MASK (((word)1 << 40) - 1)
 #define APART ((word)1 << 62)
+// A block of a frozen region (its count is IMMORTAL, as a static block's is).
+#define FROZEN ((word)1 << 61)
 #define DEPTH_SHIFT 48
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
