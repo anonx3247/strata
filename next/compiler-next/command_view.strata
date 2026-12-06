@@ -41,7 +41,7 @@ use command_line.{
 use files.package_name
 use store.module_file
 use current.fresh_module
-use purity.pure_functions
+use fuzz_run.sealed_functions
 
 /// What a selector names: a package, one module of it, or one definition
 /// of a module.
@@ -65,7 +65,7 @@ pub fn run_view(
   }
   world := names_world(program)
   pure_keys := if json || (level or 2) < 2 || selector is None {
-    pure_functions(program)
+    sealed_functions(program)
   } else {
     []
   }
