@@ -33,19 +33,24 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 
 - **Linux**: the C tests pass in a container (`tools/tasks-linux.sh`): on arm64 plain, under both sanitizers and under seeds; on x86-64, emulated, plain and under seeds (the sanitizers' runtimes do not start under the emulation). The compiler, built on Linux arm64 from the LLVM text the bootstrap gives on macOS, checks itself and builds and runs every example (`tools/linux-check.sh`). Not done on Linux: a bootstrap (the compiler building itself there), the other parts of `check.sh`, x86-64 for the compiler and the examples, and a release.
 - **Captures shared by the scope** (10.5): a value a `spawn` captures from outside its scope (bound before the scope began, in the routine the `spawn` is written in; every capture of a `race`'s arm), whose type holds no channel's end, no function, no trait value and no `Owned`, is shared by the scope, uncopied. Any other capture is copied: a value bound inside the scope, and every capture of a `spawn` written in a lambda's body, whose scope is another routine's. Marking a value shared walks its blocks once for a scope.
-- **Arenas** (10.3): an arena is a heap inside its task's, with the same counting as anywhere. Its result is copied out at its end; it holds each outer `mut` variable its body names once more while it runs, so no change of one is in place, and one that holds another word at the end is copied out; a `return` copies its value out of each arena it leaves. **There is no write barrier**, and no block is freed uncounted: every drop is emitted inside an arena as outside, so by its end no arena block still owes a count. The barrier has a job only if the release routines are skipped inside an arena (10.3's saving). That takes four pieces, none built:
-  1. the runtime's release entry points (`strata_release_last`, `strata_drop`, `strata_drop_closure`) leave a block of the open arena alone;
-  2. a barrier on every store of a counted word into a block (`Store` and `Replace` in `llvm_text`: a load of a global and a branch when no arena is open), which records the outside block with its type's release routine, and takes a replaced word off the list;
-  3. the same in core's hand-written stores (`collections`' buffers store through `runtime_store` and count by hand);
-  4. the arena's end lets go of the list.
-
-  Measured (2026-12-04, macOS arm64) before building any of it: a load of a global and a branch after every store into a block (an upper bound: 42218 places in the compiler, counted words or not) costs the compiler compiling itself 0.9% more instructions (236.9 to 239.1 thousand million; the time is inside the noise, 15.3 s) and 15% more code (6.8 to 7.8 MB). Skipping the release routines inside an arena saves, in a program that only fills and reads lists in arenas, 15% of its instructions (21.6 to 18.4 thousand million) and 17% of its time; memory a body lets go of is then not used again inside that arena. Not needed for correctness.
+- **Arenas** (10.3): built today is the earlier form, not the sealed arena of SPEC 10.3 (user, 2026-12-04, #937). An arena is a heap inside its task's, with the same counting as anywhere: it holds each outer `mut` variable its body names once more while it runs, copies its result and changed outer variables out at its end, and a `return` copies its value out of each arena it leaves. #929 tallies a block in the heap it is in; #947 keeps a failed call's reason out of every heap.
+  The sealed arena to build (L3, after L2), one PR each:
+  1. grammar and tree: `arena (a, b, …) { body }`, `Arena { inputs, body }`, printer and round trip; the old `arena { … }` form refused;
+  2. the checker: the body sees only its inputs (read-only), constants and functions; it refuses an outer assignment, a `Shared` change, a send, a `spawn` that outlives the body, and `return`/`break`/`continue` leaving it, naming each;
+  3. lowering: no `Dup` or `Drop` of a block made in the arena (`arena_counts_nothing`); inputs read uncounted; one free of the region at the end;
+  4. updates in place by a bit per block, set when made and cleared when a second place takes it (later: held-once proven statically, as outside arenas);
+  5. the deep copy of the result into the task's heap, a block reached twice copied once;
+  6. std's request handlers moved onto it; `in_arena` removed;
+  7. the laws `arena_sealed` and `arena_counts_nothing` proven or fuzzed; examples.
+  The write barrier measured on 2026-12-04 (0.9% more instructions and 15% more code for the compiler; 15% fewer instructions for a program filling lists in arenas) is not needed: a sealed arena stores nothing outside.
+- **Frozen** (10.4): the form to build is `frozen (a, b, …) { body }` (#941), the checker refusing a frozen name that leaves the block; the runtime copy-out at the block's end stays only as a safety net until then.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
 - **A `spawn` in a lambda's body** goes to the innermost scope its task has open when the lambda runs, not the scope it is written in.
 - **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
 - **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).
 - **Under a seed** an `OwnThread` task runs on the one carrier. `next test` sets no seed: `STRATA_SEED` does.
 - **A stall's place** (`--stalls`) is the routine running when the stall ended, not the calls when it was first seen, and has no spawn site.
+- **A frozen value that leaves its block** (10.4): the checker refuses the name as the block's value, returned, kept by a task that outlives the block, and assigned to a variable bound outside; what it can't see by the words (a part given back by a function the frozen value was passed to) is copied out at the block's end, the region's blocks with it, as the lab does. The result is always copied whole, whether it holds a frozen block or not.
 - **A task's record** is freed by its scope's task or by its carrier, whichever lets go last; its stack by its own carrier.
 - **`for` over an iterator**: a receiver is lowered, any other `Iterator` is not. `await` takes a task, a list of tasks, and a tuple of those.
 - **A value let go of at the end of its basic block**: a sender a `spawn` took closes in the spawner right after the `spawn`; another temporary that holds an end keeps it open to the end of its block.
@@ -59,13 +64,11 @@ What REBUILD.md's L2 names for typing (SPEC.md 6.6 to 6.11, 12), tried on main o
 
 ## Traits (6.6, 6.7)
 
-Built, and refused where the spec refuses: one impl for a trait and a type; the orphan rule, blanket impls included; two traits giving one method name (`Trait.m(x)` says which, and runs); variance, inferred and checked; an open record as a parameter's type, and a record refused as a bound; a trait's `ghost` state, its own `ensures` and its laws, with each impl's `ghost name = e`; a trait refused as a type when a method gives a `Self` or has type parameters; methods through a bound; a `distinct` type without its base's impls.
+Built, and refused where the spec refuses: a trait value of a tagged type (a record, a sum's member) passed, stored and called (#895); a type's own method and a trait's method of one name, refused where the second impl is declared; one impl for a trait and a type; the orphan rule, blanket impls included; two traits giving one method name (`Trait.m(x)` says which, and runs); variance, inferred and checked; an open record as a parameter's type, and a record refused as a bound; a trait's `ghost` state, its own `ensures` and its laws, with each impl's `ghost name = e`; a trait refused as a type when a method gives a `Self` or has type parameters; methods through a bound; a `distinct` type without its base's impls.
 
 Open:
 
-1. **A trait value does not run.** `fn pass(value: Shown)` called with a record, or `value: Shown = p`, checks, and the backend then says "the lowered program is not well formed: strata$release<…>". Every trait value is behind this.
 2. **A trait value of a type without a tag** (a number, a text, a `Bool`, a tuple): a variable of such a type passes the check; a literal does not (`shown(thing: 4)`: "`Named` is expected, found `_`"), and no impl can be written for a tuple.
-3. **A type's own method and a trait's method of one name** are both accepted; the spec makes the second an error where it is declared.
 4. **A parameter with a default that an impl adds** runs on the type; through a bound the backend refuses the program (`through#…<…>` is not well formed).
 5. **`Eq` and `Hash` of a type holding a function**: `a == b` on a record with a function field, and `Dict[K, V]` with such a `K`, are accepted. A function compared with a function is refused.
 6. **`x.hash()` written as a call** is accepted and the backend has no impl for it, for any type; a record or a tuple as a `Dict`'s key or in a `Set` works.
@@ -83,7 +86,7 @@ Open:
 11. (built) A do-nothing method gives an empty `List`, `Set` or `Dict`, and a tuple of its elements' zeros.
 12. **`mock T with Ghost`** and **`with Generated`**: the backend says they are not built, and a test's read of the mock's ghost state (`ledger.total`) finds no field.
 13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
-14. **Pure functions**: purity is not worked out, and `view` does not show it.
+14. (built) `view` shows a pure function as `pure fn NAME` at level 0, `pure` before its `fn` at level 1, and `"pure": true` with `--json`; the text at level 2 (what `edit` reads) leaves it out.
 15. **`assumed`** is not tried here: where it may be written belongs with the prover's contracts.
 16. From tasks (L3, listed so they are not lost): a lambda that spawns bound to a name; a lent capability given back at `await` and not only at the scope's end; a use after `close` of a captured sender in the same task.
 
