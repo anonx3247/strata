@@ -81,6 +81,7 @@ typedef struct {
   struct Memo *copy_memo;
   word copy_answer;
   int copy_frozen;
+  int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
   int sharing;
   struct Scope *share_scope;
 } Now;
@@ -380,6 +381,8 @@ static void list_sites(void) {
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
 #define SIZE_MASK (((word)1 << 40) - 1)
 #define APART ((word)1 << 62)
+// A block of a frozen region (its count is IMMORTAL, as a static block's is).
+#define FROZEN ((word)1 << 61)
 #define DEPTH_SHIFT 48
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
@@ -1718,6 +1721,9 @@ static int compare_ints(word left, word right) {
 word strata_int_less(word left, word right) { return compare_ints(left, right) < 0; }
 word strata_int_less_or_equal(word left, word right) { return compare_ints(left, right) <= 0; }
 word strata_int_equal(word left, word right) { return compare_ints(left, right) == 0; }
+// -1, 0 or 1: the order of two integers, and of two plain words.
+word strata_int_order(word left, word right) { int order = compare_ints(left, right); return order < 0 ? -1 : order > 0 ? 1 : 0; }
+word strata_word_order(word left, word right) { return left < right ? -1 : left > right ? 1 : 0; }
 word strata_int_min(word left, word right) { return held(compare_ints(left, right) <= 0 ? left : right); }
 word strata_int_max(word left, word right) { return held(compare_ints(left, right) >= 0 ? left : right); }
 

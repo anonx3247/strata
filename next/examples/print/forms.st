@@ -160,3 +160,27 @@ fn sizes() -> Int {
   pair: Pair = fresh(1)
   size_of((fresh(1): Pair)) + size_of((fresh(1): Single)) + pair.size()
 }
+
+fn larger[T: Made](_left: T, right: T) -> T {
+  if _left.size() < right.size() {
+    right
+  } else {
+    _left
+  }
+}
+
+type Held[T] = { held: T, spare: T? }
+
+/// Where the place gives the type, none is written around such a call: a
+/// binding with a type that names a type parameter, a field of a record of
+/// that type, the value of an option, the result, and an argument beside
+/// another that settles the type parameter.
+fn settled[T: Made](_count: Int) -> Held[T] {
+  first: T = fresh(_count)
+  spare: T? = Some(fresh(_count))
+  both := larger(first, right: fresh(_count))
+  if both.size() > _count {
+    return Held { held: fresh(_count), spare }
+  }
+  Held { held: larger(fresh(1), right: first), spare: Some(fresh(2)) }
+}

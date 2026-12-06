@@ -15,6 +15,11 @@ use run_model.{
   is_static,
   count_at,
   held_by_arena,
+  WeakLink,
+  link_target,
+  link_address,
+  frozen_copy,
+  words_reached,
 }
 
 /// A value with one owner and no count: never copied, only moved with `move`.
@@ -63,3 +68,16 @@ law arena_never_last(run: Run, region: ArenaId, outside: Block, at: Time)
   requires held_by_arena(run, arena_: region, block: outside, at)
     && !inside(run, block: outside, arena_: region)
   holds count_at(run, block: outside, at) > 1
+
+/// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Shared`'s block is freed.
+law weak_never_keeps(run: Run, link: WeakLink, at: Time)
+  requires freed(run, block: link_target(run, link), at)
+  holds link_address(run, link, at) == 0
+
+/// SPEC.md 10.8 `freezing_keeps_values`: freezing keeps the value, and its size.
+law freezing_keeps_values[T: Eq](value: T, run: Run, original: Block, at: Time)
+  holds words_reached(run, block: frozen_copy(run, original, at), at)
+    == words_reached(run, block: original, at)
+    && frozen value as kept {
+      kept == value
+    }

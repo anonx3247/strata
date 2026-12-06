@@ -62,6 +62,8 @@ use tree.{
   Requires,
   Ensures,
   Decreases,
+  Decide,
+  Auto,
 }
 use tree
 use program.Package
@@ -876,6 +878,19 @@ fn oblige_constant(
     walk.no
   }
   oblige(mut walk, frame, kind, node, goal, blocked)
+}
+
+/// Whether a written proof is `by auto` alone: the kernel's `auto` is tried, then the ladder (SPEC.md 8.2).
+pub fn proof_is_auto(_proof: Expression?) -> Bool {
+  match _proof {
+    Some(written) => match written.form {
+      Block { statements, result } => statements.len() == 1
+        && statements[0] is Decide { procedure: Auto }
+        && result.form is Tuple { .. },
+      _ => false,
+    },
+    None => false,
+  }
 }
 
 /// Why an obligation with a written proof is not stated to the ladder (SPEC.md 8.2): its proof goes to the kernel alone.
@@ -3288,7 +3303,7 @@ fn run(mut walk: Walk, mut frame: Frame, statement: Statement, start: Int) {
         kind: Asserted,
         node,
         goal,
-        blocked: if proof is Some(_) {
+        blocked: if proof is Some(_) && !proof_is_auto(proof) {
           kernel_reason()
         } else {
           None
@@ -4095,7 +4110,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
         kind: LawHolds,
         node: body_node,
         goal: value,
-        blocked: if proof is Some(_) {
+        blocked: if proof is Some(_) && !proof_is_auto(proof) {
           kernel_reason()
         } else {
           None
