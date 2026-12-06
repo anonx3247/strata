@@ -266,3 +266,31 @@ pub fn arena_ends(run: Run, arena_: ArenaId, at: Time) -> Bool {
 pub fn live_in(run: Run, arena_: ArenaId, at: Time) -> s64 {
   ?primitive
 }
+
+/// The carrier whose tasks count a block at a time.
+pub fn counting_carrier(run: Run, block: Block, at: Time) -> s64 {
+  ?primitive
+}
+
+/// A `Weak`'s link block, by its address.
+pub type WeakLink = { pub address: s64 }
+
+/// The `Shared` block a link was made for.
+pub fn link_target(run: Run, link: WeakLink) -> Block {
+  ?primitive
+}
+
+/// The address a link holds at a time: its `Shared` block's, or 0.
+pub fn link_address(run: Run, link: WeakLink, at: Time) -> s64 {
+  ?primitive
+}
+
+/// The block a `frozen` at a time copies a block to.
+pub fn frozen_copy(run: Run, original: Block, at: Time) -> Block {
+  ?primitive
+}
+
+/// How many words a block reaches at a time, itself included, each block counted once.
+pub fn words_reached(run: Run, block: Block, at: Time) -> s64 {
+  ?primitive
+}
