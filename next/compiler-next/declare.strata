@@ -1903,15 +1903,21 @@ fn impl_definition(
         },
         None => None,
       }
-      if match derived {
-        Some(derived_key) => !is_structural(state, trait_key: derived_key),
-        None => false,
-      } {
-        not_built(
-          mut state,
-          position: written.position,
-          what: "`derive` of a trait other than `Eq`, `Hash`, `Debug` and `Display`",
-        )
+      match derived {
+        Some(derived_key) => if is_built_in(state, trait_key: derived_key) {
+          report(
+            mut state,
+            position: written.position,
+            message: "`Eq`, `Hash`, `Debug` and `Display` are built in for every type whose parts have them (SPEC.md 6.6): leave out the `derive`; a `Display` of the type's own is written as an impl",
+          )
+        } else {
+          not_built(
+            mut state,
+            position: written.position,
+            what: "`derive` of a trait other than core's built-in ones",
+          )
+        },
+        None => (),
       }
       if state.expressions && derived == None {
         match used {
@@ -1957,8 +1963,8 @@ fn impl_definition(
   }
 }
 
-/// Whether a trait is one of core's with a structural impl for every type (SPEC.md 6.6): a derive of it keeps that impl and gives nothing of its own.
-fn is_structural(state: State, trait_key: Key) -> Bool {
+/// Whether a trait is one of core's built in for every type whose parts have it (SPEC.md 6.6), so never derived.
+fn is_built_in(state: State, trait_key: Key) -> Bool {
   trait_key == state.core.equal.trait_
     || trait_key == state.core.hash.trait_
     || trait_key == state.core.debug_text.trait_
