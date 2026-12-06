@@ -2,6 +2,7 @@
 
 use tree.{
   Module,
+  Debug,
   ModulePath,
   Key,
   Id,
@@ -6060,12 +6061,8 @@ fn debug_line(
       constant(b: mut f.builder, value: 0)
     },
   }
-  shown := typed(
-    mut l,
-    mut f,
-    value: piece,
-    type_: core_type(l, module: "text", name: "String", arguments: []),
-  )
+  text_type := core_type(l, module: "text", name: "String", arguments: [])
+  shown := typed(mut l, mut f, value: piece, type_: text_type)
   written := text_address(mut l, mut f, text: label)
   _ := foreign_call(
     mut l,
