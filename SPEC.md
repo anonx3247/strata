@@ -349,8 +349,9 @@ Every `///` line belongs to the definition, field, parameter or member that foll
 ### 2.3 Definitions
 
 ```ebnf
-definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | example | extern | law | constant ) ;
+definition  = { doc_comment } [ "pub" ] [ derive ] ( function | type_def | trait | impl | test | example | extern | law | constant | global ) ;
 constant    = "let" identifier ":" type "=" ( [ "-" ] literal | "comptime" expression ) ;
+global      = "global" [ "mut" ] identifier ":" type [ "=" expression ] ;
 derive      = "derive" bound { "," bound } "for" ;
 function    = "fn" identifier [ type_params ] "(" [ params ] ")" [ "->" result ]
               { contract } block ;
@@ -460,7 +461,8 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - Contracts each take a line of their own after the signature; the body's `{` ends the last of them.
 - **Contracts about one value are refinements.** `desugar` splits each `requires` and `ensures` at its top-level `&&`. A `requires` part that mentions exactly one parameter becomes that parameter's refinement, and an `ensures` part that mentions only the result (`it`, or one named result) becomes the result's refinement: `requires divisor != 0` ⇒ `divisor: s64 where it != 0`, `ensures it >= 0` ⇒ `-> s64 where it >= 0`. A part about `self` alone becomes `self: Self where …`. A part that relates two or more terms stays a contract: `fn sqrt(_x: Real) -> Real ensures it ** 2 == _x` relates the result and `_x`; `requires lo <= hi` relates two parameters. A `mut` parameter, `mut self` included, gets no refinement, nor does a parameter of a trait's method: a refinement holds for the variable's whole life, and a `mut` one changes, while a trait's method is a promise each impl keeps; their parts stay contracts. A part that mentions no term is refused as saying nothing about the call. The printer writes the refinement, and `edit` says so in a warning that shows the rewritten signature, so whoever wrote the contract (a person or an agent) sees what is stored. An `ensures` is a promise about what the function gives back: a part about the result alone refines the result's type, which only narrows it, so a caller may still treat the result as the wider type. An `ensures` part that mentions one parameter and not the result stays an `ensures`: it promises something about that parameter, and is never turned into a refinement of it, which would make it a condition on the caller.
 - `impl Tr for T` with no methods to give is written with no block.
-- **Constants.** `let name: T = value` at the top level, `pub let` for a public one, is a constant: never `mut`, its type always written. Its value is a literal, or `comptime e` for any other expression, evaluated while compiling (section 7.7): `let pi: f64 = 3.141592653589793`, `pub let table: List[u32] = comptime crc_table()`. A constant is used like any value, anywhere.
+- **Constants.** `let NAME: T = value` at the top level, `pub let` for a public one, is a constant: never `mut`, its type always written, its name in `CAPITAL_SNAKE_CASE` (section 5.6). Its value is a literal, or `comptime e` for any other expression, evaluated while compiling (section 7.7): `let PI: f64 = 3.141592653589793`, `pub let CRC_TABLE: List[u32] = comptime crc_table()`. A constant is used like any value, anywhere. `let` appears nowhere else.
+- **Globals** (user, 2026-12-06). `global name: T` at the top level is a value made at run time and never changed afterwards; `global mut name: T` is one that may change. Its type is always written. It has a value only from its declaration (`global mut score: u64 = 0`, an expression evaluated at the start of the run, before `main`) or from one assignment in `main`'s body (`session = Session.new(cap browser)`); there is no default value. `edit` checks that `main` assigns every global without one before any call that may read it, as it checks a local is assigned before it is read, and refuses an assignment to a `global` anywhere else, and a second one. A `global` is read like a constant: reading it is pure. A `global mut` is a state capability (section 6.9).
 - **Tests** are named like functions. A `///` doc comment above one is its description, which `strata test` shows. A test takes capability parameters in parentheses when it needs them (section 6.10), else none.
 - **Examples** (built late) show how to use one function or method: a call, `=>`, and the value it gives, with a `///` doc saying what it shows. They are documentation that is checked; std's less obvious functions are their main use. ⇒ `Definition.Example`.
   - **Which symbol.** An example belongs to its **target**: the function or method its outermost call resolves to. When the call is an operator, or the example is about another function than the outer one, `for path:` names the target, a function or method (`for Money.add:`). The printer writes `for` only when the target isn't the one the call gives. The target is a definition of the example's module.
@@ -1109,7 +1111,7 @@ Types:
 - An open `RecordType` (`{ x: s64, .. }`) stands for any record with at least these fields (section 6.2).
 - A record has named fields (`Field`, with ids). A tuple has unnamed elements, which are only types; `.0`, `.1` read them.
 - A sum with shared fields (`| A { x: s64 } | B with { id: Id }`) is stored with each shared field in every member's record, under one id, and **first**, in the same order in every member: a read of a shared field finds it at one position whatever the member. Every member must then be a `Named` record. The printer writes `with` when every member starts with the same fields under the same ids.
-- On a sum value, `T { ...d, f: v }` with `f` shared updates that field and keeps the member; `M { ...d, own: v }` makes member `M` from any member, copying the shared fields; `f(...d)` spreads the shared fields. Shared fields may have defaults.
+- On a sum value, `T { ...d, f: v }` with `f` shared updates that field and keeps the member; `M { ...d, own: v }` makes member `M` from any member, copying the shared fields; `f(...d)` spreads the shared fields. Ref fields may have defaults.
 - `TypeApplication` is a generic type with its arguments: `List[Int]`, `Result[Config, NotFound]`, `Patch[User]`, `Matrix[3, 4]`. It isn't a `Call`, because a call's arguments are by parameter id and a type parameter has none.
 - `it` is its own node, `It`, never a `Local`: inside a `Refinement`'s predicate, the value refined (the nearest enclosing one); in an `ensures`, outside any refinement, the function's result; in a match arm's `where` with no pattern, the matched value. So a `Local` always refers to a node of its definition, in a stored type too (`Array[u8, size]`), and a stored type needs no indices of its own.
 
@@ -1636,7 +1638,8 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | what | form | examples |
 |---|---|---|
 | types, types declared in sums, atoms, traits, type parameters | `UpperCamel`: `[A-Z][A-Za-z0-9]*` | `Order`, `NotFound`, `T`, `R` |
-| functions, methods, parameters, fields, locals, tests, modules, packages | `snake_case`: `[a-z_][a-z0-9_]*` | `total`, `_x`, `unit_price` |
+| functions, methods, parameters, fields, locals, globals, tests, modules, packages | `snake_case`: `[a-z_][a-z0-9_]*` | `total`, `_x`, `unit_price` |
+| constants (`let`) | `CAPITAL_SNAKE_CASE`: `[A-Z][A-Z0-9_]*` | `PI`, `MAX_TABS`, `CRC_TABLE` |
 
 - Core's machine types (`s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
 - A leading `_` is allowed only on a function's or method's parameter, and makes it positional (section 2.6). `edit` refuses it on any other name: a field, a local, a definition.
@@ -1804,7 +1807,7 @@ impl Circle {
 - **One meaning per method call.** `x.m(…)` on a value of a known type `T` takes `T`'s own `m`, or `m` of the one trait `T` implements that has an `m` and is visible. A type can't have its own `m` and a trait's `m` both (an error where the second is declared). Two traits giving `T` an `m` make `x.m(…)` an error naming both; `Tr.m(x, …)` says which. On a value whose type is a type parameter, `x.m(…)` takes `m` from the parameter's bounds (a `Bound` target). On a trait value, it is a `Dynamic` call.
 - **Coherence.** For a trait with its arguments and a type, there is at most one impl in the program. Two impls that could apply to one type are an error, wherever they are.
 - **The orphan rule.** An impl is written in the package of its trait, of its target type (for an applied generic, the generic's package), or of a type among the trait's arguments: `impl Mul[Money, Money] for s64`, giving `3 * price`, lives in `Money`'s package. A blanket impl, `impl[T: Bound] Tr for T`, is written only in `Tr`'s package, and it is part of `Tr`'s interface.
-- Core's `Eq`, `Hash`, `Debug` and `Display` have a structural impl for every type whose parts all have one. Functions, capabilities (foreign handles among them), and types holding a `Shared` or a `Weak` have no `Eq` or `Hash`; `same(a, b)` compares the last two by identity. A type's own impl of one of them replaces it; this is the one replacement core allows.
+- Core's `Eq`, `Hash`, `Debug` and `Display` have a structural impl for every type whose parts all have one. Functions, capabilities (foreign handles among them), and types holding a `Ref` or a `Weak` have no `Eq` or `Hash`; `same(a, b)` compares the last two by identity. A type's own impl of one of them replaces it; this is the one replacement core allows.
 - A trait can be used as a type when its methods mention `Self` only as their receiver and have no type parameters of their own.
 
 ### 6.7 Generics
@@ -1842,13 +1845,15 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 
 - A **capability** is a value whose type implements core's trait `Capability`, which has no methods: `trait Files: Capability { … }`.
 - Capabilities come from four places only: the runtime gives them to `main`'s, a test's and an example's parameters; a capability's methods may return capabilities (`net.connect()` gives a `TcpStream`); a foreign library's calls return handles (section 11.2); a `mock` of a capability trait makes one, in tests only. No other code makes one. A capability may come inside an `Option` or a `Result`, held as the capability is.
-- A capability is held only in parameters and locals. A named record can't hold one in a field. Several travel together only as a structural record holding nothing but capabilities: `cap io: { files: Files, net: Net }`.
+- **State capabilities.** A `global mut` (section 2.3) is a capability whose value is the program's own state. Functions of its module read and change it by its name. A function of another module reaches it only through a `pub` function of its module whose signature names it, `cap session` with no type, and a call to that function writes `cap session`, as for any capability. A spawned task reaches one only as section 10.8 allows.
+- A capability is held only in parameters and locals, and a state capability in its global. A named record can't hold one in a field. Several travel together only as a structural record holding nothing but capabilities: `cap io: { files: Files, net: Net }`.
 - A lambda can't capture a capability. A lambda that needs one takes it as a `cap` parameter. So a function value reaches the outside world only through the capabilities its caller passes it, and a function type with no `cap` parameter reaches none (it may still `spawn` into an enclosing scope, section 9.1, and call `pure` externs).
 - A lambda captures the values of the variables it uses when it is made. A `mut` variable it uses is read then, and the lambda can't assign it: changes go through a `mut` parameter.
 - **Capabilities and tasks.** A `spawn` may use the capabilities in scope, each passed with its mark. It isn't a `mut` capture: the task gets the capability as a capture shared by the scope (section 10.5), which the spawned task never counts, so no count is ever changed from two threads.
   - A capability whose methods change no Strata state of its own (std's: their state is the operating system's or the runtime's, and each call is one request to it) may be given to several tasks at once.
   - A capability whose methods change state of its own (a `mock … with Ghost`, a program's own capability with fields it writes) is lent to one task at a time: while a task of the scope holds it, no other task and not the spawner may use it, until that task is awaited. `edit` checks it. A capability changes state of its own when one of its methods takes `mut self`, which its trait's signatures say, so a capability known only by its trait is judged the same way.
-- **Marks.** A capability parameter is declared `cap name: T`, and is passed in place, as a `mut` parameter is (`cap` implies `mut`). A call passing one writes `cap x`; a call passing a `mut` parameter writes `mut x`. The marks are not stored: they are the callee's parameter modes. The printer always writes them, and `edit` refuses text that leaves one out or writes a wrong one. This holds for every call, through a bound or a trait value too: `mut x.push(v)` where `x: T` and `T: Stack` asks the mark, since `Stack.push` takes `mut self`. A method called on a capability (`console.print(…)`) needs no mark on its receiver: the receiver's type says it is one.
+- **Capabilities inside a module** (user, 2026-12-06). A private function's capability parameters may be left unwritten: `elaborate` works them out from its body (the capabilities its calls need, to a fixed point over the module's private functions) and adds them, and a call from one function of the module to a private one passes the caller's capability of each type with no mark written. If the caller holds two capabilities of one type, the call names the one it passes. The stored tree has every parameter and argument; only the text leaves them out, and `view --types` shows them. A `pub` function's signature writes every capability it takes, and every call to a function of another module, or to a `pub` function, writes its marks as below. A package whose `strata.toml` sets `explicit_capabilities = true` writes them everywhere, and the printer writes them all.
+- **Marks.** A capability parameter is declared `cap name: T`, and is passed in place, as a `mut` parameter is (`cap` implies `mut`). A call passing one writes `cap x`; a call passing a `mut` parameter writes `mut x`. The marks are not stored: they are the callee's parameter modes. The printer writes them wherever the rule above asks, and `edit` refuses text that leaves out one it asks for or writes a wrong one. This holds for every call, through a bound or a trait value too: `mut x.push(v)` where `x: T` and `T: Stack` asks the mark, since `Stack.push` takes `mut self`. A method called on a capability (`console.print(…)`) needs no mark on its receiver: the receiver's type says it is one.
 - **Capability code** is the methods of an impl of a capability trait for a concrete type (std's `Console`, a binding's library): the one place a program meets the outside world, and the only place `assumed` may be written (section 8.1).
 - **A capability passed must be used.** A function given a capability it never uses, itself or through a callee, is an error naming the parameter; `strata fix --dead` removes it. Each field of a record of capabilities counts on its own. A method of a trait's impl, and a lambda passed where a function type is expected, are exempt: their signature is fixed by the trait or the type.
 - A function with no capability parameter, no call of an `extern` other than a `pure` one (section 11.1), no `spawn` and no channel operation (`send`, `recv`, `select`, `race`, `await`) is pure. Core's own calls into `core.runtime` for memory (allocation, counts) don't count: they change no result (section 10). Purity is worked out over the calls' stored targets (section 3.4), to a fixed point. `view` shows which functions are.
@@ -1868,7 +1873,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 - No reference to a value can be stored or returned: a `mut` parameter is the only way to change something the caller holds.
 - **Mutability belongs to the variable**. A `mut` variable reaches everything it holds: its fields, its elements, their fields. There is no `mut` inside a type (`List[mut T]`) or a comprehension. Fields that must never change are kept so by the type's API, not by a mark.
 - `f(mut xs[i])` lends one element: it is taken out of the list when no other argument refers to the list, changed by the callee, and set back with `Index.set` after the call.
-- `Shared[T]` and `Weak[T]` are section 10's, and so is `Owned[T]` (section 10.7, to try in the lab), whose moves are written `move x` and checked by the same path analysis as section 9.3's duty to close.
+- `Ref[T]` and `Weak[T]` are section 10's, and so is `Owned[T]` (section 10.7, to try in the lab), whose moves are written `move x` and checked by the same path analysis as section 9.3's duty to close.
 
 ### 6.12 Laws
 
@@ -2108,7 +2113,7 @@ The solver and the kernel read a program through one translation of its stored t
 - **Collections.** A `List[T]` is a sequence. A `Set[T]` is a membership predicate, `(T) -> Bool`, and two sets are equal when they have the same members. A `Dict[K, V]` is a function `(K) -> Option[V]`; its `items()` have no order in the logic. `xs[i]` out of range is an unknown value: the obligation that it is in range is separate.
 - **Core's functions** (`len`, `map`, `filter`, `sorted`, …) are Strata code with their own names in the logic, never clashing with a module's own `all` or `contains`. Core's built-ins that are C have models in core, tied to the C by contracts that `verify` fuzzes (section 11.1).
 - **Refinements** are facts wherever a value has the refined type. In a kernel proof they are hypotheses, assumed at the binder. A refinement the logic can't state (a regular expression, a length in graphemes) is left out: the obligation that needs it stays unknown and is checked at run time.
-- **Calls.** A call is known by its callee's contracts. Its body is seen through only when the callee is non-recursive, or its termination is proven: a body is used in a proof only once it is known to end. Two calls of a pure function (section 6.9) with equal arguments give equal results, except across a write to a `Shared` (section 10.6). Calls that reach a capability, a non-`pure` extern or a channel are never assumed equal.
+- **Calls.** A call is known by its callee's contracts. Its body is seen through only when the callee is non-recursive, or its termination is proven: a body is used in a proof only once it is known to end. Two calls of a pure function (section 6.9) with equal arguments give equal results, except across a write to a `Ref` (section 10.6). Calls that reach a capability, a non-`pure` extern or a channel are never assumed equal.
 - **Loops.** A `for` loop that changes one variable is a fold over its elements, and gets an `ensures` over the elements visited. A loop that changes several variables is a fold over a tuple of them (to try in the lab). Any other loop is known by its invariants. `verify` and `build` never search for invariants: `edit` and `fix` do, and write what they find.
 - **Termination** is proven in order: structural recursion on a sum, then a measure inferred from the code, then a written `decreases`. A traversal of a tree through `children` (section 3.1) terminates by the law `children_smaller`.
 - **Generics.** A generic function or law is proven once, for every type meeting its bounds, from the bounds' contracts and laws only (parametricity). The proof holds for types written later. A law over every record (the `Patch` laws) is proven once over the record's fields, in the kernel.
@@ -2439,8 +2444,8 @@ race {
 - A value given to a task (captured by `spawn`, sent on a channel, or given back by `await`) is copied, or moved when nothing else holds it, or shared when it is frozen (section 10). An `Owned[T]` given with `move` changes owner with no copy (section 10.7, to try).
 - No object is ever counted by two threads, so no count is atomic.
 - `strata run --copies` reports each copy made at a `spawn`, `send` or `await`, with its size and place.
-- Shared mutable state between tasks is an actor: one task owns the state and serves requests that arrive on a channel, one at a time, so no change is lost. Read-mostly state is published as frozen snapshots (section 10).
-- Within one task, several places that must see each other's changes to one thing hold a `Shared[T]` (section 10.6, built late). It is about references, not concurrency: a `Shared` can't be sent or captured by `spawn`.
+- Mutable state between tasks is an actor's, or a `Mutex[T]`'s or an `Atomic[T]`'s (section 10.8). An actor: one task owns the state and serves requests that arrive on a channel, one at a time, so no change is lost. Read-mostly state is published as frozen snapshots (section 10).
+- Within one task, several places that must see each other's changes to one thing hold a `Ref[T]` (section 10.6, built late). It is about references, not concurrency: a `Ref` can't be sent or captured by `spawn`.
 - std's `actor(initial, update)` makes an actor's two parts: a handle holding the sender (with `send`, and `ask` for requests carrying a `Reply`), and a server holding the receiver, the state and `update`. The caller starts the server:
 
 ```strata
@@ -2677,7 +2682,7 @@ How values are held in memory. None of it changes what a program computes (secti
 - No block is counted by two threads (section 9): counts are plain, never atomic.
 - A parameter is borrowed by default: a function that only reads it doesn't change its count. The compiler infers which parameters a function keeps.
 - A block held in one place only is changed in place by an update (`mut xs.push(x)`, `p.x = 1`), not copied. The compiler proves "held once" where it can, and tests the count where it can't.
-- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. `Shared[T]` keeps this at the writes that could break it: a `mutate` may store a strong `Shared` link only where it doesn't make a block reach itself, and a link that would close a loop must be a `Weak[T]` (section 10.6). A `Shared`'s block is freed like any other when its count reaches zero, and first cuts its `Weak` links.
+- **No cycles.** A value only ever holds values made before it, so no block reaches itself, and counting frees everything. `Ref[T]` keeps this at the writes that could break it: a `mutate` may store a strong `Ref` link only where it doesn't make a block reach itself, and a link that would close a loop must be a `Weak[T]` (section 10.6). A `Ref`'s block is freed like any other when its count reaches zero, and first cuts its `Weak` links.
 
 ### 10.2 Layout
 
@@ -2686,7 +2691,7 @@ How values are held in memory. None of it changes what a program computes (secti
 - A value of a sum's member carries its member's tag, whatever type it is seen as: a `Circle` is a `Shape` with no conversion, so `List[Circle]` is a `List[Shape]` as it is. A sum with a member that has no tag of its own (`s64 | Missing`) stores a tag beside the value, so a `List[s64]` given as a `List[s64 | Missing]` is converted, a copy `--copies` shows. Only a trait used as a type pairs a value with a method table (section 6.2).
 - A `List` holds its elements one after another. A `String` holds its UTF-8 bytes.
 - A task's stack is reserved with a guard page and committed only as deep as the task goes (section 9.10). Values on it are freed when their frame ends.
-- A `Shared[T]` handle points to a block holding a state word, the value and a pointer to its link block. A `Weak[T]` points to the link block, two words holding the `Shared` block's address, made at the first `weak()`, so a `Shared` that never gives one out has none. A snapshot is a counted read; `mutate` moves the value out and back.
+- A `Ref[T]` handle points to a block holding a state word, the value and a pointer to its link block. A `Weak[T]` points to the link block, two words holding the `Ref` block's address, made at the first `weak()`, so a `Ref` that never gives one out has none. A snapshot is a counted read; `mutate` moves the value out and back.
 - The layout is never visible to a program.
 
 ### 10.3 Arenas
@@ -2704,8 +2709,8 @@ for req in requests {
 An arena is sealed (user, 2026-12-04): it names what it reads, writes nothing outside, counts nothing inside, and gives back one value.
 
 - `arena (a, b, …) { body }` runs its body with everything it makes going into one region of its own, freed all at once when the body ends. Its value is the body's.
-- **In:** the body sees only the variables named in its parentheses, read-only, and constants and functions. They aren't copied: the caller holds them for the whole body, and no code outside runs while it does, so the arena's blocks point to them without counting them.
-- **Nothing out but the result.** The body can't assign an outer variable, change a `Shared`, send on a channel, or `spawn` a task that outlives it; `return`, `break` and `continue` can't leave it. The checker refuses each, naming it. The body's value is copied deep into the task's heap when the arena ends, so nothing outside ever points into it.
+- **In:** the body sees only the variables named in its parentheses, read-only, and constants, `global`s (never changed once set) and functions. A `global mut` is read only when named among the inputs. They aren't copied: the caller holds them for the whole body, and no code outside runs while it does, so the arena's blocks point to them without counting them.
+- **Nothing out but the result.** The body can't assign an outer variable or a `global mut`, change a `Ref`, lock a `Mutex` or change an `Atomic`, send on a channel, or `spawn` a task that outlives it; `return`, `break` and `continue` can't leave it. The checker refuses each, naming it. The body's value is copied deep into the task's heap when the arena ends, so nothing outside ever points into it.
 - **No counting inside.** Blocks made in an arena are never copied as counts or released: there is no `Dup` or `Drop` of them. The region is freed in one step at the end.
 - **Updates in place** go by a bit per block, set when the block is made and cleared when a second place takes it: a block whose bit is set is changed in place, any other is copied first. So a list built by `push` in a loop grows in place. (A later version proves held-once statically, as outside arenas.)
 - **An arena belongs to one task.** Work it awaits is copied in.
@@ -2725,7 +2730,7 @@ frozen (routes) {
 - `frozen (a, b, …) { body }` copies the value of each variable named once into a frozen region, and inside the body each name is its frozen value (user, 2026-12-04: one form, as `arena`'s; an expression is bound to a name first, which costs nothing since freezing copies). A block reached twice while copying is copied once, so a frozen value has the original's structure and size.
 - Blocks of a frozen region are never counted. Any task may read a frozen name: a `spawn` captures it, and a channel sends it, without a copy.
 - A frozen name can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
-- A value holding a channel end or a task handle can't be frozen.
+- A value holding a channel end, a task handle or a `Ref` can't be frozen. A `global` or `global mut` may be named: `frozen (session) { … }` freezes its value at that moment.
 - A frozen region's blocks reach only frozen and static blocks.
 
 ### 10.5 Values between tasks
@@ -2736,15 +2741,17 @@ frozen (routes) {
 - A task's own captures are freed when the task ends, and shared captures when the scope ends; a finished task, when its handle is dropped.
 - `strata run --copies` reports each copy made between tasks, with its type, size and place.
 
-### 10.6 `Shared[T]` and `Weak[T]` (built late)
+### 10.6 `Ref[T]` and `Weak[T]` (built late)
+
+`Ref` was named `Shared` until 2026-12-06 (user): it shares one value between places of one task, not between tasks.
 
 
-- `Shared[T]` is the one type with identity: several places in one task that must see each other's changes to one thing hold copies of one handle, made by `shared(v)`. `s.snapshot()` gives its value; `mut s.mutate(mut x -> body)` changes it in place, and its value is `body`'s. A `mutate` body can't jump out, and a `snapshot` or `mutate` of a `Shared` during its own `mutate` panics.
-- `s.weak()` gives a `Weak[T]`, which doesn't keep the value alive; `w.shared()` gives `Option[Shared[T]]`, `None` once the value is gone.
-- Both are invariant in `T`. A type holding a `Shared` or a `Weak` has no `==` and no hash; `same(a, b)` says whether two handles share one value.
-- A type holding a `Shared` or a `Weak` can't cross tasks: it can't be captured by a `spawn`, sent, or be a task's result. The check goes by type. State shared between tasks is an actor's; read-only state is `frozen`.
-- **Forward and back links** aren't told apart by type: a tree's `Node { children: List[Shared[Node]], parent: Option[Weak[Node]] }` is allowed, though `Node` reaches `Node` through a strong link. What matters is each write. A `mutate` that stores a strong link from block `a` to block `b` holds the obligation that `b` doesn't reach `a`, so a link down a tree is fine and a link back up must be the `Weak` one. `verify` proves it where it can (a fresh child reaches nothing); elsewhere the write checks it, walking from `b`, and panics on a cycle, naming the link to make `Weak`.
-- **What verification knows.** A snapshot is a valid value of `T`, refinement included, and the same until the next write. A write is a `mutate`, or a call that may reach one: "may write a `Shared[T]`" is inferred from bodies, since a handle copies and a `mut` mark on it doesn't cover every write. `mutate` must put back a valid `T`.
+- `Ref[T]` is the one type with identity: several places in one task that must see each other's changes to one thing hold copies of one handle, made by `ref(v)`. `s.snapshot()` gives its value; `mut s.mutate(mut x -> body)` changes it in place, and its value is `body`'s. A `mutate` body can't jump out, and a `snapshot` or `mutate` of a `Ref` during its own `mutate` panics.
+- `s.weak()` gives a `Weak[T]`, which doesn't keep the value alive; `w.ref()` gives `Option[Ref[T]]`, `None` once the value is gone.
+- Both are invariant in `T`. A type holding a `Ref` or a `Weak` has no `==` and no hash; `same(a, b)` says whether two handles share one value.
+- A type holding a `Ref` or a `Weak` can't cross tasks: it can't be captured by a `spawn`, sent, or be a task's result. The check goes by type. State changed by several tasks is an actor's, a `Mutex`'s or an `Atomic`'s (section 10.8); read-only state is `frozen`.
+- **Forward and back links** aren't told apart by type: a tree's `Node { children: List[Ref[Node]], parent: Option[Weak[Node]] }` is allowed, though `Node` reaches `Node` through a strong link. What matters is each write. A `mutate` that stores a strong link from block `a` to block `b` holds the obligation that `b` doesn't reach `a`, so a link down a tree is fine and a link back up must be the `Weak` one. `verify` proves it where it can (a fresh child reaches nothing); elsewhere the write checks it, walking from `b`, and panics on a cycle, naming the link to make `Weak`.
+- **What verification knows.** A snapshot is a valid value of `T`, refinement included, and the same until the next write. A write is a `mutate`, or a call that may reach one: "may write a `Ref[T]`" is inferred from bodies, since a handle copies and a `mut` mark on it doesn't cover every write. `mutate` must put back a valid `T`.
 
 ### 10.7 `Owned[T]` (to try in the lab)
 
@@ -2767,7 +2774,30 @@ console.print(f"{buf.len()}")  // error: `buf` was moved to `tx.send` on line 5
 - An `Owned[T]` goes only into a type itself declared owned (how it is declared is for the trial to settle). This first rule loosens if a real program needs it.
 - The trial measures the count operations left in hot paths after Perceus, and handing a large buffer between tasks as `Owned`, as `frozen` and as a copy.
 
-### 10.8 Laws
+### 10.8 `Atomic[T]` and `Mutex[T]` (user, 2026-12-06; to build)
+
+The two types that let several tasks change one value. Each is a handle with identity: copies of it, and tasks that capture it, reach one value.
+
+```strata
+global mut requests: Atomic[u64] = Atomic(0)
+global mut session: Mutex[Session]
+
+fn serve(connection: Connection, cap session, cap requests) -> Unit ! ServeError {
+  requests.add(1)
+  page := session.lock(mut s -> s.go(connection.tab, connection.url))
+  ...
+}
+```
+
+- `Atomic[T]` holds one machine word: `T` is a machine integer, `Bool`, or a distinct type over one. `a.load()`, `a.store(v)`, `a.add(n)`, `a.swap(v)` and `a.compare_swap(old, new)` (giving `Bool`) are each one indivisible instruction; none waits.
+- `Mutex[T]` holds any `T`. `m.lock(mut x -> body)` waits until no other task holds it, runs `body` on the value, and gives `body`'s value; other tasks see the value only as it was before or after a whole body.
+- **No deadlocks.** A `lock` body can't `await`, receive, `select`, `spawn`, lock a `Mutex` (another or its own), call anything that may, or jump out (`return`, `break`, `continue`, `?`). "May lock" is worked out from bodies, as "may write a `Ref`" is (section 10.6). So a task holds at most one lock and never waits while holding it. Two values that must change together are one `Mutex` of a record, or an actor's.
+- **`Ref`s inside a `Mutex`.** `T` may hold `Ref`s (a graph). No `Ref`, and no value holding one, leaves a `lock` body: the checker refuses a body whose value's type holds one, and a body that stores one outside. Their counts are then only changed by the task holding the lock, and the lock orders their writes between tasks.
+- **Crossing tasks.** An `Atomic` or a `Mutex` may be captured by a `spawn`, sent, and given back by `await`; a capture is shared by the scope (section 10.5). A `global mut` whose type is neither is reached only by the task running `main` (or frozen, section 10.4).
+- **Verification.** A `lock` body must give back a valid `T`, refinement included, as `mutate` must. A `load` is a value of `T`, with nothing known of it after the instruction.
+- Neither has `==` or a hash; `same(a, b)` compares handles.
+
+### 10.9 Laws
 
 Sketched, about running programs, proven against section 7's model with this section's memory.
 
@@ -2805,7 +2835,7 @@ law arena_counts_nothing(run: Run, a: ArenaId, b: Block, at: Time)
   requires inside(run, b, a)
   holds count_operations(run, b, at) == 0
 
-// a Weak never keeps a value alive: its link reads 0 once the Shared's block is freed
+// a Weak never keeps a value alive: its link reads 0 once the Ref's block is freed
 law weak_never_keeps(run: Run, w: WeakLink, at: Time)
   requires freed(run, target(w), at)
   holds address(run, w, at) == 0
@@ -3038,7 +3068,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
 | `task` | `Task`, `Panic`, `Placement`, `carriers` (section 12.8) |
 | `channel` | `channel`, `Sender`, `Receiver`, `NoReceiver`, `Reply` |
 | `resource` | `Resource`, `Capability` |
-| `memory` | `Shared`, `Weak`, `Owned`, `same` (section 12.9) |
+| `memory` | `Ref`, `Weak`, `Owned`, `Atomic`, `Mutex`, `same` (section 12.9) |
 | `keys` | `Key`, `key_of`, the hashes, `KeyPath` (section 12.10) |
 | `foreign` | `Ptr`, `CString`, `Packed`, `Machine`, `ForeignError` (section 12.11) |
 | `runtime` | the C runtime's declarations (section 12.12); never bare |
@@ -3147,7 +3177,7 @@ trait Hash: Eq {
 ### 12.9 Resources and memory
 
 - `Resource` has `close(self)`; `Sender` implements it (section 9.3). `Capability` has no methods (section 6.9). Core declares no capability: std does (section 13).
-- `Shared[T]` and `Weak[T]` (section 10.6), built late; `Owned[T]` (section 10.7), to try. `same(a, b)` says whether two handles share one value.
+- `Ref[T]` and `Weak[T]` (section 10.6), built late; `Owned[T]` (section 10.7), to try; `Atomic[T]` and `Mutex[T]` (section 10.8), to build. `same(a, b)` says whether two handles share one value.
 
 ### 12.10 Keys and compile time
 
