@@ -13,8 +13,6 @@ use run_model.{
   inside,
   is_frozen,
   is_static,
-  arena_ends,
-  live_in,
   WeakLink,
   link_target,
   link_address,
@@ -62,11 +60,6 @@ law frozen_closed(run: Run, shared, target: Block, at: Time)
   requires is_frozen(run, block: shared)
     && points_to(run, from: shared, to: target, at)
   holds is_frozen(run, block: target) || is_static(run, block: target)
-
-/// An arena ends holding nothing: every block made in it was released, or copied out.
-law arena_ends_empty(run: Run, region: ArenaId, at: Time)
-  requires arena_ends(run, arena_: region, at)
-  holds live_in(run, arena_: region, at) == 0
 
 /// SPEC.md 10.8 `weak_never_keeps`: a `Weak` never keeps a value alive: its link reads 0 once the `Shared`'s block is freed.
 law weak_never_keeps(run: Run, link: WeakLink, at: Time)

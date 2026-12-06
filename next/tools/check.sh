@@ -2,7 +2,9 @@
 # What to run before a pull request: builds the compiler if it is not built
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
 #   next check   compiler-next, with core and std
-#                (an example's check reads core and std alone)
+#                (an example's check reads core and std alone); before it,
+#                core, std and compiler-next read from text with no cache:
+#                each file must be in the built compiler's canonical form
 #   packages     the sample packages with `[dependencies]`: accepted ones
 #                check and run, refused ones are refused as expected
 #   examples     each program of next/examples/run built through LLVM and
@@ -60,6 +62,19 @@ integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
+
+# core, std and compiler-next read from their text alone by the built
+# compiler, with no cache: a file the printer would write another way fails
+# the step, so a change to the printer comes with its reprint.
+in_form() {
+  local out="$root/next/target/form" package
+  rm -rf "$out" && mkdir -p "$out" || return 1
+  for package in core std compiler-next; do
+    mkdir "$out/$package" && cp "$root/next/$package"/*.strata "$out/$package/" || return 1
+    [ ! -f "$root/next/$package/strata.toml" ] || cp "$root/next/$package/strata.toml" "$out/$package/" || return 1
+    run "$cap" 900 "$next" check "$out/$package" --core "$out/core" --std "$out/std" || { echo "run: next fix next/$package"; return 1; }
+  done
+}
 
 # step NAME COMMAND…: runs the command, its output in the logs; prints the
 # time it took, or the end of its output when it fails.
@@ -368,6 +383,7 @@ git_driver() {
 for part in $parts; do
   case $part in
     check)
+      step "core, std and compiler-next are in canonical form" in_form
       step "check core and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
       for package in compiler-next; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"

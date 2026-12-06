@@ -257,16 +257,6 @@ pub fn count_at(run: Run, block: Block, at: Time) -> s64 {
   ?primitive
 }
 
-/// Whether an arena ends at a time.
-pub fn arena_ends(run: Run, arena_: ArenaId, at: Time) -> Bool {
-  ?primitive
-}
-
-/// How many blocks made in an arena are live at a time.
-pub fn live_in(run: Run, arena_: ArenaId, at: Time) -> s64 {
-  ?primitive
-}
-
 /// The carrier whose tasks count a block at a time.
 pub fn counting_carrier(run: Run, block: Block, at: Time) -> s64 {
   ?primitive

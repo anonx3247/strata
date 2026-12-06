@@ -74,6 +74,7 @@
 //   word strata_arena_begin(void)     what the running task makes from here goes to a heap of its own
 //   word strata_arena_copy(arena, value, copy)   the value copied to the heap around the arena, held by the caller
 //   word strata_arena_end(arena)      frees the arena's heap
+//   word strata_frozen_copy(region, value, copy)   the value copied out of a frozen region, held by the caller
 //   word strata_freeze(value, copy)   copies the value once into a frozen region: the region
 //   word strata_frozen_value(region)  the frozen value: never counted, read by any task
 //   word strata_frozen_end(region)    frees the region
@@ -1334,7 +1335,7 @@ word strata_copy_start(word value) {
   n->copy_answer = value;
   if (!is_block(value)) return 0;
   word *block = (word *)value;
-  if (block[-1] == IMMORTAL) return 0;
+  if (block[-1] == IMMORTAL && !(n->copy_thaw && (block[-2] & FROZEN))) return 0;
   if (n->sharing) {
     // a capture shared by its scope is not copied: its blocks are marked, and counted in the scope's table from here
     if (block[-1] == SHARED) return 0;
@@ -1343,7 +1344,7 @@ word strata_copy_start(word value) {
     block[-1] = SHARED;
     return value;
   }
-  if (block[-1] <= 0 && block[-1] != SHARED) freed_block_used(value);
+  if (block[-1] <= 0 && block[-1] != SHARED && block[-1] != IMMORTAL) freed_block_used(value);
   Memo *memo = n->copy_memo;
   if (memo && memo->room) {
     size_t slot = memo_slot(memo, value);
@@ -1364,7 +1365,7 @@ word strata_copy_start(word value) {
   else message->first = links;
   message->last = links;
   word *copy = whole + 4;
-  copy[-2] = (word)size | APART;
+  copy[-2] = (word)size | APART | (n->copy_frozen ? FROZEN : 0);
   copy[-1] = n->copy_frozen ? IMMORTAL : 1;
   memcpy(copy, block, size * 8);
   message->blocks++;
@@ -2492,6 +2493,17 @@ word strata_freeze(word value, word copy) {
 }
 
 word strata_frozen_value(word given) { return ((Region *)given)->message.root; }
+
+// A value that leaves a `frozen` block (10.4), copied with the region's blocks it holds, into the running heap: held by the caller.
+word strata_frozen_copy(word given, word value, word copy) {
+  (void)given;
+  if (!copy) return value;
+  Now *n = now();
+  n->copy_thaw = 1;
+  Message message = message_of(value, copy, "the end of a `frozen` block");
+  n->copy_thaw = 0;
+  return adopt(&message);
+}
 
 word strata_frozen_end(word given) {
   Task *me = me_now();
