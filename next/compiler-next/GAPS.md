@@ -68,7 +68,6 @@ Open:
 3. **A type's own method and a trait's method of one name** are both accepted; the spec makes the second an error where it is declared.
 4. **A parameter with a default that an impl adds** runs on the type; through a bound the backend refuses the program (`through#…<…>` is not well formed).
 5. **`Eq` and `Hash` of a type holding a function**: `a == b` on a record with a function field, and `Dict[K, V]` with such a `K`, are accepted. A function compared with a function is refused.
-6. **`x.hash()` written as a call** is accepted and the backend has no impl for it, for any type; a record or a tuple as a `Dict`'s key or in a `Set` works.
 7. **`Ord`** has no default for `gt` and `ge` (12.3 writes them from `lt` and `le`), and `Low < High` on two atoms of one sum finds no impl: the operands keep their members' types.
 8. **`derive`** is reported as not built (`derive Ord`, `derive Add for distinct type`): it needs `comptime`.
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.

@@ -1004,7 +1004,10 @@ fn lower_hash_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
-  if hashed_by_runtime(l, type_: without_names(index: l.index, type_: subject)) {
+  if hashed_by_runtime(
+    l,
+    type_: without_names(index: l.index, type_: subject),
+  ) {
     hashed := hash_value(mut l, mut f, given: subject, value: 0)
     finish_frame(mut l, mut f, value: hashed)
     return_frame(mut l, mut f)
