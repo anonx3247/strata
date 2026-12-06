@@ -176,6 +176,15 @@ pub fn elaborate_package(
       },
     )
   }
+  if written.name.starts_with("_") {
+    mut problems.push(
+      Problem {
+        module: ModulePath { package: written.name, path: [] },
+        position: 0,
+        message: f"a package is named with a leading `_`, which marks a positional parameter and nothing else: `{written.name.slice(from: 1, to: written.name.byte_len())}`",
+      },
+    )
+  }
   mut known := base.modules
   for module in written.modules {
     if known.contains(module.path) {
@@ -610,6 +619,14 @@ fn open_module(
           module: path,
           position: 0,
           message: f"a module is named in snake_case: `{to_snake_case(part)}`",
+        },
+      )
+    } else if part.starts_with("_") {
+      mut problems.push(
+        Problem {
+          module: path,
+          position: 0,
+          message: f"a module is named with a leading `_`, which marks a positional parameter and nothing else: `{part.slice(from: 1, to: part.byte_len())}`",
         },
       )
     }
