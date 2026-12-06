@@ -1408,16 +1408,6 @@ word strata_run(word input) {
 word strata_run_output(void) { return kept_text(&run_output); }
 word strata_run_errors(void) { return kept_text(&run_errors); }
 
-/* A kept `dbg` (SPEC.md 2.8): `label = text` on the standard error. */
-word strata_debug_line(word label, word text) {
-  fflush(stdout);
-  fwrite(text_bytes(label), 1, (size_t)text_length(label), stderr);
-  fputs(" = ", stderr);
-  fwrite(text_bytes(text), 1, (size_t)text_length(text), stderr);
-  fputc('\n', stderr);
-  return 0;
-}
-
 word strata_print_error_line(word text) {
   fflush(stdout);
   fwrite(text_bytes(text), 1, (size_t)text_length(text), stderr);

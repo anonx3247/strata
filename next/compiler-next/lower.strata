@@ -5831,12 +5831,33 @@ fn debug_line(
   }
   text_type := core_type(l, module: "text", name: "String", arguments: [])
   shown := typed(mut l, mut f, value: piece, type_: text_type)
-  written := text_address(mut l, mut f, text: label)
+  before := text_address(mut l, mut f, text: label + " = ")
+  write_error(mut l, mut f, text: before)
+  write_error(mut l, mut f, text: shown)
+  after := text_address(mut l, mut f, text: "\n")
+  write_error(mut l, mut f, text: after)
+}
+
+/// Writes a text to the standard error through the runtime's `strata_write`, which flushes the standard output first.
+fn write_error(mut l: Lowering, mut f: Frame, text: Int) {
+  descriptor := constant(b: mut f.builder, value: 2)
+  address := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_text_address",
+    arguments: [text],
+  )
+  length := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_text_length",
+    arguments: [text],
+  )
   _ := foreign_call(
     mut l,
     mut f,
-    symbol: "strata_debug_line",
-    arguments: [written, shown],
+    symbol: "strata_write",
+    arguments: [descriptor, address, length],
   )
 }
 
