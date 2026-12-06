@@ -1,0 +1,181 @@
+//! Functions that only build a record or a member of a sum from their parameters, each passed as it is (SPEC.md 6.4): `check` refuses one, and `fix` writes its literal at each call.
+
+use tree.{
+  Definition,
+  Function,
+  Impl,
+  Expression,
+  Block,
+  Construct,
+  RecordLiteral,
+  Tuple,
+  Local,
+  Refinement,
+  Plain,
+  Key,
+}
+use number.{nodes, parameter_indices}
+use world.{World, FieldInfo, RecordShape, RecordPayload}
+
+/// The functions a definition holds that a call could be of: the function itself, or the methods of a type's own impl. A trait's impl has none: its methods' signatures are the trait's.
+pub fn callable_functions(definition: Definition) -> []Definition {
+  match definition.form {
+    Function { .. } => [definition],
+    Impl { trait_, methods, .. } => if trait_ is None {
+      methods
+    } else {
+      []
+    },
+    _ => [],
+  }
+}
+
+/// The literal a function's body is, when the function does nothing but build it: a record or a member of a sum whose every part is one of the parameters, each passed once and as it is. None for a function that checks something (a contract, a refined parameter, a bound), fills a default, converts into a `distinct` type, or builds a record with a field its callers can't write.
+pub fn only_builds(world: World, top, function: Definition) -> Expression? {
+  match function.form {
+    Function { type_parameters, parameters, contracts, body, .. } => {
+      literal := body_value(body: body?)
+      if contracts.len() > 0
+        || parameters.len() == 0
+        || type_parameters.any(parameter -> parameter.bounds.len() > 0) {
+        return None
+      }
+      indices := parameter_indices(nodes(top))
+      mut binders: []Int = []
+      for parameter in parameters {
+        if parameter.mode != Plain || parameter.default is Some(_) {
+          return None
+        }
+        match parameter.type_.form {
+          Refinement { .. } => return None,
+          _ => (),
+        }
+        mut binders.push(indices.get(parameter.id?)?)
+      }
+      if function.public && !callers_can_write(world, literal) {
+        return None
+      }
+      mut passed: []Int = []
+      for part in parts(world, literal)? {
+        match part.form {
+          Local { binder } => {
+            if !binders.contains(binder) || passed.contains(binder) {
+              return None
+            }
+            mut passed.push(binder)
+          },
+          _ => return None,
+        }
+      }
+      if passed.len() != binders.len() {
+        return None
+      }
+      literal
+    },
+    _ => None,
+  }
+}
+
+/// A block of one value is that value.
+fn body_value(body: Expression) -> Expression {
+  match body.form {
+    Block { statements, result } => if statements.len() == 0 {
+      result
+    } else {
+      body
+    },
+    _ => body,
+  }
+}
+
+/// The values a literal is built from: a record's fields, a member's fields or its tuple's elements. None for any other expression, and for a value wrapped in a `distinct` type.
+fn parts(world: World, literal: Expression) -> ([]Expression)? {
+  match literal.form {
+    RecordLiteral { base, fields } => if base is None {
+      [field.value for field in fields]
+    } else {
+      None
+    },
+    Construct { named, value } => match value.form {
+      RecordLiteral { base, fields } => if base is None {
+        [field.value for field in fields]
+      } else {
+        None
+      },
+      Tuple { elements } => if world.members.get(named) is Some(_) {
+        elements
+      } else {
+        None
+      },
+      _ => if world.members.get(named) is Some(_) {
+        Some([value])
+      } else {
+        None
+      },
+    },
+    _ => None,
+  }
+}
+
+/// Whether every field of the record a literal builds is public: a public function is then no more than the literal.
+fn callers_can_write(world: World, literal: Expression) -> Bool {
+  match literal.form {
+    Construct { named, .. } => fields_of(world, named).all(
+      field -> field.public,
+    ),
+    _ => true,
+  }
+}
+
+/// The fields of a named record type or of a member that is a record.
+fn fields_of(world: World, named: Key) -> []FieldInfo {
+  match world.types.get(named) {
+    Some(info) => match info.shape {
+      RecordShape { fields } => return fields,
+      _ => return [],
+    },
+    None => (),
+  }
+  match world.members.get(named) {
+    Some(member) => match member.payload {
+      RecordPayload { fields } => fields,
+      _ => [],
+    },
+    None => [],
+  }
+}
+
+/// A literal as it is written where the function was called, each value left out: `Range { start: …, end: … }`, `Square(…)`.
+pub fn literal_text(world: World, literal: Expression) -> String {
+  match literal.form {
+    Construct { named, value } => {
+      name := world.names.get(named) or "?"
+      match value.form {
+        RecordLiteral { fields, .. } => name
+          + " "
+          + record_text(world, fields: [field.field for field in fields]),
+        _ => name + "(…)",
+      }
+    },
+    RecordLiteral { fields, .. } => record_text(
+      world,
+      fields: [field.field for field in fields],
+    ),
+    _ => "the literal",
+  }
+}
+
+fn record_text(world: World, fields: []Key) -> String {
+  mut text := "{"
+  mut first := true
+  for field in fields {
+    text += if first {
+      " "
+    } else {
+      ", "
+    }
+    text += (world.names.get(field) or "?") + ": …"
+    first = false
+  }
+  text + " }"
+}
