@@ -120,3 +120,67 @@ law clamp_is_idempotent(x, lo, hi: Int)
   holds clamp(x: clamp(x, lo, hi), lo, hi) == clamp(x, lo, hi)
 
 let limit: Int = 100
+
+trait Made {
+  fn made() -> Self
+  fn size(self) -> Int
+}
+
+impl Made for Pair {
+  fn made() -> Pair {
+    Pair { left: 0, right: 0 }
+  }
+  fn size(self) -> Int {
+    2
+  }
+}
+
+type Single = { only: Int }
+
+impl Made for Single {
+  fn made() -> Single {
+    Single { only: 0 }
+  }
+  fn size(self) -> Int {
+    1
+  }
+}
+
+fn fresh[T: Made](_count: Int) -> T {
+  T.made()
+}
+
+fn size_of[T: Made](_made: T) -> Int {
+  _made.size()
+}
+
+/// A call whose type only its place settles keeps the type written around
+/// it where the place gives none: the two calls differ by it alone.
+fn sizes() -> Int {
+  pair: Pair = fresh(1)
+  size_of((fresh(1): Pair)) + size_of((fresh(1): Single)) + pair.size()
+}
+
+fn larger[T: Made](_left: T, right: T) -> T {
+  if _left.size() < right.size() {
+    right
+  } else {
+    _left
+  }
+}
+
+type Held[T] = { held: T, spare: T? }
+
+/// Where the place gives the type, none is written around such a call: a
+/// binding with a type that names a type parameter, a field of a record of
+/// that type, the value of an option, the result, and an argument beside
+/// another that settles the type parameter.
+fn settled[T: Made](_count: Int) -> Held[T] {
+  first: T = fresh(_count)
+  spare: T? = Some(fresh(_count))
+  both := larger(first, right: fresh(_count))
+  if both.size() > _count {
+    return Held { held: fresh(_count), spare }
+  }
+  Held { held: larger(fresh(1), right: first), spare: Some(fresh(2)) }
+}

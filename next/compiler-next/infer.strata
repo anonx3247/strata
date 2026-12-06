@@ -7,7 +7,6 @@ use walk
 use tree.{
   Key,
   ModulePath,
-  Id,
   Expression,
   Integer,
   Text,
@@ -281,6 +280,7 @@ use state.{
   SettledTarget,
   Obligation,
   report,
+  remember_structural,
   not_built,
   make,
   make_pattern,
@@ -617,10 +617,13 @@ fn meets(
       ),
       TypeFunction { .. } => false,
       _ => {
-        if implemented == state.core.equal.trait_
-          || implemented == state.core.display_text.trait_
-          || implemented == state.core.debug_text.trait_
-          || implemented == state.core.hash.trait_ {
+        if implemented == state.core.display_text.trait_
+          || implemented == state.core.debug_text.trait_ {
+          return true
+        }
+        if (implemented == state.core.equal.trait_
+          || implemented == state.core.hash.trait_)
+          && !holds_function(state, solver, declared: subject, seen: []) {
           return true
         }
         match subject {
@@ -1178,6 +1181,17 @@ fn written(position: Int, form: WrittenExpressionForm) -> WrittenExpression {
 /// is a value. The module is noted as reached, with where it was written.
 fn module_of(mut state: State, written: WrittenExpression) -> ModulePath? {
   found := written_module(mut state, written)?
+  own := state.module_scope.path.package
+  if found.package == "core"
+    && found.path == ["runtime"]
+    && own != "core"
+    && own != "std" {
+    report(
+      mut state,
+      position: written.position,
+      message: "only core and std reach `core.runtime`",
+    )
+  }
   mut state.module_scope.reached.push((found, written.position))
   found
 }
@@ -1406,18 +1420,18 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
             what: "a default in a structural record type",
           )
         }
-        id := structural_id(field.name)
-        remember_structural(
+        id := remember_structural(
           mut state,
           position: field.position,
-          id,
           name: field.name,
         )
         mut nodes.push(
           Field { id, public: true, type_: typed.expression, default: None },
         )
         _ := count_node(mut state)
-        mut declared.push(RecordField { name: field.name, type_: typed.type_ })
+        mut declared.push(
+          RecordField { id, name: field.name, type_: typed.type_ },
+        )
       }
       Typed {
         expression: make(
@@ -1500,8 +1514,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
             message: "a function type's parameter has a type",
           ),
         }
-        id := structural_id(name)
-        remember_structural(mut state, position: parameter.position, id, name)
+        id := remember_structural(mut state, position: parameter.position, name)
         if parameter.mode == AtComptime {
           not_built(
             mut state,
@@ -1519,7 +1532,12 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         )
         _ := count_node(mut state)
         mut declared.push(
-          FunctionParameter { name, type_: typed.type_, mode: parameter.mode },
+          FunctionParameter {
+            id,
+            name,
+            type_: typed.type_,
+            mode: parameter.mode,
+          },
         )
         place += 1
       }
@@ -1639,6 +1657,22 @@ fn named_type(
     mut nodes.push(typed.expression)
     mut arguments.push(typed.type_)
   }
+  if entry.key == state.core.dict || entry.key == state.core.set {
+    match arguments.get(0) {
+      Some(key_type) => {
+        if holds_function(
+          state,
+          solver: state.solver,
+          declared: key_type,
+          seen: [],
+        ) {
+          message_2 := f"a `{state.world.names.get(entry.key) or "?"}`'s keys are hashed, and `{show(state, declared: key_type)}` holds a function, which has no `Hash`"
+          report(mut state, position, message: message_2)
+        }
+      },
+      None => (),
+    }
+  }
   match state.world.types.get(entry.key) {
     Some(info) => {
       mut place := 0
@@ -1723,21 +1757,6 @@ fn mentions_self(_declared: Type) -> Bool {
   }
 }
 
-/// Records the name a structural field's or a function type's parameter's id
-/// stands for.
-fn remember_structural(mut state: State, position: Int, id: Id, name: String) {
-  match state.names.get(id) {
-    Some(known) => if known != name {
-      report(
-        mut state,
-        position,
-        message: f"`{name}` and `{known}` get the same structural id: rename one",
-      )
-    },
-    None => mut state.names.insert(key: id, value: name),
-  }
-}
-
 /// Checks an expression against the type its place expects, putting in the
 /// constructor the types decide (SPEC.md 6.4, R2 and R3).
 pub fn check(
@@ -1763,6 +1782,7 @@ pub fn infer(
     Some(annotation) => {
       declared := annotation_type(mut state, written: annotation)
       typed := infer_form(mut state, written, expected: declared)
+      refuse_made_capability(mut state, typed, position: written.position)
       Typed {
         expression: coerce(
           mut state,
@@ -1773,7 +1793,11 @@ pub fn infer(
         type_: declared,
       }
     },
-    None => infer_form(mut state, written, expected),
+    None => {
+      typed := infer_form(mut state, written, expected)
+      refuse_made_capability(mut state, typed, position: written.position)
+      typed
+    },
   }
 }
 
@@ -2458,6 +2482,7 @@ fn global_value(
           WrapperPayload { inner } => TypeFunction {
             parameters: [
               FunctionParameter {
+                id: structural_id("_0"),
                 name: "_0",
                 type_: substitute(declared: inner, arguments),
                 mode: Plain,
@@ -2469,6 +2494,7 @@ fn global_value(
             mut parameters: []FunctionParameter = []
             for element in elements {
               value := FunctionParameter {
+                id: structural_id(f"_{parameters.len()}"),
                 name: f"_{parameters.len()}",
                 type_: substitute(declared: element, arguments),
                 mode: Plain,
@@ -2482,6 +2508,7 @@ fn global_value(
             for field in fields {
               mut parameters.push(
                 FunctionParameter {
+                  id: structural_id(field.name),
                   name: field.name,
                   type_: substitute(declared: field.type_, arguments),
                   mode: Plain,
@@ -2586,6 +2613,7 @@ pub fn function_type(info: FunctionInfo, arguments: []Type) -> Type {
   for parameter in info.parameters {
     mut parameters.push(
       FunctionParameter {
+        id: structural_id(parameter.name),
         name: parameter.name,
         type_: substitute(declared: parameter.type_, arguments),
         mode: parameter.mode,
@@ -2774,7 +2802,7 @@ fn field_access(
   }
   match distinct_underlying(state, wanted: whole) {
     Some(over) => if name == "value" {
-      mut state.names.insert(key: structural_id("value"), value: "value")
+      _ := remember_structural(mut state, position, name: "value")
       return Typed {
         expression: make(
           mut state,
@@ -3641,7 +3669,8 @@ fn wrapping_members(state: State, wanted: Type) -> []Wrapping {
 
 /// Whether a type is a capability's (SPEC.md 6.9): a trait under core's
 /// `Capability`, a type that implements one, an `Option` or a `Result` of
-/// one, or a structural record holding nothing but capabilities.
+/// one, a structural record holding nothing but capabilities, or a type
+/// parameter bounded by such a trait.
 pub fn is_capability(state: State, declared: Type) -> Bool {
   match top(state, declared) {
     TypeNamed { key, arguments } => {
@@ -3670,12 +3699,15 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
     },
     TypeRecord { fields, .. } => fields.len() > 0
       && fields.all(field -> is_capability(state, declared: field.type_)),
+    TypeGeneric { index } => bound_traits(state, index).any(
+      bound -> under_capability(state, key: bound.trait_),
+    ),
     _ => false,
   }
 }
 
 /// Whether a trait is core's `Capability` or under it.
-fn under_capability(state: State, key: Key) -> Bool {
+pub fn under_capability(state: State, key: Key) -> Bool {
   mut above := [key]
   mut place := 0
   while place < above.len() {
@@ -4068,10 +4100,15 @@ fn record(
               )
             }
           }
-          mut structural_fields.push(RecordField { name, type_: typed.type_ })
-          mut state.names.insert(key: structural_id(name), value: name)
+          id := remember_structural(mut state, position: field_position, name)
+          mut structural_fields.push(
+            RecordField { id, name, type_: typed.type_ },
+          )
           mut values.push(
-            FieldValue { field: structural_key(name), value: typed.expression },
+            FieldValue {
+              field: Key { module: structural_key(name).module, id },
+              value: typed.expression,
+            },
           )
         } else {
           mut place := 0
@@ -5325,9 +5362,15 @@ fn operator_call(
   }
   if method.trait_ == state.core.equal.trait_ {
     second := declared.get(1) or first
-    if is_function(state, declared: first)
-      || is_function(state, declared: second) {
-      return refuse(mut state, position, message: "functions have no `==`")
+    if holds_function(state, solver: state.solver, declared: first, seen: [])
+      || holds_function(
+        state,
+        solver: state.solver,
+        declared: second,
+        seen: [],
+      ) {
+      message_4 := f"`==` compares no functions, and `{show(state, declared: first)}` holds one"
+      return refuse(mut state, position, message: message_4)
     }
     value_2 := state.world
     value_3 := state.core
@@ -5364,9 +5407,67 @@ fn operator_call(
   )
 }
 
-fn is_function(state: State, declared: Type) -> Bool {
-  match top(state, declared) {
+/// Whether a type's values hold a function, which has no structural `Eq` or `Hash` (SPEC.md 6.6): a function type, or a type with one in a field, an element, a member or a type argument. `seen` holds the named types being asked about: a type that holds itself is asked once.
+fn holds_function(
+  state: State,
+  solver: Solver,
+  declared: Type,
+  seen: []Key,
+) -> Bool {
+  match head(solver, world: state.world, declared) {
     TypeFunction { .. } => true,
+    TypeTuple { elements } => elements.any(
+      element -> holds_function(state, solver, declared: element, seen),
+    ),
+    TypeRecord { fields, .. } => fields.any(
+      field -> holds_function(state, solver, declared: field.type_, seen),
+    ),
+    TypeSum { members } => members.any(
+      member -> holds_function(state, solver, declared: member, seen),
+    ),
+    TypeNamed { key, arguments } => {
+      if seen.contains(key) {
+        return false
+      }
+      inner := seen + [key]
+      if arguments.any(
+        argument -> holds_function(
+          state,
+          solver,
+          declared: argument,
+          seen: inner,
+        ),
+      ) {
+        return true
+      }
+      parts := match state.world.types.get(key) {
+        Some(info) => match info.shape {
+          world.RecordShape { fields } => [field.type_ for field in fields],
+          TupleShape { elements } => elements,
+          SumShape { members } => members,
+          world.RefinementShape { base } => [base],
+          DistinctShape { underlying } => [underlying],
+          world.PrimitiveShape => [],
+        },
+        None => match state.world.members.get(key) {
+          Some(member) => match member.payload {
+            RecordPayload { fields } => [field.type_ for field in fields],
+            TuplePayload { elements } => elements,
+            WrapperPayload { inner: wrapped } => [wrapped],
+            AtomPayload => [],
+          },
+          None => [],
+        },
+      }
+      parts.any(
+        part -> holds_function(
+          state,
+          solver,
+          declared: substitute(declared: part, arguments),
+          seen: inner,
+        ),
+      )
+    },
     _ => false,
   }
 }
@@ -5622,7 +5723,12 @@ fn lambda(
     }
     comment(mut state, index, lines: parameter.comments)
     mut declared.push(
-      FunctionParameter { name: parameter.name, type_: typed.type_, mode },
+      FunctionParameter {
+        id: structural_id(parameter.name),
+        name: parameter.name,
+        type_: typed.type_,
+        mode,
+      },
     )
   }
   value := match wanted_result {
@@ -5704,12 +5810,7 @@ fn synthesized(mut state: State, position: Int, declared: Type) -> Expression {
       for field in fields {
         inner := synthesized(mut state, position, declared: field.type_)
         mut nodes.push(
-          Field {
-            id: structural_id(field.name),
-            public: true,
-            type_: inner,
-            default: None,
-          },
+          Field { id: field.id, public: true, type_: inner, default: None },
         )
         _ := count_node(mut state)
       }
@@ -5750,7 +5851,7 @@ fn synthesized(mut state: State, position: Int, declared: Type) -> Expression {
         inner := synthesized(mut state, position, declared: parameter.type_)
         mut nodes.push(
           Parameter {
-            id: structural_id(parameter.name),
+            id: parameter.id,
             type_: inner,
             mode: parameter.mode,
             default: None,
@@ -5859,9 +5960,21 @@ fn element_type(mut state: State, position: Int, iterable: Type) -> Type {
       None => (),
     }
   }
-  message := f"`for` goes through an `Iterable`, and `{show(state, declared: iterable)}` implements none"
+  message := if is_named(subject, key: state.core.string) {
+    "`for` goes through an `Iterable`, and a `String` is none: go through its parts, `s.bytes()`, `s.code_points()` or `s.graphemes()` (SPEC.md 12.5)"
+  } else {
+    f"`for` goes through an `Iterable`, and `{show(state, declared: iterable)}` implements none"
+  }
   report(mut state, position, message)
   never(state)
+}
+
+/// Whether a type is the named type of a key, with any arguments.
+fn is_named(subject: Type, key: Key) -> Bool {
+  match subject {
+    TypeNamed { key: named, .. } => named == key,
+    _ => false,
+  }
 }
 
 /// The type two branches give together.
@@ -5915,7 +6028,11 @@ fn block(
             expected: wanted,
             position: result_written.position,
           ),
-          type_: wanted,
+          type_: if is_never(state, declared: typed.type_) {
+            typed.type_
+          } else {
+            wanted
+          },
         },
         None => typed,
       }
@@ -6402,7 +6519,26 @@ fn pattern_node(
           )
           own := TypeNamed { key: member.key, arguments: instantiation }
           if !fits(mut state, actual: own, expected) {
-            message := f"`{member.name}` is not a member of `{show(state, declared: expected)}`"
+            found := show(state, declared: expected)
+            sugar := match named_written.form {
+              WrittenCore { item } => match top(state, declared: expected) {
+                TypeNamed { key, .. } => if item == CoreSome
+                  && key == state.core.result {
+                  f"`?` and `or` are for an `Option`, and this is a `{found}`: `!` passes its error on, `except` handles it"
+                } else if item == CoreOk && key == state.core.option {
+                  f"`!` and `except` are for a `Result`, and this is a `{found}`: `?` passes `None` on, `or` gives a value in its place"
+                } else {
+                  ""
+                },
+                _ => "",
+              },
+              _ => "",
+            }
+            message := if sugar != "" {
+              sugar
+            } else {
+              f"`{member.name}` is not a member of `{found}`"
+            }
             return refuse_named(
               mut state,
               position,
@@ -6617,6 +6753,13 @@ fn pattern_node(
         for field in declared_fields {
           if field.name == field_pattern.name && !found {
             found = true
+            if !field.public && field.key.module != state.module_scope.path {
+              report(
+                mut state,
+                position: field_pattern.position,
+                message: f"the field `{field.name}` is private to module `{world.module_text(field.key.module)}`",
+              )
+            }
             inner := match field_pattern.pattern {
               Some(inner_written) => pattern_node(
                 mut state,
@@ -7179,6 +7322,7 @@ fn assignment(
         )
       }
       stored_outside(mut state, position, binding)
+      frozen_stored_outside(mut state, target: binding, value)
     },
     None => report(
       mut state,
@@ -8595,7 +8739,8 @@ fn frozen_block(
   value_ := infer(mut state, written: value, expected: None)
   if type_holds(state, declared: value_.type_, key: state.core.sender)
     || type_holds(state, declared: value_.type_, key: state.core.receiver)
-    || type_holds(state, declared: value_.type_, key: state.core.task) {
+    || type_holds(state, declared: value_.type_, key: state.core.task)
+    || type_holds(state, declared: value_.type_, key: state.core.reply) {
     report(
       mut state,
       position: value.position,
@@ -9240,6 +9385,62 @@ law sender_holds_sender(state: State, arguments: []Type)
     key: state.core.sender,
   )
 
+/// SPEC.md 11.4 `resource_duty_met`: a value whose type implements `Resource` carries the duty to close it, the one `close_duty_met` follows to every way out of its block.
+law resource_duty_met(state: State, declared: Type)
+  requires match top(state, declared) {
+    TypeNamed { key, .. } => key != state.core.reply
+      && meets(
+        state,
+        solver: state.solver,
+        declared: top(state, declared),
+        bound: world.TraitBound {
+          trait_: state.core.resource_close.trait_,
+          arguments: [],
+        },
+        depth: 0,
+      ),
+    _ => false,
+  }
+  holds has_duty(state, declared)
+
+/// SPEC.md 9.16 `no_sender_in_messages`: a `send` whose message's type holds a `Sender` is refused; a `Reply` holds none.
+law no_sender_in_messages(
+  state: State,
+  position: Int,
+  info: FunctionInfo,
+  instantiation: []Type,
+  definition: Key,
+  receiver: Typed,
+  values: []Argument,
+)
+  requires match top(state, declared: receiver.type_) {
+    TypeNamed { key, .. } => key == state.core.sender,
+    _ => false,
+  }
+    && info.parameters.drop(1).any(
+      parameter -> type_holds(
+        state,
+        declared: substitute(
+          declared: parameter.type_,
+          arguments: instantiation,
+        ),
+        key: state.core.sender,
+      ),
+    )
+  holds {
+    mut after := state
+    after_call(
+      state: mut after,
+      position,
+      info,
+      instantiation,
+      target: Static { definition, written_as: None },
+      receiver: receiver,
+      values,
+    )
+    after.problems.len() > state.problems.len()
+  }
+
 /// `move e` (SPEC.md 10.7, to try): the value given away, stored as a `Move` node; `e` is an `Owned` variable, which nothing uses after.
 fn moved_value(
   mut state: State,
@@ -9493,4 +9694,96 @@ fn ending_in_a_statement(body: WrittenExpression) -> WrittenExpression {
 
 fn spawns(written: WrittenExpression) -> Bool {
   written.form is WrittenSpawn { .. }
+}
+
+/// Reports a capability made where none may be (SPEC.md 6.9): a literal of a
+/// type that implements a capability, outside the methods of a capability's
+/// own type; and a list or a tuple that holds one.
+fn refuse_made_capability(mut state: State, typed: Typed, position: Int) {
+  match typed.expression.form {
+    ListLiteral { .. } => match top(state, declared: typed.type_) {
+      TypeNamed { arguments, .. } => if arguments.any(
+        argument -> is_capability(state, declared: argument),
+      ) {
+        report(
+          mut state,
+          position,
+          message: "a list can't hold a capability: one is held only in parameters and locals",
+        )
+      },
+      _ => (),
+    },
+    Tuple { .. } => match top(state, declared: typed.type_) {
+      TypeTuple { elements } => if elements.any(
+        element -> is_capability(state, declared: element),
+      ) {
+        report(
+          mut state,
+          position,
+          message: "a tuple can't hold a capability: several travel together as a record of capabilities",
+        )
+      },
+      _ => (),
+    },
+    Construct { named, .. } => refuse_literal_of_capability(
+      mut state,
+      named,
+      position,
+    ),
+    Global { key } => if state.world.members.contains(key) {
+      refuse_literal_of_capability(mut state, named: key, position)
+    },
+    _ => (),
+  }
+}
+
+/// Reports a literal of the type or member `named` when its type implements
+/// a capability and the code is not a method of a capability's own type.
+fn refuse_literal_of_capability(mut state: State, named: Key, position: Int) {
+  owner := match state.world.members.get(named) {
+    Some(member) => member.sum,
+    None => named,
+  }
+  if !is_capability(state, declared: TypeNamed { key: owner, arguments: [] }) {
+    return
+  }
+  inside := match state.self_type {
+    Some(own) => is_capability(state, declared: own),
+    None => false,
+  }
+  if !inside {
+    name := state.world.names.get(owner) or "this type"
+    report(
+      mut state,
+      position,
+      message: f"`{name}` is a capability, and a program makes none: one comes from a `cap` parameter, from a capability's method, or from a `mock` in a test",
+    )
+  }
+}
+
+/// A frozen value can't be stored in a variable bound outside its `frozen` block (SPEC.md 10.4).
+fn frozen_stored_outside(
+  mut state: State,
+  target: LocalBinding,
+  value: WrittenExpression,
+) {
+  mut after_target := false
+  mut leaving: []String = []
+  for binding in state.locals {
+    if binding.binder == target.binder {
+      after_target = true
+    } else if after_target
+      && !binding.narrowing
+      && state.frozen_names.any(name -> name.binder == binding.binder)
+      && carries(written: value, name: binding.name) {
+      mut leaving.push(binding.name)
+    }
+  }
+  for name in leaving {
+    report(
+      mut state,
+      position: value.position,
+      message: f"`{name}` is frozen: it can't leave its `frozen` block, and here it would be stored in `{target.name}`, made outside the block",
+    )
+  }
 }

@@ -58,8 +58,14 @@ typedef struct Heap {
   int releasing_aside;
 } Heap;
 
+// Bytes the runtime keeps between calls for a task: no block, so no heap (an arena's least of all) holds them.
 typedef struct {
-  word last_error, run_output, run_errors;
+  char *bytes;
+  size_t size;
+} Kept;
+
+typedef struct {
+  Kept last_error, run_output, run_errors;
   char **run_arguments;
   size_t run_count, run_room;
   char *run_folder;
@@ -81,6 +87,7 @@ typedef struct {
   struct Memo *copy_memo;
   word copy_answer;
   int copy_frozen;
+  int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
   int sharing;
   struct Scope *share_scope;
 } Now;
@@ -380,6 +387,8 @@ static void list_sites(void) {
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
 #define SIZE_MASK (((word)1 << 40) - 1)
 #define APART ((word)1 << 62)
+// A block of a frozen region (its count is IMMORTAL, as a static block's is).
+#define FROZEN ((word)1 << 61)
 #define DEPTH_SHIFT 48
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
@@ -388,6 +397,8 @@ static void list_sites(void) {
 // What the heaps that ended had, added up under `totals_lock`.
 static pthread_mutex_t totals_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t ended_live_blocks, ended_live_words, ended_allocated, ended_peak_words, ended_heap_words;
+// Frees that found their heap's tally at 0: a block tallied in another heap than the one it is in. They are reported as live blocks.
+static size_t frees_untallied;
 
 // The blocks alive and the call site that allocated each, kept only to list leaks.
 static word *leak_blocks;
@@ -447,13 +458,8 @@ static void leak_forget(word block) {
 word strata_drop(word value);
 
 static void report_memory(void) {
-  Outside *outside = now()->outside;
-  strata_drop(outside->last_error);
-  strata_drop(outside->run_output);
-  strata_drop(outside->run_errors);
-  outside->last_error = outside->run_output = outside->run_errors = 0;
   Heap *heap = &main_heap;
-  size_t live_blocks = heap->live_blocks + ended_live_blocks, live_words = heap->live_words + ended_live_words;
+  size_t live_blocks = heap->live_blocks + ended_live_blocks + frees_untallied, live_words = heap->live_words + ended_live_words;
   size_t peak_words = heap->peak_words > ended_peak_words ? heap->peak_words : ended_peak_words;
   fprintf(stderr, "memory: %zu blocks live at the end%s (%zu KB), %zu allocated, peak %zu MB in blocks, %zu MB of chunks\n", live_blocks, ended_early ? ", which an exit inside the program reached" : "", live_words >> 7, heap->allocated_blocks + ended_allocated, peak_words >> 17, (heap->heap_words + ended_heap_words) >> 17);
   if (!listing_leaks || !live_blocks) return;
@@ -567,8 +573,8 @@ static void tally(Heap *heap, size_t size, word block, void *site) {
   if (listing_leaks) leak_note(block, site);
 }
 
-// A zeroed block of `size` words with memory of its own, in the list `list`. Its count is not set.
-static word *block_apart(Links *list, size_t size) {
+// A zeroed block of `size` words with memory of its own, in the list `list` of a heap `depth` arenas deep. Its count is not set.
+static word *block_apart(Links *list, size_t size, word depth) {
   word *whole = calloc(size + 4, 8);
   if (!whole) out_of_memory();
   Links *links = (Links *)whole;
@@ -577,7 +583,7 @@ static word *block_apart(Links *list, size_t size) {
   list->before->after = links;
   list->before = links;
   word *block = whole + 4;
-  block[-2] = (word)size | APART;
+  block[-2] = (word)size | APART | (depth << DEPTH_SHIFT);
   return block;
 }
 
@@ -609,7 +615,7 @@ word strata_allocate(word words) {
     }
     block[-2] = (word)size | (heap->depth << DEPTH_SHIFT);
   } else {
-    block = block_apart(&heap->apart, size);
+    block = block_apart(&heap->apart, size, (word)heap->depth);
   }
   block[-1] = 1;
   tally(heap, size, (word)block, __builtin_return_address(0));
@@ -628,14 +634,35 @@ static void freed_block_used(word value) {
   fail("a block is used after it was freed");
 }
 
+// The heap of the running task that a block is in, by the depth its header carries: the heap the block is tallied in and whose lists its memory goes back to. NULL when that heap, an arena, has ended.
+static Heap *heap_of(word header) {
+  Heap *heap = now()->heap;
+  if ((size_t)DEPTH_OF(header) > (size_t)heap->depth) return NULL;
+  while ((size_t)heap->depth > (size_t)DEPTH_OF(header)) heap = heap->outer;
+  return heap;
+}
+
 // Gives a block's memory back. Nothing holds it.
 word strata_free(word value) {
   word *block = (word *)value;
   word header = block[-2];
   size_t size = (size_t)(header & SIZE_MASK);
-  Heap *heap = now()->heap;
-  heap->live_blocks--;
-  heap->live_words -= size + 2;
+  Heap *heap = heap_of(header);
+  if (!heap) {
+    // its arena ended with it live, and kept its memory: the totals carry it
+    pthread_mutex_lock(&totals_lock);
+    ended_live_blocks--;
+    ended_live_words -= size + 2;
+    pthread_mutex_unlock(&totals_lock);
+    if (listing_leaks) leak_forget(value);
+    return 0;
+  }
+  if (heap->live_blocks == 0) {
+    frees_untallied++;
+  } else {
+    heap->live_blocks--;
+    heap->live_words -= size + 2;
+  }
   if (listing_leaks) leak_forget(value);
   if (poisoning) {
     void **frames = calloc(FREED_FRAMES, sizeof *frames);
@@ -651,7 +678,6 @@ word strata_free(word value) {
     links->after->before = links->before;
     free(links);
   } else {
-    while (heap->depth > DEPTH_OF(header)) heap = heap->outer;
     block[0] = (word)heap->free_lists[size];
     heap->free_lists[size] = block;
   }
@@ -828,6 +854,17 @@ word strata_panic(word message) {
   task_panic(text_bytes(message), (size_t)text_length(message));
 }
 
+// In a build for fuzzing, a call notes which call it is before it enters a
+// routine that checks on entry; the routine takes the note, and shows it when
+// one of those checks fails.
+static word noted_site;
+word strata_site_note(word site) { noted_site = site; return 0; }
+word strata_site_take(void) { word site = noted_site; noted_site = 0; return site; }
+word strata_site_show(word site) {
+  if (site) fprintf(stderr, "site %.*s\n", (int)text_length(site), text_bytes(site));
+  return 0;
+}
+
 // Raw memory.
 word strata_load(word address, word offset) { return ((word *)address)[offset]; }
 word strata_store(word address, word offset, word value) { ((word *)address)[offset] = value; return 0; }
@@ -987,7 +1024,18 @@ word strata_text_find(word text, word part, word from) {
 #define folder_names (now()->outside->folder_names)
 #define folder_count (now()->outside->folder_count)
 
-word strata_last_error(void) { return last_error ? held(last_error) : text_of("", 0); }
+static void keep(Kept *kept, const char *bytes, size_t size) {
+  free(kept->bytes);
+  kept->bytes = malloc(size ? size : 1);
+  if (!kept->bytes) out_of_memory();
+  memcpy(kept->bytes, bytes, size);
+  kept->size = size;
+}
+
+// A text of what was kept, made where the running task allocates now.
+static word kept_text(const Kept *kept) { return text_of(kept->bytes ? kept->bytes : "", kept->size); }
+
+word strata_last_error(void) { return kept_text(&last_error); }
 
 word strata_print_line(word text) {
   fwrite(text_bytes(text), 1, (size_t)text_length(text), stdout);
@@ -998,8 +1046,7 @@ word strata_print_line(word text) {
 static word note_error(const char *what, const char *path) {
   char message[1024];
   int length = snprintf(message, sizeof message, "%s: %s", path, what);
-  strata_drop(last_error);
-  last_error = text_of(message, (size_t)(length < (int)sizeof message ? length : (int)sizeof message - 1));
+  keep(&last_error, message, (size_t)(length < (int)sizeof message ? length : (int)sizeof message - 1));
   return 0;
 }
 
@@ -1189,8 +1236,10 @@ word strata_text_hash(word text) {
 
 // Running a program: its name and arguments are given one by one, then it is
 // run with a text as its standard input, and its output is read back.
+#include <errno.h>
 #include <fcntl.h>
 #include <spawn.h>
+#include <time.h>
 #include <sys/wait.h>
 
 extern char **environ;
@@ -1206,6 +1255,13 @@ extern char **environ;
 word strata_run_folder(word folder) {
   free(run_folder);
   run_folder = text_length(folder) > 0 ? c_string(folder) : NULL;
+  return 0;
+}
+
+// The longest the next program may run, in milliseconds; 0 for no limit.
+static long long run_limit;
+word strata_run_limit(word milliseconds) {
+  run_limit = milliseconds > 0 ? (long long)milliseconds : 0;
   return 0;
 }
 
@@ -1242,16 +1298,42 @@ static int scratch_file(void) {
   return descriptor;
 }
 
-// Runs the program whose name and arguments were given: its exit code, or -1
-// with the reason in `strata_last_error` when it can't be started.
+// Runs the program whose name and arguments were given: its exit code, or
+// with the reason in `strata_last_error`, -1 when it can't be started and -2
+// when it was stopped at its time limit.
 typedef struct {
   char **arguments;
   const char *folder, *input;
   size_t input_size, output_size, errors_size;
   char *output, *errors;
   int status;
-  int failed;  // 1: no scratch file; 2: the program could not be started
+  int failed;  // 1: no scratch file; 2: the program could not be started; 3: it ran past its limit and was stopped
+  long long limit;  // milliseconds, 0 for none
 } ProgramRun;
+
+static long long run_clock(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (long long)now.tv_sec * 1000000 + now.tv_nsec / 1000;
+}
+
+// Waits for a child up to a limit, asking again after longer and longer naps: whether it ended in time. A child that did not is stopped.
+static int waited_within(pid_t child, int *status, long long milliseconds) {
+  long long end = run_clock() + milliseconds * 1000;
+  long nap = 100;
+  for (;;) {
+    pid_t ended = waitpid(child, status, WNOHANG);
+    if (ended == child) return 1;
+    if (ended < 0 && errno != EINTR) return 1;
+    if (run_clock() >= end) break;
+    struct timespec rest = {0, nap * 1000};
+    nanosleep(&rest, NULL);
+    if (nap < 2000) nap *= 2;
+  }
+  kill(child, SIGKILL);
+  waitpid(child, status, 0);
+  return 0;
+}
 
 static void program_run_work(void *given) {
   ProgramRun *ran = given;
@@ -1278,7 +1360,11 @@ static void program_run_work(void *given) {
     close(err);
     return;
   }
-  waitpid(child, &ran->status, 0);
+  if (ran->limit > 0) {
+    if (!waited_within(child, &ran->status, ran->limit)) ran->failed = 3;
+  } else {
+    waitpid(child, &ran->status, 0);
+  }
   ran->output = file_bytes(out, &ran->output_size);
   ran->errors = file_bytes(err, &ran->errors_size);
 }
@@ -1289,25 +1375,28 @@ word strata_run(word input) {
     note_error("cannot be run", "a program");
     return -1;
   }
-  ProgramRun ran = {.arguments = run_arguments, .folder = run_folder, .input = text_bytes(input), .input_size = (size_t)text_length(input)};
+  ProgramRun ran = {.arguments = run_arguments, .folder = run_folder, .input = text_bytes(input), .input_size = (size_t)text_length(input), .limit = run_limit};
+  run_limit = 0;
   outside_call(program_run_work, &ran);
-  if (ran.failed) note_error("cannot be run", ran.failed == 1 ? "a program" : run_arguments[0]);
+  if (ran.failed == 3) {
+    note_error("ran past its time limit", run_arguments[0]);
+    free(ran.output);
+    free(ran.errors);
+  } else if (ran.failed) note_error("cannot be run", ran.failed == 1 ? "a program" : run_arguments[0]);
   for (size_t at = 0; at < run_count; at++) free(run_arguments[at]);
   run_count = 0;
   free(run_folder);
   run_folder = NULL;
-  if (ran.failed) return -1;
-  strata_drop(run_output);
-  strata_drop(run_errors);
-  run_output = text_of(ran.output, ran.output_size);
-  run_errors = text_of(ran.errors, ran.errors_size);
+  if (ran.failed) return ran.failed == 3 ? -2 : -1;
+  keep(&run_output, ran.output, ran.output_size);
+  keep(&run_errors, ran.errors, ran.errors_size);
   free(ran.output);
   free(ran.errors);
   return WIFEXITED(ran.status) ? WEXITSTATUS(ran.status) : 128 + WTERMSIG(ran.status);
 }
 
-word strata_run_output(void) { return run_output ? held(run_output) : text_of("", 0); }
-word strata_run_errors(void) { return run_errors ? held(run_errors) : text_of("", 0); }
+word strata_run_output(void) { return kept_text(&run_output); }
+word strata_run_errors(void) { return kept_text(&run_errors); }
 
 word strata_print_error_line(word text) {
   fflush(stdout);
@@ -1663,6 +1752,9 @@ static int compare_ints(word left, word right) {
 word strata_int_less(word left, word right) { return compare_ints(left, right) < 0; }
 word strata_int_less_or_equal(word left, word right) { return compare_ints(left, right) <= 0; }
 word strata_int_equal(word left, word right) { return compare_ints(left, right) == 0; }
+// -1, 0 or 1: the order of two integers, and of two plain words.
+word strata_int_order(word left, word right) { int order = compare_ints(left, right); return order < 0 ? -1 : order > 0 ? 1 : 0; }
+word strata_word_order(word left, word right) { return left < right ? -1 : left > right ? 1 : 0; }
 word strata_int_min(word left, word right) { return held(compare_ints(left, right) <= 0 ? left : right); }
 word strata_int_max(word left, word right) { return held(compare_ints(left, right) >= 0 ? left : right); }
 
@@ -1830,6 +1922,109 @@ word strata_int_parse(word text) {
   strata_drop(result);
   return negated;
 }
+
+// The number of bits of an integer's magnitude: 0 for 0.
+word strata_int_bit_length(word value) {
+  uint32_t scratch[2];
+  number given = number_of(value, scratch);
+  if (given.count == 0) return 0;
+  uint32_t top = given.limbs[given.count - 1];
+  word bits = 0;
+  while (top) { bits++; top >>= 1; }
+  return (word)(given.count - 1) * 32 + bits;
+}
+
+// Floats (SPEC.md 7.3). A float of any format is held as the bits of the
+// double with its value. An operation computes in double and rounds the
+// result to its format: for + - * / and sqrt that is the format's own
+// rounding, a double having more than twice the bits of the others. A result
+// that is not finite stops the program; -0.0 is given as 0.0. The formats:
+// 64, 32, 16, and 17 for bf16, which rounds to f32 first.
+#include <math.h>
+
+static double float_of(word bits) { double value; memcpy(&value, &bits, sizeof value); return value; }
+
+static word word_of_float(double value) {
+  if (value == 0) value = 0.0;
+  word bits;
+  memcpy(&bits, &value, sizeof bits);
+  return bits;
+}
+
+static double rounded_to(double value, word format) {
+  if (format == 64) return value;
+  if (format == 16) return (double)(_Float16)value;
+  float narrow = (float)value;
+  if (format == 32 || !isfinite(narrow)) return (double)narrow;
+  // bf16: the top 16 bits of the f32, the rest rounded to nearest, ties to even
+  uint32_t pattern;
+  memcpy(&pattern, &narrow, sizeof pattern);
+  pattern += 0x7FFF + ((pattern >> 16) & 1);
+  pattern &= 0xFFFF0000u;
+  memcpy(&narrow, &pattern, sizeof narrow);
+  return (double)narrow;
+}
+
+static word finite(double value, word format) {
+  double rounded = rounded_to(value, format);
+  if (!isfinite(rounded)) fail("a float operation's result is not finite");
+  return word_of_float(rounded);
+}
+
+word strata_float_add(word left, word right, word format) { return finite(float_of(left) + float_of(right), format); }
+word strata_float_sub(word left, word right, word format) { return finite(float_of(left) - float_of(right), format); }
+word strata_float_mul(word left, word right, word format) { return finite(float_of(left) * float_of(right), format); }
+word strata_float_div(word left, word right, word format) { return finite(float_of(left) / float_of(right), format); }
+word strata_float_neg(word value) { return word_of_float(-float_of(value)); }
+word strata_float_less(word left, word right) { return float_of(left) < float_of(right); }
+word strata_float_less_or_equal(word left, word right) { return float_of(left) <= float_of(right); }
+
+// A float rounded to another format: its bits, or -1 for one past the
+// format's range (no finite double has those bits).
+word strata_float_round(word value, word format) {
+  double rounded = rounded_to(float_of(value), format);
+  return isfinite(rounded) ? word_of_float(rounded) : -1;
+}
+
+// A float is mantissa * 2^exponent, the mantissa an integer below 2^53.
+word strata_float_mantissa(word value) {
+  int exponent;
+  return (word)ldexp(frexp(float_of(value), &exponent), 53);
+}
+
+word strata_float_exponent(word value) {
+  int exponent;
+  frexp(float_of(value), &exponent);
+  return (word)exponent - 53;
+}
+
+// mantissa * 2^exponent for a mantissa below 2^53 whose product is a double.
+word strata_float_scaled(word mantissa, word exponent) { return word_of_float(ldexp((double)mantissa, (int)exponent)); }
+
+// The math functions, by number: 0 sqrt, 1 exp, 2 ln, 3 sin, 4 cos, 5 tan,
+// 6 atan, 7 floor, 8 ceiling, 9 log2, 10 log10, 11 asin, 12 acos.
+word strata_float_math(word function, word value, word format) {
+  double x = float_of(value), result;
+  switch (function) {
+    case 0: result = sqrt(x); break;
+    case 1: result = exp(x); break;
+    case 2: result = log(x); break;
+    case 3: result = sin(x); break;
+    case 4: result = cos(x); break;
+    case 5: result = tan(x); break;
+    case 6: result = atan(x); break;
+    case 7: result = floor(x); break;
+    case 8: result = ceil(x); break;
+    case 9: result = log2(x); break;
+    case 10: result = log10(x); break;
+    case 11: result = asin(x); break;
+    default: result = acos(x); break;
+  }
+  return finite(result, format);
+}
+
+word strata_float_power(word base, word exponent, word format) { return finite(pow(float_of(base), float_of(exponent)), format); }
+word strata_float_atan2(word y, word x, word format) { return finite(atan2(float_of(y), float_of(x)), format); }
 
 word strata_int_hash(word value) {
   if (value & 1) return strata_hash_mix(17, value >> 1);

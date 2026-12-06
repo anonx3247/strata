@@ -1,5 +1,7 @@
 //! Values held in blocks: shared, changed where they are when one place holds them, copied when another does.
 
+use std.io.Console
+
 type Point = { x: Int, y: Int }
 
 type Tree =
@@ -61,12 +63,12 @@ fn adders(_steps: List[Int]) -> List[(Int) -> Int] {
   made
 }
 
-fn main() {
+fn main(cap console: Console) {
   mut cells := filled(100000)
   kept := cells
   doubled(mut cells)
   doubled(mut cells)
-  print_line(f"{total(kept)} {total(cells)} {kept[7]} {cells[7]}")
+  console.print(f"{total(kept)} {total(cells)} {kept[7]} {cells[7]}")
   mut board := Board {
     cells: filled(4),
     names: ["a", "b"],
@@ -77,7 +79,7 @@ fn main() {
   mut board.cells[2] = 20
   mut board.names.push("c")
   mut board.names[0] = "z" + "z"
-  print_line(
+  console.print(
     f"{before.origin.x} {board.origin.x} {before.cells[2]} {board.cells[2]} {before.names.len()} {board.names.len()} {before.names[0]} {board.names[0]}",
   )
   mut tree := Leaf
@@ -86,7 +88,7 @@ fn main() {
   }
   mut words: List[String] = []
   listed(tree, items: mut words)
-  print_line(join(parts: words, separator: " "))
+  console.print(join(parts: words, separator: " "))
   mut stack: List[String] = []
   for round in 0..1000 {
     mut stack.push(f"item {round}")
@@ -94,7 +96,7 @@ fn main() {
       _ := mut stack.pop()
     }
   }
-  print_line(f"{stack.len()} {stack.last() or "none"}")
+  console.print(f"{stack.len()} {stack.last() or "none"}")
   mut counts: Dict[String, List[Int]] = Dict {}
   for number in 0..2000 {
     key := f"k{number % 7}"
@@ -104,7 +106,7 @@ fn main() {
   }
   shared := counts
   mut counts.insert(key: "k0", value: [])
-  print_line(
+  console.print(
     f"{(shared.get("k0") or []).len()} {(counts.get("k0") or []).len()} {(counts.get("k3") or []).len()}",
   )
   functions := adders([1, 2, 3])
@@ -112,5 +114,5 @@ fn main() {
   for function in functions {
     mut results.push(function(10))
   }
-  print_line(f"{total(results)}")
+  console.print(f"{total(results)}")
 }

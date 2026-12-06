@@ -15,14 +15,19 @@ use verdict.{
   Kernel,
   SolverFailed,
   NotEncoded,
+  Verdict,
   verdict_text,
   is_proven,
+  refuted_by_run,
 }
 use proof_cache.ProofCache
 use ladder.{Settings, Outcome, NotAsked, decide, how_text}
 use obligations.{
   Stated,
   ObligationKind,
+  FailedCheck,
+  NotTied,
+  may_be_of,
   Terminates,
   kind_text,
   final_verdict,
@@ -170,6 +175,74 @@ pub fn verify_stated(
   }
   lines
 }
+
+/// Whether a verdict says its obligation holds wherever a run reaches it.
+fn holds_in_a_run(_verdict: Verdict) -> Bool {
+  match _verdict {
+    Proven { .. } => true,
+    ProvenIfItEnds { .. } => true,
+    _ => false,
+  }
+}
+
+/// Whether a line is one the failed check may be of, and not proven.
+fn doubted(line: Line, failed: FailedCheck) -> Bool {
+  may_be_of(
+    failed,
+    definition: line.definition,
+    node: line.node,
+    kind: line.kind,
+  )
+    && !holds_in_a_run(line.outcome.verdict)
+}
+
+/// The lines after a run on generated values stopped at a failed check: when one line alone can be the check that failed (every other obligation the check may be of is proven), and no rung decided it, it is refuted by the run. Else nothing changes.
+pub fn after_failed_run(
+  lines: []Line,
+  failed: FailedCheck,
+  case: String,
+) -> []Line {
+  if lines.filter(line -> doubted(line, failed)).len() != 1 {
+    return lines
+  }
+  mut marked: []Line = []
+  for line in lines {
+    undecided := match line.outcome.verdict {
+      Unknown { .. } => true,
+      Fuzzed => true,
+      _ => false,
+    }
+    if undecided && doubted(line, failed) {
+      mut marked.push(
+        Line {
+          ...line,
+          outcome: Outcome { verdict: refuted_by_run(case), how: NotAsked },
+          finding: None,
+        },
+      )
+    } else {
+      mut marked.push(line)
+    }
+  }
+  marked
+}
+
+/// A failed run changes nothing but the verdict of lines no rung decided: a proven line stays proven.
+law a_failed_run_leaves_the_proven(
+  lines: []Line,
+  failed: FailedCheck,
+  case: String,
+  at: Int,
+)
+  requires 0 <= at < lines.len() && is_proven(lines[at].outcome.verdict)
+  holds {
+    after := after_failed_run(lines, failed, case)
+    after.len() == lines.len() && after[at] == lines[at]
+  }
+
+/// A run tied to no check refutes nothing.
+law an_untied_run_refutes_nothing(lines: []Line, case: String)
+  holds after_failed_run(lines, failed: NotTied, case) == lines
 
 /// The count for each verdict. A vacuity check counts only when it finds something: as refuted.
 pub fn counts_of(_lines: []Line) -> Counts {

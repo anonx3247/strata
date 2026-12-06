@@ -240,7 +240,17 @@ pub fn settings_of(_options: Options) -> Settings {
 
 /// The flags that take a value.
 pub fn valued_flags() -> []String {
-  ["--seed", "--level", "-l", "--kind", "-k", "--width", "--indent", "--split"]
+  [
+    "--seed",
+    "--level",
+    "-l",
+    "--kind",
+    "-k",
+    "--width",
+    "--indent",
+    "--split",
+    "--after",
+  ]
 }
 
 pub fn plain_flags() -> []String {
@@ -257,6 +267,7 @@ pub fn plain_flags() -> []String {
     "--invariants",
     "--dry-run",
     "--trace",
+    "--mir",
   ]
 }
 
@@ -317,9 +328,13 @@ pub fn usage() -> String {
       "    --seed N              run each plain test's tasks in the order the seed N gives: a failed test names",
       "                          its seed, and the seed replays its order",
       "  dump FOLDER -o OUT      write the stored packages as debug text",
+      "  dump FOLDER [WORDS] --mir [--after PASS] [-o OUT]",
+      "                          print the mid-level IR after the pass PASS (translate, insert_counts; the last",
+      "                          when none is named): the routines whose names hold WORDS",
       "  verify FOLDER [SELECTOR] [--rung static|z3|kernel] [--require proven] [--assumed] [--times] [--scripts] [--z3 PATH]",
-      "                          [--runs N] [--seed N] [--no-fuzz]: a function with a check no rung decides is run on",
-      "                          N generated cases (100) and reported as fuzzed, never as proven",
+      "                          [--runs N] [--seed N] [--case-seconds N] [--no-fuzz]: a function with a check no rung",
+      "                          decides is run on N generated cases (100), each for at most N seconds (10): it is",
+      "                          reported as fuzzed, never as proven, and a check that fails in a run is refuted",
       "                          prove the package's obligations, or those of the definitions SELECTOR names: a line",
       "                          for each with its verdict and rung, then the count for each verdict",
       "",

@@ -127,6 +127,7 @@ use print_scope.{
   Site,
   closed_type,
   is_closed,
+  generics_in,
   with_returns,
   signature_of,
   name_of_key,
@@ -193,11 +194,6 @@ use world.{
   Type,
   TypeNamed,
   TypeGeneric,
-  TypeTuple,
-  TypeSum,
-  TypeRecord,
-  TypeFunction,
-  TypeRefined,
   FieldInfo,
   DistinctShape,
   SumShape,
@@ -223,6 +219,9 @@ pub type Place = {
   // no `(e: T)` is written around the expression itself, under the setting
   // that writes every type: a pattern's literal, a constant's value
   pub untyped: Bool,
+  // an argument whose parameter's type names a type parameter of the callee
+  // that nothing else settles: the place expects no type
+  pub unsettled: Bool,
   // the type the place expects, when it is known and closed: a constructor
   // inference puts back there is left out
   pub expected: Type?,
@@ -256,6 +255,7 @@ law looser_operand_is_parenthesized(
   requires !place.in_type
     && !site.settings.types
     && place.expected == None
+    && kept_annotation(site, part, place) == None
     && level_of(
       reading: read(site, part, chained: place.chained),
       written: part.written,
@@ -277,6 +277,7 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
   ensures !place.in_type
     && !site.settings.types
     && place.expected == None
+    && kept_annotation(site, part, place) == None
     && level_of(
       reading: read(site, part, chained: place.chained),
       written: part.written,
@@ -295,6 +296,7 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
     && !site.settings.types
     && !place.head
     && place.expected == None
+    && kept_annotation(site, part, place) == None
     && level_of(
       reading: read(site, part, chained: place.chained),
       written: part.written,
@@ -328,9 +330,12 @@ pub fn operand(site: Site, part: Placed, place: Place, limit: Int) -> Document
   }
   reading := read(site, part, chained: place.chained)
   level := level_of(reading, written: part.written)
-  typed := typed_form(site, part, place)
-  match typed {
-    Some(annotated) => return annotated,
+  match typed_form(site, part, place) {
+    Some(with_type) => return with_type,
+    None => (),
+  }
+  match kept_annotation(site, part, place) {
+    Some(with_type) => return with_type,
     None => (),
   }
   if level > limit
@@ -1253,21 +1258,6 @@ fn lambda_form(
   )
 }
 
-/// Parameters that follow one another, each placed after the one before.
-/// An impl's proof of a law: the steps inside the function over the law's parameters that holds them.
-pub fn law_proof_steps(part: Placed) -> Placed {
-  match part.written.form {
-    Lambda { parameters, body } => {
-      mut start := part.start
-      for item in placed_parameters(parameters, start: part.start) {
-        start = item.start + size(ParameterNode(item.parameter))
-      }
-      placed(written: body, start)
-    },
-    _ => part,
-  }
-}
-
 pub fn placed_parameters(
   parameters: []Parameter,
   start: Int,
@@ -1721,6 +1711,7 @@ pub fn anywhere() -> Place {
     proof: false,
     argument: false,
     untyped: false,
+    unsettled: false,
     expected: None,
   }
 }
@@ -2123,6 +2114,16 @@ fn typed_form(site: Site, part: Placed, place: Place) -> Document?
   if place.untyped {
     return None
   }
+  annotated(site, part, place, written_type)
+}
+
+/// `(e: T)` around an expression of type `T`.
+fn annotated(
+  site: Site,
+  part: Placed,
+  place: Place,
+  written_type: Expression,
+) -> Document {
   reading := read(site, part, chained: false)
   inner := Place { ...inside(place), chained: false }
   Sequence(
@@ -2138,6 +2139,34 @@ fn typed_form(site: Site, part: Placed, place: Place) -> Document?
       Words(")"),
     ],
   )
+}
+
+/// `(e: T)` for a call whose type only its place settles, where the place
+/// gives no type: a call of a function with a type parameter that its
+/// result names and none of its parameters does (`parse[T](text) -> T`),
+/// as an argument whose parameter's type the callee leaves open
+/// (`Place.unsettled`). Without the annotation the text would not read back
+/// as the same tree (SPEC.md 2.11).
+fn kept_annotation(site: Site, part: Placed, place: Place) -> Document? {
+  if site.settings.types
+    || place.untyped
+    || place.in_type
+    || !place.unsettled
+    || place.expected != None {
+    return None
+  }
+  match part.written.form {
+    Call { target, .. } => {
+      key := named_key(target)?
+      signature := signature_of(site, key)?
+      if !signature.generic || !signature.settled_by_context {
+        return None
+      }
+      written_type := part.written.type_?
+      annotated(site, part, place, written_type)
+    },
+    _ => None,
+  }
 }
 
 /// Whether a node is a type by its form alone.
@@ -3026,41 +3055,6 @@ fn result_follows_arguments(site: Site, target: Target) -> Bool {
       true
     },
     _ => false,
-  }
-}
-
-/// Adds the indices of the type parameters a type names.
-fn generics_in(declared: Type, mut found: []Int) {
-  match declared {
-    TypeNamed { arguments, .. } => {
-      for argument in arguments {
-        generics_in(declared: argument, mut found)
-      }
-    },
-    TypeTuple { elements } => {
-      for element in elements {
-        generics_in(declared: element, mut found)
-      }
-    },
-    TypeSum { members } => {
-      for member in members {
-        generics_in(declared: member, mut found)
-      }
-    },
-    TypeRecord { fields, .. } => {
-      for field in fields {
-        generics_in(declared: field.type_, mut found)
-      }
-    },
-    TypeFunction { parameters, result } => {
-      for parameter in parameters {
-        generics_in(declared: parameter.type_, mut found)
-      }
-      generics_in(declared: result, mut found)
-    },
-    TypeRefined { base, .. } => generics_in(declared: base, mut found),
-    TypeGeneric { index } => mut found.push(index),
-    _ => (),
   }
 }
 
@@ -4212,6 +4206,8 @@ fn argument_form(
     chained: false,
     argument: true,
     untyped: argument.mode == Capability,
+    unsettled: argument.open
+      && (!argument.settled_by_result || place.unsettled),
     expected: argument.expected,
   }
   value := if starts_marked(site, part: argument.value) {
@@ -4569,3 +4565,18 @@ law tighter_operand_is_bare(site: Site, part: Placed, place: Place, limit: Int)
       place,
       reading: read(site, part, chained: place.chained),
     )
+
+/// Parameters that follow one another, each placed after the one before.
+/// An impl's proof of a law: the steps inside the function over the law's parameters that holds them.
+pub fn law_proof_steps(part: Placed) -> Placed {
+  match part.written.form {
+    Lambda { parameters, body } => {
+      mut start := part.start
+      for item in placed_parameters(parameters, start: part.start) {
+        start = item.start + size(ParameterNode(item.parameter))
+      }
+      placed(written: body, start)
+    },
+    _ => part,
+  }
+}
