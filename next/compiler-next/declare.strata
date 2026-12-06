@@ -1042,9 +1042,6 @@ fn type_definition(
       index := count_node(mut state)
       document(mut state, index, doc: written.doc)
       comment(mut state, index, lines: written.comments)
-      if written.derives.len() > 0 {
-        not_built(mut state, position: written.position, what: "`derive`")
-      }
       definition := Definition {
         id,
         public: written.public,
@@ -1898,7 +1895,25 @@ fn impl_definition(
         }
         mut stored_methods.push(signature.definition)
       }
-      if state.expressions {
+      derived: Key? = match used {
+        Some(used_trait) => if written.derives.len() > 0 {
+          used_trait.key
+        } else {
+          None
+        },
+        None => None,
+      }
+      if match derived {
+        Some(derived_key) => !is_structural(state, trait_key: derived_key),
+        None => false,
+      } {
+        not_built(
+          mut state,
+          position: written.position,
+          what: "`derive` of a trait other than `Eq`, `Hash`, `Debug` and `Display`",
+        )
+      }
+      if state.expressions && derived == None {
         match used {
           Some(used_trait) => check_impl(
             mut state,
@@ -1928,7 +1943,7 @@ fn impl_definition(
           target: typed_target.expression,
           models: stored_models,
           laws: stored_laws,
-          derived: None,
+          derived,
           methods: stored_methods,
         },
       }
@@ -1940,6 +1955,14 @@ fn impl_definition(
     },
     _ => type_definition(mut state, written, id),
   }
+}
+
+/// Whether a trait is one of core's with a structural impl for every type (SPEC.md 6.6): a derive of it keeps that impl and gives nothing of its own.
+fn is_structural(state: State, trait_key: Key) -> Bool {
+  trait_key == state.core.equal.trait_
+    || trait_key == state.core.hash.trait_
+    || trait_key == state.core.debug_text.trait_
+    || trait_key == state.core.display_text.trait_
 }
 
 /// Checks an impl of a trait against the trait (SPEC.md 6.6): each method
