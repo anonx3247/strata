@@ -1,0 +1,261 @@
+//! The spec's laws about runs of a program (SPEC.md 6.12, 7.8, 8.11, 10.8, 11.4), and the prover's soundness, stated over a model of evaluation that is still to write: each function of the model is a hole, which `holes` lists.
+
+use tree.{Definition, Expression, Key}
+use program.Package
+use number.nodes
+use nodes.stored_type
+use purity.pure_functions
+use proof_cache.{CachedVerdict, CachedProven, CachedProvenIfItEnds}
+
+/// All that happened in one run of a program, by its number among the runs of the model.
+pub type Run = { pub number: Int }
+
+/// A moment of a run.
+pub type Moment = { pub at: Int }
+
+/// A value of the model, by its number among them.
+pub type Value = { pub number: Int }
+
+/// What a program is given: its arguments and what it reads, by the seed a generator makes them from.
+pub type Input = { pub seed: Int }
+
+/// A foreign object (Python's, Rust's), by its number in a run.
+pub type ForeignObject = { pub number: Int }
+
+/// Whether a run evaluates the node at an index of a definition.
+pub fn evaluates(run: Run, definition: Definition, node: Int) -> Bool {
+  ?evaluates
+}
+
+/// The value a run gives the node at an index of a definition.
+pub fn value_at(run: Run, definition: Definition, node: Int) -> Value {
+  ?value_at
+}
+
+/// Whether a value is one of a type (SPEC.md 6.1).
+pub fn has_type(value: Value, declared: Expression) -> Bool {
+  ?has_type
+}
+
+/// SPEC.md 6.12 `values_have_their_types`: a value has its node's type.
+law values_have_their_types(
+  run: Run,
+  definition: Definition,
+  node: Int,
+  declared: Expression,
+)
+  requires evaluates(run, definition, node)
+    && match nodes(definition).get(node) {
+      Some(found) => stored_type(found) == Some(declared),
+      None => false,
+    }
+  holds has_type(value: value_at(run, definition, node), declared)
+
+/// Whether the variable bound at `binder` is narrowed at the node `at` (SPEC.md 6.5).
+pub fn narrowed(definition: Definition, binder, at: Int) -> Bool {
+  ?narrowed
+}
+
+/// The type a narrowed variable has at a node.
+pub fn narrowed_type(definition: Definition, binder, at: Int) -> Expression {
+  ?narrowed_type
+}
+
+/// The value the variable bound at `binder` holds when a run evaluates the node `at`.
+pub fn value_of(run: Run, definition: Definition, binder, at: Int) -> Value {
+  ?value_of
+}
+
+/// SPEC.md 6.12 `narrowing_holds`: a narrowed variable holds a value of the narrowed type where the narrowing holds.
+law narrowing_holds(run: Run, definition: Definition, binder, at: Int)
+  requires narrowed(definition, binder, at)
+    && evaluates(run, definition, node: at)
+  holds has_type(
+    value: value_of(run, definition, binder, at),
+    declared: narrowed_type(definition, binder, at),
+  )
+
+/// What a call of a function gives for its arguments.
+pub fn call(packages: []Package, function: Key, arguments: []Value) -> Value {
+  ?call
+}
+
+/// SPEC.md 7.8 `pure_is_deterministic`: equal arguments give equal results to a function shown as pure.
+law pure_is_deterministic(
+  packages: []Package,
+  function: Key,
+  first, second: []Value,
+)
+  requires pure_functions(packages).contains(function) && first == second
+  holds call(packages, function, arguments: first)
+    == call(packages, function, arguments: second)
+
+/// Whether the variable bound at a node is `mut`.
+pub fn is_mutable(definition: Definition, binder: Int) -> Bool {
+  ?is_mutable
+}
+
+/// The value the variable bound at `binder` holds at a moment of a run.
+pub fn value_when(
+  run: Run,
+  definition: Definition,
+  binder: Int,
+  when: Moment,
+) -> Value {
+  ?value_when
+}
+
+/// SPEC.md 7.8 `values_never_change`: a value bound once never changes.
+law values_never_change(
+  run: Run,
+  definition: Definition,
+  binder: Int,
+  at, later: Moment,
+)
+  requires at.at <= later.at && !is_mutable(definition, binder)
+  holds value_when(run, definition, binder, when: at)
+    == value_when(run, definition, binder, when: later)
+
+/// Whether the node at an index is an operation on floats.
+pub fn is_float_operation(definition: Definition, node: Int) -> Bool {
+  ?is_float_operation
+}
+
+/// Whether a value is a finite float.
+pub fn is_finite(_value: Value) -> Bool {
+  ?is_finite
+}
+
+/// Whether a run panics at the node at an index.
+pub fn panics_at(run: Run, definition: Definition, node: Int) -> Bool {
+  ?panics_at
+}
+
+/// SPEC.md 7.8 `floats_stay_finite`: a float operation gives a finite value or panics.
+law floats_stay_finite(run: Run, definition: Definition, node: Int)
+  requires is_float_operation(definition, node)
+    && evaluates(run, definition, node)
+  holds is_finite(value_at(run, definition, node))
+    || panics_at(run, definition, node)
+
+/// Whether the argument at a place of the call at a node is given to a `mut` parameter.
+pub fn is_mutable_argument(
+  definition: Definition,
+  call, argument: Int,
+) -> Bool {
+  ?is_mutable_argument
+}
+
+/// What the place a `mut` argument names holds once the call has returned.
+pub fn after_call(
+  run: Run,
+  definition: Definition,
+  call, argument: Int,
+) -> Value {
+  ?after_call
+}
+
+/// What the callee's parameter held when the call returned.
+pub fn at_return(
+  run: Run,
+  definition: Definition,
+  call, argument: Int,
+) -> Value {
+  ?at_return
+}
+
+/// SPEC.md 7.8 `in_place`: a `mut` argument holds what the callee left in it.
+law in_place(run: Run, definition: Definition, call, argument: Int)
+  requires is_mutable_argument(definition, call, argument)
+    && evaluates(run, definition, node: call)
+  holds after_call(run, definition, call, argument)
+    == at_return(run, definition, call, argument)
+
+/// Whether a run reaches the node of a kept verdict's obligation.
+pub fn reaches(run: Run, entry: CachedVerdict) -> Bool {
+  ?reaches
+}
+
+/// Whether the condition of a kept verdict's obligation holds each time a run reaches it.
+pub fn condition_holds(run: Run, entry: CachedVerdict) -> Bool {
+  ?condition_holds
+}
+
+/// SPEC.md 8.11 `proven_holds`: a proven obligation holds on every run that reaches it.
+law proven_holds(run: Run, entry: CachedVerdict)
+  requires entry.kind == CachedProven && reaches(run, entry)
+  holds condition_holds(run, entry)
+
+/// The run of the packages' program on an input.
+pub fn run_on(packages: []Package, input: Input) -> Run {
+  ?run_on
+}
+
+/// Whether the function of a kept verdict's obligation ends in a run.
+pub fn ends(run: Run, entry: CachedVerdict) -> Bool {
+  ?ends
+}
+
+/// The prover is sound: a verdict `proven` for an obligation of these packages means the obligation holds for every input.
+law proven_is_true(packages: []Package, entry: CachedVerdict, input: Input)
+  requires entry.kind == CachedProven
+  holds condition_holds(run: run_on(packages, input), entry)
+
+/// The prover is sound under termination: a verdict `proven if it ends` means the obligation holds for every input its function ends on.
+law proven_if_it_ends_is_true(
+  packages: []Package,
+  entry: CachedVerdict,
+  input: Input,
+)
+  requires entry.kind == CachedProvenIfItEnds
+    && ends(run: run_on(packages, input), entry)
+  holds condition_holds(run: run_on(packages, input), entry)
+
+/// What a run of the compiled program, with its counted memory, gives for an input.
+pub fn counted_result(packages: []Package, input: Input) -> Value {
+  ?counted_result
+}
+
+/// What the model of section 7, which has no memory, gives for an input.
+pub fn model_result(packages: []Package, input: Input) -> Value {
+  ?model_result
+}
+
+/// SPEC.md 10.8 `memory_invisible`: memory never changes a result.
+law memory_invisible(packages: []Package, input: Input)
+  holds counted_result(packages, input) == model_result(packages, input)
+
+/// Whether a run has ended.
+pub fn run_ended(_run: Run) -> Bool {
+  ?run_ended
+}
+
+/// How many times a run released a foreign object.
+pub fn releases(run: Run, object: ForeignObject) -> Int {
+  ?releases
+}
+
+/// Whether a run released a foreign object after its last handle went.
+pub fn released_after_last_handle(run: Run, object: ForeignObject) -> Bool {
+  ?released_after_last_handle
+}
+
+/// SPEC.md 11.4 `released_once`: a Python or Rust object is released exactly once, when its last handle goes.
+law released_once(run: Run, object: ForeignObject)
+  requires run_ended(run)
+  holds releases(run, object) == 1 && released_after_last_handle(run, object)
+
+/// Whether a foreign object's Rust type is `Send`.
+pub fn is_send(_object: ForeignObject) -> Bool {
+  ?is_send
+}
+
+/// How many tasks hold a handle of a foreign object in a run.
+pub fn tasks_holding(run: Run, object: ForeignObject) -> Int {
+  ?tasks_holding
+}
+
+/// SPEC.md 11.4 `send_respected`: a non-`Send` Rust handle never reaches another task.
+law send_respected(run: Run, object: ForeignObject)
+  requires !is_send(object)
+  holds tasks_holding(run, object) <= 1

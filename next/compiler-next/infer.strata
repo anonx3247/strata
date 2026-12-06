@@ -6628,6 +6628,13 @@ fn pattern_node(
         for field in declared_fields {
           if field.name == field_pattern.name && !found {
             found = true
+            if !field.public && field.key.module != state.module_scope.path {
+              report(
+                mut state,
+                position: field_pattern.position,
+                message: f"the field `{field.name}` is private to module `{world.module_text(field.key.module)}`",
+              )
+            }
             inner := match field_pattern.pattern {
               Some(inner_written) => pattern_node(
                 mut state,

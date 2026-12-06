@@ -109,6 +109,78 @@ law rename_one_entry(
   holds [(file.stored.path, file.hashes) for file in after.stored]
     == [(file.stored.path, file.hashes) for file in before.stored]
 
+/// The verdict a package's proof cache holds for an obligation of a definition, by the definition's key.
+pub fn verdict_in(
+  folder: String,
+  definition: Key,
+  node, part: Int,
+  cap disk: Files,
+) -> String? {
+  ?verdict_in
+}
+
+/// SPEC.md 8.11 `rename_keeps_proofs`: a renamed definition keeps every proof.
+law rename_keeps_proofs(
+  folder, selector, new: String,
+  dependencies: []Package,
+  definition: Key,
+  node, part: Int,
+  before: String?,
+  cap disk: Files,
+)
+  requires verdict_in(folder, definition, node, part, cap disk) == before
+    && rename(
+      folder,
+      name: None,
+      selector,
+      new,
+      dependencies,
+      cap disk,
+    ) is Ok(_)
+  holds verdict_in(folder, definition, node, part, cap disk) == before
+
+/// What a command prints and the code it exits with.
+pub type Printed = { pub lines: []String, pub code: Int }
+
+/// What a command given these arguments prints at a terminal.
+pub fn run_at_terminal(arguments: []String, cap disk: Files) -> Printed {
+  ?run_at_terminal
+}
+
+/// What a command given these arguments prints elsewhere: to a pipe or a file.
+pub fn run_elsewhere(arguments: []String, cap disk: Files) -> Printed {
+  ?run_elsewhere
+}
+
+/// What was printed without its colour, paging and pickers.
+pub fn strip_presentation(_printed: Printed) -> Printed {
+  ?strip_presentation
+}
+
+/// SPEC.md 14.7 `presentation_only`: a command gives the same result at a terminal and elsewhere.
+law presentation_only(arguments: []String, cap disk: Files)
+  holds strip_presentation(run_at_terminal(arguments, cap disk))
+    == run_elsewhere(arguments, cap disk)
+
+/// Runs a command at a terminal, where its picker is given up.
+pub fn run_with_picker_given_up(
+  arguments: []String,
+  cap disk: Files,
+) -> Printed {
+  ?run_with_picker_given_up
+}
+
+/// SPEC.md 14.7 `picker_given_up`: a picker, given up, changes nothing.
+law picker_given_up(
+  folder: String,
+  arguments: []String,
+  before: PackageFiles,
+  cap disk: Files,
+)
+  requires read_files(folder, name: None, cap disk) == Ok(before)
+    && run_with_picker_given_up(arguments, cap disk).code >= 0
+  holds read_files(folder, name: None, cap disk) == Ok(before)
+
 /// A stored module printed, read and elaborated into its place again.
 pub fn elaborated_again(
   stored: PackageModule,
