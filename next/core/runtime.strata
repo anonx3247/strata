@@ -49,8 +49,8 @@ pub fn hash_of[T](_value: T) -> s64 {
   ?primitive
 }
 
-/// The structural order of two values of a type: -1, 0 or 1, and 0 only for values whose parts are all equal. The backend makes it from the values' type, beside `hash_of`.
-pub fn order_of[T](left, right: T) -> s64 {
+/// The structural order of two values of a type: `Equal` only for values whose parts are all equal. The backend makes it from the values' type, beside `hash_of`.
+pub fn order_of[T](left, right: T) -> Ordering {
   ?primitive
 }
 

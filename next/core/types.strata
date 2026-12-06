@@ -1,4 +1,4 @@
-//! The types every program names: `Bool`, `Option`, `Result`, `Type`, `Never`.
+//! The types every program names: `Bool`, `Ordering`, `Option`, `Result`, `Type`, `Never`.
 //! Interim: a type the language can't express yet is declared `?primitive`.
 
 /// The type of types.
@@ -11,6 +11,12 @@ pub type Never = ?primitive
 pub type Bool =
   | True
   | False
+
+/// How two values compare: the first before, the same as, or after the second.
+pub type Ordering =
+  | Less
+  | Equal
+  | Greater
 
 /// A value that may be absent.
 pub type Option[T] =

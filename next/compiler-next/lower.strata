@@ -142,6 +142,7 @@ use mir.{
   Retain,
   Release,
   WrappingAdd,
+  WrappingMultiply,
   AndBits,
   Equal,
   LessSigned,
@@ -8399,7 +8400,7 @@ fn held_once_more(mut f: Frame, changed: []Int) -> []Int {
   saved
 }
 
-/// The structural order of two values of a type, a plain word: -1, 0 or 1, and 0 only for values whose parts are all equal.
+/// The structural order of two values of a type, as core's `Ordering`: `Equal` only for values whose parts are all equal.
 fn order_value(
   mut l: Lowering,
   mut f: Frame,
@@ -8408,11 +8409,12 @@ fn order_value(
 ) -> Int {
   type_ := without_names(index: l.index, type_: given)
   if is_core(l, type_, module: "text", name: "String") {
-    return foreign_call(
+    return foreign_order(
       mut l,
       mut f,
       symbol: "strata_text_compare",
-      arguments: [left, right],
+      left,
+      right,
     )
   }
   integer := match head_key(type_) {
@@ -8421,20 +8423,10 @@ fn order_value(
     None => false,
   }
   if integer {
-    return foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_word_order",
-      arguments: [left, right],
-    )
+    return foreign_order(mut l, mut f, symbol: "strata_word_order", left, right)
   }
   if is_core(l, type_, module: "numbers", name: "Int") {
-    return foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_int_order",
-      arguments: [left, right],
-    )
+    return foreign_order(mut l, mut f, symbol: "strata_int_order", left, right)
   }
   routine := request_generated(
     mut l,
@@ -8448,14 +8440,14 @@ fn order_value(
   )
 }
 
-/// Leaves the routine with the word `order` when it is not zero.
-fn unless_same_order(mut f: Frame, order: Int) {
+/// Leaves the routine with the `Ordering` `order` when it is not `Equal`.
+fn unless_same_order(l: Lowering, mut f: Frame, order: Int) {
   found := kept(mut f, value: order)
-  zero := constant(b: mut f.builder, value: 0)
+  equal := constant(b: mut f.builder, value: ordering_tag(l, name: "Equal"))
   bit := emit(
     b: mut f.builder,
     gives: Bit,
-    operation: Compare { comparison: Equal, left: order, right: zero },
+    operation: Compare { comparison: Equal, left: order, right: equal },
   )
   same := new_block(mut f.builder)
   differ := new_block(mut f.builder)
@@ -8478,7 +8470,7 @@ fn order_words(mut l: Lowering, mut f: Frame, type_: Expression, offset: Int) {
   second := word(b: mut f.builder, operation: Load { address: 1, offset })
   right := typed(mut l, mut f, value: second, type_)
   order := order_value(mut l, mut f, given: type_, left, right)
-  unless_same_order(mut f, order)
+  unless_same_order(l, mut f, order)
 }
 
 /// Orders what two blocks of one tag hold after it, part by part.
@@ -8533,13 +8525,14 @@ fn lower_order_instance(
       operation: CallNamed { function: length, arguments: [1] },
     )
     limit := kept(mut f, value: count)
-    lengths := foreign_call(
+    lengths := foreign_order(
       mut l,
       mut f,
       symbol: "strata_int_order",
-      arguments: [count, other_count],
+      left: count,
+      right: other_count,
     )
-    unless_same_order(mut f, order: lengths)
+    unless_same_order(l, mut f, order: lengths)
     zero := int_constant(mut f, value: 0)
     counter := kept(mut f, value: zero)
     head := new_block(mut f.builder)
@@ -8571,7 +8564,7 @@ fn lower_order_instance(
     )
     right := typed(mut l, mut f, value: lent_right, type_: item_type)
     order := order_value(mut l, mut f, given: item_type, left, right)
-    unless_same_order(mut f, order)
+    unless_same_order(l, mut f, order)
     again := read_slot(mut f, slot: counter)
     one := constant(b: mut f.builder, value: 2)
     next := word(
@@ -8616,13 +8609,14 @@ fn lower_order_instance(
         }
         own := tag_of(mut f, value: 0)
         other_tag := tag_of(mut f, value: 1)
-        tags := foreign_call(
+        tags := foreign_order(
           mut l,
           mut f,
           symbol: "strata_word_order",
-          arguments: [own, other_tag],
+          left: own,
+          right: other_tag,
         )
-        unless_same_order(mut f, order: tags)
+        unless_same_order(l, mut f, order: tags)
         for shape in shapes {
           match shape.payload {
             Some(payload) => {
@@ -8657,8 +8651,8 @@ fn lower_order_instance(
       },
     }
   }
-  zero := constant(b: mut f.builder, value: 0)
-  finish_frame(mut l, mut f, value: zero)
+  equal := constant(b: mut f.builder, value: ordering_tag(l, name: "Equal"))
+  finish_frame(mut l, mut f, value: equal)
   return_frame(mut l, mut f)
 }
 
@@ -8718,4 +8712,80 @@ fn release_ghost_mock(
   }
   _ := foreign_call(mut l, mut f, symbol: "strata_free_last", arguments: [0])
   end_block(b: mut f.builder, end: Jump { block: exit }, next: other)
+}
+
+/// The tag of the member `name` of core's `Ordering`.
+fn ordering_tag(l: Lowering, name: String) -> Int {
+  match core_key(index: l.index, module: "types", name) {
+    Some(key) => match entry_of(index: l.index, key) {
+      Some(AtomEntry { tag }) => tag,
+      _ => 0,
+    },
+    None => 0,
+  }
+}
+
+/// A C order of two words, -1, 0 or 1, as core's `Ordering`: the tag of `Equal`, plus the difference to `Less`'s when the word is negative, plus the difference to `Greater`'s when it is positive.
+fn foreign_order(
+  mut l: Lowering,
+  mut f: Frame,
+  symbol: String,
+  left, right: Int,
+) -> Int {
+  order := foreign_call(mut l, mut f, symbol, arguments: [left, right])
+  equal := ordering_tag(l, name: "Equal")
+  zero := constant(b: mut f.builder, value: 0)
+  below := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: LessSigned, left: order, right: zero },
+  )
+  above := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: LessSigned, left: zero, right: order },
+  )
+  below_word := word(b: mut f.builder, operation: BitWord { bit: below })
+  above_word := word(b: mut f.builder, operation: BitWord { bit: above })
+  to_less := constant(
+    b: mut f.builder,
+    value: ordering_tag(l, name: "Less") - equal,
+  )
+  to_greater := constant(
+    b: mut f.builder,
+    value: ordering_tag(l, name: "Greater") - equal,
+  )
+  less_part := word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingMultiply,
+      left: below_word,
+      right: to_less,
+    },
+  )
+  greater_part := word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingMultiply,
+      left: above_word,
+      right: to_greater,
+    },
+  )
+  base := constant(b: mut f.builder, value: equal)
+  partial := word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: base,
+      right: less_part,
+    },
+  )
+  word(
+    b: mut f.builder,
+    operation: WordArithmetic {
+      operator: WrappingAdd,
+      left: partial,
+      right: greater_part,
+    },
+  )
 }
