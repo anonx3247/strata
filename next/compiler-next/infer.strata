@@ -617,10 +617,13 @@ fn meets(
       ),
       TypeFunction { .. } => false,
       _ => {
-        if implemented == state.core.equal.trait_
-          || implemented == state.core.display_text.trait_
-          || implemented == state.core.debug_text.trait_
-          || implemented == state.core.hash.trait_ {
+        if implemented == state.core.display_text.trait_
+          || implemented == state.core.debug_text.trait_ {
+          return true
+        }
+        if (implemented == state.core.equal.trait_
+          || implemented == state.core.hash.trait_)
+          && !holds_function(state, solver, declared: subject, seen: []) {
           return true
         }
         match subject {
@@ -1649,6 +1652,22 @@ fn named_type(
     typed := type_node(mut state, written: item)
     mut nodes.push(typed.expression)
     mut arguments.push(typed.type_)
+  }
+  if entry.key == state.core.dict || entry.key == state.core.set {
+    match arguments.get(0) {
+      Some(key_type) => {
+        if holds_function(
+          state,
+          solver: state.solver,
+          declared: key_type,
+          seen: [],
+        ) {
+          message_2 := f"a `{state.world.names.get(entry.key) or "?"}`'s keys are hashed, and `{show(state, declared: key_type)}` holds a function, which has no `Hash`"
+          report(mut state, position, message: message_2)
+        }
+      },
+      None => (),
+    }
   }
   match state.world.types.get(entry.key) {
     Some(info) => {
@@ -5336,9 +5355,10 @@ fn operator_call(
   }
   if method.trait_ == state.core.equal.trait_ {
     second := declared.get(1) or first
-    if is_function(state, declared: first)
-      || is_function(state, declared: second) {
-      return refuse(mut state, position, message: "functions have no `==`")
+    if holds_function(state, solver: state.solver, declared: first, seen: [])
+      || holds_function(state, solver: state.solver, declared: second, seen: []) {
+      message_4 := f"`==` compares no functions, and `{show(state, declared: first)}` holds one"
+      return refuse(mut state, position, message: message_4)
     }
     value_2 := state.world
     value_3 := state.core
@@ -5375,9 +5395,57 @@ fn operator_call(
   )
 }
 
-fn is_function(state: State, declared: Type) -> Bool {
-  match top(state, declared) {
+/// Whether a type's values hold a function, which has no structural `Eq` or `Hash` (SPEC.md 6.6): a function type, or a type with one in a field, an element, a member or a type argument. `seen` holds the named types being asked about: a type that holds itself is asked once.
+fn holds_function(state: State, solver: Solver, declared: Type, seen: []Key) -> Bool {
+  match types.head(solver, world: state.world, declared) {
     TypeFunction { .. } => true,
+    TypeTuple { elements } => elements.any(
+      element -> holds_function(state, solver, declared: element, seen),
+    ),
+    TypeRecord { fields, .. } => fields.any(
+      field -> holds_function(state, solver, declared: field.type_, seen),
+    ),
+    TypeSum { members } => members.any(
+      member -> holds_function(state, solver, declared: member, seen),
+    ),
+    TypeNamed { key, arguments } => {
+      if seen.contains(key) {
+        return false
+      }
+      inner := seen + [key]
+      if arguments.any(
+        argument -> holds_function(state, solver, declared: argument, seen: inner),
+      ) {
+        return true
+      }
+      parts: []Type = match state.world.types.get(key) {
+        Some(info) => match info.shape {
+          world.RecordShape { fields } => fields.map(field -> field.type_),
+          TupleShape { elements } => elements,
+          SumShape { members } => members,
+          world.RefinementShape { base } => [base],
+          DistinctShape { underlying } => [underlying],
+          world.PrimitiveShape => [],
+        },
+        None => match state.world.members.get(key) {
+          Some(member) => match member.payload {
+            RecordPayload { fields } => fields.map(field -> field.type_),
+            TuplePayload { elements } => elements,
+            WrapperPayload { inner: wrapped } => [wrapped],
+            AtomPayload => [],
+          },
+          None => [],
+        },
+      }
+      parts.any(
+        part -> holds_function(
+          state,
+          solver,
+          declared: substitute(declared: part, arguments),
+          seen: inner,
+        ),
+      )
+    },
     _ => false,
   }
 }
