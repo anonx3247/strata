@@ -39,7 +39,8 @@ use command_line.{
   beside,
 }
 use files.package_name
-use store.{module_file, read_module_file}
+use store.module_file
+use current.fresh_module
 
 /// What a selector names: a package, one module of it, or one definition
 /// of a module.
@@ -511,17 +512,14 @@ fn program_around(
     path := ModulePath { package: name, path: parts.take(taken) }
     file := module_file(folder: options.folder, path, cap disk)
     if disk.exists(file) {
-      match read_module_file(root: options.folder, file, path, cap disk) {
-        Ok(read) => {
-          if !read.fresh {
-            return None
-          }
+      match fresh_module(folder: options.folder, path, cap disk) {
+        Some(read) => {
           target = Some(PackageModule { path, module: read.stored.module })
           for reference in read.stored.references {
             mut referred.push(reference.key.module)
           }
         },
-        Err(_) => return None,
+        None => return None,
       }
     }
     taken -= 1
@@ -568,11 +566,8 @@ fn program_around(
       }
       continue
     }
-    match read_module_file(root: folder, file, path, cap disk) {
-      Ok(read) => {
-        if !read.fresh {
-          return None
-        }
+    match fresh_module(folder, path, cap disk) {
+      Some(read) => {
         member := PackageModule { path, module: read.stored.module }
         if path.package == name {
           mut modules.push(member)
@@ -582,7 +577,7 @@ fn program_around(
           mut std.push(member)
         }
       },
-      Err(_) => return None,
+      None => return None,
     }
   }
   mut modules.push(viewed)
