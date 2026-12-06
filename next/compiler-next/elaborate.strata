@@ -32,9 +32,6 @@ use written.{
   WrittenModule,
   WrittenImport,
   WrittenDefinition,
-  WrittenExpression,
-  WrittenName,
-  WrittenBracket,
   WrittenDefinitionForm,
   WrittenFunction,
   WrittenExtern,
@@ -47,6 +44,7 @@ use written.{
   WrittenSumType,
   WrittenDeclared,
 }
+use derived.{derived_impls}
 use program.{
   WrittenPackage,
   WrittenPackageModule,
@@ -599,62 +597,6 @@ fn with_derived_impls(module: WrittenModule) -> WrittenModule {
     }
   }
   WrittenModule { ...module, definitions }
-}
-
-/// The impls a written type definition's derives ask for: for each trait, an impl of it for the type, over the type's parameters, with nothing given; the impl keeps the derive as its own `derives`, which declares it derived.
-fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
-  ensures it.len() == written.derives.len() || it.len() == 0 {
-  match written.form {
-    WrittenTypeDefinition { type_parameters, .. } => {
-      named := WrittenExpression {
-        position: written.position,
-        annotation: None,
-        form: WrittenName { name: written.name },
-      }
-      mut arguments: []WrittenExpression = []
-      for parameter in type_parameters {
-        mut arguments.push(
-          WrittenExpression {
-            position: parameter.position,
-            annotation: None,
-            form: WrittenName { name: parameter.name },
-          },
-        )
-      }
-      target := if arguments.len() == 0 {
-        named
-      } else {
-        WrittenExpression {
-          position: written.position,
-          annotation: None,
-          form: WrittenBracket { base: named, items: arguments },
-        }
-      }
-      mut impls: []WrittenDefinition = []
-      for derive_ in written.derives {
-        mut impls.push(
-          WrittenDefinition {
-            position: derive_.position,
-            name: "",
-            public: written.public,
-            doc: [],
-            comments: [],
-            derives: [derive_],
-            form: WrittenImpl {
-              type_parameters,
-              trait_: derive_,
-              target,
-              models: [],
-              laws: [],
-              methods: [],
-            },
-          },
-        )
-      }
-      impls
-    },
-    _ => [],
-  }
 }
 
 /// Opens a module (SPEC.md 5.2, 5.3): draws the id of each definition and of

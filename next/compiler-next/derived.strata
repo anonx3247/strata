@@ -1,0 +1,78 @@
+//! The impls a `derive Tr for` line above a type asks for (SPEC.md 2.3), made from the written type before its names are resolved: elaborate checks them as it checks a written impl. Core's structural traits give an impl with nothing in it, which keeps the structural one; `Ord` gives its four methods, comparing members in the order the type declares them, then fields left to right.
+
+use written.{
+  WrittenDefinition,
+  WrittenExpression,
+  WrittenTypeParameter,
+  WrittenParameter,
+  WrittenArm,
+  WrittenName,
+  WrittenBracket,
+  WrittenImpl,
+  WrittenFunction,
+  WrittenTypeDefinition,
+  WrittenRecordType,
+  WrittenSumType,
+  WrittenDeclared,
+  WrittenTupleType,
+  WrittenMember,
+  WrittenMatch,
+  WrittenTuple,
+  WrittenOr,
+  WrittenAnd,
+  WrittenNot,
+  WrittenInteger,
+  WrittenSelfType,
+  WrittenWildcard,
+  WrittenNamedPattern,
+  WrittenRecordPattern,
+  WrittenFieldPattern,
+  WrittenTuplePattern,
+  OperatorLess,
+  OperatorEqual,
+  CoreFalse,
+}
+use tree.{Plain, Small}
+use sugar.{expression, name, pattern, binding, arm, operator, core}
+
+/// The impls a written type definition's derives ask for: for each trait, an impl of it for the type, over the type's parameters, that keeps the derive as its own `derives`, which declares it derived. Nothing for another definition.
+pub fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
+  ensures it.len() == written.derives.len() || it.len() == 0 {
+  ?derived_impls
+}
+
+/// The four methods of a derived `Ord` for a type whose value is `value`: `lt` compares, and `le`, `gt`, `ge` are written from it. None for a type whose values it can't compare.
+fn ordered_methods(
+  position: Int,
+  target: WrittenExpression,
+  value: WrittenExpression,
+  distinct_: Bool,
+) -> []WrittenDefinition
+  ensures it.len() == 4 || it.len() == 0 {
+  ?ordered_methods
+}
+
+/// `left < right` read lexicographically over the parts `lefts` and `rights`, the first part deciding first; `false` with no part.
+fn lexicographic_less(
+  position: Int,
+  lefts: []WrittenExpression,
+  rights: []WrittenExpression,
+) -> WrittenExpression
+  requires lefts.len() == rights.len() {
+  ?lexicographic_less
+}
+
+/// `self < other` for a sum: two values of one member compare by their parts, and values of different members by the order the sum declares the members in. None when a member's payload is neither a record, a tuple nor one type.
+fn sum_less(position: Int, members: []WrittenExpression) -> WrittenExpression? {
+  ?sum_less
+}
+
+/// A method `name(self, other: target) -> Bool` with `body`.
+fn comparison_method(
+  position: Int,
+  method_name: String,
+  target: WrittenExpression,
+  body: WrittenExpression,
+) -> WrittenDefinition {
+  ?comparison_method
+}
