@@ -253,6 +253,8 @@ type Frame = {
   changeable: []Int,
   it_slot: Int,
   it_kind: Kind,
+  /// In a lambda's body, the slot that holds the handle of the scope the lambda is written in, or -1: a `spawn` in the body goes to that scope (SPEC.md 9.1).
+  written_in_scope: Int,
   result_slot: Int,
   exit_block: Int,
   /// The slot of each `old e` of the function's `ensures`, by the first node of `e`: its value when the function was entered.
@@ -382,6 +384,7 @@ fn new_frame(name: String, parameters: Int) -> Frame {
     changeable: [],
     it_slot: -1,
     it_kind: Plain,
+    written_in_scope: -1,
     result_slot,
     exit_block,
     olds: Dict {},
@@ -1305,313 +1308,6 @@ fn mock_tag() -> Int {
   tag_limit() - 1
 }
 
-/// The tag of a ghost mock's block (SPEC.md 6.10): after it, the trait's ghost values in the order the trait declares them.
-fn ghost_tag() -> Int {
-  tag_limit() - 2
-}
-
-/// Whether a key names a trait whose values hold blocks: one with an impl, or one with ghost values, which a ghost mock holds.
-fn has_trait_values(l: Lowering, key: Key) -> Bool {
-  l.index.impls.contains(key_text(key)) || ghost_types(l, trait_: key).len() > 0
-}
-
-/// The types of a trait's ghost values, in the order it declares them.
-fn ghost_types(l: Lowering, trait_: Key) -> []Expression {
-  mut types: []Expression = []
-  match l.index.modules.get(module_text(trait_.module)) {
-    Some(module) => {
-      for definition in module.definitions {
-        if definition.id == trait_.id {
-          match definition.form {
-            Trait { models, .. } => {
-              for model in models {
-                mut types.push(model.type_)
-              }
-            },
-            _ => {},
-          }
-        }
-      }
-    },
-    None => {},
-  }
-  types
-}
-
-/// Where a ghost mock's block holds the ghost value a key names, when the key is a trait's ghost value.
-fn ghost_place(l: Lowering, field: Key) -> Int? {
-  match l.index.modules.get(module_text(field.module)) {
-    Some(module) => {
-      for definition in module.definitions {
-        match definition.form {
-          Trait { models, .. } => {
-            mut offset := 1
-            for model in models {
-              if model.id == field.id {
-                return offset
-              }
-              offset += 1
-            }
-          },
-          _ => {},
-        }
-      }
-      None
-    },
-    None => None,
-  }
-}
-
-/// `mock T with Ghost` (SPEC.md 6.10): a block that holds each ghost value of `T`, from its zero.
-fn ghost_mock(mut l: Lowering, mut f: Frame, trait_: Expression) -> Int {
-  types := match head_key(trait_) {
-    Some(key) => ghost_types(l, trait_: key),
-    None => [],
-  }
-  mut values: []Int = []
-  for declared in types {
-    held := without_names(index: l.index, type_: declared)
-    match zero_value(mut l, mut f, type_: held) {
-      Some(zero) => mut values.push(zero),
-      None => {
-        report(
-          mut l,
-          message: f"a ghost mock of {type_key(trait_)}: a ghost value's type has no zero to start from",
-        )
-        mut values.push(constant(b: mut f.builder, value: 0))
-      },
-    }
-  }
-  make_block(mut l, mut f, tag: ghost_tag(), values)
-}
-
-/// Stops the program when a value whose ghost state is read is no ghost mock: only a mock holds ghost values.
-fn ghost_only(mut l: Lowering, mut f: Frame, slot: Int) {
-  value := read_slot(mut f, slot)
-  own := tag_of(mut f, value)
-  wanted := constant(b: mut f.builder, value: ghost_tag())
-  is_ghost := emit(
-    b: mut f.builder,
-    gives: Bit,
-    operation: Compare { comparison: Equal, left: own, right: wanted },
-  )
-  refused := new_block(mut f.builder)
-  after := new_block(mut f.builder)
-  end_block(
-    b: mut f.builder,
-    end: Branch { condition: is_ghost, then: after, otherwise: refused },
-    next: refused,
-  )
-  panic(
-    mut l,
-    mut f,
-    message: "ghost state is read of a value that is no `mock … with Ghost`",
-  )
-  end_block(b: mut f.builder, end: Jump { block: after }, next: after)
-}
-
-/// What an `ensures` of a trait's method says outright: a ghost value's next value, or the result.
-type Determined =
-  | NextGhost { offset: Int, value: Expression, start: Int }
-  | TheResult { value: Expression, start: Int }
-  | Undetermined
-  | NothingSaid
-
-/// Whether a ghost value is read under a node, outside any `old`.
-fn reads_ghost_now(l: Lowering, node: Node) -> Bool {
-  match node {
-    ExpressionNode(expression) => match expression.form {
-      Old { .. } => {
-        return false
-      },
-      FieldAccess { field, .. } => {
-        if ghost_place(l, field) is Some(_) {
-          return true
-        }
-      },
-      _ => {},
-    },
-    _ => {},
-  }
-  for child in children(node) {
-    if reads_ghost_now(l, node: child) {
-      return true
-    }
-  }
-  false
-}
-
-/// What an `ensures` whose first node is `start` determines: `self.g == e` gives `g`'s next value, when `e` reads no ghost value but under `old`, and `it == e` the result, when `e` holds no `old` (it is worked out after the call's ghost values are set). A condition that reads a ghost value another way determines nothing a mock can run.
-fn determined(l: Lowering, condition: Expression, start: Int) -> Determined {
-  match condition.form {
-    Call { target, arguments } => {
-      is_equal := match target {
-        Static { written_as, .. } => match written_as {
-          Some(method) => match entry_of(index: l.index, key: method) {
-            Some(TraitMethodEntry { name, .. }) => name == "eq",
-            _ => false,
-          },
-          None => false,
-        },
-        _ => false,
-      }
-      if is_equal && arguments.len() == 2 {
-        left := arguments[0].value
-        right := arguments[1].value
-        right_start := start + size(ExpressionNode(left))
-        match left.form {
-          FieldAccess { field, .. } => match ghost_place(l, field) {
-            Some(offset) => {
-              if !reads_ghost_now(l, node: ExpressionNode(right)) {
-                return NextGhost { offset, value: right, start: right_start }
-              }
-            },
-            None => {},
-          },
-          It => {
-            mut olds: []OldValue = []
-            find_olds(
-              node: ExpressionNode(right),
-              start: right_start,
-              found: mut olds,
-            )
-            if olds.len() == 0 {
-              return TheResult { value: right, start: right_start }
-            }
-          },
-          _ => {},
-        }
-      }
-    },
-    _ => {},
-  }
-  if reads_ghost_now(l, node: ExpressionNode(condition)) {
-    Undetermined
-  } else {
-    NothingSaid
-  }
-}
-
-/// A trait's method on a ghost mock (SPEC.md 6.10): each ghost value an `ensures` determines takes its next value, worked out from the values before the call, and the result is the one an `ensures` determines, else what a do-nothing method gives. A ghost value no `ensures` mentions keeps its value. A ghost value is replaced through its word's own address. An `ensures` that reads a ghost value without determining it stops the program, naming the method.
-fn lower_ghost_method(
-  mut l: Lowering,
-  mut f: Frame,
-  instance: Instance,
-  method: String,
-  receiver: Int,
-  types: []Expression,
-) {
-  interface := match interface_at(instance.home) {
-    Some(found) => found,
-    None => {
-      return report(
-        mut l,
-        message: "a trait's method whose declaration was not found",
-      )
-    },
-  }
-  layout := match layout_at(instance.home) {
-    Some(found) => found,
-    None => {
-      return report(
-        mut l,
-        message: "a trait's method whose layout was not found",
-      )
-    },
-  }
-  mut position := 0
-  for parameter in interface.parameters {
-    kind := kind_read(mut l, type_: parameter.type_)
-    node := layout.parameters.get(position) or 0
-    mut f.kinds.insert(key: node, value: kind)
-    if parameter.mode is Mutable {
-      slot := kept(mut f, value: position)
-      mut f.variables.insert(key: node, value: AddressVariable { slot })
-    } else {
-      set_kind(b: mut f.builder, value: position, kind)
-      slot_ := kept(mut f, value: position)
-      mut f.variables.insert(key: node, value: SlotVariable { slot: slot_ })
-    }
-    position += 1
-  }
-  mut places: []Int = []
-  mut slots: []Int = []
-  mut result: OldValue? = None
-  position = 0
-  for contract in interface.contracts {
-    match contract.form {
-      Ensures { condition } => {
-        start := layout.contracts.get(position) or 0
-        match determined(l, condition, start) {
-          NextGhost { offset, value, start: from } => {
-            mut l.next = from
-            next_value := lower_expression(mut l, mut f, expression: value)
-            mut places.push(offset)
-            mut slots.push(kept(mut f, value: next_value))
-          },
-          TheResult { value, start: from } => {
-            result = Some(OldValue { start: from, value })
-          },
-          Undetermined => panic(
-            mut l,
-            mut f,
-            message: f"a ghost mock's `{method}`: an `ensures` reads ghost state and does not determine it (`self.g == e`, with `e` over the values before the call)",
-          ),
-          NothingSaid => {},
-        }
-      },
-      _ => {},
-    }
-    position += 1
-  }
-  mut at := 0
-  for offset in places {
-    block := read_slot(mut f, slot: receiver)
-    value := read_slot(mut f, slot: slots.get(at) or 0)
-    bytes := constant(b: mut f.builder, value: offset * 8)
-    address := word(
-      b: mut f.builder,
-      operation: WordArithmetic {
-        operator: WrappingAdd,
-        left: block,
-        right: bytes,
-      },
-    )
-    former := word(
-      b: mut f.builder,
-      operation: Replace { address, offset: 0, value },
-    )
-    match types.get(offset - 1) {
-      Some(declared) => {
-        _ := typed_read(mut l, mut f, value: former, type_: declared)
-      },
-      None => {},
-    }
-    at += 1
-  }
-  wanted_result := without_names(index: l.index, type_: interface.result)
-  given: Int? = match result {
-    Some(stated) => {
-      mut l.next = stated.start
-      lower_expression(mut l, mut f, expression: stated.value)
-    },
-    None => zero_value(mut l, mut f, type_: wanted_result),
-  }
-  match given {
-    Some(value) => {
-      result_slot := f.result_slot
-      effect(
-        b: mut f.builder,
-        operation: WriteSlot { slot: result_slot, value },
-      )
-    },
-    None => report(
-      mut l,
-      message: f"a ghost mock's `{method}`: no `ensures` determines its result, and its type has no zero",
-    ),
-  }
-}
-
 /// What a do-nothing method gives for a result type (SPEC.md 6.10): `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""`, a record of zeros. `None` for a type with no zero the backend makes.
 fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int? {
   match type_.form {
@@ -1725,6 +1421,47 @@ fn capability_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
     message: f"nothing gives the program a value of the capability {type_key(type_)}",
   )
   constant(b: mut f.builder, value: 0)
+}
+
+/// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
+fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
+  asked := match head_key(type_) {
+    Some(key) => key_text(key),
+    None => "",
+  }
+  files := match l.index.named.get("std:fs.Files") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  clock := match l.index.named.get("std:time.Clock") {
+    Some(key) => key_text(key),
+    None => "none",
+  }
+  if asked == files {
+    _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
+    return capability_value(mut l, mut f, type_)
+  }
+  if asked == clock {
+    for candidate in l.index.impls.get(asked) or [] {
+      match head_key(candidate.target) {
+        Some(target) => {
+          if name_of(index: l.index, key: target) == "VirtualClock" {
+            for tag in tags_of(index: l.index, type_: candidate.target) {
+              _ := foreign_call(
+                mut l,
+                mut f,
+                symbol: "strata_time_virtual",
+                arguments: [],
+              )
+              return constant(b: mut f.builder, value: tag)
+            }
+          }
+        },
+        None => {},
+      }
+    }
+  }
+  constant(b: mut f.builder, value: mock_tag())
 }
 
 /// `<` of a type as the routine of a function value: it takes the closure's block and the two values.
@@ -2365,25 +2102,6 @@ fn check_refinement(
     ),
     None => {},
   }
-}
-
-/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
-fn check_tag(l: Lowering, check: String) -> String {
-  if l.located && l.function != "" {
-    " [" + check + "]"
-  } else {
-    ""
-  }
-}
-
-/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
-fn entry_tag(routine: String) -> String {
-  " [entry " + routine + "]"
-}
-
-/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
-fn call_site(function: String, node: Int, routine: String) -> String {
-  f"{function} call {node} {routine}"
 }
 
 /// Whether a type refines anything at its top.
@@ -3377,6 +3095,111 @@ fn lower_global(
   }
 }
 
+/// A member of a sum used as a function (`xs.map(Some)`, SPEC.md 6.8): a
+/// closure over a routine built here that takes the closure's block and the
+/// payload and gives the member, as `payload -> Member(payload)` would; the
+/// stored tree holds no lambda.
+fn member_value(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  key: Key,
+) -> Int {
+  match concrete(l, type_: expression.type_).form {
+    FunctionType { parameters, result } => {
+      if parameters.len() == 0 {
+        report(mut l, message: "a member used as a function with no payload")
+        return constant(b: mut f.builder, value: 0)
+      }
+      mut l.lambdas += 1
+      name := f"{l.instance}$member{l.lambdas}"
+      mut inner := new_frame(name, parameters: parameters.len() + 1)
+      set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
+      mut inner.builder.result_kind = kind_read(mut l, type_: result)
+      mut position := 0
+      for parameter in parameters {
+        kind := kind_read(mut l, type_: parameter.type_)
+        set_kind(b: mut inner.builder, value: position + 1, kind)
+        slot := kept(f: mut inner, value: position + 1)
+        mut inner.variables.insert(key: position, value: SlotVariable { slot })
+        mut inner.kinds.insert(key: position, value: kind)
+        position += 1
+      }
+      whole := payload_type(
+        index: l.index,
+        type_: concrete(l, type_: result),
+        key,
+      )
+      payload := match whole {
+        Some(found) => match found.form {
+          RecordType { fields, .. } => {
+            mut values: []FieldValue = []
+            mut index := 0
+            for field in fields {
+              mut at := index
+              mut place := 0
+              for parameter in parameters {
+                if parameter.id == Some(field.id) {
+                  at = place
+                }
+                place += 1
+              }
+              mut values.push(
+                FieldValue {
+                  field: Key { module: key.module, id: field.id },
+                  value: Expression {
+                    type_: field.type_,
+                    form: Local { binder: at },
+                  },
+                },
+              )
+              index += 1
+            }
+            Expression {
+              type_: found,
+              form: RecordLiteral { base: None, fields: values },
+            }
+          },
+          _ => Expression {
+            type_: parameters[0].type_,
+            form: Local { binder: 0 },
+          },
+        },
+        None => Expression {
+          type_: parameters[0].type_,
+          form: Local { binder: 0 },
+        },
+      }
+      member := Expression {
+        type_: result,
+        form: Construct { named: key, value: payload },
+      }
+      next := l.next
+      built := lower_construct(
+        mut l,
+        f: mut inner,
+        expression: member,
+        named: key,
+        value: payload,
+      )
+      mut l.next = next
+      finish_frame(mut l, f: mut inner, value: built)
+      return_frame(mut l, f: mut inner)
+      address := word(
+        b: mut f.builder,
+        operation: FunctionAddress { function: name },
+      )
+      none := constant(b: mut f.builder, value: 0)
+      make_block(mut l, mut f, tag: 0, values: [address, none, none])
+    },
+    _ => {
+      name := name_of(index: l.index, key)
+      report(mut l, message: f"`{name}` used as a value that is not a function")
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+}
+
 /// A named function as a closure: a block holding a routine that takes the block and the arguments, and calls the function.
 fn function_value(
   mut l: Lowering,
@@ -3506,6 +3329,7 @@ fn lower_closure(
   body: Expression,
   wrapped: Expression?,
   outside: Int = -1,
+  own_task: Bool = false,
 ) -> Int {
   mut used: []Int = []
   collect_locals(node: ExpressionNode(body), found: mut used)
@@ -3545,6 +3369,21 @@ fn lower_closure(
     set_kind(b: mut inner.builder, value, kind: f.it_kind)
     mut inner.it_slot = kept(f: mut inner, value)
     mut inner.it_kind = f.it_kind
+  }
+  around := if own_task {
+    -1
+  } else {
+    scope_slot(f)
+  }
+  if around >= 0 {
+    mut kinds.push(Plain)
+    mut shared.push(false)
+    offset_ := 4 + kinds.len() - 1
+    value := word(
+      b: mut inner.builder,
+      operation: Load { address: 0, offset: offset_ },
+    )
+    mut inner.written_in_scope = kept(f: mut inner, value)
   }
   mut position := 1
   for parameter in parameters {
@@ -3603,6 +3442,9 @@ fn lower_closure(
     kind := f.it_kind
     set_kind(b: mut f.builder, value, kind)
     mut values.push(value)
+  }
+  if around >= 0 {
+    mut values.push(read_slot(mut f, slot: around))
   }
   make_block(mut l, mut f, tag: 0, values)
 }
@@ -3825,7 +3667,7 @@ fn leave_region(
   }
 }
 
-/// The slot of the handle of the innermost scope open in a routine, or -1: a `spawn` in a lambda's body goes to the innermost scope its task has open.
+/// The slot of the handle of the scope a `spawn` written here goes to: the innermost scope open in the routine, else the scope a lambda was written in, else -1.
 fn scope_slot(_f: Frame) -> Int {
   mut found := -1
   for region in _f.regions {
@@ -3835,6 +3677,9 @@ fn scope_slot(_f: Frame) -> Int {
       },
       _ => {},
     }
+  }
+  if found < 0 {
+    return _f.written_in_scope
   }
   found
 }
@@ -3955,6 +3800,7 @@ fn lower_spawn(
       None
     },
     outside: before_scope,
+    own_task: true,
   )
   set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
   scope_handle := scope_slot(f)
@@ -4223,6 +4069,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> Int {
           None
         },
         outside: before_race,
+        own_task: true,
       )
       set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
       handle := spawn_task(
@@ -6570,269 +6417,6 @@ fn compare_payload(mut l: Lowering, mut f: Frame, payload: Expression) {
   }
 }
 
-/// The structural order of two values of a type, a plain word: -1, 0 or 1, and 0 only for values whose parts are all equal.
-fn order_value(
-  mut l: Lowering,
-  mut f: Frame,
-  given: Expression,
-  left, right: Int,
-) -> Int {
-  type_ := without_names(index: l.index, type_: given)
-  if is_core(l, type_, module: "text", name: "String") {
-    return foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_text_compare",
-      arguments: [left, right],
-    )
-  }
-  integer := match head_key(type_) {
-    Some(key) => key.module.package == "core"
-      && integer_kind(name_of(index: l.index, key)) is Some,
-    None => false,
-  }
-  if integer {
-    return foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_word_order",
-      arguments: [left, right],
-    )
-  }
-  if is_core(l, type_, module: "numbers", name: "Int") {
-    return foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_int_order",
-      arguments: [left, right],
-    )
-  }
-  routine := request_generated(
-    mut l,
-    stem: "strata$order",
-    subject: type_,
-    kind: OrderInstance { subject: type_ },
-  )
-  word(
-    b: mut f.builder,
-    operation: CallNamed { function: routine, arguments: [left, right] },
-  )
-}
-
-/// Leaves the routine with the word `order` when it is not zero.
-fn unless_same_order(mut f: Frame, order: Int) {
-  found := kept(mut f, value: order)
-  zero := constant(b: mut f.builder, value: 0)
-  bit := emit(
-    b: mut f.builder,
-    gives: Bit,
-    operation: Compare { comparison: Equal, left: order, right: zero },
-  )
-  same := new_block(mut f.builder)
-  differ := new_block(mut f.builder)
-  end_block(
-    b: mut f.builder,
-    end: Branch { condition: bit, then: same, otherwise: differ },
-    next: differ,
-  )
-  slot := f.result_slot
-  exit := f.exit_block
-  value := read_slot(mut f, slot: found)
-  effect(b: mut f.builder, operation: WriteSlot { slot, value })
-  end_block(b: mut f.builder, end: Jump { block: exit }, next: same)
-}
-
-/// Orders the words at `offset` of the blocks the routine's two parameters hold, as values of `type`.
-fn order_words(mut l: Lowering, mut f: Frame, type_: Expression, offset: Int) {
-  first := word(b: mut f.builder, operation: Load { address: 0, offset })
-  left := typed(mut l, mut f, value: first, type_)
-  second := word(b: mut f.builder, operation: Load { address: 1, offset })
-  right := typed(mut l, mut f, value: second, type_)
-  order := order_value(mut l, mut f, given: type_, left, right)
-  unless_same_order(mut f, order)
-}
-
-/// Orders what two blocks of one tag hold after it, part by part.
-fn order_payload(mut l: Lowering, mut f: Frame, payload: Expression) {
-  match payload.form {
-    RecordType { fields, .. } => {
-      mut offset := 1
-      for field in fields {
-        order_words(mut l, mut f, type_: field.type_, offset)
-        offset += 1
-      }
-    },
-    TupleType { elements } => {
-      mut offset := 1
-      for element in elements {
-        order_words(mut l, mut f, type_: element, offset)
-        offset += 1
-      }
-    },
-    _ => order_words(mut l, mut f, type_: payload, offset: 1),
-  }
-}
-
-/// The structural order of a type: by tag, then by the first part that differs. A shorter list comes before a longer one, and lists of one length go by their first items that differ.
-fn lower_order_instance(
-  mut l: Lowering,
-  instance: Instance,
-  subject: Expression,
-) {
-  enter(mut l, instance)
-  mut f := new_frame(name: instance.name, parameters: 2)
-  if is_core(l, type_: subject, module: "collections", name: "List") {
-    element := type_arguments(subject)
-    length := core_routine(
-      mut l,
-      module: "collections",
-      name: "List.len",
-      arguments: element,
-    )
-    item := core_routine(
-      mut l,
-      module: "collections",
-      name: "List.item",
-      arguments: element,
-    )
-    count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [0] },
-    )
-    other_count := word(
-      b: mut f.builder,
-      operation: CallNamed { function: length, arguments: [1] },
-    )
-    limit := kept(mut f, value: count)
-    lengths := foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_int_order",
-      arguments: [count, other_count],
-    )
-    unless_same_order(mut f, order: lengths)
-    zero := int_constant(mut f, value: 0)
-    counter := kept(mut f, value: zero)
-    head := new_block(mut f.builder)
-    inside := new_block(mut f.builder)
-    after := new_block(mut f.builder)
-    end_block(b: mut f.builder, end: Jump { block: head }, next: head)
-    now := read_slot(mut f, slot: counter)
-    bound := read_slot(mut f, slot: limit)
-    more := emit(
-      b: mut f.builder,
-      gives: Bit,
-      operation: Compare { comparison: LessSigned, left: now, right: bound },
-    )
-    end_block(
-      b: mut f.builder,
-      end: Branch { condition: more, then: inside, otherwise: after },
-      next: inside,
-    )
-    position := read_slot(mut f, slot: counter)
-    item_type := element.get(0) or unknown_type()
-    lent_left := word(
-      b: mut f.builder,
-      operation: CallNamed { function: item, arguments: [0, position] },
-    )
-    left := typed(mut l, mut f, value: lent_left, type_: item_type)
-    lent_right := word(
-      b: mut f.builder,
-      operation: CallNamed { function: item, arguments: [1, position] },
-    )
-    right := typed(mut l, mut f, value: lent_right, type_: item_type)
-    order := order_value(mut l, mut f, given: item_type, left, right)
-    unless_same_order(mut f, order)
-    again := read_slot(mut f, slot: counter)
-    one := constant(b: mut f.builder, value: 2)
-    next := word(
-      b: mut f.builder,
-      operation: WordArithmetic {
-        operator: WrappingAdd,
-        left: again,
-        right: one,
-      },
-    )
-    effect(
-      b: mut f.builder,
-      operation: WriteSlot { slot: counter, value: next },
-    )
-    end_block(b: mut f.builder, end: Jump { block: head }, next: after)
-  } else {
-    match subject.form {
-      TupleType { elements } => {
-        if elements.len() > 0 {
-          order_payload(mut l, mut f, payload: subject)
-        }
-      },
-      RecordType { .. } => {
-        mut offset := 1
-        for field in record_fields(
-          index: l.index,
-          source: l.source,
-          type_: subject,
-        ) or [] {
-          order_words(mut l, mut f, type_: field.declared, offset)
-          offset += 1
-        }
-      },
-      _ => {
-        mut shapes: []MemberShape = []
-        member_shapes(l, type_: subject, found: mut shapes)
-        if shapes.len() == 0 {
-          report(
-            mut l,
-            message: f"an order of the type {type_key(subject)}, whose values the backend cannot order",
-          )
-        }
-        own := tag_of(mut f, value: 0)
-        other_tag := tag_of(mut f, value: 1)
-        tags := foreign_call(
-          mut l,
-          mut f,
-          symbol: "strata_word_order",
-          arguments: [own, other_tag],
-        )
-        unless_same_order(mut f, order: tags)
-        for shape in shapes {
-          match shape.payload {
-            Some(payload) => {
-              held := tag_of(mut f, value: 0)
-              wanted := constant(b: mut f.builder, value: shape.tag)
-              bit := emit(
-                b: mut f.builder,
-                gives: Bit,
-                operation: Compare {
-                  comparison: Equal,
-                  left: held,
-                  right: wanted,
-                },
-              )
-              here := new_block(mut f.builder)
-              other := new_block(mut f.builder)
-              end_block(
-                b: mut f.builder,
-                end: Branch { condition: bit, then: here, otherwise: other },
-                next: here,
-              )
-              order_payload(mut l, mut f, payload)
-              end_block(
-                b: mut f.builder,
-                end: Jump { block: other },
-                next: other,
-              )
-            },
-            None => {},
-          }
-        }
-      },
-    }
-  }
-  zero := constant(b: mut f.builder, value: 0)
-  finish_frame(mut l, mut f, value: zero)
-  return_frame(mut l, mut f)
-}
-
 /// The members of a sum type, each as its tag and what its values hold after it (nothing for an atom).
 type MemberShape = {
   tag: Int,
@@ -7191,64 +6775,6 @@ fn count_parts(
       end_block(b: mut f.builder, end: Jump { block: after }, next: after)
     }
   }
-}
-
-/// In a trait's release routine, the case of a ghost mock: when no holder is left, each counted ghost value is released and the block is freed.
-fn release_ghost_mock(
-  mut l: Lowering,
-  mut f: Frame,
-  name: String,
-  trait_: Key,
-) {
-  types := ghost_types(l, trait_)
-  if types.len() == 0 {
-    return
-  }
-  exit := f.exit_block
-  own := tag_of(mut f, value: 0)
-  wanted := constant(b: mut f.builder, value: ghost_tag())
-  is_ghost := emit(
-    b: mut f.builder,
-    gives: Bit,
-    operation: Compare { comparison: Equal, left: own, right: wanted },
-  )
-  here := new_block(mut f.builder)
-  other := new_block(mut f.builder)
-  end_block(
-    b: mut f.builder,
-    end: Branch { condition: is_ghost, then: here, otherwise: other },
-    next: here,
-  )
-  routine := word(
-    b: mut f.builder,
-    operation: FunctionAddress { function: name },
-  )
-  reached := foreign_call(
-    mut l,
-    mut f,
-    symbol: "strata_release_last",
-    arguments: [0, routine],
-  )
-  bit := truth(b: mut f.builder, word: reached)
-  last := new_block(mut f.builder)
-  end_block(
-    b: mut f.builder,
-    end: Branch { condition: bit, then: last, otherwise: exit },
-    next: last,
-  )
-  mut offset := 1
-  for declared in types {
-    match kind_read(mut l, type_: declared) {
-      Counted { release } => {
-        held := word(b: mut f.builder, operation: Load { address: 0, offset })
-        effect(b: mut f.builder, operation: Release { value: held, release })
-      },
-      Plain => {},
-    }
-    offset += 1
-  }
-  _ := foreign_call(mut l, mut f, symbol: "strata_free_last", arguments: [0])
-  end_block(b: mut f.builder, end: Jump { block: exit }, next: other)
 }
 
 /// The release routine of a type (SPEC.md 10.1): one holder fewer of a value; when none is left, each counted word of its block is released by its own type's routine and the block is freed. The runtime puts a block aside when the routines calling each other are too deep, and runs its routine later (`strata_release_last`). A trait value is released as the type its tag says it is of, a ghost mock with its ghost values; a list's buffer releases the items written to it.
@@ -8274,32 +7800,6 @@ fn checks_on_entry(l: Lowering, interface: Interface) -> Bool {
     )
 }
 
-/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
-fn bound_before(f: Frame, binder, mark: Int) -> Bool {
-  mut position := 0
-  for node in f.bound {
-    if node == binder {
-      return position < mark
-    }
-    position += 1
-  }
-  true
-}
-
-/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
-fn scope_mark(f: Frame) -> Int {
-  mut found := -1
-  for region in f.regions {
-    match region {
-      ScopeRegion { bound, .. } => {
-        found = bound
-      },
-      _ => {},
-    }
-  }
-  found
-}
-
 /// The arguments of a call of a trait's method, at `home`: a place given for a `mut` parameter is passed as its address, read where the call is; the others as `lower_operands` keeps them.
 fn lower_method_arguments(
   mut l: Lowering,
@@ -8471,6 +7971,32 @@ fn method_subject(
   }
 }
 
+/// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
+fn bound_before(f: Frame, binder, mark: Int) -> Bool {
+  mut position := 0
+  for node in f.bound {
+    if node == binder {
+      return position < mark
+    }
+    position += 1
+  }
+  true
+}
+
+/// How many pattern-bound variables a routine had when its innermost open scope began, or -1 with no scope open in it: a `spawn` in a lambda's body, whose scope is another routine's, shares nothing.
+fn scope_mark(f: Frame) -> Int {
+  mut found := -1
+  for region in f.regions {
+    match region {
+      ScopeRegion { bound, .. } => {
+        found = bound
+      },
+      _ => {},
+    }
+  }
+  found
+}
+
 /// A literal of type `Real`: core's `real_of_decimal` called with the digits' text and the power of ten.
 fn lower_real_literal(
   mut l: Lowering,
@@ -8490,6 +8016,25 @@ fn lower_real_literal(
     b: mut f.builder,
     operation: CallNamed { function: routine, arguments: [text, power] },
   )
+}
+
+/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
+fn check_tag(l: Lowering, check: String) -> String {
+  if l.located && l.function != "" {
+    " [" + check + "]"
+  } else {
+    ""
+  }
+}
+
+/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
+fn entry_tag(routine: String) -> String {
+  " [entry " + routine + "]"
+}
+
+/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
+fn call_site(function: String, node: Int, routine: String) -> String {
+  f"{function} call {node} {routine}"
 }
 
 /// The float type an expression has, by its name in core, when it has one.
@@ -8553,165 +8098,310 @@ fn lower_float_literal(
   }
 }
 
-/// What a plain test gets for a capability parameter (SPEC.md 6.10): for std's `Files` the files of a temporary folder the runtime makes and works in, for std's `Clock` a `VirtualClock`, for any other a do-nothing mock.
-fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
-  asked := match head_key(type_) {
-    Some(key) => key_text(key),
-    None => "",
-  }
-  files := match l.index.named.get("std:fs.Files") {
-    Some(key) => key_text(key),
-    None => "none",
-  }
-  clock := match l.index.named.get("std:time.Clock") {
-    Some(key) => key_text(key),
-    None => "none",
-  }
-  if asked == files {
-    _ := foreign_call(mut l, mut f, symbol: "strata_test_folder", arguments: [])
-    return capability_value(mut l, mut f, type_)
-  }
-  if asked == clock {
-    for candidate in l.index.impls.get(asked) or [] {
-      match head_key(candidate.target) {
-        Some(target) => {
-          if name_of(index: l.index, key: target) == "VirtualClock" {
-            for tag in tags_of(index: l.index, type_: candidate.target) {
-              _ := foreign_call(
-                mut l,
-                mut f,
-                symbol: "strata_time_virtual",
-                arguments: [],
-              )
-              return constant(b: mut f.builder, value: tag)
-            }
+/// The tag of a ghost mock's block (SPEC.md 6.10): after it, the trait's ghost values in the order the trait declares them.
+fn ghost_tag() -> Int {
+  tag_limit() - 2
+}
+
+/// Whether a key names a trait whose values hold blocks: one with an impl, or one with ghost values, which a ghost mock holds.
+fn has_trait_values(l: Lowering, key: Key) -> Bool {
+  l.index.impls.contains(key_text(key)) || ghost_types(l, trait_: key).len() > 0
+}
+
+/// The types of a trait's ghost values, in the order it declares them.
+fn ghost_types(l: Lowering, trait_: Key) -> []Expression {
+  mut types: []Expression = []
+  match l.index.modules.get(module_text(trait_.module)) {
+    Some(module) => {
+      for definition in module.definitions {
+        if definition.id == trait_.id {
+          match definition.form {
+            Trait { models, .. } => {
+              for model in models {
+                mut types.push(model.type_)
+              }
+            },
+            _ => {},
           }
-        },
-        None => {},
+        }
       }
+    },
+    None => {},
+  }
+  types
+}
+
+/// Where a ghost mock's block holds the ghost value a key names, when the key is a trait's ghost value.
+fn ghost_place(l: Lowering, field: Key) -> Int? {
+  match l.index.modules.get(module_text(field.module)) {
+    Some(module) => {
+      for definition in module.definitions {
+        match definition.form {
+          Trait { models, .. } => {
+            mut offset := 1
+            for model in models {
+              if model.id == field.id {
+                return offset
+              }
+              offset += 1
+            }
+          },
+          _ => {},
+        }
+      }
+      None
+    },
+    None => None,
+  }
+}
+
+/// `mock T with Ghost` (SPEC.md 6.10): a block that holds each ghost value of `T`, from its zero.
+fn ghost_mock(mut l: Lowering, mut f: Frame, trait_: Expression) -> Int {
+  types := match head_key(trait_) {
+    Some(key) => ghost_types(l, trait_: key),
+    None => [],
+  }
+  mut values: []Int = []
+  for declared in types {
+    held := without_names(index: l.index, type_: declared)
+    match zero_value(mut l, mut f, type_: held) {
+      Some(zero) => mut values.push(zero),
+      None => {
+        report(
+          mut l,
+          message: f"a ghost mock of {type_key(trait_)}: a ghost value's type has no zero to start from",
+        )
+        mut values.push(constant(b: mut f.builder, value: 0))
+      },
     }
   }
-  constant(b: mut f.builder, value: mock_tag())
+  make_block(mut l, mut f, tag: ghost_tag(), values)
 }
 
-/// Whether the runtime hashes a type's values with no routine of their own: a text, a machine integer, an `Int`.
-fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
-  is_core(l, type_, module: "text", name: "String")
-    || is_core(l, type_, module: "numbers", name: "Int")
-    || match head_key(type_) {
-      Some(key) => key.module.package == "core"
-        && integer_kind(name_of(index: l.index, key)) is Some,
-      None => false,
+/// Stops the program when a value whose ghost state is read is no ghost mock: only a mock holds ghost values.
+fn ghost_only(mut l: Lowering, mut f: Frame, slot: Int) {
+  value := read_slot(mut f, slot)
+  own := tag_of(mut f, value)
+  wanted := constant(b: mut f.builder, value: ghost_tag())
+  is_ghost := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: own, right: wanted },
+  )
+  refused := new_block(mut f.builder)
+  after := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: is_ghost, then: after, otherwise: refused },
+    next: refused,
+  )
+  panic(
+    mut l,
+    mut f,
+    message: "ghost state is read of a value that is no `mock … with Ghost`",
+  )
+  end_block(b: mut f.builder, end: Jump { block: after }, next: after)
+}
+
+/// What an `ensures` of a trait's method says outright: a ghost value's next value, or the result.
+type Determined =
+  | NextGhost { offset: Int, value: Expression, start: Int }
+  | TheResult { value: Expression, start: Int }
+  | Undetermined
+  | NothingSaid
+
+/// Whether a ghost value is read under a node, outside any `old`.
+fn reads_ghost_now(l: Lowering, node: Node) -> Bool {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Old { .. } => {
+        return false
+      },
+      FieldAccess { field, .. } => {
+        if ghost_place(l, field) is Some(_) {
+          return true
+        }
+      },
+      _ => {},
+    },
+    _ => {},
+  }
+  for child in children(node) {
+    if reads_ghost_now(l, node: child) {
+      return true
     }
+  }
+  false
 }
 
-/// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
-fn divisor_site(function: String, node: Int) -> String {
-  f"{function} divisor {node}"
+/// What an `ensures` whose first node is `start` determines: `self.g == e` gives `g`'s next value, when `e` reads no ghost value but under `old`, and `it == e` the result, when `e` holds no `old` (it is worked out after the call's ghost values are set). A condition that reads a ghost value another way determines nothing a mock can run.
+fn determined(l: Lowering, condition: Expression, start: Int) -> Determined {
+  match condition.form {
+    Call { target, arguments } => {
+      is_equal := match target {
+        Static { written_as, .. } => match written_as {
+          Some(method) => match entry_of(index: l.index, key: method) {
+            Some(TraitMethodEntry { name, .. }) => name == "eq",
+            _ => false,
+          },
+          None => false,
+        },
+        _ => false,
+      }
+      if is_equal && arguments.len() == 2 {
+        left := arguments[0].value
+        right := arguments[1].value
+        right_start := start + size(ExpressionNode(left))
+        match left.form {
+          FieldAccess { field, .. } => match ghost_place(l, field) {
+            Some(offset) => {
+              if !reads_ghost_now(l, node: ExpressionNode(right)) {
+                return NextGhost { offset, value: right, start: right_start }
+              }
+            },
+            None => {},
+          },
+          It => {
+            mut olds: []OldValue = []
+            find_olds(
+              node: ExpressionNode(right),
+              start: right_start,
+              found: mut olds,
+            )
+            if olds.len() == 0 {
+              return TheResult { value: right, start: right_start }
+            }
+          },
+          _ => {},
+        }
+      }
+    },
+    _ => {},
+  }
+  if reads_ghost_now(l, node: ExpressionNode(condition)) {
+    Undetermined
+  } else {
+    NothingSaid
+  }
 }
 
-/// A member of a sum used as a function (`xs.map(Some)`, SPEC.md 6.8): a
-/// closure over a routine built here that takes the closure's block and the
-/// payload and gives the member, as `payload -> Member(payload)` would; the
-/// stored tree holds no lambda.
-fn member_value(
+/// A trait's method on a ghost mock (SPEC.md 6.10): each ghost value an `ensures` determines takes its next value, worked out from the values before the call, and the result is the one an `ensures` determines, else what a do-nothing method gives. A ghost value no `ensures` mentions keeps its value. A ghost value is replaced through its word's own address. An `ensures` that reads a ghost value without determining it stops the program, naming the method.
+fn lower_ghost_method(
   mut l: Lowering,
   mut f: Frame,
-  expression: Expression,
-  key: Key,
-) -> Int {
-  match concrete(l, type_: expression.type_).form {
-    FunctionType { parameters, result } => {
-      if parameters.len() == 0 {
-        report(mut l, message: "a member used as a function with no payload")
-        return constant(b: mut f.builder, value: 0)
-      }
-      mut l.lambdas += 1
-      name := f"{l.instance}$member{l.lambdas}"
-      mut inner := new_frame(name, parameters: parameters.len() + 1)
-      set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
-      mut inner.builder.result_kind = kind_read(mut l, type_: result)
-      mut position := 0
-      for parameter in parameters {
-        kind := kind_read(mut l, type_: parameter.type_)
-        set_kind(b: mut inner.builder, value: position + 1, kind)
-        slot := kept(f: mut inner, value: position + 1)
-        mut inner.variables.insert(key: position, value: SlotVariable { slot })
-        mut inner.kinds.insert(key: position, value: kind)
-        position += 1
-      }
-      whole := payload_type(
-        index: l.index,
-        type_: concrete(l, type_: result),
-        key,
-      )
-      payload := match whole {
-        Some(found) => match found.form {
-          RecordType { fields, .. } => {
-            mut values: []FieldValue = []
-            mut index := 0
-            for field in fields {
-              mut at := index
-              mut place := 0
-              for parameter in parameters {
-                if parameter.id == Some(field.id) {
-                  at = place
-                }
-                place += 1
-              }
-              mut values.push(
-                FieldValue {
-                  field: Key { module: key.module, id: field.id },
-                  value: Expression {
-                    type_: field.type_,
-                    form: Local { binder: at },
-                  },
-                },
-              )
-              index += 1
-            }
-            Expression {
-              type_: found,
-              form: RecordLiteral { base: None, fields: values },
-            }
-          },
-          _ => Expression {
-            type_: parameters[0].type_,
-            form: Local { binder: 0 },
-          },
-        },
-        None => Expression {
-          type_: parameters[0].type_,
-          form: Local { binder: 0 },
-        },
-      }
-      member := Expression {
-        type_: result,
-        form: Construct { named: key, value: payload },
-      }
-      next := l.next
-      built := lower_construct(
+  instance: Instance,
+  method: String,
+  receiver: Int,
+  types: []Expression,
+) {
+  interface := match interface_at(instance.home) {
+    Some(found) => found,
+    None => {
+      return report(
         mut l,
-        f: mut inner,
-        expression: member,
-        named: key,
-        value: payload,
+        message: "a trait's method whose declaration was not found",
       )
-      mut l.next = next
-      finish_frame(mut l, f: mut inner, value: built)
-      return_frame(mut l, f: mut inner)
-      address := word(
+    },
+  }
+  layout := match layout_at(instance.home) {
+    Some(found) => found,
+    None => {
+      return report(
+        mut l,
+        message: "a trait's method whose layout was not found",
+      )
+    },
+  }
+  mut position := 0
+  for parameter in interface.parameters {
+    kind := kind_read(mut l, type_: parameter.type_)
+    node := layout.parameters.get(position) or 0
+    mut f.kinds.insert(key: node, value: kind)
+    if parameter.mode is Mutable {
+      slot := kept(mut f, value: position)
+      mut f.variables.insert(key: node, value: AddressVariable { slot })
+    } else {
+      set_kind(b: mut f.builder, value: position, kind)
+      slot_ := kept(mut f, value: position)
+      mut f.variables.insert(key: node, value: SlotVariable { slot: slot_ })
+    }
+    position += 1
+  }
+  mut places: []Int = []
+  mut slots: []Int = []
+  mut result: OldValue? = None
+  position = 0
+  for contract in interface.contracts {
+    match contract.form {
+      Ensures { condition } => {
+        start := layout.contracts.get(position) or 0
+        match determined(l, condition, start) {
+          NextGhost { offset, value, start: from } => {
+            mut l.next = from
+            next_value := lower_expression(mut l, mut f, expression: value)
+            mut places.push(offset)
+            mut slots.push(kept(mut f, value: next_value))
+          },
+          TheResult { value, start: from } => {
+            result = Some(OldValue { start: from, value })
+          },
+          Undetermined => panic(
+            mut l,
+            mut f,
+            message: f"a ghost mock's `{method}`: an `ensures` reads ghost state and does not determine it (`self.g == e`, with `e` over the values before the call)",
+          ),
+          NothingSaid => {},
+        }
+      },
+      _ => {},
+    }
+    position += 1
+  }
+  mut at := 0
+  for offset in places {
+    block := read_slot(mut f, slot: receiver)
+    value := read_slot(mut f, slot: slots.get(at) or 0)
+    bytes := constant(b: mut f.builder, value: offset * 8)
+    address := word(
+      b: mut f.builder,
+      operation: WordArithmetic {
+        operator: WrappingAdd,
+        left: block,
+        right: bytes,
+      },
+    )
+    former := word(
+      b: mut f.builder,
+      operation: Replace { address, offset: 0, value },
+    )
+    match types.get(offset - 1) {
+      Some(declared) => {
+        _ := typed_read(mut l, mut f, value: former, type_: declared)
+      },
+      None => {},
+    }
+    at += 1
+  }
+  wanted_result := without_names(index: l.index, type_: interface.result)
+  given: Int? = match result {
+    Some(stated) => {
+      mut l.next = stated.start
+      lower_expression(mut l, mut f, expression: stated.value)
+    },
+    None => zero_value(mut l, mut f, type_: wanted_result),
+  }
+  match given {
+    Some(value) => {
+      result_slot := f.result_slot
+      effect(
         b: mut f.builder,
-        operation: FunctionAddress { function: name },
+        operation: WriteSlot { slot: result_slot, value },
       )
-      none := constant(b: mut f.builder, value: 0)
-      make_block(mut l, mut f, tag: 0, values: [address, none, none])
     },
-    _ => {
-      name := name_of(index: l.index, key)
-      report(mut l, message: f"`{name}` used as a value that is not a function")
-      constant(b: mut f.builder, value: 0)
-    },
+    None => report(
+      mut l,
+      message: f"a ghost mock's `{method}`: no `ensures` determines its result, and its type has no zero",
+    ),
   }
 }
 
@@ -8864,4 +8554,341 @@ fn held_once_more(mut f: Frame, changed: []Int) -> []Int {
     mut saved.push(kept(mut f, value: before))
   }
   saved
+}
+
+/// The structural order of two values of a type, a plain word: -1, 0 or 1, and 0 only for values whose parts are all equal.
+fn order_value(
+  mut l: Lowering,
+  mut f: Frame,
+  given: Expression,
+  left, right: Int,
+) -> Int {
+  type_ := without_names(index: l.index, type_: given)
+  if is_core(l, type_, module: "text", name: "String") {
+    return foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_text_compare",
+      arguments: [left, right],
+    )
+  }
+  integer := match head_key(type_) {
+    Some(key) => key.module.package == "core"
+      && integer_kind(name_of(index: l.index, key)) is Some,
+    None => false,
+  }
+  if integer {
+    return foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_word_order",
+      arguments: [left, right],
+    )
+  }
+  if is_core(l, type_, module: "numbers", name: "Int") {
+    return foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_int_order",
+      arguments: [left, right],
+    )
+  }
+  routine := request_generated(
+    mut l,
+    stem: "strata$order",
+    subject: type_,
+    kind: OrderInstance { subject: type_ },
+  )
+  word(
+    b: mut f.builder,
+    operation: CallNamed { function: routine, arguments: [left, right] },
+  )
+}
+
+/// Leaves the routine with the word `order` when it is not zero.
+fn unless_same_order(mut f: Frame, order: Int) {
+  found := kept(mut f, value: order)
+  zero := constant(b: mut f.builder, value: 0)
+  bit := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: order, right: zero },
+  )
+  same := new_block(mut f.builder)
+  differ := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: bit, then: same, otherwise: differ },
+    next: differ,
+  )
+  slot := f.result_slot
+  exit := f.exit_block
+  value := read_slot(mut f, slot: found)
+  effect(b: mut f.builder, operation: WriteSlot { slot, value })
+  end_block(b: mut f.builder, end: Jump { block: exit }, next: same)
+}
+
+/// Orders the words at `offset` of the blocks the routine's two parameters hold, as values of `type`.
+fn order_words(mut l: Lowering, mut f: Frame, type_: Expression, offset: Int) {
+  first := word(b: mut f.builder, operation: Load { address: 0, offset })
+  left := typed(mut l, mut f, value: first, type_)
+  second := word(b: mut f.builder, operation: Load { address: 1, offset })
+  right := typed(mut l, mut f, value: second, type_)
+  order := order_value(mut l, mut f, given: type_, left, right)
+  unless_same_order(mut f, order)
+}
+
+/// Orders what two blocks of one tag hold after it, part by part.
+fn order_payload(mut l: Lowering, mut f: Frame, payload: Expression) {
+  match payload.form {
+    RecordType { fields, .. } => {
+      mut offset := 1
+      for field in fields {
+        order_words(mut l, mut f, type_: field.type_, offset)
+        offset += 1
+      }
+    },
+    TupleType { elements } => {
+      mut offset := 1
+      for element in elements {
+        order_words(mut l, mut f, type_: element, offset)
+        offset += 1
+      }
+    },
+    _ => order_words(mut l, mut f, type_: payload, offset: 1),
+  }
+}
+
+/// The structural order of a type: by tag, then by the first part that differs. A shorter list comes before a longer one, and lists of one length go by their first items that differ.
+fn lower_order_instance(
+  mut l: Lowering,
+  instance: Instance,
+  subject: Expression,
+) {
+  enter(mut l, instance)
+  mut f := new_frame(name: instance.name, parameters: 2)
+  if is_core(l, type_: subject, module: "collections", name: "List") {
+    element := type_arguments(subject)
+    length := core_routine(
+      mut l,
+      module: "collections",
+      name: "List.len",
+      arguments: element,
+    )
+    item := core_routine(
+      mut l,
+      module: "collections",
+      name: "List.item",
+      arguments: element,
+    )
+    count := word(
+      b: mut f.builder,
+      operation: CallNamed { function: length, arguments: [0] },
+    )
+    other_count := word(
+      b: mut f.builder,
+      operation: CallNamed { function: length, arguments: [1] },
+    )
+    limit := kept(mut f, value: count)
+    lengths := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_int_order",
+      arguments: [count, other_count],
+    )
+    unless_same_order(mut f, order: lengths)
+    zero := int_constant(mut f, value: 0)
+    counter := kept(mut f, value: zero)
+    head := new_block(mut f.builder)
+    inside := new_block(mut f.builder)
+    after := new_block(mut f.builder)
+    end_block(b: mut f.builder, end: Jump { block: head }, next: head)
+    now := read_slot(mut f, slot: counter)
+    bound := read_slot(mut f, slot: limit)
+    more := emit(
+      b: mut f.builder,
+      gives: Bit,
+      operation: Compare { comparison: LessSigned, left: now, right: bound },
+    )
+    end_block(
+      b: mut f.builder,
+      end: Branch { condition: more, then: inside, otherwise: after },
+      next: inside,
+    )
+    position := read_slot(mut f, slot: counter)
+    item_type := element.get(0) or unknown_type()
+    lent_left := word(
+      b: mut f.builder,
+      operation: CallNamed { function: item, arguments: [0, position] },
+    )
+    left := typed(mut l, mut f, value: lent_left, type_: item_type)
+    lent_right := word(
+      b: mut f.builder,
+      operation: CallNamed { function: item, arguments: [1, position] },
+    )
+    right := typed(mut l, mut f, value: lent_right, type_: item_type)
+    order := order_value(mut l, mut f, given: item_type, left, right)
+    unless_same_order(mut f, order)
+    again := read_slot(mut f, slot: counter)
+    one := constant(b: mut f.builder, value: 2)
+    next := word(
+      b: mut f.builder,
+      operation: WordArithmetic {
+        operator: WrappingAdd,
+        left: again,
+        right: one,
+      },
+    )
+    effect(
+      b: mut f.builder,
+      operation: WriteSlot { slot: counter, value: next },
+    )
+    end_block(b: mut f.builder, end: Jump { block: head }, next: after)
+  } else {
+    match subject.form {
+      TupleType { elements } => {
+        if elements.len() > 0 {
+          order_payload(mut l, mut f, payload: subject)
+        }
+      },
+      RecordType { .. } => {
+        mut offset := 1
+        for field in record_fields(
+          index: l.index,
+          source: l.source,
+          type_: subject,
+        ) or [] {
+          order_words(mut l, mut f, type_: field.declared, offset)
+          offset += 1
+        }
+      },
+      _ => {
+        mut shapes: []MemberShape = []
+        member_shapes(l, type_: subject, found: mut shapes)
+        if shapes.len() == 0 {
+          report(
+            mut l,
+            message: f"an order of the type {type_key(subject)}, whose values the backend cannot order",
+          )
+        }
+        own := tag_of(mut f, value: 0)
+        other_tag := tag_of(mut f, value: 1)
+        tags := foreign_call(
+          mut l,
+          mut f,
+          symbol: "strata_word_order",
+          arguments: [own, other_tag],
+        )
+        unless_same_order(mut f, order: tags)
+        for shape in shapes {
+          match shape.payload {
+            Some(payload) => {
+              held := tag_of(mut f, value: 0)
+              wanted := constant(b: mut f.builder, value: shape.tag)
+              bit := emit(
+                b: mut f.builder,
+                gives: Bit,
+                operation: Compare {
+                  comparison: Equal,
+                  left: held,
+                  right: wanted,
+                },
+              )
+              here := new_block(mut f.builder)
+              other := new_block(mut f.builder)
+              end_block(
+                b: mut f.builder,
+                end: Branch { condition: bit, then: here, otherwise: other },
+                next: here,
+              )
+              order_payload(mut l, mut f, payload)
+              end_block(
+                b: mut f.builder,
+                end: Jump { block: other },
+                next: other,
+              )
+            },
+            None => {},
+          }
+        }
+      },
+    }
+  }
+  zero := constant(b: mut f.builder, value: 0)
+  finish_frame(mut l, mut f, value: zero)
+  return_frame(mut l, mut f)
+}
+
+/// In a trait's release routine, the case of a ghost mock: when no holder is left, each counted ghost value is released and the block is freed.
+fn release_ghost_mock(
+  mut l: Lowering,
+  mut f: Frame,
+  name: String,
+  trait_: Key,
+) {
+  types := ghost_types(l, trait_)
+  if types.len() == 0 {
+    return
+  }
+  exit := f.exit_block
+  own := tag_of(mut f, value: 0)
+  wanted := constant(b: mut f.builder, value: ghost_tag())
+  is_ghost := emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison: Equal, left: own, right: wanted },
+  )
+  here := new_block(mut f.builder)
+  other := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: is_ghost, then: here, otherwise: other },
+    next: here,
+  )
+  routine := word(
+    b: mut f.builder,
+    operation: FunctionAddress { function: name },
+  )
+  reached := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_release_last",
+    arguments: [0, routine],
+  )
+  bit := truth(b: mut f.builder, word: reached)
+  last := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: bit, then: last, otherwise: exit },
+    next: last,
+  )
+  mut offset := 1
+  for declared in types {
+    match kind_read(mut l, type_: declared) {
+      Counted { release } => {
+        held := word(b: mut f.builder, operation: Load { address: 0, offset })
+        effect(b: mut f.builder, operation: Release { value: held, release })
+      },
+      Plain => {},
+    }
+    offset += 1
+  }
+  _ := foreign_call(mut l, mut f, symbol: "strata_free_last", arguments: [0])
+  end_block(b: mut f.builder, end: Jump { block: exit }, next: other)
+}
+
+/// Whether the runtime hashes a type's values with no routine of their own: a text, a machine integer, an `Int`.
+fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
+  is_core(l, type_, module: "text", name: "String")
+    || is_core(l, type_, module: "numbers", name: "Int")
+    || match head_key(type_) {
+      Some(key) => key.module.package == "core"
+        && integer_kind(name_of(index: l.index, key)) is Some,
+      None => false,
+    }
+}
+
+/// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
+fn divisor_site(function: String, node: Int) -> String {
+  f"{function} divisor {node}"
 }
