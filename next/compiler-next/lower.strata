@@ -142,6 +142,7 @@ use mir.{
   Retain,
   Release,
   WrappingAdd,
+  WrappingSubtract,
   AndBits,
   Equal,
   LessSigned,
@@ -1538,10 +1539,9 @@ fn bind_method_parameters(
 
 /// How many results a generated mock draws for one call before it gives up: one for a type whose generated value never changes.
 fn generated_tries(l: Lowering, type_: Expression) -> Int {
-  if varied_kind(l, type_) is Some(_) {
-    1000
-  } else {
-    1
+  match varied_kind(l, type_) {
+    Some(_) => 1000,
+    None => 1,
   }
 }
 
@@ -1554,19 +1554,19 @@ type Varied =
 /// How the generated values of a type vary, when they do.
 fn varied_kind(l: Lowering, type_: Expression) -> Varied? {
   if is_core(l, type_, module: "numbers", name: "Int") {
-    return Some(WholeInteger)
+    return WholeInteger
   }
   if is_core(l, type_, module: "types", name: "Bool") {
-    return Some(Truth)
+    return Truth
   }
   for name in ["s8", "s16", "s32", "s64"] {
     if is_core(l, type_, module: "numbers", name) {
-      return Some(MachineInteger { signed_: true })
+      return MachineInteger { signed_: true }
     }
   }
   for name in ["u8", "u16", "u32", "u64"] {
     if is_core(l, type_, module: "numbers", name) {
-      return Some(MachineInteger { signed_: false })
+      return MachineInteger { signed_: false }
     }
   }
   None
@@ -1585,40 +1585,48 @@ fn generated_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int? {
       match varied {
         Truth => {
           one := constant(b: mut f.builder, value: 1)
-          Some(
-            word(
-              b: mut f.builder,
-              operation: WordArithmetic { operator: AndBits, left: drawn, right: one },
-            ),
+          word(
+            b: mut f.builder,
+            operation: WordArithmetic {
+              operator: AndBits,
+              left: drawn,
+              right: one,
+            },
           )
         },
         MachineInteger { signed_ } => {
           mask := constant(b: mut f.builder, value: 255)
           low := word(
             b: mut f.builder,
-            operation: WordArithmetic { operator: AndBits, left: drawn, right: mask },
+            operation: WordArithmetic {
+              operator: AndBits,
+              left: drawn,
+              right: mask,
+            },
           )
           if signed_ {
             shift := constant(b: mut f.builder, value: 100)
-            Some(
-              word(
-                b: mut f.builder,
-                operation: WordArithmetic {
-                  operator: WrappingSubtract,
-                  left: low,
-                  right: shift,
-                },
-              ),
+            word(
+              b: mut f.builder,
+              operation: WordArithmetic {
+                operator: WrappingSubtract,
+                left: low,
+                right: shift,
+              },
             )
           } else {
-            Some(low)
+            low
           }
         },
         WholeInteger => {
           mask := constant(b: mut f.builder, value: 255)
           low := word(
             b: mut f.builder,
-            operation: WordArithmetic { operator: AndBits, left: drawn, right: mask },
+            operation: WordArithmetic {
+              operator: AndBits,
+              left: drawn,
+              right: mask,
+            },
           )
           shift := constant(b: mut f.builder, value: 100)
           small := word(
@@ -1630,13 +1638,11 @@ fn generated_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int? {
             },
           )
           one := constant(b: mut f.builder, value: 1)
-          Some(
-            foreign_call(
-              mut l,
-              mut f,
-              symbol: "strata_int_from_word",
-              arguments: [small, one],
-            ),
+          foreign_call(
+            mut l,
+            mut f,
+            symbol: "strata_int_from_word",
+            arguments: [small, one],
           )
         },
       }
@@ -1646,7 +1652,12 @@ fn generated_value(mut l: Lowering, mut f: Frame, type_: Expression) -> Int? {
 }
 
 /// A trait's method on a generated mock (SPEC.md 6.10): it draws results until one meets the result type's refinements and the method's `ensures`, with the parameters as given and `it` the result drawn, and gives that one. A method none of whose draws meets them stops the program, naming it.
-fn lower_generated_method(mut l: Lowering, mut f: Frame, instance: Instance, method: String) {
+fn lower_generated_method(
+  mut l: Lowering,
+  mut f: Frame,
+  instance: Instance,
+  method: String,
+) {
   interface := match interface_at(instance.home) {
     Some(found) => found,
     None => {
@@ -1673,7 +1684,8 @@ fn lower_generated_method(mut l: Lowering, mut f: Frame, instance: Instance, met
   tries := kept(mut f, value: zero)
   head := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump { block: head }, next: head)
-  drawn := match generated_value(mut l, mut f, type_: wanted) {
+  generated := generated_value(mut l, mut f, type_: wanted)
+  drawn := match generated {
     Some(value) => value,
     None => {
       report(
@@ -1683,22 +1695,24 @@ fn lower_generated_method(mut l: Lowering, mut f: Frame, instance: Instance, met
       constant(b: mut f.builder, value: 0)
     },
   }
+  drawn_typed := typed(mut l, mut f, value: drawn, type_: wanted)
   effect(
     b: mut f.builder,
-    operation: WriteSlot {
-      slot: candidate,
-      value: typed(mut l, mut f, value: drawn, type_: wanted),
-    },
+    operation: WriteSlot { slot: candidate, value: drawn_typed },
   )
-  holds := match refinement_holds(
+  refined := refinement_holds(
     mut l,
     mut f,
     declared: interface.result,
     start: -1,
     slot: candidate,
-  ) {
+  )
+  meets := match refined {
     Some(value) => kept(mut f, value),
-    None => kept(mut f, value: constant(b: mut f.builder, value: 1)),
+    None => {
+      always := constant(b: mut f.builder, value: 1)
+      kept(mut f, value: always)
+    },
   }
   next := l.next
   it_before := f.it_slot
@@ -1711,12 +1725,19 @@ fn lower_generated_method(mut l: Lowering, mut f: Frame, instance: Instance, met
       Ensures { condition } => {
         mut l.next = layout.contracts.get(position) or 0
         value := lower_expression(mut l, mut f, expression: condition)
-        before := read_slot(mut f, slot: holds)
+        before := read_slot(mut f, slot: meets)
         both := word(
           b: mut f.builder,
-          operation: WordArithmetic { operator: AndBits, left: before, right: value },
+          operation: WordArithmetic {
+            operator: AndBits,
+            left: before,
+            right: value,
+          },
         )
-        effect(b: mut f.builder, operation: WriteSlot { slot: holds, value: both })
+        effect(
+          b: mut f.builder,
+          operation: WriteSlot { slot: meets, value: both },
+        )
       },
       _ => {},
     }
@@ -1727,7 +1748,8 @@ fn lower_generated_method(mut l: Lowering, mut f: Frame, instance: Instance, met
   mut f.it_kind = kind_before
   met := new_block(mut f.builder)
   again := new_block(mut f.builder)
-  bit := truth(b: mut f.builder, word: read_slot(mut f, slot: holds))
+  held := read_slot(mut f, slot: meets)
+  bit := truth(b: mut f.builder, word: held)
   end_block(
     b: mut f.builder,
     end: Branch { condition: bit, then: met, otherwise: again },
@@ -1736,16 +1758,16 @@ fn lower_generated_method(mut l: Lowering, mut f: Frame, instance: Instance, met
   result_slot := f.result_slot
   exit := f.exit_block
   given := read_slot(mut f, slot: candidate)
-  effect(b: mut f.builder, operation: WriteSlot { slot: result_slot, value: given })
+  effect(
+    b: mut f.builder,
+    operation: WriteSlot { slot: result_slot, value: given },
+  )
   end_block(b: mut f.builder, end: Jump { block: exit }, next: again)
   one := constant(b: mut f.builder, value: 1)
+  tried := read_slot(mut f, slot: tries)
   counted := word(
     b: mut f.builder,
-    operation: WordArithmetic {
-      operator: WrappingAdd,
-      left: read_slot(mut f, slot: tries),
-      right: one,
-    },
+    operation: WordArithmetic { operator: WrappingAdd, left: tried, right: one },
   )
   effect(b: mut f.builder, operation: WriteSlot { slot: tries, value: counted })
   bound := constant(b: mut f.builder, value: limit)
