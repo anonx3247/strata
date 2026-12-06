@@ -5788,10 +5788,14 @@ fn lower_for(
         b: mut f.builder,
         operation: CallNamed { function: listed, arguments: [whole] },
       )
-      effect(
-        b: mut f.builder,
-        operation: WriteSlot { slot: source, value: items },
+      listed_type := core_type(
+        l,
+        module: "collections",
+        name: "List",
+        arguments: element,
       )
+      _ := typed(mut l, mut f, value: items, type_: listed_type)
+      source = kept(mut f, value: items)
     }
     if same_key(
       left: head_of,
