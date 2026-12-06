@@ -1,7 +1,6 @@
 //! `fix` for the functions `check` refuses because they only build a value from their parameters (SPEC.md 6.4): each call in the package becomes the literal the function's body is, and the function is taken out. It works on the text, by its tokens; the reprint that follows writes the canonical form. A call from another package, a call written `module.name(…)` and a use of the function as a value are left for `check` to name.
 
 use std.fs.Files
-use syntax.tree.ModulePath
 use syntax.token.{
   Token,
   Identifier,
@@ -12,15 +11,13 @@ use syntax.token.{
   DocCommentToken,
 }
 use syntax.lex.lex
-use storage.store.read_files
+use storage.files.SourceModule
+use package.current.package_texts
 
 /// What `check` says of such a function, after its name.
 pub fn refusal() -> String {
   "only builds a value from its parameters"
 }
-
-/// A module's file, its path and its text.
-type Text = { file: String, path: ModulePath, text: String }
 
 /// A function to take out: its parameters in order, its body's text, the name its literal starts with, the module that name is defined in, what a caller writes before the name (`module.` where the bare name is taken), and the bytes of its definition in its module's text.
 type Constructor = {
@@ -44,18 +41,7 @@ pub fn fix(
   name: String?,
   cap disk: Files,
 ) -> []String {
-  files := read_files(folder, name, cap disk) except { return [] }
-  mut texts: []Text = []
-  for file in files.stored {
-    mut texts.push(
-      Text { file: file.file, path: file.stored.path, text: file.text },
-    )
-  }
-  for module in files.texts {
-    mut texts.push(
-      Text { file: module.file, path: module.path, text: module.text },
-    )
-  }
+  mut texts := package_texts(folder, name, cap disk) except { return [] }
   mut lines: []String = []
   for message in messages {
     if !message.contains(refusal()) {
@@ -92,7 +78,7 @@ pub fn fix(
       if index == at_home {
         changed := without_calls(text: module.text, made, own: true)
         calls += changed.calls
-        mut texts[index] = Text { ...module, text: changed.text }
+        mut texts[index] = SourceModule { ...module, text: changed.text }
         ()
       } else {
         imported := without_import(text: module.text, made, home)
@@ -103,7 +89,7 @@ pub fn fix(
             own: false,
           )
           calls += changed.calls
-          mut texts[index] = Text { ...module, text: changed.text }
+          mut texts[index] = SourceModule { ...module, text: changed.text }
           ()
         }
       }

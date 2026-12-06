@@ -90,7 +90,6 @@ use elaborate.world.{
   TypeFunction,
   TypeRefined,
   TypeVariable,
-  structural_id,
   DistinctShape,
   RecordShape,
   Bound,
@@ -105,6 +104,7 @@ use elaborate.state.{
   LocalBinding,
   GenericBinder,
   report,
+  remember_derived,
   not_built,
   make,
   count_node,
@@ -209,6 +209,12 @@ pub fn interface(
         what: "a constant",
         name: written.name,
       )
+      require_no_leading_underscore(
+        mut state,
+        position: written.position,
+        what: "a constant",
+        name: written.name,
+      )
       typed := type_node(mut state, written: declared)
       stored_value := if state.expressions {
         check(mut state, written: value, expected: typed.type_)
@@ -236,6 +242,12 @@ pub fn interface(
     },
     WrittenExtern { language, blocking_, pure_: is_pure, parameters: written_parameters, result, contracts: written_contracts } => {
       require_snake_case(
+        mut state,
+        position: written.position,
+        what: "a function",
+        name: written.name,
+      )
+      require_no_leading_underscore(
         mut state,
         position: written.position,
         what: "a function",
@@ -331,6 +343,12 @@ fn function_interface(
   match written.form {
     WrittenFunction { type_parameters: written_type_parameters, parameters: written_parameters, result, result_names, contracts: written_contracts, body } => {
       require_snake_case(
+        mut state,
+        position: written.position,
+        what: "a function",
+        name: written.name,
+      )
+      require_no_leading_underscore(
         mut state,
         position: written.position,
         what: "a function",
@@ -835,8 +853,15 @@ fn boolean(_state: State) -> Type {
 /// What settles the nodes made so far, with the type parameters now in scope.
 fn settle_context(mut _state: State) -> SettleContext {
   slots := finish_types(mut _state)
+  mut index := 0
   for slot in slots {
-    remember_names(state: mut _state, declared: slot)
+    position := if index < _state.slot_positions.len() {
+      _state.slot_positions[index]
+    } else {
+      0
+    }
+    remember_names(state: mut _state, position, declared: slot)
+    index += 1
   }
   mut binders: []Int = []
   for generic in _state.generics {
@@ -854,43 +879,46 @@ fn settle_context(mut _state: State) -> SettleContext {
 /// Puts in the module's `names` the name of each structural field and
 /// function-type parameter of a type, under the id made from it (SPEC.md 3.4:
 /// the type stores each name).
-fn remember_names(mut state: State, declared: Type) {
+fn remember_names(mut state: State, position: Int, declared: Type) {
   match declared {
     TypeNamed { arguments, .. } => {
       for argument in arguments {
-        remember_names(mut state, declared: argument)
+        remember_names(mut state, position, declared: argument)
       }
     },
     TypeRecord { fields, .. } => {
       for field in fields {
-        mut state.names.insert(
-          key: structural_id(field.name),
-          value: field.name,
-        )
-        remember_names(mut state, declared: field.type_)
+        remember_derived(mut state, position, id: field.id, name: field.name)
+        remember_names(mut state, position, declared: field.type_)
       }
     },
     TypeTuple { elements } => {
       for element in elements {
-        remember_names(mut state, declared: element)
+        remember_names(mut state, position, declared: element)
       }
     },
     TypeSum { members } => {
       for member in members {
-        remember_names(mut state, declared: member)
+        remember_names(mut state, position, declared: member)
       }
     },
     TypeFunction { parameters, result } => {
       for parameter in parameters {
-        mut state.names.insert(
-          key: structural_id(parameter.name),
-          value: parameter.name,
+        remember_derived(
+          mut state,
+          position,
+          id: parameter.id,
+          name: parameter.name,
         )
-        remember_names(mut state, declared: parameter.type_)
+        remember_names(mut state, position, declared: parameter.type_)
       }
-      remember_names(mut state, declared: result)
+      remember_names(mut state, position, declared: result)
     },
-    TypeRefined { base, .. } => remember_names(mut state, declared: base),
+    TypeRefined { base, .. } => remember_names(
+      mut state,
+      position,
+      declared: base,
+    ),
     TypeGeneric { .. } => (),
     TypeVariable { .. } => (),
   }
@@ -1549,6 +1577,12 @@ fn law_interface(
         what: "a law",
         name: written.name,
       )
+      require_no_leading_underscore(
+        mut state,
+        position: written.position,
+        what: "a law",
+        name: written.name,
+      )
       stored_type_parameters := type_parameters(
         mut state,
         written: written_type_parameters,
@@ -2110,6 +2144,12 @@ pub fn whole(
   match written.form {
     WrittenTest { integration_, parameters: written_parameters, body } => {
       require_snake_case(
+        mut state,
+        position: written.position,
+        what: "a test",
+        name: written.name,
+      )
+      require_no_leading_underscore(
         mut state,
         position: written.position,
         what: "a test",

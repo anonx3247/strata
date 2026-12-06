@@ -180,6 +180,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
       for field in fields {
         mut changed.push(
           RecordField {
+            id: field.id,
             name: field.name,
             type_: settle_type(context, declared: field.type_),
           },
@@ -198,6 +199,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
+            id: parameter.id,
             name: parameter.name,
             type_: settle_type(context, declared: parameter.type_),
             mode: parameter.mode,

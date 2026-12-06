@@ -3,6 +3,7 @@
 use elaborate.world
 use syntax.tree.Key
 use elaborate.world.{
+  structural_id,
   World,
   Type,
   TypeNamed,
@@ -378,6 +379,7 @@ fn part_types(
               for field in fields {
                 mut record.push(
                   RecordField {
+                    id: structural_id(field.name),
                     name: field.name,
                     type_: substitute(declared: field.type_, arguments),
                   },

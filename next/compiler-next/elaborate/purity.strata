@@ -174,3 +174,14 @@ law pure_is_pure(packages: []Package, shown, reached: Key)
   requires pure_functions(packages).contains(shown)
     && reached_from(packages, key: shown).contains(reached)
   holds !impure_by_itself(packages, key: reached)
+
+/// The functions of these packages whose stored calls name `key`.
+pub fn callers_of(packages: []Package, key: Key) -> []Key {
+  mut callers: []Key = []
+  for reach in known_reaches(packages).0 {
+    if reach.calls.contains(key) {
+      mut callers.push(reach.key)
+    }
+  }
+  callers
+}

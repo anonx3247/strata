@@ -969,3 +969,38 @@ pub fn writing_as(site: Site, binder: Int, text: String) -> Site {
   mut written_as.insert(key: binder, value: text)
   Site { ...site, written_as }
 }
+
+/// Adds the indices of the type parameters a type names.
+pub fn generics_in(declared: Type, mut found: []Int) {
+  match declared {
+    TypeNamed { arguments, .. } => {
+      for argument in arguments {
+        generics_in(declared: argument, mut found)
+      }
+    },
+    TypeTuple { elements } => {
+      for element in elements {
+        generics_in(declared: element, mut found)
+      }
+    },
+    TypeSum { members } => {
+      for member in members {
+        generics_in(declared: member, mut found)
+      }
+    },
+    TypeRecord { fields, .. } => {
+      for field in fields {
+        generics_in(declared: field.type_, mut found)
+      }
+    },
+    TypeFunction { parameters, result } => {
+      for parameter in parameters {
+        generics_in(declared: parameter.type_, mut found)
+      }
+      generics_in(declared: result, mut found)
+    },
+    TypeRefined { base, .. } => generics_in(declared: base, mut found),
+    TypeGeneric { index } => mut found.push(index),
+    _ => (),
+  }
+}

@@ -17,12 +17,14 @@ use storage.store.{
   read_body_uses,
   write_body_uses,
   read_files,
+  read_module_file,
+  module_file,
   write_cache,
   cache_file,
   write_texts,
   digest_of,
 }
-use package.loading.{Loaded, load_files}
+use package.loading.{Loaded, load_files, folder_among}
 use storage.conflicts.{conflicts_in, conflict_lines}
 use storage.hashes.module_hashes
 use package.planning.{Change, Planned, plan, stale_modules}
@@ -169,6 +171,53 @@ pub fn load_package(
 ) -> Loaded ! []String {
   current := load_current(folder, name, dependencies, reprint: false, cap disk)!
   current.loaded
+}
+
+/// Every module's text in `folder`, those read with a cache file and those
+/// without.
+pub fn package_texts(
+  folder: String,
+  name: String?,
+  cap disk: Files,
+) -> []SourceModule ! String {
+  files := read_files(folder, name, cap disk)!
+  mut paths: []ModulePath = []
+  for file in files.stored {
+    mut paths.push(file.stored.path)
+  }
+  for source in files.texts {
+    mut paths.push(source.path)
+  }
+  mut texts: []SourceModule = []
+  for file in files.stored {
+    mut texts.push(
+      SourceModule {
+        path: file.stored.path,
+        folder: folder_among(path: file.stored.path, modules: paths),
+        file: file.file,
+        text: file.text,
+      },
+    )
+  }
+  texts + files.texts
+}
+
+/// A module of the package in `folder` from its cache file, when it has one
+/// read from the module's text as it is now.
+pub fn fresh_module(
+  folder: String,
+  path: ModulePath,
+  cap disk: Files,
+) -> ModuleFile? {
+  file := module_file(folder, path, cap disk)
+  read := read_module_file(root: folder, file, path, cap disk) except {
+    return None
+  }
+  if read.fresh {
+    read
+  } else {
+    None
+  }
 }
 
 /// Writes the cache file of each module a plan read again whose text is

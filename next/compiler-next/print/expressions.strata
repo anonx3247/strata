@@ -127,6 +127,7 @@ use print.settings.{
   Site,
   closed_type,
   is_closed,
+  generics_in,
   with_returns,
   signature_of,
   name_of_key,
@@ -193,11 +194,6 @@ use elaborate.world.{
   Type,
   TypeNamed,
   TypeGeneric,
-  TypeTuple,
-  TypeSum,
-  TypeRecord,
-  TypeFunction,
-  TypeRefined,
   FieldInfo,
   DistinctShape,
   SumShape,
@@ -223,6 +219,9 @@ pub type Place = {
   // no `(e: T)` is written around the expression itself, under the setting
   // that writes every type: a pattern's literal, a constant's value
   pub untyped: Bool,
+  // an argument whose parameter's type names a type parameter of the callee
+  // that nothing else settles: the place expects no type
+  pub unsettled: Bool,
   // the type the place expects, when it is known and closed: a constructor
   // inference puts back there is left out
   pub expected: Type?,
@@ -1712,6 +1711,7 @@ pub fn anywhere() -> Place {
     proof: false,
     argument: false,
     untyped: false,
+    unsettled: false,
     expected: None,
   }
 }
@@ -2144,13 +2144,14 @@ fn annotated(
 /// `(e: T)` for a call whose type only its place settles, where the place
 /// gives no type: a call of a function with a type parameter that its
 /// result names and none of its parameters does (`parse[T](text) -> T`),
-/// as an argument of another generic function or anywhere no type is
-/// expected. Without the annotation the text would not read back as the
-/// same tree (SPEC.md 2.11).
+/// as an argument whose parameter's type the callee leaves open
+/// (`Place.unsettled`). Without the annotation the text would not read back
+/// as the same tree (SPEC.md 2.11).
 fn kept_annotation(site: Site, part: Placed, place: Place) -> Document? {
   if site.settings.types
     || place.untyped
     || place.in_type
+    || !place.unsettled
     || place.expected != None {
     return None
   }
@@ -3054,41 +3055,6 @@ fn result_follows_arguments(site: Site, target: Target) -> Bool {
       true
     },
     _ => false,
-  }
-}
-
-/// Adds the indices of the type parameters a type names.
-fn generics_in(declared: Type, mut found: []Int) {
-  match declared {
-    TypeNamed { arguments, .. } => {
-      for argument in arguments {
-        generics_in(declared: argument, mut found)
-      }
-    },
-    TypeTuple { elements } => {
-      for element in elements {
-        generics_in(declared: element, mut found)
-      }
-    },
-    TypeSum { members } => {
-      for member in members {
-        generics_in(declared: member, mut found)
-      }
-    },
-    TypeRecord { fields, .. } => {
-      for field in fields {
-        generics_in(declared: field.type_, mut found)
-      }
-    },
-    TypeFunction { parameters, result } => {
-      for parameter in parameters {
-        generics_in(declared: parameter.type_, mut found)
-      }
-      generics_in(declared: result, mut found)
-    },
-    TypeRefined { base, .. } => generics_in(declared: base, mut found),
-    TypeGeneric { index } => mut found.push(index),
-    _ => (),
   }
 }
 
@@ -4240,6 +4206,8 @@ fn argument_form(
     chained: false,
     argument: true,
     untyped: argument.mode == Capability,
+    unsettled: argument.open
+      && (!argument.settled_by_result || place.unsettled),
     expected: argument.expected,
   }
   value := if starts_marked(site, part: argument.value) {

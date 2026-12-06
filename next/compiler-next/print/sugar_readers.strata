@@ -69,9 +69,10 @@ use print.settings.{
   is_core_global,
   local_name,
   is_closed,
+  generics_in,
   expression_size,
 }
-use elaborate.world.Type
+use elaborate.world.{Type, FunctionInfo}
 
 /// The form an expression is written in.
 pub type Reading =
@@ -130,6 +131,8 @@ pub type NamedArgument = {
   pub mode: ParameterMode,
   pub value: Placed,
   pub expected: Type?, // the parameter's type, when the callee is known and the type is closed
+  pub open: Bool, // the parameter's type names a type parameter of the callee that no other argument's does
+  pub settled_by_result: Bool, // the callee's result names each of those type parameters, so the type the call's place expects settles them
 }
 
 /// What a handler does when its subject holds no value.
@@ -459,14 +462,35 @@ pub fn named_arguments(
     _ => start,
   }
   mut named: []NamedArgument = []
+  mut in_result: []Int = []
+  match callee_of(site, target) {
+    Some(info) => generics_in(declared: info.result, found: mut in_result),
+    None => (),
+  }
   for argument in arguments {
     name := name_of_key(site, key: argument.parameter)
+    mut elsewhere: []Int = []
+    for other in arguments {
+      if other.parameter != argument.parameter {
+        for index in open_generics(site, target, parameter: other.parameter) {
+          mut elsewhere.push(index)
+        }
+      }
+    }
+    mut open: []Int = []
+    for index in open_generics(site, target, parameter: argument.parameter) {
+      if !elsewhere.contains(index) {
+        mut open.push(index)
+      }
+    }
     mut named.push(
       NamedArgument {
         name,
         mode: mode_of(signature, name),
         value: placed(written: argument.value, start: next),
         expected: parameter_type(site, target, parameter: argument.parameter),
+        open: open.len() > 0,
+        settled_by_result: open.all(index -> in_result.contains(index)),
       },
     )
     next += expression_size(argument.value)
@@ -509,6 +533,30 @@ fn parameter_type(site: Site, target: Target, parameter: Key) -> Type? {
     },
     _ => None,
   }
+}
+
+/// The function a call runs, when the call names it.
+fn callee_of(site: Site, target: Target) -> FunctionInfo? {
+  match target {
+    Static { definition, .. } => site.world.functions.get(definition),
+    _ => None,
+  }
+}
+
+/// The type parameters of its callee that a parameter's declared type names.
+fn open_generics(site: Site, target: Target, parameter: Key) -> []Int {
+  mut found: []Int = []
+  match callee_of(site, target) {
+    Some(info) => {
+      for candidate in info.parameters {
+        if candidate.key == parameter {
+          generics_in(declared: candidate.type_, mut found)
+        }
+      }
+    },
+    None => (),
+  }
+  found
 }
 
 /// The arguments after the first.
