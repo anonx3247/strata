@@ -6417,7 +6417,26 @@ fn pattern_node(
           )
           own := TypeNamed { key: member.key, arguments: instantiation }
           if !fits(mut state, actual: own, expected) {
-            message := f"`{member.name}` is not a member of `{show(state, declared: expected)}`"
+            found := show(state, declared: expected)
+            sugar := match named_written.form {
+              WrittenCore { item } => match top(state, declared: expected) {
+                TypeNamed { key, .. } => if item == CoreSome
+                  && key == state.core.result {
+                  f"`?` and `or` are for an `Option`, and this is a `{found}`: `!` passes its error on, `except` handles it"
+                } else if item == CoreOk && key == state.core.option {
+                  f"`!` and `except` are for a `Result`, and this is a `{found}`: `?` passes `None` on, `or` gives a value in its place"
+                } else {
+                  ""
+                },
+                _ => "",
+              },
+              _ => "",
+            }
+            message := if sugar != "" {
+              sugar
+            } else {
+              f"`{member.name}` is not a member of `{found}`"
+            }
             return refuse_named(
               mut state,
               position,
