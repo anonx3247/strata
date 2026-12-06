@@ -59,13 +59,11 @@ What REBUILD.md's L2 names for typing (SPEC.md 6.6 to 6.11, 12), tried on main o
 
 ## Traits (6.6, 6.7)
 
-Built, and refused where the spec refuses: one impl for a trait and a type; the orphan rule, blanket impls included; two traits giving one method name (`Trait.m(x)` says which, and runs); variance, inferred and checked; an open record as a parameter's type, and a record refused as a bound; a trait's `ghost` state, its own `ensures` and its laws, with each impl's `ghost name = e`; a trait refused as a type when a method gives a `Self` or has type parameters; methods through a bound; a `distinct` type without its base's impls.
+Built, and refused where the spec refuses: a trait value of a tagged type (a record, a sum's member) passed, stored and called (#895); a type's own method and a trait's method of one name, refused where the second impl is declared; one impl for a trait and a type; the orphan rule, blanket impls included; two traits giving one method name (`Trait.m(x)` says which, and runs); variance, inferred and checked; an open record as a parameter's type, and a record refused as a bound; a trait's `ghost` state, its own `ensures` and its laws, with each impl's `ghost name = e`; a trait refused as a type when a method gives a `Self` or has type parameters; methods through a bound; a `distinct` type without its base's impls.
 
 Open:
 
-1. **A trait value does not run.** `fn pass(value: Shown)` called with a record, or `value: Shown = p`, checks, and the backend then says "the lowered program is not well formed: strata$release<…>". Every trait value is behind this.
 2. **A trait value of a type without a tag** (a number, a text, a `Bool`, a tuple): a variable of such a type passes the check; a literal does not (`shown(thing: 4)`: "`Named` is expected, found `_`"), and no impl can be written for a tuple.
-3. **A type's own method and a trait's method of one name** are both accepted; the spec makes the second an error where it is declared.
 4. **A parameter with a default that an impl adds** runs on the type; through a bound the backend refuses the program (`through#…<…>` is not well formed).
 5. **`Eq` and `Hash` of a type holding a function**: `a == b` on a record with a function field, and `Dict[K, V]` with such a `K`, are accepted. A function compared with a function is refused.
 6. **`x.hash()` written as a call** is accepted and the backend has no impl for it, for any type; a record or a tuple as a `Dict`'s key or in a `Set` works.
