@@ -359,7 +359,7 @@ type Narrow = {
 /// use it left unread: its tree as its cache would hold it, the module
 /// elaborated, the packages it was elaborated among, and the places whose
 /// ids are gone.
-pub type Alone = {
+pub type ModuleChange = {
   pub stored: StoredModule,
   pub module: PackageModule,
   pub whole: []Package,
@@ -368,12 +368,12 @@ pub type Alone = {
 
 /// A change to one module planned among the cached modules of `files`
 /// alone.
-pub fn plan_alone(
+pub fn plan_module_change(
   files: PackageFiles,
   change: Change,
   dependencies: []Package,
   seed: String,
-) -> Alone ! []String {
+) -> ModuleChange ! []String {
   narrow := plan_with(
     files,
     changes: [change],
@@ -385,7 +385,7 @@ pub fn plan_alone(
   for stored in narrow.planned.modules {
     for module in narrow.changed {
       if stored.path == change.module && module.path == change.module {
-        return Alone {
+        return ModuleChange {
           stored,
           module,
           whole: narrow.whole,

@@ -158,11 +158,7 @@ fn write_words(progress: Progress, text: String) -> Progress {
 /// That many spaces.
 pub fn spaces_of(_count: Int) -> String {
   mut text := ""
-  mut left := _count
-  while left > 0 {
-    text += " "
-    left -= 1
-  }
+  for _ in 0.._count { text += " " }
   text
 }
 

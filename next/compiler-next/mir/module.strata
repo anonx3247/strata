@@ -7,13 +7,11 @@ pub type ValueType =
   | Nothing
 
 /// The index of a value in its function: the parameters first, then the values its instructions define, each once.
-pub type ValueIndex = Int where it >= 0
-
+pub distinct type ValueIndex = Natural
 /// The index of a block in its function. BasicBlock 0 is where the function starts.
-pub type BlockIndex = Int where it >= 0
-
+pub distinct type BlockIndex = Natural
 /// The index of one of a function's slots: a word a function's blocks read and write, and whose address can be passed.
-pub type SlotIndex = Int where it >= 0
+pub distinct type SlotIndex = Natural
 
 pub type ArithmeticOperator =
   | WrappingAdd
@@ -41,9 +39,9 @@ pub type Kind =
 
 pub type Operation =
   /// The word `value`.
-  | WordConstant { pub value: Int }
+  | WordConstant(Int)
   /// The address of the program's text at `text`: a block of a header word, the length in bytes, and the bytes.
-  | TextAddress { pub text: Int }
+  | TextAddress(Int)
   /// The address of the function `function`.
   | FunctionAddress { pub function: String }
   /// WordArithmetic on two words that keeps the low 64 bits.
@@ -59,7 +57,7 @@ pub type Operation =
     pub right: ValueIndex,
   }
   /// A bit as the word 1 or 0.
-  | BitWord { pub bit: ValueIndex }
+  | BitWord(ValueIndex)
   /// The word at `address` plus `offset` words.
   | Load { pub address: ValueIndex, pub offset: Int }
   /// Writes the word `value` at `address` plus `offset` words, where no value was held: a word of a block just allocated, or a place whose value was taken out.
@@ -69,19 +67,19 @@ pub type Operation =
   /// The address of the word at `offset` of a block held once (the result of a `Unique`): the place of a part, for a callee to change.
   | PartAddress { pub block: ValueIndex, pub offset: Int }
   /// The word in a slot.
-  | ReadSlot { pub slot: SlotIndex }
+  | ReadSlot(SlotIndex)
   /// Writes a word to a slot that holds no value.
   | WriteSlot { pub slot: SlotIndex, pub value: ValueIndex }
   /// Writes a word to a slot, and gives the word that was there, which the routine now holds.
   | SwapSlot { pub slot: SlotIndex, pub value: ValueIndex }
   /// The address of a slot.
-  | SlotAddress { pub slot: SlotIndex }
+  | SlotAddress(SlotIndex)
   /// The word `value` as a value of its own, seen as another type. It holds nothing.
-  | Same { pub value: ValueIndex }
+  | Same(ValueIndex)
   /// The word `value` as a value that holds the count the word came with: what hand-managed code made or took out of raw memory.
-  | Take { pub value: ValueIndex }
+  | Take(ValueIndex)
   /// The word `value` as a value of its own, with the holder the block had of `value`: the counting pass writes it for a `Same` of a value the block holds and has given to no place.
-  | Move { pub value: ValueIndex }
+  | Move(ValueIndex)
   /// A block with what `value` holds that is held once: `value` itself when one place holds it, else the copy the routine `copy` makes. It takes the holder `value` was given with.
   | Unique { pub value: ValueIndex, pub copy: String }
   /// A call of a function or an extern of the program by name.
@@ -89,13 +87,13 @@ pub type Operation =
   /// A call of the function at `address`, which takes and gives words.
   | CallAddress { pub address: ValueIndex, pub arguments: []ValueIndex }
   /// One more holder of a value. The counting pass emits it.
-  | Dup { pub value: ValueIndex }
+  | Dup(ValueIndex)
   /// One more holder of `value`, the word read at `offset` of `block`, unless one place holds the block: then the block's own holder of the word is taken, and 0 is written there. The counting pass emits it where a block ends, before the `Drop` of the block.
   | TakeOut { pub value: ValueIndex, pub block: ValueIndex, pub offset: Int }
   /// One holder fewer, by the routine `release` of the value's type. The counting pass emits it.
   | Drop { pub value: ValueIndex, pub release: String }
   /// One more holder, written by hand-managed code: a value stored in raw memory. Outside the balance `counts_balance` checks.
-  | Retain { pub value: ValueIndex }
+  | Retain(ValueIndex)
   /// One holder fewer, written by hand-managed code. Outside the balance `counts_balance` checks.
   | Release { pub value: ValueIndex, pub release: String }
 
@@ -108,13 +106,13 @@ pub type Instruction = {
 
 /// How a block ends.
 pub type Terminator =
-  | Jump { pub block: BlockIndex }
+  | Jump(BlockIndex)
   | Branch {
     pub condition: ValueIndex,
     pub then: BlockIndex,
     pub otherwise: BlockIndex,
   }
-  | ReturnValue { pub value: ValueIndex }
+  | ReturnValue(ValueIndex)
   | ReturnNothing
   /// After a call that never returns.
   | Unreachable
@@ -271,7 +269,7 @@ fn instruction_fits(
 ) -> Bool {
   match instruction.operation {
     WordConstant { .. } => instruction.gives == Word,
-    TextAddress { text } => instruction.gives == Word
+    TextAddress(text) => instruction.gives == Word
       && 0 <= text
       && text < program.texts.len(),
     FunctionAddress { function: function_ } => instruction.gives == Word
@@ -282,8 +280,8 @@ fn instruction_fits(
     Compare { left, right, .. } => instruction.gives == Bit
       && usable(function, defined, index: left, wanted: Word)
       && usable(function, defined, index: right, wanted: Word),
-    BitWord { bit } => instruction.gives == Word
-      && usable(function, defined, index: bit, wanted: Bit),
+    BitWord(index) => instruction.gives == Word
+      && usable(function, defined, index, wanted: Bit),
     Load { address, .. } => instruction.gives == Word
       && usable(function, defined, index: address, wanted: Word),
     Store { address, value, .. } => instruction.gives == Nothing
@@ -294,20 +292,20 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: Word),
     PartAddress { block, .. } => instruction.gives == Word
       && usable(function, defined, index: block, wanted: Word),
-    ReadSlot { slot } => instruction.gives == Word && slot < function.slots,
+    ReadSlot(slot) => instruction.gives == Word && slot < function.slots,
     WriteSlot { slot, value } => instruction.gives == Nothing
       && slot < function.slots
       && usable(function, defined, index: value, wanted: Word),
     SwapSlot { slot, value } => instruction.gives == Word
       && slot < function.slots
       && usable(function, defined, index: value, wanted: Word),
-    SlotAddress { slot } => instruction.gives == Word && slot < function.slots,
-    Same { value } => instruction.gives == Word
-      && usable(function, defined, index: value, wanted: Word),
-    Take { value } => instruction.gives == Word
-      && usable(function, defined, index: value, wanted: Word),
-    Move { value } => instruction.gives == Word
-      && usable(function, defined, index: value, wanted: Word),
+    SlotAddress(slot) => instruction.gives == Word && slot < function.slots,
+    Same(index) => instruction.gives == Word
+      && usable(function, defined, index, wanted: Word),
+    Take(index) => instruction.gives == Word
+      && usable(function, defined, index, wanted: Word),
+    Move(index) => instruction.gives == Word
+      && usable(function, defined, index, wanted: Word),
     Unique { value, copy } => instruction.gives == Word
       && usable(function, defined, index: value, wanted: Word)
       && takes_one_word(signatures, name: copy),
@@ -335,8 +333,8 @@ fn instruction_fits(
         indices: arguments,
         wanted: words(arguments.len()),
       ),
-    Dup { value } => instruction.gives == Nothing
-      && usable(function, defined, index: value, wanted: Word)
+    Dup(index) => instruction.gives == Nothing
+      && usable(function, defined, index, wanted: Word)
       && is_counted(value_kind(routine: function, value)),
     TakeOut { value, block, .. } => instruction.gives == Nothing
       && usable(function, defined, index: value, wanted: Word)
@@ -346,8 +344,8 @@ fn instruction_fits(
       && usable(function, defined, index: value, wanted: Word)
       && is_counted(value_kind(routine: function, value))
       && takes_one_word(signatures, name: release),
-    Retain { value } => instruction.gives == Nothing
-      && usable(function, defined, index: value, wanted: Word),
+    Retain(index) => instruction.gives == Nothing
+      && usable(function, defined, index, wanted: Word),
     Release { value, release } => instruction.gives == Nothing
       && usable(function, defined, index: value, wanted: Word)
       && takes_one_word(signatures, name: release),
@@ -372,12 +370,12 @@ fn end_fits(
 ) -> Bool {
   blocks := function.blocks.len()
   match end {
-    Jump { block } => block < blocks,
+    Jump(block) => block < blocks,
     Branch { condition, then, otherwise } => then < blocks
       && otherwise < blocks
       && usable(function, defined, index: condition, wanted: Bit),
-    ReturnValue { value } => function.result != Nothing
-      && usable(function, defined, index: value, wanted: function.result),
+    ReturnValue(index) => function.result != Nothing
+      && usable(function, defined, index, wanted: function.result),
     ReturnNothing => function.result == Nothing,
     Unreachable => true,
   }
@@ -464,7 +462,7 @@ pub fn may_hold(held: Dict[Int, Bool], slot: SlotIndex) -> Bool {
 /// The blocks a block's end goes to.
 pub fn successors(_end: Terminator) -> []BlockIndex {
   match _end {
-    Jump { block } => [block],
+    Jump(block) => [block],
     Branch { then, otherwise, .. } => [then, otherwise],
     _ => [],
   }
@@ -491,7 +489,7 @@ fn held_step(
         }
       }
     },
-    SlotAddress { slot } => {
+    SlotAddress(slot) => {
       if is_counted(slot_kind(routine, slot)) && !may_hold(held, slot) {
         mut held.insert(key: slot, value: true)
       }
@@ -600,7 +598,7 @@ fn block_balances(
         }
       },
       Take { .. } => credit(routine, mut credits, value: own, change: 1),
-      Move { value } => {
+      Move(value) => {
         credit(routine, mut credits, value, change: -1)
         credit(routine, mut credits, value: own, change: 1)
       },
@@ -627,7 +625,7 @@ fn block_balances(
         }
       },
       CallAddress { .. } => credit(routine, mut credits, value: own, change: 1),
-      Dup { value } => credit(routine, mut credits, value, change: 1),
+      Dup(value) => credit(routine, mut credits, value, change: 1),
       TakeOut { value, .. } => credit(routine, mut credits, value, change: 1),
       Drop { value, .. } => {
         dropping = true
@@ -642,7 +640,7 @@ fn block_balances(
     Unreachable => {
       return true
     },
-    ReturnValue { value } => {
+    ReturnValue(value) => {
       if routine.lends {} else if is_counted(routine.result_kind) {
         credit(routine, mut credits, value, change: -1)
       } else if is_counted(value_kind(routine, value)) {
@@ -686,23 +684,23 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
   match _operation {
     WordArithmetic { left, right, .. } => [left, right],
     Compare { left, right, .. } => [left, right],
-    BitWord { bit } => [bit],
+    BitWord(bit) => [bit],
     Load { address, .. } => [address],
     Store { address, value, .. } => [address, value],
     Replace { address, value, .. } => [address, value],
     PartAddress { block, .. } => [block],
     WriteSlot { value, .. } => [value],
     SwapSlot { value, .. } => [value],
-    Same { value } => [value],
-    Take { value } => [value],
-    Move { value } => [value],
+    Same (value) => [value],
+    Take (value) => [value],
+    Move (value) => [value],
     Unique { value, .. } => [value],
     CallNamed { arguments, .. } => arguments,
     CallAddress { address, arguments } => [address] + arguments,
-    Dup { value } => [value],
+    Dup (value) => [value],
     TakeOut { value, block, .. } => [value, block],
     Drop { value, .. } => [value],
-    Retain { value } => [value],
+    Retain (value) => [value],
     Release { value, .. } => [value],
     _ => [],
   }
