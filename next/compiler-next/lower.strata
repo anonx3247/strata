@@ -503,6 +503,11 @@ fn sum_kind(mut l: Lowering, type_: Expression) -> Kind {
   Plain
 }
 
+/// Whether a member's values are blocks.
+fn in_block(shape: MemberShape) -> Bool {
+  shape.payload is Some && shape.held is InBlock
+}
+
 fn find_kind(mut l: Lowering, type_: Expression) -> Kind {
   match type_.form {
     TupleType { elements } => {
@@ -728,6 +733,168 @@ fn tag_routine() -> Routine {
   dead := new_block(mut b)
   end_block(mut b, end: ReturnValue { value: tag }, next: dead)
   finish(b)
+}
+
+/// How a sum's member that wraps one value is held (SPEC.md 10.2).
+type Wrapper =
+  /// In a block: the tag, then the value.
+  | InBlock
+  /// In the word itself, with the tag: no block is allocated. `signed` says how the 32 bits read back.
+  | InWord { signed: Bool }
+
+/// How the values of `member` that wrap a value of the type `payload` are held: for a sum's member, a machine integer of at most 32 bits in the member's own word; anything else in a block, and so is a `distinct` type, whose word is a field's place. Building a member, matching it, and its equality, hash and text all ask here.
+fn wrapper_of(l: Lowering, member: Key, payload: Expression) -> Wrapper {
+  if !(entry_of(index: l.index, key: member) is Some(MemberEntry { .. })) {
+    return InBlock
+  }
+  plain := without_names(index: l.index, type_: payload)
+  for name in ["s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64"] {
+    if is_core(l, type_: plain, module: "numbers", name) {
+      match integer_kind(name) {
+        Some(kind) => {
+          return integer_wrapper(kind)
+        },
+        None => {},
+      }
+    }
+  }
+  InBlock
+}
+
+/// How a sum's member that wraps a machine integer is held: in the member's word when the integer has at most 32 bits.
+fn integer_wrapper(_kind: IntegerKind) -> Wrapper {
+  if _kind.width <= 32 {
+    InWord { signed: _kind.signed == 1 }
+  } else {
+    InBlock
+  }
+}
+
+/// How many values 32 bits hold.
+fn contents_limit() -> Int where it == 4294967296 {
+  4294967296
+}
+
+/// What the contents of a member held in a word are multiplied by: they start at bit 21, above the tag.
+fn contents_step() -> Int where it == 2097152 {
+  2 * tag_limit()
+}
+
+/// The word of a member held in a word, before its contents: bit 0 set, the tag from bit 1, and bit 53 set above the contents.
+fn in_word_base(_tag: Int) -> Int
+  ensures it == 9007199254740992 + 2 * _tag + 1 {
+  contents_step() * contents_limit() + 2 * _tag + 1
+}
+
+/// The word of the member of a tag that holds the 32 bits `contents`.
+fn in_word(tag, contents: Int) -> Int
+  ensures it == 9007199254740992 + 2 * tag + 1 + contents * 2097152 {
+  in_word_base(tag) + contents * contents_step()
+}
+
+/// A member held in a word is no atom: `strata$tag` and the count operations take a word below the tag limit for an atom's tag.
+law in_word_is_no_atom(tag, contents: Int)
+  requires 0 <= tag < tag_limit()
+    && 0 <= contents
+    && contents < contents_limit()
+  holds in_word(tag, contents) >= tag_limit()
+
+/// A member held in a word is no block's address: an address is a multiple of 8.
+law in_word_is_no_address(tag, contents: Int)
+  requires 0 <= tag < tag_limit()
+    && 0 <= contents
+    && contents < contents_limit()
+  holds in_word(tag, contents) % 2 == 1
+
+/// A member held in a word fits a word.
+law in_word_fits(tag, contents: Int)
+  requires 0 <= tag < tag_limit()
+    && 0 <= contents
+    && contents < contents_limit()
+  holds in_word(tag, contents) < 2 * contents_step() * contents_limit()
+
+/// The tag `strata$tag` reads from a member held in a word is the member's.
+law in_word_keeps_tag(tag, contents: Int)
+  requires 0 <= tag < tag_limit()
+    && 0 <= contents
+    && contents < contents_limit()
+  holds in_word(tag, contents) / 2 % tag_limit() == tag
+
+/// The contents read from a member held in a word are those it was built with.
+law in_word_keeps_contents(tag, contents: Int)
+  requires 0 <= tag < tag_limit()
+    && 0 <= contents
+    && contents < contents_limit()
+  holds in_word(tag, contents) / contents_step() % contents_limit() == contents
+
+/// The member of a tag that wraps `value`, held as `held` says.
+fn wrap(mut l: Lowering, mut f: Frame, tag, value: Int, held: Wrapper) -> Int {
+  match held {
+    InBlock => make_block(mut l, mut f, tag, values: [value]),
+    InWord { .. } => {
+      high := constant(b: mut f.builder, value: 32)
+      raised := word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: ShiftLeft,
+          left: value,
+          right: high,
+        },
+      )
+      back := constant(b: mut f.builder, value: 11)
+      placed := word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: ShiftRightUnsigned,
+          left: raised,
+          right: back,
+        },
+      )
+      base := constant(b: mut f.builder, value: in_word_base(tag))
+      word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: OrBits,
+          left: placed,
+          right: base,
+        },
+      )
+    },
+  }
+}
+
+/// The value a wrapping member holds, read from the member `whole`.
+fn unwrap(mut f: Frame, whole: Int, held: Wrapper) -> Int {
+  match held {
+    InBlock => word(
+      b: mut f.builder,
+      operation: Load { address: whole, offset: 1 },
+    ),
+    InWord { signed } => {
+      up := constant(b: mut f.builder, value: 11)
+      raised := word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: ShiftLeft,
+          left: whole,
+          right: up,
+        },
+      )
+      down := constant(b: mut f.builder, value: 32)
+      word(
+        b: mut f.builder,
+        operation: WordArithmetic {
+          operator: if signed {
+            ShiftRightSigned
+          } else {
+            ShiftRightUnsigned
+          },
+          left: raised,
+          right: down,
+        },
+      )
+    },
+  }
 }
 
 fn read_variable(mut f: Frame, variable: Variable) -> Int {
@@ -1006,6 +1173,26 @@ fn hash_part(
 ) {
   loaded := word(b: mut f.builder, operation: Load { address: 0, offset })
   hash_word(mut l, mut f, total, type_, loaded)
+}
+
+/// Mixes the hash of a word read from a value, of a type, into `total`.
+fn hash_word(
+  mut l: Lowering,
+  mut f: Frame,
+  total: Int,
+  type_: Expression,
+  loaded: Int,
+) {
+  held := typed(mut l, mut f, value: loaded, type_)
+  part := hash_value(mut l, mut f, given: type_, value: held)
+  before := read_slot(mut f, slot: total)
+  mixed := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_hash_mix",
+    arguments: [before, part],
+  )
+  effect(b: mut f.builder, operation: WriteSlot { slot: total, value: mixed })
 }
 
 fn hash_payload(
@@ -1566,6 +1753,40 @@ fn add_part_text(
 ) {
   loaded := word(b: mut f.builder, operation: Load { address: 0, offset })
   add_word_text(mut l, mut f, total, type_, loaded, debug)
+}
+
+/// Adds the text of a word read from a value, of a type.
+fn add_word_text(
+  mut l: Lowering,
+  mut f: Frame,
+  total: Int,
+  type_: Expression,
+  loaded: Int,
+  debug: Bool,
+) {
+  held := typed(mut l, mut f, value: loaded, type_)
+  shown := if debug {
+    core_key(index: l.index, module: "text", name: "Debug")
+  } else {
+    core_key(index: l.index, module: "text", name: "Display")
+  }
+  method := if debug {
+    "debug"
+  } else {
+    "text"
+  }
+  piece := match shown {
+    Some(key) => call_method(
+      mut l,
+      mut f,
+      implemented: key,
+      name: method,
+      subject: type_,
+      values: [held],
+    ),
+    None => held,
+  }
+  add_text(mut l, mut f, total, piece)
 }
 
 /// Adds what a value holds after its tag: ` { name: value, … }` for a record, `(a, b)` for a tuple or a wrapper.
@@ -8011,226 +8232,6 @@ fn lower_float_literal(
     },
   }
 }
-
-/// Whether a member's values are blocks.
-fn in_block(shape: MemberShape) -> Bool {
-  shape.payload is Some && shape.held is InBlock
-}
-
-/// How a sum's member that wraps one value is held (SPEC.md 10.2).
-type Wrapper =
-  /// In a block: the tag, then the value.
-  | InBlock
-  /// In the word itself, with the tag: no block is allocated. `signed` says how the 32 bits read back.
-  | InWord { signed: Bool }
-
-/// How the values of `member` that wrap a value of the type `payload` are held: for a sum's member, a machine integer of at most 32 bits in the member's own word; anything else in a block, and so is a `distinct` type, whose word is a field's place. Building a member, matching it, and its equality, hash and text all ask here.
-fn wrapper_of(l: Lowering, member: Key, payload: Expression) -> Wrapper {
-  if !(entry_of(index: l.index, key: member) is Some(MemberEntry { .. })) {
-    return InBlock
-  }
-  plain := without_names(index: l.index, type_: payload)
-  for name in ["s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64"] {
-    if is_core(l, type_: plain, module: "numbers", name) {
-      match integer_kind(name) {
-        Some(kind) => {
-          return integer_wrapper(kind)
-        },
-        None => {},
-      }
-    }
-  }
-  InBlock
-}
-
-/// How a sum's member that wraps a machine integer is held: in the member's word when the integer has at most 32 bits.
-fn integer_wrapper(_kind: IntegerKind) -> Wrapper {
-  if _kind.width <= 32 {
-    InWord { signed: _kind.signed == 1 }
-  } else {
-    InBlock
-  }
-}
-
-/// How many values 32 bits hold.
-fn contents_limit() -> Int where it == 4294967296 {
-  4294967296
-}
-
-/// What the contents of a member held in a word are multiplied by: they start at bit 21, above the tag.
-fn contents_step() -> Int where it == 2097152 {
-  2 * tag_limit()
-}
-
-/// The word of a member held in a word, before its contents: bit 0 set, the tag from bit 1, and bit 53 set above the contents.
-fn in_word_base(_tag: Int) -> Int
-  ensures it == 9007199254740992 + 2 * _tag + 1 {
-  contents_step() * contents_limit() + 2 * _tag + 1
-}
-
-/// The word of the member of a tag that holds the 32 bits `contents`.
-fn in_word(tag, contents: Int) -> Int
-  ensures it == 9007199254740992 + 2 * tag + 1 + contents * 2097152 {
-  in_word_base(tag) + contents * contents_step()
-}
-
-/// A member held in a word is no atom: `strata$tag` and the count operations take a word below the tag limit for an atom's tag.
-law in_word_is_no_atom(tag, contents: Int)
-  requires 0 <= tag < tag_limit()
-    && 0 <= contents
-    && contents < contents_limit()
-  holds in_word(tag, contents) >= tag_limit()
-
-/// A member held in a word is no block's address: an address is a multiple of 8.
-law in_word_is_no_address(tag, contents: Int)
-  requires 0 <= tag < tag_limit()
-    && 0 <= contents
-    && contents < contents_limit()
-  holds in_word(tag, contents) % 2 == 1
-
-/// A member held in a word fits a word.
-law in_word_fits(tag, contents: Int)
-  requires 0 <= tag < tag_limit()
-    && 0 <= contents
-    && contents < contents_limit()
-  holds in_word(tag, contents) < 2 * contents_step() * contents_limit()
-
-/// The tag `strata$tag` reads from a member held in a word is the member's.
-law in_word_keeps_tag(tag, contents: Int)
-  requires 0 <= tag < tag_limit()
-    && 0 <= contents
-    && contents < contents_limit()
-  holds in_word(tag, contents) / 2 % tag_limit() == tag
-
-/// The contents read from a member held in a word are those it was built with.
-law in_word_keeps_contents(tag, contents: Int)
-  requires 0 <= tag < tag_limit()
-    && 0 <= contents
-    && contents < contents_limit()
-  holds in_word(tag, contents) / contents_step() % contents_limit() == contents
-
-/// The member of a tag that wraps `value`, held as `held` says.
-fn wrap(mut l: Lowering, mut f: Frame, tag, value: Int, held: Wrapper) -> Int {
-  match held {
-    InBlock => make_block(mut l, mut f, tag, values: [value]),
-    InWord { .. } => {
-      high := constant(b: mut f.builder, value: 32)
-      raised := word(
-        b: mut f.builder,
-        operation: WordArithmetic {
-          operator: ShiftLeft,
-          left: value,
-          right: high,
-        },
-      )
-      back := constant(b: mut f.builder, value: 11)
-      placed := word(
-        b: mut f.builder,
-        operation: WordArithmetic {
-          operator: ShiftRightUnsigned,
-          left: raised,
-          right: back,
-        },
-      )
-      base := constant(b: mut f.builder, value: in_word_base(tag))
-      word(
-        b: mut f.builder,
-        operation: WordArithmetic {
-          operator: OrBits,
-          left: placed,
-          right: base,
-        },
-      )
-    },
-  }
-}
-
-/// The value a wrapping member holds, read from the member `whole`.
-fn unwrap(mut f: Frame, whole: Int, held: Wrapper) -> Int {
-  match held {
-    InBlock => word(
-      b: mut f.builder,
-      operation: Load { address: whole, offset: 1 },
-    ),
-    InWord { signed } => {
-      up := constant(b: mut f.builder, value: 11)
-      raised := word(
-        b: mut f.builder,
-        operation: WordArithmetic {
-          operator: ShiftLeft,
-          left: whole,
-          right: up,
-        },
-      )
-      down := constant(b: mut f.builder, value: 32)
-      word(
-        b: mut f.builder,
-        operation: WordArithmetic {
-          operator: if signed {
-            ShiftRightSigned
-          } else {
-            ShiftRightUnsigned
-          },
-          left: raised,
-          right: down,
-        },
-      )
-    },
-  }
-}
-
-/// Mixes the hash of a word read from a value, of a type, into `total`.
-fn hash_word(
-  mut l: Lowering,
-  mut f: Frame,
-  total: Int,
-  type_: Expression,
-  loaded: Int,
-) {
-  held := typed(mut l, mut f, value: loaded, type_)
-  part := hash_value(mut l, mut f, given: type_, value: held)
-  before := read_slot(mut f, slot: total)
-  mixed := foreign_call(
-    mut l,
-    mut f,
-    symbol: "strata_hash_mix",
-    arguments: [before, part],
-  )
-  effect(b: mut f.builder, operation: WriteSlot { slot: total, value: mixed })
-}
-
-/// Adds the text of a word read from a value, of a type.
-fn add_word_text(
-  mut l: Lowering,
-  mut f: Frame,
-  total: Int,
-  type_: Expression,
-  loaded: Int,
-  debug: Bool,
-) {
-  held := typed(mut l, mut f, value: loaded, type_)
-  shown := if debug {
-    core_key(index: l.index, module: "text", name: "Debug")
-  } else {
-    core_key(index: l.index, module: "text", name: "Display")
-  }
-  method := if debug {
-    "debug"
-  } else {
-    "text"
-  }
-  piece := match shown {
-    Some(key) => call_method(
-      mut l,
-      mut f,
-      implemented: key,
-      name: method,
-      subject: type_,
-      values: [held],
-    ),
-    None => held,
-  }
-  add_text(mut l, mut f, total, piece)
 
 /// A member of a sum used as a function (`xs.map(Some)`, SPEC.md 6.8): a
 /// closure over a routine built here that takes the closure's block and the
