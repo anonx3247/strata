@@ -1215,7 +1215,8 @@ fn lower_dynamic_instance(
     end: Jump { block: generated_exit },
     next: not_generated,
   )
-  mocked := tag_of(mut f, value: first_value)
+  receiver_value := read_slot(mut f, slot: receiver)
+  mocked := tag_of(mut f, value: receiver_value)
   mock_value := constant(b: mut f.builder, value: mock_tag())
   is_mock := emit(
     b: mut f.builder,
