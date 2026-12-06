@@ -3028,6 +3028,7 @@ fn lower_global(
         home,
       ),
       TypeEntry { .. } => constant(b: mut f.builder, value: 0),
+      MemberEntry { .. } => member_value(mut l, mut f, expression, key),
       _ => {
         name := name_of(index: l.index, key)
         report(mut l, message: f"`{name}` used as a value")
@@ -3036,6 +3037,66 @@ fn lower_global(
     },
     None => {
       report(mut l, message: f"nothing defines {key_text(key)}")
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+}
+
+/// A member of a sum used as a function (`xs.map(Some)`, SPEC.md 6.8): a
+/// closure over a routine built here that takes the closure's block and the
+/// payload and gives the member, as `payload -> Member(payload)` would; the
+/// stored tree holds no lambda.
+fn member_value(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  key: Key,
+) -> Int {
+  match concrete(l, type_: expression.type_).form {
+    FunctionType { parameters, result } => {
+      given := match parameters.get(0) {
+        Some(parameter) => parameter.type_,
+        None => {
+          report(mut l, message: "a member used as a function with no payload")
+          return constant(b: mut f.builder, value: 0)
+        },
+      }
+      mut l.lambdas += 1
+      name := f"{l.instance}$member{l.lambdas}"
+      mut inner := new_frame(name, parameters: 2)
+      set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
+      mut inner.builder.result_kind = kind_read(mut l, type_: result)
+      kind := kind_read(mut l, type_: given)
+      set_kind(b: mut inner.builder, value: 1, kind)
+      slot := kept(f: mut inner, value: 1)
+      mut inner.variables.insert(key: 0, value: SlotVariable { slot })
+      mut inner.kinds.insert(key: 0, value: kind)
+      payload := Expression { type_: given, form: Local { binder: 0 } }
+      member := Expression {
+        type_: result,
+        form: Construct { named: key, value: payload },
+      }
+      next := l.next
+      built := lower_construct(
+        mut l,
+        f: mut inner,
+        expression: member,
+        named: key,
+        value: payload,
+      )
+      mut l.next = next
+      finish_frame(mut l, f: mut inner, value: built)
+      return_frame(mut l, f: mut inner)
+      address := word(
+        b: mut f.builder,
+        operation: FunctionAddress { function: name },
+      )
+      none := constant(b: mut f.builder, value: 0)
+      make_block(mut l, mut f, tag: 0, values: [address, none, none])
+    },
+    _ => {
+      name := name_of(index: l.index, key)
+      report(mut l, message: f"`{name}` used as a value that is not a function")
       constant(b: mut f.builder, value: 0)
     },
   }
