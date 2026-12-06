@@ -355,11 +355,6 @@ pub fn braced_lines(_lines: []Document) -> Document {
   Sequence([Words("{"), Nested(Sequence(parts)), Forced, Words("}")])
 }
 
-/// Documents one after another on one line.
-pub fn beside(_parts: []Document) -> Document {
-  Sequence(_parts)
-}
-
 /// Items with a separator's words between them.
 pub fn joined(items: []Document, separator: String) -> Document {
   mut parts: []Document = []

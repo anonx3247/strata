@@ -59,22 +59,6 @@ pub type RangeTo[T] = { pub end: T }
 /// `start..`.
 pub type RangeFrom[T] = { pub start: T }
 
-pub fn range[T](_start, _end: T) -> Range[T] {
-  _start.._end
-}
-
-pub fn range_inclusive[T](_start, _last: T) -> RangeInclusive[T] {
-  _start..=_last
-}
-
-pub fn range_to[T](_end: T) -> RangeTo[T] {
-  .._end
-}
-
-pub fn range_from[T](_start: T) -> RangeFrom[T] {
-  _start..
-}
-
 /// The list of no items.
 pub fn empty_list[T]() -> []T {
   List { buffer: value_of(0), length: 0 }
