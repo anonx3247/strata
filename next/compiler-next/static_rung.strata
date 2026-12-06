@@ -799,3 +799,155 @@ law closed_keeps_worlds(known: Known, world: World)
   holds agrees(known: closed(known), world)
     && agrees(known: sharpened(known), world)
     && agrees(known: with_forced_choices(known), world)
+
+/// A number from 0 up to `bound`, the next of a sequence that follows from `state`.
+fn drawn(mut state: Int, bound: Int where it > 0) -> Int where 0 <= it {
+  state = (state * 1103515245 + 12345) % 2147483648
+  state / 65536 % bound
+}
+
+/// A linear form over a few integers and a length, with small numbers.
+fn drawn_form(mut state: Int) -> Linear {
+  names := ["a", "b", "c", "len:xs"]
+  mut form := number(drawn(mut state, bound: 7) - 3)
+  parts := drawn(mut state, bound: 3)
+  for position in 0..parts {
+    name := names[drawn(mut state, bound: 4)]
+    times := drawn(mut state, bound: 5) - 2
+    form = plus(left: form, right: scaled(form: variable(name), times))
+  }
+  form
+}
+
+/// A formula over those forms, two flags and one made value, at most `depth` deep.
+fn drawn_formula(mut state: Int, depth: Int where it >= 0) -> Formula
+  decreases depth {
+  kind := drawn(
+    mut state,
+    bound: if depth == 0 {
+      6
+    } else {
+      8
+    },
+  )
+  if kind == 0 {
+    Truth { value: drawn(mut state, bound: 2) == 0 }
+  } else if kind == 1 {
+    AtMostZero { form: drawn_form(mut state) }
+  } else if kind == 2 {
+    IsZero { form: drawn_form(mut state) }
+  } else if kind == 3 {
+    NotZero { form: drawn_form(mut state) }
+  } else if kind == 4 {
+    Flag {
+      variable: ["p", "q"][drawn(mut state, bound: 2)],
+      value: drawn(mut state, bound: 2) == 0,
+    }
+  } else if kind == 5 {
+    MadeBy {
+      variable: "m",
+      variants: [["A"], ["B"], ["A", "B"], ["C"]][drawn(mut state, bound: 4)],
+      among: ["A", "B", "C"],
+    }
+  } else {
+    mut parts: []Formula = []
+    count := drawn(mut state, bound: 3)
+    for position in 0..count {
+      mut parts.push(drawn_formula(mut state, depth: depth - 1))
+    }
+    if kind == 6 {
+      Both { parts }
+    } else {
+      Either { parts }
+    }
+  }
+}
+
+/// A world for those formulas: small integers, a length that is not negative, two flags and a maker.
+fn drawn_world(mut state: Int) -> World {
+  mut integers: Dict[String, Int] = Dict {}
+  for name in ["a", "b", "c"] {
+    mut integers.insert(key: name, value: drawn(mut state, bound: 9) - 4)
+  }
+  mut integers.insert(key: "len:xs", value: drawn(mut state, bound: 5))
+  mut flags: Dict[String, Bool] = Dict {}
+  for name in ["p", "q"] {
+    mut flags.insert(key: name, value: drawn(mut state, bound: 2) == 0)
+  }
+  mut makers: Dict[String, String] = Dict {}
+  mut makers.insert(
+    key: "m",
+    value: ["A", "B", "C"][drawn(mut state, bound: 3)],
+  )
+  World { integers, flags, makers }
+}
+
+/// Rung 1's nine laws (SPEC.md 8.11) on generated facts, goals and worlds. They have no kernel proof yet (GAPS.md): until then this run is what checks them.
+test rung_one_laws_hold_on_generated_cases {
+  mut state := 7
+  // with_fact_keeps_worlds, closed_keeps_worlds, proves_is_sound
+  for round in 0..400 {
+    mut facts: []Formula = []
+    count := drawn(mut state, bound: 4)
+    for position in 0..count {
+      mut facts.push(drawn_formula(mut state, depth: 2))
+    }
+    goal := drawn_formula(mut state, depth: 2)
+    world := drawn_world(mut state)
+    left := drawn_form(mut state)
+    right := drawn_form(mut state)
+    times := drawn(mut state, bound: 9) - 4
+    all_hold := facts.all(fact -> holds_in(formula: fact, world) == Some(true))
+    answer := static_answer(facts, goal)
+    // static_sound
+    if all_hold && answer is (StaticProven { .. }) {
+      assert holds_in(formula: goal, world) != Some(false)
+    }
+    // refuted_has_counterexample
+    match answer {
+      StaticRefuted { world: found } => {
+        assert is_counterexample(facts, goal, world: found)
+      },
+      _ => (),
+    }
+    // negated_is_negation
+    match holds_in(formula: goal, world) {
+      Some(held) => {
+        assert holds_in(formula: negated(goal), world) == Some(!held)
+      },
+      None => {
+        assert holds_in(formula: negated(goal), world) == None
+      },
+    }
+    // plus_adds, scaled_scales
+    assert value_in(form: plus(left, right), world)
+      == value_in(form: left, world) + value_in(form: right, world)
+    assert value_in(form: scaled(form: left, times), world)
+      == times * value_in(form: left, world)
+    // nothing_known_agrees
+    mut names := [""]
+    for fact in facts {
+      formula_names(formula: fact, mut names)
+    }
+    formula_names(formula: goal, mut names)
+    mut known := nothing_known(names)
+    assert agrees(known, world)
+    if all_hold {
+      for fact in facts {
+        known = with_fact(known, fact)
+        assert agrees(known, world)
+      }
+      assert agrees(known: closed(known), world)
+      assert agrees(known: sharpened(known), world)
+      assert agrees(known: with_forced_choices(known), world)
+      if proves(known, formula: goal) {
+        assert holds_in(formula: goal, world) != Some(false)
+      }
+      whole := settled(names, facts)
+      assert agrees(known: whole, world)
+      if proves(known: whole, formula: goal) {
+        assert holds_in(formula: goal, world) != Some(false)
+      }
+    }
+  }
+}

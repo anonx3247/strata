@@ -14,14 +14,22 @@ out="$root/next/target/kernel-check"
 mkdir -p "$out"
 cd "$root" || exit 1
 failed=0
+# `verify --assumed` names rung 1's own laws as trusted while the kernel has not proven them.
+run 3000 300 "$next" verify next/examples/laws-refused --core next/core --assumed --rung static > "$out/assumed.txt" 2>&1
+[ "$(grep -c "a law of rung 1, trusted" "$out/assumed.txt")" = 9 ] || { echo "FAIL verify --assumed does not list rung 1's nine laws"; tail -3 "$out/assumed.txt"; failed=1; }
 run 3000 300 "$next" verify next/examples/laws --core next/core > "$out/laws.txt" 2>&1
 if grep ", law: " "$out/laws.txt" | grep -v ", law: proven"; then
   echo "FAIL a law of next/examples/laws is not proven"; failed=1
 fi
+grep -q "positive_product .*, law: proven \[z3\]" "$out/laws.txt" || { echo "FAIL a law \`by auto\` did not reach the ladder"; failed=1; }
+grep -q "spread .*, assert: proven \[kernel" "$out/laws.txt" || { echo "FAIL an \`assert … by\` was not proven by the kernel"; failed=1; }
 grep -q ", law: proven \[kernel" "$out/laws.txt" || { echo "FAIL no law of next/examples/laws was read"; tail -5 "$out/laws.txt"; failed=1; }
 run 3000 300 "$next" verify next/examples/laws-refused --core next/core > "$out/refused.txt" 2>&1
 if grep ", law: proven" "$out/refused.txt"; then
   echo "FAIL a false law was proven"; failed=1
+fi
+if grep ", assert: proven" "$out/refused.txt"; then
+  echo "FAIL a false assert was proven"; failed=1
 fi
 grep -q ", law: " "$out/refused.txt" || { echo "FAIL no law of next/examples/laws-refused was read"; tail -5 "$out/refused.txt"; failed=1; }
 # A kept verdict stands only while what the kernel read is unchanged: the

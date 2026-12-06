@@ -19,7 +19,6 @@ use store.{
   BodyUse,
   name_of,
   module_file,
-  read_module_file,
   read_body_uses,
   write_body_uses,
   body_uses_of,
@@ -28,6 +27,7 @@ use store.{
   digest_of,
 }
 use loading.{written_module, interface_modules}
+use current.fresh_module
 use planning.{Change, Planned, Printed, Alone, plan_alone, definition_key}
 use command_merge.cut
 
@@ -50,16 +50,7 @@ pub fn edit_alone(
     return None
   }
   uses := read_body_uses(folder, cap disk)?
-  file := module_file(folder, path: change.module, cap disk)
-  held := read_module_file(
-    root: folder,
-    file,
-    path: change.module,
-    cap disk,
-  ) except { return None }
-  if !held.fresh {
-    return None
-  }
+  held := fresh_module(folder, path: change.module, cap disk)?
   given := written_module(change.text) except { return None }
   before := written_module(held.text) except { return None }
   mut wanted: []ModulePath = []
@@ -96,13 +87,13 @@ pub fn edit_alone(
   text := spliced(held, alone, given: keys)
   write_texts(
     folder,
-    texts: [FileText { file, text }],
+    texts: [FileText { file: held.file, text }],
     removed: [],
     cap disk,
   ) except { return None }
   write_cache_with(
     root: folder,
-    file,
+    file: held.file,
     stored: alone.stored,
     hashes,
     digest: digest_of(text),
@@ -151,15 +142,7 @@ fn files_around(
     if !disk.exists(target) {
       continue
     }
-    read := read_module_file(
-      root: folder,
-      file: target,
-      path,
-      cap disk,
-    ) except { return None }
-    if !read.fresh {
-      return None
-    }
+    read := fresh_module(folder, path, cap disk)?
     for other in interface_modules(read.stored.module) {
       mut paths.push(other)
     }
