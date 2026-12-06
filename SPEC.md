@@ -99,7 +99,7 @@ The groups are only for reading; every keyword is reserved alike, `arena` and `f
 
 The proof steps are section 8.4's.
 
-The names of built-in types and core's collections (`Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`, `Option`, `Result`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these. So `Set { a, b }` and `Dict { k: v }` are always the collections' literals, never a record of a type of that name.
+The names of built-in types and core's collections (`Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`, `Option`, `Result`, `s1` … `s128`, `u1` … `u128`, `usize`, `isize`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these. So `Set { a, b }` and `Dict { k: v }` are always the collections' literals, never a record of a type of that name.
 
 ### 1.4 Holes
 
@@ -519,8 +519,8 @@ member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 - A function type's parameters may be unnamed, `(Reply[s64]) -> Get`: each is then a `_` parameter, passed positionally (section 2.6). Unnamed parameters are named by position, `_0`, `_1`, …, so each has its own id.
 - A `type_value` that isn't a type is a type function's body (section 6.7), an expression giving a `Type`. A `type_argument` that isn't a type is a value argument (`Matrix[3, 4]`).
 - Postfix `?` binds tightest, then prefix `[]` and `[n]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
-- `[n]T` is a list of exactly `n` items, `Array[T, n]`; `n` is a `u64` known while compiling (`[3]f64`, `[n * 2]u8`). A length known only while running is a refinement instead: `[]u8 where it.len == size`.
-- `(A, B)` is `Tuple[A, B]`, with any number of elements of any types (`("hi", 2.3)` has type `Tuple[String, Real]`). `Tuple[T, n]`, with a value as its second argument, is `n` elements all of type `T` (section 6.7). A tuple type of unknown length can't be written: its layout must be known while compiling.
+- `[n]T` is a list of exactly `n` items, `Array[T, n]`; `n` is a `usize` known while compiling (`[3]f64`, `[n * 2]u8`). A length known only while running is a refinement instead: `[]u8 where it.len == size`.
+- `(A, B)` is `Tuple[A, B]`, with any number of elements of any types (`("hi", 2.3)` has type `Tuple[String, Real]`). `Tuple[T, n]`, with a value as its second argument, is `n` elements all of type `T` (section 6.7). A value's tuple type always has a known length; `Tuple[T, ..]` is only a value parameter's type (section 6.7).
 - A `?` must touch the type before it, with no space or newline.
 - These shorthands are the canonical text: the printer always writes `T?`, `[]T`, `[n]T` and `A ! E`, never the applications they stand for.
 - Elsewhere, `|`, `!` and `?` are the value operators of section 2.5.
@@ -1643,7 +1643,7 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 | functions, methods, parameters, value parameters (`n: u64`), fields, locals, globals, tests, modules, packages | `snake_case`: `[a-z_][a-z0-9_]*` | `total`, `_x`, `unit_price` |
 | constants (`let`) | `CAPITAL_SNAKE_CASE`: `[A-Z][A-Z0-9_]*` | `PI`, `MAX_TABS`, `CRC_TABLE` |
 
-- Core's machine types (`s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
+- Core's machine types (`s1` … `s128`, `u1` … `u128`, `usize`, `isize`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
 - A leading `_` is allowed only on a function's or method's parameter, and makes it positional (section 2.6). `edit` refuses it on any other name: a field, a local, a definition.
 - A trailing `_` escapes a keyword and means nothing else: a field, a parameter or a foreign name that would be `type` is `type_`. A parameter named `type_` is passed by name, `f(type_: t)`; only a leading `_` makes one positional.
 - A test is named like a function, in `snake_case`; its sentence is its `///` doc (section 2.3). The lab's tests, named by sentences, are renamed by script.
@@ -1703,7 +1703,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 
 | type | written | values |
 |---|---|---|
-| core's built-in types | `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`, `Int`, `Natural`, `Real`, `List[T]`, `Dict[K, V]`, `Set[T]`, `Option[T]`, `Result[T, E]` | section 12 |
+| core's built-in types | `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `usize`, `isize`, `f16`, `f32`, `f64`, `bf16`, `Int`, `Natural`, `Real`, `List[T]`, `Dict[K, V]`, `Set[T]`, `Option[T]`, `Result[T, E]` | section 12 |
 | a nominal record | `type Point = { x: f64, y: f64 }` | `Point { x: 1.0, y: 2.0 }` |
 | a structural record | `{ x: f64, y: f64 }` | `{ x: 1.0, y: 2.0 }` |
 | an open record | `{ x: f64, .. }` | any record with at least a field `x: f64` |
@@ -1825,10 +1825,10 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 - A function or type has type parameters, each with bounds: contracts, a kind (`T: Record`, section 12), or a sum. A record type is never a bound, open or not: `edit` refuses `T: { x: f64, .. }`; a parameter of the open record type takes any record with that field. A value parameter is a type parameter that takes a value.
 - **Value parameters** (user, 2026-12-07). A type's arguments are known while compiling, always: a type never depends on a value known only while running.
   - A value parameter is named in `snake_case` and declared with its type, `n: u64`, so the case alone tells a value from a type: in `Array[T, n + m]`, `n + m` is arithmetic, never a bound. Type parameters stay `UpperCamel`.
-  - Its type is a machine integer (`s8` … `u64`), an atom sum (`type Packing = Packed | Unpacked`), or `Tuple[T, n]` of machine integers. No `Bool`: an atom names what the value means, since arguments are written without their parameter names (`Array[f32, 16, Packed]`, not `Array[f32, 16, true]`). No `Int`, `String`, list, record or function: two applications are the same type when their arguments are equal, and that must be cheap and total.
-  - A value parameter may have a default, written last: `type Array[S: Scalar, size: u64, packing: Packing = Unpacked]`.
-  - `Tuple[T, n]` gives shapes of any rank: `type Tensor[S: Scalar, rank: u64, shape: Tuple[u64, rank]]`, used as `Tensor[f32, 3, (2, 3, 4)]`.
-  - In a generic signature, arithmetic over value parameters is written in the type: `fn concat[T, n: u64, m: u64](a: [n]T, b: [m]T) -> [n + m]T`. Each use has concrete values, so the arithmetic is computed there.
+  - Its type is a machine integer (`s8` … `u64`, `usize`, `isize`), an atom sum (`type Layout = RowMajor | ColumnMajor`), or a tuple of machine integers. No `Bool`: an atom names what the value means, since arguments are written without their parameter names (`Matrix[f64, 3, 3, ColumnMajor]`, not `Matrix[f64, 3, 3, false]`). No `Int`, `String`, list, record or function: two applications are the same type when their arguments are equal, and that must be cheap and total.
+  - A value parameter may have a default, written last: `type Matrix[S: MachineScalar, rows: usize, columns: usize, layout: Layout = RowMajor]`.
+  - **Tuples of any length** as parameters: `Tuple[T, ..]`, `T` repeated any number of times, is allowed only as a value parameter's type, since each use fixes its length: `type Tensor[S: MachineScalar, shape: Tuple[usize, ..]]`, used as `Tensor[f32, (2, 3, 4)]`. Its length is `shape.len`, known while compiling, so the rank isn't a second parameter.
+  - In a generic signature, arithmetic over value parameters is written in the type: `fn concat[T, n: usize, m: usize](a: [n]T, b: [m]T) -> [n + m]T`. Each use has concrete values, so the arithmetic is computed there.
   - A size known only while running is a refinement (`[]T where it.len == n`), not a type argument. `xs.to_array[n]()` gives `[n]T?`, or `[n]T` when `xs.len == n` is proven.
 - **A sum as a bound** (user, 2026-12-06) means the parameter is **one of its members**, never the sum itself: `T: Scalar`, with core's `type Scalar = s64 | f64 | …`, takes `s64` or `f64`, and `Array[s64 | f64]` doesn't meet `S: Scalar`. A written bound is read one level deep: `T: A | (B | C)` takes `A` or the sum `B | C`; a named sum's members are its flattened ones. The body is checked for each member, `match T { s64 => …, f64 => … }` over them is exhaustive, and `impl[T: Scalar] Mul[T, Array[T]] for T` stands for one impl per member, expanded before coherence is checked (section 6.6); several such parameters expand to every combination.
 - Type arguments are never written at a call. They are inferred from the arguments and the expected type, and must all be known.
@@ -1974,7 +1974,7 @@ Evaluation is strict, and goes left to right in the order the text is written:
 
 ### 7.3 Numbers
 
-- **Machine integers** (`s1` … `s128`, `u1` … `u128`) hold their range exactly. An arithmetic operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12).
+- **Machine integers** (`s1` … `s128`, `u1` … `u128`, `usize`, `isize`) hold their range exactly. `usize` and `isize` are the target's word size: `u64` and `s64` on a 64-bit target, `u32` and `s32` on a 32-bit one, as distinct types. An arithmetic operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12).
 - **Bit operations** (`&`, `|`, `^`, `<<`, `>>`) never panic. A shift drops the bits shifted out; a shift by the width or more gives 0, or, for `>>` on a signed number, all sign bits. Rotations are named methods (`rotate_left`, `rotate_right`).
 - **`Int`** is an integer of any size; `Natural` is its refinement `Int where it >= 0` (section 12.2), so `n - 1` with `n: Natural` is an `Int`, and giving it to a `Natural` is an obligation. **`Real`** holds exact rationals.
 - **Division.** `/` and `%` on integers are Euclidean: `a == b * (a / b) + a % b` and `0 <= a % b < |b|`, so `-7 / 2 == -4` and `-7 % 2 == 1`. Division by zero panics.
@@ -3169,8 +3169,8 @@ contract Hash: Eq {
 
 - **`List[T]`:** `len`, `push`, `pop`, `insert`, `remove`, `map`, `filter`, `flat_map`, `fold`, `all`, `any`, `find`, `sorted`, `reversed`, `take`, `drop`, `slice`, `contains`, `enumerate`, `zip`, and `+` to concatenate. An update is in place when the list is held once (section 10.1).
 - **`Dict[K: Hash, V]`:** `d[k]`, `get`, `contains`, `insert`, `inserted` (a copy with one entry set), `remove`, `keys`, `values`, `items`, `len`. Its items come in an order that depends on its contents alone, so two equal dicts give the same order (section 7.2); which order isn't promised. A `Set` likewise.
-- **`Array[T, n: u64]`**, written `[n]T`: exactly `n` items, stored inline. `xs.to_array[n]()` converts a list (section 6.7).
-- **`Vector[S: Scalar, lanes: u64]`** (user, 2026-12-07): SIMD lanes of a machine number, lowered to LLVM's `<lanes x S>`, with the arithmetic operators lane by lane, `splat`, `sum`, `min`, `max`, loads from and stores to an `Array` or an `ROA` column. Code is vectorised only where it uses `Vector`, never by the compiler.
+- **`Array[T, n: usize]`**, written `[n]T`: exactly `n` items, stored inline and packed at their own size (section 10.2); there is no unpacked form, since `List` is the general one. `xs.to_array[n]()` converts a list (section 6.7).
+- **`Vector[S: MachineScalar, lanes: usize]`** (user, 2026-12-07): SIMD lanes of a machine number, lowered to LLVM's `<lanes x S>`, with the arithmetic operators lane by lane, `splat`, `sum`, `min`, `max`, loads from and stores to an `Array` or an `ROA` column. Code is vectorised only where it uses `Vector`, never by the compiler.
 - **`Set[T: Hash]`:** `contains`, `insert`, `remove`, `union`, `intersection`, `difference`, `len`.
 - **Ranges:** `Range[T]` is `{ start: T, end: T }`, written `a..b`; `RangeInclusive[T]` is `{ start: T, last: T }`, written `a..=b`; `RangeTo[T]` is `{ end: T }`, written `..b`; `RangeFrom[T]` is `{ start: T }`, written `a..`. Each operator is the record literal, and core has no function that builds one. A range is a value: iterable, and a slice when indexed with.
 - `dict(pairs)` and `set(items)` build what `Dict { … }` and `Set { … }` write (section 2.7).
@@ -3203,7 +3203,8 @@ contract Hash: Eq {
 
 - `Ptr`, a pointer C made; a handle type is `distinct type H = Ptr` (section 11.1).
 - `CString` is `String where !it.contains("\0")`.
-- `Packed[T: Machine]`, with views (section 6.1). `Machine` is implemented by the machine numbers and `Bool`.
+- `Packed[T: Machine]`, with views (section 6.1).
+- **Number sums** (user, 2026-12-07), bounds read as one member each (section 6.7): `MachineScalar` is the machine integers and floats (`s1` … `s128`, `u1` … `u128`, `usize`, `isize`, `usize`, `isize`, `f16`, `f32`, `f64`, `bf16`); `Scalar` is `MachineScalar | Int | Real`; `Machine` is `MachineScalar | Bool`, what `Packed` and C take.
 - `ForeignError = { code: s32, message: String }`, the error of an extern that returns `Result[T, ForeignError]`.
 
 ### 12.12 The runtime module
