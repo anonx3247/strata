@@ -132,6 +132,7 @@ use infer.{
   unit,
   function_type,
   is_capability,
+  under_capability,
   close_unknowns,
   type_holds,
 }
@@ -286,6 +287,7 @@ pub fn interface(
         written: written_contracts,
         result: typed_result.type_,
         result_names: [],
+        assumed_allowed: true,
       )
       index := count_node(mut state)
       document(mut state, index, doc: written.doc)
@@ -396,11 +398,13 @@ fn function_interface(
           _ => (),
         }
       }
+      in_capability_code := state.capability_code
       stored_contracts := contracts(
         mut state,
         written: written_contracts,
         result: typed_result.type_,
         result_names,
+        assumed_allowed: in_capability_code,
       )
       index := count_node(mut state)
       document(mut state, index, doc: written.doc)
@@ -801,11 +805,14 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
   stored
 }
 
+/// The contracts of a function, an extern or a trait. `assumed` is written
+/// only in capability code and on an extern (SPEC.md 6.9, 8.1).
 fn contracts(
   mut state: State,
   written: []WrittenContract,
   result: Type,
   result_names: []String,
+  assumed_allowed: Bool,
 ) -> []Contract {
   mut stored: []Contract = []
   if !state.expressions {
@@ -813,6 +820,13 @@ fn contracts(
   }
   mut state.in_contract = true
   for contract in written {
+    if contract.assumed_ && !assumed_allowed {
+      report(
+        mut state,
+        position: contract.position,
+        message: "`assumed` is written only in capability code, the methods of an impl of a capability trait for a concrete type, and on an extern",
+      )
+    }
     mark := state.locals.len()
     form: tree.ContractForm = match contract.form {
       WrittenRequires { condition } => {
@@ -1028,9 +1042,6 @@ fn type_definition(
       index := count_node(mut state)
       document(mut state, index, doc: written.doc)
       comment(mut state, index, lines: written.comments)
-      if written.derives.len() > 0 {
-        not_built(mut state, position: written.position, what: "`derive`")
-      }
       definition := Definition {
         id,
         public: written.public,
@@ -1491,6 +1502,7 @@ fn trait_definition(
         written: written_contracts,
         result: TypeGeneric { index: 0 },
         result_names: [],
+        assumed_allowed: false,
       )
       mut state.self_as_it = false
       mut stored_laws: []Definition = []
@@ -1730,6 +1742,11 @@ fn impl_definition(
       }
       typed_target := type_node(mut state, written: target)
       mut state.self_type = Some(typed_target.type_)
+      mut state.capability_code = !(typed_target.type_ is TypeGeneric)
+        && match used {
+          Some(used_trait) => under_capability(state, key: used_trait.key),
+          None => false,
+        }
       target_module: ModulePath? = match typed_target.type_ {
         TypeNamed { key, .. } => key.module,
         _ => None,
@@ -1878,7 +1895,25 @@ fn impl_definition(
         }
         mut stored_methods.push(signature.definition)
       }
-      if state.expressions {
+      derived: Key? = match used {
+        Some(used_trait) => if written.derives.len() > 0 {
+          used_trait.key
+        } else {
+          None
+        },
+        None => None,
+      }
+      if match derived {
+        Some(derived_key) => !is_structural(state, trait_key: derived_key),
+        None => false,
+      } {
+        not_built(
+          mut state,
+          position: written.position,
+          what: "`derive` of a trait other than `Eq`, `Hash`, `Debug` and `Display`",
+        )
+      }
+      if state.expressions && derived == None {
         match used {
           Some(used_trait) => check_impl(
             mut state,
@@ -1908,7 +1943,7 @@ fn impl_definition(
           target: typed_target.expression,
           models: stored_models,
           laws: stored_laws,
-          derived: None,
+          derived,
           methods: stored_methods,
         },
       }
@@ -1920,6 +1955,14 @@ fn impl_definition(
     },
     _ => type_definition(mut state, written, id),
   }
+}
+
+/// Whether a trait is one of core's with a structural impl for every type (SPEC.md 6.6): a derive of it keeps that impl and gives nothing of its own.
+fn is_structural(state: State, trait_key: Key) -> Bool {
+  trait_key == state.core.equal.trait_
+    || trait_key == state.core.hash.trait_
+    || trait_key == state.core.debug_text.trait_
+    || trait_key == state.core.display_text.trait_
 }
 
 /// Checks an impl of a trait against the trait (SPEC.md 6.6): each method

@@ -318,11 +318,14 @@ fn in_table_order[T](slots: Buffer[s64], items: []T) -> []T {
   made
 }
 
-impl[T] []T {
+impl[T] Finite for []T {
   /// The number of items.
-  pub fn len(self) -> Natural {
+  fn len(self) -> Natural {
     int_of(self.length)
   }
+}
+
+impl[T] []T {
   /// The item at an index inside the list.
   pub fn item(self, _index: Int where 0 <= it) -> T
     requires _index < self.len() {
@@ -686,11 +689,14 @@ impl[T] Add for []T {
   }
 }
 
-impl[K, V] Dict[K, V] {
+impl[K, V] Finite for Dict[K, V] {
   /// The number of entries.
-  pub fn len(self) -> Natural {
+  fn len(self) -> Natural {
     self.held_keys.len()
   }
+}
+
+impl[K, V] Dict[K, V] {
   /// Where a key is among the keys, or -1.
   fn place(self, _key: K) -> Int {
     int_of(
@@ -790,11 +796,14 @@ impl[K, V] Index[K, V] for Dict[K, V] {
   }
 }
 
-impl[T] Set[T] {
+impl[T] Finite for Set[T] {
   /// The number of values.
-  pub fn len(self) -> Natural {
+  fn len(self) -> Natural {
     self.items.len()
   }
+}
+
+impl[T] Set[T] {
   /// Where an item is among the items, or -1.
   fn place(self, _item: T) -> s64 {
     place_of(
@@ -897,15 +906,18 @@ impl[T] Eq for Set[T] {
   }
 }
 
-impl Range[Int] {
+impl Finite for Range[Int] {
   /// The number of integers in the range.
-  pub fn len(self) -> Natural {
+  fn len(self) -> Natural {
     if self.end < self.start {
       0
     } else {
       self.end - self.start
     }
   }
+}
+
+impl Range[Int] {
   /// Whether the range holds a number.
   pub fn contains(self, _number: Int) -> Bool {
     self.start <= _number < self.end
