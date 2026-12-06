@@ -12,6 +12,7 @@ use tree.{
   Requires,
   Ensures,
   Refinement,
+  Law,
 }
 use program.Package
 use command_line
@@ -56,7 +57,14 @@ use ladder.{
   kept_form,
   rung_number,
 }
-use kernel_translate.{Translator, translator_for, prove_with, read_for_law}
+use kernel_translate.{
+  Translator,
+  translator_for,
+  prove_with,
+  read_for_law,
+  prove_assert_with,
+  read_for_assert,
+}
 use obligations.{
   Stated,
   LawHolds,
@@ -66,12 +74,14 @@ use obligations.{
   ResultFailed,
   RequiresFailed,
   ArgumentFailed,
+  DivisorFailed,
   NotTied,
   may_be_of,
   kind_code,
   kind_from,
   vacuity_finding,
   is_vacuity_check,
+  Asserted,
 }
 use prover_samples.run_samples
 use verify.{
@@ -94,6 +104,7 @@ use obligation_walk.{
   code_hash_of,
   current_hash,
   trust_stored_hashes,
+  proof_is_auto,
 }
 use store.PackageFiles
 use fuzz_run.{Target, RanClean, CaseFailed, fuzz, sealed_functions}
@@ -164,6 +175,21 @@ fn with_rung_names(_arguments: []String) -> []String {
     after_rung = argument == "--rung"
   }
   named
+}
+
+/// The laws of rung 1 (`static_rung`) that every `proven [static]` rests on and that have no written proof yet (SPEC.md 8.6 asks for one each; GAPS.md says what they wait for).
+fn rung_one_laws() -> []String {
+  [
+    "static_sound",
+    "refuted_has_counterexample",
+    "negated_is_negation",
+    "plus_adds",
+    "scaled_scales",
+    "with_fact_keeps_worlds",
+    "proves_is_sound",
+    "nothing_known_agrees",
+    "closed_keeps_worlds",
+  ]
 }
 
 /// Each contract of the package that is trusted and never checked: an `assumed` one, and an extern's `ensures`.
@@ -313,6 +339,11 @@ pub fn verify_packages(
     for line in assumed_lines(walk, package) {
       console.print(line)
     }
+    for name in rung_one_laws() {
+      console.print(
+        f"next.static_rung.{name}: a law of rung 1, trusted: stated, and not yet proven by the kernel",
+      )
+    }
   }
   mut lines: []Line = []
   mut targets: []Target = []
@@ -426,12 +457,26 @@ pub fn verify_packages(
           },
           _ => None,
         }
+        own := Key { module: placed.module, id: placed.function.id }
+        auto_first := match placed.function.form {
+          Law { proof, .. } => proof_is_auto(proof),
+          _ => false,
+        }
         by_kernel := match stated.get(asked_at) {
           Some(asked) => asked.kind == LawHolds
-            && asked.blocked == Some(kernel_reason()),
+            && (asked.blocked == Some(kernel_reason()) || auto_first),
           None => false,
         }
-        if by_kernel {
+        assert_node: Int? = match stated.get(asked_at) {
+          Some(asked) => if asked.kind == Asserted
+            && asked.blocked == Some(kernel_reason()) {
+            asked.obligation.node
+          } else {
+            None
+          },
+          None => None,
+        }
+        if by_kernel || assert_node is Some {
           found := match translator {
             Some(kept) => Some(kept),
             None => match translator_for(packages) {
@@ -442,26 +487,31 @@ pub fn verify_packages(
           match found {
             Some(ready) => {
               mut prover := ready
-              proven := prove_with(
-                t: mut prover,
-                key: Key { module: placed.module, id: placed.function.id },
-              )
-              for read in read_for_law(
-                t: prover,
-                key: Key { module: placed.module, id: placed.function.id },
-              ) {
+              proven := match assert_node {
+                Some(node) => prove_assert_with(t: mut prover, key: own, node),
+                None => prove_with(t: mut prover, key: own),
+              }
+              reads := match assert_node {
+                Some(node) => read_for_assert(t: prover, key: own, node),
+                None => read_for_law(t: prover, key: own),
+              }
+              for read in reads {
                 origin := "definition:" + key_text(read)
                 stamp_now := current_hash(mut walk, origin)
                 mut walk.depends.insert(key: origin, value: stamp_now)
               }
               translator = Some(prover)
-              mut decided.push(
-                Line {
-                  ...line,
-                  outcome: Outcome { verdict: proven, how: NotAsked },
-                  finding: None,
-                },
-              )
+              if auto_first && !(proven is Proven { .. }) {
+                mut decided.push(line)
+              } else {
+                mut decided.push(
+                  Line {
+                    ...line,
+                    outcome: Outcome { verdict: proven, how: NotAsked },
+                    finding: None,
+                  },
+                )
+              }
             },
             None => mut decided.push(line),
           }
@@ -848,6 +898,7 @@ fn untied_text(failed: FailedCheck, lines: []Line) -> String {
     ResultFailed { .. } => ("the refinement of a result", -1),
     RequiresFailed { node: at, .. } => ("a callee's `requires`", at),
     ArgumentFailed { node: at, .. } => ("a callee's refined parameter", at),
+    DivisorFailed { node: at, .. } => ("a divisor", at),
     NotTied => {
       return "the run does not say which check failed: no line is refuted"
     },

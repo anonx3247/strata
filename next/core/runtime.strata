@@ -935,3 +935,29 @@ extern c fn strata_run_limit(_milliseconds: s64) -> s64
 pub fn runtime_run_limit(_milliseconds: s64) -> s64 {
   strata_run_limit(_milliseconds)
 }
+
+/// The structural order of two values of a type: -1, 0 or 1, and 0 only for values whose parts are all equal. The backend makes it from the values' type, beside `hash_of`.
+pub fn order_of[T](left, right: T) -> s64 {
+  ?primitive
+}
+
+extern c fn strata_int_order(left, right: s64) -> s64 where -1 <= it <= 1
+
+/// The order of two integers: -1, 0 or 1.
+pub fn runtime_int_order(left, right: s64) -> s64 {
+  strata_int_order(left, right)
+}
+
+extern c fn strata_word_order(left, right: s64) -> s64 where -1 <= it <= 1
+
+/// The order of two plain words: -1, 0 or 1.
+pub fn runtime_word_order(left, right: s64) -> s64 {
+  strata_word_order(left, right)
+}
+
+extern c fn strata_program_identity() -> s64
+
+/// The program's identity: a hash of the LLVM text it was built from, the same for two builds of one text.
+pub fn runtime_program_identity() -> s64 {
+  strata_program_identity()
+}
