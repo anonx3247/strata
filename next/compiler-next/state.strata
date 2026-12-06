@@ -59,6 +59,7 @@ pub type State = {
   pub obligations: []Obligation, // the bounds a call's type arguments must meet, checked once they are found
   pub used_capabilities: []Int, // the binders of the capabilities used so far
   pub in_test: Bool,
+  pub capability_code: Bool = false, // true in an impl of a capability trait for a concrete type, the one place `assumed` is written
   pub in_contract: Bool, // true in a contract or a law, where ghost state is read
   pub self_as_it: Bool, // true where `self` is the value a trait's rule or an impl's ghost value is about: an `It` node
   pub used_fields: []String,
@@ -260,6 +261,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   mut state.obligations = []
   mut state.used_capabilities = []
   mut state.in_test = false
+  mut state.capability_code = false
   mut state.in_contract = false
   mut state.self_as_it = false
   mut state.used_fields = []

@@ -3686,7 +3686,7 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
 }
 
 /// Whether a trait is core's `Capability` or under it.
-fn under_capability(state: State, key: Key) -> Bool {
+pub fn under_capability(state: State, key: Key) -> Bool {
   mut above := [key]
   mut place := 0
   while place < above.len() {
