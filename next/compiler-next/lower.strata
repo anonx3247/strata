@@ -4486,6 +4486,16 @@ fn lower_call(
             None => {},
           }
           values := lower_arguments(mut l, mut f, arguments)
+          if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
+            noted := divisor_site(function: l.function, node: l.next)
+            site := text_address(mut l, mut f, text: noted)
+            _ := foreign_call(
+              mut l,
+              mut f,
+              symbol: "strata_site_note",
+              arguments: [site],
+            )
+          }
           if name == "copy_routine_of" {
             kind := kind_of(mut l, given: subject)
             copy_address(mut l, mut f, kind)
@@ -8815,4 +8825,9 @@ fn release_ghost_mock(
   }
   _ := foreign_call(mut l, mut f, symbol: "strata_free_last", arguments: [0])
   end_block(b: mut f.builder, end: Jump { block: exit }, next: other)
+}
+
+/// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
+fn divisor_site(function: String, node: Int) -> String {
+  f"{function} divisor {node}"
 }
