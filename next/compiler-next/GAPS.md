@@ -71,7 +71,7 @@ Open:
 2. **A trait value of a type without a tag** (a number, a text, a `Bool`, a tuple): a variable of such a type passes the check; a literal does not (`shown(thing: 4)`: "`Named` is expected, found `_`"), and no impl can be written for a tuple.
 4. **A parameter with a default that an impl adds** runs on the type; through a bound the backend refuses the program (`through#…<…>` is not well formed).
 7. **`Ord`** has no default for `gt` and `ge` (12.3 writes them from `lt` and `le`), and `Low < High` on two atoms of one sum finds no impl: the operands keep their members' types.
-8. **`derive`** is reported as not built (`derive Ord`, `derive Add for distinct type`): it needs `comptime`.
+8. **`derive`** of `Eq`, `Hash`, `Debug` and `Display` is built: it stores an impl with no methods that keeps the structural one, written back as the `derive` line. A derive of another trait (`derive Ord`, `derive Add for distinct type`) is reported as not built; derives with exceptions are not built.
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.
 10. (built) The underscore rule (5.6): a leading `_` is refused on a field, a variable, a function, a constant, a law, a test, a module and a package.
 
