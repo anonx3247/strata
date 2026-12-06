@@ -58,8 +58,14 @@ typedef struct Heap {
   int releasing_aside;
 } Heap;
 
+// Bytes the runtime keeps between calls for a task: no block, so no heap (an arena's least of all) holds them.
 typedef struct {
-  word last_error, run_output, run_errors;
+  char *bytes;
+  size_t size;
+} Kept;
+
+typedef struct {
+  Kept last_error, run_output, run_errors;
   char **run_arguments;
   size_t run_count, run_room;
   char *run_folder;
@@ -81,6 +87,7 @@ typedef struct {
   struct Memo *copy_memo;
   word copy_answer;
   int copy_frozen;
+  int copy_thaw;  // the copy under way takes a frozen region's blocks too: the value leaves its `frozen` block
   int sharing;
   struct Scope *share_scope;
 } Now;
@@ -307,6 +314,17 @@ static void print_trace(void) {
 
 static void fail(const char *message) { task_panic(message, strlen(message)); }
 
+// A division by zero: the site the division noted (a build for fuzzing notes
+// one) is printed first.
+static word noted_site;
+word strata_site_show(word site);
+static void fail_division(void) {
+  word site = noted_site;
+  noted_site = 0;
+  strata_site_show(site);
+  fail("a division by zero");
+}
+
 
 // With STRATA_ALLOCATIONS set, the bytes allocated by each calling routine are
 // counted and the largest are listed on standard error when the program ends.
@@ -380,6 +398,8 @@ static void list_sites(void) {
 #define BLOCK_LIMIT ((uint64_t)1 << 20)
 #define SIZE_MASK (((word)1 << 40) - 1)
 #define APART ((word)1 << 62)
+// A block of a frozen region (its count is IMMORTAL, as a static block's is).
+#define FROZEN ((word)1 << 61)
 #define DEPTH_SHIFT 48
 #define DEPTH_OF(header) (((header) >> DEPTH_SHIFT) & 0xFF)
 
@@ -388,6 +408,8 @@ static void list_sites(void) {
 // What the heaps that ended had, added up under `totals_lock`.
 static pthread_mutex_t totals_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t ended_live_blocks, ended_live_words, ended_allocated, ended_peak_words, ended_heap_words;
+// Frees that found their heap's tally at 0: a block tallied in another heap than the one it is in. They are reported as live blocks.
+static size_t frees_untallied;
 
 // The blocks alive and the call site that allocated each, kept only to list leaks.
 static word *leak_blocks;
@@ -447,13 +469,8 @@ static void leak_forget(word block) {
 word strata_drop(word value);
 
 static void report_memory(void) {
-  Outside *outside = now()->outside;
-  strata_drop(outside->last_error);
-  strata_drop(outside->run_output);
-  strata_drop(outside->run_errors);
-  outside->last_error = outside->run_output = outside->run_errors = 0;
   Heap *heap = &main_heap;
-  size_t live_blocks = heap->live_blocks + ended_live_blocks, live_words = heap->live_words + ended_live_words;
+  size_t live_blocks = heap->live_blocks + ended_live_blocks + frees_untallied, live_words = heap->live_words + ended_live_words;
   size_t peak_words = heap->peak_words > ended_peak_words ? heap->peak_words : ended_peak_words;
   fprintf(stderr, "memory: %zu blocks live at the end%s (%zu KB), %zu allocated, peak %zu MB in blocks, %zu MB of chunks\n", live_blocks, ended_early ? ", which an exit inside the program reached" : "", live_words >> 7, heap->allocated_blocks + ended_allocated, peak_words >> 17, (heap->heap_words + ended_heap_words) >> 17);
   if (!listing_leaks || !live_blocks) return;
@@ -567,8 +584,8 @@ static void tally(Heap *heap, size_t size, word block, void *site) {
   if (listing_leaks) leak_note(block, site);
 }
 
-// A zeroed block of `size` words with memory of its own, in the list `list`. Its count is not set.
-static word *block_apart(Links *list, size_t size) {
+// A zeroed block of `size` words with memory of its own, in the list `list` of a heap `depth` arenas deep. Its count is not set.
+static word *block_apart(Links *list, size_t size, word depth) {
   word *whole = calloc(size + 4, 8);
   if (!whole) out_of_memory();
   Links *links = (Links *)whole;
@@ -577,7 +594,7 @@ static word *block_apart(Links *list, size_t size) {
   list->before->after = links;
   list->before = links;
   word *block = whole + 4;
-  block[-2] = (word)size | APART;
+  block[-2] = (word)size | APART | (depth << DEPTH_SHIFT);
   return block;
 }
 
@@ -609,7 +626,7 @@ word strata_allocate(word words) {
     }
     block[-2] = (word)size | (heap->depth << DEPTH_SHIFT);
   } else {
-    block = block_apart(&heap->apart, size);
+    block = block_apart(&heap->apart, size, (word)heap->depth);
   }
   block[-1] = 1;
   tally(heap, size, (word)block, __builtin_return_address(0));
@@ -628,14 +645,35 @@ static void freed_block_used(word value) {
   fail("a block is used after it was freed");
 }
 
+// The heap of the running task that a block is in, by the depth its header carries: the heap the block is tallied in and whose lists its memory goes back to. NULL when that heap, an arena, has ended.
+static Heap *heap_of(word header) {
+  Heap *heap = now()->heap;
+  if ((size_t)DEPTH_OF(header) > (size_t)heap->depth) return NULL;
+  while ((size_t)heap->depth > (size_t)DEPTH_OF(header)) heap = heap->outer;
+  return heap;
+}
+
 // Gives a block's memory back. Nothing holds it.
 word strata_free(word value) {
   word *block = (word *)value;
   word header = block[-2];
   size_t size = (size_t)(header & SIZE_MASK);
-  Heap *heap = now()->heap;
-  heap->live_blocks--;
-  heap->live_words -= size + 2;
+  Heap *heap = heap_of(header);
+  if (!heap) {
+    // its arena ended with it live, and kept its memory: the totals carry it
+    pthread_mutex_lock(&totals_lock);
+    ended_live_blocks--;
+    ended_live_words -= size + 2;
+    pthread_mutex_unlock(&totals_lock);
+    if (listing_leaks) leak_forget(value);
+    return 0;
+  }
+  if (heap->live_blocks == 0) {
+    frees_untallied++;
+  } else {
+    heap->live_blocks--;
+    heap->live_words -= size + 2;
+  }
   if (listing_leaks) leak_forget(value);
   if (poisoning) {
     void **frames = calloc(FREED_FRAMES, sizeof *frames);
@@ -651,7 +689,6 @@ word strata_free(word value) {
     links->after->before = links->before;
     free(links);
   } else {
-    while (heap->depth > DEPTH_OF(header)) heap = heap->outer;
     block[0] = (word)heap->free_lists[size];
     heap->free_lists[size] = block;
   }
@@ -830,8 +867,7 @@ word strata_panic(word message) {
 
 // In a build for fuzzing, a call notes which call it is before it enters a
 // routine that checks on entry; the routine takes the note, and shows it when
-// one of those checks fails.
-static word noted_site;
+// one of those checks fails. A division notes its site the same way.
 word strata_site_note(word site) { noted_site = site; return 0; }
 word strata_site_take(void) { word site = noted_site; noted_site = 0; return site; }
 word strata_site_show(word site) {
@@ -890,7 +926,7 @@ word strata_integer_mul(word left, word right, word bits, word is_signed) {
 // Euclidean: the remainder is never negative.
 word strata_integer_div(word left, word right, word bits, word is_signed) {
   wide a = exact(left, is_signed), b = exact(right, is_signed);
-  if (b == 0) fail("a division by zero");
+  if (b == 0) fail_division();
   wide quotient = a / b, remainder = a % b;
   if (remainder < 0) quotient += b > 0 ? -1 : 1;
   return within(quotient, bits, is_signed);
@@ -898,7 +934,7 @@ word strata_integer_div(word left, word right, word bits, word is_signed) {
 
 word strata_integer_rem(word left, word right, word bits, word is_signed) {
   wide a = exact(left, is_signed), b = exact(right, is_signed);
-  if (b == 0) fail("a division by zero");
+  if (b == 0) fail_division();
   wide remainder = a % b;
   if (remainder < 0) remainder += b > 0 ? b : -b;
   return within(remainder, bits, is_signed);
@@ -998,7 +1034,18 @@ word strata_text_find(word text, word part, word from) {
 #define folder_names (now()->outside->folder_names)
 #define folder_count (now()->outside->folder_count)
 
-word strata_last_error(void) { return last_error ? held(last_error) : text_of("", 0); }
+static void keep(Kept *kept, const char *bytes, size_t size) {
+  free(kept->bytes);
+  kept->bytes = malloc(size ? size : 1);
+  if (!kept->bytes) out_of_memory();
+  memcpy(kept->bytes, bytes, size);
+  kept->size = size;
+}
+
+// A text of what was kept, made where the running task allocates now.
+static word kept_text(const Kept *kept) { return text_of(kept->bytes ? kept->bytes : "", kept->size); }
+
+word strata_last_error(void) { return kept_text(&last_error); }
 
 word strata_print_line(word text) {
   fwrite(text_bytes(text), 1, (size_t)text_length(text), stdout);
@@ -1009,8 +1056,7 @@ word strata_print_line(word text) {
 static word note_error(const char *what, const char *path) {
   char message[1024];
   int length = snprintf(message, sizeof message, "%s: %s", path, what);
-  strata_drop(last_error);
-  last_error = text_of(message, (size_t)(length < (int)sizeof message ? length : (int)sizeof message - 1));
+  keep(&last_error, message, (size_t)(length < (int)sizeof message ? length : (int)sizeof message - 1));
   return 0;
 }
 
@@ -1352,17 +1398,15 @@ word strata_run(word input) {
   free(run_folder);
   run_folder = NULL;
   if (ran.failed) return ran.failed == 3 ? -2 : -1;
-  strata_drop(run_output);
-  strata_drop(run_errors);
-  run_output = text_of(ran.output, ran.output_size);
-  run_errors = text_of(ran.errors, ran.errors_size);
+  keep(&run_output, ran.output, ran.output_size);
+  keep(&run_errors, ran.errors, ran.errors_size);
   free(ran.output);
   free(ran.errors);
   return WIFEXITED(ran.status) ? WEXITSTATUS(ran.status) : 128 + WTERMSIG(ran.status);
 }
 
-word strata_run_output(void) { return run_output ? held(run_output) : text_of("", 0); }
-word strata_run_errors(void) { return run_errors ? held(run_errors) : text_of("", 0); }
+word strata_run_output(void) { return kept_text(&run_output); }
+word strata_run_errors(void) { return kept_text(&run_errors); }
 
 /* A kept `dbg` (SPEC.md 2.8): `label = text` on the standard error. */
 word strata_debug_line(word label, word text) {
@@ -1582,7 +1626,7 @@ static void divide_magnitudes(number left, number right, uint32_t *quotient, uin
 
 // Euclidean division: left == right * quotient + remainder, 0 <= remainder < |right|.
 static word divide_numbers(number left, number right, int want_remainder) {
-  if (right.count == 0) fail("a division by zero");
+  if (right.count == 0) fail_division();
   uint32_t *quotient = scratch_limbs(left.count + 2);
   uint32_t *remainder = scratch_limbs(right.count + 2);
   divide_magnitudes(left, right, quotient, remainder);

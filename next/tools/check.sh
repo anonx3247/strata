@@ -10,7 +10,8 @@
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
 #                exit-code.txt; then run with freed blocks poisoned: the same
-#                output, and no block left at the end; an example with a
+#                output, and no block left at the end; then as it first
+#                ran, with the blocks counted: none left; an example with a
 #                proven-calls.txt is verified first, and each function
 #                the file names must be called through its entry that
 #                checks nothing
@@ -176,6 +177,15 @@ example() {
   diff -u "$folder/expected.txt" "$out/poisoned.txt" || return 1
   if ! grep -q '^memory: 0 blocks live\|^memory: .*an exit inside the program' "$out/memory.txt"; then
     echo "blocks are left when it ends: $(grep '^memory: ' "$out/memory.txt")"
+    return 1
+  fi  # and once more as a program runs, freed memory used again: a block tallied
+  # in another heap than its own, or an arena that kept its memory, is a
+  # block left
+  (cd "$folder" && STRATA_MEMORY=1 perl -e 'alarm 120; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/plain-memory.txt" 2>&1
+  grep -v '^memory: ' "$out/plain-memory.txt" > "$out/plain.txt"
+  diff -u "$folder/expected.txt" "$out/plain.txt" || return 1
+  if ! grep -q '^memory: 0 blocks live\|^memory: .*an exit inside the program' "$out/plain-memory.txt"; then
+    echo "blocks are left when it ends, with freed memory used again: $(grep '^memory: ' "$out/plain-memory.txt")"
     return 1
   fi
 }

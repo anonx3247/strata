@@ -233,11 +233,11 @@ type Variable =
 /// The blocks a `continue` and a `break` of a loop go to.
 type Loop = { continue_to: Int, break_to: Int, regions: Int }
 
-/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began; `first` is the first slot its body made: each slot from it on is emptied before the arena's memory goes), a frozen region is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
+/// A block of a routine that the code leaves by its end, a `return`, a `break` or a `continue`: a scope waits for its tasks, an arena copies out what leaves it and the outer variables its body gave another value (`changed` are the outer variables it names that can be given one, `saved` the slots that hold what each held when the arena began; `first` is the first slot its body made: each slot from it on is emptied before the arena's memory goes), a frozen region copies out the same and is freed. `slot` holds the runtime's handle; a scope's `bound` is how many variables its routine had bound by patterns when it began.
 type Region =
   | ScopeRegion { slot: Int, bound: Int }
   | ArenaRegion { slot: Int, changed: []Int, saved: []Int, first: Int }
-  | FrozenRegion { slot: Int }
+  | FrozenRegion { slot: Int, changed: []Int, saved: []Int, first: Int }
 
 /// A routine being lowered: its builder, its variables by the node that binds each and the kind of each one's value, the loops around the code, the slot `it` reads (-1 with none) and the kind of its value, and where a `return` leaves its value and goes.
 type Frame = {
@@ -1002,6 +1002,15 @@ fn lower_hash_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
+  if hashed_by_runtime(
+    l,
+    type_: without_names(index: l.index, type_: subject),
+  ) {
+    hashed := hash_value(mut l, mut f, given: subject, value: 0)
+    finish_frame(mut l, mut f, value: hashed)
+    return_frame(mut l, mut f)
+    return
+  }
   seed := constant(b: mut f.builder, value: 7)
   total := kept(mut f, value: seed)
   if is_core(l, type_: subject, module: "collections", name: "List") {
@@ -2183,6 +2192,16 @@ fn method_target(
       ),
     }
   }
+  if name == "hash" && !(subject.form is Hole) {
+    return RoutineTarget {
+      name: request_generated(
+        mut l,
+        stem: "strata$hash",
+        subject,
+        kind: HashInstance { subject },
+      ),
+    }
+  }
   if name == "debug" && !(subject.form is Hole) {
     // a type with no `Debug` of its own is shown by its `Display` when it has one (numbers, `Bool`), else by its structure, its parts by their `Debug`
     match core_key(index: l.index, module: "text", name: "Display") {
@@ -3171,25 +3190,8 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
         arguments: [],
       )
       slot := kept(mut f, value: made)
-      mut used: []Int = []
-      collect_locals(node: ExpressionNode(body), found: mut used)
-      mut changed: []Int = []
-      for binder in used {
-        if f.variables.contains(binder) && f.changeable.contains(binder) {
-          mut changed.push(binder)
-        }
-      }
-      // the arena holds each once more while it runs (SPEC.md 10.3): no change of one is in place, so a variable that still holds the same word at the arena's end was not changed, and is not copied out
-      mut saved: []Int = []
-      for binder in changed {
-        before := match f.variables.get(binder) {
-          Some(variable) => read_variable(mut f, variable),
-          None => constant(b: mut f.builder, value: 0),
-        }
-        kind_before := f.kinds.get(binder) or Plain
-        set_kind(b: mut f.builder, value: before, kind: kind_before)
-        mut saved.push(kept(mut f, value: before))
-      }
+      changed := changeable_in(f, body)
+      saved := held_once_more(mut f, changed)
       first := f.builder.slots
       mut f.regions.push(ArenaRegion { slot, changed, saved, first })
       value := lower_expression(mut l, mut f, expression: body)
@@ -3214,6 +3216,7 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
         arguments: [given, routine],
       )
       slot := kept(mut f, value: made)
+      first := f.builder.slots
       shared := foreign_call(
         mut l,
         mut f,
@@ -3225,14 +3228,16 @@ fn lower_form(mut l: Lowering, mut f: Frame, expression: Expression) -> Int {
       start := l.next
       skip(mut l, node: PatternNode(binding))
       bind_pattern(mut l, mut f, slot: bound, pattern: binding, start)
-      mut f.regions.push(FrozenRegion { slot })
+      changed := changeable_in(f, body)
+      saved := held_once_more(mut f, changed)
+      mut f.regions.push(FrozenRegion { slot, changed, saved, first })
       result := lower_expression(mut l, mut f, expression: body)
       _ := mut f.regions.pop()
       whole := kind_read(mut l, type_: expression.type_)
       leave_region(
         mut l,
         mut f,
-        region: FrozenRegion { slot },
+        region: FrozenRegion { slot, changed, saved, first },
         value: result,
         kind: whole,
       )
@@ -3358,6 +3363,7 @@ fn lower_global(
         home,
       ),
       TypeEntry { .. } => constant(b: mut f.builder, value: 0),
+      MemberEntry { .. } => member_value(mut l, mut f, expression, key),
       _ => {
         name := name_of(index: l.index, key)
         report(mut l, message: f"`{name}` used as a value")
@@ -3792,147 +3798,30 @@ fn leave_region(
       )
       value
     },
-    FrozenRegion { slot } => {
-      set_kind(b: mut f.builder, value, kind)
-      out := kept(mut f, value)
-      next := new_block(mut f.builder)
-      end_block(b: mut f.builder, end: Jump { block: next }, next)
-      region_ := read_slot(mut f, slot)
-      _ := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_frozen_end",
-        arguments: [region_],
-      )
-      read_slot(mut f, slot: out)
-    },
-    ArenaRegion { slot, changed, saved, first } => {
-      made_until := f.builder.slots
-      arena_handle := read_slot(mut f, slot)
-      routine := copy_address(mut l, mut f, kind)
-      copied := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_arena_copy",
-        arguments: [arena_handle, value, routine],
-      )
-      taken := word(b: mut f.builder, operation: Take { value: copied })
-      set_kind(b: mut f.builder, value: taken, kind)
-      out := kept(mut f, value: taken)
-      mut position := 0
-      for binder in changed {
-        kind_ := f.kinds.get(binder) or Plain
-        before_slot := saved.get(position) or -1
-        position += 1
-        if kind_ is Counted && before_slot >= 0 {
-          current := match f.variables.get(binder) {
-            Some(variable) => read_variable(mut f, variable),
-            None => constant(b: mut f.builder, value: 0),
-          }
-          before := read_slot(mut f, slot: before_slot)
-          same := emit(
-            b: mut f.builder,
-            gives: Bit,
-            operation: Compare {
-              comparison: Equal,
-              left: current,
-              right: before,
-            },
-          )
-          given_another := new_block(mut f.builder)
-          kept_as_it_was := new_block(mut f.builder)
-          end_block(
-            b: mut f.builder,
-            end: Branch {
-              condition: same,
-              then: kept_as_it_was,
-              otherwise: given_another,
-            },
-            next: given_another,
-          )
-          arena_again := read_slot(mut f, slot)
-          zero := constant(b: mut f.builder, value: 0)
-          own := copy_address(mut l, mut f, kind: kind_)
-          match f.variables.get(binder) {
-            Some(variable) => match variable {
-              SlotVariable { slot: place } => {
-                former := word(
-                  b: mut f.builder,
-                  operation: SwapSlot { slot: place, value: zero },
-                )
-                set_kind(b: mut f.builder, value: former, kind: kind_)
-                moved := foreign_call(
-                  mut l,
-                  mut f,
-                  symbol: "strata_arena_copy",
-                  arguments: [arena_again, former, own],
-                )
-                outside := word(
-                  b: mut f.builder,
-                  operation: Take { value: moved },
-                )
-                set_kind(b: mut f.builder, value: outside, kind: kind_)
-                effect(
-                  b: mut f.builder,
-                  operation: WriteSlot { slot: place, value: outside },
-                )
-              },
-              AddressVariable { slot: place } => {
-                address := word(
-                  b: mut f.builder,
-                  operation: ReadSlot { slot: place },
-                )
-                former := word(
-                  b: mut f.builder,
-                  operation: Replace { address, offset: 0, value: zero },
-                )
-                set_kind(b: mut f.builder, value: former, kind: kind_)
-                moved := foreign_call(
-                  mut l,
-                  mut f,
-                  symbol: "strata_arena_copy",
-                  arguments: [arena_again, former, own],
-                )
-                outside := word(
-                  b: mut f.builder,
-                  operation: Take { value: moved },
-                )
-                set_kind(b: mut f.builder, value: outside, kind: kind_)
-                effect(
-                  b: mut f.builder,
-                  operation: Store { address, offset: 0, value: outside },
-                )
-              },
-            },
-            None => {},
-          }
-          end_block(
-            b: mut f.builder,
-            end: Jump { block: kept_as_it_was },
-            next: kept_as_it_was,
-          )
-        }
-      }
-      mut made := first
-      while made < made_until {
-        nothing := constant(b: mut f.builder, value: 0)
-        _ := word(
-          b: mut f.builder,
-          operation: SwapSlot { slot: made, value: nothing },
-        )
-        made += 1
-      }
-      next := new_block(mut f.builder)
-      end_block(b: mut f.builder, end: Jump { block: next }, next)
-      again := read_slot(mut f, slot)
-      _ := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_arena_end",
-        arguments: [again],
-      )
-      read_slot(mut f, slot: out)
-    },
+    ArenaRegion { slot, changed, saved, first } => leave_copying(
+      mut l,
+      mut f,
+      slot,
+      changed,
+      saved,
+      first,
+      value,
+      kind,
+      copy: "strata_arena_copy",
+      end: "strata_arena_end",
+    ),
+    FrozenRegion { slot, changed, saved, first } => leave_copying(
+      mut l,
+      mut f,
+      slot,
+      changed,
+      saved,
+      first,
+      value,
+      kind,
+      copy: "strata_frozen_copy",
+      end: "strata_frozen_end",
+    ),
   }
 }
 
@@ -4903,6 +4792,16 @@ fn lower_call(
             None => {},
           }
           values := lower_arguments(mut l, mut f, arguments)
+          if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
+            noted := divisor_site(function: l.function, node: l.next)
+            site := text_address(mut l, mut f, text: noted)
+            _ := foreign_call(
+              mut l,
+              mut f,
+              symbol: "strata_site_note",
+              arguments: [site],
+            )
+          }
           if name == "copy_routine_of" {
             kind := kind_of(mut l, given: subject)
             copy_address(mut l, mut f, kind)
@@ -5625,14 +5524,17 @@ fn lower_pattern(
         RecordType { fields, .. } => match inner.form {
           RecordPattern { fields: wanted_fields, .. } => {
             mut declared: []Id = []
+            mut types: []Expression = []
             for field in fields {
               mut declared.push(field.id)
+              mut types.push(field.type_)
             }
             lower_field_patterns(
               mut l,
               mut f,
               slot,
               declared,
+              types,
               fields: wanted_fields,
               fail,
             )
@@ -5646,6 +5548,7 @@ fn lower_pattern(
               mut l,
               mut f,
               slot,
+              types: elements,
               elements: wanted_elements,
               fail,
             )
@@ -5665,6 +5568,7 @@ fn lower_pattern(
     },
     RecordPattern { fields, .. } => {
       mut declared: []Id = []
+      mut types: []Expression = []
       match record_fields(
         index: l.index,
         source: l.source,
@@ -5673,6 +5577,7 @@ fn lower_pattern(
         Some(found) => {
           for field in found {
             mut declared.push(field.id)
+            mut types.push(field.declared)
           }
         },
         None => report(
@@ -5680,11 +5585,15 @@ fn lower_pattern(
           message: "a record pattern whose type is not a record",
         ),
       }
-      lower_field_patterns(mut l, mut f, slot, declared, fields, fail)
+      lower_field_patterns(mut l, mut f, slot, declared, types, fields, fail)
       _ := take(mut l)
     },
     TuplePattern { elements } => {
-      lower_element_patterns(mut l, mut f, slot, elements, fail)
+      types := match concrete(l, type_: pattern.type_).form {
+        TupleType { elements: declared } => declared,
+        _ => [],
+      }
+      lower_element_patterns(mut l, mut f, slot, types, elements, fail)
       _ := take(mut l)
     },
     TypeTest { tested, binding } => {
@@ -5858,11 +5767,13 @@ fn lower_inner_pattern(
   lower_pattern(mut l, mut f, slot: slot_, pattern: inner, fail)
 }
 
+/// Matches the fields a record pattern names: each word loaded is of its field's declared type, `types`, in the order of `declared`, whatever narrower type its pattern tests for.
 fn lower_field_patterns(
   mut l: Lowering,
   mut f: Frame,
   slot: Int,
   declared: []Id,
+  types: []Expression,
   fields: []FieldPattern,
   fail: Int,
 ) {
@@ -5886,16 +5797,22 @@ fn lower_field_patterns(
       b: mut f.builder,
       operation: Load { address: subject, offset },
     )
-    held := typed_read(mut l, mut f, value: loaded, type_: field.pattern.type_)
+    field_type := match types.get(offset - 1) {
+      Some(declared_type) => Some(declared_type),
+      None => field.pattern.type_,
+    }
+    held := typed_read(mut l, mut f, value: loaded, type_: field_type)
     slot_ := kept(mut f, value: held)
     lower_pattern(mut l, mut f, slot: slot_, pattern: field.pattern, fail)
   }
 }
 
+/// Matches a tuple pattern's elements: each word loaded is of the tuple's element type, `types`, whatever narrower type its pattern tests for.
 fn lower_element_patterns(
   mut l: Lowering,
   mut f: Frame,
   slot: Int,
+  types: []Expression,
   elements: []Pattern,
   fail: Int,
 ) {
@@ -5906,7 +5823,11 @@ fn lower_element_patterns(
       b: mut f.builder,
       operation: Load { address: subject, offset },
     )
-    held := typed_read(mut l, mut f, value: loaded, type_: element.type_)
+    element_type := match types.get(offset - 1) {
+      Some(declared_type) => Some(declared_type),
+      None => element.type_,
+    }
+    held := typed_read(mut l, mut f, value: loaded, type_: element_type)
     slot_ := kept(mut f, value: held)
     lower_pattern(mut l, mut f, slot: slot_, pattern: element, fail)
     offset += 1
@@ -8671,4 +8592,276 @@ fn test_capability(mut l: Lowering, mut f: Frame, type_: Expression) -> Int {
     }
   }
   constant(b: mut f.builder, value: mock_tag())
+}
+
+/// Whether the runtime hashes a type's values with no routine of their own: a text, a machine integer, an `Int`.
+fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
+  is_core(l, type_, module: "text", name: "String")
+    || is_core(l, type_, module: "numbers", name: "Int")
+    || match head_key(type_) {
+      Some(key) => key.module.package == "core"
+        && integer_kind(name_of(index: l.index, key)) is Some,
+      None => false,
+    }
+}
+
+/// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
+fn divisor_site(function: String, node: Int) -> String {
+  f"{function} divisor {node}"
+}
+
+/// A member of a sum used as a function (`xs.map(Some)`, SPEC.md 6.8): a
+/// closure over a routine built here that takes the closure's block and the
+/// payload and gives the member, as `payload -> Member(payload)` would; the
+/// stored tree holds no lambda.
+fn member_value(
+  mut l: Lowering,
+  mut f: Frame,
+  expression: Expression,
+  key: Key,
+) -> Int {
+  match concrete(l, type_: expression.type_).form {
+    FunctionType { parameters, result } => {
+      if parameters.len() == 0 {
+        report(mut l, message: "a member used as a function with no payload")
+        return constant(b: mut f.builder, value: 0)
+      }
+      mut l.lambdas += 1
+      name := f"{l.instance}$member{l.lambdas}"
+      mut inner := new_frame(name, parameters: parameters.len() + 1)
+      set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
+      mut inner.builder.result_kind = kind_read(mut l, type_: result)
+      mut position := 0
+      for parameter in parameters {
+        kind := kind_read(mut l, type_: parameter.type_)
+        set_kind(b: mut inner.builder, value: position + 1, kind)
+        slot := kept(f: mut inner, value: position + 1)
+        mut inner.variables.insert(key: position, value: SlotVariable { slot })
+        mut inner.kinds.insert(key: position, value: kind)
+        position += 1
+      }
+      whole := payload_type(
+        index: l.index,
+        type_: concrete(l, type_: result),
+        key,
+      )
+      payload := match whole {
+        Some(found) => match found.form {
+          RecordType { fields, .. } => {
+            mut values: []FieldValue = []
+            mut index := 0
+            for field in fields {
+              mut at := index
+              mut place := 0
+              for parameter in parameters {
+                if parameter.id == Some(field.id) {
+                  at = place
+                }
+                place += 1
+              }
+              mut values.push(
+                FieldValue {
+                  field: Key { module: key.module, id: field.id },
+                  value: Expression {
+                    type_: field.type_,
+                    form: Local { binder: at },
+                  },
+                },
+              )
+              index += 1
+            }
+            Expression {
+              type_: found,
+              form: RecordLiteral { base: None, fields: values },
+            }
+          },
+          _ => Expression {
+            type_: parameters[0].type_,
+            form: Local { binder: 0 },
+          },
+        },
+        None => Expression {
+          type_: parameters[0].type_,
+          form: Local { binder: 0 },
+        },
+      }
+      member := Expression {
+        type_: result,
+        form: Construct { named: key, value: payload },
+      }
+      next := l.next
+      built := lower_construct(
+        mut l,
+        f: mut inner,
+        expression: member,
+        named: key,
+        value: payload,
+      )
+      mut l.next = next
+      finish_frame(mut l, f: mut inner, value: built)
+      return_frame(mut l, f: mut inner)
+      address := word(
+        b: mut f.builder,
+        operation: FunctionAddress { function: name },
+      )
+      none := constant(b: mut f.builder, value: 0)
+      make_block(mut l, mut f, tag: 0, values: [address, none, none])
+    },
+    _ => {
+      name := name_of(index: l.index, key)
+      report(mut l, message: f"`{name}` used as a value that is not a function")
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+}
+
+/// The code that leaves an arena or a frozen region with a value of a kind; the value outside it. The value is copied out by the runtime's `copy`, then each outer variable the body gave another value; each slot the body made is emptied; `end` frees the region.
+fn leave_copying(
+  mut l: Lowering,
+  mut f: Frame,
+  slot: Int,
+  changed, saved: []Int,
+  first, value: Int,
+  kind: Kind,
+  copy, end: String,
+) -> Int {
+  made_until := f.builder.slots
+  arena_handle := read_slot(mut f, slot)
+  routine := copy_address(mut l, mut f, kind)
+  copied := foreign_call(
+    mut l,
+    mut f,
+    symbol: copy,
+    arguments: [arena_handle, value, routine],
+  )
+  taken := word(b: mut f.builder, operation: Take { value: copied })
+  set_kind(b: mut f.builder, value: taken, kind)
+  out := kept(mut f, value: taken)
+  mut position := 0
+  for binder in changed {
+    kind_ := f.kinds.get(binder) or Plain
+    before_slot := saved.get(position) or -1
+    position += 1
+    if kind_ is Counted && before_slot >= 0 {
+      current := match f.variables.get(binder) {
+        Some(variable) => read_variable(mut f, variable),
+        None => constant(b: mut f.builder, value: 0),
+      }
+      before := read_slot(mut f, slot: before_slot)
+      same := emit(
+        b: mut f.builder,
+        gives: Bit,
+        operation: Compare { comparison: Equal, left: current, right: before },
+      )
+      given_another := new_block(mut f.builder)
+      kept_as_it_was := new_block(mut f.builder)
+      end_block(
+        b: mut f.builder,
+        end: Branch {
+          condition: same,
+          then: kept_as_it_was,
+          otherwise: given_another,
+        },
+        next: given_another,
+      )
+      arena_again := read_slot(mut f, slot)
+      zero := constant(b: mut f.builder, value: 0)
+      own := copy_address(mut l, mut f, kind: kind_)
+      match f.variables.get(binder) {
+        Some(variable) => match variable {
+          SlotVariable { slot: place } => {
+            former := word(
+              b: mut f.builder,
+              operation: SwapSlot { slot: place, value: zero },
+            )
+            set_kind(b: mut f.builder, value: former, kind: kind_)
+            moved := foreign_call(
+              mut l,
+              mut f,
+              symbol: copy,
+              arguments: [arena_again, former, own],
+            )
+            outside := word(b: mut f.builder, operation: Take { value: moved })
+            set_kind(b: mut f.builder, value: outside, kind: kind_)
+            effect(
+              b: mut f.builder,
+              operation: WriteSlot { slot: place, value: outside },
+            )
+          },
+          AddressVariable { slot: place } => {
+            address := word(
+              b: mut f.builder,
+              operation: ReadSlot { slot: place },
+            )
+            former := word(
+              b: mut f.builder,
+              operation: Replace { address, offset: 0, value: zero },
+            )
+            set_kind(b: mut f.builder, value: former, kind: kind_)
+            moved := foreign_call(
+              mut l,
+              mut f,
+              symbol: copy,
+              arguments: [arena_again, former, own],
+            )
+            outside := word(b: mut f.builder, operation: Take { value: moved })
+            set_kind(b: mut f.builder, value: outside, kind: kind_)
+            effect(
+              b: mut f.builder,
+              operation: Store { address, offset: 0, value: outside },
+            )
+          },
+        },
+        None => {},
+      }
+      end_block(
+        b: mut f.builder,
+        end: Jump { block: kept_as_it_was },
+        next: kept_as_it_was,
+      )
+    }
+  }
+  mut made := first
+  while made < made_until {
+    nothing := constant(b: mut f.builder, value: 0)
+    _ := word(
+      b: mut f.builder,
+      operation: SwapSlot { slot: made, value: nothing },
+    )
+    made += 1
+  }
+  next := new_block(mut f.builder)
+  end_block(b: mut f.builder, end: Jump { block: next }, next)
+  again := read_slot(mut f, slot)
+  _ := foreign_call(mut l, mut f, symbol: end, arguments: [again])
+  read_slot(mut f, slot: out)
+}
+
+/// The variables a region's body names that were bound before it and can be given another value.
+fn changeable_in(f: Frame, body: Expression) -> []Int {
+  mut used: []Int = []
+  collect_locals(node: ExpressionNode(body), found: mut used)
+  mut changed: []Int = []
+  for binder in used {
+    if f.variables.contains(binder) && f.changeable.contains(binder) {
+      mut changed.push(binder)
+    }
+  }
+  changed
+}
+
+/// A slot for each of the variables with what it holds now, held once more: no change of one is in place while the region is open, and one that holds the same word at the region's end was not changed.
+fn held_once_more(mut f: Frame, changed: []Int) -> []Int {
+  // the arena holds each once more while it runs (SPEC.md 10.3): no change of one is in place, so a variable that still holds the same word at the arena's end was not changed, and is not copied out
+  mut saved: []Int = []
+  for binder in changed {
+    before := match f.variables.get(binder) {
+      Some(variable) => read_variable(mut f, variable),
+      None => constant(b: mut f.builder, value: 0),
+    }
+    kind_before := f.kinds.get(binder) or Plain
+    set_kind(b: mut f.builder, value: before, kind: kind_before)
+    mut saved.push(kept(mut f, value: before))
+  }
+  saved
 }
