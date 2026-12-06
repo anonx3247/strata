@@ -137,6 +137,7 @@ use obligations.{
   PanicUnreachable,
   Terminates,
   RequiresCanBeMet,
+  EnsuresSaysSomething,
 }
 use logic_sorts.{
   Logic,
@@ -162,10 +163,12 @@ pub type Placed = {
 pub type Walk = {
   pub logic: Logic,
   pub places: Dict[String, Placed],
+  /// Every top-level definition, by its key's text.
+  pub tops: Dict[String, Placed],
   pub stated: []Stated,
   pub interface_hashes: Dict[String, String],
   pub code_hashes: Dict[String, String],
-  /// What the definition being walked read of others, each with its hash: `contract:KEY`, `body:KEY`, `type:KEY`.
+  /// What the definition being walked read of others, each with its hash: `contract:KEY`, `body:KEY`, `type:KEY`, and `definition:KEY` for what the kernel read.
   pub depends: Dict[String, String],
   /// The code hash and the stamp of the definition walked last.
   pub code: String,
@@ -237,10 +240,15 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
   yes := boolean(mut terms, value: true)
   no := boolean(mut terms, value: false)
   mut places: Dict[String, Placed] = Dict {}
+  mut tops: Dict[String, Placed] = Dict {}
   for package in packages {
     for item in package.modules {
       for top in item.module.definitions {
         place_functions(mut places, module: item.path, top)
+        mut tops.insert(
+          key: key_text(Key { module: item.path, id: top.id }),
+          value: Placed { module: item.path, top, function: top, start: 0 },
+        )
       }
     }
   }
@@ -262,6 +270,7 @@ pub fn start_walk(packages: []Package, hashing: Bool) -> Walk {
       touched: Dict {},
     },
     places,
+    tops,
     stated: [],
     interface_hashes: Dict {},
     code_hashes: Dict {},
@@ -920,7 +929,7 @@ pub fn code_hash_of(mut walk: Walk, placed: Placed) -> String {
   hashes_of(mut walk, module: placed.module, top: placed.top).1
 }
 
-/// The hash a thing a proof read has now: a callee's interface hash for `contract:KEY`, its code hash for `body:KEY`, a type definition's code hash for `type:KEY`. A text no hash equals when the thing is gone.
+/// The hash a thing a proof read has now: a callee's interface hash for `contract:KEY`, its code hash for `body:KEY`, a type definition's code hash for `type:KEY`, a top-level definition's code hash for `definition:KEY`. A text no hash equals when the thing is gone.
 pub fn current_hash(mut walk: Walk, origin: String) -> String {
   if origin.starts_with("contract:") {
     match walk.places.get(origin.slice(from: 9, to: origin.byte_len())) {
@@ -950,6 +959,15 @@ pub fn current_hash(mut walk: Walk, origin: String) -> String {
         top: definition,
       ).1,
       _ => "gone",
+    }
+  } else if origin.starts_with("definition:") {
+    match walk.tops.get(origin.slice(from: 11, to: origin.byte_len())) {
+      Some(placed) => hashes_of(
+        mut walk,
+        module: placed.module,
+        top: placed.top,
+      ).1,
+      None => "gone",
     }
   } else {
     "gone"
@@ -4260,6 +4278,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
     }
     place += 1
   }
+  state_ensures_say_something(mut walk, typed: frame)
   place = 0
   for contract in signature.contracts {
     match contract.form {
@@ -4526,4 +4545,80 @@ fn is_to_int(walk: Walk, target: Target) -> Bool {
 /// Where a function's body starts among its top's nodes.
 pub fn body_start(_placed: Placed) -> Int {
   layout_of(_placed).body
+}
+
+/// The vacuity check of each `ensures` (SPEC.md 8.1): its goal is the `ensures` of any result of the result's type, and of any value of its type for each `mut` parameter afterwards, under the types of the parameters alone. `typed` is the function's frame before its `requires` are taken.
+fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
+  own := typed.own or return
+  signature := signature_of(own.function) or return
+  layout := layout_of(own)
+  mut place := 0
+  for contract in signature.contracts {
+    match contract.form {
+      Ensures { condition } => if place < layout.contracts.len() {
+        mut alone := Frame { ...typed, emit: false }
+        mut at := 0
+        for parameter in signature.parameters {
+          if parameter.mode == Mutable && at < layout.parameters.len() {
+            declared := own_type(placed: own, type_: parameter.type_)
+            sort := sort_of(logic: mut walk.logic, type_: declared)
+            after := fresh(
+              mut walk,
+              frame: typed,
+              node: layout.parameters[at],
+              role: "any value afterwards",
+              sort,
+            )
+            take_type_facts(
+              mut walk,
+              frame: mut alone,
+              type_: declared,
+              start: -1,
+              value: after,
+            )
+            mut alone.env.insert(key: layout.parameters[at], value: after)
+          }
+          at += 1
+        }
+        match signature.result {
+          Some(result_type) => {
+            declared := own_type(placed: own, type_: result_type)
+            sort := sort_of(logic: mut walk.logic, type_: declared)
+            result := fresh(
+              mut walk,
+              frame: typed,
+              node: layout.result,
+              role: "any result",
+              sort,
+            )
+            take_type_facts(
+              mut walk,
+              frame: mut alone,
+              type_: declared,
+              start: -1,
+              value: result,
+            )
+            mut alone.subject = result
+          },
+          None => (),
+        }
+        goal := eval(
+          mut walk,
+          frame: mut alone,
+          expression: condition,
+          start: layout.contracts[place],
+        )
+        oblige(
+          mut walk,
+          frame: Frame { ...alone, emit: true },
+          kind: EnsuresSaysSomething,
+          node: node_at(expression: condition, start: layout.contracts[place]),
+          goal,
+          blocked: None,
+        )
+      },
+      _ => (),
+    }
+    place += 1
+  }
 }

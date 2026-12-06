@@ -152,3 +152,40 @@ law once_is_same[T: Twice](_value: T)
 law up_twice(_value: Step)
   holds _value.again().again() == _value
   by once_is_same(_value)
+
+/// A record whose `==` is its own: any two are equal.
+type Loose = { tag: Int }
+
+impl Eq for Loose {
+  fn eq(self, other: Loose) -> Bool {
+    true
+  }
+}
+
+fn agree(a, b: Loose) -> Bool {
+  a == b
+}
+
+/// False: `==` on `Loose` says nothing of the tags.
+law loose_equal_tags(a, b: Loose)
+  requires a == b
+  holds a.tag == b.tag
+  by simplify
+
+/// False, through `==` as a value: the structural equality is not `Loose`'s.
+law loose_agree_tags(a, b: Loose)
+  requires agree(a, b)
+  holds a.tag == b.tag
+  by simplify
+
+/// False at run time: a float that is no number differs from itself.
+law float_equals_itself(x: f64)
+  holds x == x
+  by compute
+
+type Reading = { value: f64 }
+
+/// False at run time, for a record holding a float.
+law reading_equals_itself(reading: Reading)
+  holds reading == reading
+  by compute

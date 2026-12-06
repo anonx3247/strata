@@ -84,6 +84,19 @@ invariants() {
   run 3000 300 "$next" verify "$out/loops" --core "$core" --std "$std" --require proven > "$out/verified.txt" 2>&1 || { tail -5 "$out/verified.txt"; return 1; }
 }
 
+# `next fix` on a copy of the constructors example: what it prints, the
+# files it leaves and what the program then prints are expected.txt.
+constructors() {
+  local out="$root/next/target/fix-constructors"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fix/constructors" "$out/c" || return 1
+  {
+    run 3000 300 "$next" fix "$out/c" --core "$core" --std "$std" 2>&1 | sed "s|$out/||"
+    cat "$out/c/main.st" "$out/c/shapes.st"
+    run 3000 300 "$next" run "$out/c" --core "$core" --std "$std" --runtime "$runtime" 2>&1
+  } > "$out/fixed.txt"
+  diff -u "$root/next/examples/fix/constructors/expected.txt" "$out/fixed.txt"
+}
+
 # `next verify` on a copy of the fuzz example: its lines, the traces of the
 # failed cases left out, are those of expected.txt (a failed check refuted, a
 # case stopped at its one second), and it exits with 1.
@@ -362,7 +375,8 @@ for part in $parts; do
         esac
       done ;;
     invariants)
-      step "fix --invariants" invariants ;;
+      step "fix --invariants" invariants
+      step "fix writes constructors as literals" constructors ;;
     fuzz)
       step "fuzz" fuzzed ;;
     verdicts)
