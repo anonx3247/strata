@@ -3080,24 +3080,69 @@ fn member_value(
 ) -> Int {
   match concrete(l, type_: expression.type_).form {
     FunctionType { parameters, result } => {
-      given := match parameters.get(0) {
-        Some(parameter) => parameter.type_,
-        None => {
-          report(mut l, message: "a member used as a function with no payload")
-          return constant(b: mut f.builder, value: 0)
-        },
+      if parameters.len() == 0 {
+        report(mut l, message: "a member used as a function with no payload")
+        return constant(b: mut f.builder, value: 0)
       }
       mut l.lambdas += 1
       name := f"{l.instance}$member{l.lambdas}"
-      mut inner := new_frame(name, parameters: 2)
+      mut inner := new_frame(name, parameters: parameters.len() + 1)
       set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
       mut inner.builder.result_kind = kind_read(mut l, type_: result)
-      kind := kind_read(mut l, type_: given)
-      set_kind(b: mut inner.builder, value: 1, kind)
-      slot := kept(f: mut inner, value: 1)
-      mut inner.variables.insert(key: 0, value: SlotVariable { slot })
-      mut inner.kinds.insert(key: 0, value: kind)
-      payload := Expression { type_: given, form: Local { binder: 0 } }
+      mut position := 0
+      for parameter in parameters {
+        kind := kind_read(mut l, type_: parameter.type_)
+        set_kind(b: mut inner.builder, value: position + 1, kind)
+        slot := kept(f: mut inner, value: position + 1)
+        mut inner.variables.insert(key: position, value: SlotVariable { slot })
+        mut inner.kinds.insert(key: position, value: kind)
+        position += 1
+      }
+      whole := payload_type(
+        index: l.index,
+        type_: concrete(l, type_: result),
+        key,
+      )
+      payload := match whole {
+        Some(found) => match found.form {
+          RecordType { fields, .. } => {
+            mut values: []FieldValue = []
+            mut index := 0
+            for field in fields {
+              mut at := index
+              mut place := 0
+              for parameter in parameters {
+                if parameter.id == Some(field.id) {
+                  at = place
+                }
+                place += 1
+              }
+              mut values.push(
+                FieldValue {
+                  field: Key { module: key.module, id: field.id },
+                  value: Expression {
+                    type_: field.type_,
+                    form: Local { binder: at },
+                  },
+                },
+              )
+              index += 1
+            }
+            Expression {
+              type_: found,
+              form: RecordLiteral { base: None, fields: values },
+            }
+          },
+          _ => Expression {
+            type_: parameters[0].type_,
+            form: Local { binder: 0 },
+          },
+        },
+        None => Expression {
+          type_: parameters[0].type_,
+          form: Local { binder: 0 },
+        },
+      }
       member := Expression {
         type_: result,
         form: Construct { named: key, value: payload },

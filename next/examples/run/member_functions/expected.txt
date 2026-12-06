@@ -4,4 +4,8 @@ square 2
 square 3
 named a
 named b
+circle 1
+circle 2
+circle 3
+box 2 3
 2
