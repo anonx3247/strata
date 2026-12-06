@@ -542,6 +542,7 @@ pub fn require_upper_camel(
   position: Int,
   what, name: String,
 ) {
+  require_not_built_in(mut state, position, what, name)
   if !is_upper_camel(name)
     && !(state.module_scope.path.package == "core" && is_snake_case(name)) {
     report(
@@ -550,6 +551,69 @@ pub fn require_upper_camel(
       message: f"{what} is named in UpperCamel: `{to_upper_camel(name)}`",
     )
   }
+}
+
+/// Reports a binder or definition outside core that takes the name of a
+/// built-in type or of one of core's collections (SPEC.md 1.3).
+pub fn require_not_built_in(
+  mut state: State,
+  position: Int,
+  what, name: String,
+) {
+  if state.module_scope.path.package != "core" && is_built_in_type_name(name) {
+    report(
+      mut state,
+      position,
+      message: f"{what} can't be named `{name}`: it is the name of a built-in type, which no binder or definition takes",
+    )
+  }
+}
+
+/// The names of SPEC.md 1.3's built-in types and core's collections:
+/// `Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`,
+/// `Option`, `Result`, `s1` to `s128`, `u1` to `u128`, `f16`, `f32`, `f64`,
+/// `bf16`.
+pub fn is_built_in_type_name(_name: String) -> Bool {
+  if [
+    "Int",
+    "Natural",
+    "Real",
+    "Bool",
+    "String",
+    "List",
+    "Dict",
+    "Set",
+    "Option",
+    "Result",
+    "f16",
+    "f32",
+    "f64",
+    "bf16",
+  ].contains(_name) {
+    return true
+  }
+  length := _name.byte_len()
+  if length < 2 || length > 4 {
+    return false
+  }
+  first := Int(_name.byte_at(0))
+  if first != 115 && first != 117 {
+    return false
+  }
+  if Int(_name.byte_at(1)) == 48 {
+    return false
+  }
+  mut width := 0
+  mut index := 1
+  while index < length {
+    digit := Int(_name.byte_at(index)) - 48
+    if digit < 0 || digit > 9 {
+      return false
+    }
+    width = width * 10 + digit
+    index += 1
+  }
+  width >= 1 && width <= 128
 }
 
 /// SPEC.md 5.6: `[A-Z][A-Za-z0-9]*`.
@@ -601,6 +665,7 @@ pub fn to_upper_camel(_name: String) -> String {
 /// Reports a function, method, parameter, field or test whose name isn't in
 /// `snake_case`.
 pub fn require_snake_case(mut state: State, position: Int, what, name: String) {
+  require_not_built_in(mut state, position, what, name)
   if !is_snake_case(name) {
     report(
       mut state,
