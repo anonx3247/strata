@@ -1,6 +1,6 @@
 //! Rewriting a goal with equalities: full reduction, matching a law's left side inside a statement, and the proof term of each rewrite, built on the equality recursor. Untrusted: `kernel_core` checks the terms it builds.
 
-use kernel_core.{
+use verification.kernel.core.{
   Term,
   Variable,
   Pi,
@@ -26,7 +26,7 @@ use kernel_core.{
   equal,
   default_fuel,
 }
-use kernel_names.{Library, ProofError, Goal, failed, refused_goal}
+use verification.kernel.names.{Library, ProofError, Goal, failed, refused_goal}
 
 /// One rewrite of a statement: `left == right` at `carrier`, proven by `equation`, and the statement with `left` replaced by the variable 0.
 pub type Rewrite = {

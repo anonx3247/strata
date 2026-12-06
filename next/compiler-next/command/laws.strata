@@ -5,15 +5,15 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use tree.{ModulePath, Id, Key, NodeKey}
-use number.nodes
-use nodes.own_keys
-use program.{Package, PackageModule}
-use elaborate_tests.stored_core
+use syntax.tree.{ModulePath, Id, Key, NodeKey}
+use syntax.number.nodes
+use storage.nodes.own_keys
+use syntax.program.{Package, PackageModule}
+use laws.elaborate.stored_core
 use print.print_module
-use print_scope.default_settings
-use file_layout.{StoredModule, Check}
-use store.{
+use print.settings.default_settings
+use storage.file_layout.{StoredModule, Check}
+use storage.store.{
   PackageFiles,
   FileText,
   Steps,
@@ -24,14 +24,14 @@ use store.{
   lock_package,
   unlock_package,
 }
-use loading.{load_files, written_module, elaborate_into}
-use planning.{Change, plan, stale_modules}
-use current.load_current
-use conflicts.conflicts_in
-use command_edit.edit
-use renaming.rename
-use edit_alone.edit_alone
-use command_check.check_package
+use package.loading.{load_files, written_module, elaborate_into}
+use package.planning.{Change, plan, stale_modules}
+use package.current.load_current
+use storage.conflicts.conflicts_in
+use command.edit.edit
+use command.rename.rename
+use command.edit_module.edit_module
+use command.check.check_package
 
 /// SPEC.md 14.7, `edit_all_or_nothing`: an edit refused leaves every file
 /// of the package as it was.
@@ -994,7 +994,7 @@ integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
   shapes := at(package: "narrow", module: "shapes")
   file := module_file(folder, path: shapes, cap disk)
   helper := "fn helper(_value: Int) -> Int {\n  _value + 2\n}\n"
-  alone := edit_alone(
+  edited := edit_module(
     folder,
     name: None,
     change: Change { module: shapes, text: helper, removals: [] },
@@ -1002,7 +1002,7 @@ integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
     seed: "",
     cap disk,
   )
-  assert alone is Some(_)
+  assert edited is Some(_)
   written := disk.read(file) except ""
   assert written == shapes_text().replace(old_: "_value + 1", new: "_value + 2")
   read := load_current(
@@ -1023,7 +1023,7 @@ integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
     full: true,
   ) is Ok(_)
   wider := "/// The area of a shape.\npub fn area(_shape: Shape, scale: Int) -> Int {\n  scale\n}\n"
-  assert edit_alone(
+  assert edit_module(
     folder,
     name: None,
     change: Change { module: shapes, text: wider, removals: [] },
@@ -1052,7 +1052,7 @@ integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
     cap disk,
   )
   shifted := "pub fn double(_x: Int) -> Int {\n  _x * 2\n}\n"
-  assert edit_alone(
+  assert edit_module(
     folder: bodies,
     name: None,
     change: Change { module: doubling, text: shifted, removals: [] },
@@ -1063,7 +1063,7 @@ integration test a_body_is_edited_with_its_module_alone_and_an_interface_is_not(
   assert disk.read(module_file(folder: bodies, path: doubling, cap disk))
     == Ok(doubling_text())
   renamed := "pub fn quadruple(_x: Int) -> Int {\n  double(_x) + double(_x)\n}\n"
-  assert edit_alone(
+  assert edit_module(
     folder: bodies,
     name: None,
     change: Change { module: proofs, text: renamed, removals: [] },

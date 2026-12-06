@@ -1,8 +1,8 @@
 //! The ladder for one obligation (SPEC.md 8.2, 8.7): the kept verdict when its code hash and stamp stand, else rung 1, else rung 2, by the kept core first when one stamp changed.
 
 use std.process.Process
-use smt_terms.{Terms, TermError, NoSuchTerm, has_term}
-use facts.{
+use verification.smt.terms.{Terms, TermError, NoSuchTerm, has_term}
+use verification.smt.facts.{
   Obligation,
   assertions_of,
   fact_name,
@@ -10,8 +10,8 @@ use facts.{
   origin_stamps,
   stamped_origin,
 }
-use solver.{ModelValue, ask}
-use verdict.{
+use verification.smt.solver.{ModelValue, ask}
+use verification.smt.verdict.{
   Verdict,
   Proven,
   ProvenIfItEnds,
@@ -28,7 +28,7 @@ use verdict.{
   KeptUnknown,
   verdict_of,
 }
-use proof_cache.{
+use verification.proof_cache.{
   ProofCache,
   CachedVerdict,
   CachedKind,
@@ -45,8 +45,14 @@ use proof_cache.{
   record,
   entry_for,
 }
-use static_rung.{World, StaticProven, StaticRefuted, PassedUp, static_answer}
-use static_terms.formula_of
+use verification.static.rung.{
+  World,
+  StaticProven,
+  StaticRefuted,
+  PassedUp,
+  static_answer,
+}
+use verification.static.terms.formula_of
 
 /// How `verify` is asked to prove: the solver's path, a query's budget, the prover's version, and the one rung allowed to decide when `--rung` names one.
 pub type Settings = {

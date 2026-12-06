@@ -1,6 +1,6 @@
 //! What the logic means for each type (SPEC.md 8.3): the sort of a stored type, with a datatype declared for each record, sum and tuple it reaches. Machine integers and `Int` are integers (a machine type's range is a fact), `Bool` is Boolean, a `List` is a sequence, a `String` the sequence of its bytes; what the logic does not read is a sort of its own.
 
-use tree.{
+use syntax.tree.{
   Key,
   Definition,
   Expression,
@@ -14,7 +14,7 @@ use tree.{
   Atom,
   Hole,
 }
-use lower_index.{
+use backend.lower.index.{
   Index,
   TypeEntry,
   MemberEntry,
@@ -25,10 +25,10 @@ use lower_index.{
   name_of,
   head_key,
 }
-use lower_types.{unrefined, substituted, type_key, type_arguments}
-use lower_layout.type_definition_parameters
-use lower_numbers.{IntegerKind, integer_kind}
-use smt_terms.{
+use backend.lower.types.{unrefined, substituted, type_key, type_arguments}
+use backend.lower.layout.type_definition_parameters
+use backend.lower.numbers.{IntegerKind, integer_kind}
+use verification.smt.terms.{
   Terms,
   Sort,
   IntegerSort,

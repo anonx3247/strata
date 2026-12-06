@@ -1,9 +1,9 @@
 //! Definitions (SPEC.md 3.3): each written definition becomes its stored one, the interface first and the function bodies after, so that the node indices of an interface never depend on a body.
 
-use types
-use tree
-use walk
-use tree.{
+use elaborate.types
+use syntax.tree
+use syntax.walk
+use syntax.tree.{
   Key,
   ModulePath,
   Id,
@@ -42,7 +42,7 @@ use tree.{
   Extern,
   Refinement,
 }
-use written.{
+use syntax.written.{
   WrittenBlock,
   WrittenDefinition,
   WrittenFunction,
@@ -73,7 +73,7 @@ use written.{
   WrittenEnsures,
   WrittenDecreases,
 }
-use world.{
+use elaborate.world.{
   ModelInfo,
   Type,
   TypeNamed,
@@ -97,9 +97,9 @@ use world.{
   TraitBound,
   RecordBound,
 }
-use types.empty_solver
-use builtin_keys.integer_type
-use state.{
+use elaborate.types.empty_solver
+use elaborate.builtin_keys.integer_type
+use elaborate.state.{
   require_no_leading_underscore,
   State,
   LocalBinding,
@@ -123,7 +123,7 @@ use state.{
   require_upper_camel,
   variable,
 }
-use infer.{
+use elaborate.infer.{
   Typed,
   type_node,
   check,
@@ -135,7 +135,7 @@ use infer.{
   close_unknowns,
   type_holds,
 }
-use settle.{SettleContext, settle_node, settle_type}
+use elaborate.settle.{SettleContext, settle_node, settle_type}
 
 /// A definition's stored interface, the bodies it still lacks, and how many
 /// nodes the interface has.

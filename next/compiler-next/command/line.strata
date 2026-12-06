@@ -6,11 +6,11 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use files.{SourcePackage, package_name, package_dependencies}
-use program.{Package, Problem}
-use current.{load_package, load_current}
-use print_scope.{Settings, default_settings}
-use store.PackageFiles
+use storage.files.{SourcePackage, package_name, package_dependencies}
+use syntax.program.{Package, Problem}
+use package.current.{load_package, load_current}
+use print.settings.{Settings, default_settings}
+use storage.store.PackageFiles
 
 /// A command line: `next COMMAND FOLDER [FILTER] [-o OUTPUT] [--core FOLDER]
 /// [--std FOLDER] [-- ARGUMENTS]`.
@@ -44,15 +44,6 @@ pub type LoadedProgram = {
   pub sources: []SourcePackage,
   pub packages: []Package,
   pub files: []PackageFiles,
-}
-
-/// A path the system runs as a program: one with no `/` is in this folder.
-pub fn program_path(_output: String) -> String {
-  if _output.contains("/") {
-    _output
-  } else {
-    "./" + _output
-  }
 }
 
 /// A program's exit code as this one's: 1 for one outside 0 to 255.

@@ -58,65 +58,20 @@ A module file may hold git's conflict markers (SPEC.md 4.9): the sides of one wh
 
 ## Layout
 
-- `compiler-next/`: the compiler, the `next` command. Its modules:
-  - `tree`: the stored tree of SPEC.md section 3.
-  - `token`: the lexer's tokens (section 1).
-  - `written`: the tree as written, which `parse` gives and `elaborate` turns into the stored tree.
-  - `lex`: the lexer of section 1 (`lex`, `render`, `line_column`), its laws and their tests.
-  - `parse`: the parser of section 2 (`parse_module`, `parse_expression`), with `parse_cursor` (the place in the tokens, comments set aside) and `parse_expressions` (expressions, types, patterns and statements: they call each other, so they are one module).
-  - `sugar`: one builder per sugar form, giving its core form, and the readers that are their inverses.
-  - `parse_tests`: the parser's tests.
-  - `elaborate`: names and types, from the written tree to the stored tree (sections 5 and 6): `elaborate_package(written, dependencies)`, and `elaborate_with_core`. Its parts:
-    - `walk`: the stored tree's nodes, `children` and `map_children` (section 3.1); `number`: node indices through them.
-    - `world`: the types elaboration computes with and what each key names; `read`: stored modules read into it; `builtin_keys`: core's keys, looked up by name once.
-    - `types`: unification with the occurs check, subtyping, the stored expression of a type; `patterns`: exhaustiveness, in one place.
-    - `state`: a module's names (section 5.3), the tables it fills, node making; `infer`: expressions, statements, patterns and types; `declare`: definitions, interfaces first and bodies after; `settle`: types and deferred targets put into the tree.
-    - `laws`: the laws of section 3 as checks of a stored package; `purity`: the pure functions, over the stored calls; `dump`: a stored definition as lines; `elaborate_tests`: the tests.
-  - `files`: a package folder read as modules' texts, through std's `Files`.
-  - Module files and the commands that read and write them:
-    - `store`: a package's files: each module's text in `NAME.strata` and its tree in a cache file under `.strata/cache/` with the SHA-256 of that text (SPEC.md section 4), the samples' `NAME.st`; and the one write path for text (14.3): every file whole beside its place, a journal, then the renames. `text_hash`: that SHA-256, in machine words.
-    - `renumber`: how text keeps its ids (3.1): each id found by its name within its scope (`Shape.Circle.radius`, `impl Add for Money.add`), a new name's id drawn from its module and its place, ids changed through a module.
-    - `loading`: a package from its files read (cached modules as their caches hold them, text modules elaborated among them, ids settled), each definition's dependencies and stamp (4.7), whether stored stamps hold.
-    - `planning`: what a change to a package's text gives: the changed modules read from text and elaborated in memory among the cached ones, their users read again when a stamp no longer holds, each changed module's canonical text. `current`: a package as its text is now (`load_current`): stale modules read again, caches written, non-canonical files named or reprinted.
-    - `command_edit`: `next edit FOLDER MODULE < text` and `--rm NAME`: the change planned, each changed module's canonical text written only if it checks. `command_fix`: `next fix FOLDER`.
-    - `command_view`: `next view FOLDER [SELECTOR] [-l 0|1|2] [-k KINDS]`: the package's map, a module as the text `edit` reads back, a definition, a member or a method.
-    - `command_check`: `next check FOLDER [--full]`: the package read as its text is now; a file out of canonical form is a problem; `--full` reads every module again and compares it with its cache.
-    - `command_laws`: the laws of these commands, stated, and run over small packages.
-  - `main`: the `next` command: `next check DIR`, `next build DIR -o EXE`, `next run DIR -- ARGS`, `next view`, `next edit`, `next fix`, `next dump DIR -o OUT`, `next test DIR [FILTER]` (each test of the package run in a program of its own run: its name, the first line of its description, `ok` or `failed`; exit 1 when one failed). It reads core (`--core`, `$NEXT_CORE`, else `next/core`), then std when its folder is there (`--std`, `$NEXT_STD`, else `std` beside core), then the package.
-  - The printer of section 2.10: `print_scope` (settings, the names in scope), `sugar_readers` (each sugar read back from its core form), `layout` (documents and line breaking), `print_expressions`, `print` (`print_module`, `print_definition`); `print_tests`, and `print_round_trip` (the round-trip laws over core, std, the samples, the kernel, the prover and the compiler).
-  - The binary format of section 4:
-    - `bytes`: the primitives of 4.1, a writer and a reader each, with the laws that reading gives back what a buffer holds.
-    - `sha256`: SHA-256 in whole-number arithmetic.
-    - `nodes`: what the format reads off a node of `walk`: its children with each body left out, a definition's bodies, its ids, keys and type.
-    - `node_writer`: one node's tag, flags and fields (4.4, 4.6), as stored or in the hashed form of 4.7.
-    - `file_layout`: what the writer, the reader and the hashes all compute from a module: the id table, the keys of other modules, the type lists, each definition's texts.
-    - `hashes`: the interface hash, the code hash, the text hash, stamps (4.7).
-    - `encode`: `encode_module`, a module's file (4.2 to 4.5).
-    - `decode`: `decode_file`, `decode_module` and `read_header` (the table of contents alone): total on any bytes (4.10).
-    - `evidence`: the proof cache and the certificate (4.8), their layout.
-    - `samples`: stored modules made from a seed, of every node form.
-    - `binary_laws`: the laws of 4.11, stated, and run over generated modules, changed bytes and cut files; `binary_corpus` runs them over core and the accepted samples, elaborated.
-  - The L0 backend:
-    - `mir`: the mid-level IR (routines of blocks of typed values, each value and slot plain or counted; `well_formed`, which also checks that every routine's counts balance along every path of its blocks; its laws); `mir_builder`: one routine built a block at a time.
-    - `count`: counting (SPEC.md 10.1), a pass over the IR. Lowering says the kind of each value and which stores take a place's old value; the pass adds `Dup`, `Drop` and the taking of a slot's word: slots hold, values are lent, a call's result is held by the caller, arguments are lent, a slot is let go of at the end of the last block that can reach a read of it, and every drop of a block comes last in it. Its laws are stated first.
-    - `lower`: the stored tree to the IR, with the kind of each type's values, a release routine for each type held in a block (`strata$release<T>`: one holder fewer, and at the last one each counted word of the block released and the block freed; a lambda's block names its own), and a routine that makes a value held once before a field of it is changed where it is (`strata$unique<T>`); beside it with `lower_index` (what keys name, tags, impls), `lower_layout` (node indices of interfaces and bodies), `lower_types` (types put in, record fields, tags, type arguments) and `lower_numbers` (the integers' primitives as runtime calls).
-    - `llvm_text`: LLVM IR as text from the IR; `link`: `clang` with the C runtime; `backend`: `build_llvm`, all of it end to end.
-  - `GAPS.md`: the tests that fail and why; `known-failures.txt` names them for `check.sh`.
-- Verification's rungs 1 and 2 (SPEC.md section 8), in `compiler-next`: `next verify FOLDER [SELECTOR] [--rung static|z3|kernel] [--require proven] [--assumed] [--times] [--scripts]`. `PROVER_GAPS.md` lists what the compiler refused on the way.
-  - `smt_terms`: SMT terms hash-consed in a store, each with a structural hash, printed once as SMT-LIB 2.
-  - `solver`: one z3 process a query, under a budget of resource units; its answer read, never guessed.
-  - `verdict`: the verdicts, the kernel's too, and the one function from a solver's answer to a verdict.
-  - `facts`: facts named by origin and term hash, with the origin's stamp; obligations.
-  - `proof_cache`: `strata.proofs`, its layout, and what it gives for an obligation: the kept verdict, a core to ask again, or nothing.
-  - `static_rung`: rung 1, one pass over formulas (ranges, nonzero, differences, lengths, Booleans, variants, one or two linear facts); `static_terms` reads terms as its formulas.
-  - `ladder`: one obligation through the cache, rung 1 and rung 2.
-  - `logic_sorts`: what the logic means for each type: its sort, a datatype for each record, sum and tuple.
-  - `obligation_walk`: a stored definition run on terms: every obligation of section 8.1 at its node, facts by origin, callees by their contracts, a body read only when it ends plainly, loops by their invariants, structural and measured recursion.
-  - `obligations`: the kinds of section 8.1, the vacuity checks; `verify`: options, lines and counts; `verify_command`: the command; `prover_samples`: each part on sample terms beside z3; `interim_hashes`: stand-ins until the backend builds `hashes`.
-- The kernel, rung 3 of the verification ladder (SPEC.md section 8.5), is in `compiler-next/`:
-  - `kernel_core`: the trusted part. Terms, `infer`, `check`, `weak_head`, `convertible`, inductive types with recursors, the built-in equality, integers and integer axioms, `define`, `declare`, `add_inductives`, `admit` (a constant on an oracle's word) and `prove`, whose theorem names the oracles it rests on.
-  - Untrusted, checked by it: `kernel_names` (terms written with names, the library's name table), `kernel_library` (connectives, equality's lemmas, natural numbers, lists, `Bool`), `kernel_rewrite` (normal forms and rewriting), `kernel_steps` (the proof steps of section 8.4 and `proven`), `linear_arithmetic` (the `arithmetic` procedure), `kernel_integers` (its lemmas), `kernel_goals` (the kernel's own goals, as a function a `test` asserts).
-  - `kernel_translate`: the translation from the stored tree. Type definitions become inductive types, functions definitions through recursors, laws statements, written proofs steps; a bound becomes one binder per method of its trait and one hypothesis per law. Types that hold each other are made as one group, a `List` or `Option` of one of them as a member of the group; a loop that pushes one value an item is read as a map; a record update as a match on the record. `prove_by_kernel(packages, key)` and `prove_with(translator, key)` give a `KernelVerdict`.
+- `compiler-next/`: the compiler, the `next` command. Each folder depends only on folders listed before it (SPEC.md 5.7: folders form no cycles):
+  - `syntax/`: the trees and what reads them as text: `tree` (the stored tree, section 3), `token`, `written` (what `parse` gives), `walk` (`children`, `map_children`), `number` (node indices), `lex` (section 1), `sugar` (the builders of each sugar's core form), `program` (packages and problems), `dump` (a stored definition as lines), `failures`.
+  - `parse/`: the parser of section 2: `parse` (`parse_module`), `cursor`, `expressions`, and its tests.
+  - `bytes/`: byte primitives (`bytes`, section 4.1), `sha256` and `text_hash`.
+  - `storage/`: module files and their caches (section 4): `files` (a package folder as texts), `store` (the one write path), `nodes` and `node_writer`, `file_layout`, `encode`, `decode`, `hashes` (4.7), `renumber` (how text keeps its ids), `conflicts` (git's markers), `samples`, `interim_hashes`.
+  - `elaborate/`: names and types, from the written tree to the stored tree (sections 5 and 6): `elaborate` (`elaborate_package`), `declare`, `infer`, `settle`, `state`, `world`, `read`, `types`, `builtin_keys`, `patterns` (exhaustiveness), `purity`, `trivial` (functions that only build a value).
+  - `print/`: the printer of section 2.10: `print`, `expressions`, `settings`, `sugar_readers`, `layout`, and its tests.
+  - `package/`: a package read from its folder: `loading`, `planning` (what a change to the text gives), `current` (`load_current`: the package as its text is now).
+  - `backend/`: `backend` (`build_llvm`); `lower/` (the stored tree to the IR: `lower`, `index`, `layout`, `types`, `numbers`); `mir/` (the mid-level IR: `mir`, `builder`, `count` (counting, SPEC.md 10.1), `passes`, `stages`, `model`, `text`); `llvm/` (`text`: LLVM IR as text; `link`: `clang` with the C runtime).
+  - `verification/`: the ladder of section 8: `ladder`, `proof_cache`, `proven_checks`, `evidence`, `run` (the `verify` command's options, lines and counts), `samples` (each part on sample terms beside z3); `smt/` (`terms`, `solver`, `facts`, `logic_sorts`, `verdict`); `static/` (rung 1: `rung`, `terms`); `obligation/` (the kinds of 8.1, and `walk`: a stored definition run on terms); `kernel/` (rung 3: `core` is the trusted part; `names`, `library`, `rewrite`, `steps`, `linear_arithmetic`, `integers`, `decisions`, `goals`, `translate`); `fuzz/` (`cases`, `run`).
+  - `laws/`: laws over the whole pipeline: `laws` (section 3's laws over a stored package), `elaborate` (elaborate's tests), `binary` and `binary_corpus` (4.11), `round_trip` and `print_round_trip` (2.11), `foreign`, `run`.
+  - `command/`: one module per command (`check`, `view`, `doc`, `holes`, `edit`, `fix`, `build`, `test_`, `verify`, `rename`, `rename_parameters`, `merge`, `laws`), `line` (options, loading for a command), `edit_module` (an edit read alone), `fix_constructors`, `fix_invariants`, `convert_names`.
+  - `main`: reads the command line and calls the command.
+  - `GAPS.md`: the tests that fail and why; `known-failures.txt` names them for `check.sh`. `PROVER_GAPS.md`: what the compiler refused on the way to `next verify`.
 - `kernel-check/GAPS.md`: what the new compiler and the kernel lacked on the way.
 - `tools/kernel-check.sh`: `next verify` on `examples/laws` (every law proven) and on `examples/laws-refused` (none proven). The kernel's own goals are the compiler's test `kernel_goals`.
 - `elaborate_samples/`: programs `elaborate` accepts (`accepted/`) and programs it refuses (`refused/`, each with the problem it expects on its first line); `packages/` holds packages with dependencies, accepted ones and refused cases (each case's `app` is refused with the line of its `expected.txt`).

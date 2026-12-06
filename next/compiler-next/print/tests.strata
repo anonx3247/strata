@@ -1,6 +1,6 @@
 //! The printer tested over stored trees built by hand, with a small core beside them.
 
-use tree.{
+use syntax.tree.{
   Module,
   ModulePath,
   Key,
@@ -72,10 +72,10 @@ use tree.{
   Ensures,
   Break,
 }
-use program.{Package, PackageModule}
-use print_scope.{Settings, default_settings}
+use syntax.program.{Package, PackageModule}
+use print.settings.{Settings, default_settings}
 use print.{print_module, print_definition}
-use lex.lex
+use syntax.lex.lex
 use parse.parse_module
 
 fn own(_id: Id) -> Key {

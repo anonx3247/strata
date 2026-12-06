@@ -1,6 +1,6 @@
 //! Terms written with names, and the library that knows what each name is: the untrusted name table outside `kernel_core`. Every term made here is checked by the kernel when it is used.
 
-use kernel_core.{
+use verification.kernel.core.{
   Term,
   Sort,
   Variable,

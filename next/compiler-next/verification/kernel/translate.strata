@@ -1,6 +1,6 @@
 //! The translation from the stored tree to the kernel (SPEC.md section 8.5): type definitions to inductive types, terminating functions to definitions through recursors, laws to statements, written proofs to the kernel's steps. Untrusted: every type, definition and proof it makes is checked by `kernel_core` as it is added, and a law is proven only when `kernel_core.prove` gives its theorem.
 
-use tree.{
+use syntax.tree.{
   SelfValue,
   Move,
   Module,
@@ -81,9 +81,16 @@ use tree.{
   TuplePattern,
   For,
 }
-use program.Package
-use verdict.{Verdict, Proven, FailedProof, Unknown, NotEncoded, Kernel}
-use walk.{
+use syntax.program.Package
+use verification.smt.verdict.{
+  Verdict,
+  Proven,
+  FailedProof,
+  Unknown,
+  NotEncoded,
+  Kernel,
+}
+use syntax.walk.{
   Node,
   ExpressionNode,
   PatternNode,
@@ -94,7 +101,7 @@ use walk.{
   children,
   size,
 }
-use lower_index.{
+use backend.lower.index.{
   Index,
   FunctionEntry,
   ImplEntry,
@@ -107,9 +114,16 @@ use lower_index.{
   head_key,
   core_key,
 }
-use lower_layout.function_layouts
-use kernel_core.{Theorem, basis_of, check, statement_of, proof_of, default_fuel}
-use kernel_names.{
+use backend.lower.layout.function_layouts
+use verification.kernel.core.{
+  Theorem,
+  basis_of,
+  check,
+  statement_of,
+  proof_of,
+  default_fuel,
+}
+use verification.kernel.names.{
   NamedTerm,
   Name,
   Number,
@@ -131,9 +145,9 @@ use kernel_names.{
   with_inductive,
   with_inductive_group,
 }
-use kernel_decisions.{decision_library, at_most_value}
-use kernel_steps
-use kernel_steps.{
+use verification.kernel.decisions.{decision_library, at_most_value}
+use verification.kernel.steps as kernel_steps
+use verification.kernel.steps.{
   Cases,
   MatchValue,
   Step,
@@ -143,7 +157,7 @@ use kernel_steps.{
   calc_link,
   step_decide,
 }
-use lower_layout.interfaces
+use backend.lower.layout.interfaces
 
 /// A constructor as the translation knows it: its name in the library, its fields' names, and which fields are of the type itself.
 type ConstructorInfo = {

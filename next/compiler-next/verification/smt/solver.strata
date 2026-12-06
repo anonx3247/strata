@@ -2,7 +2,14 @@
 
 use std.fs.Files
 use std.process.Process
-use smt_terms.{Terms, Assertion, Unknown, script, reached, standing_name}
+use verification.smt.terms.{
+  Terms,
+  Assertion,
+  Unknown,
+  script,
+  reached,
+  standing_name,
+}
 
 /// The resource units one query may spend: 2 000 000 unless a caller says otherwise (SPEC.md 8.2).
 pub fn default_budget() -> Int where it > 0 {

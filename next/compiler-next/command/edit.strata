@@ -7,9 +7,9 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use tree.ModulePath
-use program.Package
-use store.{
+use syntax.tree.ModulePath
+use syntax.program.Package
+use storage.store.{
   FileText,
   BodyUse,
   body_uses_of,
@@ -22,10 +22,10 @@ use store.{
   lock_package,
   unlock_package,
 }
-use command_line.{Options, load_around, failed, mistaken}
-use current.load_current
-use edit_alone.edit_alone
-use planning.{Change, Planned, plan, dotted, is_changed}
+use command.line.{Options, load_around, failed, mistaken}
+use package.current.load_current
+use command.edit_module.edit_module
+use package.planning.{Change, Planned, plan, dotted, is_changed}
 
 /// Edits the package in `folder`: plans the changes in memory, then writes
 /// every module file of the plan, all of them or none. A plan that does
@@ -93,7 +93,7 @@ fn edit_once(
 ) -> Planned ! []String {
   if changes.len() == 1 && !removing_text {
     match changes.get(0) {
-      Some(change) => match edit_alone(
+      Some(change) => match edit_module(
         folder,
         name,
         change,

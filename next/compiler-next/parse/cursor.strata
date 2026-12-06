@@ -1,6 +1,6 @@
 //! The parser's place in a token list: the tokens with plain comments set aside, and the comments kept for the nodes that take them.
 
-use token.{
+use syntax.token.{
   Token,
   TokenKind,
   Identifier,
@@ -20,7 +20,7 @@ use token.{
   Newline,
   End,
 }
-use written.{ParseError, WrittenExpression}
+use syntax.written.{ParseError, WrittenExpression}
 
 /// The state of a parse. `head` is set between `if`, `while`, `match` or
 /// `for` and its block, where `{` starts the block. `piped` is the value a

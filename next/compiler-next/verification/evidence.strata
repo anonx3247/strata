@@ -2,7 +2,7 @@
 //! `strata.proofs` (section 8.7) and a certificate (section 8.8). Their
 //! layout only: neither enters any hash.
 
-use tree.{Key, ModulePath, NodeIndex}
+use syntax.tree.{Key, ModulePath, NodeIndex}
 use bytes.{
   Byte,
   DecodeError,
@@ -15,7 +15,7 @@ use bytes.{
   as_bytes,
   as_buffer,
 }
-use file_layout.Hash
+use storage.file_layout.Hash
 
 /// A package's proof cache: the prover's version and its verdicts.
 pub type ProofCache = { pub prover: String, pub verdicts: []CachedVerdict }

@@ -1,8 +1,8 @@
 //! The printed form of every expression, type, pattern and statement of the stored tree (SPEC.md sections 2.4 to 2.9, read from core form to text).
 
-use tree
-use sugar_readers
-use tree.{
+use syntax.tree
+use print.sugar_readers
+use syntax.tree.{
   Target,
   Static,
   Key,
@@ -99,8 +99,8 @@ use tree.{
   Generated,
   Debug,
 }
-use walk.{ParameterNode, FieldNode, SelectArmNode, RaceArmNode, size}
-use layout.{
+use syntax.walk.{ParameterNode, FieldNode, SelectArmNode, RaceArmNode, size}
+use print.layout.{
   Document,
   Words,
   Sequence,
@@ -118,8 +118,8 @@ use layout.{
   code_point_text,
   Line,
 }
-use lex.{render_number, render_decimal, render_string}
-use print_scope.{
+use syntax.lex.{render_number, render_decimal, render_string}
+use print.settings.{
   mentions_kept,
   mentions_unnamed,
   writing_as,
@@ -142,7 +142,7 @@ use print_scope.{
   expression_size,
   declared_without_parameters,
 }
-use sugar_readers.{
+use print.sugar_readers.{
   Placed,
   PlacedArm,
   NamedArgument,
@@ -189,7 +189,7 @@ use sugar_readers.{
   operator_sign,
   named_key,
 }
-use world.{
+use elaborate.world.{
   Type,
   TypeNamed,
   TypeGeneric,
@@ -208,8 +208,8 @@ use world.{
   substitute,
   fields_of,
 }
-use types.{empty_solver, fits_without_change, as_sum}
-use builtin_keys.is_number
+use elaborate.types.{empty_solver, fits_without_change, as_sum}
+use elaborate.builtin_keys.is_number
 
 /// Where an expression stands, for what its place changes in how it is
 /// written.

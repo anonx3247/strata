@@ -2,21 +2,21 @@
 //! A proof takes each loop invariant of its function as a fact, and the backend runs no invariant: so a function with an invariant that is not proven keeps every check.
 
 use std.fs.Files
-use program.Package
-use proof_cache.{
+use syntax.program.Package
+use verification.proof_cache.{
   CachedVerdict,
   CachedDefinition,
   CachedProven,
   prover_version,
   read_cache,
 }
-use obligation_walk.{
+use verification.obligation.walk.{
   start_walk,
   code_hash_of,
   current_hash,
   trust_stored_hashes,
 }
-use store.PackageFiles
+use storage.store.PackageFiles
 
 /// The key of an `assert`'s check: the function's key and the statement's node.
 pub fn assert_check(function: String, node: Int) -> String {

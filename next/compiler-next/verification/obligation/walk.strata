@@ -1,7 +1,7 @@
 //! The obligations of a stored definition (SPEC.md 8.1), each keyed by its node, with the encoder that states them: the definition is run on terms, each value a term, each fact named by its origin, each unknown by the node it stands for. A form the encoder does not read is an unknown of its node: nothing is assumed of it.
 //! Call targets are read from the tree. Core's operations with a meaning of their own in the logic are found by the name core declares them with, as the backend finds them.
 
-use tree.{
+use syntax.tree.{
   Key,
   ModulePath,
   Definition,
@@ -63,9 +63,9 @@ use tree.{
   Ensures,
   Decreases,
 }
-use tree
-use program.Package
-use walk.{
+use syntax.tree
+use syntax.program.Package
+use syntax.walk.{
   size,
   children,
   Node,
@@ -77,7 +77,7 @@ use walk.{
   ContractNode,
   ArmNode,
 }
-use lower_index.{
+use backend.lower.index.{
   PrimitiveEntry,
   TraitMethodEntry,
   entry_of,
@@ -86,13 +86,13 @@ use lower_index.{
   head_key,
   name_of,
 }
-use lower_types.{unrefined, type_arguments}
-use lower_index
-use lower_numbers.{IntegerKind, integer_kind}
-use interim_hashes.interim_stamp
-use hashes.entry_hashes
-use sha256.hexadecimal
-use smt_terms.{
+use backend.lower.types.{unrefined, type_arguments}
+use backend.lower.index as lower_index
+use backend.lower.numbers.{IntegerKind, integer_kind}
+use storage.interim_hashes.interim_stamp
+use storage.hashes.entry_hashes
+use bytes.sha256.hexadecimal
+use verification.smt.terms.{
   Sort,
   IntegerSort,
   BooleanSort,
@@ -108,8 +108,8 @@ use smt_terms.{
   apply,
   datatype_named,
 }
-use smt_terms
-use facts.{
+use verification.smt.terms as smt_terms
+use verification.smt.facts.{
   Fact,
   Obligation,
   Origin,
@@ -120,7 +120,7 @@ use facts.{
   OwnCode,
   EncodingAxiom,
 }
-use obligations.{
+use verification.obligation.{
   Stated,
   ObligationKind,
   CalleeRequires,
@@ -138,7 +138,7 @@ use obligations.{
   RequiresCanBeMet,
   EnsuresSaysSomething,
 }
-use logic_sorts.{
+use verification.smt.logic_sorts.{
   Logic,
   generic_name_start,
   find_logic_keys,
@@ -148,7 +148,7 @@ use logic_sorts.{
   whole_constructor,
   type_definition_of,
 }
-use store.PackageFiles
+use storage.store.PackageFiles
 
 /// A function among a program's definitions: its module, the top-level definition that holds it, the function itself, and where it starts among the top's nodes.
 pub type Placed = {

@@ -1,6 +1,6 @@
 //! The base library, as kernel declarations: the logical connectives, equality's lemmas, natural numbers and lists. Each is checked by `kernel_core` as it is added.
 
-use kernel_names.{
+use verification.kernel.names.{
   NamedTerm,
   Name,
   Library,

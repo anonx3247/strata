@@ -1,6 +1,6 @@
 //! The laws of SPEC.md section 4.11, stated, and run over generated modules.
 
-use tree.{
+use syntax.tree.{
   Module,
   ModulePath,
   Definition,
@@ -14,8 +14,14 @@ use tree.{
   NodeKey,
 }
 use bytes.{Byte, as_buffer}
-use file_layout.{StoredModule, Check, ReferenceName, EntryHashes, Dependency}
-use hashes.{
+use storage.file_layout.{
+  StoredModule,
+  Check,
+  ReferenceName,
+  EntryHashes,
+  Dependency,
+}
+use storage.hashes.{
   interface_hash,
   code_hash,
   text_hash,
@@ -23,9 +29,9 @@ use hashes.{
   module_hashes,
   hash_text,
 }
-use encode.{encode_module, encode_buffer}
-use decode.{decode_file, decode_module, read_header, stored_hashes}
-use samples.{
+use storage.encode.{encode_module, encode_buffer}
+use storage.decode.{decode_file, decode_module, read_header, stored_hashes}
+use storage.samples.{
   random_stored,
   sample_path,
   generator,
@@ -35,10 +41,10 @@ use samples.{
   stored_with,
   type_of_types,
 }
-use walk.{Node, DefinitionNode, ExpressionNode}
-use nodes.{interface_children, bodies, stored_type, declared_ids}
-use number.nodes
-use node_writer.{definition_tag, node_tag}
+use syntax.walk.{Node, DefinitionNode, ExpressionNode}
+use storage.nodes.{interface_children, bodies, stored_type, declared_ids}
+use syntax.number.nodes
+use storage.node_writer.{definition_tag, node_tag}
 
 /// Section 4.11, `decode_encode`: a module that can be written is read back
 /// the same.

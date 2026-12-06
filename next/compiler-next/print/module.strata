@@ -1,7 +1,7 @@
 //! The printer: a stored module written back as text under a reader's settings (SPEC.md section 2.10).
 
-use tree
-use tree.{
+use syntax.tree
+use syntax.tree.{
   Module,
   Key,
   Id,
@@ -37,9 +37,15 @@ use tree.{
   Python,
   TypeScript,
 }
-use program.{Package, PackageModule}
-use walk.{DefinitionNode, ParameterNode, TypeParameterNode, ContractNode, size}
-use layout.{
+use syntax.program.{Package, PackageModule}
+use syntax.walk.{
+  DefinitionNode,
+  ParameterNode,
+  TypeParameterNode,
+  ContractNode,
+  size,
+}
+use print.layout.{
   Document,
   Words,
   Sequence,
@@ -53,7 +59,7 @@ use layout.{
   render,
   flat_width,
 }
-use print_scope.{
+use print.settings.{
   module_site,
   keeping,
   with_self,
@@ -77,8 +83,8 @@ use print_scope.{
   body_starts,
   expression_size,
 }
-use sugar_readers.{Placed, placed, placed_in_order}
-use print_expressions.{
+use print.sugar_readers.{Placed, placed, placed_in_order}
+use print.expressions.{
   Place,
   anywhere,
   before_block,

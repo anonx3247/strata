@@ -5,7 +5,7 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use tree.{
+use syntax.tree.{
   Module,
   Key,
   Definition,
@@ -21,14 +21,14 @@ use tree.{
   LawProof,
   ModulePath,
 }
-use program.{Package, PackageModule}
+use syntax.program.{Package, PackageModule}
 use print.{print_module, print_definition}
-use print_scope.Settings
-use renumber.{definition_place, placed_ids}
-use loading.names_world
-use command_edit.json_text
-use planning.dotted
-use command_line.{
+use print.settings.Settings
+use storage.renumber.{definition_place, placed_ids}
+use package.loading.names_world
+use command.edit.json_text
+use package.planning.dotted
+use command.line.{
   Options,
   load,
   failed,
@@ -38,8 +38,8 @@ use command_line.{
   same_folder,
   beside,
 }
-use files.package_name
-use store.{module_file, read_module_file}
+use storage.files.package_name
+use storage.store.{module_file, read_module_file}
 
 /// What a selector names: a package, one module of it, or one definition
 /// of a module.

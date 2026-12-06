@@ -1,8 +1,8 @@
 //! Obligations as `verify` states them (SPEC.md 8.1): each a kind at a node of a definition, with the facts and the goal the encoder gives it; whether a callee's body may be read (REBUILD.md, issue 7); the vacuity checks (issue 10).
 //! The walk that makes them from a stored definition comes with the stored tree.
 
-use facts.{Obligation, Origin, CalleeContract, CalleeBody}
-use verdict.{Verdict, Proven, with_termination}
+use verification.smt.facts.{Obligation, Origin, CalleeContract, CalleeBody}
+use verification.smt.verdict.{Verdict, Proven, with_termination}
 
 /// What an obligation is about.
 pub type ObligationKind =

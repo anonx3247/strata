@@ -1,7 +1,7 @@
 //! The laws of SPEC.md section 3 as checks of a stored package: what `elaborate` gives is tested against them.
 
-use tree
-use tree.{
+use syntax.tree
+use syntax.tree.{
   Module,
   ModulePath,
   Key,
@@ -17,9 +17,9 @@ use tree.{
   Extern,
   Law,
 }
-use program.{Package, PackageModule, WrittenPackage}
-use nodes.declared_ids
-use walk.{
+use syntax.program.{Package, PackageModule, WrittenPackage}
+use storage.nodes.declared_ids
+use syntax.walk.{
   Node,
   DefinitionNode,
   ExpressionNode,
@@ -32,10 +32,10 @@ use walk.{
   children,
   size,
 }
-use number.{nodes, own_index, parents}
-use state.{deferred_module, is_snake_case, is_upper_camel}
-use renumber.is_derived
-use nodes.own_keys
+use syntax.number.{nodes, own_index, parents}
+use elaborate.state.{deferred_module, is_snake_case, is_upper_camel}
+use storage.renumber.is_derived
+use storage.nodes.own_keys
 use elaborate.elaborate_package
 
 /// What the checks look up in every package: the key of core's `Type`, each

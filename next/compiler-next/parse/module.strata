@@ -1,6 +1,6 @@
 //! The parser: SPEC.md section 2. It reads a module's tokens into the written tree, with every sugar already its core form.
 
-use parse_cursor.{
+use parse.cursor.{
   at_conflict,
   at_any_conflict,
   pass_conflict,
@@ -33,17 +33,17 @@ use parse_cursor.{
   enter,
   enter_head,
 }
-use parse_expressions.{parse_expression_here, parse_head, parse_comparison}
-use parse_expressions.{literal_of, is_number}
-use parse_expressions.{parse_block, parse_proof}
-use parse_expressions.{
+use parse.expressions.{parse_expression_here, parse_head, parse_comparison}
+use parse.expressions.{literal_of, is_number}
+use parse.expressions.{parse_block, parse_proof}
+use parse.expressions.{
   parse_type,
   parse_named_type,
   parse_type_value,
   parse_type_parameters,
   parse_parameters,
 }
-use sugar.{
+use syntax.sugar.{
   expression,
   negated,
   unit_type,
@@ -58,9 +58,9 @@ use sugar.{
   RefinesResultElement,
   SaysNothing,
 }
-use token.{Token, ModuleDocToken, FormatStringToken}
-use tree.{ForeignLanguage, C, Rust, Python, TypeScript}
-use written.{
+use syntax.token.{Token, ModuleDocToken, FormatStringToken}
+use syntax.tree.{ForeignLanguage, C, Rust, Python, TypeScript}
+use syntax.written.{
   ParseError,
   WrittenModule,
   WrittenImport,

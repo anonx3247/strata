@@ -3,7 +3,7 @@
 use std.fs.Files
 use std.process.Process
 use std.io.Console
-use tree.{
+use syntax.tree.{
   Key,
   Definition,
   Function,
@@ -13,14 +13,14 @@ use tree.{
   Ensures,
   Refinement,
 }
-use program.Package
-use command_line
-use command_edit.json_text
-use lower_index.{name_of, key_text}
-use solver.{find_solver, default_budget}
-use smt_terms.script
-use facts.assertions_of
-use verdict.{
+use syntax.program.Package
+use command.line as command_line
+use command.edit.json_text
+use backend.lower.index.{name_of, key_text}
+use verification.smt.solver.{find_solver, default_budget}
+use verification.smt.terms.script
+use verification.smt.facts.assertions_of
+use verification.smt.verdict.{
   Static,
   Fuzz,
   Proven,
@@ -31,8 +31,8 @@ use verdict.{
   NotEncoded,
   KeptUnknown,
 }
-use facts.{OriginStamp, origin_stamps}
-use proof_cache.{
+use verification.smt.facts.{OriginStamp, origin_stamps}
+use verification.proof_cache.{
   ProofCache,
   CachedVerdict,
   CachedDefinition,
@@ -46,7 +46,7 @@ use proof_cache.{
   read_cache,
   write_cache,
 }
-use ladder.{
+use verification.ladder.{
   Settings,
   Outcome,
   NotAsked,
@@ -55,8 +55,13 @@ use ladder.{
   kept_form,
   rung_number,
 }
-use kernel_translate.{Translator, translator_for, prove_with, read_for_law}
-use obligations.{
+use verification.kernel.translate.{
+  Translator,
+  translator_for,
+  prove_with,
+  read_for_law,
+}
+use verification.obligation.{
   Stated,
   LawHolds,
   FailedCheck,
@@ -72,8 +77,8 @@ use obligations.{
   vacuity_finding,
   is_vacuity_check,
 }
-use prover_samples.run_samples
-use verify.{
+use verification.samples.run_samples
+use verification.run.{
   Line,
   read_options,
   verify_stated,
@@ -82,7 +87,7 @@ use verify.{
   report,
   after_failed_run,
 }
-use obligation_walk.{
+use verification.obligation.walk.{
   Walk,
   Placed,
   start_walk,
@@ -94,8 +99,8 @@ use obligation_walk.{
   current_hash,
   trust_stored_hashes,
 }
-use store.PackageFiles
-use fuzz_run.{Target, RanClean, CaseFailed, fuzz, sealed_functions}
+use storage.store.PackageFiles
+use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz, sealed_functions}
 
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
 fn milliseconds(cap process: Process) -> Int {

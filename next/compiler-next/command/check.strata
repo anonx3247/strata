@@ -7,17 +7,17 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use tree.{ModulePath, Module}
-use program.Package
-use hashes.module_hashes
-use store.PackageFiles
-use loading.load_files
-use current.load_current
-use planning.plan
-use command_edit.{say_problems, json_text}
-use command_line.{Options, load_around, failed}
-use file_layout.module_ids
-use renumber.is_derived
+use syntax.tree.{ModulePath, Module}
+use syntax.program.Package
+use storage.hashes.module_hashes
+use storage.store.PackageFiles
+use package.loading.load_files
+use package.current.load_current
+use package.planning.plan
+use command.edit.{say_problems, json_text}
+use command.line.{Options, load_around, failed}
+use storage.file_layout.module_ids
+use storage.renumber.is_derived
 
 /// What differs between a module as held and as read again from its text:
 /// its tables, and each definition by name.

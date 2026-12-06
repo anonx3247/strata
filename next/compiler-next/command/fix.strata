@@ -6,10 +6,10 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use current.load_current
-use command_line.{Options, load_around, failed}
-use fix_invariants
-use fix_constructors
+use package.current.load_current
+use command.line.{Options, load_around, failed}
+use command.fix_invariants
+use command.fix_constructors
 
 /// `next fix FOLDER`: reprints the module files that are not canonical, and
 /// names each. With `--invariants [NAME]`, then searches for loop invariants

@@ -369,11 +369,17 @@ impl String {
   }
   /// The text `_count` times over.
   pub fn repeat(self, _count: Int) -> String {
-    mut parts: []String = []
-    for _ in 0.._count {
-      mut parts.push(self)
+    each := length_of(self)
+    times: s64 = if _count > 0 { int_word(_count) } else { 0 }
+    made := runtime_text_new(each * times)
+    mut at := runtime_text_address(made)
+    mut done: s64 = 0
+    while done < times {
+      _ := runtime_copy_bytes(to: at, from: bytes_of(self), count: each)
+      at += each
+      done += 1
     }
-    join(parts, separator: "")
+    owned_of(made)
   }
   /// -1, 0 or 1: the order of two texts by their bytes.
   pub fn compare(self, _other: String) -> Int {

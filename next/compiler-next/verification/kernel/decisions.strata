@@ -1,7 +1,7 @@
 //! The models of what core decides and computes, as kernel definitions with their lemmas: the order and equality of integers as `Bool` values, and core's `map`, `all` and `any` over a list. Untrusted: each definition and lemma is checked by `kernel_core` as it is added.
 
-use kernel_core.{Inductive, Recursor}
-use kernel_names.{
+use verification.kernel.core.{Inductive, Recursor}
+use verification.kernel.names.{
   NamedTerm,
   Name,
   Number,
@@ -16,8 +16,8 @@ use kernel_names.{
   equals,
   with_definition,
 }
-use kernel_integers.full_library
-use kernel_steps.{
+use verification.kernel.integers.full_library
+use verification.kernel.steps.{
   Step,
   Simplify,
   Fact,

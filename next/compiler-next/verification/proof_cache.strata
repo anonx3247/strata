@@ -2,7 +2,7 @@
 //!
 //! The file, in the primitives of SPEC.md 4.1: the bytes `STRATA`, the format's version `2`, the kind `2`; the prover's version as `text`; a `list` of verdicts, each the definition's key as `text`, its code hash and its stamp as `hash`, the node and the part as `uint`, the verdict and the rung as `uint`, the core as a `list` of `text`, and the origins as a `list` of `text` and `hash`.
 
-use facts.{OriginStamp, is_hash}
+use verification.smt.facts.{OriginStamp, is_hash}
 use std.fs.Files
 
 /// The verdict kinds a cache keeps, in the order of their numbers in the file.

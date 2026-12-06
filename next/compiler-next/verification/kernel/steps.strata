@@ -1,6 +1,6 @@
 //! The proof steps of SPEC.md section 8.4 and the checker that runs a written proof: each step turns a goal into a kernel term, and `proven` gives a law only when `kernel_core` accepts the whole term. Untrusted: a step can fail, and can never make a theorem the kernel refuses.
 
-use kernel_core.{
+use verification.kernel.core.{
   Term,
   Variable,
   Pi,
@@ -41,7 +41,7 @@ use kernel_core.{
   group_of,
   instantiate,
 }
-use kernel_names.{
+use verification.kernel.names.{
   NamedTerm,
   ForAll,
   Library,
@@ -53,7 +53,7 @@ use kernel_names.{
   refused_goal,
   with_constant,
 }
-use kernel_rewrite.{
+use verification.kernel.rewrite.{
   Rewrite,
   simplified,
   rewritten,
@@ -65,7 +65,7 @@ use kernel_rewrite.{
   abstracted,
   lowered,
 }
-use linear_arithmetic.linear
+use verification.kernel.linear_arithmetic.linear
 
 /// One line of a proof.
 pub type Step =

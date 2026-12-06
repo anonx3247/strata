@@ -1,8 +1,8 @@
 //! `elaborate`: names and types, from the written tree to the stored tree (SPEC.md sections 5 and 6). A package's modules are opened in the order of their imports; then every interface is elaborated, twice (first for the types alone, so that an interface's contracts, defaults and refinements may use any definition of the package); then every body.
 
-use tree
-use types
-use tree.{
+use syntax.tree
+use elaborate.types
+use syntax.tree.{
   Module,
   ModulePath,
   Key,
@@ -28,7 +28,7 @@ use tree.{
   TypeDefinition,
   Trait,
 }
-use written.{
+use syntax.written.{
   WrittenModule,
   WrittenImport,
   WrittenDefinitionForm,
@@ -43,14 +43,14 @@ use written.{
   WrittenSumType,
   WrittenDeclared,
 }
-use program.{
+use syntax.program.{
   WrittenPackage,
   WrittenPackageModule,
   Package,
   PackageModule,
   Problem,
 }
-use world.{
+use elaborate.world.{
   World,
   empty_world,
   Entry,
@@ -91,12 +91,12 @@ use world.{
   FunctionInfo,
   TypeInfo,
 }
-use builtin_keys.{CoreKeys, find_builtin_keys}
-use read.{read_names, read_module}
-use number.{nodes, node_count}
-use trivial.{callable_functions, only_builds, literal_text}
-use walk.{ExpressionNode, PatternNode}
-use state.{
+use elaborate.builtin_keys.{CoreKeys, find_builtin_keys}
+use elaborate.read.{read_names, read_module}
+use syntax.number.{nodes, node_count}
+use elaborate.trivial.{callable_functions, only_builds, literal_text}
+use syntax.walk.{ExpressionNode, PatternNode}
+use elaborate.state.{
   State,
   ModuleScope,
   ImportedEntry,
@@ -107,7 +107,7 @@ use state.{
   to_snake_case,
   to_upper_camel,
 }
-use declare.{Declared, interface, whole, bodies}
+use elaborate.declare.{Declared, interface, whole, bodies}
 
 /// A module being elaborated: its text's tree, its state, the id of each of
 /// its definitions, and what its interfaces gave.

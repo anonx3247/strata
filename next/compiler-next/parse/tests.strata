@@ -1,9 +1,9 @@
 //! Tests of the parser over the sample texts of `next/examples` and the examples of SPEC.md section 2.
 
 use std.fs.Files
-use lex.{lex, line_column}
+use syntax.lex.{lex, line_column}
 use parse.{parse_module, parse_expression}
-use written.{
+use syntax.written.{
   WrittenModule,
   WrittenDefinition,
   WrittenDefinitionForm,
@@ -23,7 +23,7 @@ use written.{
   WrittenInteger,
   OperatorAdd,
 }
-use sugar.{
+use syntax.sugar.{
   expression,
   name,
   propagate_error,
@@ -53,7 +53,7 @@ use sugar.{
   Sides,
   Compound,
 }
-use tree.{Small, C}
+use syntax.tree.{Small, C}
 
 /// The first definition a text writes, when it parses and has one.
 fn first_definition(_text: String) -> WrittenDefinition? {

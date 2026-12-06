@@ -1,11 +1,11 @@
 //! The spec's laws about runs of a program (SPEC.md 6.12, 7.8, 8.11, 10.8, 11.4), and the prover's soundness, stated over a model of evaluation that is still to write: each function of the model is a hole, which `holes` lists.
 
-use tree.{Definition, Expression, Key}
-use program.Package
-use number.nodes
-use nodes.stored_type
-use purity.pure_functions
-use proof_cache.{CachedVerdict, CachedProven, CachedProvenIfItEnds}
+use syntax.tree.{Definition, Expression, Key}
+use syntax.program.Package
+use syntax.number.nodes
+use storage.nodes.stored_type
+use elaborate.purity.pure_functions
+use verification.proof_cache.{CachedVerdict, CachedProven, CachedProvenIfItEnds}
 
 /// All that happened in one run of a program, by its number among the runs of the model.
 pub type Run = { pub number: Int }

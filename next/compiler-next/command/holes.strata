@@ -5,9 +5,18 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use tree.{Key, NodeKey, Definition, Expression, Hole, Conflict, Binding, Bind}
-use program.{Package, PackageModule}
-use walk.{
+use syntax.tree.{
+  Key,
+  NodeKey,
+  Definition,
+  Expression,
+  Hole,
+  Conflict,
+  Binding,
+  Bind,
+}
+use syntax.program.{Package, PackageModule}
+use syntax.walk.{
   Node,
   children,
   size,
@@ -16,17 +25,17 @@ use walk.{
   StatementNode,
   ParameterNode,
 }
-use number.nodes
-use lower_layout.{interfaces, function_layouts}
-use dump.type_text
+use syntax.number.nodes
+use backend.lower.layout.{interfaces, function_layouts}
+use syntax.dump.type_text
 use print.print_definition
-use print_scope.Settings
-use renumber.definition_place
-use loading.names_world
-use command_edit.json_text
-use planning.dotted
-use command_view.interface_of
-use command_line.{Options, load, failed, settings_of}
+use print.settings.Settings
+use storage.renumber.definition_place
+use package.loading.names_world
+use command.edit.json_text
+use package.planning.dotted
+use command.view.interface_of
+use command.line.{Options, load, failed, settings_of}
 
 /// A name a hole may use, with its type as text.
 pub type InScope = { pub name: String, pub type_: String }

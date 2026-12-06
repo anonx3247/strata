@@ -6,25 +6,25 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use backend.build_llvm
-use proven_checks.proven_checks
-use command_line.{
+use backend.llvm.link.program_path
+use verification.proven_checks.proven_checks
+use command.line.{
   Options,
   LoadedProgram,
   load,
   failed,
   mistaken,
   usage,
-  program_path,
   exit_code,
   print_lines,
   print_error_lines,
 }
-use command_edit.{say_problems, json_text}
-use files.task_stack
-use mir.{Program, Routine}
-use lower.lower_program
-use passes.{pass_names, program_after}
-use mir_text.program_text
+use command.edit.{say_problems, json_text}
+use storage.files.task_stack
+use backend.mir.{Program, Routine}
+use backend.lower.lower_program
+use backend.mir.passes.{pass_names, program_after}
+use backend.mir.text.program_text
 
 /// `build` and `run`: the executable `output`, beside its LLVM IR `output.ll`.
 fn build_through_llvm(

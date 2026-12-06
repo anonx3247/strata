@@ -1,6 +1,6 @@
 //! Facts, each named by where it comes from, with that origin's stamp (SPEC.md 8.2, 8.7), and obligations: a goal at a node under facts.
 
-use smt_terms.{
+use verification.smt.terms.{
   Terms,
   TermId,
   TermError,

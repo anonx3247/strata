@@ -3,7 +3,7 @@
 //! Patterns: SPEC.md section 2.5.
 //! Statements, blocks and proofs: SPEC.md sections 2.8 and 8.4.
 
-use parse_cursor.{
+use parse.cursor.{
   at_conflict,
   at_any_conflict,
   pass_conflict,
@@ -42,7 +42,7 @@ use parse_cursor.{
   documentation,
   statement_operator,
 }
-use written.{
+use syntax.written.{
   ParseError,
   WrittenExpression,
   WrittenName,
@@ -157,7 +157,7 @@ use written.{
   WrittenDecide,
   WrittenCalcStep,
 }
-use sugar.{
+use syntax.sugar.{
   expression,
   name,
   core,
@@ -194,7 +194,7 @@ use sugar.{
   endless_loop,
   step_proof,
 }
-use token.{
+use syntax.token.{
   Token,
   Identifier,
   Keyword,
@@ -212,7 +212,7 @@ use token.{
   Interpolation,
   End,
 }
-use tree.{
+use syntax.tree.{
   Small,
   Large,
   Plain,

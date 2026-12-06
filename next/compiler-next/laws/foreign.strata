@@ -1,7 +1,7 @@
 //! The checked laws of foreign code (SPEC.md 11.2, 11.4), stated over what the compiler is still to build for it: notes, handles and `CString`. Each function not built is a hole.
 
-use tree.{Definition, Expression, Key}
-use program.Package
+use syntax.tree.{Definition, Expression, Key}
+use syntax.program.Package
 
 /// The signature a library declares for a symbol, as text.
 pub fn declared_signature(library, symbol: String) -> String {

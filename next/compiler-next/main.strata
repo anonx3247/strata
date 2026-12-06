@@ -5,14 +5,26 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use command.command_line.{parse_options, mistaken, usage}
-use command.{check,view,holes,edit,build,test_,verify,rename,renaming,merge,doc,fix}
+use command.line.{parse_options, mistaken, usage}
+use command.{
+  check,
+  view,
+  holes,
+  edit,
+  build,
+  test_,
+  verify,
+  rename,
+  rename_parameters,
+  merge,
+  doc,
+  fix,
+}
 
 fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   options := parse_options(process.arguments()) except problem {
     return mistaken(messages: ["next: " + problem, usage()], cap console)
   }
-
   match options.command {
     "check" => check.command(options, cap console, cap disk, cap process),
     "view" => view.command(options, cap console, cap disk, cap process),
@@ -20,15 +32,30 @@ fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
     "holes" => holes.command(options, cap console, cap disk, cap process),
     "edit" => edit.command(options, cap console, cap disk, cap process),
     "fix" => fix.command(options, cap console, cap disk, cap process),
-    "build" |  "run" |  "dump" => build.command(options, cap console, cap disk, cap process),
+    "build" | "run" | "dump" => build.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+    ),
     "test" => test_.command(options, cap console, cap disk, cap process),
     "verify" => verify.command(options, cap console, cap disk, cap process),
-    "merge-file" |  "setup-git" => merge.command(options, cap console, cap disk, cap process),
-    "rename" => renaming.command(options, cap console, cap disk, cap process),
-    "rename-parameters" => rename.command(options, cap console, cap disk, cap process),
-    _ => mistaken(
-      messages: ["next: no command `" + command + "`", usage()],
+    "merge-file" | "setup-git" => merge.command(
+      options,
       cap console,
-    )
+      cap disk,
+      cap process,
+    ),
+    "rename" => rename.command(options, cap console, cap disk, cap process),
+    "rename-parameters" => rename_parameters.command(
+      options,
+      cap console,
+      cap disk,
+      cap process,
+    ),
+    _ => mistaken(
+      messages: ["next: no command `" + options.command + "`", usage()],
+      cap console,
+    ),
   }
 }

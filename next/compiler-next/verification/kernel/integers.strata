@@ -1,6 +1,6 @@
 //! The integer lemmas the arithmetic procedure builds its terms from, each proven from the kernel's integer axioms by written steps and checked by `kernel_core`.
 
-use kernel_names.{
+use verification.kernel.names.{
   NamedTerm,
   Name,
   Number,
@@ -10,8 +10,8 @@ use kernel_names.{
   for_all,
   equals,
 }
-use kernel_library.base_library
-use kernel_steps.{
+use verification.kernel.library.base_library
+use verification.kernel.steps.{
   Step,
   Simplify,
   Fact,

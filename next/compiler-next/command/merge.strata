@@ -6,9 +6,9 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use loading.written_module
-use planning.definition_key
-use command_line.{Options, failed, mistaken}
+use package.loading.written_module
+use package.planning.definition_key
+use command.line.{Options, failed, mistaken}
 
 /// A module's text cut at its definitions: what is above the first one (the
 /// module's doc and imports), then each definition's text under its name
