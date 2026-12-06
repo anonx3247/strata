@@ -1,7 +1,7 @@
 //! `race` (SPEC.md 9.5): the first arm to end wins, and the others are cancelled at their next function entry or loop back edge.
 
 use std.io.Console
-use std.time.{Clock, virtual_clock, ms}
+use std.time.{Clock, VirtualClock, ms}
 
 fn spin(_from: Int) -> Int {
   mut count := _from
@@ -17,7 +17,7 @@ fn after_sleep(value: Int, length: s64, cap clock: Clock) -> Int {
 }
 
 fn main(cap console: Console) {
-  clock := virtual_clock()
+  clock := VirtualClock.start()
   first: Int = race {
     spin(0) as count => count,
     after_sleep(value: 42, length: 0, cap clock) as value => value,
