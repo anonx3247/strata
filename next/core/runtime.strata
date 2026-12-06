@@ -725,6 +725,13 @@ pub fn runtime_select_outcome() -> s64 {
   strata_select_outcome()
 }
 
+extern c fn strata_program_identity() -> s64
+
+/// The program's identity: a hash of the LLVM text it was built from, the same for two builds of one text.
+pub fn runtime_program_identity() -> s64 {
+  strata_program_identity()
+}
+
 extern c fn strata_time_now() -> s64
 
 /// The run's clock, in nanoseconds.

@@ -5,7 +5,7 @@
 //! old one, then renamed into place.
 
 use std.fs.Files
-use std.process.Process
+use std.process.{Process, program_identity}
 use syntax.tree.{ModulePath, Key}
 use storage.files.{SourceModule, package_name}
 use storage.file_layout.{StoredModule, EntryHashes}
@@ -47,6 +47,7 @@ pub fn read_files(
 ) -> PackageFiles ! String {
   package := name_of(folder, name, cap disk)!
   settle_journal(folder, cap disk)!
+  own_cache(folder, cap disk)!
   mut files := PackageFiles { name: package, folder, stored: [], texts: [] }
   read_folder(folder, inside: [], depth: 16, mut files, cap disk)!
   files
@@ -502,6 +503,61 @@ fn make_folders_of(file: String, cap disk: Files) -> () ! String {
     return ()
   }
   match disk.make_folder(folder) {
+    Ok(_) => (),
+    Err(problem) => folder + ": " + problem.message,
+  }
+}
+
+/// Where the cache of the package in `folder` names the compiler that wrote it.
+fn writer_file(_folder: String) -> String {
+  _folder + "/.strata/cache/compiler"
+}
+
+/// Makes the cache of the package in `folder` this compiler's: a cache
+/// another compiler wrote is removed whole, since its trees were checked by
+/// that compiler's rules, and this compiler's identity is written in it.
+pub fn own_cache(folder: String, cap disk: Files) -> () ! String {
+  identity := f"{program_identity()}"
+  place := writer_file(folder)
+  written := disk.read(place) except ""
+  if written == identity {
+    return ()
+  }
+  cache := folder + "/.strata/cache"
+  if disk.is_folder(cache) {
+    remove_folder(folder: cache, cap disk)!
+  }
+  for made in [folder + "/.strata", cache] {
+    if !disk.is_folder(made) {
+      match disk.make_folder(made) {
+        Ok(_) => (),
+        Err(problem) => return made + ": " + problem.message,
+      }
+    }
+  }
+  match disk.write(path: place, text: identity) {
+    Ok(_) => (),
+    Err(problem) => place + ": " + problem.message,
+  }
+}
+
+/// Removes a folder and everything under it.
+fn remove_folder(folder: String, cap disk: Files) -> () ! String {
+  names := disk.list(folder) except problem {
+    return folder + ": " + problem.message
+  }
+  for name in names {
+    inner := folder + "/" + name
+    if disk.is_folder(inner) {
+      remove_folder(folder: inner, cap disk)!
+    } else {
+      match disk.remove(inner) {
+        Ok(_) => (),
+        Err(problem) => return inner + ": " + problem.message,
+      }
+    }
+  }
+  match disk.remove(folder) {
     Ok(_) => (),
     Err(problem) => folder + ": " + problem.message,
   }
