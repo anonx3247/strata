@@ -17,7 +17,7 @@ use tree.{
   Global,
 }
 use program.Problem
-use world.{World, Type, Entry}
+use world.{World, Type, Entry, structural_id, with_derived_name}
 use builtin_keys.CoreKeys
 use types.{Solver, empty_solver, fresh}
 
@@ -286,6 +286,33 @@ pub fn not_built(mut state: State, position: Int, what: String) {
 pub fn report(mut state: State, position: Int, message: String) {
   value := Problem { module: state.module_scope.path, position, message }
   mut state.problems.push(value)
+}
+
+/// Puts a structural field's or a function type's parameter's name in the
+/// module's names under its derived id, and gives that id (SPEC.md 3.4).
+pub fn remember_structural(
+  mut state: State,
+  position: Int,
+  name: String,
+) -> Id {
+  id := structural_id(name)
+  remember_derived(mut state, position, id, name)
+  id
+}
+
+/// Puts a name in the module's names under the id derived from it. A second
+/// name of the same id is a problem naming both (SPEC.md 3.4).
+pub fn remember_derived(mut state: State, position: Int, id: Id, name: String) {
+  match with_derived_name(state.names, id, name) {
+    Ok(table) => {
+      mut state.names = table
+    },
+    Err(other) => report(
+      mut state,
+      position,
+      message: f"`{name}` and `{other}` get the same structural id: rename one",
+    ),
+  }
 }
 
 /// Draws the next id of the module and gives it its name.
