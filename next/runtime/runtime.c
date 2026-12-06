@@ -1728,6 +1728,9 @@ static int compare_ints(word left, word right) {
 word strata_int_less(word left, word right) { return compare_ints(left, right) < 0; }
 word strata_int_less_or_equal(word left, word right) { return compare_ints(left, right) <= 0; }
 word strata_int_equal(word left, word right) { return compare_ints(left, right) == 0; }
+// -1, 0 or 1: the order of two integers, and of two plain words.
+word strata_int_order(word left, word right) { int order = compare_ints(left, right); return order < 0 ? -1 : order > 0 ? 1 : 0; }
+word strata_word_order(word left, word right) { return left < right ? -1 : left > right ? 1 : 0; }
 word strata_int_min(word left, word right) { return held(compare_ints(left, right) <= 0 ? left : right); }
 word strata_int_max(word left, word right) { return held(compare_ints(left, right) >= 0 ? left : right); }
 

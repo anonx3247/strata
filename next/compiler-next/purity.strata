@@ -160,6 +160,17 @@ pub fn reached_from(packages: []Package, key: Key) -> []Key {
   reached
 }
 
+/// The functions of these packages whose stored calls name `key`.
+pub fn callers_of(packages: []Package, key: Key) -> []Key {
+  mut callers: []Key = []
+  for reach in known_reaches(packages).0 {
+    if reach.calls.contains(key) {
+      mut callers.push(reach.key)
+    }
+  }
+  callers
+}
+
 /// SPEC.md 6.12 `pure_is_pure`: a function shown as pure reaches no
 /// capability, no extern other than a pure one, and no spawn.
 law pure_is_pure(packages: []Package, shown, reached: Key)

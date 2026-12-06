@@ -3652,7 +3652,8 @@ fn wrapping_members(state: State, wanted: Type) -> []Wrapping {
 
 /// Whether a type is a capability's (SPEC.md 6.9): a trait under core's
 /// `Capability`, a type that implements one, an `Option` or a `Result` of
-/// one, or a structural record holding nothing but capabilities.
+/// one, a structural record holding nothing but capabilities, or a type
+/// parameter bounded by such a trait.
 pub fn is_capability(state: State, declared: Type) -> Bool {
   match top(state, declared) {
     TypeNamed { key, arguments } => {
@@ -3681,6 +3682,9 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
     },
     TypeRecord { fields, .. } => fields.len() > 0
       && fields.all(field -> is_capability(state, declared: field.type_)),
+    TypeGeneric { index } => bound_traits(state, index).any(
+      bound -> under_capability(state, key: bound.trait_),
+    ),
     _ => false,
   }
 }
