@@ -6028,7 +6028,11 @@ fn block(
             expected: wanted,
             position: result_written.position,
           ),
-          type_: wanted,
+          type_: if is_never(state, declared: typed.type_) {
+            typed.type_
+          } else {
+            wanted
+          },
         },
         None => typed,
       }
