@@ -32,6 +32,7 @@ pub type FailedCheck =
   | ResultFailed { pub definition: String }
   | RequiresFailed { pub definition: String, pub node: Int }
   | ArgumentFailed { pub definition: String, pub node: Int }
+  | DivisorFailed { pub definition: String, pub node: Int }
   | NotTied
 
 /// Whether an obligation of this kind, at this node of this definition, is one the failed check may be of.
@@ -55,6 +56,9 @@ pub fn may_be_of(
     ArgumentFailed { definition: where_, node: at } => where_ == definition
       && at == node
       && kind is RefinementGiven { .. },
+    DivisorFailed { definition: where_, node: at } => where_ == definition
+      && at == node
+      && kind is DivisorNotZero,
     NotTied => false,
   }
 }
