@@ -314,6 +314,17 @@ static void print_trace(void) {
 
 static void fail(const char *message) { task_panic(message, strlen(message)); }
 
+// A division by zero: the site the division noted (a build for fuzzing notes
+// one) is printed first.
+static word noted_site;
+word strata_site_show(word site);
+static void fail_division(void) {
+  word site = noted_site;
+  noted_site = 0;
+  strata_site_show(site);
+  fail("a division by zero");
+}
+
 
 // With STRATA_ALLOCATIONS set, the bytes allocated by each calling routine are
 // counted and the largest are listed on standard error when the program ends.
@@ -856,8 +867,7 @@ word strata_panic(word message) {
 
 // In a build for fuzzing, a call notes which call it is before it enters a
 // routine that checks on entry; the routine takes the note, and shows it when
-// one of those checks fails.
-static word noted_site;
+// one of those checks fails. A division notes its site the same way.
 word strata_site_note(word site) { noted_site = site; return 0; }
 word strata_site_take(void) { word site = noted_site; noted_site = 0; return site; }
 word strata_site_show(word site) {
@@ -916,7 +926,7 @@ word strata_integer_mul(word left, word right, word bits, word is_signed) {
 // Euclidean: the remainder is never negative.
 word strata_integer_div(word left, word right, word bits, word is_signed) {
   wide a = exact(left, is_signed), b = exact(right, is_signed);
-  if (b == 0) fail("a division by zero");
+  if (b == 0) fail_division();
   wide quotient = a / b, remainder = a % b;
   if (remainder < 0) quotient += b > 0 ? -1 : 1;
   return within(quotient, bits, is_signed);
@@ -924,7 +934,7 @@ word strata_integer_div(word left, word right, word bits, word is_signed) {
 
 word strata_integer_rem(word left, word right, word bits, word is_signed) {
   wide a = exact(left, is_signed), b = exact(right, is_signed);
-  if (b == 0) fail("a division by zero");
+  if (b == 0) fail_division();
   wide remainder = a % b;
   if (remainder < 0) remainder += b > 0 ? b : -b;
   return within(remainder, bits, is_signed);
@@ -1606,7 +1616,7 @@ static void divide_magnitudes(number left, number right, uint32_t *quotient, uin
 
 // Euclidean division: left == right * quotient + remainder, 0 <= remainder < |right|.
 static word divide_numbers(number left, number right, int want_remainder) {
-  if (right.count == 0) fail("a division by zero");
+  if (right.count == 0) fail_division();
   uint32_t *quotient = scratch_limbs(left.count + 2);
   uint32_t *remainder = scratch_limbs(right.count + 2);
   divide_magnitudes(left, right, quotient, remainder);

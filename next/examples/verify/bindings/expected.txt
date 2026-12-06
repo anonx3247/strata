@@ -1,0 +1,7 @@
+main.bind_fifty node 4, refinement bindings:main#1735723290: refuted [static] when  (static pass)
+main.bind_any node 6, refinement bindings:main#1735723290: refuted [static] when main.bind_any#1.parameter = 10 (static pass)
+main.bind_low node 8, requires can be met: says something (static pass)
+main.bind_low node 10, refinement bindings:main#1735723290: proven [static] (static pass)
+main.main node 4, refinement written in place: proven [static] (static pass)
+2 proven, 0 proven if they end, 2 refuted, 0 fuzzed, 0 unknown, 0 failed proofs
+exit 1
