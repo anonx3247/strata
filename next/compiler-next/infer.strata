@@ -5356,7 +5356,12 @@ fn operator_call(
   if method.trait_ == state.core.equal.trait_ {
     second := declared.get(1) or first
     if holds_function(state, solver: state.solver, declared: first, seen: [])
-      || holds_function(state, solver: state.solver, declared: second, seen: []) {
+      || holds_function(
+        state,
+        solver: state.solver,
+        declared: second,
+        seen: [],
+      ) {
       message_4 := f"`==` compares no functions, and `{show(state, declared: first)}` holds one"
       return refuse(mut state, position, message: message_4)
     }
@@ -5396,8 +5401,13 @@ fn operator_call(
 }
 
 /// Whether a type's values hold a function, which has no structural `Eq` or `Hash` (SPEC.md 6.6): a function type, or a type with one in a field, an element, a member or a type argument. `seen` holds the named types being asked about: a type that holds itself is asked once.
-fn holds_function(state: State, solver: Solver, declared: Type, seen: []Key) -> Bool {
-  match types.head(solver, world: state.world, declared) {
+fn holds_function(
+  state: State,
+  solver: Solver,
+  declared: Type,
+  seen: []Key,
+) -> Bool {
+  match head(solver, world: state.world, declared) {
     TypeFunction { .. } => true,
     TypeTuple { elements } => elements.any(
       element -> holds_function(state, solver, declared: element, seen),
@@ -5414,13 +5424,18 @@ fn holds_function(state: State, solver: Solver, declared: Type, seen: []Key) -> 
       }
       inner := seen + [key]
       if arguments.any(
-        argument -> holds_function(state, solver, declared: argument, seen: inner),
+        argument -> holds_function(
+          state,
+          solver,
+          declared: argument,
+          seen: inner,
+        ),
       ) {
         return true
       }
-      parts: []Type = match state.world.types.get(key) {
+      parts := match state.world.types.get(key) {
         Some(info) => match info.shape {
-          world.RecordShape { fields } => fields.map(field -> field.type_),
+          world.RecordShape { fields } => [field.type_ for field in fields],
           TupleShape { elements } => elements,
           SumShape { members } => members,
           world.RefinementShape { base } => [base],
@@ -5429,7 +5444,7 @@ fn holds_function(state: State, solver: Solver, declared: Type, seen: []Key) -> 
         },
         None => match state.world.members.get(key) {
           Some(member) => match member.payload {
-            RecordPayload { fields } => fields.map(field -> field.type_),
+            RecordPayload { fields } => [field.type_ for field in fields],
             TuplePayload { elements } => elements,
             WrapperPayload { inner: wrapped } => [wrapped],
             AtomPayload => [],
