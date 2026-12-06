@@ -1523,6 +1523,7 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
     }
     first += 1
   }
+  problems += method_name_clashes(world, core, works)
   for work in works {
     for definition in work.module.definitions {
       for function in callable_functions(definition) {
@@ -1781,6 +1782,75 @@ fn reaches(
     }
   }
   false
+}
+
+/// A type's own method and a trait's method of one name (SPEC.md 6.7): an error where the second of the two impls is declared.
+fn method_name_clashes(world: World, core: CoreKeys, works: []Work) -> []Problem {
+  mut problems: []Problem = []
+  mut first := 0
+  for left in world.impls {
+    mut second := 0
+    for right in world.impls {
+      if first != second
+        && left.trait_ is None
+        && works_hold(works, path: (if first < second { right } else { left }).module) {
+        match right.trait_ {
+          Some(trait_key) => {
+            given: []MethodName = match world.traits.get(trait_key) {
+              Some(info) => info.methods,
+              None => right.methods,
+            }
+            for own in left.methods {
+              if given.any(method -> method.name == own.name)
+                && targets_unify(world, core, left, right) {
+                later := if first < second { right } else { left }
+                trait_name := implemented_name(world, implementation: right)
+                mut problems.push(
+                  Problem {
+                    module: later.module,
+                    position: position_of(
+                      works,
+                      path: later.module,
+                      id: later.key.id,
+                    ),
+                    message: f"`{own.name}` is both a method of the type's own and a method of `{trait_name}`: rename the type's own",
+                  },
+                )
+              }
+            }
+          },
+          None => (),
+        }
+      }
+      second += 1
+    }
+    first += 1
+  }
+  problems
+}
+
+/// Whether two impls' targets can be one type, their type parameters free.
+fn targets_unify(world: World, core: CoreKeys, left: ImplInfo, right: ImplInfo) -> Bool {
+  mut solver := types.empty_solver()
+  mut left_arguments: []Type = []
+  mut count := 0
+  while count < left.generics {
+    mut left_arguments.push(types.fresh(mut solver, integer: false))
+    count += 1
+  }
+  mut right_arguments: []Type = []
+  count = 0
+  while count < right.generics {
+    mut right_arguments.push(types.fresh(mut solver, integer: false))
+    count += 1
+  }
+  types.unify(
+    mut solver,
+    world,
+    core,
+    left: substitute(declared: left.target, arguments: left_arguments),
+    right: substitute(declared: right.target, arguments: right_arguments),
+  )
 }
 
 fn works_hold(works: []Work, path: ModulePath) -> Bool {
