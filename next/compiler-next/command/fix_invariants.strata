@@ -20,7 +20,11 @@ use verification.smt.solver.{find_solver, default_budget}
 use verification.proof_cache.{prover_version, empty_cache}
 use verification.ladder.Settings
 use verification.smt.verdict.Proven
-use verification.obligation.{InvariantOnEntry, InvariantAfterPass, is_vacuity_check}
+use verification.obligation.{
+  InvariantOnEntry,
+  InvariantAfterPass,
+  is_vacuity_check,
+}
 use verification.run.{Line, verify_stated}
 use verification.obligation.walk.{
   Walk,

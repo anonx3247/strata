@@ -3,6 +3,7 @@
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use backend.mir.{
+  BlockIndex,
   ValueIndex,
   SlotIndex,
   Program,
@@ -1666,7 +1667,7 @@ fn sample_program() -> Program {
             operation: WriteSlot { slot: 0, value: 0 },
           ),
         ],
-        end: Jump(backend.mir.BlockIndex(1)),
+        end: Jump(BlockIndex(1)),
       },
       BasicBlock { instructions: [], end: Unreachable },
     ],
@@ -1728,7 +1729,7 @@ fn sample_program() -> Program {
           operation: WriteSlot { slot: 0, value: 3 },
         ),
       ],
-      end: Jump(backend.mir.BlockIndex(2)),
+      end: Jump(BlockIndex(2)),
     },
   )
   mut branch_blocks.push(
@@ -1744,7 +1745,7 @@ fn sample_program() -> Program {
           operation: WriteSlot { slot: 0, value: 6 },
         ),
       ],
-      end: Jump(backend.mir.BlockIndex(1)),
+      end: Jump(BlockIndex(1)),
     },
   )
   branches := sample_routine(

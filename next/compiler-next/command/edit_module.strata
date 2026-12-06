@@ -28,7 +28,14 @@ use storage.store.{
 }
 use package.loading.{written_module, interface_modules}
 use package.current.fresh_module
-use package.planning.{Change, Planned, Printed, ModuleChange, plan_module_change, definition_key}
+use package.planning.{
+  Change,
+  Planned,
+  Printed,
+  ModuleChange,
+  plan_module_change,
+  definition_key,
+}
 use command.merge.cut
 
 /// Edits one module of the package in `folder`, reading only the modules

@@ -2965,14 +2965,14 @@ fn lower_form(
       bind_pattern(mut l, mut f, slot: bound, pattern: binding, start)
       changed := changeable_in(f, body)
       saved := held_once_more(mut f, changed)
-      mut f.regions.push(FrozenRegion { slot, changed, saved, first })
+      mut f.regions.push(FrozenRegion { slot, changed, saved, first: first })
       result := lower_expression(mut l, mut f, expression: body)
       _ := mut f.regions.pop()
       whole := kind_read(mut l, type_: expression.type_)
       leave_region(
         mut l,
         mut f,
-        region: FrozenRegion { slot, changed, saved, first },
+        region: FrozenRegion { slot, changed, saved, first: first },
         value: result,
         kind: whole,
       )
@@ -3161,10 +3161,7 @@ fn member_value(
       mut l.next = next
       finish_frame(mut l, f: mut inner, value: built)
       return_frame(mut l, f: mut inner)
-      address := word(
-        b: mut f.builder,
-        operation: FunctionAddress(name),
-      )
+      address := word(b: mut f.builder, operation: FunctionAddress(name))
       none := constant(b: mut f.builder, value: 0)
       make_block(mut l, mut f, tag: 0, values: [address, none, none])
     },
@@ -4587,14 +4584,19 @@ fn lower_call(
             kind := kind_of(mut l, given: subject)
             copy_address(mut l, mut f, kind)
           } else if name == "hash_of" {
-            hash_value(mut l, mut f, given: subject, value: values.get(0) or 0)
+            hash_value(
+              mut l,
+              mut f,
+              given: subject,
+              value: values.get(0) or ValueIndex(0),
+            )
           } else if name == "order_of" {
             order_value(
               mut l,
               mut f,
               given: subject,
-              left: values.get(0) or 0,
-              right: values.get(1) or 0,
+              left: values.get(0) or ValueIndex(0),
+              right: values.get(1) or ValueIndex(0),
             )
           } else if name == "same_value" {
             equal_values(
@@ -8235,7 +8237,7 @@ fn lower_ghost_method(
   mut at := 0
   for offset in places {
     block := read_slot(mut f, slot: receiver)
-    value := read_slot(mut f, slot: slots.get(at) or 0)
+    value := read_slot(mut f, slot: slots.get(at) or SlotIndex(0))
     bytes := constant(b: mut f.builder, value: offset * 8)
     address := word(
       b: mut f.builder,
@@ -8310,7 +8312,7 @@ fn leave_copying(
     saved_slot := saved.get(position)
     position += 1
     if kind_ is Counted && saved_slot is Some(_) {
-      before_slot: SlotIndex = saved_slot or 0
+      before_slot := saved_slot or SlotIndex(0)
       current := match f.variables.get(binder) {
         Some(variable) => read_variable(mut f, variable),
         None => constant(b: mut f.builder, value: 0),
@@ -8357,10 +8359,7 @@ fn leave_copying(
             )
           },
           AddressVariable { slot: place } => {
-            address := word(
-              b: mut f.builder,
-              operation: ReadSlot(place),
-            )
+            address := word(b: mut f.builder, operation: ReadSlot(place))
             former := word(
               b: mut f.builder,
               operation: Replace { address, offset: 0, value: zero },
@@ -8680,11 +8679,7 @@ fn lower_order_instance(
                 next: here,
               )
               order_payload(mut l, mut f, payload)
-              end_block(
-                b: mut f.builder,
-                end: Jump(other),
-                next: other,
-              )
+              end_block(b: mut f.builder, end: Jump(other), next: other)
             },
             None => {},
           }
@@ -8723,10 +8718,7 @@ fn release_ghost_mock(
     end: Branch { condition: is_ghost, then: here, otherwise: other },
     next: here,
   )
-  routine := word(
-    b: mut f.builder,
-    operation: FunctionAddress(name),
-  )
+  routine := word(b: mut f.builder, operation: FunctionAddress(name))
   reached := foreign_call(
     mut l,
     mut f,

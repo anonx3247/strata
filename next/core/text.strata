@@ -370,7 +370,11 @@ impl String {
   /// The text `_count` times over.
   pub fn repeat(self, _count: Int) -> String {
     each := length_of(self)
-    times: s64 = if _count > 0 { int_word(_count) } else { 0 }
+    times := if _count > 0 {
+      int_word(_count)
+    } else {
+      0
+    }
     made := runtime_text_new(each * times)
     mut at := runtime_text_address(made)
     mut done: s64 = 0
