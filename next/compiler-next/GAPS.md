@@ -96,7 +96,7 @@ Open:
 17. (built) `Display` of a `List`, a `Dict` or a `Set` is its `Debug`: the literal, its items shown by their `Debug` (`["a"]`, `Dict { "a": 3 }`). The spec says nothing of a collection's `Display`.
 18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
 19. (answered by the spec) `for c in text` over a `String` is refused: SPEC.md 12.5 reads a text through its parts, and the message names `s.bytes()`, `s.code_points()` and `s.graphemes()`.
-20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
+20. (built) `dbg e` is kept by `build --debug` and `run --debug`: it writes `e = value` (the printed `e`, the value's `Debug` text) to the standard error; every other build leaves it out.
 21. **`len` on a trait of finite collections**, `FiniteIterator` as that trait and `Iterator` both, and `xs.iter()` giving one (the user's decision of 2026-12-03): `len` is each collection's own method.
 22. **Adapters of an iterator** (`map`, `filter`, `take`, `drop`, `enumerate`, `zip`, `flat_map`) are written in `core.iter` and do not run: their records hold a trait value (item 1).
 23. Floats are L4: `x: f64 = 1.5` checks and the backend has no `Display` for it.

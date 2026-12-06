@@ -2,6 +2,7 @@
 
 use tree.{
   Module,
+  Debug,
   ModulePath,
   Key,
   Id,
@@ -167,6 +168,7 @@ use mir_builder.{
   set_kind,
 }
 use count.counted_program
+use debug_texts.{debug_key, debug_texts}
 use lower_index.{
   Index,
   Home,
@@ -328,6 +330,9 @@ type Lowering = {
   located: Bool,
   /// The type each generated release routine is of, by the routine's name.
   released: Dict[String, Expression],
+  /// Whether `dbg` statements are kept (SPEC.md 2.8: `run --debug`), and the text of each, by `debug_key`.
+  debug: Bool = false,
+  debug_texts: Dict[String, String] = Dict {},
 }
 
 fn report(mut l: Lowering, message: String) {
@@ -5787,8 +5792,73 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       _ := lower_expression(mut l, mut f, expression: value)
       _ := take(mut l)
     },
+    Debug { value } => if l.debug {
+      shown := lower_expression(mut l, mut f, expression: value)
+      label := l.debug_texts.get(
+        debug_key(path: l.module, definition: l.definition, index: l.next),
+      ) or "dbg"
+      debug_line(mut l, mut f, label, value: shown, type_: value.type_)
+      _ := take(mut l)
+    } else {
+      skip(mut l, node: StatementNode(statement))
+    },
     _ => skip(mut l, node: StatementNode(statement)),
   }
+}
+
+/// Writes `label = ` and a value's `Debug` text to the standard error, for a kept `dbg` (SPEC.md 2.8).
+fn debug_line(
+  mut l: Lowering,
+  mut f: Frame,
+  label: String,
+  value: Int,
+  type_: Expression?,
+) {
+  subject := concrete(l, type_)
+  piece := match core_key(index: l.index, module: "text", name: "Debug") {
+    Some(key) => call_method(
+      mut l,
+      mut f,
+      implemented: key,
+      name: "debug",
+      subject,
+      values: [value],
+    ),
+    None => {
+      report(mut l, message: "core declares no trait `text.Debug`")
+      constant(b: mut f.builder, value: 0)
+    },
+  }
+  text_type := core_type(l, module: "text", name: "String", arguments: [])
+  shown := typed(mut l, mut f, value: piece, type_: text_type)
+  before := text_address(mut l, mut f, text: label + " = ")
+  write_error(mut l, mut f, text: before)
+  write_error(mut l, mut f, text: shown)
+  after := text_address(mut l, mut f, text: "\n")
+  write_error(mut l, mut f, text: after)
+}
+
+/// Writes a text to the standard error through the runtime's `strata_write`, which flushes the standard output first.
+fn write_error(mut l: Lowering, mut f: Frame, text: Int) {
+  descriptor := constant(b: mut f.builder, value: 2)
+  address := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_text_address",
+    arguments: [text],
+  )
+  length := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_text_length",
+    arguments: [text],
+  )
+  _ := foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_write",
+    arguments: [descriptor, address, length],
+  )
 }
 
 fn same_key(left, right: Key?) -> Bool {
@@ -7385,6 +7455,7 @@ fn lower_pending(mut _l: Lowering) {
 pub fn lower_program(
   packages: []Package,
   left_out: Set[String],
+  debug: Bool = false,
 ) -> Program ! []Problem {
   index := build_index(packages)
   nowhere := ModulePath { package: "", path: [] }
@@ -7465,6 +7536,12 @@ pub fn lower_program(
     left_out,
     located: false,
     released: Dict {},
+    debug,
+    debug_texts: if debug {
+      debug_texts(packages)
+    } else {
+      Dict {}
+    },
   }
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
     match core_key(index: l.index, module: "runtime", name) {

@@ -1,0 +1,72 @@
+//! The text of each `dbg e` (SPEC.md 2.8), for the builds that keep them: `e` as the printer writes it, by where the statement is.
+
+use tree.{Debug, ModulePath}
+use program.Package
+use walk.StatementNode
+use number.nodes
+use print.print_definition
+use print_scope.default_settings
+use lower_index.module_text
+
+/// The key of a `dbg` statement: its module, its top-level definition and its node's index.
+pub fn debug_key(path: ModulePath, definition, index: Int) -> String {
+  f"{module_text(path)}#{definition}#{index}"
+}
+
+/// The text of each `dbg e` of the program's own package (the last of `_packages`), by `debug_key`: the printed `e`, or `dbg` where the printed definition's `dbg` lines don't match its statements.
+pub fn debug_texts(_packages: []Package) -> Dict[String, String] {
+  mut texts: Dict[String, String] = Dict {}
+  own := _packages.last() or { return texts }
+  for member in own.modules {
+    for definition in member.module.definitions {
+      mut indices: []Int = []
+      mut index := 0
+      for node in nodes(definition) {
+        match node {
+          StatementNode(Debug { .. }) => mut indices.push(index),
+          _ => (),
+        }
+        index += 1
+      }
+      if indices.len() > 0 {
+        printed := print_definition(
+          module: member,
+          program: _packages,
+          settings: default_settings(),
+          definition,
+        )
+        written := debugged_lines(printed)
+        mut at := 0
+        for found in indices {
+          shown := if written.len() == indices.len() {
+            written.get(at) or "dbg"
+          } else {
+            "dbg"
+          }
+          mut texts.insert(
+            key: debug_key(
+              path: member.path,
+              definition: definition.id,
+              index: found,
+            ),
+            value: shown,
+          )
+          at += 1
+        }
+      }
+    }
+  }
+  texts
+}
+
+/// What follows `dbg ` on each line of a printed text that starts with it, in the order of the lines.
+fn debugged_lines(_text: String) -> []String {
+  mut found: []String = []
+  for line in _text.split("\n") {
+    trimmed := line.trimmed()
+    if trimmed.starts_with("dbg ") {
+      mut found.push(trimmed.slice(from: 4, to: trimmed.byte_len()))
+    }
+  }
+  found
+}

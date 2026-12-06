@@ -65,6 +65,7 @@ fn build_through_llvm(
     output,
     left_out,
     task_stack: task_stack(settings),
+    debug: options.flags.contains("--debug"),
     cap disk,
     cap process,
   ) {
