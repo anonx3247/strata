@@ -8,7 +8,7 @@ fn main(cap console: Console, cap files: Files) {
   mut longest := 0
   mut round := 0
   while round < 3000 {
-    arena () {
+    arena {
       match files.read(f"/nonexistent/{round}") {
         Ok(text) => {},
         Err(problem) => {

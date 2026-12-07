@@ -1069,16 +1069,27 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
     Arena { inputs, body } => Sequence(
       [
         Words("arena "),
-        listed(
-          opening: "(",
-          items: [expression(
-            site,
-            part: input,
-            place: inside(place),
-          ) for input in placed_in_order(items: inputs, start: part.start)],
-          closing: ")",
-        ),
-        Words(" "),
+        if inputs.len() == 0 {
+          Words("")
+        } else {
+          Sequence(
+            [
+              listed(
+                opening: "(",
+                items: [expression(
+                  site,
+                  part: input,
+                  place: inside(place),
+                ) for input in placed_in_order(
+                  items: inputs,
+                  start: part.start,
+                )],
+                closing: ")",
+              ),
+              Words(" "),
+            ],
+          )
+        },
         block_form(
           site,
           part: placed(

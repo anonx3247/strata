@@ -826,13 +826,10 @@ fn parse_keyword_form(
   }
 }
 
-/// An arena's inputs (SPEC.md 10.3): `(a, b, …)`, each a name the body reads.
+/// An arena's inputs (SPEC.md 10.3): `(a, b, …)`, each a name the body reads; none when the list is left out.
 fn parse_arena_inputs(mut p: Parser) -> []WrittenExpression ! ParseError {
   if !at_punctuation(p, text: "(") {
-    return ParseError {
-      position: here(p),
-      message: "an arena names what it reads: `arena (a, b) { … }`, or `arena () { … }` when it reads nothing",
-    }
+    return Ok([])
   }
   advance(mut p)
   mut inputs: []WrittenExpression = []

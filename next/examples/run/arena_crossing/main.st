@@ -6,7 +6,7 @@ fn last_label(rounds: Int) -> String {
   mut last := "none"
   mut round := 0
   while round < rounds {
-    arena () {
+    arena {
       last = f"round {round}"
     }
     round += 1
@@ -19,7 +19,7 @@ fn lengths(rounds: Int) -> Int {
   mut round := 0
   while round < rounds {
     label := f"round {round}"
-    arena () {
+    arena {
       inner := f"{label}!"
       total += inner.byte_len()
     }
@@ -39,7 +39,7 @@ fn awaited(rounds: Int) -> Int {
     now := round
     scope {
       made: Task[String] = spawn label(round: now)
-      arena () {
+      arena {
         text: String = await made
         total += text.byte_len()
       }

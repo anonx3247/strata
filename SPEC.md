@@ -2723,7 +2723,7 @@ for req in requests {
 
 An arena is sealed (user, 2026-12-04): it names what it reads, writes nothing outside, counts nothing inside, and gives back one value.
 
-- `arena (a, b, …) { body }` runs its body with everything it makes going into one region of its own, freed all at once when the body ends. Its value is the body's.
+- `arena (a, b, …) { body }` runs its body with everything it makes going into one region of its own, freed all at once when the body ends. Its value is the body's. An arena that reads no variable leaves the list out: `arena { body }`.
 - **In:** the body sees only the variables named in its parentheses, read-only, and constants, `global`s (never changed once set) and functions. A `global mut` is read only when named among the inputs. They aren't copied: the caller holds them for the whole body, and no code outside runs while it does, so the arena's blocks point to them without counting them.
 - **Nothing out but the result.** The body can't assign an outer variable or a `global mut`, change a `Ref`, lock a `Mutex` or change an `Atomic`, send on a channel, or `spawn` a task that outlives it; `return`, `break` and `continue` can't leave it. The checker refuses each, naming it. The body's value is copied deep into the task's heap when the arena ends, so nothing outside ever points into it.
 - **No counting inside.** Blocks made in an arena are never copied as counts or released: there is no `Dup` or `Drop` of them. The region is freed in one step at the end.
@@ -2743,7 +2743,7 @@ frozen (routes) {
 ```
 
 - **When to use one.** Many tasks read one large value that doesn't change: a server's routes and settings, a search index queried by several workers, a game's static map. Small values, values one task uses, and data that changes (an actor's) don't need it. A frozen value lives as long as its block: a snapshot published again and again (an actor's state for readers) needs another form, to settle with the memory trial.
-- `frozen (a, b, …) { body }` copies the value of each variable named once into a frozen region, and inside the body each name is its frozen value (user, 2026-12-04: one form, as `arena`'s; an expression is bound to a name first, which costs nothing since freezing copies). A block reached twice while copying is copied once, so a frozen value has the original's structure and size.
+- `frozen (a, b, …) { body }` copies the value of each variable named once into a frozen region, and inside the body each name is its frozen value (user, 2026-12-04: one form, as `arena`'s; an expression is bound to a name first, which costs nothing since freezing copies). With no names the list is left out: `frozen { body }`. A block reached twice while copying is copied once, so a frozen value has the original's structure and size.
 - Blocks of a frozen region are never counted. Any task may read a frozen name: a `spawn` captures it, and a channel sends it, without a copy.
 - A frozen name can't leave the block: it can't be returned, stored in a value made outside, or kept by a task that outlives the block. The checker refuses each, so no copy is hidden. (The lab copies such a value out at the block's end instead; that stays only as a safety net until the check is built.) The region is freed when the block ends, after its result is copied out.
 - A value holding a channel end, a task handle or a `Ref` can't be frozen. A `global` or `global mut` may be named: `frozen (session) { … }` freezes its value at that moment.
