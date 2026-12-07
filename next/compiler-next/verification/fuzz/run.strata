@@ -228,7 +228,7 @@ fn type_texts(packages: []Package, settings: Settings) -> Dict[String, String] {
 /// The line a refusal names in the text given (`<input>`); 0 for any other.
 fn refused_line(_report: Report) -> Int {
   match _report {
-    Located { file, line, column, message } => if file == "<input>" {
+    Located { file, line, column, message, .. } => if file == "<input>" {
       line
     } else {
       0
@@ -577,7 +577,6 @@ fn stays_inside(_name: String) -> Bool {
     || _name == "strata_frozen_value"
     || _name == "strata_frozen_end"
     || _name == "strata_hash_mix"
-    || _name == "strata_equal_words"
     || _name == "strata_panic"
     || _name == "strata_fail"
     || _name == "strata_utf8_fault"

@@ -325,6 +325,7 @@ fn placed_problem(
           line: place.line,
           column: place.column,
           message: problem.message,
+          kind: problem.kind,
         }
       }
       place := line_column(text: draft.before, position: problem.position)
@@ -333,6 +334,7 @@ fn placed_problem(
         line: place.line,
         column: place.column,
         message: problem.message,
+        kind: problem.kind,
       }
     }
   }
@@ -342,6 +344,7 @@ fn placed_problem(
         module: source,
         position: problem.position,
         message: problem.message,
+        kind: problem.kind,
       )
     }
   }

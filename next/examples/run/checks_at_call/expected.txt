@@ -1,3 +1,4 @@
 2 4 5
 panic: a `requires` of `at` is false
+  in checks_at_call:main.picked
   in checks_at_call:main.main

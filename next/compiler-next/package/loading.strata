@@ -13,6 +13,8 @@ use syntax.program.{
   Report,
   Located,
   Unplaced,
+  ProblemKind,
+  Other,
 }
 use storage.files.{SourcePackage, SourceModule}
 use syntax.lex.{lex, line_column}
@@ -325,9 +327,20 @@ pub fn settled_package(
 }
 
 /// The report of a message at a byte offset of a module's text.
-pub fn located(module: SourceModule, position: Int, message: String) -> Report {
+pub fn located(
+  module: SourceModule,
+  position: Int,
+  message: String,
+  kind: ProblemKind = Other,
+) -> Report {
   place := line_column(text: module.text, position)
-  Located { file: module.file, line: place.line, column: place.column, message }
+  Located {
+    file: module.file,
+    line: place.line,
+    column: place.column,
+    message,
+    kind,
+  }
 }
 
 /// A problem as a message at its place in its module's file.
@@ -338,6 +351,7 @@ pub fn problem_text(source: SourcePackage, problem: Problem) -> Report {
         module,
         position: problem.position,
         message: problem.message,
+        kind: problem.kind,
       )
     }
   }
