@@ -8619,8 +8619,8 @@ fn foreign_order(
     gives: Bit,
     operation: Compare { comparison: LessSigned, left: zero, right: order },
   )
-  below_word := word(b: mut f.builder, operation: BitWord { bit: below })
-  above_word := word(b: mut f.builder, operation: BitWord { bit: above })
+  below_word := word(b: mut f.builder, operation: BitWord(below))
+  above_word := word(b: mut f.builder, operation: BitWord(above))
   to_less := constant(
     b: mut f.builder,
     value: ordering_tag(l, name: "Less") - equal,
