@@ -82,6 +82,8 @@ use elaborate.world.{
   Entry,
   MemberEntry,
   ContractEntry,
+  TypeEntry,
+  flattened_members,
   substitute,
   AtomPayload,
   generic_arguments,
@@ -95,6 +97,7 @@ use elaborate.world.{
   Bound,
   ContractBound,
   RecordBound,
+  MemberBound,
 }
 use elaborate.types.empty_solver
 use elaborate.builtin_keys.integer_type
@@ -554,19 +557,36 @@ fn type_parameters(
           mut stored_bounds.push(typed.expression)
           mut bounds.push(RecordBound { type_: typed.type_ })
         },
-        WrittenSumType { .. } => not_built(
-          mut state,
-          position: bound.position,
-          what: "a sum as a bound (SPEC.md 6.7)",
-        ),
-        _ => match contract_use(mut state, written: bound) {
-          Some(used) => {
-            mut stored_bounds.push(used.node)
+        WrittenSumType { .. } => {
+          typed := type_node(mut state, written: bound)
+          mut stored_bounds.push(typed.expression)
+          members: []Type = match typed.type_ {
+            TypeSum { members: written_members } => written_members,
+            other => [other],
+          }
+          mut bounds.push(MemberBound { members })
+        },
+        _ => match named_sum(mut state, written: bound) {
+          Some(typed) => {
+            mut stored_bounds.push(typed.expression)
             mut bounds.push(
-              ContractBound { contract_: used.key, arguments: used.arguments },
+              MemberBound {
+                members: flattened_members(
+                  world: state.world,
+                  declared: typed.type_,
+                ) or [],
+              },
             )
           },
-          None => (),
+          None => match contract_use(mut state, written: bound) {
+            Some(used) => {
+              mut stored_bounds.push(used.node)
+              mut bounds.push(
+                ContractBound { contract_: used.key, arguments: used.arguments },
+              )
+            },
+            None => (),
+          },
         },
       }
     }
@@ -602,6 +622,34 @@ fn type_parameters(
 
 fn kind_type(_state: State) -> Type {
   TypeNamed { key: _state.core.type_of_types, arguments: [] }
+}
+
+/// A bound that names a sum (`T: Scalar`), as a type; `None` for any other bound.
+fn named_sum(mut state: State, written: WrittenExpression) -> Typed? {
+  entry: Entry? = match written.form {
+    WrittenName { name } => find_global(mut state, name),
+    _ => None,
+  }
+  match entry {
+    Some(found) => if found.kind == TypeEntry {
+      typed := type_node(mut state, written)
+      if flattened_members(
+        world: state.world,
+        declared: typed.type_,
+      ) is Some(_) {
+        return typed
+      }
+      report(
+        mut state,
+        position: written.position,
+        message: "a bound is a contract or a sum, and this type is neither",
+      )
+      None
+    } else {
+      None
+    },
+    None => None,
+  }
 }
 
 fn contract_use(mut state: State, written: WrittenExpression) -> ContractUse? {
