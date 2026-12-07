@@ -118,9 +118,6 @@ use syntax.tree.{
   Rust,
   Python,
   TypeScript,
-  DoesNothing,
-  Ghost,
-  Generated,
   Arithmetic,
   Nonlinear,
   Bits,
@@ -645,15 +642,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
       body: random_expression(mut source, depth: below),
     }
   } else if which == 35 {
-    kind := pick(mut source, bound: 3)
-    behaviour := if kind == 0 {
-      DoesNothing
-    } else if kind == 1 {
-      Ghost
-    } else {
-      Generated
-    }
-    Mock { mocked: random_expression(mut source, depth: below), behaviour }
+    Mock { mocked: random_expression(mut source, depth: below) }
   } else if which == 36 {
     Old { value: random_expression(mut source, depth: below) }
   } else if which == 37 {

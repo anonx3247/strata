@@ -2297,27 +2297,12 @@ fn infer_form(
       body,
       expected,
     ),
-    WrittenMock { mocked, behaviour } => {
+    WrittenMock { mocked } => {
       if !state.in_test {
         report(mut state, position, message: "`mock` is written in a test")
       }
       typed := type_node(mut state, written: mocked)
-      if behaviour == tree.DoesNothing {
-        mock_has_zeros(mut state, position, declared: typed.type_)
-      }
-      if behaviour == tree.Ghost {
-        has_ghost := match top(state, declared: typed.type_) {
-          TypeNamed { key, .. } => match state.world.traits.get(key) {
-            Some(trait_info) => trait_info.models.len() > 0,
-            None => false,
-          },
-          _ => false,
-        }
-        if !has_ghost {
-          message := f"`mock … with Ghost` simulates a trait's ghost state, and `{show(state, declared: typed.type_)}` declares none"
-          report(mut state, position, message)
-        }
-      }
+      mock_has_zeros(mut state, position, declared: typed.type_)
       is_trait := match top(state, declared: typed.type_) {
         TypeNamed { key, .. } => state.world.traits.contains(key),
         _ => false,
@@ -2331,7 +2316,7 @@ fn infer_form(
           mut state,
           position,
           declared: typed.type_,
-          form: Mock { mocked: typed.expression, behaviour },
+          form: Mock { mocked: typed.expression },
         ),
         type_: typed.type_,
       }
@@ -2819,7 +2804,7 @@ fn field_access(
     },
     None => (),
   }
-  if state.in_contract || state.in_test {
+  if state.in_contract {
     match ghost_of(mut state, declared: subject.type_, name) {
       Some(model) => return Typed {
         expression: make(
@@ -2836,7 +2821,7 @@ fn field_access(
     return refuse(
       mut state,
       position,
-      message: f"`{name}` is ghost state: contracts, laws and tests read it, code does not",
+      message: f"`{name}` is ghost state: contracts and laws read it, code does not",
     )
   }
   message := f"`{show(state, declared: subject.type_)}` has no field `{name}`"
