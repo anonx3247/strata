@@ -374,12 +374,12 @@ fn parse_result(mut _p: Parser) -> (WrittenExpression, []String) ! ParseError {
     )
   if !named {
     result := parse_type(mut _p)!
-    mut _p.head = was
+    _p.head = was
     return Ok((result, []))
   }
   at := here(_p)
   advance(mut _p)
-  mut _p.head = false
+  _p.head = false
   mut names: []String = []
   mut elements: []WrittenExpression = []
   while !at_punctuation(p: _p, text: ")") {
@@ -391,7 +391,7 @@ fn parse_result(mut _p: Parser) -> (WrittenExpression, []String) ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: ")")!
-  mut _p.head = was
+  _p.head = was
   if names.len() < 2 {
     return ParseError {
       position: at,
@@ -508,7 +508,7 @@ fn parse_condition(
         Some(parameter) => {
           p = before
           again := parse_part(mut p, whole, renamed: parameter.name)!
-          mut signature.parameters = with_parameter(
+          signature.parameters = with_parameter(
             parameters: signature.parameters,
             index,
             changed: refine_parameter(parameter, predicate: again.condition),
@@ -517,7 +517,7 @@ fn parse_condition(
         None => (),
       },
       RefinesResult => {
-        mut signature.result = refined(
+        signature.result = refined(
           base: signature.result,
           predicate: part.condition,
         )
@@ -526,7 +526,7 @@ fn parse_condition(
         Some(element) => {
           p = before
           again := parse_part(mut p, whole, renamed: element)!
-          mut signature.result = refine_element(
+          signature.result = refine_element(
             result: signature.result,
             index,
             predicate: again.condition,
@@ -557,7 +557,7 @@ fn parse_condition(
 /// and nothing looser.
 fn splits(_p: Parser) -> Bool ! ParseError {
   mut ahead := _p
-  mut ahead.head = true
+  ahead.head = true
   _ := parse_comparison(mut ahead)!
   while accept_punctuation(p: mut ahead, text: "&&") {
     _ := parse_comparison(mut ahead)!
@@ -575,19 +575,19 @@ fn parse_part(
   renamed: String?,
 ) -> Part ! ParseError {
   was := enter_head(mut p)
-  mut p.tracking = true
-  mut p.mentions = []
-  mut p.renamed = renamed
+  p.tracking = true
+  p.mentions = []
+  p.renamed = renamed
   condition := if whole {
     parse_expression_here(mut p)!
   } else {
     parse_comparison(mut p)!
   }
   mentions := p.mentions
-  mut p.tracking = false
-  mut p.mentions = []
-  mut p.renamed = None
-  mut p.head = was
+  p.tracking = false
+  p.mentions = []
+  p.renamed = None
+  p.head = was
   Part { condition, mentions }
 }
 
@@ -700,7 +700,7 @@ fn parse_contract(mut _p: Parser) -> Named ! ParseError {
     }
   }
   advance(mut _p)
-  mut _p.head = was
+  _p.head = was
   Named {
     name: given,
     form: WrittenContract {
@@ -786,7 +786,7 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
     implemented = Some(first)
     target = parse_type(mut _p)!
   }
-  mut _p.head = false
+  _p.head = false
   mut models: []WrittenModelValue = []
   mut laws: []WrittenLawProof = []
   mut methods: []WrittenDefinition = []
@@ -829,7 +829,7 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
     }
     advance(mut _p)
   }
-  mut _p.head = was
+  _p.head = was
   Named {
     name: "",
     form: WrittenImpl {

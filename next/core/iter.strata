@@ -84,7 +84,7 @@ impl[T] Iterator[T] for Taken[T] {
     if self.left <= 0 {
       return None
     }
-    mut self.left -= 1
+    self.left -= 1
     mut self.source.next()
   }
 }
@@ -96,7 +96,7 @@ impl[T] Iterator[T] for Dropped[T] {
   fn next(mut self) -> T? {
     while self.left > 0 {
       _ := mut self.source.next()?
-      mut self.left -= 1
+      self.left -= 1
     }
     mut self.source.next()
   }
@@ -109,7 +109,7 @@ impl[T] Iterator[(Int, T)] for Enumerated[T] {
   fn next(mut self) -> (Int, T)? {
     item := mut self.source.next()?
     place := self.at
-    mut self.at += 1
+    self.at += 1
     Some((place, item))
   }
 }
@@ -140,17 +140,17 @@ impl[T, U] Iterator[U] for Flattened[T, U] {
           mut values := current
           match mut values.next() {
             Some(item) => {
-              mut self.inner = Some(values)
+              self.inner = Some(values)
               return Some(item)
             },
             None => {
-              mut self.inner = None
+              self.inner = None
             },
           }
         },
         None => {
           outer := mut self.source.next()?
-          mut self.inner = Some(self.change(outer))
+          self.inner = Some(self.change(outer))
         },
       }
     }
