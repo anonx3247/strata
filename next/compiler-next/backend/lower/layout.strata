@@ -263,7 +263,7 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
   mut position := 0
   for draft in drafts {
     mut placed := draft
-    placed.body = next
+    mut placed.body = next
     mut layouts.push(placed)
     match found.get(position) {
       Some(interface) => {

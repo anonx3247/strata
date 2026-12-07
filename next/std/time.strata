@@ -17,7 +17,7 @@ pub fn seconds(_count: s64) -> Duration {
 }
 
 /// The time, sleeps and deadlines.
-pub contract Clock: Capability {
+pub trait Clock: Capability {
   /// The time now, in nanoseconds from a start the clock chooses.
   fn now(self) -> s64
   /// Waits for a length of time.

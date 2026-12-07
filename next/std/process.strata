@@ -24,7 +24,7 @@ use io.IoError
 pub type Finished = { pub code: Int, pub output: String, pub errors: String }
 
 /// The process the program runs as.
-pub contract Process: Capability {
+pub trait Process: Capability {
   /// The command-line arguments, without the program's own name.
   fn arguments(self) -> []String
   /// A variable of the environment, when it is set.

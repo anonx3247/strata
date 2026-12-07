@@ -239,7 +239,7 @@ impl[T] []T {
       offset: 0,
       value: count + 1,
     )
-    self.length = count + 1
+    mut self.length = count + 1
   }
   /// Takes the last item off, if there is one.
   pub fn pop(mut self) -> T? {
@@ -254,13 +254,13 @@ impl[T] []T {
         runtime_load(address: word_of(self.buffer), offset: at + header_words),
       )
       _ := runtime_store(address: word_of(self.buffer), offset: 0, value: at)
-      self.length = at
+      mut self.length = at
       return Some(taken)
     }
     last: T = value_of(
       runtime_load(address: word_of(self.buffer), offset: at + header_words),
     )
-    self.length = at
+    mut self.length = at
     Some(last)
   }
   /// Sets the item at an index inside the list: where it is when nothing else holds the list or its buffer, else in a copy.
@@ -598,7 +598,7 @@ impl[K, V] Dict[K, V] {
       fill_slot(slots: table, hash: hash_of(key), index: self.held_keys.length)
       mut self.held_keys.push(key)
       mut self.held_values.push(value)
-      self.table = table
+      mut self.table = table
     }
   }
   /// A copy with one entry set.
@@ -661,7 +661,7 @@ impl[T] Set[T] {
       table := table_with_room(keys: self.items, table: self.table)
       fill_slot(slots: table, hash: hash_of(_item), index: self.items.length)
       mut self.items.push(_item)
-      self.table = table
+      mut self.table = table
     }
   }
   pub fn remove(mut self, _item: T) {

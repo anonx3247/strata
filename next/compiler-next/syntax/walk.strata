@@ -1033,7 +1033,7 @@ pub fn size(_node: Node) -> Int where it >= 1 {
 }
 
 /// A kind of node: a value of the tree that is a `Node` of its own kind, and is read back from one.
-pub contract Child: Eq {
+pub trait Child: Eq {
   /// A value read back from its own node is the value.
   law reads_back(value, otherwise: Self)
     holds otherwise.or_from(value.node()) == value
@@ -1210,7 +1210,7 @@ law nodes_kept[T: Child](change: (Node) -> Node, items: []T)
   }
 
 /// A record of the tree that holds nodes without being one.
-contract Holder: Eq {
+trait Holder: Eq {
   /// A holder with its nodes passed through the identity is itself.
   law identity_through(_holder: Self)
     holds _holder.held_through(change: child -> child) == _holder

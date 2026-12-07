@@ -471,7 +471,7 @@ fn function_interface(
         },
         None => None,
       }
-      state.generics = state.generics.take(generics_mark)
+      mut state.generics = state.generics.take(generics_mark)
       leave_scope(mut state, count: locals_mark)
       Signature { definition: settled, job }
     },
@@ -708,9 +708,9 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
     }
     typed := match parameter.type_ {
       Some(written_type) => {
-        state.capability_type = parameter.mode == Capability
+        mut state.capability_type = parameter.mode == Capability
         given := type_node(mut state, written: written_type)
-        state.capability_type = false
+        mut state.capability_type = false
         given
       },
       None => match state.self_type {
@@ -823,7 +823,7 @@ fn contracts(
   if !state.expressions {
     return stored
   }
-  state.in_clause = true
+  mut state.in_clause = true
   for clause in written {
     if clause.assumed_ && !assumed_allowed {
       report(
@@ -839,12 +839,12 @@ fn contracts(
         Requires { condition: check(mut state, written: condition, expected) }
       },
       WrittenEnsures { condition } => {
-        state.it_type = Some(result)
-        state.result_names = result_names
+        mut state.it_type = Some(result)
+        mut state.result_names = result_names
         expected_2 := boolean(state)
         ensured := check(mut state, written: condition, expected: expected_2)
-        state.it_type = None
-        state.result_names = []
+        mut state.it_type = None
+        mut state.result_names = []
         Ensures { condition: ensured }
       },
       WrittenDecreases { measures } => {
@@ -861,7 +861,7 @@ fn contracts(
     _ := count_node(mut state)
     mut stored.push(Clause { assumed_: clause.assumed_, form })
   }
-  state.in_clause = false
+  mut state.in_clause = false
   stored
 }
 
@@ -1005,7 +1005,7 @@ fn type_definition(
                 value_2 := TypeGeneric { index: arguments.len() }
                 mut arguments.push(value_2)
               }
-              state.it_type = Some(
+              mut state.it_type = Some(
                 TypeNamed {
                   key: Key { module: state.module_scope.path, id },
                   arguments,
@@ -1015,7 +1015,7 @@ fn type_definition(
               expected := boolean(state)
               condition := check(mut state, written: predicate, expected)
               leave_scope(mut state, count: mark)
-              state.it_type = None
+              mut state.it_type = None
               declared_value_2 := kind_type(state)
               make(
                 mut state,
@@ -1419,9 +1419,9 @@ fn contract_definition(
         what: "a contract",
         name: written.name,
       )
-      state.self_generic = true
-      state.in_contract = Some(key)
-      state.self_type = Some(TypeGeneric { index: 0 })
+      mut state.self_generic = true
+      mut state.in_contract = Some(key)
+      mut state.self_type = Some(TypeGeneric { index: 0 })
       declared_value := kind_type(state)
       form_2 := Global { key: state.core.type_of_types }
       self_declared := make(
@@ -1467,7 +1467,7 @@ fn contract_definition(
           mut with_self.push(generic)
         }
       }
-      state.generics = with_self
+      mut state.generics = with_self
       mut stored_supercontracts: []Expression = []
       for supercontract in supercontracts {
         match contract_use(mut state, written: supercontract) {
@@ -1493,7 +1493,7 @@ fn contract_definition(
           },
         )
       }
-      state.self_as_it = true
+      mut state.self_as_it = true
       for clause in written_contracts {
         match clause.form {
           WrittenEnsures { .. } => (),
@@ -1511,7 +1511,7 @@ fn contract_definition(
         result_names: [],
         assumed_allowed: false,
       )
-      state.self_as_it = false
+      mut state.self_as_it = false
       mut stored_laws: []Definition = []
       for stated in laws {
         law_id := draw_id(mut state, name: stated.name)
@@ -1609,8 +1609,8 @@ fn law_interface(
       )
       stored_parameters := parameters(mut state, written: written_parameters)
       returned := variable(mut state)
-      state.in_clause = true
-      state.result = Some(returned)
+      mut state.in_clause = true
+      mut state.result = Some(returned)
       stored_required: Expression? = match required {
         Some(condition) => if state.expressions {
           expected := boolean(state)
@@ -1632,8 +1632,8 @@ fn law_interface(
           form: Hole { choices: [] },
         )
       }
-      state.result = None
-      state.in_clause = false
+      mut state.result = None
+      mut state.in_clause = false
       close_unknowns(mut state, declared: returned)
       if proof is Some(_) && in_contract && state.expressions {
         not_built(
@@ -1695,7 +1695,7 @@ fn law_interface(
         },
         None => None,
       }
-      state.generics = state.generics.take(generics_mark)
+      mut state.generics = state.generics.take(generics_mark)
       leave_scope(mut state, count: locals_mark)
       Signature { definition: settled, job }
     },
@@ -1751,8 +1751,8 @@ fn impl_definition(
         None => None,
       }
       typed_target := type_node(mut state, written: target)
-      state.self_type = Some(typed_target.type_)
-      state.capability_code = !(typed_target.type_ is TypeGeneric)
+      mut state.self_type = Some(typed_target.type_)
+      mut state.capability_code = !(typed_target.type_ is TypeGeneric)
         && match used {
           Some(used_contract) => under_capability(
             state,
@@ -1830,9 +1830,9 @@ fn impl_definition(
           for declared_model in declared_models {
             if declared_model.name == model.name && !found {
               found = true
-              state.self_as_it = true
-              state.it_type = Some(typed_target.type_)
-              state.in_clause = true
+              mut state.self_as_it = true
+              mut state.it_type = Some(typed_target.type_)
+              mut state.in_clause = true
               mut arguments := [typed_target.type_]
               match used {
                 Some(used_contract) => {
@@ -1847,9 +1847,9 @@ fn impl_definition(
                 written: model.value,
                 expected: substitute(declared: declared_model.type_, arguments),
               )
-              state.self_as_it = false
-              state.it_type = None
-              state.in_clause = false
+              mut state.self_as_it = false
+              mut state.it_type = None
+              mut state.in_clause = false
               mut stored_models.push(
                 tree.ModelValue { model: declared_model.key, value },
               )
@@ -2224,8 +2224,8 @@ pub fn whole(
       index := count_node(mut state)
       document(mut state, index, doc: written.doc)
       comment(mut state, index, lines: written.comments)
-      state.result = Some(unit())
-      state.in_test = true
+      mut state.result = Some(unit())
+      mut state.in_test = true
       stored_body := check(mut state, written: body, expected: unit())
       settled_definition(
         mut state,
@@ -2249,20 +2249,20 @@ pub fn whole(
 /// interface's.
 pub fn bodies(mut state: State, declared: Declared) -> Definition {
   begin_definition(mut state, id: declared.definition.id)
-  state.next_node = declared.nodes
+  mut state.next_node = declared.nodes
   mut definition := declared.definition
   for job in declared.jobs {
-    state.generics = job.generics
-    state.self_generic = job.self_generic
-    state.self_type = job.self_type
-    state.in_contract = job.in_contract
-    state.locals = job.locals
-    state.result = Some(job.result)
-    state.lambda_depth = 0
-    state.loops = 0
-    state.used_capabilities = []
-    state.used_fields = []
-    state.in_clause = job.is_proof
+    mut state.generics = job.generics
+    mut state.self_generic = job.self_generic
+    mut state.self_type = job.self_type
+    mut state.in_contract = job.in_contract
+    mut state.locals = job.locals
+    mut state.result = Some(job.result)
+    mut state.lambda_depth = 0
+    mut state.loops = 0
+    mut state.used_capabilities = []
+    mut state.used_fields = []
+    mut state.in_clause = job.is_proof
     body := if job.law_ >= 0 {
       infer(mut state, written: job.body, expected: job.result).expression
     } else if job.is_proof {
