@@ -4,24 +4,24 @@
 pub type Run = ?primitive
 
 /// A moment of a run.
-pub type Time = { pub at: s64 }
+pub distinct type Time = s64
 
-pub type TaskId = { pub number: s64 }
+pub distinct type TaskId = s64
 
-pub type ScopeId = { pub number: s64 }
+pub distinct type ScopeId = s64
 
-pub type ChannelId = { pub number: s64 }
+pub distinct type ChannelId = s64
 
-pub type SelectId = { pub number: s64 }
+pub distinct type SelectId = s64
 
-pub type RaceId = { pub number: s64 }
+pub distinct type RaceId = s64
 
-pub type CallId = { pub number: s64 }
+pub distinct type CallId = s64
 
-pub type ArenaId = { pub number: s64 }
+pub distinct type ArenaId = s64
 
 /// A block of memory, by its address.
-pub type Block = { pub address: s64 }
+pub distinct type Block = s64
 
 /// A value sent on a channel, by the order it was sent in.
 pub type Message = { pub sender: TaskId, pub number: s64 }

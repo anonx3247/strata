@@ -2,7 +2,7 @@
 
 use syntax.tree.{Module, ModulePath, Definition, TypeDefinition}
 use syntax.dump.definition_lines
-use bytes.sha256.{sha256_of, hexadecimal}
+use bytes.sha256.{sha256, hexadecimal}
 use bytes.text_bytes
 
 /// A module with no name table: what `definition_lines` needs of one.
@@ -32,7 +32,7 @@ pub fn interim_code_hash(path: ModulePath, definition: Definition) -> String {
     }
     mut buffer.push(10)
   }
-  hexadecimal(sha256_of(buffer).take(16))
+  hexadecimal(sha256(buffer).take(16))
 }
 
 /// The hash of what other code relies on of a definition. Interim: the same as its code hash, but for a type, whose every node is its interface.
@@ -49,6 +49,6 @@ pub fn interim_interface_hash(
 /// The stamp of a definition: the hash of its dependencies' hashes, in order.
 pub fn interim_stamp(_dependencies: []String) -> String {
   hexadecimal(
-    sha256_of(text_bytes(join(parts: _dependencies, separator: ","))).take(16),
+    sha256(text_bytes(join(parts: _dependencies, separator: ","))).take(16),
   )
 }

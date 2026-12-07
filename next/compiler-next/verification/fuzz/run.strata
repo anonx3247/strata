@@ -4,7 +4,6 @@ use syntax.tree.{
   Module,
   Definition,
   ModulePath,
-  TypeDefinition,
   Key,
   Id,
   Function,
@@ -17,8 +16,7 @@ use syntax.tree.{
   Select,
   Race,
 }
-use syntax.program.{Package, PackageModule}
-use print.print_definition
+use syntax.program.{Package, PackageModule, Report, Located, Unplaced}
 use print.settings.{Settings, default_settings}
 use package.planning.{Change, plan}
 use backend.llvm.link.program_path
@@ -36,7 +34,7 @@ use verification.obligation.{
   DivisorFailed,
   NotTied,
 }
-use verification.fuzz.cases.{Driver, driver, type_value}
+use verification.fuzz.cases.{Driver, driver}
 use syntax.walk
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use syntax.number.nodes
@@ -193,54 +191,16 @@ fn keeps_keys(before, after: Module) -> Bool {
   before.names.items().all(item -> after.names.get(item.0) == Some(item.1))
 }
 
-/// The text of each type that takes no type parameter, by name; of two with one name, the later package's or module's.
-fn type_texts(packages: []Package, settings: Settings) -> Dict[String, String] {
-  mut texts: Dict[String, String] = Dict {}
-  for package in packages {
-    for module in package.modules {
-      for definition in module.module.definitions {
-        match definition.form {
-          TypeDefinition { distinct_, type_parameters, .. } => if !distinct_
-            && type_parameters.len() == 0 {
-            match module.module.names.get(definition.id) {
-              Some(name) => mut texts.insert(
-                key: name,
-                value: type_value(
-                  print_definition(
-                    module,
-                    program: packages,
-                    settings,
-                    definition,
-                  ),
-                ),
-              ),
-              None => (),
-            }
-          },
-          _ => (),
-        }
-      }
-    }
+/// The line a refusal names in the text given (`<input>`); 0 for any other.
+fn refused_line(_report: Report) -> Int {
+  match _report {
+    Located { file, line, column, message, .. } => if file == "<input>" {
+      line
+    } else {
+      0
+    },
+    Unplaced { message } => 0,
   }
-  texts
-}
-
-/// The line a refusal names in the text given, `<input>:LINE:COLUMN: …`; 0 for any other message.
-fn refused_line(_message: String) -> Int {
-  if !_message.starts_with("<input>:") {
-    return 0
-  }
-  mut value := 0
-  mut at := 8
-  while at < _message.byte_len() {
-    byte := Int(_message.byte_at(at))
-    if byte < 48 || byte > 57 {
-      return value
-    }
-    value = value * 10 + byte - 48
-    at += 1
-  }
-  value
 }
 
 /// The tests of each, one after another, and the line each one's start at.
@@ -309,7 +269,7 @@ fn with_tests(
             mut refused.insert(at)
           }
         }
-        reason := messages.get(0) or ""
+        reason: String = (messages.get(0) or Unplaced { message: "" }).text()
         mut left: []Prepared = []
         mut at := 0
         for each in waiting {
@@ -404,18 +364,19 @@ pub fn fuzz(
     short_list: false,
     short_result: false,
   }
-  types := type_texts(packages, settings)
   mut prepared: []Prepared = []
   for target in targets {
     for module in own.modules {
       if module.path == target.module {
-        text := print_definition(
+        match driver(
           module,
           program: packages,
           settings,
           definition: target.definition,
-        )
-        match driver(text, foreign: target.foreign, types, runs, seed) {
+          foreign: target.foreign,
+          runs,
+          seed,
+        ) {
           Ok(made) => mut prepared.push(
             Prepared { target, driver: made, tied: false },
           ),
@@ -469,10 +430,10 @@ pub fn fuzz(
       cap disk,
       cap process,
     ),
-    Err(problem) => Err([problem.message]),
+    Err(problem) => Err([Unplaced { message: problem.message }]),
   }
   tests := built except messages {
-    reason := messages.get(0) or ""
+    reason: String = (messages.get(0) or Unplaced { message: "" }).text()
     for each in ready {
       mut found.push(
         finding(
@@ -583,7 +544,6 @@ fn stays_inside(_name: String) -> Bool {
     || _name == "strata_frozen_value"
     || _name == "strata_frozen_end"
     || _name == "strata_hash_mix"
-    || _name == "strata_equal_words"
     || _name == "strata_panic"
     || _name == "strata_fail"
     || _name == "strata_utf8_fault"

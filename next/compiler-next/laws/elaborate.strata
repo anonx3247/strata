@@ -14,6 +14,7 @@ use syntax.program.{
   Package,
   Problem,
   module_place,
+  Report,
 }
 use elaborate.{elaborate_package, unused_members}
 use syntax.dump.lines_of
@@ -74,7 +75,7 @@ pub fn sample_failures(_folder: String, cap disk: Files) -> []String {
       },
       Err(lines) => {
         for line in lines.take(40) {
-          mut failures.push(line)
+          mut failures.push(line.text())
         }
       },
     }
@@ -83,7 +84,7 @@ pub fn sample_failures(_folder: String, cap disk: Files) -> []String {
 }
 
 /// Core, as its folder holds it: or the problems found in it.
-pub fn stored_core(cap disk: Files) -> Package ! []String {
+pub fn stored_core(cap disk: Files) -> Package ! []Report {
   loaded := load_package(
     folder: "../core",
     name: "core",
@@ -460,7 +461,7 @@ fn broken(_node: Node) -> Node {
 }
 
 /// Std, as its folder holds it, against core: or the problems found in it.
-pub fn stored_std(_core: Package, cap disk: Files) -> Package ! []String {
+pub fn stored_std(_core: Package, cap disk: Files) -> Package ! []Report {
   loaded := load_package(
     folder: "../std",
     name: "std",
@@ -477,7 +478,7 @@ integration test core_elaborates(cap disk: Files) {
       assert stored.modules.len() >= 6
       violations(dependencies: [], stored)
     },
-    Err(lines) => lines,
+    Err(lines) => texts(lines),
   }
   none_failed(problems)
 }
@@ -1186,7 +1187,9 @@ integration test stds_first_modules_elaborate_and_the_samples_that_use_them(
 ) {
   core := stored_core(cap disk) except panic("core does not elaborate")
   std := stored_std(core, cap disk) except lines {
-    panic("std does not elaborate:\n" + join(parts: lines, separator: "\n"))
+    panic(
+      "std does not elaborate:\n" + join(parts: texts(lines), separator: "\n"),
+    )
   }
   assert violations(dependencies: [core], stored: std) == []
   mut failures: []String = []
@@ -1260,7 +1263,10 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     dependencies: [core, std],
     cap disk,
   ) except lines {
-    panic("the compiler does not load:\n" + join(parts: lines, separator: "\n"))
+    panic(
+      "the compiler does not load:\n"
+        + join(parts: texts(lines), separator: "\n"),
+    )
   }
   packages := [core, std, compiler.package]
   loader := [["storage", "store"], ["package", "current"], ["command", "laws"]]
@@ -1291,4 +1297,13 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
       "called outside the loader from " + join(parts: outside, separator: ", "),
     )
   }
+}
+
+/// Each report as the line a command prints for it.
+fn texts(_reports: []Report) -> []String {
+  mut lines: []String = []
+  for report in _reports {
+    mut lines.push(report.text())
+  }
+  lines
 }

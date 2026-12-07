@@ -65,13 +65,13 @@ pub type Placement =
   | OwnThread
 
 /// The number of carriers.
-pub fn carriers() -> Natural {
+pub fn carrier_count() -> Natural {
   int_of(runtime_task_carriers())
 }
 
 /// A stack's size in bytes, from mebibytes.
-pub fn mebibytes(_count: Natural) -> Natural {
-  _count * 1048576
+pub fn stack_size_from_mebibytes(_mebibytes: Natural) -> Natural {
+  _mebibytes * 1048576
 }
 
 /// A placement as the runtime takes it: -1 anywhere, -2 here, -3 a thread of its own, else a carrier's number.
@@ -119,13 +119,15 @@ law scope_waits(run: Run, finished: ScopeId, spawned: TaskId)
   requires scope_ended(run, scope_: finished)
     && tasks_of(run, scope_: finished).contains(spawned)
   holds task_ended(run, task: spawned)
-    && end_visible(run, task: spawned).at <= scope_end(run, scope_: finished).at
+    && end_visible(run, task: spawned).value
+      <= scope_end(run, scope_: finished).value
 
 /// A race runs its winner's body only after every loser has stopped (`strata_race_wait`).
 law race_waits(run: Run, raced: RaceId, loser: TaskId)
   requires losers(run, race_: raced).contains(loser)
   holds task_ended(run, task: loser)
-    && end_visible(run, task: loser).at <= body_start(run, race_: raced).at
+    && end_visible(run, task: loser).value
+      <= body_start(run, race_: raced).value
 
 /// A task runs on one carrier for its whole life (`Task.carrier` is written once).
 law task_stays(run: Run, placed: TaskId, first, second: Time)
@@ -185,8 +187,8 @@ law lock_order(run: Run, thread: s64, held, taken: Lock, at: Time)
 /// A task's memory is given back before any other task can see its end (`task_end`).
 law end_after_memory(run: Run, finished: TaskId)
   requires task_ended(run, task: finished)
-  holds memory_returned(run, task: finished).at
-    <= end_visible(run, task: finished).at
+  holds memory_returned(run, task: finished).value
+    <= end_visible(run, task: finished).value
 
 /// A blocking call never holds its carrier: its task is parked while it is under way (`strata_blocking_call`).
 law blocking_frees_carrier(run: Run, call: CallId, at: Time)

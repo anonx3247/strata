@@ -1,5 +1,5 @@
 //! The run-time checks a build leaves out (SPEC.md 7.6, 8.1): those whose obligations `strata.proofs` holds as proven for the code being built. A verdict counts only when its definition's code hash, and the hash of everything its proofs read, are the ones it was found with.
-//! A proof takes each loop invariant of its function as a fact, and the backend runs no invariant: so a function with an invariant that is not proven keeps every check.
+//! A proof takes each loop invariant of its function as a fact at the loop's head. A build with `--check-invariants` checks there each invariant that is not proven; any other build checks none, so there a function with an invariant that is not proven keeps every check.
 
 use std.fs.Files
 use syntax.program.Package
@@ -23,15 +23,21 @@ pub fn assert_check(function: String, node: Int) -> String {
   f"{function} assert {node}"
 }
 
+/// The key of a loop invariant's check: the function's key and the invariant's node.
+pub fn invariant_check(function: String, node: Int) -> String {
+  f"{function} invariant {node}"
+}
+
 /// The key of a function's `ensures` checks, all of them.
 pub fn ensures_check(_function: String) -> String {
   f"{_function} ensures"
 }
 
-/// The checks to leave out of a build of the packages, each one's proofs read from its own folder: each `assert` whose every obligation is proven, the `ensures` of each function whose every `ensures` obligation, at every return, is proven, and the checks on entry at each call whose obligations (the callee's `requires`, its parameters' refinements, an index in range) are all proven.
+/// The checks to leave out of a build of the packages, each one's proofs read from its own folder: each `assert` whose every obligation is proven, the range check and the divisor check of each integer operation whose obligations are proven, the `ensures` of each function whose every `ensures` obligation, at every return, is proven, and the checks on entry at each call whose obligations (the callee's `requires`, its parameters' refinements, an index in range) are all proven.
 pub fn proven_checks(
   packages: []Package,
   files: []PackageFiles,
+  checks_invariants: Bool = false,
   cap disk: Files,
 ) -> Set[String] {
   mut left_out: Set[String] = Set {}
@@ -69,16 +75,20 @@ pub fn proven_checks(
     }
     found := entries.get(kept.definition) or []
     if !stands
-      || found.any(
-        entry -> (entry.what == 4 || entry.what == 5)
-          && entry.kind != CachedProven,
-      ) {
+      || !checks_invariants
+        && found.any(
+          entry -> (entry.what == 4 || entry.what == 5)
+            && entry.kind != CachedProven,
+        ) {
       continue
     }
     mut ensured := 0
     mut all_ensured := true
     mut asserted: Dict[Int, Bool] = Dict {}
     mut called: Dict[Int, Bool] = Dict {}
+    mut held: Dict[Int, Bool] = Dict {}
+    mut ranged: Dict[Int, Bool] = Dict {}
+    mut divided: Dict[Int, Bool] = Dict {}
     for entry in found {
       proven := entry.kind == CachedProven
       if entry.what == 1 {
@@ -90,6 +100,15 @@ pub fn proven_checks(
       } else if entry.what == 0 || entry.what == 2 || entry.what == 12 {
         before := called.get(entry.node) or true
         mut called.insert(key: entry.node, value: before && proven)
+      } else if entry.what == 4 || entry.what == 5 {
+        before := held.get(entry.node) or true
+        mut held.insert(key: entry.node, value: before && proven)
+      } else if entry.what == 9 {
+        before := ranged.get(entry.node) or true
+        mut ranged.insert(key: entry.node, value: before && proven)
+      } else if entry.what == 10 {
+        before := divided.get(entry.node) or true
+        mut divided.insert(key: entry.node, value: before && proven)
       }
     }
     if ensured > 0 && all_ensured {
@@ -107,6 +126,27 @@ pub fn proven_checks(
         mut left_out.insert(call_check(function: kept.definition, node: item.0))
       }
     }
+    for item in held.items() {
+      if item.1 {
+        mut left_out.insert(
+          invariant_check(function: kept.definition, node: item.0),
+        )
+      }
+    }
+    for item in ranged.items() {
+      if item.1 {
+        mut left_out.insert(
+          range_check(function: kept.definition, node: item.0),
+        )
+      }
+    }
+    for item in divided.items() {
+      if item.1 {
+        mut left_out.insert(
+          divisor_check(function: kept.definition, node: item.0),
+        )
+      }
+    }
   }
   left_out
 }
@@ -114,6 +154,16 @@ pub fn proven_checks(
 /// The key of a call's checks, all of them: the callee's `requires` and the refinements of its parameters' types, which a call that proved them does not run.
 pub fn call_check(function: String, node: Int) -> String {
   f"{function} call {node}"
+}
+
+/// The key of the range check of a machine integer operation: its result is in its type.
+pub fn range_check(function: String, node: Int) -> String {
+  f"{function} range {node}"
+}
+
+/// The key of the divisor check of a division: the divisor is not 0.
+pub fn divisor_check(function: String, node: Int) -> String {
+  f"{function} divisor {node}"
 }
 
 /// The check a kept verdict's obligation is of, by its key; None for an
@@ -125,6 +175,12 @@ pub fn check_of(_entry: CachedVerdict) -> String? {
     assert_check(function: _entry.definition, node: _entry.node)
   } else if _entry.what == 0 || _entry.what == 2 || _entry.what == 12 {
     call_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 4 || _entry.what == 5 {
+    invariant_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 9 {
+    range_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 10 {
+    divisor_check(function: _entry.definition, node: _entry.node)
   } else {
     None
   }
