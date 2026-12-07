@@ -8025,6 +8025,7 @@ fn matching(
         PatternResult { pattern, shape: ShapeAny, matched: subject.type_ }
       },
     }
+    hold_replies(mut state, locals_before: arm_mark)
     if !from_sugar
       && !is_never(state, declared: subject.type_)
       && !reachable(
@@ -8827,6 +8828,35 @@ fn has_duty(state: State, declared: Type) -> Bool {
   }
 }
 
+/// Whether a type is a `Reply`, which its one `send` takes (SPEC.md 9.3).
+fn is_reply(state: State, declared: Type) -> Bool {
+  match top(state, declared) {
+    TypeNamed { key, .. } => key == state.core.reply,
+    _ => false,
+  }
+}
+
+/// Starts following the `Reply` variables a pattern just bound, so that a second `send` is refused.
+fn hold_replies(mut state: State, locals_before: Int) {
+  mut place := locals_before
+  for binding in state.locals.drop(locals_before) {
+    if is_reply(state, declared: binding.type_) {
+      mut state.linear.push(
+        Linear {
+          binder: binding.binder,
+          name: binding.name,
+          duty: false,
+          gone: None,
+          loops: state.loops,
+          local: place,
+          answered: true,
+        },
+      )
+    }
+    place += 1
+  }
+}
+
 fn is_owned(state: State, declared: Type) -> Bool {
   match top(state, declared) {
     TypeNamed { key, .. } => key == state.core.owned,
@@ -8841,7 +8871,8 @@ fn hold_linear(mut state: State, locals_before: Int, value: WrittenExpression) {
     duty := has_duty(state, declared: binding.type_)
       && state.task_depth == 0
       && !is_borrowed(state, value)
-    if duty || is_owned(state, declared: binding.type_) {
+    reply := is_reply(state, declared: binding.type_)
+    if duty || reply || is_owned(state, declared: binding.type_) {
       mut state.linear.push(
         Linear {
           binder: binding.binder,
@@ -8850,6 +8881,7 @@ fn hold_linear(mut state: State, locals_before: Int, value: WrittenExpression) {
           gone: None,
           loops: state.loops,
           local: place,
+          answered: reply,
         },
       )
     }
@@ -8878,6 +8910,10 @@ fn used_linear(mut state: State, position: Int, binding: LocalBinding) {
           problem = if entry.duty {
             Some(
               f"`{entry.name}` is used after it was closed or given to a task",
+            )
+          } else if entry.answered {
+            Some(
+              f"`{entry.name}` already gave its answer: a `Reply`'s `send` takes it",
             )
           } else {
             Some(f"`{entry.name}` was moved: it can't be used after its `move`")
@@ -9028,6 +9064,16 @@ fn after_call(
       own_method := match target {
         Static { written_as, .. } => written_as is None,
         _ => false,
+      }
+      on_reply := is_reply(state, declared: receiver_.type_)
+      if on_reply && own_method && info.name == "send" {
+        match values.get(0) {
+          Some(first) => match first.value.form {
+            Local { binder } => give_up(mut state, binder, position),
+            _ => (),
+          },
+          None => (),
+        }
       }
       if on_sender && own_method {
         for parameter in info.parameters.drop(1) {
