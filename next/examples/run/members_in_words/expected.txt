@@ -1,0 +1,19 @@
+Some(7) Some(0) Some(4294967295) None
+4294967295 5 Some(0) Some(0) None
+Some(-1) Some(-2147483648) Some(2147483647) Some(0)
+Some(-128) Some(127) Some(-1) Some(0) Some(255)
+Some(-32768) Some(32767) Some(65535)
+true false true true
+the largest
+Some(Some(3)) Some(None) true false
+Some(250) None Some(255) None Some(-128)
+Ok(255) Err(OutOfRange) Ok(-128) Err(OutOfRange)
+code 0: Code(0)
+code 4294967295: Code(4294967295)
+offset -3: Offset(-3)
+name x: Name(x)
+wide 18446744073709551615: Wide(18446744073709551615)
+end: End
+true false false true
+Some(one) Some(none) Some(most) None
+[Some(7), Some(0), Some(4294967295), Some(12), None, None]

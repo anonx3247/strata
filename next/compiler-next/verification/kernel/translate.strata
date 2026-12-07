@@ -470,7 +470,7 @@ fn machine_range(_name: String) -> (Int, Int)? {
     (0, 65535)
   } else if _name == "core:numbers.u32" {
     (0, 4294967295)
-  } else if _name == "core:numbers.u64" {
+  } else if _name == "core:numbers.u64" || _name == "core:numbers.usize" {
     (0, 18446744073709551615)
   } else if _name == "core:numbers.s8" {
     (-128, 127)
@@ -5363,6 +5363,99 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   }
 }
 
+fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
+  text := key_text(key)
+  match t.laws.get(text) {
+    Some(theorem) => {
+      return theorem
+    },
+    None => {},
+  }
+  name := qualified(t, key)
+  if t.busy.contains(text) {
+    return unsupported(
+      f"the law `{name}`, used in its own proof through another law,",
+    )
+  }
+  found := top_definition(t, key) or {
+    return unsupported(f"`{name}`, which is no law of a module,")
+  }
+  match found.1.form {
+    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
+      mut frame := frame_of(
+        module: found.0,
+        path: key.module,
+        definition: found.1.id,
+      )
+      mut binders: [](String, NamedTerm) = []
+      for type_parameter in type_parameters {
+        index := frame.next + size(TypeParameterNode(type_parameter)) - 1
+        parameter := local_name(frame, index)
+        mut frame.binders.insert(key: index, value: parameter)
+        mut binders.push((parameter, Name("Type")))
+        for bound in type_parameter.bounds {
+          given := dictionary(mut t, name: parameter, bound, with_laws: true)!
+          binders += given
+        }
+        mut frame.next = index + 1
+      }
+      plain := parameter_binders(mut t, f: mut frame, parameters)!
+      binders += plain
+      match required {
+        Some(condition) => {
+          one := proposition(mut t, f: mut frame, e: condition)!
+          parts := conjuncts_of([one])
+          for position in 0..parts.len() {
+            mut binders.push((
+              if position == 0 {
+                "required"
+              } else {
+                f"required.{position}"
+              },
+              parts[position],
+            ))
+          }
+        },
+        None => {},
+      }
+      statement := proposition(mut t, f: mut frame, e: held)!
+      mut frame.next += 1
+      mut frame.own = text
+      mut t.busy.push(text)
+      steps := match proof {
+        Some(written) => proof_steps(mut t, f: mut frame, e: written),
+        None => Ok([step_decide(4)]),
+      }
+      _ := mut t.busy.pop()
+      written := steps!
+      result := if t.integer_recursive.contains(text) {
+        if type_parameters.len() > 0 {
+          return unsupported("a generic law that calls itself at an integer")
+        }
+        by_integer_induction(
+          t,
+          name,
+          parameters: plain,
+          binders,
+          statement,
+          steps: written,
+        )!
+      } else {
+        proven(
+          library: t.library,
+          name,
+          statement: for_all(binders, body: statement),
+          steps: written,
+        )!
+      }
+      mut t.library = result.0
+      mut t.laws.insert(key: text, value: result.1)
+      result.1
+    },
+    _ => unsupported(f"`{name}`, which is no law,"),
+  }
+}
+
 /// A law whose written proof calls the law itself at smaller integers, proven by `Integer.strong_induction` over one of its integer parameters: the first one for which the kernel accepts the proof. In the proof, a call of the law is `induction.again`: the law's statement for the call's arguments, given the parameter there is at least 0 and below its value here.
 fn by_integer_induction(
   t: Translator,
@@ -5529,97 +5622,4 @@ fn bounded_statement(
       + [("induction.at", at_most(left: Name(subject), right: limit))],
     body: statement,
   )
-}
-
-fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
-  text := key_text(key)
-  match t.laws.get(text) {
-    Some(theorem) => {
-      return theorem
-    },
-    None => {},
-  }
-  name := qualified(t, key)
-  if t.busy.contains(text) {
-    return unsupported(
-      f"the law `{name}`, used in its own proof through another law,",
-    )
-  }
-  found := top_definition(t, key) or {
-    return unsupported(f"`{name}`, which is no law of a module,")
-  }
-  match found.1.form {
-    Law { type_parameters, parameters, requires_: required, holds_: held, proof } => {
-      mut frame := frame_of(
-        module: found.0,
-        path: key.module,
-        definition: found.1.id,
-      )
-      mut binders: [](String, NamedTerm) = []
-      for type_parameter in type_parameters {
-        index := frame.next + size(TypeParameterNode(type_parameter)) - 1
-        parameter := local_name(frame, index)
-        mut frame.binders.insert(key: index, value: parameter)
-        mut binders.push((parameter, Name("Type")))
-        for bound in type_parameter.bounds {
-          given := dictionary(mut t, name: parameter, bound, with_laws: true)!
-          binders += given
-        }
-        mut frame.next = index + 1
-      }
-      plain := parameter_binders(mut t, f: mut frame, parameters)!
-      binders += plain
-      match required {
-        Some(condition) => {
-          one := proposition(mut t, f: mut frame, e: condition)!
-          parts := conjuncts_of([one])
-          for position in 0..parts.len() {
-            mut binders.push((
-              if position == 0 {
-                "required"
-              } else {
-                f"required.{position}"
-              },
-              parts[position],
-            ))
-          }
-        },
-        None => {},
-      }
-      statement := proposition(mut t, f: mut frame, e: held)!
-      mut frame.next += 1
-      mut frame.own = text
-      mut t.busy.push(text)
-      steps := match proof {
-        Some(written) => proof_steps(mut t, f: mut frame, e: written),
-        None => Ok([step_decide(4)]),
-      }
-      _ := mut t.busy.pop()
-      written := steps!
-      result := if t.integer_recursive.contains(text) {
-        if type_parameters.len() > 0 {
-          return unsupported("a generic law that calls itself at an integer")
-        }
-        by_integer_induction(
-          t,
-          name,
-          parameters: plain,
-          binders,
-          statement,
-          steps: written,
-        )!
-      } else {
-        proven(
-          library: t.library,
-          name,
-          statement: for_all(binders, body: statement),
-          steps: written,
-        )!
-      }
-      mut t.library = result.0
-      mut t.laws.insert(key: text, value: result.1)
-      result.1
-    },
-    _ => unsupported(f"`{name}`, which is no law,"),
-  }
 }
