@@ -124,10 +124,6 @@ use syntax.tree.{
   Rust,
   Python,
   TypeScript,
-  MockBehaviour,
-  DoesNothing,
-  Ghost,
-  Generated,
   Procedure,
   Arithmetic,
   Nonlinear,
@@ -1744,9 +1740,8 @@ fn read_expression(
     return Race { arms }
   }
   if tag == 57 {
-    behaviour := take_behaviour(mut reader)!
     mocked := pop_expression(mut reader)!
-    return Mock { mocked, behaviour }
+    return Mock { mocked }
   }
   if tag == 59 {
     body := pop_expression(mut reader)!
@@ -1930,23 +1925,6 @@ fn pop_race_arms(mut reader: Reader, count: Int) -> []RaceArm ! DecodeError {
     }
   }
   taken
-}
-
-/// Reads a mock's behaviour by its position.
-fn take_behaviour(mut _reader: Reader) -> MockBehaviour ! DecodeError {
-  position := take(mut _reader)!
-  if position == 0 {
-    DoesNothing
-  } else if position == 1 {
-    Ghost
-  } else if position == 2 {
-    Generated
-  } else {
-    refused(
-      reader: _reader,
-      message: "a mock's behaviour is past its type's members",
-    )
-  }
 }
 
 /// Reads a statement's fields after its tag.
