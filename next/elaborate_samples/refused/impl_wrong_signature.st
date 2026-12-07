@@ -1,5 +1,5 @@
 // expect: parameter `other` is a `s64`
-trait Scaled {
+contract Scaled {
   fn scaled(self, other: s64) -> Self
 }
 type Item = { cost: s64 }

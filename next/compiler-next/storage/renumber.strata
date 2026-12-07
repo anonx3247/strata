@@ -15,7 +15,7 @@ use syntax.tree.{
   Id,
   NodeKey,
   Definition,
-  Trait,
+  Contract,
   Impl,
   ModelDeclaration,
   ModelValue,
@@ -66,7 +66,7 @@ use storage.nodes.{
 
 /// An id and where its name stands: the names around it, outermost first,
 /// then its own, joined by `.` (`Shape.Circle.radius`, `area.shape`). An impl
-/// stands by its trait and its target (`impl Add for Money`), and a second
+/// stands by its contract and its target (`impl Add for Money`), and a second
 /// id of one place takes `#2`.
 pub type Placed = { pub place: String, pub id: Id }
 
@@ -116,7 +116,7 @@ fn mixed(text: String, attempt: Int) -> Int {
 }
 
 /// Every id a module's nodes declare, each once, with its place. `world`
-/// gives the names of the keys an impl's trait and target hold.
+/// gives the names of the keys an impl's contract and target hold.
 pub fn placed_ids(
   path: ModulePath,
   module: Module,
@@ -127,7 +127,7 @@ pub fn placed_ids(
   mut places: Dict[String, Int] = Dict {}
   for definition in module.definitions {
     top := match definition.form {
-      Impl { trait_: implemented, target, .. } => impl_place(
+      Impl { contract_: implemented, target, .. } => impl_place(
         path,
         module,
         world,
@@ -161,7 +161,7 @@ pub fn placed_ids(
   found
 }
 
-/// The place of a top-level definition: its name, or an impl's trait and
+/// The place of a top-level definition: its name, or an impl's contract and
 /// target.
 pub fn definition_place(
   path: ModulePath,
@@ -170,7 +170,7 @@ pub fn definition_place(
   definition: Definition,
 ) -> String {
   match definition.form {
-    Impl { trait_: implemented, target, .. } => impl_place(
+    Impl { contract_: implemented, target, .. } => impl_place(
       path,
       module,
       world,
@@ -260,11 +260,11 @@ fn impl_place(
   implemented: Expression?,
   target: Expression,
 ) -> String {
-  of_trait := match implemented {
+  of_contract := match implemented {
     Some(named) => key_names(path, module, world, expression: named) + " for ",
     None => "",
   }
-  "impl " + of_trait + key_names(path, module, world, expression: target)
+  "impl " + of_contract + key_names(path, module, world, expression: target)
 }
 
 /// The names of the keys an expression holds, in order, between spaces.
@@ -543,7 +543,7 @@ fn rekeyed(
   match below {
     DefinitionNode(definition) => {
       form := match definition.form {
-        Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+        Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
           mut changed: []ModelDeclaration = []
           for model in models {
             mut changed.push(
@@ -553,16 +553,16 @@ fn rekeyed(
               },
             )
           }
-          Trait {
+          Contract {
             type_parameters,
-            supertraits,
+            supercontracts,
             models: changed,
             contracts,
             laws,
             methods,
           }
         },
-        Impl { type_parameters, trait_: implemented, target, models, laws, derived, methods } => {
+        Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
           mut changed: []ModelValue = []
           for model in models {
             mut changed.push(
@@ -583,7 +583,7 @@ fn rekeyed(
           }
           Impl {
             type_parameters,
-            trait_: implemented,
+            contract_: implemented,
             target,
             models: changed,
             laws: proofs,

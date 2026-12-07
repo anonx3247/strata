@@ -585,7 +585,7 @@ fn matched(
         },
         None => {
           mut bindings_ := bindings
-          mut bindings_[index - inner] = Some(value)
+          bindings_[index - inner] = Some(value)
           bindings_
         },
       }
@@ -714,7 +714,7 @@ fn applied_to_binder(
     },
     None => {
       mut bindings_ := bindings
-      mut bindings_[index - inner] = Some(value)
+      bindings_[index - inner] = Some(value)
       bindings_
     },
   }

@@ -9,7 +9,7 @@ use syntax.tree.{
   Pattern,
   Statement,
   Parameter,
-  Contract,
+  Clause,
   Target,
   Argument,
   TypeParameter,
@@ -76,12 +76,12 @@ use syntax.walk.{
   StatementNode,
   ParameterNode,
   TypeParameterNode,
-  ContractNode,
+  ClauseNode,
   ArmNode,
 }
 use backend.lower.index.{
   PrimitiveEntry,
-  TraitMethodEntry,
+  ContractMethodEntry,
   entry_of,
   key_text,
   build_index,
@@ -227,7 +227,7 @@ type Signature = {
   type_parameters: []TypeParameter,
   parameters: []Parameter,
   result: Expression?,
-  contracts: []Contract,
+  contracts: []Clause,
   body: Expression?,
 }
 
@@ -307,7 +307,7 @@ fn place_functions(
       key: key_text(Key { module, id: top.id }),
       value: Placed { module, top, function: top, start: 0 },
     ),
-    Impl { type_parameters, trait_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
       mut next := 0
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
@@ -353,10 +353,10 @@ fn signature_of(_definition: Definition) -> Signature? {
       body: None,
     },
     Law { type_parameters, parameters, requires_: required, holds_: held, .. } => {
-      mut contracts: []Contract = []
+      mut contracts: []Clause = []
       match required {
         Some(condition) => mut contracts.push(
-          Contract { assumed_: false, form: Requires { condition } },
+          Clause { assumed_: false, form: Requires { condition } },
         ),
         None => (),
       }
@@ -490,8 +490,8 @@ fn interface_size(_definition: Definition) -> Int {
         },
         None => (),
       }
-      for contract in signature.contracts {
-        count += size(ContractNode(contract))
+      for clause in signature.contracts {
+        count += size(ClauseNode(clause))
       }
       count
     },
@@ -502,7 +502,7 @@ fn interface_size(_definition: Definition) -> Int {
 /// The number of nodes of a top-level definition's interface, its bodies left out.
 fn top_interface_size(_top: Definition) -> Int {
   match _top.form {
-    Impl { type_parameters, trait_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
       mut count := 1
       for type_parameter in type_parameters {
         count += size(TypeParameterNode(type_parameter))
@@ -558,9 +558,9 @@ fn layout_of(_placed: Placed) -> Layout {
     None => (),
   }
   mut contracts: []Int = []
-  for contract in signature.contracts {
+  for clause in signature.contracts {
     mut contracts.push(next)
-    next += size(ContractNode(contract))
+    next += size(ClauseNode(clause))
   }
   mut body := -1
   match _placed.function.form {
@@ -633,7 +633,7 @@ fn fresh(
 ) -> Int {
   mut role_ := frame.prefix + role
   if role != "parameter" {
-    mut walk.made_unknowns += 1
+    walk.made_unknowns += 1
     role_ = f"{role_} #{walk.made_unknowns}"
   }
   standing := Standing {
@@ -1041,14 +1041,14 @@ fn type_claims(
       claims = type_claims(mut walk, mut frame, type_: base, start, value)
       if start >= 0 {
         kept := frame.subject
-        mut frame.subject = value
+        frame.subject = value
         term := eval(
           mut walk,
           mut frame,
           expression: predicate,
           start: start + size(ExpressionNode(base)),
         )
-        mut frame.subject = kept
+        frame.subject = kept
         mut claims.push(
           (
             origin_at(frame, node: node_at(expression: type_, start)),
@@ -1617,9 +1617,9 @@ fn written_as_equal(walk: Walk, target: Target) -> Bool {
       in_core := definition.module.package == "core"
       match written_as {
         Some(method) => match entry_of(index: walk.logic.index, key: method) {
-          Some(TraitMethodEntry { implemented, name, .. }) => in_core
+          Some(ContractMethodEntry { implemented, name, .. }) => in_core
             && name == "eq"
-            && Some(implemented) == walk.logic.keys.eq_trait,
+            && Some(implemented) == walk.logic.keys.eq_contract,
           _ => false,
         },
         None => false,
@@ -1848,10 +1848,10 @@ fn eval_call(
   indexed := match target {
     Static { written_as, .. } => match written_as {
       Some(method) => match entry_of(index: walk.logic.index, key: method) {
-        Some(TraitMethodEntry { implemented, name: method_name, .. }) => Some(
+        Some(ContractMethodEntry { implemented, name: method_name, .. }) => Some(
           implemented,
         )
-          == walk.logic.keys.index_trait
+          == walk.logic.keys.index_contract
           && method_name == "at",
         _ => false,
       },
@@ -1945,7 +1945,7 @@ fn eval_call(
     }
     place += 1
   }
-  mut callee.before = callee.env
+  callee.before = callee.env
   place = 0
   for parameter in signature.parameters {
     if place < layout.parameters.len() {
@@ -1992,8 +1992,8 @@ fn eval_call(
     place += 1
   }
   place = 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Requires { condition } => if place < layout.contracts.len() {
         goal := eval(
           mut walk,
@@ -2114,10 +2114,10 @@ fn eval_call(
         stamp: code,
         at: node,
       )
-      mut inside.env = callee.env
-      mut inside.before = callee.env
-      mut inside.own = Some(placed)
-      mut inside.emit = false
+      inside.env = callee.env
+      inside.before = callee.env
+      inside.own = Some(placed)
+      inside.emit = false
       last := eval(
         mut walk,
         frame: mut inside,
@@ -2179,7 +2179,7 @@ fn eval_call(
     }
     place += 1
   }
-  mut callee.subject = result
+  callee.subject = result
   match signature.result {
     Some(declared) => {
       for claim in type_claims(
@@ -2203,8 +2203,8 @@ fn eval_call(
     None => (),
   }
   place = 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Ensures { condition } => if place < layout.contracts.len() {
         promised := eval(
           mut walk,
@@ -2349,8 +2349,8 @@ fn state_decrease(
 ) {
   mut reader := callee
   mut place := 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Decreases { measures } => match measures.first() {
         Some(measure) => if place < layout.contracts.len()
           && measures.len() == 1 {
@@ -2545,7 +2545,7 @@ fn eval(
       }
     },
     Break { .. } => {
-      mut frame.guard = walk.no
+      frame.guard = walk.no
       walk.yes
     },
     tree.Continue => {
@@ -2557,7 +2557,7 @@ fn eval(
         holds_: false,
         blocked: "a pass that ends by `continue`",
       )
-      mut frame.guard = walk.no
+      frame.guard = walk.no
       walk.yes
     },
     Local { binder } => match frame.env.get(binder) {
@@ -2881,20 +2881,20 @@ fn eval(
       }
       outer := frame.guard
       env := frame.env
-      mut frame.guard = both(mut walk, left: outer, right: tested)
+      frame.guard = both(mut walk, left: outer, right: tested)
       first := eval(mut walk, mut frame, expression: then, start: then_start)
       then_env := frame.env
       then_guard := frame.guard
-      mut frame.env = env
+      frame.env = env
       denied := negation(mut walk, term: tested)
-      mut frame.guard = both(mut walk, left: outer, right: denied)
+      frame.guard = both(mut walk, left: outer, right: denied)
       second := eval(
         mut walk,
         mut frame,
         expression: otherwise,
         start: else_start,
       )
-      mut frame.env = joined(
+      frame.env = joined(
         mut walk,
         frame,
         condition: tested,
@@ -2904,8 +2904,7 @@ fn eval(
       )
       then_whole := both(mut walk, left: outer, right: tested)
       else_whole := both(mut walk, left: outer, right: denied)
-      mut frame.guard = if then_guard == then_whole
-        && frame.guard == else_whole {
+      frame.guard = if then_guard == then_whole && frame.guard == else_whole {
         outer
       } else {
         either(mut walk, left: then_guard, right: frame.guard)
@@ -2951,8 +2950,8 @@ fn eval(
       mut ends: []Int = []
       mut envs: []Dict[Int, Int] = []
       for arm in arms {
-        mut frame.env = env
-        mut frame.guard = open
+        frame.env = env
+        frame.guard = open
         mut matched := matches(
           mut walk,
           mut frame,
@@ -2967,7 +2966,7 @@ fn eval(
         }
         match arm.condition {
           Some(condition) => {
-            mut frame.guard = both(mut walk, left: open, right: matched)
+            frame.guard = both(mut walk, left: open, right: matched)
             held := eval(
               mut walk,
               mut frame,
@@ -2981,7 +2980,7 @@ fn eval(
           },
           None => (),
         }
-        mut frame.guard = both(mut walk, left: open, right: matched)
+        frame.guard = both(mut walk, left: open, right: matched)
         mut results.push(
           eval(mut walk, mut frame, expression: arm.body, start: body_start),
         )
@@ -3034,8 +3033,8 @@ fn eval(
         guard = either(mut walk, left: guard, right: ends[index])
         index -= 1
       }
-      mut frame.env = merged
-      mut frame.guard = if ends.all(end -> end != walk.no) {
+      frame.env = merged
+      frame.guard = if ends.all(end -> end != walk.no) {
         outer
       } else {
         guard
@@ -3051,13 +3050,13 @@ fn eval(
       state_ensures(mut walk, mut frame, value: returned, node)
       reached := frame.guard
       mut frame.returned.push((reached, returned))
-      mut frame.guard = walk.no
+      frame.guard = walk.no
       unread(mut walk, frame, expression, node, role: "never")
     },
     And { left, right } => {
       first := eval(mut walk, mut frame, expression: left, start)
       outer := frame.guard
-      mut frame.guard = both(mut walk, left: outer, right: first)
+      frame.guard = both(mut walk, left: outer, right: first)
       second := eval(
         mut walk,
         mut frame,
@@ -3068,14 +3067,14 @@ fn eval(
           start + size(ExpressionNode(left))
         },
       )
-      mut frame.guard = outer
+      frame.guard = outer
       both(mut walk, left: first, right: second)
     },
     Or { left, right } => {
       first := eval(mut walk, mut frame, expression: left, start)
       outer := frame.guard
       denied := negation(mut walk, term: first)
-      mut frame.guard = both(mut walk, left: outer, right: denied)
+      frame.guard = both(mut walk, left: outer, right: denied)
       second := eval(
         mut walk,
         mut frame,
@@ -3086,13 +3085,13 @@ fn eval(
           start + size(ExpressionNode(left))
         },
       )
-      mut frame.guard = outer
+      frame.guard = outer
       either(mut walk, left: first, right: second)
     },
     Implies { left, right } => {
       first := eval(mut walk, mut frame, expression: left, start)
       outer := frame.guard
-      mut frame.guard = both(mut walk, left: outer, right: first)
+      frame.guard = both(mut walk, left: outer, right: first)
       second := eval(
         mut walk,
         mut frame,
@@ -3103,7 +3102,7 @@ fn eval(
           start + size(ExpressionNode(left))
         },
       )
-      mut frame.guard = outer
+      frame.guard = outer
       denied := negation(mut walk, term: first)
       either(mut walk, left: denied, right: second)
     },
@@ -3506,7 +3505,7 @@ fn run_loop(
     ),
     None => fresh(mut walk, frame, node, role: "more items", sort: BooleanSort),
   }
-  mut frame.guard = both(mut walk, left: outer, right: tested)
+  frame.guard = both(mut walk, left: outer, right: tested)
   before := match measures.first() {
     Some(measure) => Some(
       eval(mut walk, mut frame, expression: measure, start: measure_start),
@@ -3629,8 +3628,8 @@ fn run_loop(
     },
     None => (),
   }
-  mut frame.env = loop_env
-  mut frame.guard = outer
+  frame.env = loop_env
+  frame.guard = outer
   for binder in changed {
     match frame.env.get(binder) {
       Some(current) => {
@@ -3655,7 +3654,7 @@ fn run_loop(
       role: "left the loop",
       sort: BooleanSort,
     )
-    mut frame.guard = both(mut walk, left: outer, right: left)
+    frame.guard = both(mut walk, left: outer, right: left)
   }
   if breaks(ExpressionNode(body)) {
     return
@@ -3900,7 +3899,7 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value, node: Int) {
   signature := signature_of(own.function) or return
   layout := layout_of(own)
   kept := frame.subject
-  mut frame.subject = value
+  frame.subject = value
   match signature.result {
     Some(declared) => {
       mut reader := Frame { ...frame, emit: false }
@@ -3922,10 +3921,10 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value, node: Int) {
     None => (),
   }
   mut place := 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Ensures { condition } => if place < layout.contracts.len()
-        && !contract.assumed_ {
+        && !clause.assumed_ {
         mut reader := Frame { ...frame, emit: false }
         goal := eval(
           mut walk,
@@ -3946,23 +3945,23 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value, node: Int) {
     }
     place += 1
   }
-  mut frame.subject = kept
+  frame.subject = kept
 }
 
 /// The obligations of one placed function or law (none for a function whose body is `?primitive`: it is known by its contracts, which nothing checks): the walk's terms and obligations start anew, and hold this definition's alone afterwards. Its parameters are unknowns that meet their types; its `requires` are facts; a law's statement is its goal.
 pub fn walk_function(mut walk: Walk, placed: Placed) {
-  mut walk.stated = []
-  mut walk.gaps = Dict {}
-  mut walk.soft = Dict {}
+  walk.stated = []
+  walk.gaps = Dict {}
+  walk.soft = Dict {}
   code := if walk.hashing {
     hashes_of(mut walk, module: placed.module, top: placed.top).1
   } else {
     no_hash()
   }
-  mut walk.depends = Dict {}
-  mut walk.logic.touched = Dict {}
-  mut walk.code = code
-  mut walk.stamp = no_hash()
+  walk.depends = Dict {}
+  walk.logic.touched = Dict {}
+  walk.code = code
+  walk.stamp = no_hash()
   signature := signature_of(placed.function) or return
   body := signature.body or return
   if is_primitive(body) {
@@ -3971,16 +3970,16 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   layout := layout_of(placed)
   name := key_text(Key { module: placed.module, id: placed.function.id })
   mut fresh_terms := empty_terms()
-  mut walk.yes = boolean(terms: mut fresh_terms, value: true)
-  mut walk.no = boolean(terms: mut fresh_terms, value: false)
-  mut walk.logic.terms = fresh_terms
-  mut walk.stated = []
-  mut walk.gaps = Dict {}
+  walk.yes = boolean(terms: mut fresh_terms, value: true)
+  walk.no = boolean(terms: mut fresh_terms, value: false)
+  walk.logic.terms = fresh_terms
+  walk.stated = []
+  walk.gaps = Dict {}
   first := 0
-  mut walk.first_of_definition = first
-  mut walk.made_unknowns = 0
+  walk.first_of_definition = first
+  walk.made_unknowns = 0
   mut relied := walk.relied_on
-  mut walk.relied_on = []
+  walk.relied_on = []
   mut frame := Frame {
     module: placed.module,
     name,
@@ -4027,7 +4026,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
     }
     place += 1
   }
-  mut frame.before = frame.env
+  frame.before = frame.env
   place = 0
   mut constrained := false
   for parameter in signature.parameters {
@@ -4064,8 +4063,8 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   }
   state_ensures_say_something(mut walk, typed: frame)
   place = 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Requires { condition } => if place < layout.contracts.len() {
         mut reader := Frame { ...frame, emit: false }
         required := eval(
@@ -4074,7 +4073,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
           expression: condition,
           start: layout.contracts[place],
         )
-        mut frame.facts = reader.facts
+        frame.facts = reader.facts
         take_fact(
           mut walk,
           mut frame,
@@ -4144,7 +4143,7 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   } else {
     no_hash()
   }
-  mut walk.stamp = stamp
+  walk.stamp = stamp
   mut restamped: []Stated = []
   mut index := 0
   for stated in walk.stated {
@@ -4160,13 +4159,13 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
     }
     index += 1
   }
-  mut walk.stated = restamped
+  walk.stated = restamped
   for key in walk.relied_on {
     if !relied.contains(key) {
       mut relied.push(key)
     }
   }
-  mut walk.relied_on = relied
+  walk.relied_on = relied
 }
 
 /// The functions and laws of a package's modules that have something to prove, in the order they are stored: a function with a body, an impl's method with one, a law.
@@ -4269,7 +4268,7 @@ fn states_refinements(walk: Walk, type_: Expression, start: Int) -> Bool {
 fn checks_on_entry(walk: Walk, key: String) -> Bool {
   placed := walk.places.get(key) or { return true }
   signature := signature_of(placed.function) or { return true }
-  signature.contracts.any(contract -> contract.form is Requires)
+  signature.contracts.any(clause -> clause.form is Requires)
     || signature.parameters.any(
       parameter -> refined_at_top(walk, type_: parameter.type_),
     )
@@ -4305,7 +4304,7 @@ fn is_to_int(walk: Walk, target: Target) -> Bool {
       index: walk.logic.index,
       key: method,
     ) {
-      Some(TraitMethodEntry { implemented, name: method_name, .. }) => method_name
+      Some(ContractMethodEntry { implemented, name: method_name, .. }) => method_name
         == "to_int"
         && implemented.module.package == "core"
         && name_of(index: walk.logic.index, key: implemented) == "Integer",
@@ -4326,8 +4325,8 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
   signature := signature_of(own.function) or return
   layout := layout_of(own)
   mut place := 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Ensures { condition } => if place < layout.contracts.len() {
         mut alone := Frame { ...typed, emit: false }
         mut at := 0
@@ -4371,7 +4370,7 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
               start: -1,
               value: result,
             )
-            mut alone.subject = result
+            alone.subject = result
           },
           None => (),
         }

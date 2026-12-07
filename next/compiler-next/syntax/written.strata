@@ -62,7 +62,7 @@ pub type WrittenExpressionForm =
     pub base: WrittenExpression,
     pub items: []WrittenExpression,
   }
-  // an operator that is a call of one of core's traits or range functions
+  // an operator that is a call of one of core's contracts or range functions
   | WrittenOperator {
     pub operator: Operator,
     pub operands: []WrittenExpression,
@@ -362,7 +362,7 @@ pub type WrittenDefinitionForm =
     pub parameters: []WrittenParameter,
     pub result: WrittenExpression,
     pub result_names: []String,
-    pub contracts: []WrittenContract,
+    pub contracts: []WrittenClause,
     pub body: WrittenExpression?,
   }
   | WrittenExtern {
@@ -371,24 +371,24 @@ pub type WrittenDefinitionForm =
     pub pure_: Bool,
     pub parameters: []WrittenParameter,
     pub result: WrittenExpression,
-    pub contracts: []WrittenContract,
+    pub contracts: []WrittenClause,
   }
   | WrittenTypeDefinition {
     pub distinct_: Bool,
     pub type_parameters: []WrittenTypeParameter,
     pub value: WrittenExpression,
   }
-  | WrittenTrait {
+  | WrittenContract {
     pub type_parameters: []WrittenTypeParameter,
-    pub supertraits: []WrittenExpression,
+    pub supercontracts: []WrittenExpression,
     pub models: []WrittenModelDeclaration,
-    pub contracts: []WrittenContract,
+    pub contracts: []WrittenClause,
     pub laws: []WrittenDefinition,
     pub methods: []WrittenDefinition,
   }
   | WrittenImpl {
     pub type_parameters: []WrittenTypeParameter,
-    pub trait_: WrittenExpression?,
+    pub contract_: WrittenExpression?,
     pub target: WrittenExpression,
     pub models: []WrittenModelValue,
     pub laws: []WrittenLawProof,
@@ -418,13 +418,13 @@ pub type WrittenTypeParameter = {
   pub default: WrittenExpression?,
 }
 
-pub type WrittenContract = {
+pub type WrittenClause = {
   pub position: Int,
   pub assumed_: Bool,
-  pub form: WrittenContractForm,
+  pub form: WrittenClauseForm,
 }
 
-pub type WrittenContractForm =
+pub type WrittenClauseForm =
   | WrittenRequires { pub condition: WrittenExpression }
   | WrittenEnsures { pub condition: WrittenExpression }
   | WrittenDecreases { pub measures: []WrittenExpression }
