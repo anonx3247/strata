@@ -61,6 +61,7 @@ pub type Entry =
 /// An impl of a contract: the type it is for and its methods by name.
 pub type ImplEntry = {
   pub home: Home,
+  pub contract_: Expression,
   pub target: Expression,
   pub methods: Dict[String, Key],
 }
@@ -85,7 +86,7 @@ pub fn key_text(_key: Key) -> String {
 }
 
 /// Tags below this are atoms held as the tag itself; a value at or above it is the address of a block whose first word is its tag.
-pub fn tag_limit() -> Int {
+pub fn tag_limit() -> Int where it == 1048576 {
   1048576
 }
 
@@ -296,6 +297,7 @@ fn add_impl(
         mut known.push(
           ImplEntry {
             home: Home { module: path, top: definition, method: 0 },
+            contract_: implemented,
             target,
             methods: by_name,
           },

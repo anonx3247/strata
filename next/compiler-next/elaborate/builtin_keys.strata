@@ -137,6 +137,13 @@ pub fn find_builtin_keys(_world: World) -> CoreKeys {
       },
     )
   }
+  mut integers.push(
+    IntegerType {
+      key: lookup(world: _world, module: "numbers", name: "usize", mut missing),
+      signed: false,
+      width: 64,
+    },
+  )
   int := lookup(world: _world, module: "numbers", name: "Int", mut missing)
   real := lookup(world: _world, module: "numbers", name: "Real", mut missing)
   floats := [
@@ -548,10 +555,7 @@ fn find_method(
     Some(info) => {
       for candidate in info.methods {
         if candidate.name == method {
-          return OperatorMethod {
-            contract_: implemented,
-            method: candidate.key,
-          }
+          return OperatorMethod { contract_: implemented, method: candidate.key }
         }
       }
       mut missing.push(f"core.{module}.{name}.{method}")

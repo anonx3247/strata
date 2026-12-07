@@ -69,16 +69,11 @@ pub type Bounds = { pub low: Int?, pub high: Int?, pub apart: []Int }
 /// A function's fuzzing: the definitions and tests added to its module, and each case's call as a report shows it.
 pub type Driver = { pub name: String, pub text: String, pub cases: []String }
 
-/// A call a literal is written with: the function, its one parameter, and the operator it is written as.
-type Callee = { function: Key, parameter: Key, written_as: Key? }
-
-/// What generated literals are built from: core's members and functions, the negation of each integer type, every name, and each type definition by its key.
-type Context = {
-  names: Dict[Key, String],
-  types: Dict[Key, Definition],
-  members: Dict[String, Key],
-  functions: Dict[String, Callee],
-  negations: Dict[Key, Callee],
+/// A function's parameters, result and contracts, read from its definition.
+type Head = {
+  parameters: []Parameter,
+  result: Expression,
+  contracts: []Clause,
 }
 
 /// Where a type is generated: the record or member a record type builds, its module, the bounds an integer takes, and how deep in named types.
@@ -174,257 +169,15 @@ fn both(first, second: Bounds) -> Bounds {
   Bounds { low, high, apart: first.apart + second.apart }
 }
 
-/// Where the generator starts for a function: the seed and the name's bytes mixed.
-pub fn started(seed: Int, name: String) -> State {
-  mut sum := 0
-  for byte in name.bytes() {
-    sum = (sum * 31 + Int(byte)) % 65536
-  }
-  stepped((seed % 32768 + 32768) % 32768 * 65536 + sum)
-}
-
-/// The context of a program's literals: core's `Bool`, `Option` and `Result` members, its `set` and `dict`, and the `Neg` method of each type that has one.
-fn context_of(program: []Package) -> Context {
-  names := names_world(program)
-  mut types: Dict[Key, Definition] = Dict {}
-  mut members: Dict[String, Key] = Dict {}
-  mut functions: Dict[String, Callee] = Dict {}
-  mut negations: Dict[Key, Callee] = Dict {}
-  mut negate: Key? = None
-  for package in program {
-    for member in package.modules {
-      for definition in member.module.definitions {
-        key := Key { module: member.path, id: definition.id }
-        name := names.get(key) or ""
-        match definition.form {
-          TypeDefinition { value, .. } => {
-            mut types.insert(key, value: definition)
-            if package.name == "core" {
-              for id in member_ids(value) {
-                mut members.insert(
-                  key: member.module.names.get(id) or "",
-                  value: Key { module: member.path, id },
-                )
-              }
-            }
-          },
-          Function { parameters, .. } => if package.name == "core"
-            && (name == "set" || name == "dict") {
-            match parameters.get(0) {
-              Some(first) => match first.id {
-                Some(id) => mut functions.insert(
-                  key: name,
-                  value: Callee {
-                    function: key,
-                    parameter: Key { module: member.path, id },
-                    written_as: None,
-                  },
-                ),
-                None => (),
-              },
-              None => (),
-            }
-          },
-          Contract { methods, .. } => if package.name == "core"
-            && name == "Neg" {
-            for method in methods {
-              if member.module.names.get(method.id) == Some("neg") {
-                negate = Some(Key { module: member.path, id: method.id })
-              }
-            }
-          },
-          _ => (),
-        }
-      }
-    }
-  }
-  for package in program {
-    for member in package.modules {
-      for definition in member.module.definitions {
-        match definition.form {
-          Impl { contract_, target, methods, .. } => {
-            implemented := match contract_ {
-              Some(written) => global_key(written),
-              None => None,
-            }
-            is_negation := match implemented {
-              Some(key) => names.get(key) == Some("Neg"),
-              None => false,
-            }
-            match global_key(target) {
-              Some(numeric) => if is_negation {
-                for method in methods {
-                  match method.form {
-                    Function { parameters, .. } => match parameters.get(0) {
-                      Some(first) => match first.id {
-                        Some(id) => mut negations.insert(
-                          key: numeric,
-                          value: Callee {
-                            function: Key {
-                              module: member.path,
-                              id: method.id,
-                            },
-                            parameter: Key { module: member.path, id },
-                            written_as: negate,
-                          },
-                        ),
-                        None => (),
-                      },
-                      None => (),
-                    },
-                    _ => (),
-                  }
-                }
-              },
-              None => (),
-            }
-          },
-          _ => (),
-        }
-      }
-    }
-  }
-  Context { names, types, members, functions, negations }
-}
-
-/// The ids of a sum type's members.
-fn member_ids(_value: Expression) -> []Int {
-  match _value.form {
-    SumType { members } => {
-      mut ids: []Int = []
-      for member in members {
-        match member.form {
-          Atom { id } => mut ids.push(id),
-          Named { id, .. } => mut ids.push(id),
-          _ => (),
-        }
-      }
-      ids
-    },
-    _ => [],
-  }
-}
-
-/// The key an expression names, when it is a name.
-fn global_key(_written: Expression) -> Key? {
-  match _written.form {
-    Global { key } => key,
-    _ => None,
-  }
-}
-
-/// The name of a call's method, as its operator is written or else its own.
-fn method_name(context: Context, written: Expression) -> String {
-  match written.form {
-    Call { target, .. } => match target {
-      Static { definition, written_as } => context.names.get(
-        written_as or definition,
-      ) or "",
-      _ => "",
-    },
-    _ => "",
-  }
-}
-
-/// The two values a call is given, in order.
-fn operands(_call: Expression) -> []Expression {
-  match _call.form {
-    Call { arguments, .. } => [argument.value for argument in arguments],
-    _ => [],
-  }
-}
-
-/// The integer an expression is when it is a literal or a negated literal.
-fn number_of(context: Context, written: Expression) -> Int? {
-  match written.form {
-    Integer { value } => match value {
-      Small(number) => number,
-      _ => None,
-    },
-    Call { .. } => if method_name(context, written) == "neg" {
-      match operands(written).get(0) {
-        Some(inner) => match number_of(context, written: inner) {
-          Some(number) => 0 - number,
-          None => None,
-        },
-        None => None,
-      }
-    } else {
-      None
-    },
-    _ => None,
-  }
-}
-
-/// Whether an expression holds an `||`, an implication, an equivalence or a negation of anything but `==`.
-fn has_alternatives(context: Context, written: Expression) -> Bool {
-  match written.form {
-    Or { .. } => return true,
-    Implies { .. } => return true,
-    Iff { .. } => return true,
-    Not { value } => if method_name(context, written: value) != "eq" {
-      return true
+/// A predicate with a value in place of each `it`.
+fn with_it(node: Node, value: Expression) -> Node {
+  match node {
+    ExpressionNode(expression) => if expression.form is It {
+      return ExpressionNode(value)
     },
     _ => (),
   }
-  for child in children(ExpressionNode(written)) {
-    match child {
-      ExpressionNode(inner) => if has_alternatives(context, written: inner) {
-        return true
-      },
-      _ => (),
-    }
-  }
-  false
-}
-
-/// The bounds a predicate's conjuncts state by comparing `it` with a number. A predicate with `||`, `==>`, `<=>` or a negation other than `!=` states none.
-fn bounds_of(context: Context, predicate: Expression) -> Bounds {
-  open := Bounds { low: None, high: None, apart: [] }
-  if has_alternatives(context, written: predicate) {
-    return open
-  }
-  conjunct_bounds(context, predicate)
-}
-
-fn conjunct_bounds(context: Context, predicate: Expression) -> Bounds {
-  open := Bounds { low: None, high: None, apart: [] }
-  match predicate.form {
-    And { left, right } => both(
-      first: conjunct_bounds(context, predicate: left),
-      second: conjunct_bounds(context, predicate: right),
-    ),
-    Not { value } => match compared(context, comparison: value) {
-      Some((operator, number)) => if operator == "eq" {
-        tighter(bounds: open, operator: "ne", number)
-      } else {
-        open
-      },
-      None => open,
-    },
-    _ => match compared(context, comparison: predicate) {
-      Some((operator, number)) => tighter(bounds: open, operator, number),
-      None => open,
-    },
-  }
-}
-
-/// A comparison of `it` with a number, as `it OPERATOR number`.
-fn compared(context: Context, comparison: Expression) -> (String, Int)? {
-  operator := method_name(context, written: comparison)
-  if !is_comparison(operator) {
-    return None
-  }
-  sides := operands(comparison)
-  left := sides.get(0)?
-  right := sides.get(1)?
-  if left.form is It {
-    return (operator, number_of(context, written: right)?)
-  }
-  if right.form is It {
-    return (turned(operator), number_of(context, written: left)?)
-  }
-  None
+  map_children(node, change: child -> with_it(node: child, value))
 }
 
 fn is_comparison(_operator: String) -> Bool {
@@ -470,113 +223,13 @@ fn tighter(bounds: Bounds, operator: String, number: Int) -> Bounds {
   both(first: bounds, second: stated)
 }
 
-/// A predicate with a value in place of each `it`.
-fn with_it(node: Node, value: Expression) -> Node {
-  match node {
-    ExpressionNode(expression) => if expression.form is It {
-      return ExpressionNode(value)
-    },
-    _ => (),
+/// The bounds a predicate's conjuncts state by comparing `it` with a number. A predicate with `||`, `==>`, `<=>` or a negation other than `!=` states none.
+fn bounds_of(context: Context, predicate: Expression) -> Bounds {
+  open := Bounds { low: None, high: None, apart: [] }
+  if has_alternatives(context, written: predicate) {
+    return open
   }
-  map_children(node, change: child -> with_it(node: child, value))
-}
-
-/// The range of a machine integer type, or `None` for another name. The 64-bit ones stop at 2^62.
-fn machine_range(_name: String) -> Bounds? {
-  if _name == "s8" {
-    Bounds { low: -128, high: 127, apart: [] }
-  } else if _name == "u8" {
-    Bounds { low: 0, high: 255, apart: [] }
-  } else if _name == "s16" {
-    Bounds { low: -32768, high: 32767, apart: [] }
-  } else if _name == "u16" {
-    Bounds { low: 0, high: 65535, apart: [] }
-  } else if _name == "s32" {
-    Bounds { low: -2147483648, high: 2147483647, apart: [] }
-  } else if _name == "u32" {
-    Bounds { low: 0, high: 4294967295, apart: [] }
-  } else if _name == "s64" {
-    Bounds { low: -4611686018427387904, high: 4611686018427387904, apart: [] }
-  } else if _name == "u64" {
-    Bounds { low: 0, high: 4611686018427387904, apart: [] }
-  } else {
-    None
-  }
-}
-
-/// Open bounds at a depth, for a part of a value.
-fn part_place(home: ModulePath, depth: Int) -> Place {
-  Place {
-    named: None,
-    home,
-    bounds: Bounds { low: None, high: None, apart: [] },
-    depth,
-  }
-}
-
-/// The literal of an integer of a type: a negative one is `Neg.neg` of its size.
-fn integer(
-  context: Context,
-  number: Int,
-  type_: Expression,
-) -> Expression ! String {
-  if number >= 0 {
-    return Expression { type_: type_, form: Integer { value: Small(number) } }
-  }
-  negation := context.negations.get(
-    global_key(type_) or { return "a number type with no `Neg`" },
-  ) or { return "a number type with no `Neg`" }
-  Expression {
-    type_: type_,
-    form: Call {
-      target: Static {
-        definition: negation.function,
-        written_as: negation.written_as,
-      },
-      arguments: [
-        Argument {
-          parameter: negation.parameter,
-          value: Expression {
-            type_: type_,
-            form: Integer { value: Small(0 - number) },
-          },
-        },
-      ],
-    },
-  }
-}
-
-/// A value of core's member of that name: an atom alone, any other around its value.
-fn member_value(
-  context: Context,
-  name: String,
-  value: Expression?,
-  type_: Expression,
-) -> Expression ! String {
-  key := context.members.get(name) or { return f"core has no `{name}`" }
-  match value {
-    Some(inner) => Expression {
-      type_: type_,
-      form: Construct { named: key, value: inner },
-    },
-    None => Expression { type_: type_, form: Global { key } },
-  }
-}
-
-/// A call of core's `set` or `dict` on a list.
-fn collection(
-  context: Context,
-  name: String,
-  list, type_: Expression,
-) -> Expression ! String {
-  callee := context.functions.get(name) or { return f"core has no `{name}`" }
-  Expression {
-    type_: type_,
-    form: Call {
-      target: Static { definition: callee.function, written_as: None },
-      arguments: [Argument { parameter: callee.parameter, value: list }],
-    },
-  }
+  conjunct_bounds(context, predicate)
 }
 
 /// The values of types, each at a depth, and their guards together.
@@ -595,6 +248,29 @@ fn made_each(
     guards += value.guards
   }
   (values, guards)
+}
+
+/// The range of a machine integer type, or `None` for another name. The 64-bit ones stop at 2^62.
+fn machine_range(_name: String) -> Bounds? {
+  if _name == "s8" {
+    Bounds { low: -128, high: 127, apart: [] }
+  } else if _name == "u8" {
+    Bounds { low: 0, high: 255, apart: [] }
+  } else if _name == "s16" {
+    Bounds { low: -32768, high: 32767, apart: [] }
+  } else if _name == "u16" {
+    Bounds { low: 0, high: 65535, apart: [] }
+  } else if _name == "s32" {
+    Bounds { low: -2147483648, high: 2147483647, apart: [] }
+  } else if _name == "u32" {
+    Bounds { low: 0, high: 4294967295, apart: [] }
+  } else if _name == "s64" {
+    Bounds { low: -4611686018427387904, high: 4611686018427387904, apart: [] }
+  } else if _name == "u64" || _name == "usize" {
+    Bounds { low: 0, high: 4611686018427387904, apart: [] }
+  } else {
+    None
+  }
 }
 
 /// A value of a type, or why none is made.
@@ -764,6 +440,502 @@ fn made(
       applied(context, key, arguments, type_, place, mut state)
     },
     _ => "no generator for a type of this form",
+  }
+}
+
+fn head_of(definition: Definition) -> Head ! String {
+  head := match definition.form {
+    Function { type_parameters, parameters, result, contracts, .. } => if type_parameters.len()
+      > 0 {
+      return "it is generic"
+    } else {
+      Head { parameters, result, contracts }
+    },
+    Extern { parameters, result, contracts, .. } => Head {
+      parameters,
+      result,
+      contracts,
+    },
+    _ => return "it is no function",
+  }
+  for parameter in head.parameters {
+    mode := match parameter.mode {
+      Plain => "",
+      Mutable => "mut",
+      Capability => "cap",
+      AtComptime => "comptime",
+    }
+    if mode != "" {
+      return f"it takes a `{mode}` parameter"
+    }
+    if parameter.id is None {
+      return "its parameters were not read"
+    }
+  }
+  head
+}
+
+/// The arguments that pass each parameter its value: `name: value`, or the value alone for a `_name`.
+fn passed(names, values: []String) -> String {
+  mut texts: []String = []
+  mut at := 0
+  for name in names {
+    value := values.get(at) or name
+    if name.starts_with("_") {
+      mut texts.push(value)
+    } else {
+      mut texts.push(name + ": " + value)
+    }
+    at += 1
+  }
+  join(parts: texts, separator: ", ")
+}
+
+/// Where the generator starts for a function: the seed and the name's bytes mixed.
+pub fn started(seed: Int, name: String) -> State {
+  mut sum := 0
+  for byte in name.bytes() {
+    sum = (sum * 31 + Int(byte)) % 65536
+  }
+  stepped((seed % 32768 + 32768) % 32768 * 65536 + sum)
+}
+
+/// The tests that run a function of a module on `runs` generated cases; `foreign` for an extern, whose `ensures` a wrapper checks. `Err` says why the function is not fuzzed.
+pub fn driver(
+  module: PackageModule,
+  program: []Package,
+  settings: Settings,
+  definition: Definition,
+  foreign: Bool,
+  runs: Int where it > 0,
+  seed: Int,
+) -> Driver ! String {
+  name := module.module.names.get(definition.id) or { return "it has no name" }
+  head := head_of(definition)!
+  context := context_of(program)
+  site := definition_scope(
+    site: module_scope(module, program, settings),
+    definition,
+  )
+  mut names: []String = []
+  for parameter in head.parameters {
+    mut names.push(module.module.names.get(parameter.id or 0) or "_")
+  }
+  prefix := "fuzzed_" + name
+  key := Key { module: module.path, id: definition.id }
+  mut code := ""
+  callee := if foreign {
+    code = kept_text(
+      module,
+      program,
+      settings,
+      key,
+      head,
+      name: prefix + "_kept",
+    )
+      + "\n\n"
+    prefix + "_kept"
+  } else {
+    name
+  }
+  meets := match meets_text(
+    module,
+    program,
+    settings,
+    head,
+    name: prefix + "_meets",
+  ) {
+    Some(text) => {
+      code = code + text + "\n\n"
+      prefix + "_meets"
+    },
+    None => "",
+  }
+  mut state := started(seed, name)
+  mut cases: []String = []
+  mut all := "test " + prefix + "_run {\n  mut met := 0\n"
+  mut number := 0
+  while number < runs {
+    mut values: []String = []
+    mut conditions: []String = []
+    for parameter in head.parameters {
+      value := made(
+        context,
+        type_: parameter.type_,
+        place: part_place(home: module.path, depth: 0),
+        mut state,
+      )!
+      mut values.push(shown(site, value: value.value))
+      for guard in value.guards {
+        mut conditions.push("(" + shown(site, value: guard) + ")")
+      }
+    }
+    arguments := passed(names, values)
+    if meets != "" {
+      mut conditions.push(meets + "(" + arguments + ")")
+    }
+    call := "_ := " + callee + "(" + arguments + ")\n"
+    body := if conditions.len() == 0 {
+      "  " + call + "  true\n"
+    } else {
+      "  if "
+        + join(parts: conditions, separator: " && ")
+        + " {\n    "
+        + call
+        + "    true\n  } else {\n    false\n  }\n"
+    }
+    code = code
+      + f"fn {prefix}_case_{number}() -> Bool "
+      + "{\n"
+      + body
+      + "}\n\n"
+      + f"test {prefix}_at_{number} "
+      + "{\n"
+      + f"  _ := {prefix}_case_{number}()\n"
+      + "}\n\n"
+    all = all + f"  if {prefix}_case_{number}() " + "{\n    met += 1\n  }\n"
+    mut cases.push(name + "(" + arguments + ")")
+    number += 1
+  }
+  code = code + all + "  assert met > 0\n}\n"
+  Driver { name, text: code, cases }
+}
+
+/// A number of the bounds that is none of those left out: the number itself, or the nearest above it in the bounds, or below. The number itself when the bounds hold no other.
+fn kept_apart(number: Int, bounds: Bounds) -> Int {
+  for step in 0..bounds.apart.len() + 1 {
+    above := number + step
+    if !bounds.apart.contains(above)
+      && clipped(number: above, bounds) == above {
+      return above
+    }
+    below_ := number - step
+    if !bounds.apart.contains(below_)
+      && clipped(number: below_, bounds) == below_ {
+      return below_
+    }
+  }
+  number
+}
+
+/// A call a literal is written with: the function, its one parameter, and the operator it is written as.
+type Callee = { function: Key, parameter: Key, written_as: Key? }
+
+/// What generated literals are built from: core's members and functions, the negation of each integer type, every name, and each type definition by its key.
+type Context = {
+  names: Dict[Key, String],
+  types: Dict[Key, Definition],
+  members: Dict[String, Key],
+  functions: Dict[String, Callee],
+  negations: Dict[Key, Callee],
+}
+
+/// The context of a program's literals: core's `Bool`, `Option` and `Result` members, its `set` and `dict`, and the `Neg` method of each type that has one.
+fn context_of(program: []Package) -> Context {
+  names := names_world(program)
+  mut types: Dict[Key, Definition] = Dict {}
+  mut members: Dict[String, Key] = Dict {}
+  mut functions: Dict[String, Callee] = Dict {}
+  mut negations: Dict[Key, Callee] = Dict {}
+  mut negate: Key? = None
+  for package in program {
+    for member in package.modules {
+      for definition in member.module.definitions {
+        key := Key { module: member.path, id: definition.id }
+        name := names.get(key) or ""
+        match definition.form {
+          TypeDefinition { value, .. } => {
+            mut types.insert(key, value: definition)
+            if package.name == "core" {
+              for id in member_ids(value) {
+                mut members.insert(
+                  key: member.module.names.get(id) or "",
+                  value: Key { module: member.path, id },
+                )
+              }
+            }
+          },
+          Function { parameters, .. } => if package.name == "core"
+            && (name == "set" || name == "dict") {
+            match parameters.get(0) {
+              Some(first) => match first.id {
+                Some(id) => mut functions.insert(
+                  key: name,
+                  value: Callee {
+                    function: key,
+                    parameter: Key { module: member.path, id },
+                    written_as: None,
+                  },
+                ),
+                None => (),
+              },
+              None => (),
+            }
+          },
+          Contract { methods, .. } => if package.name == "core" && name == "Neg" {
+            for method in methods {
+              if member.module.names.get(method.id) == Some("neg") {
+                negate = Some(Key { module: member.path, id: method.id })
+              }
+            }
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  for package in program {
+    for member in package.modules {
+      for definition in member.module.definitions {
+        match definition.form {
+          Impl { contract_, target, methods, .. } => {
+            implemented := match contract_ {
+              Some(written) => global_key(written),
+              None => None,
+            }
+            is_negation := match implemented {
+              Some(key) => names.get(key) == Some("Neg"),
+              None => false,
+            }
+            match global_key(target) {
+              Some(numeric) => if is_negation {
+                for method in methods {
+                  match method.form {
+                    Function { parameters, .. } => match parameters.get(0) {
+                      Some(first) => match first.id {
+                        Some(id) => mut negations.insert(
+                          key: numeric,
+                          value: Callee {
+                            function: Key {
+                              module: member.path,
+                              id: method.id,
+                            },
+                            parameter: Key { module: member.path, id },
+                            written_as: negate,
+                          },
+                        ),
+                        None => (),
+                      },
+                      None => (),
+                    },
+                    _ => (),
+                  }
+                }
+              },
+              None => (),
+            }
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  Context { names, types, members, functions, negations }
+}
+
+/// The ids of a sum type's members.
+fn member_ids(_value: Expression) -> []Int {
+  match _value.form {
+    SumType { members } => {
+      mut ids: []Int = []
+      for member in members {
+        match member.form {
+          Atom { id } => mut ids.push(id),
+          Named { id, .. } => mut ids.push(id),
+          _ => (),
+        }
+      }
+      ids
+    },
+    _ => [],
+  }
+}
+
+/// The key an expression names, when it is a name.
+fn global_key(_written: Expression) -> Key? {
+  match _written.form {
+    Global { key } => key,
+    _ => None,
+  }
+}
+
+/// The name of a call's method, as its operator is written or else its own.
+fn method_name(context: Context, written: Expression) -> String {
+  match written.form {
+    Call { target, .. } => match target {
+      Static { definition, written_as } => context.names.get(
+        written_as or definition,
+      ) or "",
+      _ => "",
+    },
+    _ => "",
+  }
+}
+
+/// The two values a call is given, in order.
+fn operands(_call: Expression) -> []Expression {
+  match _call.form {
+    Call { arguments, .. } => [argument.value for argument in arguments],
+    _ => [],
+  }
+}
+
+/// The integer an expression is when it is a literal or a negated literal.
+fn number_of(context: Context, written: Expression) -> Int? {
+  match written.form {
+    Integer { value } => match value {
+      Small(number) => number,
+      _ => None,
+    },
+    Call { .. } => if method_name(context, written) == "neg" {
+      match operands(written).get(0) {
+        Some(inner) => match number_of(context, written: inner) {
+          Some(number) => 0 - number,
+          None => None,
+        },
+        None => None,
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// Whether an expression holds an `||`, an implication, an equivalence or a negation of anything but `==`.
+fn has_alternatives(context: Context, written: Expression) -> Bool {
+  match written.form {
+    Or { .. } => return true,
+    Implies { .. } => return true,
+    Iff { .. } => return true,
+    Not { value } => if method_name(context, written: value) != "eq" {
+      return true
+    },
+    _ => (),
+  }
+  for child in children(ExpressionNode(written)) {
+    match child {
+      ExpressionNode(inner) => if has_alternatives(context, written: inner) {
+        return true
+      },
+      _ => (),
+    }
+  }
+  false
+}
+
+fn conjunct_bounds(context: Context, predicate: Expression) -> Bounds {
+  open := Bounds { low: None, high: None, apart: [] }
+  match predicate.form {
+    And { left, right } => both(
+      first: conjunct_bounds(context, predicate: left),
+      second: conjunct_bounds(context, predicate: right),
+    ),
+    Not { value } => match compared(context, comparison: value) {
+      Some((operator, number)) => if operator == "eq" {
+        tighter(bounds: open, operator: "ne", number)
+      } else {
+        open
+      },
+      None => open,
+    },
+    _ => match compared(context, comparison: predicate) {
+      Some((operator, number)) => tighter(bounds: open, operator, number),
+      None => open,
+    },
+  }
+}
+
+/// A comparison of `it` with a number, as `it OPERATOR number`.
+fn compared(context: Context, comparison: Expression) -> (String, Int)? {
+  operator := method_name(context, written: comparison)
+  if !is_comparison(operator) {
+    return None
+  }
+  sides := operands(comparison)
+  left := sides.get(0)?
+  right := sides.get(1)?
+  if left.form is It {
+    return (operator, number_of(context, written: right)?)
+  }
+  if right.form is It {
+    return (turned(operator), number_of(context, written: left)?)
+  }
+  None
+}
+
+/// Open bounds at a depth, for a part of a value.
+fn part_place(home: ModulePath, depth: Int) -> Place {
+  Place {
+    named: None,
+    home,
+    bounds: Bounds { low: None, high: None, apart: [] },
+    depth,
+  }
+}
+
+/// The literal of an integer of a type: a negative one is `Neg.neg` of its size.
+fn integer(
+  context: Context,
+  number: Int,
+  type_: Expression,
+) -> Expression ! String {
+  if number >= 0 {
+    return Expression { type_: type_, form: Integer { value: Small(number) } }
+  }
+  negation := context.negations.get(
+    global_key(type_) or { return "a number type with no `Neg`" },
+  ) or { return "a number type with no `Neg`" }
+  Expression {
+    type_: type_,
+    form: Call {
+      target: Static {
+        definition: negation.function,
+        written_as: negation.written_as,
+      },
+      arguments: [
+        Argument {
+          parameter: negation.parameter,
+          value: Expression {
+            type_: type_,
+            form: Integer { value: Small(0 - number) },
+          },
+        },
+      ],
+    },
+  }
+}
+
+/// A value of core's member of that name: an atom alone, any other around its value.
+fn member_value(
+  context: Context,
+  name: String,
+  value: Expression?,
+  type_: Expression,
+) -> Expression ! String {
+  key := context.members.get(name) or { return f"core has no `{name}`" }
+  match value {
+    Some(inner) => Expression {
+      type_: type_,
+      form: Construct { named: key, value: inner },
+    },
+    None => Expression { type_: type_, form: Global { key } },
+  }
+}
+
+/// A call of core's `set` or `dict` on a list.
+fn collection(
+  context: Context,
+  name: String,
+  list, type_: Expression,
+) -> Expression ! String {
+  callee := context.functions.get(name) or { return f"core has no `{name}`" }
+  Expression {
+    type_: type_,
+    form: Call {
+      target: Static { definition: callee.function, written_as: None },
+      arguments: [Argument { parameter: callee.parameter, value: list }],
+    },
   }
 }
 
@@ -944,57 +1116,6 @@ fn shown(site: Site, value: Expression) -> String {
   )
 }
 
-/// The arguments that pass each parameter its value: `name: value`, or the value alone for a `_name`.
-fn passed(names, values: []String) -> String {
-  mut texts: []String = []
-  mut at := 0
-  for name in names {
-    value := values.get(at) or name
-    if name.starts_with("_") {
-      mut texts.push(value)
-    } else {
-      mut texts.push(name + ": " + value)
-    }
-    at += 1
-  }
-  join(parts: texts, separator: ", ")
-}
-
-/// A function's parameters, result and contracts, read from its definition.
-type Head = { parameters: []Parameter, result: Expression, contracts: []Clause }
-
-fn head_of(definition: Definition) -> Head ! String {
-  head := match definition.form {
-    Function { type_parameters, parameters, result, contracts, .. } => if type_parameters.len()
-      > 0 {
-      return "it is generic"
-    } else {
-      Head { parameters, result, contracts }
-    },
-    Extern { parameters, result, contracts, .. } => Head {
-      parameters,
-      result,
-      contracts,
-    },
-    _ => return "it is no function",
-  }
-  for parameter in head.parameters {
-    mode := match parameter.mode {
-      Plain => "",
-      Mutable => "mut",
-      Capability => "cap",
-      AtComptime => "comptime",
-    }
-    if mode != "" {
-      return f"it takes a `{mode}` parameter"
-    }
-    if parameter.id is None {
-      return "its parameters were not read"
-    }
-  }
-  head
-}
-
 /// An id no name of the module has.
 fn unused_id(module: PackageModule) -> Id {
   mut id := 1
@@ -1143,122 +1264,4 @@ fn binder_index(_index: Int) -> Int where it >= 0 && it < 4294967296 {
   } else {
     _index
   }
-}
-
-/// The tests that run a function of a module on `runs` generated cases; `foreign` for an extern, whose `ensures` a wrapper checks. `Err` says why the function is not fuzzed.
-pub fn driver(
-  module: PackageModule,
-  program: []Package,
-  settings: Settings,
-  definition: Definition,
-  foreign: Bool,
-  runs: Int where it > 0,
-  seed: Int,
-) -> Driver ! String {
-  name := module.module.names.get(definition.id) or { return "it has no name" }
-  head := head_of(definition)!
-  context := context_of(program)
-  site := definition_scope(
-    site: module_scope(module, program, settings),
-    definition,
-  )
-  mut names: []String = []
-  for parameter in head.parameters {
-    mut names.push(module.module.names.get(parameter.id or 0) or "_")
-  }
-  prefix := "fuzzed_" + name
-  key := Key { module: module.path, id: definition.id }
-  mut code := ""
-  callee := if foreign {
-    code = kept_text(
-      module,
-      program,
-      settings,
-      key,
-      head,
-      name: prefix + "_kept",
-    )
-      + "\n\n"
-    prefix + "_kept"
-  } else {
-    name
-  }
-  meets := match meets_text(
-    module,
-    program,
-    settings,
-    head,
-    name: prefix + "_meets",
-  ) {
-    Some(text) => {
-      code = code + text + "\n\n"
-      prefix + "_meets"
-    },
-    None => "",
-  }
-  mut state := started(seed, name)
-  mut cases: []String = []
-  mut all := "test " + prefix + "_run {\n  mut met := 0\n"
-  mut number := 0
-  while number < runs {
-    mut values: []String = []
-    mut conditions: []String = []
-    for parameter in head.parameters {
-      value := made(
-        context,
-        type_: parameter.type_,
-        place: part_place(home: module.path, depth: 0),
-        mut state,
-      )!
-      mut values.push(shown(site, value: value.value))
-      for guard in value.guards {
-        mut conditions.push("(" + shown(site, value: guard) + ")")
-      }
-    }
-    arguments := passed(names, values)
-    if meets != "" {
-      mut conditions.push(meets + "(" + arguments + ")")
-    }
-    call := "_ := " + callee + "(" + arguments + ")\n"
-    body := if conditions.len() == 0 {
-      "  " + call + "  true\n"
-    } else {
-      "  if "
-        + join(parts: conditions, separator: " && ")
-        + " {\n    "
-        + call
-        + "    true\n  } else {\n    false\n  }\n"
-    }
-    code = code
-      + f"fn {prefix}_case_{number}() -> Bool "
-      + "{\n"
-      + body
-      + "}\n\n"
-      + f"test {prefix}_at_{number} "
-      + "{\n"
-      + f"  _ := {prefix}_case_{number}()\n"
-      + "}\n\n"
-    all = all + f"  if {prefix}_case_{number}() " + "{\n    met += 1\n  }\n"
-    mut cases.push(name + "(" + arguments + ")")
-    number += 1
-  }
-  code = code + all + "  assert met > 0\n}\n"
-  Driver { name, text: code, cases }
-}
-
-/// A number of the bounds that is none of those left out: the number itself, or the nearest above it in the bounds, or below. The number itself when the bounds hold no other.
-fn kept_apart(number: Int, bounds: Bounds) -> Int {
-  for step in 0..bounds.apart.len() + 1 {
-    above := number + step
-    if !bounds.apart.contains(above)
-      && clipped(number: above, bounds) == above {
-      return above
-    }
-    below_ := number - step
-    if !bounds.apart.contains(below_)
-      && clipped(number: below_, bounds) == below_ {
-      return below_
-    }
-  }
-  number
 }

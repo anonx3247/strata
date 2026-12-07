@@ -39,6 +39,9 @@ pub type Character = { pub code: Int, pub size: Int where it >= 1 }
 /// One token read: its kind and the offset after it.
 type Read = { kind: TokenKind, end: Int }
 
+/// The offsets where a token starts and ends.
+pub type Span = { pub start: Int, pub end: Int } where it.start <= it.end
+
 /// The tokens of a text as read, before layout, with each one's span: no
 /// token ends after the next one's start.
 pub type Scan = {
@@ -85,6 +88,14 @@ fn is_continuation(_byte: u8) -> Bool {
   _byte >= 128 && _byte < 192
 }
 
+/// Whether a byte at a position, inside the text, is a UTF-8 continuation.
+fn continues_at(bytes: []u8, position: Int) -> Bool {
+  match bytes.get(position) {
+    Some(byte) => is_continuation(byte),
+    None => false,
+  }
+}
+
 /// Reading a written hexadecimal digit gives its value back.
 pub law hex_digits_round_trip(_value: HexDigit)
   holds is_hex_digit(hex_digit_byte(_value))
@@ -98,6 +109,13 @@ pub law hex_digits_round_trip(_value: HexDigit)
       arithmetic
     }
   }
+
+/// Whether a byte is a hexadecimal digit, of either case.
+fn is_hex_digit(_byte: u8) -> Bool {
+  _byte >= 48 && _byte <= 57
+    || _byte >= 97 && _byte <= 102
+    || _byte >= 65 && _byte <= 70
+}
 
 /// The value of a hexadecimal digit.
 fn hex_digit_value(_byte: u8 where is_hex_digit(it)) -> HexDigit {
@@ -140,6 +158,11 @@ pub fn scan_text(_bytes: []u8) -> Scan ! LexError {
     0
   }
   scan(bytes: _bytes, start, opening: -1)
+}
+
+/// Whether the byte at a position is inside the text and has a value.
+fn byte_is(bytes: []u8, position: Int, value: u8) -> Bool {
+  bytes.get(position) == Some(value)
 }
 
 /// Reads tokens from `start`. With `opening` negative, to the end of the
@@ -348,10 +371,27 @@ fn read_escape(bytes: []u8, position: Int) -> Character ! LexError {
   if count > 6 || !is_scalar_value(code) {
     return LexError {
       position,
-      message: "an escape `\\u{…}` out of range or a surrogate",
+      message: r"an escape `\u{…}` out of range or a surrogate",
     }
   }
   Character { code, size: index + 1 - position }
+}
+
+/// The code point a one-letter escape `\x` stands for, given the letter.
+fn simple_escape(_letter: u8) -> Int? {
+  if _letter == 110 {
+    10
+  } else if _letter == 116 {
+    9
+  } else if _letter == 114 {
+    13
+  } else if _letter == 48 {
+    0
+  } else if _letter == 92 || _letter == 34 || _letter == 123 || _letter == 125 {
+    Int(_letter)
+  } else {
+    None
+  }
 }
 
 fn is_scalar_value(_code: Int) -> Bool {
@@ -419,6 +459,25 @@ pub fn decode(bytes: []u8, position: Int) -> Character? {
     return None
   }
   Character { code, size: 4 }
+}
+
+/// The six bits a continuation byte at a position adds to a code point.
+fn continuation_value(bytes: []u8, position: Int) -> Int {
+  match bytes.get(position) {
+    Some(byte) => Int(byte) - 128,
+    None => 0,
+  }
+}
+
+/// The bytes of a UTF-8 sequence, given its first byte from 194 to 244.
+fn sequence_size(_first: Int) -> Int {
+  if _first < 224 {
+    2
+  } else if _first < 240 {
+    3
+  } else {
+    4
+  }
 }
 
 /// The message for a string that its line doesn't close.
@@ -580,6 +639,14 @@ pub fn is_word_start(_byte: u8) -> Bool {
   is_letter(_byte) || _byte == 95
 }
 
+/// Whether an identifier can start at a position.
+fn starts_word_at(bytes: []u8, position: Int) -> Bool {
+  match bytes.get(position) {
+    Some(byte) => is_word_start(byte),
+    None => false,
+  }
+}
+
 fn is_letter(_byte: u8) -> Bool {
   _byte >= 97 && _byte <= 122 || _byte >= 65 && _byte <= 90
 }
@@ -599,8 +666,24 @@ pub fn is_word_byte(_byte: u8) -> Bool {
   is_letter(_byte) || is_decimal_digit(_byte) || _byte == 95
 }
 
+/// Whether an identifier can continue at a position.
+fn continues_word_at(bytes: []u8, position: Int) -> Bool {
+  match bytes.get(position) {
+    Some(byte) => is_word_byte(byte),
+    None => false,
+  }
+}
+
 fn is_decimal_digit(_byte: u8) -> Bool {
   _byte >= 48 && _byte <= 57
+}
+
+/// Whether a decimal digit is at a position.
+fn digit_at(bytes: []u8, position: Int) -> Bool {
+  match bytes.get(position) {
+    Some(byte) => is_decimal_digit(byte),
+    None => false,
+  }
 }
 
 /// The token a word is: the wildcard, a keyword or an identifier.
@@ -1535,7 +1618,7 @@ test string_literals_have_their_values {
       StringToken("\0\r\\\""),
       End,
     ]
-  assert kinds_of("r\"\\d+\\.\\d+\"") == [RawStringToken("\\d+\\.\\d+"), End]
+  assert kinds_of("r\"\\d+\\.\\d+\"") == [RawStringToken(r"\d+\.\d+"), End]
   assert kinds_of("r \"a\"") == [Identifier("r"), StringToken("a"), End]
 }
 
@@ -1677,7 +1760,7 @@ test each_error_of_section_1_12_is_reported_at_its_position {
     "~",
     "`",
     "'",
-    "\\",
+    r"\",
     "\u{1}",
     "\u{7f}",
   ] {
@@ -1708,11 +1791,11 @@ test each_error_of_section_1_12_is_reported_at_its_position {
   assert error_of(text_bytes("\"\\d\"")) == "1: an unknown escape"
   assert error_of(text_bytes("\"\\u{}\"")) == "1: an unknown escape"
   assert error_of(text_bytes("\"a\\u{d800}\""))
-    == "2: an escape `\\u{…}` out of range or a surrogate"
+    == r"2: an escape `\u{…}` out of range or a surrogate"
   assert error_of(text_bytes("\"\\u{110000}\""))
-    == "1: an escape `\\u{…}` out of range or a surrogate"
+    == r"1: an escape `\u{…}` out of range or a surrogate"
   assert error_of(text_bytes("\"\\u{0000041}\""))
-    == "1: an escape `\\u{…}` out of range or a surrogate"
+    == r"1: an escape `\u{…}` out of range or a surrogate"
   assert error_of(text_bytes("\"a\tb\""))
     == "2: a control character in a string"
   assert error_of(text_bytes("r\"a\u{7f}b\""))
@@ -1779,86 +1862,3 @@ pub law one_form(_text: String)
       ==> number_of(number) >= 18446744073709551616,
     None => true,
   }
-
-/// The offsets where a token starts and ends.
-pub type Span = { pub start: Int, pub end: Int } where it.start <= it.end
-
-/// Whether a byte at a position, inside the text, is a UTF-8 continuation.
-fn continues_at(bytes: []u8, position: Int) -> Bool {
-  match bytes.get(position) {
-    Some(byte) => is_continuation(byte),
-    None => false,
-  }
-}
-
-/// Whether a byte is a hexadecimal digit, of either case.
-fn is_hex_digit(_byte: u8) -> Bool {
-  _byte >= 48 && _byte <= 57
-    || _byte >= 97 && _byte <= 102
-    || _byte >= 65 && _byte <= 70
-}
-
-/// Whether the byte at a position is inside the text and has a value.
-fn byte_is(bytes: []u8, position: Int, value: u8) -> Bool {
-  bytes.get(position) == Some(value)
-}
-
-/// The code point a one-letter escape `\x` stands for, given the letter.
-fn simple_escape(_letter: u8) -> Int? {
-  if _letter == 110 {
-    10
-  } else if _letter == 116 {
-    9
-  } else if _letter == 114 {
-    13
-  } else if _letter == 48 {
-    0
-  } else if _letter == 92 || _letter == 34 || _letter == 123 || _letter == 125 {
-    Int(_letter)
-  } else {
-    None
-  }
-}
-
-/// The six bits a continuation byte at a position adds to a code point.
-fn continuation_value(bytes: []u8, position: Int) -> Int {
-  match bytes.get(position) {
-    Some(byte) => Int(byte) - 128,
-    None => 0,
-  }
-}
-
-/// The bytes of a UTF-8 sequence, given its first byte from 194 to 244.
-fn sequence_size(_first: Int) -> Int {
-  if _first < 224 {
-    2
-  } else if _first < 240 {
-    3
-  } else {
-    4
-  }
-}
-
-/// Whether an identifier can start at a position.
-fn starts_word_at(bytes: []u8, position: Int) -> Bool {
-  match bytes.get(position) {
-    Some(byte) => is_word_start(byte),
-    None => false,
-  }
-}
-
-/// Whether an identifier can continue at a position.
-fn continues_word_at(bytes: []u8, position: Int) -> Bool {
-  match bytes.get(position) {
-    Some(byte) => is_word_byte(byte),
-    None => false,
-  }
-}
-
-/// Whether a decimal digit is at a position.
-fn digit_at(bytes: []u8, position: Int) -> Bool {
-  match bytes.get(position) {
-    Some(byte) => is_decimal_digit(byte),
-    None => false,
-  }
-}
