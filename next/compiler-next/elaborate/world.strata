@@ -254,7 +254,10 @@ fn settle_member_bounds(mut _world: World) {
       Some(info) => {
         mut _world.functions.insert(
           key,
-          value: FunctionInfo { ...info, bounds: member_bounds(world: _world, bounds: info.bounds) },
+          value: FunctionInfo {
+            ...info,
+            bounds: member_bounds(world: _world, bounds: info.bounds),
+          },
         )
       },
       None => (),
@@ -265,7 +268,10 @@ fn settle_member_bounds(mut _world: World) {
       Some(info) => {
         mut _world.types.insert(
           key,
-          value: TypeInfo { ...info, bounds: member_bounds(world: _world, bounds: info.bounds) },
+          value: TypeInfo {
+            ...info,
+            bounds: member_bounds(world: _world, bounds: info.bounds),
+          },
         )
       },
       None => (),
@@ -292,7 +298,10 @@ fn member_bounds(world: World, bounds: [][]Bound) -> [][]Bound {
       match bound {
         TraitBound { trait_: key, arguments } => {
           if arguments.len() == 0 && !world.traits.contains(key) {
-            match flattened_members(world, declared: TypeNamed { key, arguments: [] }) {
+            match flattened_members(
+              world,
+              declared: TypeNamed { key, arguments: [] },
+            ) {
               Some(members) => mut each.push(MemberBound { members }),
               None => mut each.push(bound),
             }

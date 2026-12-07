@@ -747,7 +747,10 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
                 ),
                 SumType { members } => mut bounds.push(
                   MemberBound {
-                    members: stored_types(context: _context, expressions: members)!,
+                    members: stored_types(
+                      context: _context,
+                      expressions: members,
+                    )!,
                   },
                 ),
                 _ => return "a bound that is neither a trait nor a record",

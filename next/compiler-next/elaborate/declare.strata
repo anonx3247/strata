@@ -82,6 +82,8 @@ use elaborate.world.{
   Entry,
   MemberEntry,
   TraitEntry,
+  TypeEntry,
+  flattened_members,
   substitute,
   AtomPayload,
   generic_arguments,
@@ -569,7 +571,10 @@ fn type_parameters(
             mut stored_bounds.push(typed.expression)
             mut bounds.push(
               MemberBound {
-                members: flattened_members(world: state.world, declared: typed.type_) or [],
+                members: flattened_members(
+                  world: state.world,
+                  declared: typed.type_,
+                ) or [],
               },
             )
           },
@@ -621,14 +626,17 @@ fn kind_type(_state: State) -> Type {
 
 /// A bound that names a sum (`T: Scalar`), as a type; `None` for any other bound.
 fn named_sum(mut state: State, written: WrittenExpression) -> Typed? {
-  entry := match written.form {
+  entry: Entry? = match written.form {
     WrittenName { name } => find_global(mut state, name),
     _ => None,
   }
   match entry {
     Some(found) => if found.kind == TypeEntry {
       typed := type_node(mut state, written)
-      if flattened_members(world: state.world, declared: typed.type_) is Some(_) {
+      if flattened_members(
+        world: state.world,
+        declared: typed.type_,
+      ) is Some(_) {
         return typed
       }
       report(

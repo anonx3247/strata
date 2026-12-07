@@ -601,7 +601,12 @@ fn meets(
 ) -> Bool {
   subject := head(solver, world: state.world, declared)
   match bound {
-    world.MemberBound { members } => is_one_member(state, solver, subject, members),
+    world.MemberBound { members } => is_one_member(
+      state,
+      solver,
+      subject,
+      members,
+    ),
     world.RecordBound { type_: wanted } => {
       mut trial := solver
       types.fits(
@@ -677,36 +682,42 @@ fn meets(
 }
 
 /// Whether a type is one of a sum bound's members (SPEC.md 6.7): the member itself, never a sum of members. A type parameter is when its own sum bound's members are all among them; a type still unknown may be.
-fn is_one_member(state: State, solver: Solver, subject: Type, members: []Type) -> Bool {
+fn is_one_member(
+  state: State,
+  solver: Solver,
+  subject: Type,
+  members: []Type,
+) -> Bool {
   match subject {
     TypeVariable { .. } => true,
     TypeGeneric { index } => match state.generics.get(index) {
-      Some(generic) => generic.bounds.any(
-        bound -> match bound {
-          world.MemberBound { members: own } => own.all(member -> members.contains(member)),
-          _ => false,
-        },
-      ),
+      Some(generic) => generic.bounds.any(bound -> match bound {
+        world.MemberBound { members: own } => own.all(
+          member -> members.contains(member),
+        ),
+        _ => false,
+      }),
       None => false,
     },
-    _ => members.any(
-      member -> {
-        mut trial := solver
-        types.unify(
-          solver: mut trial,
-          world: state.world,
-          core: state.core,
-          left: subject,
-          right: member,
-        )
-      },
-    ),
+    _ => members.any(member -> {
+      mut trial := solver
+      types.unify(
+        solver: mut trial,
+        world: state.world,
+        core: state.core,
+        left: subject,
+        right: member,
+      )
+    }),
   }
 }
 
 /// A sum bound's members as a message writes them: `s64 | f64`.
 fn members_shown(state: State, members: []Type) -> String {
-  join(parts: members.map(member -> show(state, declared: member)), separator: " | ")
+  join(
+    parts: [show(state, declared: member) for member in members],
+    separator: " | ",
+  )
 }
 
 fn fits(mut state: State, actual, expected: Type) -> Bool {
