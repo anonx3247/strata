@@ -698,14 +698,14 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
 fn random_number(mut source: Generator, for_decimal: Bool) -> LiteralNumber {
   which := pick(mut source, bound: 6)
   if which == 5 {
-    mut content: []Int = []
+    mut content: []u8 = []
     count := 9 + pick(mut source, bound: 4)
     mut index := 0
     while index < count {
-      mut content.push(pick(mut source, bound: 256))
+      mut content.push(byte_of(pick(mut source, bound: 256)))
       index += 1
     }
-    mut content.push(1 + pick(mut source, bound: 255))
+    mut content.push(byte_of(1 + pick(mut source, bound: 255)))
     if for_decimal {
       mut content[0] = content[0] / 2 * 2 + 1
       ()

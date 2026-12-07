@@ -163,7 +163,7 @@ pub type ExpressionForm =
 /// first.
 pub type LiteralNumber =
   | Small(Int)
-  | Large([]Int)
+  | Large([]u8)
 
 /// A node's postorder index within its definition.
 pub type NodeIndex = Int where it >= 0 && it < 4294967296
