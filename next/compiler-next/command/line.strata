@@ -7,7 +7,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use storage.files.{SourcePackage, package_name, package_dependencies}
-use syntax.program.{Package, Problem}
+use syntax.program.{Package, Problem, Report, Unplaced}
 use package.current.{load_package, load_current}
 use print.settings.{Settings, default_settings}
 use storage.store.PackageFiles
@@ -255,6 +255,7 @@ pub fn plain_flags() -> []String {
     "--proofs",
     "--raw-strings",
     "--no-verify",
+    "--check-invariants",
     "--invariants",
     "--dry-run",
     "--trace",
@@ -275,6 +276,14 @@ pub fn mistaken(messages: []String, cap console: Console) -> Int {
 pub fn failed(messages: []String, cap console: Console) -> Int {
   for message in messages {
     console.print_error(message)
+  }
+  1
+}
+
+/// Prints the problems on standard error; the exit code of a failure.
+pub fn report_problems(problems: []Report, cap console: Console) -> Int {
+  for problem in problems {
+    console.print_error(problem.text())
   }
   1
 }
@@ -310,6 +319,7 @@ pub fn usage() -> String {
       "                          git merges them as text",
       "  build FOLDER -o EXE     build an executable through LLVM and the C runtime (beside it EXE.ll, its LLVM text)",
       "    --no-verify           keep every run-time check: without it a check proven in strata.proofs is left out",
+      "    --check-invariants    check at run time each loop invariant not proven (by default an invariant only serves the proofs)",
       "  run FOLDER -- ARGS      build, then run with ARGS; --copies reports each copy made between tasks,",
       "                          --stalls each call that held its carrier past a time slice",
       "  test FOLDER [FILTER]    run the package's tests, those whose name holds FILTER: each name, its description,",
@@ -361,7 +371,7 @@ pub fn load_dependencies(
   options: Options,
   cap disk: Files,
   cap process: Process,
-) -> Dependencies ! []String {
+) -> Dependencies ! []Report {
   core_folder := options.core or {
     process.variable("NEXT_CORE") or "next/core"
   }
@@ -421,14 +431,16 @@ fn load_listed(
   mut packages: []Package,
   mut files: []PackageFiles,
   cap disk: Files,
-) -> []Package ! []String {
+) -> []Package ! []Report {
   file := folder + "/strata.toml"
   toml := match disk.read(file) {
     Ok(text) => text,
-    Err(problem) => return Err([file + ": " + problem.message]),
+    Err(problem) => return Err(
+      [Unplaced { message: file + ": " + problem.message }],
+    ),
   }
   listed := package_dependencies(toml) except problem {
-    return Err([file + ": " + problem])
+    return Err([Unplaced { message: file + ": " + problem }])
   }
   own := package_name(toml) or ""
   chain_ := chain + [folder]
@@ -437,15 +449,23 @@ fn load_listed(
     if dependency.name == "core" || dependency.name == "std" {
       return Err(
         [
-          file
-            + ": `"
-            + dependency.name
-            + "` is every package's: it is not listed",
+          Unplaced {
+            message: file
+              + ": `"
+              + dependency.name
+              + "` is every package's: it is not listed",
+          },
         ],
       )
     }
     if dependency.name == own {
-      return Err([file + ": the package `" + own + "` lists itself"])
+      return Err(
+        [
+          Unplaced {
+            message: file + ": the package `" + own + "` lists itself",
+          },
+        ],
+      )
     }
     if disk.exists(folder + "/" + dependency.name + ".st")
       || disk.exists(folder + "/" + dependency.name + ".strata")
@@ -453,12 +473,14 @@ fn load_listed(
         && !disk.exists(folder + "/" + dependency.name + "/strata.toml") {
       return Err(
         [
-          file
-            + ": the dependency `"
-            + dependency.name
-            + "` has the name of a module of this package: `use "
-            + dependency.name
-            + "` would name both",
+          Unplaced {
+            message: file
+              + ": the dependency `"
+              + dependency.name
+              + "` has the name of a module of this package: `use "
+              + dependency.name
+              + "` would name both",
+          },
         ],
       )
     }
@@ -470,9 +492,11 @@ fn load_listed(
       }
       return Err(
         [
-          file
-            + ": the packages depend on each other in a cycle: "
-            + join(parts: names + [folder_], separator: " -> "),
+          Unplaced {
+            message: file
+              + ": the packages depend on each other in a cycle: "
+              + join(parts: names + [folder_], separator: " -> "),
+          },
         ],
       )
     }
@@ -483,13 +507,15 @@ fn load_listed(
       } else if other.name == dependency.name {
         return Err(
           [
-            file
-              + ": two packages are named `"
-              + dependency.name
-              + "`: "
-              + other.folder
-              + " and "
-              + folder_,
+            Unplaced {
+              message: file
+                + ": two packages are named `"
+                + dependency.name
+                + "`: "
+                + other.folder
+                + " and "
+                + folder_,
+            },
           ],
         )
       }
@@ -500,11 +526,13 @@ fn load_listed(
         if !disk.is_folder(folder_) {
           return Err(
             [
-              file
-                + ": the dependency `"
-                + dependency.name
-                + "` has no folder at "
-                + folder_,
+              Unplaced {
+                message: file
+                  + ": the dependency `"
+                  + dependency.name
+                  + "` has no folder at "
+                  + folder_,
+              },
             ],
           )
         }
@@ -527,14 +555,16 @@ fn load_listed(
         if made.package.name != dependency.name {
           return Err(
             [
-              file
-                + ": the dependency `"
-                + dependency.name
-                + "` is the package `"
-                + made.package.name
-                + "` ("
-                + folder_
-                + "/strata.toml)",
+              Unplaced {
+                message: file
+                  + ": the dependency `"
+                  + dependency.name
+                  + "` is the package `"
+                  + made.package.name
+                  + "` ("
+                  + folder_
+                  + "/strata.toml)",
+              },
             ],
           )
         }
@@ -585,7 +615,7 @@ pub fn load_around(
   options: Options,
   cap disk: Files,
   cap process: Process,
-) -> Around ! []String {
+) -> Around ! []Report {
   core_folder := options.core or {
     process.variable("NEXT_CORE") or "next/core"
   }
@@ -626,7 +656,7 @@ pub fn load(
   options: Options,
   cap disk: Files,
   cap process: Process,
-) -> LoadedProgram ! []String {
+) -> LoadedProgram ! []Report {
   around := load_around(options, cap disk, cap process)!
   reprint := options.command == "run"
     || options.command == "build"
@@ -682,8 +712,8 @@ pub fn name_start(_path: String) -> Int {
 pub fn problem_messages(
   loaded: LoadedProgram,
   problems: []Problem,
-) -> []String {
-  mut messages: []String = []
+) -> []Report {
+  mut messages: []Report = []
   for problem in problems {
     mut found := join(parts: problem.module.path, separator: ".")
       + ": "
@@ -695,7 +725,7 @@ pub fn problem_messages(
         }
       }
     }
-    mut messages.push(found)
+    mut messages.push(Unplaced { message: found })
   }
   messages
 }

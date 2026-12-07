@@ -217,3 +217,16 @@ fn spread(low, high: Int) -> Int
   assert high - low >= 0 by arithmetic
   high - low
 }
+
+/// Induction over an integer: the proof calls the law at a smaller value from 0 up, which the kernel reads as strong induction.
+law doubled_at_least(n, start: Int)
+  requires n >= 0 && start >= 0
+  holds n + n + start >= n
+  by {
+    if n <= 0 {
+      arithmetic
+    } else {
+      doubled_at_least(n: n - 1, start)
+      arithmetic
+    }
+  }

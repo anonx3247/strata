@@ -2296,27 +2296,12 @@ fn infer_form(
       body,
       expected,
     ),
-    WrittenMock { mocked, behaviour } => {
+    WrittenMock { mocked } => {
       if !state.in_test {
         report(mut state, position, message: "`mock` is written in a test")
       }
       typed := type_node(mut state, written: mocked)
-      if behaviour == tree.DoesNothing {
-        mock_has_zeros(mut state, position, declared: typed.type_)
-      }
-      if behaviour == tree.Ghost {
-        has_ghost := match top(state, declared: typed.type_) {
-          TypeNamed { key, .. } => match state.world.contracts.get(key) {
-            Some(contract_info) => contract_info.models.len() > 0,
-            None => false,
-          },
-          _ => false,
-        }
-        if !has_ghost {
-          message := f"`mock … with Ghost` simulates a contract's ghost state, and `{show(state, declared: typed.type_)}` declares none"
-          report(mut state, position, message)
-        }
-      }
+      mock_has_zeros(mut state, position, declared: typed.type_)
       is_contract := match top(state, declared: typed.type_) {
         TypeNamed { key, .. } => state.world.contracts.contains(key),
         _ => false,
@@ -2330,7 +2315,7 @@ fn infer_form(
           mut state,
           position,
           declared: typed.type_,
-          form: Mock { mocked: typed.expression, behaviour },
+          form: Mock { mocked: typed.expression },
         ),
         type_: typed.type_,
       }
@@ -2656,8 +2641,7 @@ fn member_value(
       name: base_name,
     ) is Some(_)) {
       match find_global(mut state, name: base_name) {
-        Some(entry) => if entry.kind == TypeEntry
-          || entry.kind == ContractEntry {
+        Some(entry) => if entry.kind == TypeEntry || entry.kind == ContractEntry {
           match bound_law(state, name, only: entry.key) {
             Some(stated) => return law_value(mut state, position, stated),
             None => (),
@@ -2819,7 +2803,7 @@ fn field_access(
     },
     None => (),
   }
-  if state.in_clause || state.in_test {
+  if state.in_clause {
     match ghost_of(mut state, declared: subject.type_, name) {
       Some(model) => return Typed {
         expression: make(
@@ -2836,7 +2820,7 @@ fn field_access(
     return refuse(
       mut state,
       position,
-      message: f"`{name}` is ghost state: contracts, laws and tests read it, code does not",
+      message: f"`{name}` is ghost state: contracts and laws read it, code does not",
     )
   }
   message := f"`{show(state, declared: subject.type_)}` has no field `{name}`"
@@ -2881,10 +2865,7 @@ fn ghost_of(
             state,
             solver: state.solver,
             declared: subject,
-            bound: world.ContractBound {
-              contract_: contract_info.key,
-              arguments: [],
-            },
+            bound: world.ContractBound { contract_: contract_info.key, arguments: [] },
             depth: 0,
           ) {
           mut candidates.push(contract_info.key)
@@ -4639,8 +4620,7 @@ fn methods_of(
         None => 0,
       }
       for through in bound_contracts(state, index) {
-        if (only is None || only == Some(through.contract_))
-          && found.len() == 0 {
+        if (only is None || only == Some(through.contract_)) && found.len() == 0 {
           match state.world.contracts.get(through.contract_) {
             Some(contract_info) => match method_named(
               methods: contract_info.methods,
@@ -5181,9 +5161,7 @@ fn operator_call(
       for through in bound_contracts(state, index) {
         if through.contract_ == method.contract_ {
           match state.world.contracts.get(through.contract_) {
-            Some(contract_info) => match state.world.functions.get(
-              method.method,
-            ) {
+            Some(contract_info) => match state.world.functions.get(method.method) {
               Some(info) => {
                 binder := match state.generics.get(index) {
                   Some(generic) => generic.binder,
@@ -7294,9 +7272,9 @@ fn tuple_pattern(
   }
 }
 
-/// An assignment, written with no mark (SPEC.md 2.8): a whole `mut` variable
-/// is given its value, an element is set by `Index.set`, and a field of a
-/// `mut` variable is assigned in place.
+/// An assignment. A whole `mut` variable is assigned with no mark; an element
+/// is set by `Index.set`, and a field of a `mut` variable is assigned in
+/// place, both written with `mut` (SPEC.md 2.8).
 fn assignment(
   mut state: State,
   position: Int,

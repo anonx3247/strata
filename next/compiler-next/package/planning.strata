@@ -10,6 +10,9 @@ use syntax.program.{
   Package,
   PackageModule,
   Problem,
+  Report,
+  Located,
+  Unplaced,
 }
 use storage.files.SourceModule
 use syntax.written.{WrittenModule, WrittenDefinition, WrittenImport}
@@ -83,7 +86,7 @@ pub fn plan(
   also: []ModulePath,
   dependencies: []Package,
   seed: String,
-) -> Planned ! []String {
+) -> Planned ! []Report {
   if also.len() == 0 && changes.len() > 0 && !uses_its_users(files, changes) {
     match plan_with(
       files,
@@ -308,7 +311,7 @@ fn placed_problem(
   drafts: []Draft,
   sources: []SourceModule,
   problem: Problem,
-) -> String {
+) -> Report {
   for draft in drafts {
     if draft.path == problem.module {
       start := draft.before.byte_len() + 1
@@ -317,10 +320,22 @@ fn placed_problem(
           text: draft.given,
           position: problem.position - start,
         )
-        return f"<input>:{place.line}:{place.column}: {problem.message}"
+        return Located {
+          file: "<input>",
+          line: place.line,
+          column: place.column,
+          message: problem.message,
+          kind: problem.kind,
+        }
       }
       place := line_column(text: draft.before, position: problem.position)
-      return f"{draft.file}:{place.line}:{place.column}: {problem.message}"
+      return Located {
+        file: draft.file,
+        line: place.line,
+        column: place.column,
+        message: problem.message,
+        kind: problem.kind,
+      }
     }
   }
   for source in sources {
@@ -329,10 +344,11 @@ fn placed_problem(
         module: source,
         position: problem.position,
         message: problem.message,
+        kind: problem.kind,
       )
     }
   }
-  dotted(problem.module) + ": " + problem.message
+  Unplaced { message: dotted(problem.module) + ": " + problem.message }
 }
 
 /// A text without its spaces and line ends.
@@ -373,7 +389,7 @@ pub fn plan_module_change(
   change: Change,
   dependencies: []Package,
   seed: String,
-) -> ModuleChange ! []String {
+) -> ModuleChange ! []Report {
   narrow := plan_with(
     files,
     changes: [change],
@@ -394,7 +410,13 @@ pub fn plan_module_change(
       }
     }
   }
-  Err([dotted(change.module) + ": the change gives no module"])
+  Err(
+    [
+      Unplaced {
+        message: dotted(change.module) + ": the change gives no module",
+      },
+    ],
+  )
 }
 
 /// A plan with the canonical text of each module it changed.
@@ -464,7 +486,7 @@ fn plan_with(
   dependencies: []Package,
   seed: String,
   with_users: Bool,
-) -> Narrow ! []String {
+) -> Narrow ! []Report {
   members := restored(files)
   mut drafts: []Draft = []
   for change in changes {
@@ -486,7 +508,16 @@ fn plan_with(
     }
     earlier := written_module(before) except found {
       place := line_column(text: before, position: found.position)
-      return Err([f"{file_name}:{place.line}:{place.column}: {found.message}"])
+      return Err(
+        [
+          Located {
+            file: file_name,
+            line: place.line,
+            column: place.column,
+            message: found.message,
+          },
+        ],
+      )
     }
     padded := " ".repeat(before.byte_len()) + "\n" + change.text
     given := written_module(padded) except found {
@@ -494,7 +525,16 @@ fn plan_with(
         text: change.text,
         position: found.position - before.byte_len() - 1,
       )
-      return Err([f"<input>:{place.line}:{place.column}: {found.message}"])
+      return Err(
+        [
+          Located {
+            file: "<input>",
+            line: place.line,
+            column: place.column,
+            message: found.message,
+          },
+        ],
+      )
     }
     written := merged(
       earlier,
@@ -502,7 +542,9 @@ fn plan_with(
       given,
       given_text: padded,
       removals: change.removals,
-    ) except problem { return Err([f"{dotted(change.module)}: {problem}"]) }
+    ) except problem {
+      return Err([Unplaced { message: f"{dotted(change.module)}: {problem}" }])
+    }
     mut drafts.push(
       Draft {
         path: change.module,
@@ -590,7 +632,14 @@ fn plan_with(
       written := written_module(text) except found {
         place := line_column(text, position: found.position)
         return Err(
-          [f"{file.file}:{place.line}:{place.column}: {found.message}"],
+          [
+            Located {
+              file: file.file,
+              line: place.line,
+              column: place.column,
+              message: found.message,
+            },
+          ],
         )
       }
       folder := folder_among(path: member.path, modules: paths)
@@ -623,7 +672,7 @@ fn plan_with(
     stored: kept,
     dependencies,
   ) except problems {
-    mut messages: []String = []
+    mut messages: []Report = []
     for found in problems {
       mut messages.push(placed_problem(drafts, sources, problem: found))
     }
@@ -653,7 +702,7 @@ fn plan_with(
     if is_changed(changes, path: member.path) || again.contains(member.path) {
       checks := checks_of(mut stamps, member)
       form := stored_form(named, member, checks) except problem {
-        return Err([problem])
+        return Err([Unplaced { message: problem }])
       }
       mut stored.push(form)
     }

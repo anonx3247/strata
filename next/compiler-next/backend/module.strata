@@ -2,32 +2,29 @@
 
 use std.fs.Files
 use std.process.Process
-use syntax.program.Package
+use syntax.program.{Package, Report, Unplaced, without_place}
 use backend.mir.{Program, well_formed, first_misfit}
 use backend.lower.{lower_program, lower_tests, LoweredTest}
 use backend.mir.count.counted_program
 use backend.llvm.text.llvm_text
 use backend.llvm.link.link
 
-/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0. Else the problems, as messages.
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0; `checks_invariants` checks each loop invariant not proven at run time. Else the problems, as messages.
 pub fn build_llvm(
   packages: []Package,
   runtime_path, output: String,
   left_out: Set[String],
   task_stack: Int = 0,
+  checks_invariants: Bool = false,
   cap disk: Files,
   cap process: Process,
-) -> () ! []String {
-  lowered := match lower_program(packages, left_out) {
+) -> () ! []Report {
+  lowered := match lower_program(packages, left_out, checks_invariants) {
     Ok(found) => counted_program(found),
     Err(problems) => {
-      mut messages: []String = []
+      mut messages: []Report = []
       for problem in problems {
-        mut messages.push(
-          join(parts: problem.module.path, separator: ".")
-            + ": "
-            + problem.message,
-        )
+        mut messages.push(without_place(problem))
       }
       return messages
     },
@@ -51,17 +48,13 @@ pub fn build_tests_llvm(
   located: Bool = false,
   cap disk: Files,
   cap process: Process,
-) -> []LoweredTest ! []String {
+) -> []LoweredTest ! []Report {
   lowered := match lower_tests(packages, filter, integration_, located) {
     Ok(found) => found,
     Err(problems) => {
-      mut messages: []String = []
+      mut messages: []Report = []
       for problem in problems {
-        mut messages.push(
-          join(parts: problem.module.path, separator: ".")
-            + ": "
-            + problem.message,
-        )
+        mut messages.push(without_place(problem))
       }
       return messages
     },
@@ -85,19 +78,21 @@ fn write_and_link(
   task_stack: Int = 0,
   cap disk: Files,
   cap process: Process,
-) -> () ! []String {
+) -> () ! []Report {
   if !well_formed(lowered) {
     return Err(
       [
-        "backend: the lowered program is not well formed: "
-          + (first_misfit(lowered) or "its entry, or a name defined twice"),
+        Unplaced {
+          message: "backend: the lowered program is not well formed: "
+            + (first_misfit(lowered) or "its entry, or a name defined twice"),
+        },
       ],
     )
   }
   match disk.write(path: output + ".ll", text: llvm_text(lowered)) {
     Ok(_) => {},
     Err(problem) => {
-      return Err([problem.message])
+      return Err([Unplaced { message: problem.message }])
     },
   }
   match link(
@@ -108,6 +103,6 @@ fn write_and_link(
     cap process,
   ) {
     Ok(_) => (),
-    Err(problem) => Err([problem]),
+    Err(problem) => Err([Unplaced { message: problem }]),
   }
 }

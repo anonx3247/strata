@@ -2,8 +2,7 @@
 
 use syntax.tree
 use syntax.tree.{Key, ModulePath, Id, Expression, ParameterMode}
-use bytes.Byte
-use bytes.text_hash.text_digest
+use bytes.sha256.sha256
 
 pub type World = {
   pub modules: []ModulePath,
@@ -477,30 +476,25 @@ pub fn structural_id(
     mut bytes.push(_name.byte_at(index))
     index += 1
   }
-  digest := text_digest(bytes)
+  digest := sha256(bytes)
   first := four_bytes(digest, offset: 0)
-  chosen: Int = if first == 0 {
+  chosen := if first == 0 {
     four_bytes(digest, offset: 4)
   } else {
     first
   }
-  2147483648 + chosen % 2147483648
+  2147483648 + Int(chosen % 2147483648)
 }
 
-/// The number the 4 bytes at an offset of a digest spell, the first the
+/// The word the 4 bytes at an offset of a digest spell, the first the
 /// highest.
-fn four_bytes(_digest: []Byte, offset: Int) -> Int where it >= 0 {
-  mut value := 0
-  mut index := offset
-  while index < offset + 4 && index >= 0 && index < _digest.len() {
-    value = value * 256 + _digest[index]
-    index += 1
+fn four_bytes(_digest: []u8, offset: Int) -> u32 {
+  mut value: u32 = 0
+  for index in offset..offset + 4 {
+    byte := _digest.get(index) or 0
+    value = value << 8 | u32(byte)
   }
-  if value >= 0 {
-    value
-  } else {
-    0
-  }
+  value
 }
 
 /// The names table with a derived name under its id, or the other name

@@ -1,5 +1,6 @@
 //! The laws of SPEC.md section 4.11, stated, and run over generated modules.
 
+use bytes.byte_of
 use syntax.tree.{
   Module,
   ModulePath,
@@ -13,7 +14,6 @@ use syntax.tree.{
   Id,
   NodeKey,
 }
-use bytes.{Byte, as_buffer}
 use storage.file_layout.{
   StoredModule,
   Check,
@@ -57,7 +57,7 @@ pub law decode_encode(_stored: StoredModule)
 
 /// Section 4.11, `encode_decode`: a file the decoder accepts, with right
 /// hashes, is exactly the file the encoder writes for its module.
-pub law encode_decode(bytes: []Byte, path: ModulePath)
+pub law encode_decode(bytes: []u8, path: ModulePath)
   requires hashes_right(bytes, path)
   holds match decode_file(bytes, path) {
     Ok(stored) => encode_module(stored) == Ok(bytes),
@@ -66,7 +66,7 @@ pub law encode_decode(bytes: []Byte, path: ModulePath)
   by ?proof_of_encode_decode
 
 /// Whether the hashes a file's entries hold are those of its definitions.
-pub fn hashes_right(bytes: []Byte, path: ModulePath) -> Bool {
+pub fn hashes_right(bytes: []u8, path: ModulePath) -> Bool {
   match decode_file(bytes, path) {
     Ok(stored) => stored_hashes(bytes, path)
       == module_hashes(own: path, definitions: stored.module.definitions),
@@ -167,7 +167,7 @@ pub law rename_changes_one_text_hash(
       || declares(definition: module.definitions[index], id))
 
 /// The proofs of a certificate (SPEC.md 4.8, 8.8), as its bytes.
-pub type Certificate = { pub bytes: []Byte }
+pub type Certificate = { pub bytes: []u8 }
 
 /// A stored module beside the proofs kept for it.
 pub fn with_proofs(stored: StoredModule, proofs: Certificate) -> StoredModule {
@@ -199,13 +199,13 @@ pub law certificate_replays(proofs: Certificate, source: []StoredModule)
 
 /// Section 4.11, `decode_total`: every byte string gives a module or an
 /// error.
-pub law decode_total(bytes: []Byte, path: ModulePath)
+pub law decode_total(bytes: []u8, path: ModulePath)
   holds decode_file(bytes, path) is Ok(_) || decode_file(bytes, path) is Err(_)
   by ?proof_of_decode_total
 
 /// The buffer with the byte at `position` replaced.
-fn with_byte(bytes: []Byte, position: Int, byte: Byte) -> []Byte {
-  mut changed: []Byte = []
+fn with_byte(bytes: []u8, position: Int, byte: u8) -> []u8 {
+  mut changed: []u8 = []
   mut index := 0
   for old_ in bytes {
     if index == position {
@@ -469,7 +469,7 @@ test a_changed_byte_is_refused_or_read_as_the_file_the_encoder_writes_none_fault
       changed := with_byte(
         bytes,
         position,
-        byte: pick(mut source, bound: 256) % 256,
+        byte: byte_of(pick(mut source, bound: 256)),
       )
       match decode_file(bytes: changed, path: sample_path()) {
         Ok(read) => {
@@ -482,7 +482,7 @@ test a_changed_byte_is_refused_or_read_as_the_file_the_encoder_writes_none_fault
               stored: read,
               hashes: stored_hashes(bytes: changed, path: sample_path()),
             )
-              == Ok(as_buffer(changed))
+              == Ok(changed)
           }
         },
         Err(_) => {
@@ -535,11 +535,11 @@ test bytes_of_no_file_are_refused {
   mut source := generator(77)
   mut round := 0
   while round < 200 {
-    mut noise: []Byte = [83, 84, 82, 65, 84, 65, 2, 0]
+    mut noise: []u8 = [83, 84, 82, 65, 84, 65, 2, 0]
     count := pick(mut source, bound: 120)
     mut index := 0
     while index < count {
-      mut noise.push(pick(mut source, bound: 256) % 256)
+      mut noise.push(byte_of(pick(mut source, bound: 256)))
       index += 1
     }
     assert decode_file(bytes: noise, path: sample_path()) is Err(_)
@@ -585,7 +585,7 @@ test the_header_is_read_alone_whatever_the_interfaces_and_bodies_hold {
           changed := with_byte(
             bytes,
             position,
-            byte: pick(mut source, bound: 256) % 256,
+            byte: byte_of(pick(mut source, bound: 256)),
           )
           assert read_header(changed) == Ok(header)
           round += 1
@@ -827,7 +827,7 @@ test a_constants_file_byte_by_byte {
   bytes := encode_module(stored) except []
   assert decode_file(bytes, path: sample_path()) == Ok(stored)
   hashes := entry_hashes(own: sample_path(), definition: greeting)
-  mut expected: []Byte = [83, 84, 82, 65, 84, 65, 2, 0]
+  mut expected: []u8 = [83, 84, 82, 65, 84, 65, 2, 0]
   // the four offsets: interfaces at 156, bodies at 177, constants at 181, the texts' constants at 240
   expected += [
     156,

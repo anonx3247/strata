@@ -204,6 +204,8 @@ pub type Translator = {
   reading: []Key,
   /// For each function, law and type translated, by `function:KEY`, `law:NAME` or `type:KEY`: the definitions read for it, those of everything it uses among them.
   read_for: Dict[String, []Key],
+  /// The laws whose proof calls the law itself at a value that is no field of a matched parameter: proven by strong induction over one of their integer parameters.
+  integer_recursive: []String,
 }
 
 /// Where the translation is in one definition: the next node's index (SPEC.md 3.1), the kernel name of each binder passed, the induction hypothesis each matched field brings, the function or law that may call itself, and what `it` and `Self` stand for.
@@ -337,6 +339,7 @@ pub fn translator_for(_packages: []Package) -> Translator ! ProofError {
     unequal: [],
     reading: [],
     read_for: Dict {},
+    integer_recursive: [],
   }
 }
 
@@ -1846,7 +1849,7 @@ fn value_inside(
       Large(bytes) => {
         mut total := 0
         for byte in bytes.reversed() {
-          total = total * 256 + byte
+          total = total * 256 + Int(byte)
         }
         Number(total)
       },
@@ -1875,9 +1878,7 @@ fn value_inside(
     },
     Local { binder } => local_value(f, binder),
     It => Name(f.it_name),
-    SelfValue => unsupported(
-      "`self` in a contract's own rule or a ghost value",
-    ),
+    SelfValue => unsupported("`self` in a contract's own rule or a ghost value"),
     Move { value: moved } => value_inside(mut t, mut f, e: moved),
     Global { key } => {
       match t.members.get(key_text(key)) {
@@ -2056,7 +2057,11 @@ fn value_inside(
                 wanted := field_name(t, field: field.field)
                 for position in 0..constructor.fields.len() {
                   if constructor.fields[position] == wanted {
-                    parts[position] = inward(constructor, position, term: one)
+                    parts[position] = inward(
+                      constructor,
+                      position,
+                      term: one,
+                    )
                     ()
                   }
                 }
@@ -3925,9 +3930,13 @@ fn fact_inside(
               _ => {},
             }
           }
-          return unsupported(
-            "a law called on itself at a value that is no field of a matched parameter",
-          )
+          if !t.integer_recursive.contains(f.own) {
+            mut t.integer_recursive.push(f.own)
+          }
+          return Applied {
+            function: Name("induction.again"),
+            arguments: operands,
+          }
         }
         _ := law_proven(mut t, key: definition)!
         mut items: []NamedTerm = []
@@ -4876,9 +4885,7 @@ fn instance(
   supercontracts := match found.1.form {
     Contract { supercontracts: above, .. } => above,
     _ => {
-      return unsupported(
-        f"the bound `{qualified(t, key)}`, which is no contract,",
-      )
+      return unsupported(f"the bound `{qualified(t, key)}`, which is no contract,")
     },
   }
   mut arguments: []NamedTerm = []
@@ -5356,6 +5363,174 @@ fn function_made(mut t: Translator, key: Key) -> String ! ProofError {
   }
 }
 
+/// A law whose written proof calls the law itself at smaller integers, proven by `Integer.strong_induction` over one of its integer parameters: the first one for which the kernel accepts the proof. In the proof, a call of the law is `induction.again`: the law's statement for the call's arguments, given the parameter there is at least 0 and below its value here.
+fn by_integer_induction(
+  t: Translator,
+  name: String,
+  parameters, binders: [](String, NamedTerm),
+  statement: NamedTerm,
+  steps: []Step,
+) -> (Library, Theorem) ! ProofError {
+  mut last := unsupported("a law that calls itself with no integer parameter")
+  for parameter in parameters {
+    if parameter.1 == Name("Integer") {
+      match proven(
+        library: t.library,
+        name,
+        statement: for_all(binders, body: statement),
+        steps: induction_steps(subject: parameter.0, binders, statement, steps),
+      ) {
+        Ok(result) => {
+          return result
+        },
+        Err(error) => {
+          last = error
+        },
+      }
+    }
+  }
+  last
+}
+
+/// The steps that prove a law with `binders` and `statement` by strong induction over the integer binder `subject`, around the written `steps`.
+fn induction_steps(
+  subject: String,
+  binders: [](String, NamedTerm),
+  statement: NamedTerm,
+  steps: []Step,
+) -> []Step {
+  size_ := Name("induction.size")
+  names := [Name(binder.0) for binder in binders]
+  motive := function_of(
+    binders: [("induction.size", Name("Integer"))],
+    body: bounded_statement(subject, binders, statement, limit: size_),
+  )
+  [
+    kernel_steps.Lemma {
+      name: "induction.step",
+      statement: for_all(
+        binders: [
+          ("induction.size", Name("Integer")),
+          ("induction.bound", at_most(left: Number(0), right: size_)),
+          (
+            "induction.before",
+            for_all(
+              binders: [
+                ("induction.smaller", Name("Integer")),
+                (
+                  "induction.smaller.bound",
+                  at_most(left: Number(0), right: Name("induction.smaller")),
+                ),
+                (
+                  "induction.smaller.below",
+                  at_most(
+                    left: plus(
+                      left: Name("induction.smaller"),
+                      right: Number(1),
+                    ),
+                    right: size_,
+                  ),
+                ),
+              ],
+              body: bounded_statement(
+                subject,
+                binders,
+                statement,
+                limit: Name("induction.smaller"),
+              ),
+            ),
+          ),
+        ]
+          + binders
+          + [("induction.at", at_most(left: Name(subject), right: size_))],
+        body: statement,
+      ),
+      proof: [
+        kernel_steps.Lemma {
+          name: "induction.again",
+          statement: for_all(
+            binders: binders
+              + [
+                (
+                  "induction.again.bound",
+                  at_most(left: Number(0), right: Name(subject)),
+                ),
+                (
+                  "induction.again.below",
+                  at_most(
+                    left: plus(left: Name(subject), right: Number(1)),
+                    right: size_,
+                  ),
+                ),
+              ],
+            body: statement,
+          ),
+          proof: [
+            kernel_steps.Fact {
+              name: "known",
+              proof: call(
+                function: "induction.before",
+                arguments: [
+                  Name(subject),
+                  Name("induction.again.bound"),
+                  Name("induction.again.below"),
+                ]
+                  + names
+                  + [
+                    call(
+                      function: "Integer.less_equal_reflexive",
+                      arguments: [Name(subject)],
+                    ),
+                  ],
+              ),
+            },
+          ],
+        },
+      ]
+        + steps,
+    },
+    kernel_steps.Lemma {
+      name: "induction.whole",
+      statement: Applied { function: motive, arguments: [Name(subject)] },
+      proof: [
+        kernel_steps.Fact {
+          name: "known",
+          proof: call(
+            function: "Integer.strong_induction",
+            arguments: [motive, Name("induction.step"), Name(subject)],
+          ),
+        },
+      ],
+    },
+    kernel_steps.Fact {
+      name: "known",
+      proof: call(
+        function: "induction.whole",
+        arguments: names
+          + [
+            call(
+              function: "Integer.less_equal_reflexive",
+              arguments: [Name(subject)],
+            ),
+          ],
+      ),
+    },
+  ]
+}
+
+/// The law's statement for every value of its binders where `subject` is at most `limit`.
+fn bounded_statement(
+  subject: String,
+  binders: [](String, NamedTerm),
+  statement, limit: NamedTerm,
+) -> NamedTerm {
+  for_all(
+    binders: binders
+      + [("induction.at", at_most(left: Name(subject), right: limit))],
+    body: statement,
+  )
+}
+
 fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
   text := key_text(key)
   match t.laws.get(text) {
@@ -5420,12 +5595,27 @@ fn law_made(mut t: Translator, key: Key) -> Theorem ! ProofError {
         None => Ok([step_decide(4)]),
       }
       _ := mut t.busy.pop()
-      result := proven(
-        library: t.library,
-        name,
-        statement: for_all(binders, body: statement),
-        steps: steps!,
-      )!
+      written := steps!
+      result := if t.integer_recursive.contains(text) {
+        if type_parameters.len() > 0 {
+          return unsupported("a generic law that calls itself at an integer")
+        }
+        by_integer_induction(
+          t,
+          name,
+          parameters: plain,
+          binders,
+          statement,
+          steps: written,
+        )!
+      } else {
+        proven(
+          library: t.library,
+          name,
+          statement: for_all(binders, body: statement),
+          steps: written,
+        )!
+      }
       t.library = result.0
       mut t.laws.insert(key: text, value: result.1)
       result.1

@@ -7,9 +7,11 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use package.current.load_current
-use command.line.{Options, load_around, failed}
+use command.line.{Options, load_around, report_problems}
 use command.fix_invariants
 use command.fix_constructors
+use syntax.tree.Key
+use syntax.program.{Located, Unplaced, OnlyBuildsValue, Other}
 
 /// `next fix FOLDER`: reprints the module files that are not canonical, and
 /// names each. With `--invariants [NAME]`, then searches for loop invariants
@@ -21,7 +23,7 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   around := load_around(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   current := load_current(
     folder: options.folder,
@@ -30,16 +32,33 @@ pub fn command(
     reprint: true,
     cap disk,
   ) except messages {
-    if !messages.any(message -> message.contains(fix_constructors.refusal())) {
-      return failed(messages, cap console)
+    mut builders: []Key = []
+    for message in messages {
+      match message {
+        Located { kind, .. } => match kind {
+          OnlyBuildsValue { function } => mut builders.push(function),
+          Other => (),
+        },
+        Unplaced { .. } => (),
+      }
     }
-    for line in fix_constructors.fix(
-      messages,
+    if builders.len() == 0 {
+      return report_problems(problems: messages, cap console)
+    }
+    taken := fix_constructors.fix(
+      functions: builders,
       folder: options.folder,
       name: around.name,
+      dependencies: around.packages,
       cap disk,
-    ) {
-      console.print(line)
+    ) except problem {
+      return report_problems(
+        problems: [Unplaced { message: problem }],
+        cap console,
+      )
+    }
+    for one in taken {
+      console.print(one.text())
     }
     load_current(
       folder: options.folder,
@@ -47,7 +66,7 @@ pub fn command(
       dependencies: around.packages,
       reprint: true,
       cap disk,
-    ) except left { return failed(messages: left, cap console) }
+    ) except left { return report_problems(problems: left, cap console) }
   }
   for module in current.reprinted {
     console.print("reprinted " + module.file)

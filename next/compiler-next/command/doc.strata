@@ -17,7 +17,7 @@ use package.loading.names_world
 use command.edit.json_text
 use package.planning.dotted
 use command.view.{interface_of, kind_of, selected_in}
-use command.line.{Options, load, failed, settings_of}
+use command.line.{Options, load, settings_of, report_problems}
 use laws.elaborate.{Source, stored_core, elaborate_sources}
 use print.settings.default_settings
 
@@ -394,7 +394,7 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   loaded := load(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   run_doc(
     program: loaded.packages,

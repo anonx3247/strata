@@ -545,10 +545,7 @@ fn map_expression(
     Move { value } => Move { value: through(change, item: value) },
     It => It,
     SelfValue => SelfValue,
-    Mock { mocked, behaviour } => Mock {
-      mocked: through(change, item: mocked),
-      behaviour,
-    },
+    Mock { mocked } => Mock { mocked: through(change, item: mocked) },
     Old { value } => Old { value: through(change, item: value) },
     Comptime { value } => Comptime { value: through(change, item: value) },
     RecordType { fields, open } => {

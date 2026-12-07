@@ -10,7 +10,7 @@ use std.process.Process
 use syntax.tree.{ModulePath, Key, Id, Module}
 use syntax.token.{Identifier, End}
 use syntax.lex.lex
-use syntax.program.{Package, PackageModule}
+use syntax.program.{Package, PackageModule, Report, Unplaced}
 use storage.file_layout.{StoredModule, ReferenceName}
 use print.print_module
 use print.settings.default_settings
@@ -28,7 +28,7 @@ use package.current.load_current
 use storage.renumber.placed_ids
 use package.loading.names_world
 use package.planning.{Change, plan}
-use command.line.{Options, load_around, failed, mistaken}
+use command.line.{Options, load_around, failed, mistaken, report_problems}
 
 /// A module of a rename: its file, its text with the new name, and its
 /// tree with the new name, as its cache will hold it.
@@ -52,7 +52,7 @@ pub fn command(
     )
   }
   around := load_around(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   lock := lock_package(
     folder: options.folder,
@@ -75,7 +75,7 @@ pub fn command(
       }
       0
     },
-    Err(messages) => failed(messages, cap console),
+    Err(messages) => report_problems(problems: messages, cap console),
   }
 }
 
@@ -88,18 +88,18 @@ pub fn rename(
   selector, new: String,
   dependencies: []Package,
   cap disk: Files,
-) -> []String ! []String {
+) -> []String ! []Report {
   if !is_name(new) {
-    return Err([f"`{new}` is no name"])
+    return Err([Unplaced { message: f"`{new}` is no name" }])
   }
   current := load_current(folder, name, dependencies, reprint: false, cap disk)!
   if current.reprinted.len() > 0 {
-    return Err(
-      [f"{file.file}: not in canonical form: `next fix {folder}` reprints it" for file in current.reprinted],
-    )
+    return [Unplaced {
+      message: f"{file.file}: not in canonical form: `next fix {folder}` reprints it",
+    } for file in current.reprinted]
   }
   if current.conflicts.len() > 0 {
-    return Err(current.conflicts)
+    return current.conflicts
   }
   files := current.loaded.files
   parts := selector.split(".")
@@ -144,13 +144,17 @@ pub fn rename(
     }
   }
   if taken {
-    return Err([f"{selector}: there is a `{new}` there already"])
+    return Err(
+      [Unplaced { message: f"{selector}: there is a `{new}` there already" }],
+    )
   }
   old_ := parts.get(parts.len() - 1) or ""
   id := found or {
     return Err(
       [
-        f"`{selector}` names nothing of the package: write a definition as `module.name`, a variant as `module.Type.Variant`, a field as `module.Type.field` or `module.Type.Variant.field`, a method as `module.Type.method`, a parameter as `module.function.parameter`",
+        Unplaced {
+          message: f"`{selector}` names nothing of the package: write a definition as `module.name`, a variant as `module.Type.Variant`, a field as `module.Type.field` or `module.Type.Variant.field`, a method as `module.Type.method`, a parameter as `module.function.parameter`",
+        },
       ],
     )
   }
@@ -215,14 +219,24 @@ pub fn rename(
     for printed in planned.texts {
       if printed.module == module.stored.path && printed.text != module.text {
         return Err(
-          [f"{module.file}: the text with `{new}` does not read back as itself"],
+          [
+            Unplaced {
+              message: f"{module.file}: the text with `{new}` does not read back as itself",
+            },
+          ],
         )
       }
     }
   }
   for module in planned.modules {
     if module.path == path && module.module.names.get(id) != Some(new) {
-      return Err([f"{selector}: `{new}` did not keep the id of `{old_}`"])
+      return Err(
+        [
+          Unplaced {
+            message: f"{selector}: `{new}` did not keep the id of `{old_}`",
+          },
+        ],
+      )
     }
   }
   write_texts(
@@ -233,7 +247,7 @@ pub fn rename(
     } for module in renamed],
     removed: [],
     cap disk,
-  ) except problem { return Err([problem]) }
+  ) except problem { return Err([Unplaced { message: problem }]) }
   mut written: []String = []
   for module in renamed {
     for stored in planned.modules {
@@ -244,12 +258,12 @@ pub fn rename(
           stored,
           digest: digest_of(module.text),
           cap disk,
-        ) except problem { return Err([problem]) }
+        ) except problem { return Err([Unplaced { message: problem }]) }
       }
     }
     mut written.push(module.file)
   }
-  Ok(written)
+  written
 }
 
 /// A place as a selector may write it: a method's without the `impl` and

@@ -34,16 +34,16 @@ fn main(cap console: Console) {
   console.print(f"the sum of 0 to 799, in 8 tasks: {sum(totals)}")
   placed: Bool = scope {
     mut handles: List[Task[Int]] = []
-    for place in 0..carriers() {
+    for place in 0..carrier_count() {
       numbers := parts[place % 8]
       mut handles.push(spawn(on: Carrier(place)) sum(numbers))
     }
-    (await handles).len() == carriers()
+    (await handles).len() == carrier_count()
   }
   console.print(f"a task on each carrier: {placed}")
   pair: (Int, Int) = scope {
     here: Task[Int] = spawn(on: Here) sum([1, 2, 3])
-    own: Task[Int] = spawn(stack: mebibytes(64), on: OwnThread) depth(
+    own: Task[Int] = spawn(stack: stack_size_from_mebibytes(64), on: OwnThread) depth(
       levels: 200000,
     )
     await (here, own)

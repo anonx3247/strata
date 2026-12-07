@@ -1,4 +1,4 @@
-// expect: is ghost state: contracts, laws and tests read it, code does not
+// expect: is ghost state: contracts and laws read it, code does not
 contract Ledger {
   ghost balances: List[Int]
   fn total(self) -> Int

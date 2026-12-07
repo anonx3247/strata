@@ -15,7 +15,6 @@ use syntax.tree.{
   Conflict,
   Expression,
 }
-use bytes.Byte
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use storage.nodes.{
   interface_children,
@@ -83,7 +82,7 @@ pub fn module_ids(_module: Module) -> IdTable {
 }
 
 /// The first 16 bytes of a SHA-256 digest.
-pub type Hash = ([]Byte) where it.len() == 16
+pub type Hash = ([]u8) where it.len() == 16
 
 /// The two hashes an entry stores.
 pub type EntryHashes = { pub interface_hash: Hash, pub code_hash: Hash }

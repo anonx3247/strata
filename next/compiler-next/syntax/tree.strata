@@ -146,7 +146,7 @@ pub type ExpressionForm =
   | It
   // `self` where no parameter declares it: in a contract's own `ensures` and in an impl's ghost value
   | SelfValue
-  | Mock { pub mocked: Expression, pub behaviour: MockBehaviour }
+  | Mock { pub mocked: Expression }
   | Old { pub value: Expression }
   | Comptime { pub value: Expression }
   | RecordType { pub fields: []Field, pub open: Bool }
@@ -163,7 +163,7 @@ pub type ExpressionForm =
 /// first.
 pub type LiteralNumber =
   | Small(Int)
-  | Large([]Int)
+  | Large([]u8)
 
 /// A node's postorder index within its definition.
 pub type NodeIndex = Int where it >= 0 && it < 4294967296
@@ -266,11 +266,6 @@ pub type RaceArm = {
   pub binding: Pattern?,
   pub body: Expression,
 }
-
-pub type MockBehaviour =
-  | DoesNothing
-  | Ghost
-  | Generated
 
 pub type Field = {
   pub id: Id,

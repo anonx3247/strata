@@ -37,6 +37,13 @@ use backend.mir.{
   FunctionAddress,
   WordArithmetic,
   Compare,
+  Overflows,
+  OverflowOperator,
+  AddOverflows,
+  SubtractOverflows,
+  MultiplyOverflows,
+  DivideSigned,
+  DivideUnsigned,
   BitWord,
   Load,
   Store,
@@ -113,7 +120,24 @@ fn operator_text(_operator: ArithmeticOperator) -> String {
     ShiftLeft => "shl",
     ShiftRightSigned => "ashr",
     ShiftRightUnsigned => "lshr",
+    DivideSigned => "sdiv",
+    DivideUnsigned => "udiv",
   }
+}
+
+/// The LLVM intrinsic that gives an operation's 64-bit result and whether it overflowed.
+fn overflow_intrinsic(operator: OverflowOperator, signed: Bool) -> String {
+  sign := if signed {
+    "s"
+  } else {
+    "u"
+  }
+  name := match operator {
+    AddOverflows => "add",
+    SubtractOverflows => "sub",
+    MultiplyOverflows => "mul",
+  }
+  f"@llvm.{sign}{name}.with.overflow.i64"
 }
 
 fn comparison_text(_comparison: Comparison) -> String {
@@ -167,6 +191,12 @@ fn instruction_lines(
       mut lines.push(
         f"  {name} = icmp {comparison_text(comparison)} i64 {value_name(left)}, {value_name(right)}",
       )
+    },
+    Overflows { operator, signed, left, right } => {
+      mut lines.push(
+        f"  {name}.o = call \{ i64, i1 \} {overflow_intrinsic(operator, signed)}(i64 {value_name(left)}, i64 {value_name(right)})",
+      )
+      mut lines.push(f"  {name} = extractvalue \{ i64, i1 \} {name}.o, 1")
     },
     BitWord(bit) => {
       mut lines.push(f"  {name} = zext i1 {value_name(bit)} to i64")
@@ -419,6 +449,13 @@ pub fn llvm_text(_program: Program) -> String {
   }
   mut lines.push("")
   mut lines.push("declare void @strata_start(i32, ptr)")
+  for sign in ["s", "u"] {
+    for name in ["add", "sub", "mul"] {
+      mut lines.push(
+        f"declare \{ i64, i1 \} @llvm.{sign}{name}.with.overflow.i64(i64, i64)",
+      )
+    }
+  }
   mut lines.push("declare void @strata_dup(i64)")
   for line in count_lines() {
     mut lines.push(line)

@@ -1,3 +1,4 @@
 before the panic
 panic: a `requires` of `at` is false
+  in tasks_panic:main.third
   in tasks_panic:main.main$lambda1
