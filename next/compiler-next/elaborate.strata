@@ -1927,7 +1927,10 @@ fn method_name_clashes(
                   for own in left.methods {
                     if given.any(method -> method.name == own.name)
                       && targets_unify(world, core, left, right) {
-                      trait_name := implemented_name(world, implementation: right)
+                      trait_name := implemented_name(
+                        world,
+                        implementation: right,
+                      )
                       mut problems.push(
                         Problem {
                           module: later.module,
