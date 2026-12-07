@@ -54,7 +54,12 @@ fn build_through_llvm(
   left_out: Set[String] = if options.flags.contains("--no-verify") {
     Set {}
   } else {
-    proven_checks(packages: loaded.packages, files: loaded.files, cap disk)
+    proven_checks(
+      packages: loaded.packages,
+      files: loaded.files,
+      checks_invariants: options.flags.contains("--check-invariants"),
+      cap disk,
+    )
   }
   settings := match disk.read(options.folder + "/strata.toml") {
     Ok(found) => found,
@@ -127,7 +132,12 @@ fn dump_mir(
   left_out: Set[String] = if options.flags.contains("--no-verify") {
     Set {}
   } else {
-    proven_checks(packages: loaded.packages, files: loaded.files, cap disk)
+    proven_checks(
+      packages: loaded.packages,
+      files: loaded.files,
+      checks_invariants: options.flags.contains("--check-invariants"),
+      cap disk,
+    )
   }
   translated := match lower_program(
     packages: loaded.packages,

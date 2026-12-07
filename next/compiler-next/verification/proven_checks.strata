@@ -1,5 +1,5 @@
 //! The run-time checks a build leaves out (SPEC.md 7.6, 8.1): those whose obligations `strata.proofs` holds as proven for the code being built. A verdict counts only when its definition's code hash, and the hash of everything its proofs read, are the ones it was found with.
-//! A proof takes each loop invariant of its function as a fact at the loop's head; the backend checks there each invariant that is not proven.
+//! A proof takes each loop invariant of its function as a fact at the loop's head. A build with `--check-invariants` checks there each invariant that is not proven; any other build checks none, so there a function with an invariant that is not proven keeps every check.
 
 use std.fs.Files
 use syntax.program.Package
@@ -37,6 +37,7 @@ pub fn ensures_check(_function: String) -> String {
 pub fn proven_checks(
   packages: []Package,
   files: []PackageFiles,
+  checks_invariants: Bool = false,
   cap disk: Files,
 ) -> Set[String] {
   mut left_out: Set[String] = Set {}
@@ -73,7 +74,12 @@ pub fn proven_checks(
       }
     }
     found := entries.get(kept.definition) or []
-    if !stands {
+    if !stands
+      || !checks_invariants
+        && found.any(
+          entry -> (entry.what == 4 || entry.what == 5)
+            && entry.kind != CachedProven,
+        ) {
       continue
     }
     mut ensured := 0
