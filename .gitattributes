@@ -1,6 +1,6 @@
-# module files are binary (docs/binary-format.md); `strata setup-git` makes
-# git merge them definition by definition and show them as text in diffs
-*.strata binary merge=strata diff=strata
+# the old packages at the root (compiler/, core/, std/) hold binary module files
+*.strata binary
 # append-only, one JSON entry per line: keep both sides' entries
 strata.log merge=union
-*.strata merge=strata-module diff=strata-module
+# next/ holds text modules: git's own text merge and diff, no custom driver
+next/**/*.strata text diff merge

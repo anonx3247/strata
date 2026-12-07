@@ -94,7 +94,7 @@ Built: `mut` belonging to the variable, the marks, overlapping `mut` arguments r
 Open:
 
 17. (built) `Display` of a `List`, a `Dict` or a `Set` is its `Debug`: the literal, its items shown by their `Debug` (`["a"]`, `Dict { "a": 3 }`). The spec says nothing of a collection's `Display`.
-18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
+18. (built) A comprehension goes over a `Set`, a `Dict`, a `Range` and a `RangeInclusive` too: core's `Gathered[T]: Iterable[T]` gives them `map`, `filter` and `flat_map`, written once over `for item in self`. A type of a program gets them with `impl Gathered[T] for …`. Each gives a list at once: nothing is lazy.
 19. (answered by the spec) `for c in text` over a `String` is refused: SPEC.md 12.5 reads a text through its parts, and the message names `s.bytes()`, `s.code_points()` and `s.graphemes()`.
 20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
 21. **`len` on a trait of finite collections**, `FiniteIterator` as that trait and `Iterator` both, and `xs.iter()` giving one (the user's decision of 2026-12-03): `len` is each collection's own method.
