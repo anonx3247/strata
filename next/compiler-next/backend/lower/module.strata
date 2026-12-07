@@ -1803,6 +1803,7 @@ fn default_method(
   implemented: Key,
   name: String,
   subject: Expression,
+  trait_arguments: []Expression,
 ) -> String? {
   source := l.index.modules.get(module_text(implemented.module))?
   for candidate in source.definitions {
@@ -1816,7 +1817,7 @@ fn default_method(
                 Some(entry) => match entry {
                   TraitMethodEntry { home, has_body, .. } => {
                     if has_body {
-                      mut arguments := [subject]
+                      mut arguments := [subject] + trait_arguments
                       match layout_at(home) {
                         Some(layout) => {
                           while arguments.len() < layout.type_parameters.len() {
@@ -1937,11 +1938,24 @@ fn method_target(
           },
           None => {},
         },
-        None => {},
+        None => match default_method(
+          mut l,
+          implemented,
+          name,
+          subject,
+          trait_arguments: type_arguments(
+            substituted(bindings: found, type_: candidate.trait_),
+          ),
+        ) {
+          Some(routine) => {
+            return RoutineTarget { name: routine }
+          },
+          None => {},
+        },
       }
     }
   }
-  match default_method(mut l, implemented, name, subject) {
+  match default_method(mut l, implemented, name, subject, trait_arguments: []) {
     Some(routine) => {
       return RoutineTarget { name: routine }
     },
@@ -6354,7 +6368,7 @@ fn lower_for(
   skip(mut l, node: PatternNode(pattern))
   subject := concrete(l, type_: iterable.type_)
   whole := lower_expression(mut l, mut f, expression: iterable)
-  source := kept(mut f, value: whole)
+  mut source := kept(mut f, value: whole)
   invariants_start := l.next
   for clause in invariants + decreases_ {
     skip(mut l, node: ExpressionNode(clause))
@@ -6457,10 +6471,14 @@ fn lower_for(
         b: mut f.builder,
         operation: CallNamed { function: listed, arguments: [whole] },
       )
-      effect(
-        b: mut f.builder,
-        operation: WriteSlot { slot: source, value: items },
+      listed_type := core_type(
+        l,
+        module: "collections",
+        name: "List",
+        arguments: element,
       )
+      _ := typed(mut l, mut f, value: items, type_: listed_type)
+      source = kept(mut f, value: items)
     }
     if same_key(
       left: head_of,
@@ -6476,13 +6494,17 @@ fn lower_for(
         b: mut f.builder,
         operation: CallNamed { function: listed, arguments: [whole] },
       )
-      effect(
-        b: mut f.builder,
-        operation: WriteSlot { slot: source, value: items },
-      )
       element = [
         Expression { type_: None, form: TupleType { elements: element } },
       ]
+      pairs := core_type(
+        l,
+        module: "collections",
+        name: "List",
+        arguments: element,
+      )
+      _ := typed(mut l, mut f, value: items, type_: pairs)
+      source = kept(mut f, value: items)
     }
     length = core_routine(
       mut l,
