@@ -1,0 +1,59 @@
+//! `fix` (SPEC.md 2.10): each module of a package whose text is not
+//! canonical is written as the printer writes it. Before that, a function
+//! `check` refuses because it only builds a value (6.4) is taken out, its
+//! calls written as the literal (`fix_constructors`).
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use package.current.load_current
+use command.line.{Options, load_around, failed}
+use command.fix_invariants
+use command.fix_constructors
+
+/// `next fix FOLDER`: reprints the module files that are not canonical, and
+/// names each. With `--invariants [NAME]`, then searches for loop invariants
+/// and writes those it proves (`fix_invariants`).
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
+  }
+  current := load_current(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    reprint: true,
+    cap disk,
+  ) except messages {
+    if !messages.any(message -> message.contains(fix_constructors.refusal())) {
+      return failed(messages, cap console)
+    }
+    for line in fix_constructors.fix(
+      messages,
+      folder: options.folder,
+      name: around.name,
+      cap disk,
+    ) {
+      console.print(line)
+    }
+    load_current(
+      folder: options.folder,
+      name: around.name,
+      dependencies: around.packages,
+      reprint: true,
+      cap disk,
+    ) except left { return failed(messages: left, cap console) }
+  }
+  for module in current.reprinted {
+    console.print("reprinted " + module.file)
+  }
+  if options.flags.contains("--invariants") {
+    return fix_invariants.command(options, cap console, cap disk, cap process)
+  }
+  0
+}
