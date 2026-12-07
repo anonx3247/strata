@@ -152,16 +152,14 @@ use syntax.tree.{
   LawProof,
 }
 use bytes.{
-  Byte,
   DecodeError,
-  read_unsigned,
+  read_count,
   read_signed,
   read_bool,
   read_id,
-  read_fixed,
+  read_offset,
   read_bytes,
   read_text,
-  as_buffer,
 }
 use syntax.walk.{
   Node,
@@ -191,7 +189,7 @@ use storage.encode.{encode_buffer, preamble_length}
 /// What reading a file keeps: the bytes and the offset reached, the pool,
 /// the id table as keys, the types read so far and the stack of nodes.
 type Reader = {
-  bytes: []Int,
+  bytes: []u8,
   at: Int,
   constants: []PoolConstant,
   keys: []Key,
@@ -268,13 +266,13 @@ type BodySource = { bodies: []Expression, next: Int }
 /// A file's table of contents alone (section 4.3): the header, with names
 /// read from the pool, and no definition decoded. Refuses what the header's
 /// own bytes show to be malformed; `decode_file` checks the whole file.
-pub fn read_header(_bytes: []Byte) -> Header ! DecodeError {
-  contents := read_contents(as_buffer(_bytes))!
+pub fn read_header(_bytes: []u8) -> Header ! DecodeError {
+  contents := read_contents(_bytes)!
   contents.header
 }
 
 /// Reads the pool and the header of a file.
-fn read_contents(_bytes: []Int) -> Contents ! DecodeError {
+fn read_contents(_bytes: []u8) -> Contents ! DecodeError {
   offsets := read_preamble(_bytes)!
   mut reader := Reader {
     bytes: _bytes,
@@ -302,8 +300,8 @@ fn read_contents(_bytes: []Int) -> Contents ! DecodeError {
 
 /// Reads the file's start: the magic, version 2, kind 0 and the four
 /// offsets, each within the file and none before the one before it.
-fn read_preamble(_bytes: []Int) -> Header ! DecodeError {
-  magic := [83, 84, 82, 65, 84, 65]
+fn read_preamble(_bytes: []u8) -> Header ! DecodeError {
+  magic: []u8 = [83, 84, 82, 65, 84, 65]
   mut index := 0
   while index < 6
     invariant index >= 0 {
@@ -315,24 +313,24 @@ fn read_preamble(_bytes: []Int) -> Header ! DecodeError {
     }
     index += 1
   }
-  version := read_unsigned(bytes: _bytes, at: 6)!
+  version := read_count(bytes: _bytes, at: 6)!
   if version.value != 2 {
     return DecodeError {
       position: 6,
       message: "the file's format version is not 2",
     }
   }
-  kind := read_unsigned(bytes: _bytes, at: version.next)!
+  kind := read_count(bytes: _bytes, at: version.next)!
   if kind.value != 0 {
     return DecodeError {
       position: version.next,
       message: "the file is not a module file",
     }
   }
-  interfaces := read_fixed(bytes: _bytes, at: kind.next, width: 8)!
-  of_bodies := read_fixed(bytes: _bytes, at: interfaces.next, width: 8)!
-  constants := read_fixed(bytes: _bytes, at: of_bodies.next, width: 8)!
-  texts := read_fixed(bytes: _bytes, at: constants.next, width: 8)!
+  interfaces := read_offset(bytes: _bytes, at: kind.next, width: 8)!
+  of_bodies := read_offset(bytes: _bytes, at: interfaces.next, width: 8)!
+  constants := read_offset(bytes: _bytes, at: of_bodies.next, width: 8)!
+  texts := read_offset(bytes: _bytes, at: constants.next, width: 8)!
   if interfaces.value < texts.next
     || of_bodies.value < interfaces.value
     || constants.value < of_bodies.value
@@ -364,7 +362,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
   mut offsets: []Int = []
   mut index := 0
   while index < count {
-    read := read_fixed(bytes: _reader.bytes, at: _reader.at, width: 4)!
+    read := read_offset(bytes: _reader.bytes, at: _reader.at, width: 4)!
     mut _reader.at = read.next
     mut offsets.push(read.value)
     index += 1
@@ -383,14 +381,18 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
       mut _reader.constants.push(TextConstant(read.value))
     } else if tag == 1 {
       read := read_bytes(bytes: _reader.bytes, at: _reader.at)!
-      if !is_large(read.value) {
+      mut content: []Int = []
+      for byte in read.value {
+        mut content.push(Int(byte))
+      }
+      if !is_large(content) {
         return refused(
           reader: _reader,
           message: "a large number is below 2^64 or ends with a zero byte",
         )
       }
       mut _reader.at = read.next
-      mut _reader.constants.push(NumberConstant(read.value))
+      mut _reader.constants.push(NumberConstant(content))
     } else {
       return refused(
         reader: _reader,
@@ -403,7 +405,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
 
 /// Reads a `uint`.
 fn take(mut _reader: Reader) -> Int ! DecodeError {
-  read := read_unsigned(bytes: _reader.bytes, at: _reader.at)!
+  read := read_count(bytes: _reader.bytes, at: _reader.at)!
   mut _reader.at = read.next
   read.value
 }
@@ -586,7 +588,7 @@ fn take_id(mut _reader: Reader) -> Id ! DecodeError {
 
 /// Reads a `hash`: 16 bytes.
 fn take_hash(mut _reader: Reader) -> Hash ! DecodeError {
-  mut hash: []Byte = []
+  mut hash: []u8 = []
   mut index := 0
   while index < 16
     invariant index >= 0 && index <= 16 && hash.len() == index {
@@ -597,11 +599,7 @@ fn take_hash(mut _reader: Reader) -> Hash ! DecodeError {
         message: "a hash runs past the end of the file",
       )
     }
-    byte := _reader.bytes[place]
-    if byte < 0 || byte > 255 {
-      return refused(reader: _reader, message: "a value is not a byte")
-    }
-    mut hash.push(byte)
+    mut hash.push(_reader.bytes[place])
     index += 1
   }
   mut _reader.at += 16
@@ -611,10 +609,10 @@ fn take_hash(mut _reader: Reader) -> Hash ! DecodeError {
 /// What "canonical" means (section 4.11, `encode_decode`): a file the
 /// decoder accepts is, byte for byte, the file the encoder writes for its
 /// module with the hashes the file's entries hold.
-pub law accepted_is_written(bytes: []Byte, path: ModulePath)
+pub law accepted_is_written(bytes: []u8, path: ModulePath)
   holds match decode_file(bytes, path) {
     Ok(stored) => encode_buffer(stored, hashes: stored_hashes(bytes, path))
-      == Ok(as_buffer(bytes)),
+      == Ok(bytes),
     Err(_) => true,
   }
   by ?proof_of_accepted_is_written
@@ -625,10 +623,10 @@ pub law accepted_is_written(bytes: []Byte, path: ModulePath)
 /// what `encode_buffer` writes for its module with the hashes its entries
 /// hold; the hashes themselves are not checked (section 4.10).
 pub fn decode_file(
-  bytes: []Byte,
+  bytes: []u8,
   path: ModulePath,
 ) -> StoredModule ! DecodeError {
-  buffer := as_buffer(bytes)
+  buffer := bytes
   match parse_file(bytes: buffer, path) {
     Err(problem) => problem,
     Ok(parsed) => {
@@ -651,7 +649,7 @@ pub fn decode_file(
 /// Reads a whole file as the module it holds and the hashes of its entries,
 /// refusing what can't be read; `decode_file` then refuses what the encoder
 /// would not have written.
-fn parse_file(bytes: []Int, path: ModulePath) -> Parsed ! DecodeError {
+fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
   contents := read_contents(bytes)!
   header := contents.header
   start := preamble_length()
@@ -724,7 +722,7 @@ fn parse_file(bytes: []Int, path: ModulePath) -> Parsed ! DecodeError {
       },
     )
   }
-  bodies_shared := read_unsigned(bytes, at: header.bodies_start)!
+  bodies_shared := read_count(bytes, at: header.bodies_start)!
   mut reader := Reader {
     bytes,
     at: header.interfaces_start,
@@ -1514,7 +1512,7 @@ fn read_expression(
     digits := take_number(mut reader)!
     read := read_signed(bytes: reader.bytes, at: reader.at)!
     mut reader.at = read.next
-    return Decimal { digits, exponent: read.value }
+    return Decimal { digits, exponent: Int(read.value) }
   }
   if tag == 18 {
     value := take_text(mut reader)!
@@ -2364,7 +2362,7 @@ fn next_body(mut _source: BodySource) -> Expression {
 }
 
 /// The first offset where two buffers differ, or the shorter one's length.
-fn first_difference(left, right: []Int) -> Int {
+fn first_difference(left, right: []u8) -> Int {
   mut index := 0
   while index < left.len() && index < right.len()
     invariant index >= 0 {
@@ -2378,15 +2376,15 @@ fn first_difference(left, right: []Int) -> Int {
 
 /// The hashes a file's entries hold, as read; none for a file that can't
 /// be read.
-pub fn stored_hashes(bytes: []Byte, path: ModulePath) -> []EntryHashes {
-  match parse_file(bytes: as_buffer(bytes), path) {
+pub fn stored_hashes(bytes: []u8, path: ModulePath) -> []EntryHashes {
+  match parse_file(bytes, path) {
     Ok(parsed) => parsed.hashes,
     Err(_) => [],
   }
 }
 
 /// The tree of the module a file at `path` holds.
-pub fn decode_module(bytes: []Byte, path: ModulePath) -> Module ! DecodeError {
+pub fn decode_module(bytes: []u8, path: ModulePath) -> Module ! DecodeError {
   stored := decode_file(bytes, path)!
   stored.module
 }
@@ -2396,10 +2394,10 @@ pub fn decode_module(bytes: []Byte, path: ModulePath) -> Module ! DecodeError {
 /// otherwise at that path (the order of a check's dependencies follows from
 /// the module's own path). For a file read with no package around it.
 pub fn read_file_anywhere(
-  bytes: []Byte,
+  bytes: []u8,
   path: ModulePath,
 ) -> StoredModule ! DecodeError {
-  parsed := parse_file(bytes: as_buffer(bytes), path)!
+  parsed := parse_file(bytes, path)!
   parsed.stored
 }
 
@@ -2410,10 +2408,7 @@ pub type FileRead = { pub stored: StoredModule, pub hashes: []EntryHashes }
 /// refusing what can't be read (section 4.10). It does not write the module
 /// again to compare the bytes, as `decode_file` does: `check --full` does
 /// that, for a file not in its one form.
-pub fn read_file_once(
-  bytes: []Byte,
-  path: ModulePath,
-) -> FileRead ! DecodeError {
-  parsed := parse_file(bytes: as_buffer(bytes), path)!
+pub fn read_file_once(bytes: []u8, path: ModulePath) -> FileRead ! DecodeError {
+  parsed := parse_file(bytes, path)!
   FileRead { stored: parsed.stored, hashes: parsed.hashes }
 }

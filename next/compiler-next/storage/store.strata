@@ -12,7 +12,7 @@ use storage.file_layout.{StoredModule, EntryHashes}
 use storage.encode.{encode_module_with, preamble_length}
 use storage.hashes.module_hashes
 use storage.decode.read_file_once
-use bytes.text_hash.text_digest
+use bytes.sha256.sha256
 
 /// A module with a cache file: its module file and the text it holds, the
 /// tree and the hashes of the cache's entries, and whether the cache was
@@ -161,8 +161,8 @@ pub fn name_of(
 }
 
 /// The SHA-256 of a text's bytes.
-pub fn digest_of(_text: String) -> []Int {
-  text_digest(_text.bytes())
+pub fn digest_of(_text: String) -> []u8 {
+  sha256(_text.bytes())
 }
 
 /// A module of the package in `root` read from its module file's text and
@@ -181,15 +181,15 @@ pub fn read_module_file(
     return place + ": " + problem.message
   }
   start := preamble_length() - 32
-  mut bytes: []Int = []
-  mut digest: []Int = []
+  mut bytes: []u8 = []
+  mut digest: []u8 = []
   mut index := 0
   for byte in given {
     if index >= start && index < start + 32 {
-      mut digest.push(Int(byte))
+      mut digest.push(byte)
       mut bytes.push(0)
     } else {
-      mut bytes.push(Int(byte))
+      mut bytes.push(byte)
     }
     index += 1
   }
@@ -214,7 +214,7 @@ pub fn read_module_file(
 pub fn write_cache(
   root, file: String,
   stored: StoredModule,
-  digest: []Int,
+  digest: []u8,
   cap disk: Files,
 ) -> () ! String {
   write_cache_with(
@@ -236,7 +236,7 @@ pub fn write_cache_with(
   root, file: String,
   stored: StoredModule,
   hashes: []EntryHashes,
-  digest: []Int,
+  digest: []u8,
   cap disk: Files,
 ) -> () ! String {
   encoded := encode_module_with(stored, hashes) except problem {
@@ -248,14 +248,10 @@ pub fn write_cache_with(
   mut content: []u8 = []
   mut index := 0
   for byte in encoded {
-    value := if index >= start && index < start + 32 {
-      digest.get(index - start) or 0
+    if index >= start && index < start + 32 {
+      mut content.push(digest.get(index - start) or 0)
     } else {
-      byte
-    }
-    match u8(value) {
-      Ok(small) => mut content.push(small),
-      Err(_) => (),
+      mut content.push(byte)
     }
     index += 1
   }
