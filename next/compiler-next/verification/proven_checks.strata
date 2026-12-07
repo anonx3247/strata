@@ -33,7 +33,7 @@ pub fn ensures_check(_function: String) -> String {
   f"{_function} ensures"
 }
 
-/// The checks to leave out of a build of the packages, each one's proofs read from its own folder: each `assert` whose every obligation is proven, the `ensures` of each function whose every `ensures` obligation, at every return, is proven, and the checks on entry at each call whose obligations (the callee's `requires`, its parameters' refinements, an index in range) are all proven.
+/// The checks to leave out of a build of the packages, each one's proofs read from its own folder: each `assert` whose every obligation is proven, the range check and the divisor check of each integer operation whose obligations are proven, the `ensures` of each function whose every `ensures` obligation, at every return, is proven, and the checks on entry at each call whose obligations (the callee's `requires`, its parameters' refinements, an index in range) are all proven.
 pub fn proven_checks(
   packages: []Package,
   files: []PackageFiles,
@@ -81,6 +81,8 @@ pub fn proven_checks(
     mut asserted: Dict[Int, Bool] = Dict {}
     mut called: Dict[Int, Bool] = Dict {}
     mut held: Dict[Int, Bool] = Dict {}
+    mut ranged: Dict[Int, Bool] = Dict {}
+    mut divided: Dict[Int, Bool] = Dict {}
     for entry in found {
       proven := entry.kind == CachedProven
       if entry.what == 1 {
@@ -95,6 +97,12 @@ pub fn proven_checks(
       } else if entry.what == 4 || entry.what == 5 {
         before := held.get(entry.node) or true
         mut held.insert(key: entry.node, value: before && proven)
+      } else if entry.what == 9 {
+        before := ranged.get(entry.node) or true
+        mut ranged.insert(key: entry.node, value: before && proven)
+      } else if entry.what == 10 {
+        before := divided.get(entry.node) or true
+        mut divided.insert(key: entry.node, value: before && proven)
       }
     }
     if ensured > 0 && all_ensured {
@@ -119,6 +127,20 @@ pub fn proven_checks(
         )
       }
     }
+    for item in ranged.items() {
+      if item.1 {
+        mut left_out.insert(
+          range_check(function: kept.definition, node: item.0),
+        )
+      }
+    }
+    for item in divided.items() {
+      if item.1 {
+        mut left_out.insert(
+          divisor_check(function: kept.definition, node: item.0),
+        )
+      }
+    }
   }
   left_out
 }
@@ -126,6 +148,16 @@ pub fn proven_checks(
 /// The key of a call's checks, all of them: the callee's `requires` and the refinements of its parameters' types, which a call that proved them does not run.
 pub fn call_check(function: String, node: Int) -> String {
   f"{function} call {node}"
+}
+
+/// The key of the range check of a machine integer operation: its result is in its type.
+pub fn range_check(function: String, node: Int) -> String {
+  f"{function} range {node}"
+}
+
+/// The key of the divisor check of a division: the divisor is not 0.
+pub fn divisor_check(function: String, node: Int) -> String {
+  f"{function} divisor {node}"
 }
 
 /// The check a kept verdict's obligation is of, by its key; None for an
@@ -139,6 +171,10 @@ pub fn check_of(_entry: CachedVerdict) -> String? {
     call_check(function: _entry.definition, node: _entry.node)
   } else if _entry.what == 4 || _entry.what == 5 {
     invariant_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 9 {
+    range_check(function: _entry.definition, node: _entry.node)
+  } else if _entry.what == 10 {
+    divisor_check(function: _entry.definition, node: _entry.node)
   } else {
     None
   }

@@ -219,7 +219,7 @@ pub fn say_problems(messages: []Report, json: Bool, cap console: Console) {
 /// A problem as a JSON object: its file, line, column and message, or its message alone.
 pub fn json_problem(_report: Report) -> String {
   match _report {
-    Located { file, line, column, message } => "{\"file\": "
+    Located { file, line, column, message, .. } => "{\"file\": "
       + json_text(file)
       + ", \"line\": "
       + line.text()
