@@ -1,0 +1,269 @@
+//! `check` (SPEC.md 14.4, 2.10 and 4.7): a package is read as its text is
+//! now: a module whose text changed, or whose stamps no longer hold, is
+//! read again from its text and checked; a module file that is not
+//! canonical is refused. `--full` reads every module again and compares
+//! each with its cache.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use syntax.tree.{ModulePath, Module}
+use syntax.program.Package
+use storage.hashes.module_hashes
+use storage.store.PackageFiles
+use package.loading.load_files
+use package.current.load_current
+use package.planning.plan
+use command.edit.{say_problems, json_text}
+use elaborate.unused_members
+use command.line.{Options, load_around, failed}
+use storage.file_layout.module_ids
+use storage.renumber.is_derived
+
+/// What differs between a module as held and as read again from its text:
+/// its tables, and each definition by name.
+pub fn differences(held, read: Module) -> []String {
+  mut found: []String = []
+  if held.doc != read.doc {
+    mut found.push("its doc")
+  }
+  if held.imports != read.imports {
+    mut found.push("its imports")
+  }
+  if held.names != read.names {
+    mut found.push("its names")
+  }
+  if held.local_names != read.local_names {
+    mut found.push("its local names")
+  }
+  if held.docs != read.docs {
+    mut found.push("its docs")
+  }
+  if held.comments != read.comments {
+    mut found.push("its comments")
+  }
+  if held.definitions.len() != read.definitions.len() {
+    mut found.push(
+      f"{held.definitions.len()} definitions, read as {read.definitions.len()}",
+    )
+  }
+  for index in 0..held.definitions.len().min(read.definitions.len()) {
+    before := held.definitions[index]
+    after := read.definitions[index]
+    if before != after {
+      mut found.push(
+        "`"
+          + (held.names.get(before.id) or f"definition {index + 1}")
+          + "` ("
+          + first_difference(held: before.debug(), read: after.debug())
+          + ")",
+      )
+    }
+  }
+  found
+}
+
+/// Where two trees shown as text first differ: some of each from there.
+fn first_difference(held, read: String) -> String {
+  shared := held.byte_len().min(read.byte_len())
+  mut at := 0
+  while at < shared
+    && held.slice(from: at, to: at + 1) == read.slice(from: at, to: at + 1) {
+    at += 1
+  }
+  from := (at - 160).max(0)
+  "after `"
+    + held.slice(from, to: at)
+    + "` it holds `"
+    + held.slice(from: at, to: (at + 120).min(held.byte_len()))
+    + "`, read as `"
+    + read.slice(from: at, to: (at + 120).min(read.byte_len()))
+    + "`"
+}
+
+/// Checks a package read as its text is now: no cached module refers to
+/// an id its module doesn't hold; with `full`, every cached module is read
+/// again from its text and must be the tree its cache holds. Gives the
+/// number of modules read again.
+pub fn check_package(
+  files: PackageFiles,
+  dependencies: []Package,
+  full: Bool,
+) -> Int ! []String {
+  loaded := load_files(files, dependencies)!
+  mut problems := dangling_references(
+    files,
+    program: dependencies + [loaded.package],
+  )
+  if problems.len() > 0 {
+    return problems
+  }
+  mut again: []ModulePath = []
+  if full {
+    for file in files.stored {
+      mut again.push(file.stored.path)
+      if file.hashes
+        != module_hashes(
+          own: file.stored.path,
+          definitions: file.stored.module.definitions,
+        ) {
+        mut problems.push(
+          file.file
+            + ": the hashes its cache's entries hold are not its definitions'",
+        )
+      }
+    }
+  }
+  if again.len() > 0 {
+    match plan(files, changes: [], also: again, dependencies, seed: "") {
+      Ok(planned) => {
+        for stored in planned.modules {
+          for file in files.stored {
+            if file.stored.path == stored.path
+              && file.stored.module != stored.module {
+              mut problems.push(
+                file.file
+                  + ": its text read again is not the tree its cache holds: "
+                  + join(
+                    parts: differences(
+                      held: file.stored.module,
+                      read: stored.module,
+                    ),
+                    separator: ", ",
+                  ),
+              )
+            }
+          }
+        }
+      },
+      Err(messages) => {
+        for message in messages {
+          mut problems.push(message)
+        }
+      },
+    }
+  }
+  if problems.len() > 0 {
+    return problems
+  }
+  again.len()
+}
+
+/// `next check FOLDER [--full]`: prints each problem at its place; the
+/// exit code is 1 when there is one. A module file that is not canonical
+/// (SPEC.md 2.10) is one.
+pub fn run_check(
+  folder: String,
+  name: String?,
+  dependencies: []Package,
+  full, json: Bool,
+  cap console: Console,
+  cap disk: Files,
+) -> Int {
+  current := load_current(
+    folder,
+    name,
+    dependencies,
+    reprint: false,
+    cap disk,
+  ) except problems {
+    say_problems(messages: problems, json, cap console)
+    return 1
+  }
+  if current.reprinted.len() > 0 || current.conflicts.len() > 0 {
+    mut messages := current.conflicts
+    for module in current.reprinted {
+      mut messages.push(
+        f"{module.file}: not in canonical form: `next fix {folder}` reprints it",
+      )
+    }
+    say_problems(messages, json, cap console)
+    return 1
+  }
+  files := current.loaded.files
+  match check_package(files, dependencies, full) {
+    Ok(again) => {
+      checked := again.max(current.read_again)
+      if json {
+        console.print(
+          "{\"package\": "
+            + json_text(files.name)
+            + f", \"modules\": {files.stored.len() + files.texts.len()}, \"cached\": {files.stored.len()}, \"checked_again\": {checked}"
+            + "}",
+        )
+      } else {
+        for line in unused_members(current.loaded.package) {
+          console.print(f"warning: {line}")
+        }
+        console.print(
+          f"ok: {files.stored.len() + files.texts.len()} modules, {checked} read again from text",
+        )
+      }
+      0
+    },
+    Err(problems) => {
+      say_problems(messages: problems, json, cap console)
+      1
+    },
+  }
+}
+
+/// `next check FOLDER [--full] [--json]`.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
+  }
+  run_check(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    full: options.flags.contains("--full"),
+    json: options.flags.contains("--json"),
+    cap console,
+    cap disk,
+  )
+}
+
+/// The references of the stored modules to an id its module does not
+/// declare, one line each: files stored apart (on two branches) can name
+/// one definition by two ids, and a file taken whole from one side then
+/// names what the other side's file does not hold.
+pub fn dangling_references(
+  files: PackageFiles,
+  program: []Package,
+) -> []String {
+  mut declared: Dict[ModulePath, Dict[Int, Int]] = Dict {}
+  for package in program {
+    for member in package.modules {
+      mut declared.insert(
+        key: member.path,
+        value: module_ids(member.module).positions,
+      )
+    }
+  }
+  mut found: []String = []
+  for file in files.stored {
+    for reference in file.stored.references {
+      // an id that follows from what it names (a structural field) is no module's
+      if is_derived(reference.key.id) {
+        continue
+      }
+      match declared.get(reference.key.module) {
+        Some(ids) => if !ids.contains(reference.key.id) {
+          mut found.push(
+            f"{file.file}: it uses `{reference.name}` of `{join(parts: reference.key.module.path, separator: ".")}` by the id {reference.key.id}, which that module does not hold: the two files were stored apart; an edit of the definitions that use it names it again",
+          )
+        },
+        None => mut found.push(
+          f"{file.file}: it uses `{reference.name}` of the module `{reference.key.module.package}.{join(parts: reference.key.module.path, separator: ".")}`, which is not there",
+        ),
+      }
+    }
+  }
+  found
+}
