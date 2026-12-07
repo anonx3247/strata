@@ -138,6 +138,7 @@ use print.settings.{
   has_name,
   comments_of,
   expression_size,
+  expressions_size,
   declared_without_parameters,
 }
 use print.sugar_readers.{
@@ -1065,12 +1066,25 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       }
       Sequence([Words("race "), braced_lines(lines)])
     },
-    Arena { body } => Sequence(
+    Arena { inputs, body } => Sequence(
       [
         Words("arena "),
+        listed(
+          opening: "(",
+          items: [expression(
+            site,
+            part: input,
+            place: inside(place),
+          ) for input in placed_in_order(items: inputs, start: part.start)],
+          closing: ")",
+        ),
+        Words(" "),
         block_form(
           site,
-          part: placed(written: body, start: part.start),
+          part: placed(
+            written: body,
+            start: part.start + expressions_size(written: inputs),
+          ),
           place: inside(place),
           lined: true,
         ),

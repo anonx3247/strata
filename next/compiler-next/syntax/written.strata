@@ -115,7 +115,10 @@ pub type WrittenExpressionForm =
   | WrittenAwait { pub tasks: WrittenExpression }
   | WrittenSelect { pub arms: []WrittenSelectArm }
   | WrittenRace { pub arms: []WrittenRaceArm }
-  | WrittenArena { pub body: WrittenExpression }
+  | WrittenArena {
+    pub inputs: []WrittenExpression,
+    pub body: WrittenExpression,
+  }
   | WrittenFrozen {
     pub value: WrittenExpression,
     pub name: String,

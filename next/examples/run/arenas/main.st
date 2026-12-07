@@ -4,9 +4,9 @@ use std.io.Console
 
 fn first_above(rows: List[List[Int]], limit: Int) -> List[Int] {
   for row in rows {
-    arena {
+    arena () {
       for cell in row {
-        arena {
+        arena () {
           squares := [cell * cell, cell]
           if squares[0] > limit {
             return squares
@@ -28,7 +28,7 @@ fn main(cap console: Console) {
   mut lengths: List[Int] = []
   mut rounds := 0
   while true {
-    arena {
+    arena () {
       rounds += 1
       if rounds > 5 {
         break

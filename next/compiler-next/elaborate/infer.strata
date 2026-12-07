@@ -2335,7 +2335,13 @@ fn infer_form(
     WrittenAwait { tasks } => awaited(mut state, position, tasks),
     WrittenSelect { arms } => selected(mut state, position, arms, expected),
     WrittenRace { arms } => raced(mut state, position, arms, expected),
-    WrittenArena { body } => arena_block(mut state, position, body, expected),
+    WrittenArena { inputs, body } => arena_block(
+      mut state,
+      position,
+      inputs,
+      body,
+      expected,
+    ),
     WrittenFrozen { value, name, body } => frozen_block(
       mut state,
       position,
@@ -8644,13 +8650,18 @@ fn raced(
   }
 }
 
-/// `arena { body }` (SPEC.md 10.3): the body's value, which leaves by copy.
+/// `arena (a, b) { body }` (SPEC.md 10.3): the body's value, which leaves by copy.
 fn arena_block(
   mut state: State,
   position: Int,
+  inputs: []WrittenExpression,
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
+  mut read: []Expression = []
+  for input in inputs {
+    mut read.push(infer(mut state, written: input, expected: None).expression)
+  }
   typed := infer(mut state, written: body, expected)
   value := match expected {
     Some(wanted) => coerce(
@@ -8667,7 +8678,7 @@ fn arena_block(
       mut state,
       position,
       declared,
-      form: tree.Arena { body: value },
+      form: tree.Arena { inputs: read, body: value },
     ),
     type_: declared,
   }

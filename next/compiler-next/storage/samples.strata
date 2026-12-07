@@ -634,7 +634,10 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
     }
     Race { arms }
   } else if which == 33 {
-    Arena { body: random_expression(mut source, depth: below) }
+    Arena {
+      inputs: random_expressions(mut source, depth: below, most: 3),
+      body: random_expression(mut source, depth: below),
+    }
   } else if which == 34 {
     Frozen {
       value: random_expression(mut source, depth: below),
