@@ -7,7 +7,7 @@ pub type IntegerKind = { pub width: Int, pub signed: Int }
 pub fn integer_kind(_name: String) -> IntegerKind? {
   if _name == "s64" {
     IntegerKind { width: 64, signed: 1 }
-  } else if _name == "u64" {
+  } else if _name == "u64" || _name == "usize" {
     IntegerKind { width: 64, signed: 0 }
   } else if _name == "s32" {
     IntegerKind { width: 32, signed: 1 }

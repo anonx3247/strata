@@ -546,7 +546,7 @@ fn machine_range(_name: String) -> Bounds? {
     Bounds { low: 0, high: 4294967295, apart: [] }
   } else if _name == "s64" {
     Bounds { low: -4611686018427387904, high: 4611686018427387904, apart: [] }
-  } else if _name == "u64" {
+  } else if _name == "u64" || _name == "usize" {
     Bounds { low: 0, high: 4611686018427387904, apart: [] }
   } else {
     None

@@ -557,3 +557,9 @@ impl Display for u64 {
     owned_of(runtime_integer_text(value: word_of(self), signed: 0))
   }
 }
+
+impl Display for usize {
+  fn text(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
+  }
+}

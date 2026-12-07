@@ -1396,7 +1396,7 @@ fn zero_value(mut l: Lowering, mut f: Frame, type_: Expression) -> ValueIndex? {
       arguments: [zero, one],
     )
   }
-  for name in ["s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64"] {
+  for name in ["s8", "u8", "s16", "u16", "s32", "u32", "s64", "u64", "usize"] {
     if is_core(l, type_, module: "numbers", name) {
       return constant(b: mut f.builder, value: 0)
     }
