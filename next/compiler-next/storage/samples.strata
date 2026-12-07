@@ -190,7 +190,7 @@ pub fn pick(
   mut source: Generator,
   bound: Int where it >= 1,
 ) -> Int where it >= 0 {
-  mut source.state = (source.state * 6364136223846793005 + 1442695040888963407)
+  source.state = (source.state * 6364136223846793005 + 1442695040888963407)
     % 18446744073709551616
   source.state / 8589934592 % bound
 }
@@ -378,7 +378,7 @@ fn random_function(
 fn fresh_id(mut _source: Generator) -> Id {
   step := 1 + pick(source: mut _source, bound: 5)
   next := _source.last_id + step
-  mut _source.last_id = next
+  _source.last_id = next
   id := if next > 0 && next < 4294967296 {
     next
   } else {
@@ -707,7 +707,7 @@ fn random_number(mut source: Generator, for_decimal: Bool) -> LiteralNumber {
     }
     mut content.push(byte_of(1 + pick(mut source, bound: 255)))
     if for_decimal {
-      mut content[0] = content[0] / 2 * 2 + 1
+      content[0] = content[0] / 2 * 2 + 1
       ()
     }
     return Large(content)

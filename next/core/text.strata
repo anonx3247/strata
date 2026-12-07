@@ -28,12 +28,12 @@ pub type String = ?primitive
 pub type InvalidUtf8 = { pub at: Int }
 
 /// What a user reads.
-pub trait Display {
+pub contract Display {
   fn text(self) -> String
 }
 
 /// What a programmer reads.
-pub trait Debug {
+pub contract Debug {
   fn debug(self) -> String
 }
 

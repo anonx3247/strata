@@ -402,8 +402,8 @@ pub fn finish_types(mut _state: State) -> []Type {
       )
     }
   }
-  mut _state.obligations = []
-  mut _state.literals = []
+  _state.obligations = []
+  _state.literals = []
   mut place := 0
   for deferred in _state.deferred {
     if place >= _state.targets.len() {
@@ -472,7 +472,7 @@ pub fn finish_types(mut _state: State) -> []Type {
     mut slots.push(found)
     index += 1
   }
-  mut _state.slots_checked = slots.len()
+  _state.slots_checked = slots.len()
   slots
 }
 
@@ -528,7 +528,7 @@ fn unify(mut state: State, left, right: Type) -> Bool {
     left,
     right,
   ) {
-    mut state.solver = trial
+    state.solver = trial
     true
   } else {
     false
@@ -683,11 +683,11 @@ fn fits(mut state: State, actual, expected: Type) -> Bool {
     actual,
     expected,
   ) {
-    mut state.solver = trial
+    state.solver = trial
     true
   } else {
     if trial.cyclic {
-      mut state.solver.cyclic = true
+      state.solver.cyclic = true
     }
     false
   }
@@ -1561,12 +1561,12 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         return typed
       }
       saved := state.it_type
-      mut state.it_type = Some(typed.type_)
+      state.it_type = Some(typed.type_)
       mark := state.locals.len()
       expected := boolean(state)
       condition := check(mut state, written: predicate, expected)
       leave_scope(mut state, count: mark)
-      mut state.it_type = saved
+      state.it_type = saved
       source := make(
         mut state,
         position,
@@ -1806,10 +1806,10 @@ pub fn infer(
 pub fn annotation_type(mut state: State, written: WrittenExpression) -> Type {
   saved_node := state.next_node
   saved_scratch := state.scratch
-  mut state.scratch = true
+  state.scratch = true
   typed := type_node(mut state, written)
-  mut state.scratch = saved_scratch
-  mut state.next_node = saved_node
+  state.scratch = saved_scratch
+  state.next_node = saved_node
   typed.type_
 }
 
@@ -2113,7 +2113,7 @@ fn infer_form(
       match rest_of_errors(written) {
         Some(rewritten) => {
           mut trial := state
-          mut trial.uncovered = []
+          trial.uncovered = []
           _ := matching(
             state: mut trial,
             position,
@@ -2671,7 +2671,7 @@ fn member_value(
           _ => false,
         }
         if binding.capability && is_record {
-          mut state.used_capabilities = used_before
+          state.used_capabilities = used_before
           mut state.used_fields.push(f"{binding.binder}.{name}")
         }
       },
@@ -3363,13 +3363,13 @@ fn call_function(
             },
             None => (),
           }
-          mut state.argument_lambda = argument.value.form is WrittenLambda { .. }
+          state.argument_lambda = argument.value.form is WrittenLambda { .. }
           checked := check(
             mut state,
             written: argument.value,
             expected: declared,
           )
-          mut state.argument_lambda = false
+          state.argument_lambda = false
           if argument.mark == MarkedMove {
             moved(mut state, position: argument.position, value: argument.value)
           }
@@ -3607,7 +3607,7 @@ pub fn coerce(
     message := f"`{show(state, declared: expected)}` is expected and several of its members accept `{show(state, declared: typed.type_)}`: write the constructor"
     report(mut state, position, message)
   } else if state.solver.cyclic {
-    mut state.solver.cyclic = false
+    state.solver.cyclic = false
     message_2 := f"`{show(state, declared: expected)}` is expected, found `{show(state, declared: typed.type_)}`: a type would contain itself"
     report(mut state, position, message: message_2)
   } else {
@@ -3817,7 +3817,7 @@ fn plan_arguments(
             },
           )
         } else {
-          mut sources[chosen] = written_index
+          sources[chosen] = written_index
           ()
         }
       }
@@ -4436,7 +4436,7 @@ fn type_call(
       left: value.type_,
       right: own,
     ) {
-      mut state.solver = trial
+      state.solver = trial
       return Typed { expression: value.expression, type_: own }
     }
     choices := impls_taking(
@@ -4447,7 +4447,7 @@ fn type_call(
     )
     if choices.len() == 1 {
       for choice in choices {
-        mut state.solver = choice.solver
+        state.solver = choice.solver
         written_as := state.core.convert.method
         return call_of(
           mut state,
@@ -4965,7 +4965,7 @@ fn method_call(
     mut taken: []MethodChoice = []
     for choice in methods_of(mut state, receiver: receiver.type_, name, only) {
       mut trial := state
-      mut trial.solver = choice.solver
+      trial.solver = choice.solver
       _ := call_function(
         state: mut trial,
         position,
@@ -4996,7 +4996,7 @@ fn method_call(
     }
     if taken.len() == 1 {
       for choice in taken {
-        mut state.solver = choice.solver
+        state.solver = choice.solver
         return call_function(
           mut state,
           position,
@@ -5039,7 +5039,7 @@ fn method_call(
     return refuse(mut state, position, message)
   }
   for choice in choices {
-    mut state.solver = choice.solver
+    state.solver = choice.solver
     if !choice.info.has_self {
       return refuse(
         mut state,
@@ -5115,7 +5115,7 @@ fn display(
   choices := impls_taking(state, method, target: subject, operands: [subject])
   if choices.len() == 1 {
     for choice in choices {
-      mut state.solver = choice.solver
+      state.solver = choice.solver
       return call_of(
         mut state,
         position,
@@ -5244,7 +5244,7 @@ fn operator_call(
   choices := impls_taking(state, method, target: first, operands: declared)
   if choices.len() == 1 {
     for choice in choices {
-      mut state.solver = choice.solver
+      state.solver = choice.solver
       return call_of(
         mut state,
         position,
@@ -5331,7 +5331,7 @@ fn operator_call(
     }
     if preferred.len() == 1 {
       for choice in preferred {
-        mut state.solver = choice.solver
+        state.solver = choice.solver
         return call_of(
           mut state,
           position,
@@ -5490,7 +5490,7 @@ fn static_call(
         arguments,
       )
     }
-    mut state.solver = choice.solver
+    state.solver = choice.solver
     return call_function(
       mut state,
       position,
@@ -5636,12 +5636,12 @@ fn lambda(
   saved_lambda_scopes := state.lambda_scopes
   saved_lambda_spawns := state.lambda_spawns
   outer_depth := state.lambda_depth
-  mut state.argument_lambda = false
-  mut state.lambda_scopes = state.scopes
-  mut state.lambda_spawns = false
-  mut state.lambda_depth += 1
-  mut state.result = Some(returned)
-  mut state.loops = 0
+  state.argument_lambda = false
+  state.lambda_scopes = state.scopes
+  state.lambda_spawns = false
+  state.lambda_depth += 1
+  state.result = Some(returned)
+  state.loops = 0
   mut nodes: []Parameter = []
   mut declared: []FunctionParameter = []
   for parameter in parameters {
@@ -5748,9 +5748,9 @@ fn lambda(
     },
   }
   leave_scope(mut state, count: mark)
-  mut state.lambda_depth -= 1
-  mut state.result = saved_result
-  mut state.loops = saved_loops
+  state.lambda_depth -= 1
+  state.result = saved_result
+  state.loops = saved_loops
   spawns_outward := state.lambda_spawns
   if spawns_outward && !as_argument {
     report(
@@ -5759,8 +5759,8 @@ fn lambda(
       message: "a lambda that spawns into the scope around it can't leave that scope: it is written as an argument of a call (bound to a name: not built yet)",
     )
   }
-  mut state.lambda_scopes = saved_lambda_scopes
-  mut state.lambda_spawns = saved_lambda_spawns
+  state.lambda_scopes = saved_lambda_scopes
+  state.lambda_spawns = saved_lambda_spawns
     || spawns_outward && outer_depth > 0 && saved_lambda_scopes == state.scopes
   whole := TypeFunction { parameters: declared, result: value.type_ }
   Typed {
@@ -5860,7 +5860,7 @@ fn synthesized(mut state: State, position: Int, declared: Type) -> Expression {
       )
     },
     TypeRefined { source, .. } => {
-      mut state.next_node += walk.size(walk.ExpressionNode(source))
+      state.next_node += walk.size(walk.ExpressionNode(source))
       source
     },
     TypeGeneric { index } => {
@@ -5939,7 +5939,7 @@ fn element_type(mut state: State, position: Int, iterable: Type) -> Type {
             arguments: instantiation,
           ),
         ) {
-          mut state.solver = trial
+          state.solver = trial
           match implementation.arguments.get(0) {
             Some(element) => return substitute(
               declared: element,
@@ -5988,7 +5988,7 @@ fn block(
   mark := state.locals.len()
   mut stored: []Statement = []
   for statement in statements {
-    mut state.exit_facts = []
+    state.exit_facts = []
     mut stored.push(statement_node(mut state, written: statement))
     is_test := match statement.form {
       WrittenEvaluate { value } => value.form is WrittenIf { .. },
@@ -5999,7 +5999,7 @@ fn block(
         narrow(mut state, fact)
       }
     }
-    mut state.exit_facts = []
+    state.exit_facts = []
   }
   value := match result {
     Some(result_written) => {
@@ -6047,7 +6047,7 @@ fn block(
   }
   duties_met(mut state, mark, position, result)
   leave_scope(mut state, count: mark)
-  mut state.exit_facts = []
+  state.exit_facts = []
   Typed {
     expression: make(
       mut state,
@@ -6073,7 +6073,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         1
       }
       base := state.next_node
-      mut state.next_node = base + size
+      state.next_node = base + size
       mutable := match pattern.form {
         WrittenBinding { mutable: is_mutable, .. } => is_mutable,
         _ => false,
@@ -6140,9 +6140,9 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
           infer(mut state, written: measure, expected: None).expression,
         )
       }
-      mut state.loops += 1
+      state.loops += 1
       looped := infer(mut state, written: body, expected: None)
-      mut state.loops -= 1
+      state.loops -= 1
       require_unit(
         mut state,
         position: body.position,
@@ -6171,7 +6171,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         1
       }
       base := state.next_node
-      mut state.next_node = base + size
+      state.next_node = base + size
       source := infer(mut state, written: iterable, expected: None)
       element := match pattern.annotation {
         Some(annotation) => annotation_type(mut state, written: annotation),
@@ -6207,9 +6207,9 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
           infer(mut state, written: measure, expected: None).expression,
         )
       }
-      mut state.loops += 1
+      state.loops += 1
       looped := infer(mut state, written: body, expected: None)
-      mut state.loops -= 1
+      state.loops -= 1
       require_unit(
         mut state,
         position: body.position,
@@ -6416,7 +6416,7 @@ fn late_pattern(
   base, size: Int,
 ) -> Pattern {
   after := state.next_node
-  mut state.next_node = base
+  state.next_node = base
   found := pattern_node(mut state, written, expected: declared, binds: true)
   if state.next_node != base + size && state.problems.len() == 0 {
     report(
@@ -6425,7 +6425,7 @@ fn late_pattern(
       message: "internal: a binding pattern's node count differs from the one reserved for it",
     )
   }
-  mut state.next_node = after
+  state.next_node = after
   found.pattern
 }
 
@@ -7715,7 +7715,7 @@ fn conditional(
   }
   leave_scope(mut state, count: mark)
   linear_first := state.linear
-  mut state.linear = linear_before
+  state.linear = linear_before
   for fact in tested.when_false {
     narrow(mut state, fact)
   }
@@ -7760,8 +7760,8 @@ fn conditional(
   if !second_leaves {
     mut linear_ends.push(state.linear)
   }
-  mut state.linear = merged_linear(before: linear_before, ends: linear_ends)
-  mut state.exit_facts = if first_leaves && !second_leaves {
+  state.linear = merged_linear(before: linear_before, ends: linear_ends)
+  state.exit_facts = if first_leaves && !second_leaves {
     tested.when_false
   } else if second_leaves && !first_leaves {
     tested.when_true
@@ -7950,7 +7950,7 @@ fn matching(
   linear_before := state.linear
   mut linear_ends: [][]Linear = []
   for arm in arms {
-    mut state.linear = linear_before
+    state.linear = linear_before
     arm_mark := state.locals.len()
     found := match arm.pattern {
       Some(pattern_written) => {
@@ -8001,10 +8001,10 @@ fn matching(
       Some(condition_written) => {
         saved := state.it_type
         if arm.pattern is None {
-          mut state.it_type = Some(subject.type_)
+          state.it_type = Some(subject.type_)
         }
         tested := condition(mut state, written: condition_written)
-        mut state.it_type = saved
+        state.it_type = saved
         conditions = true
         tested.expression
       },
@@ -8053,7 +8053,7 @@ fn matching(
     }
   }
   leave_scope(mut state, count: mark)
-  mut state.linear = merged_linear(before: linear_before, ends: linear_ends)
+  state.linear = merged_linear(before: linear_before, ends: linear_ends)
   if !is_never(state, declared: subject.type_) {
     match uncovered(
       world_: state.world,
@@ -8083,7 +8083,7 @@ fn matching(
       widen(mut state, branch: arm.body, declared: whole)
     }
   }
-  mut state.exit_facts = []
+  state.exit_facts = []
   Typed {
     expression: make(
       mut state,
@@ -8193,7 +8193,7 @@ fn scope_block(
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
-  mut state.scopes += 1
+  state.scopes += 1
   typed := infer(mut state, written: ending_in_a_statement(body), expected)
   value := match expected {
     Some(wanted) => coerce(
@@ -8205,14 +8205,14 @@ fn scope_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
-  mut state.scopes -= 1
+  state.scopes -= 1
   mut still_lent: []Lent = []
   for entry in state.lent {
     if entry.scopes <= state.scopes {
       mut still_lent.push(entry)
     }
   }
-  mut state.lent = still_lent
+  state.lent = still_lent
   if type_holds(state, declared, key: state.core.task) {
     report(
       mut state,
@@ -8238,16 +8238,16 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   saved_arenas := state.arenas
   returned := variable(mut state)
   saved_around := state.loops_around_task
-  mut state.result = Some(returned)
-  mut state.loops_around_task = state.loops
-  mut state.loops = 0
-  mut state.arenas = 0
-  mut state.task_depth += 1
+  state.result = Some(returned)
+  state.loops_around_task = state.loops
+  state.loops = 0
+  state.arenas = 0
+  state.task_depth += 1
   saved_task := state.current_task
-  mut state.task_serial += 1
-  mut state.current_task = state.task_serial
+  state.task_serial += 1
+  state.current_task = state.task_serial
   given := infer(mut state, written: task, expected: None)
-  mut state.current_task = saved_task
+  state.current_task = saved_task
   typed := if unify(mut state, left: returned, right: given.type_) {
     given
   } else {
@@ -8261,11 +8261,11 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
       type_: returned,
     }
   }
-  mut state.task_depth -= 1
-  mut state.loops_around_task = saved_around
-  mut state.result = saved_result
-  mut state.loops = saved_loops
-  mut state.arenas = saved_arenas
+  state.task_depth -= 1
+  state.loops_around_task = saved_around
+  state.result = saved_result
+  state.loops = saved_loops
+  state.arenas = saved_arenas
   typed
 }
 
@@ -8312,7 +8312,7 @@ fn spawned(
     )
   }
   if state.lambda_depth > 0 && state.scopes == state.lambda_scopes {
-    mut state.lambda_spawns = true
+    state.lambda_spawns = true
   }
   size_type := named(state.core.int)
   place_type := named(state.core.placement)
@@ -8732,7 +8732,7 @@ fn frozen_block(
     )
   }
   leave_scope(mut state, count: mark)
-  mut state.frozen_names = state.frozen_names.take(state.frozen_names.len() - 1)
+  state.frozen_names = state.frozen_names.take(state.frozen_names.len() - 1)
   Typed {
     expression: make(
       mut state,
@@ -8852,7 +8852,7 @@ fn used_linear(mut state: State, position: Int, binding: LocalBinding) {
       mut changed.push(entry)
     }
   }
-  mut state.linear = changed
+  state.linear = changed
   match problem {
     Some(message) => report(mut state, position, message),
     None => (),
@@ -8869,7 +8869,7 @@ fn give_up(mut state: State, binder, position: Int) {
       mut changed.push(entry)
     }
   }
-  mut state.linear = changed
+  state.linear = changed
 }
 
 /// `move x` (SPEC.md 10.7): `x` is an `Owned` variable, and is not used again.
@@ -9071,7 +9071,7 @@ fn duties_met(
       mut kept.push(entry)
     }
   }
-  mut state.linear = kept
+  state.linear = kept
   for name in open {
     report(
       mut state,
@@ -9474,7 +9474,7 @@ fn loop_closed(
       mut kept.push(entry)
     }
   }
-  mut state.linear = kept
+  state.linear = kept
   if closed {
     match iterable.form {
       WrittenName { name } => match find_local(state, name) {
@@ -9599,7 +9599,7 @@ fn widen(mut state: State, branch: Expression, declared: Type) {
         if is_never(state, declared: own) {
           return
         }
-        mut state.slots[place] = declared
+        state.slots[place] = declared
         ()
       },
       _ => (),

@@ -1,22 +1,22 @@
 //! Iteration (SPEC.md 12.7): `Iterator`, `Iterable`, and the lazy adapters.
 
 /// One value after another.
-pub trait Iterator[T] {
+pub contract Iterator[T] {
   /// The next value, or `None` when there is none left.
   fn next(mut self) -> T?
 }
 
 /// A collection that holds a known number of values (SPEC.md 12.7).
-pub trait Finite {
+pub contract Finite {
   /// The number of values.
   fn len(self) -> Natural
 }
 
 /// An iterator that ends: a `for` over one is known to end (SPEC.md 12.7).
-pub trait FiniteIterator[T]: Iterator[T] + Finite {}
+pub contract FiniteIterator[T]: Iterator[T] + Finite {}
 
 /// What `for` goes through.
-pub trait Iterable[T] {
+pub contract Iterable[T] {
   /// The values, one after another.
   fn iter(self) -> Iterator[T]
 }
