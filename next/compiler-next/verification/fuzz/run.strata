@@ -35,6 +35,7 @@ use verification.obligation.{
   NotTied,
 }
 use verification.fuzz.cases.{Driver, driver}
+use bytes.{read_count, read_bytes}
 use syntax.walk
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use syntax.number.nodes
@@ -65,7 +66,7 @@ pub type Found = {
 
 /// How a run of a test ended: its exit code and what it printed, or that it was stopped at its time limit.
 type Ran =
-  | Ended { code: Int, said: String }
+  | Ended { code: Int, said: String, record: []u8 }
   | Stopped
 
 /// A finding that names no failed check.
@@ -73,117 +74,29 @@ fn finding(key: String, ending: Ending, line: String) -> Found {
   Found { key, ending, line, case: "", failed: NotTied }
 }
 
-/// What is between the last ` [` of a line and the `]` it ends with, and the line before it; `None` for a line that does not end so.
-fn tag_of(_line: String) -> (String, String)? {
-  if !_line.ends_with("]") {
-    return None
+/// The check a failed run's record names (`strata_check_failed`: a `uint` kind, a `bytes` definition, a `uint` node); `NotTied` for a record that does not decode.
+fn recorded(_record: []u8) -> FailedCheck {
+  kind := read_count(bytes: _record, at: 0) except problem { return NotTied }
+  named := read_bytes(bytes: _record, at: kind.next) except problem {
+    return NotTied
   }
-  parts := _line.split(" [")
-  if parts.len() < 2 {
-    return None
+  at := read_count(bytes: _record, at: named.next) except problem {
+    return NotTied
   }
-  last := parts.last() or ""
-  before := join(parts: parts.take(parts.len() - 1), separator: " [")
-  (before, last.slice(from: 0, to: last.byte_len() - 1))
+  definition := text_of_bytes(named.value) except problem { return NotTied }
+  node := at.value
+  match kind.value {
+    1 => AssertFailed { definition, node },
+    2 => EnsuresFailed { definition },
+    3 => ResultFailed { definition },
+    4 => RequiresFailed { definition, node },
+    5 => ArgumentFailed { definition, node },
+    6 => DivisorFailed { definition, node },
+    _ => NotTied,
+  }
 }
 
-/// The call a noted site names, when it is the site of a call that entered `routine`: the calling function's key and the call's node (`lower.call_site`).
-fn site_of(_site, routine: String) -> (String, Int)? {
-  if !_site.ends_with(" " + routine) {
-    return None
-  }
-  call := _site.slice(from: 0, to: _site.byte_len() - routine.byte_len() - 1)
-  parts := call.split(" call ")
-  if parts.len() != 2 {
-    return None
-  }
-  node := (parts.get(1) or "").parse_int()?
-  (parts.get(0) or "", node)
-}
-
-/// The check a failed run stopped at, from what the run printed (the tags a build for fuzzing ends its checks' messages with, and the site a call noted): `NotTied` when no line says.
-pub fn failed_check(_said: String) -> FailedCheck {
-  mut site := ""
-  for line in _said.split("\n") {
-    if line.starts_with("site ") {
-      site = line.slice(from: 5, to: line.byte_len())
-    }
-  }
-  if _said.contains("panic: a division by zero") {
-    parts := site.split(" divisor ")
-    if parts.len() == 2 {
-      match (parts.get(1) or "").parse_int() {
-        Some(node) => {
-          return DivisorFailed { definition: parts.get(0) or "", node }
-        },
-        None => (),
-      }
-    }
-  }
-  for line in _said.split("\n") {
-    (message, tag) := tag_of(line) or continue
-    if tag.starts_with("entry ") {
-      routine := tag.slice(from: 6, to: tag.byte_len())
-      (definition, node) := site_of(site, routine) or continue
-      if message.contains("a `requires` of ") {
-        return RequiresFailed { definition, node }
-      }
-      if message.contains(
-        "a value is outside its refined type: an argument of ",
-      ) {
-        return ArgumentFailed { definition, node }
-      }
-    } else if tag.ends_with(" ensures") {
-      return EnsuresFailed {
-        definition: tag.slice(from: 0, to: tag.byte_len() - 8),
-      }
-    } else if tag.ends_with(" result") {
-      return ResultFailed {
-        definition: tag.slice(from: 0, to: tag.byte_len() - 7),
-      }
-    } else {
-      parts := tag.split(" assert ")
-      if parts.len() == 2 {
-        match (parts.get(1) or "").parse_int() {
-          Some(node) => {
-            return AssertFailed { definition: parts.get(0) or "", node }
-          },
-          None => (),
-        }
-      }
-    }
-  }
-  NotTied
-}
-
-/// A run that prints no tag is tied to no check.
-law untagged_is_not_tied(said: String)
-  requires !said.contains("]")
-  holds failed_check(said) is NotTied
-
-/// What a failed run printed, without the lines that only tie it to a check, and without the tags.
-fn shown_failure(_said: String) -> String {
-  mut lines: []String = []
-  for line in _said.trimmed().split("\n") {
-    if line.starts_with("site ") {
-      continue
-    }
-    match tag_of(line) {
-      Some((message, tag)) => if tag.starts_with("entry ")
-        || tag.ends_with(" ensures")
-        || tag.ends_with(" result")
-        || tag.contains(" assert ") {
-        mut lines.push(message)
-      } else {
-        mut lines.push(line)
-      },
-      None => mut lines.push(line),
-    }
-  }
-  join(parts: lines, separator: "\n  ")
-}
-
-/// A target with the tests made for it; `tied` when the module built with them names each definition by the key `verify` knows it by, so that a failed check's tag is a line's.
+/// A target with the tests made for it; `tied` when the module built with them names each definition by the key `verify` knows it by, so that a failed check's record names a line's.
 type Prepared = { target: Target, driver: Driver, tied: Bool }
 
 /// Whether every definition of a module has its id and name in another form of it.
@@ -315,30 +228,37 @@ fn position_of(tests: []LoweredTest, name: String) -> Int {
   -1
 }
 
-/// Runs the test at a position for at most `limit` milliseconds.
+/// Runs the test at a position for at most `limit` milliseconds, with the record of a failed check written to `output.failed`.
 fn ran(
   output: String,
   position: Int,
   limit: Int where it > 0,
+  cap disk: Files,
   cap process: Process,
 ) -> Ran {
   if position < 0 {
-    return Ended { code: 1, said: "the test was not built" }
+    return Ended { code: 1, said: "the test was not built", record: [] }
   }
+  record_path := output + ".failed"
+  _ := disk.remove(record_path)
   match process.run_within(
     program: program_path(output),
-    arguments: [position.text()],
+    arguments: [position.text(), record_path],
     input: "",
     milliseconds: limit,
   ) {
     Ok(finished) => Ended {
       code: finished.code,
       said: finished.output + finished.errors,
+      record: match disk.read_bytes(record_path) {
+        Ok(written) => written,
+        Err(_) => [],
+      },
     },
     Err(problem) => if stopped_at_its_limit(problem) {
       Stopped
     } else {
-      Ended { code: 1, said: problem.message }
+      Ended { code: 1, said: problem.message, record: [] }
     },
   }
 }
@@ -451,6 +371,7 @@ pub fn fuzz(
       output,
       position: position_of(tests, name: prefix + "_run"),
       limit,
+      cap disk,
       cap process,
     )
     clean := match together {
@@ -475,18 +396,19 @@ pub fn fuzz(
           output,
           position: position_of(tests, name: f"{prefix}_at_{number}"),
           limit,
+          cap disk,
           cap process,
         ) {
-          Ended { code, said } => if code != 0 {
+          Ended { code, said, record } => if code != 0 {
             settled = true
             mut found.push(Found {
               key: each.target.key,
               ending: CaseFailed,
               line: f"{each.target.name}: failed on a generated value (case {number + 1} of {runs}, seed {seed}): {case}\n  "
-                + shown_failure(said),
+                + join(parts: said.trimmed().split("\n"), separator: "\n  "),
               case,
               failed: if each.tied {
-                failed_check(said)
+                recorded(record)
               } else {
                 NotTied
               },

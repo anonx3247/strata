@@ -352,7 +352,7 @@ type Lowering = {
   function: String,
   /// The checks left out: those whose obligations are proven (SPEC.md 7.6), as `proven_checks` names them.
   left_out: Set[String],
-  /// Whether each check says which obligation it is of (`check_tag`, `entry_tag`): a build for fuzzing, which ties a failed run to a line of `verify`.
+  /// Whether a failed check writes its record (`Recorded`): a build for fuzzing, which ties a failed run to a line of `verify`.
   located: Bool,
   /// Whether a loop invariant that is not proven is checked at run time (`build --check-invariants`); by default none is, and an invariant serves the proofs only (SPEC.md 8.3).
   checks_invariants: Bool,
@@ -802,7 +802,7 @@ fn check(
   mut f: Frame,
   value: ValueIndex,
   message: String,
-  site: SlotIndex? = None,
+  record: Recorded? = None,
 ) {
   bit := truth(b: mut f.builder, word: value)
   ok := new_block(mut f.builder)
@@ -812,20 +812,52 @@ fn check(
     end: Branch { condition: bit, then: ok, otherwise: fail },
     next: fail,
   )
-  match site {
-    Some(site_slot) => {
-      noted := read_slot(mut f, slot: site_slot)
-      _ := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_site_show",
-        arguments: [noted],
-      )
-    },
-    None => {},
-  }
+  record_failure(mut l, mut f, record)
   panic(mut l, mut f, message)
   end_block(b: mut f.builder, end: Unreachable, next: ok)
+}
+
+/// Where a failed check's record comes from, in a build for fuzzing: the call its function was entered by, or a node of the function lowered. `kind` is the record's: 1 assert, 2 ensures, 3 result, 4 requires, 5 argument, 6 divisor.
+type Recorded =
+  | FromCall { kind: Int, definition: SlotIndex, node: SlotIndex }
+  | Here { kind: Int, node: Int }
+
+/// The record of a check of the function lowered, at a node, in a build for fuzzing.
+fn here(l: Lowering, kind, node: Int) -> Recorded? {
+  if l.located && l.function != "" {
+    Here { kind, node }
+  } else {
+    None
+  }
+}
+
+/// The record of a check on entry, from the call noted, in a build for fuzzing.
+fn from_call(caller: (SlotIndex, SlotIndex)?, kind: Int) -> Recorded? {
+  match caller {
+    Some((definition, node)) => FromCall { kind, definition, node },
+    None => None,
+  }
+}
+
+/// Writes a failed check's record (`strata_check_failed`).
+fn record_failure(mut l: Lowering, mut f: Frame, record: Recorded?) {
+  arguments := match record {
+    Some(FromCall { kind, definition, node }) => [
+      constant(b: mut f.builder, value: kind),
+      read_slot(mut f, slot: definition),
+      read_slot(mut f, slot: node),
+    ],
+    Some(Here { kind, node }) => {
+      function := l.function
+      [
+        constant(b: mut f.builder, value: kind),
+        text_address(mut l, mut f, text: function),
+        constant(b: mut f.builder, value: node),
+      ]
+    },
+    None => return,
+  }
+  _ := foreign_call(mut l, mut f, symbol: "strata_check_failed", arguments)
 }
 
 fn routine_name(l: Lowering, key: Key, arguments: []Expression) -> String {
@@ -2120,7 +2152,7 @@ fn check_refinement(
   start: Int,
   slot: SlotIndex,
   what: String,
-  site: SlotIndex? = None,
+  record: Recorded? = None,
 ) {
   match refinement_holds(mut l, mut f, declared, start, slot) {
     Some(truth_word) => check(
@@ -2128,7 +2160,7 @@ fn check_refinement(
       mut f,
       value: truth_word,
       message: "a value is outside its refined type: " + what,
-      site,
+      record,
     ),
     None => {},
   }
@@ -4648,13 +4680,14 @@ fn lower_call(
           }
           values := lower_arguments(mut l, mut f, arguments)
           if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
-            noted := divisor_site(function: l.function, node: l.next)
-            site := text_address(mut l, mut f, text: noted)
+            function := l.function
+            dividing := text_address(mut l, mut f, text: function)
+            at := constant(b: mut f.builder, value: l.next)
             _ := foreign_call(
               mut l,
               mut f,
-              symbol: "strata_site_note",
-              arguments: [site],
+              symbol: "strata_division_note",
+              arguments: [dividing, at],
             )
           }
           if name == "copy_routine_of" {
@@ -5127,17 +5160,13 @@ fn divide(
       left: divided_by,
       right: nothing,
     )
-    site: String? = if l.located {
-      divisor_site(function: l.function, node: l.next)
-    } else {
-      None
-    }
+    record := here(l, kind: 6, node: l.next)
     operands = stop_when(
       mut l,
       mut f,
       failing: is_zero,
       message: "a division by zero",
-      site,
+      record,
       carried: operands,
     )
   }
@@ -5167,7 +5196,7 @@ fn divide(
       mut f,
       failing: outside,
       message: "an integer operation overflows its type",
-      site: None,
+      record: None,
       carried: operands,
     )
   }
@@ -5387,19 +5416,19 @@ fn overflow_stop(
     mut f,
     failing: outside,
     message: "an integer operation overflows its type",
-    site: None,
+    record: None,
     carried: [carried],
   )
   kept_values.get(0) or carried
 }
 
-/// Panics with `message` when the bit `failing` is set, after showing the site of a build for fuzzing; the words `carried`, read again in the block that goes on.
+/// Panics with `message` when the bit `failing` is set, after writing the failed check's record in a build for fuzzing; the words `carried`, read again in the block that goes on.
 fn stop_when(
   mut l: Lowering,
   mut f: Frame,
   failing: ValueIndex,
   message: String,
-  site: String?,
+  record: Recorded?,
   carried: []ValueIndex,
 ) -> []ValueIndex {
   mut slots: []SlotIndex = []
@@ -5413,18 +5442,7 @@ fn stop_when(
     end: Branch { condition: failing, then: stopped, otherwise: ok },
     next: stopped,
   )
-  match site {
-    Some(text) => {
-      noted := text_address(mut l, mut f, text)
-      _ := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_site_show",
-        arguments: [noted],
-      )
-    },
-    None => {},
-  }
+  record_failure(mut l, mut f, record)
   panic(mut l, mut f, message)
   end_block(b: mut f.builder, end: Unreachable, next: ok)
   mut values: []ValueIndex = []
@@ -5699,13 +5717,15 @@ fn lower_function_call(
     routine
   }
   if l.located && entered == routine {
-    noted := call_site(function: l.function, node: l.next, routine)
-    site := text_address(mut l, mut f, text: noted)
+    function := l.function
+    definition := text_address(mut l, mut f, text: function)
+    node := constant(b: mut f.builder, value: l.next)
+    entered_name := text_address(mut l, mut f, text: routine)
     _ := foreign_call(
       mut l,
       mut f,
-      symbol: "strata_site_note",
-      arguments: [site],
+      symbol: "strata_call_note",
+      arguments: [definition, node, entered_name],
     )
   }
   result := word(
@@ -6287,9 +6307,14 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
           None => 0,
         }
       if !l.left_out.contains(f"{l.function} assert {node}") {
-        message := "an assertion is false"
-          + check_tag(l, check: f"{l.function} assert {node}")
-        check(mut l, mut f, value: tested, message)
+        record := here(l, kind: 1, node)
+        check(
+          mut l,
+          mut f,
+          value: tested,
+          message: "an assertion is false",
+          record,
+        )
       }
       match proof {
         Some(steps) => skip(mut l, node: ExpressionNode(steps)),
@@ -6324,8 +6349,7 @@ fn check_invariants(
       skip(mut l, node: ExpressionNode(clause))
     } else {
       held := lower_expression(mut l, mut f, expression: clause)
-      message := "a loop invariant is false" + check_tag(l, check: key)
-      check(mut l, mut f, value: held, message)
+      check(mut l, mut f, value: held, message: "a loop invariant is false")
     }
   }
   mut l.next = resume
@@ -6712,21 +6736,24 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   checked := !(instance.kind is UncheckedInstance)
-  site: SlotIndex? = if l.located && checked {
-    noted := foreign_call(
+  caller: (SlotIndex, SlotIndex)? = if l.located && checked {
+    routine_name := text_address(mut l, mut f, text: instance.name)
+    definition := foreign_call(
       mut l,
       mut f,
-      symbol: "strata_site_take",
+      symbol: "strata_call_take",
+      arguments: [routine_name],
+    )
+    kept_definition := kept(mut f, value: definition)
+    node := foreign_call(
+      mut l,
+      mut f,
+      symbol: "strata_call_taken_node",
       arguments: [],
     )
-    kept(mut f, value: noted)
+    (kept_definition, kept(mut f, value: node))
   } else {
     None
-  }
-  entry := if site is Some(_) {
-    entry_tag(routine: instance.name)
-  } else {
-    ""
   }
   position = 0
   for parameter in interface.parameters {
@@ -6747,8 +6774,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
         declared: parameter.type_,
         start: layout.parameter_types.get(position) or 0,
         slot: given,
-        what: f"an argument of `{instance.name}`{entry}",
-        site,
+        what: f"an argument of `{instance.name}`",
+        record: from_call(caller, kind: 5),
       )
     }
     position += 1
@@ -6765,8 +6792,8 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
             mut l,
             mut f,
             value: tested,
-            message: f"a `requires` of `{name}` is false{entry}",
-            site,
+            message: f"a `requires` of `{name}` is false",
+            record: from_call(caller, kind: 4),
           )
         }
       },
@@ -6819,9 +6846,14 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
           mut f.it_kind = f.builder.result_kind
           tested := lower_expression(mut l, mut f, expression: condition)
           if !l.left_out.contains(f"{l.function} ensures") {
-            message := "an `ensures` is false"
-              + check_tag(l, check: f"{l.function} ensures")
-            check(mut l, mut f, value: tested, message)
+            record := here(l, kind: 2, node: 0)
+            check(
+              mut l,
+              mut f,
+              value: tested,
+              message: "an `ensures` is false",
+              record,
+            )
           }
         }
       },
@@ -6830,15 +6862,15 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   result_slot := f.result_slot
-  result_text := f"the result of `{instance.name}`"
-    + check_tag(l, check: f"{l.function} result")
+  record := here(l, kind: 3, node: 0)
   check_refinement(
     mut l,
     mut f,
     declared: interface.result,
     start: layout.result,
     slot: result_slot,
-    what: result_text,
+    what: f"the result of `{instance.name}`",
+    record,
   )
   return_frame(mut l, mut f)
 }
@@ -8497,25 +8529,6 @@ fn lower_real_literal(
   )
 }
 
-/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
-fn check_tag(l: Lowering, check: String) -> String {
-  if l.located && l.function != "" {
-    " [" + check + "]"
-  } else {
-    ""
-  }
-}
-
-/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
-fn entry_tag(routine: String) -> String {
-  " [entry " + routine + "]"
-}
-
-/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
-fn call_site(function: String, node: Int, routine: String) -> String {
-  f"{function} call {node} {routine}"
-}
-
 /// The float type an expression has, by its name in core, when it has one.
 fn float_format(l: Lowering, expression: Expression) -> String? {
   declared := concrete(l, type_: expression.type_)
@@ -8996,9 +9009,4 @@ fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
         && integer_kind(name_of(index: l.index, key)) is Some,
       None => false,
     }
-}
-
-/// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
-fn divisor_site(function: String, node: Int) -> String {
-  f"{function} divisor {node}"
 }
