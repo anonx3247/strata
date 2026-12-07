@@ -4301,7 +4301,7 @@ fn format_text(_value: String) -> String {
     code := points.get(index) or 0
     if code == 92 && index + 1 < end {
       following := points.get(index + 1) or 0
-      text += "\\" + code_point_text(following)
+      text += r"\" + code_point_text(following)
       if following == 117 {
         in_code_point = true
       }
@@ -4313,9 +4313,9 @@ fn format_text(_value: String) -> String {
       } else if code == 123 && in_code_point {
         text += "{"
       } else if code == 123 {
-        text += "\\{"
+        text += r"\{"
       } else if code == 125 {
-        text += "\\}"
+        text += r"\}"
       } else {
         text += code_point_text(code)
       }

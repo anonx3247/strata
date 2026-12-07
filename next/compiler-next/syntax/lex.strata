@@ -396,7 +396,7 @@ fn read_escape(bytes: []Int, position: Int) -> Character ! LexError {
   if count > 6 || !is_scalar_value(code) {
     return LexError {
       position,
-      message: "an escape `\\u{…}` out of range or a surrogate",
+      message: r"an escape `\u{…}` out of range or a surrogate",
     }
   }
   Character { code, size: index + 1 - position }
@@ -1467,25 +1467,25 @@ fn render_character(code: Int, escape_braces: Bool) -> String {
     return "\\\""
   }
   if code == 92 {
-    return "\\\\"
+    return r"\\"
   }
   if code == 10 {
-    return "\\n"
+    return r"\n"
   }
   if code == 9 {
-    return "\\t"
+    return r"\t"
   }
   if code == 13 {
-    return "\\r"
+    return r"\r"
   }
   if code == 0 {
-    return "\\0"
+    return r"\0"
   }
   if is_control(code) || code == 65279 {
-    return "\\u" + character_text(123) + hexadecimal(code) + character_text(125)
+    return r"\u" + character_text(123) + hexadecimal(code) + character_text(125)
   }
   if escape_braces && (code == 123 || code == 125) {
-    return "\\" + character_text(code)
+    return r"\" + character_text(code)
   }
   character_text(code)
 }
@@ -2126,7 +2126,7 @@ test string_literals_have_their_values {
       StringToken("\0\r\\\""),
       End,
     ]
-  assert kinds_of("r\"\\d+\\.\\d+\"") == [RawStringToken("\\d+\\.\\d+"), End]
+  assert kinds_of("r\"\\d+\\.\\d+\"") == [RawStringToken(r"\d+\.\d+"), End]
   assert kinds_of("r \"a\"") == [Identifier("r"), StringToken("a"), End]
 }
 
@@ -2273,7 +2273,7 @@ test a_strings_value_survives_rendering {
     "{braces}",
     "\u{feff}",
     "",
-    "\\n",
+    r"\n",
   ]
   for value in values {
     assert string_value(render_string(value)) == Some(value)
@@ -2375,7 +2375,7 @@ test each_error_of_section_1_12_is_reported_at_its_position {
     "~",
     "`",
     "'",
-    "\\",
+    r"\",
     "\u{1}",
     "\u{7f}",
   ] {
@@ -2406,11 +2406,11 @@ test each_error_of_section_1_12_is_reported_at_its_position {
   assert error_of(text_bytes("\"\\d\"")) == "1: an unknown escape"
   assert error_of(text_bytes("\"\\u{}\"")) == "1: an unknown escape"
   assert error_of(text_bytes("\"a\\u{d800}\""))
-    == "2: an escape `\\u{…}` out of range or a surrogate"
+    == r"2: an escape `\u{…}` out of range or a surrogate"
   assert error_of(text_bytes("\"\\u{110000}\""))
-    == "1: an escape `\\u{…}` out of range or a surrogate"
+    == r"1: an escape `\u{…}` out of range or a surrogate"
   assert error_of(text_bytes("\"\\u{0000041}\""))
-    == "1: an escape `\\u{…}` out of range or a surrogate"
+    == r"1: an escape `\u{…}` out of range or a surrogate"
   assert error_of(text_bytes("\"a\tb\""))
     == "2: a control character in a string"
   assert error_of(text_bytes("r\"a\u{7f}b\""))
