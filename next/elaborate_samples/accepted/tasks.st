@@ -25,7 +25,7 @@ fn all(parts: List[List[Int]]) -> List[Int] {
 
 fn pair(left, right: List[Int]) -> (Int, Int) {
   scope {
-    first: Task[Int] = spawn(stack: mebibytes(1), on: Here) sum(left)
+    first: Task[Int] = spawn(stack: stack_size_from_mebibytes(1), on: Here) sum(left)
     second: Task[Int] = spawn(on: Carrier(1)) sum(right)
     await (first, second)
   }
@@ -133,11 +133,11 @@ fn shared_routes(routes: List[String], connections: List[Int]) -> Int {
   }
 }
 
-trait Ledger: Capability {
+contract Ledger: Capability {
   fn add(mut self, _amount: Int)
 }
 
-trait Sky: Capability {
+contract Sky: Capability {
   fn height(self) -> Int
 }
 

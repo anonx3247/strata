@@ -10,7 +10,7 @@ use syntax.tree.{
   Definition,
   Function,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Expression,
   Static,
@@ -456,7 +456,7 @@ law ids_one_to_one(
     == (member.path == other_member.path && definition == other)
 
 /// Whether a name follows the convention of what a module declares under
-/// it (SPEC.md 5.6): a type, a trait, a type declared in a sum and an atom
+/// it (SPEC.md 5.6): a type, a contract, a type declared in a sum and an atom
 /// in `UpperCamel`, core's machine types apart; anything else in
 /// `snake_case`.
 pub fn follows_convention(
@@ -469,7 +469,7 @@ pub fn follows_convention(
       is_type := match nodes(definition).get(declared.node) {
         Some(DefinitionNode(inner)) => inner.id == declared.id
           && (inner.form is TypeDefinition { .. }
-            || inner.form is Trait { .. }),
+            || inner.form is Contract { .. }),
         Some(ExpressionNode(_)) => true,
         _ => false,
       }
@@ -502,7 +502,7 @@ law names_follow_conventions(
 
 /// Whether another module may refer to a key (SPEC.md 5.5): the top-level
 /// definition that declares its id is `pub`, or is an impl, whose methods
-/// are as visible as its trait and its target; a field is `pub` itself too.
+/// are as visible as its contract and its target; a field is `pub` itself too.
 pub fn is_public(packages: []Package, key: Key) -> Bool {
   for package in packages {
     for member in package.modules {
@@ -824,29 +824,29 @@ law printed_names_resolve(
   )
     == Some(key)
 
-/// The impls of these packages for a trait with its arguments and a type (SPEC.md 6.6), by their keys.
+/// The impls of these packages for a contract with its arguments and a type (SPEC.md 6.6), by their keys.
 pub fn impls_for(
   packages: []Package,
-  trait_: Key,
+  contract_: Key,
   arguments: []Expression,
   target: Expression,
 ) -> []Key {
   ?impls_for
 }
 
-/// SPEC.md 6.12 `one_impl`: at most one impl for a trait with its arguments and a type.
+/// SPEC.md 6.12 `one_impl`: at most one impl for a contract with its arguments and a type.
 law one_impl(
   written: WrittenPackage,
   dependencies: []Package,
   stored: Package,
-  trait_: Key,
+  contract_: Key,
   arguments: []Expression,
   target: Expression,
 )
   requires elaborate_package(written, dependencies) == Ok(stored)
   holds impls_for(
     packages: dependencies + [stored],
-    trait_,
+    contract_,
     arguments,
     target,
   ).len()
@@ -1282,7 +1282,7 @@ fn definition_problems(
       },
       TypeParameterNode(_) => {
         is_self := match definition.form {
-          Trait { .. } => index == 1,
+          Contract { .. } => index == 1,
           _ => false,
         }
         if !is_self

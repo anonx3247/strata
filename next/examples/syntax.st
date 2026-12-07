@@ -27,7 +27,7 @@ distinct type Meters = f64
 derive Json for
 type Order = { id: s64, total: Cents }
 
-trait Area {
+contract Area {
   /// The area, in square units.
   fn area(self) -> f64
   fn describe(self) -> String {

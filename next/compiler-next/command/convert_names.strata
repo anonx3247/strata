@@ -14,7 +14,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -55,7 +55,7 @@ pub type Converted = {
 /// is a keyword, another parameter's name, a name the module imports or
 /// the name of a definition its function uses. A variable of the definition
 /// with that name is renamed instead, with `_`s added until its name is
-/// free, so that a method's parameters keep the names of the trait's.
+/// free, so that a method's parameters keep the names of the contract's.
 ///
 /// A field a type definition declares loses a leading `_`: `name`, or
 /// `name_` when `name` is a keyword. `is_distinct` becomes `distinct_`.
@@ -180,7 +180,7 @@ fn convert_definition(
       mut locals,
       mut clashes,
     ),
-    Trait { laws, methods, .. } => {
+    Contract { laws, methods, .. } => {
       mut renamed := 0
       for inner in laws + methods {
         renamed += convert_definition(

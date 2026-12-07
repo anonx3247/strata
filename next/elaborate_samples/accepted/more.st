@@ -1,6 +1,6 @@
 //! Capabilities' marks, spreads, type tests, `match … as`, `where` arms, places.
 
-trait Console: Capability {
+contract Console: Capability {
   fn print(mut self, _line: String)
 }
 
@@ -62,8 +62,8 @@ fn sign(number: Int) -> Int {
 }
 
 fn bump(mut counter: Counter) {
-  mut counter.count += 1
-  mut counter.count += 1
+  counter.count += 1
+  counter.count += 1
 }
 
 fn renamed(counter: Counter, label: String) -> Counter {
@@ -74,7 +74,7 @@ fn tally(words: List[String]) -> Dict[String, Int] {
   mut counts: Dict[String, Int] = Dict {}
   for word in words {
     seen := counts.get(word) or 0
-    mut counts[word] = seen + 1
+    counts[word] = seen + 1
     ()
   }
   counts

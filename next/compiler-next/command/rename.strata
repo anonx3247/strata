@@ -267,7 +267,7 @@ pub fn rename(
 }
 
 /// A place as a selector may write it: a method's without the `impl` and
-/// the trait before its type (`impl Show for Shape.show` is `Shape.show`).
+/// the contract before its type (`impl Show for Shape.show` is `Shape.show`).
 fn plain(_place: String) -> String {
   if !_place.starts_with("impl ") {
     return _place
@@ -283,7 +283,7 @@ fn with_name(module: Module, own: ModulePath, key: Key, new: String) -> Module {
     return module
   }
   mut names := module.names
-  mut names[key.id] = new
+  names[key.id] = new
   Module { ...module, names }
 }
 

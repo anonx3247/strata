@@ -1,8 +1,8 @@
-//! A record with a field of a trait's type: the field's value is called, changed and released as the type it is.
+//! A record with a field of a contract's type: the field's value is called, changed and released as the type it is.
 
 use std.io.Console
 
-trait Source {
+contract Source {
   fn pull(mut self) -> Option[Int]
 }
 
@@ -10,7 +10,7 @@ type Counter = { at: Int }
 
 impl Source for Counter {
   fn pull(mut self) -> Option[Int] {
-    mut self.at += 1
+    self.at += 1
     Some(self.at)
   }
 }

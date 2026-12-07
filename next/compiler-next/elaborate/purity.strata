@@ -9,7 +9,7 @@ use syntax.tree.{
   Definition,
   Function,
   Extern,
-  Trait,
+  Contract,
   Impl,
   Static,
   Bound,
@@ -30,7 +30,7 @@ type Reach = { key: Key, impure: Bool, calls: []Key }
 /// call of an extern that isn't `pure`, no `spawn` and no channel operation,
 /// by themselves or through what they call or name. A function named as a
 /// value counts as called where it is named; a call through a bound or a
-/// trait value counts as a call of every impl's method of that name.
+/// contract value counts as a call of every impl's method of that name.
 pub fn pure_functions(_packages: []Package) -> []Key {
   reaching_nothing(packages: _packages, trusting: false)
 }
@@ -91,10 +91,10 @@ fn reaching_nothing(packages: []Package, trusting: Bool) -> []Key {
   pure_keys
 }
 
-/// A method by its trait and its name: a trait's own, or an impl's.
-type NamedMethod = { trait_: Key, name: String, method: Key }
+/// A method by its contract and its name: a contract's own, or an impl's.
+type NamedMethod = { contract_: Key, name: String, method: Key }
 
-/// The methods a top-level definition gives by name: a trait's own into `declared`, an impl's of a trait into `implemented`.
+/// The methods a top-level definition gives by name: a contract's own into `declared`, an impl's of a contract into `implemented`.
 fn methods_of(
   path: ModulePath,
   definition: Definition,
@@ -102,24 +102,24 @@ fn methods_of(
   mut declared, implemented: []NamedMethod,
 ) {
   match definition.form {
-    Trait { methods, .. } => {
+    Contract { methods, .. } => {
       for method in methods {
         mut declared.push(
           NamedMethod {
-            trait_: Key { module: path, id: definition.id },
+            contract_: Key { module: path, id: definition.id },
             name: names.get(method.id) or "",
             method: Key { module: path, id: method.id },
           },
         )
       }
     },
-    Impl { trait_: of_trait, methods, .. } => match of_trait {
+    Impl { contract_: of_contract, methods, .. } => match of_contract {
       Some(written) => match head_key(written) {
-        Some(trait_key) => {
+        Some(contract_key) => {
           for method in methods {
             mut implemented.push(
               NamedMethod {
-                trait_: trait_key,
+                contract_: contract_key,
                 name: names.get(method.id) or "",
                 method: Key { module: path, id: method.id },
               },
@@ -214,7 +214,7 @@ fn scan(node: Node, mut calls: []Key, mut impure: Bool) {
 }
 
 /// What is known of every function of these packages, and the externs that
-/// are not `pure`. A trait's method reaches each impl's method of its name.
+/// are not `pure`. A contract's method reaches each impl's method of its name.
 fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Key) {
   mut reaches: []Reach = []
   mut externs: []Key = []
@@ -244,7 +244,7 @@ fn known_reaches(_packages: []Package, trusting: Bool) -> ([]Reach, []Key) {
   for own in declared {
     mut calls: []Key = []
     for given in implemented {
-      if given.trait_ == own.trait_ && given.name == own.name {
+      if given.contract_ == own.contract_ && given.name == own.name {
         mut calls.push(given.method)
       }
     }
@@ -296,7 +296,7 @@ pub fn leaves_the_program(packages: []Package, key: Key) -> Bool {
     || known.0.any(reach -> reach.key == key && reach.impure)
 }
 
-/// SPEC.md 11.4 `fuzz_only_pure`: a function `verify` runs reaches nothing that leaves the program, by its calls, by the functions it names as values, or by the methods a bound or a trait value may stand for.
+/// SPEC.md 11.4 `fuzz_only_pure`: a function `verify` runs reaches nothing that leaves the program, by its calls, by the functions it names as values, or by the methods a bound or a contract value may stand for.
 law fuzz_only_pure(packages: []Package, run, reached: Key)
   requires sealed_functions(packages).contains(run)
     && reached_from(packages, key: run).contains(reached)

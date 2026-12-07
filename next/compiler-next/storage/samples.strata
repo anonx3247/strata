@@ -7,7 +7,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -87,7 +87,7 @@ use syntax.tree.{
   TuplePattern,
   TypeTest,
   Alternatives,
-  Contract,
+  Clause,
   Requires,
   Ensures,
   Decreases,
@@ -190,7 +190,7 @@ pub fn pick(
   mut source: Generator,
   bound: Int where it >= 1,
 ) -> Int where it >= 0 {
-  mut source.state = (source.state * 6364136223846793005 + 1442695040888963407)
+  source.state = (source.state * 6364136223846793005 + 1442695040888963407)
     % 18446744073709551616
   source.state / 8589934592 % bound
 }
@@ -255,7 +255,7 @@ pub fn random_definition(
   }
   if which == 4 {
     type_parameters := random_type_parameters(mut source, depth)
-    supertraits := random_expressions(mut source, depth, most: 2)
+    supercontracts := random_expressions(mut source, depth, most: 2)
     mut models: []ModelDeclaration = []
     if chance(mut source, one_in: 2) {
       mut models.push(
@@ -273,9 +273,9 @@ pub fn random_definition(
     return Definition {
       id,
       public,
-      form: Trait {
+      form: Contract {
         type_parameters,
-        supertraits,
+        supercontracts,
         models,
         contracts,
         laws,
@@ -317,7 +317,7 @@ pub fn random_definition(
       public,
       form: Impl {
         type_parameters,
-        trait_: implemented,
+        contract_: implemented,
         target,
         models,
         laws,
@@ -378,7 +378,7 @@ fn random_function(
 fn fresh_id(mut _source: Generator) -> Id {
   step := 1 + pick(source: mut _source, bound: 5)
   next := _source.last_id + step
-  mut _source.last_id = next
+  _source.last_id = next
   id := if next > 0 && next < 4294967296 {
     next
   } else {
@@ -698,16 +698,16 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
 fn random_number(mut source: Generator, for_decimal: Bool) -> LiteralNumber {
   which := pick(mut source, bound: 6)
   if which == 5 {
-    mut content: []Int = []
+    mut content: []u8 = []
     count := 9 + pick(mut source, bound: 4)
     mut index := 0
     while index < count {
-      mut content.push(pick(mut source, bound: 256))
+      mut content.push(byte_of(pick(mut source, bound: 256)))
       index += 1
     }
-    mut content.push(1 + pick(mut source, bound: 255))
+    mut content.push(byte_of(1 + pick(mut source, bound: 255)))
     if for_decimal {
-      mut content[0] = content[0] / 2 * 2 + 1
+      content[0] = content[0] / 2 * 2 + 1
       ()
     }
     return Large(content)
@@ -1073,8 +1073,8 @@ fn plain_type(_which: Int) -> Expression {
 }
 
 /// Up to two contracts.
-fn random_contracts(mut source: Generator, depth: Int) -> []Contract {
-  mut contracts: []Contract = []
+fn random_contracts(mut source: Generator, depth: Int) -> []Clause {
+  mut contracts: []Clause = []
   count := pick(mut source, bound: 3)
   mut index := 0
   while index < count {
@@ -1086,9 +1086,7 @@ fn random_contracts(mut source: Generator, depth: Int) -> []Contract {
     } else {
       Decreases { measures: random_expressions(mut source, depth, most: 2) }
     }
-    mut contracts.push(
-      Contract { assumed_: chance(mut source, one_in: 2), form },
-    )
+    mut contracts.push(Clause { assumed_: chance(mut source, one_in: 2), form })
     index += 1
   }
   contracts

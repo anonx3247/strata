@@ -6,7 +6,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -125,7 +125,6 @@ use syntax.tree.{
 }
 use bytes.{
   write_unsigned,
-  as_bytes,
   write_signed,
   write_bool,
   write_id,
@@ -144,7 +143,7 @@ use syntax.walk.{
   ArmNode,
   SelectArmNode,
   RaceArmNode,
-  ContractNode,
+  ClauseNode,
 }
 use storage.nodes.{interface_children, node_count}
 
@@ -162,14 +161,14 @@ pub type Writer = {
   pub local_types: Dict[Expression, Int],
   pub constants: []PoolConstant,
   pub texts: Dict[String, Int],
-  pub numbers: Dict[[]Int, Int],
+  pub numbers: Dict[[]u8, Int],
   pub problem: String?,
 }
 
 /// A constant of the pool: a text, or the bytes of a large number.
 pub type PoolConstant =
   | TextConstant(String)
-  | NumberConstant([]Int)
+  | NumberConstant([]u8)
 
 /// A writer of hashed forms for a module at `own`.
 pub fn hashed_writer(_own: ModulePath) -> Writer {
@@ -212,7 +211,7 @@ pub fn put(mut writer: Writer, value: Int) {
 /// Records the first thing that can't be written.
 pub fn fail(mut writer: Writer, message: String) {
   if writer.problem is None {
-    mut writer.problem = Some(message)
+    writer.problem = Some(message)
   }
 }
 
@@ -258,18 +257,18 @@ fn write_own(mut writer: Writer, node: Node) {
       put(mut writer, value: node_tag(node))
       put_flags(mut writer, flags: [arm.condition is Some(_)])
     },
-    ContractNode(contract) => match contract.form {
+    ClauseNode(clause) => match clause.form {
       Requires { .. } => {
         put(mut writer, value: node_tag(node))
-        put_flags(mut writer, flags: [contract.assumed_])
+        put_flags(mut writer, flags: [clause.assumed_])
       },
       Ensures { .. } => {
         put(mut writer, value: node_tag(node))
-        put_flags(mut writer, flags: [contract.assumed_])
+        put_flags(mut writer, flags: [clause.assumed_])
       },
       Decreases { measures } => {
         put(mut writer, value: node_tag(node))
-        put_flags(mut writer, flags: [contract.assumed_])
+        put_flags(mut writer, flags: [clause.assumed_])
         put(mut writer, value: measures.len())
       },
     },
@@ -307,11 +306,11 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       put_flags(mut writer, flags: [definition.public])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
-      put(mut writer, value: supertraits.len())
+      put(mut writer, value: supercontracts.len())
       put(mut writer, value: models.len())
       for model in models {
         put_id(mut writer, id: model.id)
@@ -320,7 +319,7 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put(mut writer, value: laws.len())
       put(mut writer, value: methods.len())
     },
-    Impl { type_parameters, trait_: implemented, models, laws, derived, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, models, laws, derived, methods, .. } => {
       put_flags(mut writer, flags: [definition.public, implemented is Some(_)])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
@@ -367,7 +366,7 @@ pub fn definition_tag(_definition: Definition) -> Int {
     Function { .. } => 0,
     Extern { .. } => 1,
     TypeDefinition { .. } => 2,
-    Trait { .. } => 3,
+    Contract { .. } => 3,
     Impl { .. } => 4,
     Test { .. } => 5,
     Conflict { .. } => 6,
@@ -768,7 +767,7 @@ fn put_number(mut writer: Writer, number: LiteralNumber) {
         )
       }
       if writer.hashed {
-        write_bytes(out: mut writer.out, content: as_bytes(content))
+        write_bytes(out: mut writer.out, content)
       } else {
         match writer.numbers.get(content) {
           Some(index) => put(mut writer, value: index),
@@ -786,7 +785,7 @@ fn put_number(mut writer: Writer, number: LiteralNumber) {
 
 /// Whether bytes are a `Large` number in its one form: 2^64 or more, no
 /// zero byte at the most significant end.
-pub fn is_large(_number: []Int) -> Bool {
+pub fn is_large(_number: []u8) -> Bool {
   _number.len() > 8 && _number[_number.len() - 1] != 0
 }
 
@@ -799,7 +798,7 @@ pub fn ends_in_zero(_number: LiteralNumber) -> Bool {
       mut index := content.len()
       while index > 0 {
         index -= 1
-        remainder = (remainder * 256 + content[index]) % 10
+        remainder = (remainder * 256 + Int(content[index])) % 10
       }
       remainder == 0
     },
@@ -998,7 +997,7 @@ pub fn node_tag(_node: Node) -> Int {
     TypeParameterNode(_) => 97,
     FieldNode(_) => 98,
     ArmNode(_) => 99,
-    ContractNode(contract) => match contract.form {
+    ClauseNode(clause) => match clause.form {
       Requires { .. } => 100,
       Ensures { .. } => 101,
       Decreases { .. } => 102,

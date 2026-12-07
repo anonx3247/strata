@@ -1,0 +1,684 @@
+//! The printer of SPEC.md section 1.11: tokens written back as text in their canonical form.
+
+use std.fs.Files
+use bytes.{text_bytes, byte_of}
+use syntax.token.{
+  Token,
+  TokenKind,
+  CommentToken,
+  DecimalToken,
+  DocCommentToken,
+  End,
+  FormatStringToken,
+  FormatText,
+  HoleToken,
+  ConflictToken,
+  Identifier,
+  IntegerToken,
+  Interpolation,
+  Keyword,
+  ModuleDocToken,
+  Newline,
+  Punctuation,
+  RawStringToken,
+  StringToken,
+  WildcardToken,
+}
+use syntax.tree.{LiteralNumber, Large, Small}
+use syntax.lex.{
+  lex,
+  lex_bytes,
+  decode,
+  character_text,
+  is_control,
+  is_comment,
+  is_word_byte,
+  is_word_start,
+  punctuation_at,
+  hex_digit_byte,
+  without_high_zeros,
+  without_positions,
+  string_value,
+  literal_value,
+  is_canonical_number,
+  in_order,
+  layout_only_drops_newlines,
+  no_identifier_is_keyword,
+  kinds_of,
+}
+
+/// A quotient and remainder of a natural number by a small divisor.
+type Division = { quotient: []u8, remainder: Int }
+
+/// Whether `render` writes a space somewhere in these tokens that no
+/// `space_before` asks for, inside f-strings too.
+pub fn forces_some_space(_tokens: []Token) -> Bool {
+  mut index := 0
+  for token in _tokens {
+    if forces_space(tokens: _tokens, index) {
+      return true
+    }
+    match token.kind {
+      FormatStringToken(parts) => {
+        for part in parts {
+          match part {
+            FormatText(_) => (),
+            Interpolation(inner) => if forces_some_space(inner) {
+              return true
+            },
+          }
+        }
+      },
+      _ => (),
+    }
+    index += 1
+  }
+  false
+}
+
+/// Whether `render` must write a space before the token at `index` that
+/// its `space_before` doesn't ask for.
+fn forces_space(tokens: []Token, index: Int) -> Bool {
+  if index < 1 || index >= tokens.len() {
+    return false
+  }
+  previous := tokens[index - 1].kind
+  kind := tokens[index].kind
+  if is_comment(previous) || previous is Newline || tokens[index].space_before {
+    return false
+  }
+  reads_as_fraction(tokens, index)
+    || would_join(
+      previous,
+      previous_text: render_token(previous),
+      kind,
+      text: render_token(kind),
+    )
+}
+
+/// Whether the `.` at `index` stands between an integer and a number that
+/// touch it, and would read with them as one decimal number: `render` writes
+/// a space before it. After a `.` a number is digits only, so the integer
+/// that follows one (`t.0.1`) starts no decimal.
+fn reads_as_fraction(tokens: []Token, index: Int) -> Bool {
+  if index < 1 || index + 1 >= tokens.len() {
+    return false
+  }
+  if tokens[index].kind != Punctuation(".") {
+    return false
+  }
+  if !(tokens[index - 1].kind is IntegerToken(_)) {
+    return false
+  }
+  if !(tokens[index + 1].kind is IntegerToken(_))
+    && !(tokens[index + 1].kind is DecimalToken { .. }) {
+    return false
+  }
+  if tokens[index + 1].space_before {
+    return false
+  }
+  !(index >= 2 && tokens[index - 2].kind == Punctuation("."))
+}
+
+/// Whether two tokens written with nothing between them would read as
+/// other tokens, given their texts.
+fn would_join(
+  previous: TokenKind,
+  previous_text: String,
+  kind: TokenKind,
+  text: String,
+) -> Bool {
+  if previous_text == "" || text == "" {
+    return false
+  }
+  last := previous_text.byte_at(previous_text.byte_len() - 1)
+  first := text.byte_at(0)
+  if is_word_byte(last) && is_word_byte(first) {
+    return true
+  }
+  if (previous_text == "r" || previous_text == "f") && first == 34 {
+    return true
+  }
+  if last == 47 && first == 47 {
+    return true
+  }
+  if previous is Punctuation(_) {
+    if last == 63
+      && is_word_start(first)
+      && !(kind is Keyword(_))
+      && !(kind is WildcardToken) {
+      return true
+    }
+    if kind is Punctuation(_)
+      && punctuation_at(bytes: text_bytes(previous_text + text), position: 0)
+        != previous_text {
+      return true
+    }
+  }
+  false
+}
+
+/// One token in its canonical form.
+fn render_token(_kind: TokenKind) -> String {
+  render_tokens(
+    tokens: [Token { kind: _kind, position: 0, space_before: false }],
+    leading: false,
+  )
+}
+
+/// Tokens as text. With `leading`, a space is written before the first
+/// token when it has one.
+fn render_tokens(tokens: []Token, leading: Bool) -> String {
+  mut text := ""
+  mut previous_text := ""
+  mut previous := Newline
+  mut index := 0
+  for token in tokens {
+    piece := match token.kind {
+      FormatStringToken(parts) => {
+        mut written := "f\""
+        for part in parts {
+          match part {
+            FormatText(value) => {
+              written += render_text(value, escape_braces: true)
+            },
+            Interpolation(inner) => {
+              written += character_text(123)
+                + render_tokens(tokens: inner, leading: true)
+                + character_text(125)
+            },
+          }
+        }
+        written + "\""
+      },
+      other => render_plain(other),
+    }
+    if index == 0 {
+      if leading && (token.space_before || token.kind == Punctuation("{")) {
+        text += " "
+      }
+    } else if is_comment(previous) {
+      if !(token.kind is Newline) && !(token.kind is End) {
+        text += "\n"
+      }
+    } else if !(previous is Newline)
+      && (token.space_before
+        || reads_as_fraction(tokens, index)
+        || would_join(previous, previous_text, kind: token.kind, text: piece)) {
+      text += " "
+    }
+    text += piece
+    previous_text = piece
+    previous = token.kind
+    index += 1
+  }
+  text
+}
+
+/// The characters of a string value as written between quotes.
+fn render_text(value: String, escape_braces: Bool) -> String {
+  bytes := text_bytes(value)
+  mut text := ""
+  mut position := 0
+  while position < bytes.len() {
+    match decode(bytes, position) {
+      Some(character) => {
+        text += render_character(code: character.code, escape_braces)
+        position += character.size
+      },
+      None => {
+        position += 1
+      },
+    }
+  }
+  text
+}
+
+/// A code point as it is written inside a string literal. With
+/// `escape_braces`, as inside an f-string's text.
+fn render_character(code: Int, escape_braces: Bool) -> String {
+  if code == 34 {
+    return "\\\""
+  }
+  if code == 92 {
+    return r"\\"
+  }
+  if code == 10 {
+    return r"\n"
+  }
+  if code == 9 {
+    return r"\t"
+  }
+  if code == 13 {
+    return r"\r"
+  }
+  if code == 0 {
+    return r"\0"
+  }
+  if is_control(code) || code == 65279 {
+    return r"\u" + character_text(123) + hexadecimal(code) + character_text(125)
+  }
+  if escape_braces && (code == 123 || code == 125) {
+    return r"\" + character_text(code)
+  }
+  character_text(code)
+}
+
+/// A code point as lowercase hexadecimal.
+fn hexadecimal(_code: Int) -> String {
+  mut low_first := [_code % 16]
+  mut rest := _code / 16
+  while rest > 0 {
+    mut low_first.push(rest % 16)
+    rest /= 16
+  }
+  mut text := ""
+  mut count := low_first.len()
+  while count > 0 {
+    count -= 1
+    text += hex_digit_byte(low_first[count] % 16) |> Int |> character_text
+  }
+  text
+}
+
+/// A token that is no f-string, in its canonical form.
+fn render_plain(_kind: TokenKind) -> String {
+  match _kind {
+    Identifier(name) => name,
+    Keyword(name) => name,
+    WildcardToken => "_",
+    HoleToken(name) => "?" + name,
+    ConflictToken(marker) => marker,
+    IntegerToken(number) => render_number(number),
+    DecimalToken { digits, exponent } => render_decimal(digits, exponent),
+    StringToken(value) => render_string(value),
+    RawStringToken(value) => "r\"" + value + "\"",
+    FormatStringToken(_) => "",
+    ModuleDocToken(text) => render_comment(marker: "//!", text),
+    DocCommentToken(text) => render_comment(marker: "///", text),
+    CommentToken(text) => render_comment(marker: "//", text),
+    Punctuation(text) => text,
+    Newline => "\n",
+    End => "",
+  }
+}
+
+/// An integer literal in its canonical form: decimal, without `_`.
+pub fn render_number(_number: LiteralNumber) -> String {
+  number_bytes(_number) |> decimal_digits |> digits_text
+}
+
+/// The text of digits, each a value below 10.
+fn digits_text(_digits: []Int) -> String {
+  mut text := ""
+  for digit in _digits {
+    text += character_text(48 + digit)
+  }
+  text
+}
+
+/// The decimal digits of a natural number, most significant first.
+fn decimal_digits(_natural: []u8) -> []Int {
+  mut low_first: []Int = []
+  mut rest := without_high_zeros(_natural)
+  mut bound := 3 * rest.len()
+  while rest.len() > 0 && bound > 0 {
+    division := divide(natural: rest, divisor: 10)
+    mut low_first.push(division.remainder)
+    rest = division.quotient
+    bound -= 1
+  }
+  if low_first.len() == 0 {
+    return [0]
+  }
+  mut digits: []Int = []
+  mut count := low_first.len()
+  while count > 0 {
+    count -= 1
+    mut digits.push(low_first[count])
+  }
+  digits
+}
+
+/// A natural number divided by a small divisor.
+fn divide(natural: []u8, divisor: Int where it > 0 && it <= 256) -> Division {
+  mut high_first: []u8 = []
+  mut remainder := 0
+  mut index := natural.len()
+  while index > 0 {
+    index -= 1
+    current := remainder * 256 + Int(natural[index])
+    mut high_first.push(byte_of(current / divisor))
+    remainder = current % divisor
+  }
+  mut quotient: []u8 = []
+  mut count := high_first.len()
+  while count > 0 {
+    count -= 1
+    mut quotient.push(high_first[count])
+  }
+  Division { quotient: without_high_zeros(quotient), remainder }
+}
+
+/// A literal's value as bytes, least significant first. The one place that
+/// reads an integer of up to 64 bits.
+fn number_bytes(_number: LiteralNumber) -> []u8 {
+  match _number {
+    Small(value) => {
+      mut bytes: []u8 = []
+      mut rest := value
+      while rest > 0 {
+        mut bytes.push(byte_of(rest))
+        rest /= 256
+      }
+      bytes
+    },
+    Large(bytes) => without_high_zeros(bytes),
+  }
+}
+
+/// A decimal literal in its canonical form: the shortest text that writes
+/// `digits * 10 ** exponent`, without an exponent on a tie.
+pub fn render_decimal(digits: LiteralNumber, exponent: Int) -> String {
+  written := decimal_digits(number_bytes(digits))
+  mut count := written.len()
+  mut scale := exponent
+  while count > 1 && written[count - 1] == 0 {
+    count -= 1
+    scale += 1
+  }
+  if count == 1 && written[0] == 0 {
+    return "0.0"
+  }
+  mut best_length := if scale >= 0 {
+    count + scale + 2
+  } else if 0 - scale < count {
+    count + 1
+  } else {
+    2 - scale
+  }
+  mut best_split := 0
+  mut split := count
+  while split >= 1 {
+    point := if split < count {
+      1
+    } else {
+      0
+    }
+    length := count + point + 1 + integer_text(scale + count - split).byte_len()
+    if length < best_length {
+      best_length = length
+      best_split = split
+    }
+    split -= 1
+  }
+  if best_split > 0 {
+    whole := digits_text(written[0..best_split])
+    fraction := if best_split < count {
+      "." + digits_text(written[best_split..count])
+    } else {
+      ""
+    }
+    return whole + fraction + "e" + integer_text(scale + count - best_split)
+  }
+  if scale >= 0 {
+    return digits_text(written[0..count])
+      + repeated(text: "0", count: scale)
+      + ".0"
+  }
+  if 0 - scale < count {
+    return digits_text(written[0..count + scale])
+      + "."
+      + digits_text(written[count + scale..count])
+  }
+  "0."
+    + repeated(text: "0", count: 0 - scale - count)
+    + digits_text(written[0..count])
+}
+
+/// A small integer in decimal, with `-` when negative.
+fn integer_text(_value: Int) -> String {
+  if _value < 0 {
+    return "-" + integer_text(0 - _value)
+  }
+  mut low_first := [_value % 10]
+  mut rest := _value / 10
+  while rest > 0 {
+    mut low_first.push(rest % 10)
+    rest /= 10
+  }
+  mut text := ""
+  mut count := low_first.len()
+  while count > 0 {
+    count -= 1
+    text += character_text(48 + low_first[count])
+  }
+  text
+}
+
+/// `text` written `count` times.
+fn repeated(text: String, count: Int) -> String {
+  mut result := ""
+  mut index := 0
+  while index < count {
+    result += text
+    index += 1
+  }
+  result
+}
+
+/// A string literal in its canonical form.
+pub fn render_string(_value: String) -> String {
+  "\"" + render_text(value: _value, escape_braces: false) + "\""
+}
+
+/// A comment's text after its marker.
+fn render_comment(marker, text: String) -> String {
+  if text == "" {
+    marker
+  } else {
+    marker + " " + text
+  }
+}
+
+/// Whether the tokens of a text, rendered and read again, are the same
+/// tokens. True for a text that doesn't lex.
+pub fn renders_back(_bytes: []u8) -> Bool {
+  match lex_bytes(_bytes) {
+    Err(_) => true,
+    Ok(tokens) => match lex(render(tokens)) {
+      Ok(again) => without_positions(again) == without_positions(tokens),
+      Err(_) => false,
+    },
+  }
+}
+
+/// The canonical text of tokens (section 1.11).
+pub fn render(_tokens: []Token) -> String {
+  render_tokens(tokens: _tokens, leading: false)
+}
+
+/// Section 1.11: a string's value survives rendering.
+pub law strings_round_trip(_value: String)
+  holds string_value(render_string(_value)) == Some(_value)
+  by ?proof_of_strings_round_trip
+
+/// Section 1.11: a number literal's value survives rendering.
+pub law numbers_round_trip(_number: LiteralNumber)
+  requires is_canonical_number(_number)
+  holds literal_value(render_number(_number)) == Some(_number)
+  by ?proof_of_numbers_round_trip
+
+/// Whether the laws of section 1.11 hold for one text that lexes.
+fn laws_hold(_bytes: []u8) -> Bool {
+  match lex_bytes(_bytes) {
+    Err(_) => false,
+    Ok(tokens) => renders_back(_bytes)
+      && in_order(_bytes)
+      && layout_only_drops_newlines(_bytes)
+      && no_identifier_is_keyword(tokens),
+  }
+}
+
+/// the laws of section 1.11 hold over the examples
+integration test the_laws_of_section_1_11_hold_over_the_examples(
+  cap disk: Files,
+) {
+  names := disk.list("../examples") except []
+  assert names.len() >= 6
+  for name in names {
+    if name.ends_with(".st") {
+      bytes := disk.read_bytes("../examples/" + name) except []
+      assert bytes.len() > 0
+      assert lex_bytes(bytes) is Ok(_)
+      assert renders_back(bytes)
+      assert in_order(bytes)
+      assert layout_only_drops_newlines(bytes)
+      assert laws_hold(bytes)
+    }
+  }
+}
+
+/// the laws of section 1.11 hold over short texts
+test the_laws_of_section_1_11_hold_over_short_texts {
+  texts := [
+    "",
+    "\n\n",
+    "a!=b",
+    "x..=y",
+    "pair.0.1",
+    "1..n",
+    "x**2 |> f",
+    "total := price\n  * quantity          // continues\nok := a &&\n  b\n",
+    "f(a, // first\n  b)\n",
+    "/// doc\nfn f(_x: s64) -> s64 { // note\n  _x + 0x1F - 1_000 * 0b11\n}\n",
+    "//! module\n//!\n//   spaced  \n////four\nx",
+    "f\"{name} has {len(xs)} items\"",
+    "f\"\\{literal\\} {f\"{ {a} }\"} {\"}\"} {x.y(1, [2])}\"",
+    "r\"\\d+\\.\\d+\" \"tab\\there \\u{e9} \\u{feff} \\0\" r \"a\" f \"b\"",
+    "1.5 0.000_1 6.02e23 1e-3 100.0 1e0 0.0 12345e-104 1.50e+2",
+    "18446744073709551615 18446744073709551616 0xffff_ffff_ffff_ffff_ff",
+    "x? ?hole ?if a ? b _ _x",
+    "a.b\r\n  .c\r\n",
+    "derive Json for\ntype T = { x: s64 }",
+    "a \n b\t\n",
+    "x // trailing",
+    "a - b\n-c\n!d\n",
+    "\u{feff}x",
+    "// café 😀\n\"café 😀\"",
+  ]
+  for text in texts {
+    assert laws_hold(text_bytes(text))
+  }
+}
+
+/// render writes an f-string's interpolations without the space inside their braces
+test render_writes_an_f_strings_interpolations {
+  assert render(lex("f\"a{ {x} }{\"}\"}\\{\"") except [])
+    == "f\"a{ {x}}{\"}\"}\\{\""
+}
+
+/// render writes each token in its canonical form
+test render_writes_each_token_in_its_canonical_form {
+  assert render(lex("x  :=  0x1F+1_000 // hi") except [])
+    == "x := 31+1000 // hi"
+  assert render(lex("f(a, // c\n b)\n///x") except []) == "f(a, // c\nb)\n/// x"
+  assert render(lex("\"a\\u{41}\\u{7F}\\u{FEFF}\\{\"") except [])
+    == "\"aA\\u{7f}\\u{feff}{\""
+  assert render_decimal(digits: Small(15), exponent: -1) == "1.5"
+  assert render_decimal(digits: Small(1), exponent: 2) == "1e2"
+  assert render_decimal(digits: Small(1), exponent: 0) == "1.0"
+  assert render_decimal(digits: Small(0), exponent: 0) == "0.0"
+  assert render_decimal(digits: Small(5), exponent: -1) == "0.5"
+  assert render_decimal(digits: Small(1), exponent: -4) == "1e-4"
+  assert render_decimal(digits: Small(602), exponent: 21) == "602e21"
+  assert render_decimal(digits: Small(12345), exponent: -2) == "123.45"
+  assert render_decimal(digits: Small(12), exponent: -3) == "0.012"
+  assert render_decimal(digits: Small(12), exponent: -4) == "12e-4"
+}
+
+/// render parts an integer from a fraction it never had
+test render_parts_an_integer_from_a_fraction_it_never_had {
+  tokens := lex("0x1.5") except []
+  assert kinds_of("0x1.5")
+    == [IntegerToken(Small(1)), Punctuation("."), IntegerToken(Small(5)), End]
+  assert forces_some_space(tokens)
+  assert render(tokens) == "1 .5"
+}
+
+/// a string's value survives rendering
+test a_strings_value_survives_rendering {
+  values := [
+    "",
+    "plain",
+    "quote \" backslash \\",
+    "\n\t\r\0",
+    "\u{1}\u{1f}\u{7f}",
+    "café ∀ 😀",
+    "{braces}",
+    "\u{feff}",
+    "",
+    r"\n",
+  ]
+  for value in values {
+    assert string_value(render_string(value)) == Some(value)
+  }
+}
+
+/// a number literal's value survives rendering
+test a_number_literals_value_survives_rendering {
+  numbers: []LiteralNumber = [
+    Small(0),
+    Small(1),
+    Small(255),
+    Small(256),
+    Small(4294967296),
+    Small(4611686018427387904),
+    Small(18446744073709551615),
+    Large([0, 0, 0, 0, 0, 0, 0, 0, 1]),
+    Large(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
+    ),
+    Large(
+      [
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+        255,
+      ],
+    ),
+  ]
+  for number in numbers {
+    assert is_canonical_number(number)
+    assert literal_value(render_number(number)) == Some(number)
+  }
+  assert render_number(Large([0, 0, 0, 0, 0, 0, 0, 0, 1]))
+    == "18446744073709551616"
+  decimals := [
+    "1.5",
+    "1e2",
+    "0.0",
+    "1e-4",
+    "123.45",
+    "602e21",
+    "0.012",
+    "12345e-104",
+    "1234567890123456.7890123",
+    "1.0",
+  ]
+  for text in decimals {
+    assert render(lex(text) except []) == text
+  }
+}

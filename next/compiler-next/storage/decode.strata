@@ -6,7 +6,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -89,7 +89,7 @@ use syntax.tree.{
   TuplePattern,
   TypeTest,
   Alternatives,
-  Contract,
+  Clause,
   Requires,
   Ensures,
   Decreases,
@@ -169,7 +169,7 @@ use syntax.walk.{
   ArmNode,
   SelectArmNode,
   RaceArmNode,
-  ContractNode,
+  ClauseNode,
 }
 use storage.node_writer.{PoolConstant, TextConstant, NumberConstant, is_large}
 use storage.file_layout.{
@@ -283,7 +283,7 @@ fn read_contents(_bytes: []u8) -> Contents ! DecodeError {
   }
   _ := read_pool(mut reader)!
   texts_at := reader.at
-  mut reader.at = preamble_length()
+  reader.at = preamble_length()
   header := read_header_fields(mut reader, offsets)!
   if reader.at != header.interfaces_start {
     return refused(
@@ -359,7 +359,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
   mut index := 0
   while index < count {
     read := read_offset(bytes: _reader.bytes, at: _reader.at, width: 4)!
-    mut _reader.at = read.next
+    _reader.at = read.next
     mut offsets.push(read.value)
     index += 1
   }
@@ -373,21 +373,18 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
     tag := take(mut _reader)!
     if tag == 0 {
       read := read_text(bytes: _reader.bytes, at: _reader.at)!
-      mut _reader.at = read.next
+      _reader.at = read.next
       mut _reader.constants.push(TextConstant(read.value))
     } else if tag == 1 {
       read := read_bytes(bytes: _reader.bytes, at: _reader.at)!
-      mut content: []Int = []
-      for byte in read.value {
-        mut content.push(Int(byte))
-      }
+      content := read.value
       if !is_large(content) {
         return refused(
           reader: _reader,
           message: "a large number is below 2^64 or ends with a zero byte",
         )
       }
-      mut _reader.at = read.next
+      _reader.at = read.next
       mut _reader.constants.push(NumberConstant(content))
     } else {
       return refused(
@@ -402,7 +399,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
 /// Reads a `uint`.
 fn take(mut _reader: Reader) -> Int ! DecodeError {
   read := read_count(bytes: _reader.bytes, at: _reader.at)!
-  mut _reader.at = read.next
+  _reader.at = read.next
   read.value
 }
 
@@ -571,14 +568,14 @@ fn take_optional_text(mut _reader: Reader) -> String? ! DecodeError {
 /// Reads a `bool`.
 fn take_bool(mut _reader: Reader) -> Bool ! DecodeError {
   read := read_bool(bytes: _reader.bytes, at: _reader.at)!
-  mut _reader.at = read.next
+  _reader.at = read.next
   read.value
 }
 
 /// Reads an `id`.
 fn take_id(mut _reader: Reader) -> Id ! DecodeError {
   read := read_id(bytes: _reader.bytes, at: _reader.at)!
-  mut _reader.at = read.next
+  _reader.at = read.next
   read.value
 }
 
@@ -598,7 +595,7 @@ fn take_hash(mut _reader: Reader) -> Hash ! DecodeError {
     mut hash.push(_reader.bytes[place])
     index += 1
   }
-  mut _reader.at += 16
+  _reader.at += 16
   hash
 }
 
@@ -731,7 +728,7 @@ fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
     stack: [],
   }
   interfaces_shared := take(mut reader)!
-  mut reader.shared_total = interfaces_shared + bodies_shared.value
+  reader.shared_total = interfaces_shared + bodies_shared.value
   mut index := 0
   while index < interfaces_shared {
     value_2 := read_expression_nodes(mut reader)!
@@ -745,7 +742,7 @@ fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
   mut own_types: [][]Expression = []
   for entry in header.entries {
     began := reader.at
-    mut reader.local = []
+    reader.local = []
     local_count := take(mut reader)!
     index = 0
     while index < local_count {
@@ -775,7 +772,7 @@ fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
       message: "the interfaces do not end where the bodies start",
     )
   }
-  mut reader.local = []
+  reader.local = []
   _ := take(mut reader)!
   index = 0
   while index < bodies_shared.value {
@@ -790,7 +787,7 @@ fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
   mut place := 0
   for entry in header.entries {
     began := reader.at
-    mut reader.local = if place < own_types.len() {
+    reader.local = if place < own_types.len() {
       own_types[place]
     } else {
       []
@@ -834,7 +831,7 @@ fn parse_file(bytes: []u8, path: ModulePath) -> Parsed ! DecodeError {
       message: "the bodies do not end where the constants start",
     )
   }
-  mut reader.at = contents.texts_at
+  reader.at = contents.texts_at
   if take(mut reader)! != header.entries.len() {
     return refused(reader, message: "the texts are not one part per entry")
   }
@@ -941,7 +938,7 @@ fn read_expression_nodes(mut _reader: Reader) -> Expression ! DecodeError {
 /// Reads `count` nodes onto an empty stack and gives the one node left.
 fn read_nodes(mut _reader: Reader) -> Node ! DecodeError {
   count := take(mut _reader)!
-  mut _reader.stack = []
+  _reader.stack = []
   mut index := 0
   while index < count {
     _ := read_node(mut _reader)!
@@ -954,7 +951,7 @@ fn read_nodes(mut _reader: Reader) -> Node ! DecodeError {
     )
   }
   root := _reader.stack[0]
-  mut _reader.stack = []
+  _reader.stack = []
   root
 }
 
@@ -1068,7 +1065,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
     flags := take_flags(mut reader, bits_: 1)!
     id := take_declared(mut reader)!
     type_parameter_count := take(mut reader)!
-    supertrait_count := take(mut reader)!
+    supercontract_count := take(mut reader)!
     model_count := take(mut reader)!
     mut model_ids: []Id = []
     mut index := 0
@@ -1083,7 +1080,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
     laws := pop_definitions(mut reader, count: law_count)!
     contracts := pop_contracts(mut reader, count: contract_count)!
     model_types := pop_expressions(mut reader, count: model_ids.len())!
-    supertraits := pop_expressions(mut reader, count: supertrait_count)!
+    supercontracts := pop_expressions(mut reader, count: supercontract_count)!
     type_parameters := pop_type_parameters(
       mut reader,
       count: type_parameter_count,
@@ -1100,9 +1097,9 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
     return Definition {
       id,
       public: flag(flags, index: 0),
-      form: Trait {
+      form: Contract {
         type_parameters,
-        supertraits,
+        supercontracts,
         models,
         contracts,
         laws,
@@ -1148,7 +1145,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
       public: flag(flags, index: 0),
       form: Impl {
         type_parameters,
-        trait_: implemented,
+        contract_: implemented,
         target,
         models,
         laws,
@@ -1263,12 +1260,12 @@ fn take_declared(mut _reader: Reader) -> Id ! DecodeError {
 }
 
 /// Takes the last `count` nodes off the stack as contracts, in order.
-fn pop_contracts(mut reader: Reader, count: Int) -> []Contract ! DecodeError {
+fn pop_contracts(mut reader: Reader, count: Int) -> []Clause ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
-  mut taken: []Contract = []
+  mut taken: []Clause = []
   for node in nodes {
     match node {
-      ContractNode(present) => mut taken.push(present),
+      ClauseNode(present) => mut taken.push(present),
       _ => return refused(
         reader,
         message: "a child is not of the type its place takes",
@@ -1507,7 +1504,7 @@ fn read_expression(
   if tag == 17 {
     digits := take_number(mut reader)!
     read := read_signed(bytes: reader.bytes, at: reader.at)!
-    mut reader.at = read.next
+    reader.at = read.next
     return Decimal { digits, exponent: Int(read.value) }
   }
   if tag == 18 {
@@ -2161,23 +2158,23 @@ fn read_part(mut reader: Reader, tag: Int) -> Node ! DecodeError {
   if tag == 100 {
     flags := take_flags(mut reader, bits_: 1)!
     condition := pop_expression(mut reader)!
-    return ContractNode(
-      Contract { assumed_: flag(flags, index: 0), form: Requires { condition } },
+    return ClauseNode(
+      Clause { assumed_: flag(flags, index: 0), form: Requires { condition } },
     )
   }
   if tag == 101 {
     flags := take_flags(mut reader, bits_: 1)!
     condition := pop_expression(mut reader)!
-    return ContractNode(
-      Contract { assumed_: flag(flags, index: 0), form: Ensures { condition } },
+    return ClauseNode(
+      Clause { assumed_: flag(flags, index: 0), form: Ensures { condition } },
     )
   }
   if tag == 102 {
     flags := take_flags(mut reader, bits_: 1)!
     count := take(mut reader)!
     measures := pop_expressions(mut reader, count)!
-    return ContractNode(
-      Contract { assumed_: flag(flags, index: 0), form: Decreases { measures } },
+    return ClauseNode(
+      Clause { assumed_: flag(flags, index: 0), form: Decreases { measures } },
     )
   }
   if tag == 103 {
@@ -2260,7 +2257,7 @@ fn with_bodies(definition: Definition, mut source: BodySource) -> Definition {
         proof: filled(place: proof, mut source),
       },
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       mut filled_laws: []Definition = []
       for stated in laws {
         mut filled_laws.push(with_bodies(definition: stated, mut source))
@@ -2271,9 +2268,9 @@ fn with_bodies(definition: Definition, mut source: BodySource) -> Definition {
       }
       Definition {
         ...definition,
-        form: Trait {
+        form: Contract {
           type_parameters,
-          supertraits,
+          supercontracts,
           models,
           contracts,
           laws: filled_laws,
@@ -2281,7 +2278,7 @@ fn with_bodies(definition: Definition, mut source: BodySource) -> Definition {
         },
       }
     },
-    Impl { type_parameters, trait_: implemented, target, models, laws, derived, methods } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
       mut filled_laws: []LawProof = []
       for stated in laws {
         mut filled_laws.push(
@@ -2299,7 +2296,7 @@ fn with_bodies(definition: Definition, mut source: BodySource) -> Definition {
         ...definition,
         form: Impl {
           type_parameters,
-          trait_: implemented,
+          contract_: implemented,
           target,
           models,
           laws: filled_laws,
@@ -2331,7 +2328,7 @@ fn filled(place: Expression?, mut source: BodySource) -> Expression? {
 /// The next body of a source; `body_to_come` past its last.
 fn next_body(mut _source: BodySource) -> Expression {
   place := _source.next
-  mut _source.next = place + 1
+  _source.next = place + 1
   if place >= 0 && place < _source.bodies.len() {
     _source.bodies[place]
   } else {
