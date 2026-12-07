@@ -1296,4 +1296,3 @@ integration test only_the_loader_reads_module_text(cap disk: Files) {
     )
   }
 }
-

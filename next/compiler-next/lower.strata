@@ -251,6 +251,8 @@ type Frame = {
   changeable: []Int,
   it_slot: Int,
   it_kind: Kind,
+  /// In a lambda's body, the slot that holds the handle of the scope the lambda is written in, or -1: a `spawn` in the body goes to that scope (SPEC.md 9.1).
+  written_in_scope: Int,
   result_slot: Int,
   exit_block: Int,
   /// The slot of each `old e` of the function's `ensures`, by the first node of `e`: its value when the function was entered.
@@ -377,6 +379,7 @@ fn new_frame(name: String, parameters: Int) -> Frame {
     changeable: [],
     it_slot: -1,
     it_kind: Plain,
+    written_in_scope: -1,
     result_slot,
     exit_block,
     olds: Dict {},
@@ -3200,6 +3203,7 @@ fn lower_closure(
   body: Expression,
   wrapped: Expression?,
   outside: Int = -1,
+  own_task: Bool = false,
 ) -> Int {
   mut used: []Int = []
   collect_locals(node: ExpressionNode(body), found: mut used)
@@ -3239,6 +3243,21 @@ fn lower_closure(
     set_kind(b: mut inner.builder, value, kind: f.it_kind)
     mut inner.it_slot = kept(f: mut inner, value)
     mut inner.it_kind = f.it_kind
+  }
+  around := if own_task {
+    -1
+  } else {
+    scope_slot(f)
+  }
+  if around >= 0 {
+    mut kinds.push(Plain)
+    mut shared.push(false)
+    offset_ := 4 + kinds.len() - 1
+    value := word(
+      b: mut inner.builder,
+      operation: Load { address: 0, offset: offset_ },
+    )
+    mut inner.written_in_scope = kept(f: mut inner, value)
   }
   mut position := 1
   for parameter in parameters {
@@ -3297,6 +3316,9 @@ fn lower_closure(
     kind := f.it_kind
     set_kind(b: mut f.builder, value, kind)
     mut values.push(value)
+  }
+  if around >= 0 {
+    mut values.push(read_slot(mut f, slot: around))
   }
   make_block(mut l, mut f, tag: 0, values)
 }
@@ -3519,7 +3541,7 @@ fn leave_region(
   }
 }
 
-/// The slot of the handle of the innermost scope open in a routine, or -1: a `spawn` in a lambda's body goes to the innermost scope its task has open.
+/// The slot of the handle of the scope a `spawn` written here goes to: the innermost scope open in the routine, else the scope a lambda was written in, else -1.
 fn scope_slot(_f: Frame) -> Int {
   mut found := -1
   for region in _f.regions {
@@ -3529,6 +3551,9 @@ fn scope_slot(_f: Frame) -> Int {
       },
       _ => {},
     }
+  }
+  if found < 0 {
+    return _f.written_in_scope
   }
   found
 }
@@ -3649,6 +3674,7 @@ fn lower_spawn(
       None
     },
     outside: before_scope,
+    own_task: true,
   )
   set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
   scope_handle := scope_slot(f)
@@ -3917,6 +3943,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> Int {
           None
         },
         outside: before_race,
+        own_task: true,
       )
       set_kind(b: mut f.builder, value: closure, kind: closure_kind(mut l))
       handle := spawn_task(
