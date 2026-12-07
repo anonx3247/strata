@@ -1034,7 +1034,7 @@ type Recorded =
   | Here { kind: Int, node: Int }
 
 /// The record of a check of the function lowered, at a node, in a build for fuzzing.
-fn here(l: Lowering, kind: Int, node: Int) -> Recorded? {
+fn here(l: Lowering, kind, node: Int) -> Recorded? {
   if l.located && l.function != "" {
     Here { kind, node }
   } else {
@@ -8363,9 +8363,6 @@ fn lower_real_literal(
   )
 }
 
-
-
-
 /// The float type an expression has, by its name in core, when it has one.
 fn float_format(l: Lowering, expression: Expression) -> String? {
   declared := concrete(l, type_: expression.type_)
@@ -8847,7 +8844,6 @@ fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
       None => false,
     }
 }
-
 
 /// The method `method` of the machine integer type of `width` bits, signed or not, as inline code (SPEC.md 7.3): a result outside the type panics, as does a division by zero, unless the obligation of that check is proven (SPEC.md 7.6). A shift by the width or more gives 0, or all sign bits for `shr` of a signed number; division is Euclidean.
 fn lower_integer(
