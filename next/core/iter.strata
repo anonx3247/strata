@@ -227,3 +227,43 @@ impl[T] Iterator[T] {
     items
   }
 }
+
+/// What a comprehension asks of the collection it goes over (SPEC.md 2.7): its values changed or kept, as a list. A list has these as its own methods.
+pub trait Gathered[T]: Iterable[T] {
+  /// Each value changed by a function.
+  fn map[U](self, _change: (T) -> U) -> []U {
+    mut made: []U = []
+    for item_ in self {
+      mut made.push(_change(item_))
+    }
+    made
+  }
+  /// The values a test keeps.
+  fn filter(self, _keep: (T) -> Bool) -> []T {
+    mut made: []T = []
+    for item_ in self {
+      if _keep(item_) {
+        mut made.push(item_)
+      }
+    }
+    made
+  }
+  /// The lists a function gives for each value, one after the other.
+  fn flat_map[U](self, _change: (T) -> []U) -> []U {
+    mut made: []U = []
+    for item_ in self {
+      for inner in _change(item_) {
+        mut made.push(inner)
+      }
+    }
+    made
+  }
+}
+
+impl[T] Gathered[T] for Set[T]
+
+impl[K, V] Gathered[(K, V)] for Dict[K, V]
+
+impl[T] Gathered[T] for Range[T]
+
+impl[T] Gathered[T] for RangeInclusive[T]
