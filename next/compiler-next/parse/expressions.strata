@@ -1582,6 +1582,15 @@ fn parse_bound(mut _p: Parser) -> WrittenExpression ! ParseError {
   expression(position, form: WrittenSumType { members, shared: [] })
 }
 
+/// A member of a sum written as a bound (SPEC.md 6.7): a named type, or a type in parentheses, which stays one member (`T: A | (B | C)` takes `A` or the sum `B | C`).
+fn parse_bound_member(mut _p: Parser) -> WrittenExpression ! ParseError {
+  if at_punctuation(p: _p, text: "(") {
+    parse_tuple_type(mut _p)
+  } else {
+    parse_named_type(mut _p)
+  }
+}
+
 /// A type: sums, with `A ! E` splitting the whole at most once.
 pub fn parse_type(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
@@ -2907,14 +2916,5 @@ fn compound_operator(_text: String) -> Operator? {
     OperatorRemainder
   } else {
     None
-  }
-}
-
-/// A member of a sum written as a bound (SPEC.md 6.7): a named type, or a type in parentheses, which stays one member (`T: A | (B | C)` takes `A` or the sum `B | C`).
-fn parse_bound_member(mut _p: Parser) -> WrittenExpression ! ParseError {
-  if at_punctuation(p: _p, text: "(") {
-    parse_tuple_type(mut _p)
-  } else {
-    parse_named_type(mut _p)
   }
 }
