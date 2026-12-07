@@ -43,10 +43,13 @@ pub type TypeInfo = {
 }
 
 /// What a type parameter's type must be: one that implements a contract with
-/// these type arguments, or a record with these fields (SPEC.md 6.7).
+/// these type arguments, a record with these fields, or one of a sum's
+/// members (SPEC.md 6.7).
 pub type Bound =
   | ContractBound { pub contract_: Key, pub arguments: []Type }
   | RecordBound { pub type_: Type }
+  /// A sum as a bound: the parameter is one of `members`, never the sum. A written sum's members are read one level deep (`A | (B | C)` has the members `A` and `B | C`), a named sum's are its flattened ones.
+  | MemberBound { pub members: []Type }
 
 /// A type as elaboration computes with it. A stored type is an expression;
 /// `read` turns one into this and `types.type_expression` turns it back.
@@ -206,6 +209,7 @@ pub fn empty_world() -> World {
 
 /// Rebuilds the tables that find methods and impls by name and by contract.
 pub fn index_methods(mut _world: World) {
+  settle_member_bounds(mut _world)
   mut own: Dict[String, []OwnMethod] = Dict {}
   mut of_contract: Dict[Key, []Int] = Dict {}
   mut position := 0
@@ -241,6 +245,76 @@ pub fn index_methods(mut _world: World) {
   _world.own_methods = own
   _world.impls_of = of_contract
   _world.contract_methods = by_name
+}
+
+/// A bound that names a sum is read as a contract's name (the stored tree has a `Global` either way): each becomes a `MemberBound` of the sum's flattened members once the world holds every type (SPEC.md 6.7).
+fn settle_member_bounds(mut _world: World) {
+  for key in _world.functions.keys() {
+    match _world.functions.get(key) {
+      Some(info) => {
+        mut _world.functions.insert(
+          key,
+          value: FunctionInfo {
+            ...info,
+            bounds: member_bounds(world: _world, bounds: info.bounds),
+          },
+        )
+      },
+      None => (),
+    }
+  }
+  for key in _world.types.keys() {
+    match _world.types.get(key) {
+      Some(info) => {
+        mut _world.types.insert(
+          key,
+          value: TypeInfo {
+            ...info,
+            bounds: member_bounds(world: _world, bounds: info.bounds),
+          },
+        )
+      },
+      None => (),
+    }
+  }
+  mut impls: []ImplInfo = []
+  for implementation in _world.impls {
+    mut impls.push(
+      ImplInfo {
+        ...implementation,
+        bounds: member_bounds(world: _world, bounds: implementation.bounds),
+      },
+    )
+  }
+  _world.impls = impls
+}
+
+/// The bounds of each type parameter, a sum's name read as its members.
+fn member_bounds(world: World, bounds: [][]Bound) -> [][]Bound {
+  mut settled: [][]Bound = []
+  for of_parameter in bounds {
+    mut each: []Bound = []
+    for bound in of_parameter {
+      match bound {
+        ContractBound { contract_: key, arguments } => {
+          if arguments.len() == 0 && !world.contracts.contains(key) {
+            match flattened_members(
+              world,
+              declared: TypeNamed { key, arguments: [] },
+            ) {
+              Some(members) => mut each.push(MemberBound { members }),
+              None => mut each.push(bound),
+            }
+          } else {
+            mut each.push(bound)
+          }
+        },
+        _ => mut each.push(bound),
+      }
+    }
+    mut settled.push(each)
+  }
+  settled
 }
 
 /// The key that stands for nothing: no module has it.

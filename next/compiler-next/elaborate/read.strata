@@ -85,6 +85,7 @@ use elaborate.world.{
   Bound,
   ContractBound,
   RecordBound,
+  MemberBound,
   ModelInfo,
 }
 use syntax.walk
@@ -744,6 +745,14 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
                 RecordType { .. } => mut bounds.push(
                   RecordBound {
                     type_: stored_type(context: _context, expression: bound)!,
+                  },
+                ),
+                SumType { members } => mut bounds.push(
+                  MemberBound {
+                    members: stored_types(
+                      context: _context,
+                      expressions: members,
+                    )!,
                   },
                 ),
                 _ => return "a bound that is neither a contract nor a record",
