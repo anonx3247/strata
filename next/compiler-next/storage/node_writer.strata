@@ -125,7 +125,6 @@ use syntax.tree.{
 }
 use bytes.{
   write_unsigned,
-  as_bytes,
   write_signed,
   write_bool,
   write_id,
@@ -162,14 +161,14 @@ pub type Writer = {
   pub local_types: Dict[Expression, Int],
   pub constants: []PoolConstant,
   pub texts: Dict[String, Int],
-  pub numbers: Dict[[]Int, Int],
+  pub numbers: Dict[[]u8, Int],
   pub problem: String?,
 }
 
 /// A constant of the pool: a text, or the bytes of a large number.
 pub type PoolConstant =
   | TextConstant(String)
-  | NumberConstant([]Int)
+  | NumberConstant([]u8)
 
 /// A writer of hashed forms for a module at `own`.
 pub fn hashed_writer(_own: ModulePath) -> Writer {
@@ -768,7 +767,7 @@ fn put_number(mut writer: Writer, number: LiteralNumber) {
         )
       }
       if writer.hashed {
-        write_bytes(out: mut writer.out, content: as_bytes(content))
+        write_bytes(out: mut writer.out, content)
       } else {
         match writer.numbers.get(content) {
           Some(index) => put(mut writer, value: index),
@@ -786,7 +785,7 @@ fn put_number(mut writer: Writer, number: LiteralNumber) {
 
 /// Whether bytes are a `Large` number in its one form: 2^64 or more, no
 /// zero byte at the most significant end.
-pub fn is_large(_number: []Int) -> Bool {
+pub fn is_large(_number: []u8) -> Bool {
   _number.len() > 8 && _number[_number.len() - 1] != 0
 }
 
@@ -799,7 +798,7 @@ pub fn ends_in_zero(_number: LiteralNumber) -> Bool {
       mut index := content.len()
       while index > 0 {
         index -= 1
-        remainder = (remainder * 256 + content[index]) % 10
+        remainder = (remainder * 256 + Int(content[index])) % 10
       }
       remainder == 0
     },

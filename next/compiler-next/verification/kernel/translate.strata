@@ -1849,7 +1849,7 @@ fn value_inside(
       Large(bytes) => {
         mut total := 0
         for byte in bytes.reversed() {
-          total = total * 256 + byte
+          total = total * 256 + Int(byte)
         }
         Number(total)
       },
