@@ -200,3 +200,20 @@ type Reading = { value: f64 }
 law reading_equals_itself(reading: Reading)
   holds reading == reading
   by compute
+
+/// False, by a call of itself at the same value: no smaller value, no induction.
+law endless(n: Int)
+  requires n >= 0
+  holds n + 1 <= n
+  by {
+    endless(n)
+    arithmetic
+  }
+
+/// False, by a call of itself with nothing below: the integers have no least one.
+law no_floor(n: Int)
+  holds n + 1 <= n
+  by {
+    no_floor(n: n - 1)
+    arithmetic
+  }

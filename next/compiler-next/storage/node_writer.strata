@@ -116,10 +116,6 @@ use syntax.tree.{
   Rust,
   Python,
   TypeScript,
-  MockBehaviour,
-  DoesNothing,
-  Ghost,
-  Generated,
   Procedure,
   Arithmetic,
   Nonlinear,
@@ -129,6 +125,7 @@ use syntax.tree.{
 }
 use bytes.{
   write_unsigned,
+  as_bytes,
   write_signed,
   write_bool,
   write_id,
@@ -155,7 +152,7 @@ use storage.nodes.{interface_children, node_count}
 /// With `hashed`, every index into a table is written out in full instead
 /// (section 4.7), and the tables are not read.
 pub type Writer = {
-  pub out: []Int,
+  pub out: []u8,
   pub hashed: Bool,
   pub own: ModulePath,
   pub ids: Dict[Int, Int],
@@ -205,7 +202,10 @@ pub fn put(mut writer: Writer, value: Int) {
     fail(mut writer, message: "a number does not fit 64 bits")
     mut writer.out.push(0)
   } else {
-    write_unsigned(out: mut writer.out, value)
+    match u64(value) {
+      Ok(word) => write_unsigned(out: mut writer.out, value: word),
+      Err(_) => mut writer.out.push(0),
+    }
   }
 }
 
@@ -455,7 +455,7 @@ pub fn put_key(mut writer: Writer, key: Key) {
 /// Writes a module path in full.
 pub fn put_module_path(mut writer: Writer, path: ModulePath) {
   write_text(out: mut writer.out, text: path.package)
-  write_unsigned(out: mut writer.out, value: path.path.len())
+  put(mut writer, value: path.path.len())
   for part in path.path {
     write_text(out: mut writer.out, text: part)
   }
@@ -496,7 +496,10 @@ fn write_expression(mut writer: Writer, expression: Expression) {
         fail(mut writer, message: "a decimal's exponent does not fit 32 bits")
         put(mut writer, value: 0)
       } else {
-        write_signed(out: mut writer.out, value: exponent)
+        match s64(exponent) {
+          Ok(word) => write_signed(out: mut writer.out, value: word),
+          Err(_) => put(mut writer, value: 0),
+        }
       }
     },
     Text { value } => {
@@ -647,10 +650,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_head(mut writer, tag, typed)
       put(mut writer, value: arms.len())
     },
-    Mock { behaviour, .. } => {
-      put_head(mut writer, tag, typed)
-      put(mut writer, value: behaviour_position(behaviour))
-    },
+    Mock { .. } => put_head(mut writer, tag, typed),
     Iff { .. } => put_head(mut writer, tag, typed),
     Arena { .. } => put_head(mut writer, tag, typed),
     Frozen { .. } => put_head(mut writer, tag, typed),
@@ -768,7 +768,7 @@ fn put_number(mut writer: Writer, number: LiteralNumber) {
         )
       }
       if writer.hashed {
-        write_bytes(out: mut writer.out, content)
+        write_bytes(out: mut writer.out, content: as_bytes(content))
       } else {
         match writer.numbers.get(content) {
           Some(index) => put(mut writer, value: index),
@@ -836,15 +836,6 @@ fn put_flagged_head(
   put(mut writer, value: tag)
   put_flags(mut writer, flags)
   put_typed(mut writer, typed)
-}
-
-/// The position of a mock's behaviour among its type's members.
-pub fn behaviour_position(_behaviour: MockBehaviour) -> Int {
-  match _behaviour {
-    DoesNothing => 0,
-    Ghost => 1,
-    Generated => 2,
-  }
 }
 
 /// Writes a pattern's own fields.

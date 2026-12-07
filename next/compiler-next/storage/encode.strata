@@ -12,8 +12,7 @@ use syntax.tree.{
   Expression,
 }
 use bytes.{
-  Byte,
-  write_unsigned,
+  write_count,
   write_fixed,
   write_text,
   write_bytes,
@@ -71,7 +70,7 @@ type Plan = {
 /// An error for a module no file can hold: an id declared twice or not at
 /// all, a table entry for nothing, dependencies or references out of order,
 /// a number out of its range.
-pub fn encode_module(_stored: StoredModule) -> []Byte ! EncodeError {
+pub fn encode_module(_stored: StoredModule) -> []u8 ! EncodeError {
   encode_module_with(
     stored: _stored,
     hashes: module_hashes(
@@ -85,9 +84,8 @@ pub fn encode_module(_stored: StoredModule) -> []Byte ! EncodeError {
 pub fn encode_module_with(
   stored: StoredModule,
   hashes: []EntryHashes,
-) -> []Byte ! EncodeError {
-  buffer := encode_buffer(stored, hashes)!
-  as_bytes(buffer)
+) -> []u8 ! EncodeError {
+  encode_buffer(stored, hashes)
 }
 
 /// The bytes of a module's file with the given hashes in its entries, one
@@ -95,7 +93,7 @@ pub fn encode_module_with(
 pub fn encode_buffer(
   stored: StoredModule,
   hashes: []EntryHashes,
-) -> []Int ! EncodeError {
+) -> []u8 ! EncodeError {
   module := stored.module
   definitions := module.definitions
   if stored.checks.len() != definitions.len()
@@ -191,7 +189,7 @@ pub fn encode_buffer(
     Some(message) => return EncodeError { message },
     None => (),
   }
-  mut pool: []Int = []
+  mut pool: []u8 = []
   mut starts: []Int = []
   for constant in writer.constants {
     mut starts.push(pool.len())
@@ -202,15 +200,15 @@ pub fn encode_buffer(
       },
       NumberConstant(content) => {
         mut pool.push(1)
-        write_bytes(out: mut pool, content)
+        write_bytes(out: mut pool, content: as_bytes(content))
       },
     }
   }
   interfaces_start := preamble_length() + header.len()
   bodies_start := interfaces_start + interfaces.len()
   constants_start := bodies_start + of_bodies.len()
-  mut table_of_offsets: []Int = []
-  write_unsigned(out: mut table_of_offsets, value: starts.len())
+  mut table_of_offsets: []u8 = []
+  write_count(out: mut table_of_offsets, value: starts.len())
   pool_start := constants_start + table_of_offsets.len() + 4 * starts.len()
   if pool_start + pool.len() >= 4294967296 {
     return EncodeError {
@@ -225,7 +223,7 @@ pub fn encode_buffer(
   } else {
     pool_start + pool.len()
   }
-  mut file := [83, 84, 82, 65, 84, 65, 2, 0]
+  mut file: []u8 = [83, 84, 82, 65, 84, 65, 2, 0]
   put_offset(out: mut file, offset: interfaces_start, width: 8)
   put_offset(out: mut file, offset: bodies_start, width: 8)
   put_offset(out: mut file, offset: constants_start, width: 8)
@@ -502,10 +500,9 @@ pub fn preamble_length() -> Int {
 }
 
 /// Writes an offset in `width` bytes; 0 for one below 0, which no file has.
-fn put_offset(mut out: []Int, offset: Int, width: Int where it >= 0) {
-  if offset >= 0 {
-    write_fixed(mut out, value: offset, width)
-  } else {
-    write_fixed(mut out, value: 0, width)
+fn put_offset(mut out: []u8, offset: Int, width: Int where it >= 0) {
+  match u64(offset) {
+    Ok(value) => write_fixed(mut out, value, width),
+    Err(_) => write_fixed(mut out, value: 0, width),
   }
 }

@@ -4,6 +4,7 @@
 
 use syntax.token.ConflictToken
 use syntax.lex.{lex, line_column}
+use syntax.program.{Report, Located}
 
 /// A conflict in a text: the line of its first marker, and the text of
 /// each side.
@@ -60,12 +61,17 @@ fn after_line(text: String, position: Int) -> Int {
 }
 
 /// A conflict as `check` lists it: its place, then each side's lines.
-pub fn conflict_lines(file: String, place: ConflictPlace) -> String {
-  f"{file}:{place.line}:1: a conflict; an edit that keeps one side resolves it\n  ours:"
-    + indented(place.ours)
-    + "\n"
-    + "  theirs:"
-    + indented(place.theirs)
+pub fn conflict_lines(file: String, place: ConflictPlace) -> Report {
+  Located {
+    file,
+    line: place.line,
+    column: 1,
+    message: "a conflict; an edit that keeps one side resolves it\n  ours:"
+      + indented(place.ours)
+      + "\n"
+      + "  theirs:"
+      + indented(place.theirs),
+  }
 }
 
 /// Each line of a text four columns in.
