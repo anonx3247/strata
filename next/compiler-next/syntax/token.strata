@@ -15,7 +15,7 @@ pub type Token = {
 
 pub type TokenKind =
   | Identifier(String)
-  | Keyword(String)
+  | Keyword(KeywordName)
   | WildcardToken
   | HoleToken(String)
   // a line of git's that marks a conflict, by its seven characters:
@@ -29,7 +29,7 @@ pub type TokenKind =
   | ModuleDocToken(String)
   | DocCommentToken(String)
   | CommentToken(String)
-  | Punctuation(String)
+  | Punctuation(Mark)
   | Newline
   | End
 
@@ -38,3 +38,412 @@ pub type TokenKind =
 pub type FormatPart =
   | FormatText(String)
   | Interpolation([]Token)
+
+/// A keyword of section 1.3.
+pub type KeywordName =
+  | FnKeyword
+  | TypeKeyword
+  | DistinctKeyword
+  | TraitKeyword
+  | ImplKeyword
+  | TestKeyword
+  | IntegrationKeyword
+  | LawKeyword
+  | LemmaKeyword
+  | ExternKeyword
+  | PubKeyword
+  | UseKeyword
+  | AsKeyword
+  | MockKeyword
+  | DeriveKeyword
+  | WithKeyword
+  | BlockingKeyword
+  | PureKeyword
+  | GhostKeyword
+  | LetKeyword
+  | MutKeyword
+  | CapKeyword
+  | ComptimeKeyword
+  | MoveKeyword
+  | IfKeyword
+  | ElseKeyword
+  | MatchKeyword
+  | WhileKeyword
+  | ForKeyword
+  | InKeyword
+  | LoopKeyword
+  | ReturnKeyword
+  | BreakKeyword
+  | ContinueKeyword
+  | AssertKeyword
+  | DbgKeyword
+  | ExceptKeyword
+  | OrKeyword
+  | TrueKeyword
+  | FalseKeyword
+  | IsKeyword
+  | SelfKeyword
+  | SelfTypeKeyword
+  | ItKeyword
+  | OldKeyword
+  | SpawnKeyword
+  | ScopeKeyword
+  | AwaitKeyword
+  | SelectKeyword
+  | RaceKeyword
+  | SupervisedKeyword
+  | ArenaKeyword
+  | FrozenKeyword
+  | RequiresKeyword
+  | EnsuresKeyword
+  | HoldsKeyword
+  | InvariantKeyword
+  | DecreasesKeyword
+  | WhereKeyword
+  | AssumedKeyword
+  | ByKeyword
+  | AssumeKeyword
+  | CalcKeyword
+  | SimplifyKeyword
+  | OnceKeyword
+  | UnfoldKeyword
+  | WitnessKeyword
+  | ArithmeticKeyword
+  | NonlinearKeyword
+  | BitsKeyword
+  | ComputeKeyword
+  | AutoKeyword
+
+/// A punctuation mark of section 1.9.
+pub type Mark =
+  | EquivalentArrow
+  | ImpliesArrow
+  | ThreeDots
+  | TwoDotsEqual
+  | TwoDots
+  | PipeArrow
+  | DoubleStar
+  | DoubleLess
+  | DoubleGreater
+  | ColonEqual
+  | ThinArrow
+  | FatArrow
+  | DoubleEqual
+  | BangEqual
+  | LessEqual
+  | GreaterEqual
+  | DoubleAmpersand
+  | DoubleBar
+  | PlusEqual
+  | MinusEqual
+  | StarEqual
+  | SlashEqual
+  | PercentEqual
+  | OpenParenthesis
+  | CloseParenthesis
+  | OpenBracket
+  | CloseBracket
+  | OpenBrace
+  | CloseBrace
+  | Comma
+  | Colon
+  | Dot
+  | Equal
+  | Less
+  | Greater
+  | Plus
+  | Minus
+  | Star
+  | Slash
+  | Percent
+  | Bang
+  | Question
+  | Bar
+  | Ampersand
+  | Caret
+
+/// The text of a keyword.
+pub fn keyword_text(_keywordname: KeywordName) -> String {
+  match _keywordname {
+    FnKeyword => "fn",
+    TypeKeyword => "type",
+    DistinctKeyword => "distinct",
+    TraitKeyword => "trait",
+    ImplKeyword => "impl",
+    TestKeyword => "test",
+    IntegrationKeyword => "integration",
+    LawKeyword => "law",
+    LemmaKeyword => "lemma",
+    ExternKeyword => "extern",
+    PubKeyword => "pub",
+    UseKeyword => "use",
+    AsKeyword => "as",
+    MockKeyword => "mock",
+    DeriveKeyword => "derive",
+    WithKeyword => "with",
+    BlockingKeyword => "blocking",
+    PureKeyword => "pure",
+    GhostKeyword => "ghost",
+    LetKeyword => "let",
+    MutKeyword => "mut",
+    CapKeyword => "cap",
+    ComptimeKeyword => "comptime",
+    MoveKeyword => "move",
+    IfKeyword => "if",
+    ElseKeyword => "else",
+    MatchKeyword => "match",
+    WhileKeyword => "while",
+    ForKeyword => "for",
+    InKeyword => "in",
+    LoopKeyword => "loop",
+    ReturnKeyword => "return",
+    BreakKeyword => "break",
+    ContinueKeyword => "continue",
+    AssertKeyword => "assert",
+    DbgKeyword => "dbg",
+    ExceptKeyword => "except",
+    OrKeyword => "or",
+    TrueKeyword => "true",
+    FalseKeyword => "false",
+    IsKeyword => "is",
+    SelfKeyword => "self",
+    SelfTypeKeyword => "Self",
+    ItKeyword => "it",
+    OldKeyword => "old",
+    SpawnKeyword => "spawn",
+    ScopeKeyword => "scope",
+    AwaitKeyword => "await",
+    SelectKeyword => "select",
+    RaceKeyword => "race",
+    SupervisedKeyword => "supervised",
+    ArenaKeyword => "arena",
+    FrozenKeyword => "frozen",
+    RequiresKeyword => "requires",
+    EnsuresKeyword => "ensures",
+    HoldsKeyword => "holds",
+    InvariantKeyword => "invariant",
+    DecreasesKeyword => "decreases",
+    WhereKeyword => "where",
+    AssumedKeyword => "assumed",
+    ByKeyword => "by",
+    AssumeKeyword => "assume",
+    CalcKeyword => "calc",
+    SimplifyKeyword => "simplify",
+    OnceKeyword => "once",
+    UnfoldKeyword => "unfold",
+    WitnessKeyword => "witness",
+    ArithmeticKeyword => "arithmetic",
+    NonlinearKeyword => "nonlinear",
+    BitsKeyword => "bits",
+    ComputeKeyword => "compute",
+    AutoKeyword => "auto",
+  }
+}
+
+/// The text of a punctuation mark.
+pub fn mark_text(_mark: Mark) -> String {
+  match _mark {
+    EquivalentArrow => "<=>",
+    ImpliesArrow => "==>",
+    ThreeDots => "...",
+    TwoDotsEqual => "..=",
+    TwoDots => "..",
+    PipeArrow => "|>",
+    DoubleStar => "**",
+    DoubleLess => "<<",
+    DoubleGreater => ">>",
+    ColonEqual => ":=",
+    ThinArrow => "->",
+    FatArrow => "=>",
+    DoubleEqual => "==",
+    BangEqual => "!=",
+    LessEqual => "<=",
+    GreaterEqual => ">=",
+    DoubleAmpersand => "&&",
+    DoubleBar => "||",
+    PlusEqual => "+=",
+    MinusEqual => "-=",
+    StarEqual => "*=",
+    SlashEqual => "/=",
+    PercentEqual => "%=",
+    OpenParenthesis => "(",
+    CloseParenthesis => ")",
+    OpenBracket => "[",
+    CloseBracket => "]",
+    OpenBrace => "\{",
+    CloseBrace => "}",
+    Comma => ",",
+    Colon => ":",
+    Dot => ".",
+    Equal => "=",
+    Less => "<",
+    Greater => ">",
+    Plus => "+",
+    Minus => "-",
+    Star => "*",
+    Slash => "/",
+    Percent => "%",
+    Bang => "!",
+    Question => "?",
+    Bar => "|",
+    Ampersand => "&",
+    Caret => "^",
+  }
+}
+
+/// Every keyword, in section 1.3's order.
+pub fn keyword_names() -> []KeywordName {
+  [
+    FnKeyword,
+    TypeKeyword,
+    DistinctKeyword,
+    TraitKeyword,
+    ImplKeyword,
+    TestKeyword,
+    IntegrationKeyword,
+    LawKeyword,
+    LemmaKeyword,
+    ExternKeyword,
+    PubKeyword,
+    UseKeyword,
+    AsKeyword,
+    MockKeyword,
+    DeriveKeyword,
+    WithKeyword,
+    BlockingKeyword,
+    PureKeyword,
+    GhostKeyword,
+    LetKeyword,
+    MutKeyword,
+    CapKeyword,
+    ComptimeKeyword,
+    MoveKeyword,
+    IfKeyword,
+    ElseKeyword,
+    MatchKeyword,
+    WhileKeyword,
+    ForKeyword,
+    InKeyword,
+    LoopKeyword,
+    ReturnKeyword,
+    BreakKeyword,
+    ContinueKeyword,
+    AssertKeyword,
+    DbgKeyword,
+    ExceptKeyword,
+    OrKeyword,
+    TrueKeyword,
+    FalseKeyword,
+    IsKeyword,
+    SelfKeyword,
+    SelfTypeKeyword,
+    ItKeyword,
+    OldKeyword,
+    SpawnKeyword,
+    ScopeKeyword,
+    AwaitKeyword,
+    SelectKeyword,
+    RaceKeyword,
+    SupervisedKeyword,
+    ArenaKeyword,
+    FrozenKeyword,
+    RequiresKeyword,
+    EnsuresKeyword,
+    HoldsKeyword,
+    InvariantKeyword,
+    DecreasesKeyword,
+    WhereKeyword,
+    AssumedKeyword,
+    ByKeyword,
+    AssumeKeyword,
+    CalcKeyword,
+    SimplifyKeyword,
+    OnceKeyword,
+    UnfoldKeyword,
+    WitnessKeyword,
+    ArithmeticKeyword,
+    NonlinearKeyword,
+    BitsKeyword,
+    ComputeKeyword,
+    AutoKeyword,
+  ]
+}
+
+/// Every punctuation mark, the longest first.
+pub fn marks() -> []Mark {
+  [
+    EquivalentArrow,
+    ImpliesArrow,
+    ThreeDots,
+    TwoDotsEqual,
+    TwoDots,
+    PipeArrow,
+    DoubleStar,
+    DoubleLess,
+    DoubleGreater,
+    ColonEqual,
+    ThinArrow,
+    FatArrow,
+    DoubleEqual,
+    BangEqual,
+    LessEqual,
+    GreaterEqual,
+    DoubleAmpersand,
+    DoubleBar,
+    PlusEqual,
+    MinusEqual,
+    StarEqual,
+    SlashEqual,
+    PercentEqual,
+    OpenParenthesis,
+    CloseParenthesis,
+    OpenBracket,
+    CloseBracket,
+    OpenBrace,
+    CloseBrace,
+    Comma,
+    Colon,
+    Dot,
+    Equal,
+    Less,
+    Greater,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Bang,
+    Question,
+    Bar,
+    Ampersand,
+    Caret,
+  ]
+}
+
+/// The keyword whose text this is.
+pub fn keyword_named(_text: String) -> KeywordName? {
+  for keyword in keyword_names() {
+    if keyword_text(keyword) == _text {
+      return keyword
+    }
+  }
+  None
+}
+
+/// The punctuation mark whose text this is.
+pub fn mark_named(_text: String) -> Mark? {
+  for mark in marks() {
+    if mark_text(mark) == _text {
+      return mark
+    }
+  }
+  None
+}
+
+/// A keyword is read back from its text.
+law keyword_text_names_it(keyword: KeywordName)
+  holds keyword_named(keyword_text(keyword)) == Some(keyword)
+
+/// A punctuation mark is read back from its text.
+law mark_text_names_it(mark: Mark)
+  holds mark_named(mark_text(mark)) == Some(mark)

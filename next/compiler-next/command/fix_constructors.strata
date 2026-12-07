@@ -9,6 +9,8 @@ use syntax.token.{
   Newline,
   CommentToken,
   DocCommentToken,
+  mark_text,
+  keyword_text,
 }
 use syntax.lex.lex
 use storage.files.SourceModule
@@ -115,7 +117,7 @@ type Changed = { text: String, calls: Int }
 fn mark_at(tokens: []Token, index: Int) -> String {
   match tokens.get(index) {
     Some(token) => match token.kind {
-      Punctuation(text) => text,
+      Punctuation(mark) => mark_text(mark),
       _ => "",
     },
     None => "",
@@ -135,7 +137,7 @@ fn name_at(tokens: []Token, index: Int) -> String {
 fn word_at(tokens: []Token, index: Int) -> String {
   match tokens.get(index) {
     Some(token) => match token.kind {
-      Keyword(text) => text,
+      Keyword(keyword) => keyword_text(keyword),
       _ => "",
     },
     None => "",

@@ -6,7 +6,15 @@ use std.fs.Files
 use std.process.Process
 use syntax.tree.{Key, Definition, Module, Function, While}
 use syntax.program.{Package, PackageModule}
-use syntax.token.{Token, Keyword, Punctuation, Identifier, Newline}
+use syntax.token.{
+  Token,
+  Keyword,
+  Punctuation,
+  Identifier,
+  Newline,
+  mark_text,
+  keyword_text,
+}
 use syntax.lex.lex
 use print.print_definition
 use print.settings.default_settings
@@ -92,7 +100,7 @@ fn between(text: String, tokens: []Token, from, to: Int) -> String {
 /// A token's punctuation, or the empty text.
 fn mark_of(_token: Token) -> String {
   match _token.kind {
-    Punctuation(mark) => mark,
+    Punctuation(mark) => mark_text(mark),
     _ => "",
   }
 }
@@ -100,7 +108,7 @@ fn mark_of(_token: Token) -> String {
 /// A token's keyword, or the empty text.
 fn word_of_token(_token: Token) -> String {
   match _token.kind {
-    Keyword(word) => word,
+    Keyword(word) => keyword_text(word),
     _ => "",
   }
 }

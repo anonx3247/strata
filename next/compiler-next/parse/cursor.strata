@@ -19,6 +19,25 @@ use syntax.token.{
   Punctuation,
   Newline,
   End,
+  Comma,
+  CloseBrace,
+  CloseBracket,
+  CloseParenthesis,
+  ColonEqual,
+  Equal,
+  FatArrow,
+  MinusEqual,
+  OpenBrace,
+  OpenBracket,
+  OpenParenthesis,
+  PercentEqual,
+  PlusEqual,
+  SlashEqual,
+  StarEqual,
+  Mark,
+  KeywordName,
+  mark_text,
+  keyword_text,
 }
 use syntax.written.{ParseError, WrittenExpression}
 
@@ -93,7 +112,7 @@ pub fn start(_tokens: []Token) -> Parser {
         mut kept.push(token)
         last_is_newline = false
         last_opens_a_line = opens_a_line(token.kind)
-        last_is_comma = token.kind == Punctuation(",")
+        last_is_comma = token.kind == Punctuation(Comma)
       },
     }
     index += 1
@@ -141,7 +160,7 @@ fn only_before_comments(tokens: []Token, index: Int) -> Bool {
 fn opens_a_line(_kind: TokenKind) -> Bool {
   match _kind {
     Newline => true,
-    Punctuation(text) => text == "{" || text == "(" || text == "[",
+    Punctuation(text) => text == OpenBrace || text == OpenParenthesis || text == OpenBracket,
     _ => false,
   }
 }
@@ -197,28 +216,25 @@ pub fn touching(_p: Parser) -> Bool {
   !peek(_p).space_before
 }
 
-/// Moves past the punctuation `text`, which must be the current token.
-pub fn expect_punctuation(mut p: Parser, text_: String) -> Int ! ParseError {
-  if at_punctuation(p, text: text_) {
+/// Moves past the punctuation `mark`, which must be the current token.
+pub fn expect_punctuation(mut p: Parser, mark: Mark) -> Int ! ParseError {
+  if at_punctuation(p, mark) {
     position := here(p)
     advance(mut p)
     position
   } else {
-    unexpected(p, expected: f"`{text_}`")
+    unexpected(p, expected: f"`{mark_text(mark)}`")
   }
 }
 
-/// Whether the current token is the punctuation `text`.
-pub fn at_punctuation(p: Parser, text: String) -> Bool {
-  punctuation_ahead(p, offset: 0, text)
+/// Whether the current token is the punctuation `mark`.
+pub fn at_punctuation(p: Parser, mark: Mark) -> Bool {
+  punctuation_ahead(p, offset: 0, mark)
 }
 
-/// Whether the token `offset` places ahead is the punctuation `text`.
-pub fn punctuation_ahead(p: Parser, offset: Int, text: String) -> Bool {
-  match peek_at(p, offset).kind {
-    Punctuation(found) => found == text,
-    _ => false,
-  }
+/// Whether the token `offset` places ahead is the punctuation `mark`.
+pub fn punctuation_ahead(p: Parser, offset: Int, mark: Mark) -> Bool {
+  peek_at(p, offset).kind == Punctuation(mark)
 }
 
 /// The byte offset of the current token.
@@ -267,7 +283,7 @@ pub fn pass_conflict(mut p: Parser, marker: String) -> () ! ParseError {
 pub fn describe(_kind: TokenKind) -> String {
   match _kind {
     Identifier(name) => f"the name `{name}`",
-    Keyword(word) => f"the keyword `{word}`",
+    Keyword(word) => f"the keyword `{keyword_text(word)}`",
     WildcardToken => "`_`",
     HoleToken(name) => f"the hole `?{name}`",
     ConflictToken(marker) => f"the conflict marker `{marker}`",
@@ -279,34 +295,31 @@ pub fn describe(_kind: TokenKind) -> String {
     ModuleDocToken(_) => "a module doc comment `//!`",
     DocCommentToken(_) => "a doc comment `///`",
     CommentToken(_) => "a comment",
-    Punctuation(text) => f"`{text}`",
+    Punctuation(mark) => f"`{mark_text(mark)}`",
     Newline => "the end of the line",
     End => "the end of the text",
   }
 }
 
-/// Moves past the keyword `text`, which must be the current token.
-pub fn expect_keyword(mut p: Parser, text_: String) -> Int ! ParseError {
-  if at_keyword(p, text: text_) {
+/// Moves past the keyword `keyword`, which must be the current token.
+pub fn expect_keyword(mut p: Parser, keyword: KeywordName) -> Int ! ParseError {
+  if at_keyword(p, keyword) {
     position := here(p)
     advance(mut p)
     position
   } else {
-    unexpected(p, expected: f"`{text_}`")
+    unexpected(p, expected: f"`{keyword_text(keyword)}`")
   }
 }
 
-/// Whether the current token is the keyword `text`.
-pub fn at_keyword(p: Parser, text: String) -> Bool {
-  keyword_ahead(p, offset: 0, text)
+/// Whether the current token is the keyword `keyword`.
+pub fn at_keyword(p: Parser, keyword: KeywordName) -> Bool {
+  keyword_ahead(p, offset: 0, keyword)
 }
 
-/// Whether the token `offset` places ahead is the keyword `text`.
-pub fn keyword_ahead(p: Parser, offset: Int, text: String) -> Bool {
-  match peek_at(p, offset).kind {
-    Keyword(found) => found == text,
-    _ => false,
-  }
+/// Whether the token `offset` places ahead is the keyword `keyword`.
+pub fn keyword_ahead(p: Parser, offset: Int, keyword: KeywordName) -> Bool {
+  peek_at(p, offset).kind == Keyword(keyword)
 }
 
 /// Moves past an identifier and gives its name; `what` says what it names.
@@ -318,16 +331,16 @@ pub fn expect_identifier(mut p: Parser, what: String) -> String ! ParseError {
     },
     Keyword(word) => ParseError {
       position: here(p),
-      message: f"expected {what}, found the keyword `{word}`: a keyword is never a name, so this takes another one",
+      message: f"expected {what}, found the keyword `{keyword_text(word)}`: a keyword is never a name, so this takes another one",
     },
     _ => unexpected(p, expected: what),
   }
 }
 
-/// Moves past the punctuation `text` when it is the current token, and says
+/// Moves past the punctuation `mark` when it is the current token, and says
 /// whether it was.
-pub fn accept_punctuation(mut p: Parser, text: String) -> Bool {
-  if at_punctuation(p, text) {
+pub fn accept_punctuation(mut p: Parser, mark: Mark) -> Bool {
+  if at_punctuation(p, mark) {
     advance(mut p)
     true
   } else {
@@ -335,10 +348,10 @@ pub fn accept_punctuation(mut p: Parser, text: String) -> Bool {
   }
 }
 
-/// Moves past the keyword `text` when it is the current token, and says
+/// Moves past the keyword `keyword` when it is the current token, and says
 /// whether it was.
-pub fn accept_keyword(mut p: Parser, text: String) -> Bool {
-  if at_keyword(p, text) {
+pub fn accept_keyword(mut p: Parser, keyword: KeywordName) -> Bool {
+  if at_keyword(p, keyword) {
     advance(mut p)
     true
   } else {
@@ -367,9 +380,9 @@ pub fn matching_close(p: Parser, open: Int) -> Int {
       position: 0,
       space_before: true,
     }).kind {
-      Punctuation(text) => if text == "(" || text == "[" || text == "{" {
+      Punctuation(text) => if text == OpenParenthesis || text == OpenBracket || text == OpenBrace {
         depth += 1
-      } else if text == ")" || text == "]" || text == "}" {
+      } else if text == CloseParenthesis || text == CloseBracket || text == CloseBrace {
         depth -= 1
         if depth <= 0 {
           return index
@@ -467,19 +480,19 @@ pub fn first_item(p: Parser, open: Int) -> FirstItem {
       position: 0,
       space_before: true,
     }).kind {
-      Punctuation(text) => if text == "(" || text == "[" || text == "{" {
+      Punctuation(text) => if text == OpenParenthesis || text == OpenBracket || text == OpenBrace {
         depth += 1
-      } else if text == ")" || text == "]" || text == "}" {
+      } else if text == CloseParenthesis || text == CloseBracket || text == CloseBrace {
         if depth == 0 {
           return FirstItem { arrow, assigns, newline: false }
         }
         depth -= 1
       } else if depth == 0 {
-        if text == "," {
+        if text == Comma {
           return FirstItem { arrow, assigns, newline: false }
-        } else if text == "=>" {
+        } else if text == FatArrow {
           arrow = true
-        } else if text == "=" || text == ":=" {
+        } else if text == Equal || text == ColonEqual {
           assigns = true
         }
       },
@@ -504,21 +517,21 @@ pub fn statement_operator(_p: Parser) -> String {
       position: 0,
       space_before: true,
     }).kind {
-      Punctuation(text) => if text == "(" || text == "[" || text == "{" {
+      Punctuation(text) => if text == OpenParenthesis || text == OpenBracket || text == OpenBrace {
         depth += 1
-      } else if text == ")" || text == "]" || text == "}" {
+      } else if text == CloseParenthesis || text == CloseBracket || text == CloseBrace {
         if depth == 0 {
           return ""
         }
         depth -= 1
       } else if depth == 0
-        && (text == ":="
-          || text == "="
-          || text == "+="
-          || text == "-="
-          || text == "*="
-          || text == "/="
-          || text == "%=") {
+        && (text == ColonEqual
+          || text == Equal
+          || text == PlusEqual
+          || text == MinusEqual
+          || text == StarEqual
+          || text == SlashEqual
+          || text == PercentEqual) {
         return text
       },
       Newline => if depth == 0 {

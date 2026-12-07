@@ -8,6 +8,8 @@ use syntax.token.{
   End,
   DocCommentToken,
   CommentToken,
+  mark_text,
+  keyword_text,
 }
 use syntax.tree.Small
 use syntax.lex.lex
@@ -141,14 +143,14 @@ fn both(first, second: Bounds) -> Bounds {
 
 fn mark_of(_token: Token) -> String {
   match _token.kind {
-    Punctuation(mark) => mark,
+    Punctuation(mark) => mark_text(mark),
     _ => "",
   }
 }
 
 fn word_of(_token: Token) -> String {
   match _token.kind {
-    Keyword(written) => written,
+    Keyword(written) => keyword_text(written),
     _ => "",
   }
 }

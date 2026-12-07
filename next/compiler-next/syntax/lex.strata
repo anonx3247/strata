@@ -24,6 +24,39 @@ use syntax.token.{
   RawStringToken,
   StringToken,
   WildcardToken,
+  BangEqual,
+  CloseBrace,
+  CloseParenthesis,
+  DbgKeyword,
+  DeriveKeyword,
+  Dot,
+  DoubleStar,
+  EquivalentArrow,
+  FnKeyword,
+  ForKeyword,
+  ImpliesArrow,
+  OpenBrace,
+  OpenParenthesis,
+  OrKeyword,
+  PipeArrow,
+  Plus,
+  Question,
+  SelfKeyword,
+  SelfTypeKeyword,
+  ThreeDots,
+  TwoDots,
+  TwoDotsEqual,
+  CloseBracket,
+  Comma,
+  Minus,
+  OpenBracket,
+  Mark,
+  KeywordName,
+  mark_text,
+  keyword_text,
+  mark_named,
+  keyword_named,
+  keyword_names,
 }
 use syntax.tree.{LiteralNumber, Large, Small}
 
@@ -290,20 +323,20 @@ fn scan(bytes: []Int, start: Int where it >= 0, opening: Int) -> Scan ! LexError
     } else {
       module_doc_allowed = false
     }
-    if kind == Punctuation("{") {
+    if kind == Punctuation(OpenBrace) {
       if opening >= 0 && position == opening + 1 {
         return LexError { position: opening, message: "`{{` in an f-string" }
       }
       depth += 1
     }
-    if kind == Punctuation("}") {
+    if kind == Punctuation(CloseBrace) {
       depth -= 1
     }
     mut tokens.push(Token { kind, position, space_before: space })
     mut starts.push(position)
     mut ends.push(end)
     space = is_comment(kind)
-    after_dot = kind == Punctuation(".")
+    after_dot = kind == Punctuation(Dot)
     position = end
   }
   if opening >= 0 {
@@ -538,12 +571,12 @@ fn read_token(bytes: []Int, position: Int, after_dot: Bool) -> Read ! LexError {
       return Read { kind: HoleToken(name), end }
     }
   }
-  punctuation := punctuation_at(bytes, position)
-  if punctuation != "" {
-    return Read {
-      kind: Punctuation(punctuation),
-      end: position + punctuation.byte_len(),
-    }
+  match punctuation_at(bytes, position) {
+    Some(mark) => return Read {
+      kind: Punctuation(mark),
+      end: position + mark_text(mark).byte_len(),
+    },
+    None => (),
   }
   _ := read_character(bytes, position)!
   LexError {
@@ -669,93 +702,16 @@ fn word_kind(_text: String) -> TokenKind
     ==> it == Identifier(_text) && !is_keyword(_text) {
   if _text == "_" {
     WildcardToken
-  } else if is_keyword(_text) {
-    Keyword(_text)
   } else {
-    Identifier(_text)
+    match keyword_named(_text) {
+      Some(keyword) => Keyword(keyword),
+      None => Identifier(_text),
+    }
   }
 }
 
 pub fn is_keyword(_text: String) -> Bool {
-  keywords().contains(_text)
-}
-
-/// The keywords of section 1.3.
-pub fn keywords() -> []String {
-  [
-    "fn",
-    "type",
-    "distinct",
-    "trait",
-    "impl",
-    "test",
-    "integration",
-    "law",
-    "lemma",
-    "extern",
-    "pub",
-    "use",
-    "as",
-    "mock",
-    "derive",
-    "with",
-    "blocking",
-    "pure",
-    "ghost",
-    "let",
-    "mut",
-    "cap",
-    "comptime",
-    "move",
-    "if",
-    "else",
-    "match",
-    "while",
-    "for",
-    "in",
-    "loop",
-    "return",
-    "break",
-    "continue",
-    "assert",
-    "dbg",
-    "except",
-    "or",
-    "true",
-    "false",
-    "is",
-    "self",
-    "Self",
-    "it",
-    "old",
-    "spawn",
-    "scope",
-    "await",
-    "select",
-    "race",
-    "supervised",
-    "arena",
-    "frozen",
-    "requires",
-    "ensures",
-    "holds",
-    "invariant",
-    "decreases",
-    "where",
-    "assumed",
-    "by",
-    "assume",
-    "calc",
-    "simplify",
-    "once",
-    "unfold",
-    "witness",
-    "arithmetic",
-    "nonlinear",
-    "bits",
-    "compute",
-    "auto",
-  ]
+  keyword_named(_text) is Some(_)
 }
 
 /// The text of the ASCII bytes from `start` to `end`.
@@ -1010,75 +966,17 @@ fn read_comment(bytes: []Int, start: Int) -> Read ! LexError {
 }
 
 /// The longest punctuation that starts at a position; empty when none does.
-fn punctuation_at(bytes: []Int, position: Int) -> String {
-  three := ascii_text(bytes, start: position, end: position + 3)
-  if punctuation_of_three().contains(three) {
-    return three
+fn punctuation_at(bytes: []Int, position: Int) -> Mark? {
+  for length in [3, 2, 1] {
+    text := ascii_text(bytes, start: position, end: position + length)
+    if text.byte_len() == length {
+      match mark_named(text) {
+        Some(mark) => return mark,
+        None => (),
+      }
+    }
   }
-  two := ascii_text(bytes, start: position, end: position + 2)
-  if punctuation_of_two().contains(two) {
-    return two
-  }
-  one := ascii_text(bytes, start: position, end: position + 1)
-  if punctuation_of_one().contains(one) {
-    return one
-  }
-  ""
-}
-
-fn punctuation_of_three() -> []String {
-  ["<=>", "==>", "...", "..="]
-}
-
-fn punctuation_of_two() -> []String {
-  [
-    "..",
-    "|>",
-    "**",
-    "<<",
-    ">>",
-    ":=",
-    "->",
-    "=>",
-    "==",
-    "!=",
-    "<=",
-    ">=",
-    "&&",
-    "||",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "%=",
-  ]
-}
-
-fn punctuation_of_one() -> []String {
-  [
-    "(",
-    ")",
-    "[",
-    "]",
-    "{",
-    "}",
-    ",",
-    ":",
-    ".",
-    "=",
-    "<",
-    ">",
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "!",
-    "?",
-    "|",
-    "&",
-    "^",
-  ]
+  None
 }
 
 /// Whether a token is a comment of any of the three kinds.
@@ -1111,7 +1009,7 @@ fn keep_marked(tokens: []Token, keeps: []Bool) -> []Token {
 fn layout_keeps(_tokens: []Token) -> []Bool
   ensures it.len() == _tokens.len() {
   mut keeps: []Bool = []
-  mut brackets: []String = []
+  mut brackets: []Mark = []
   mut previous := -1
   mut index := 0
   while index < _tokens.len()
@@ -1119,14 +1017,10 @@ fn layout_keeps(_tokens: []Token) -> []Bool
     invariant keeps.len() == index {
     match _tokens[index].kind {
       Newline => {
-        innermost := if brackets.len() > 0 {
-          brackets[brackets.len() - 1]
-        } else {
-          ""
-        }
+        innermost := brackets.get(brackets.len() - 1)
         next := next_significant(tokens: _tokens, index)
-        dropped := innermost == "("
-          || innermost == "["
+        dropped := innermost == Some(OpenParenthesis)
+          || innermost == Some(OpenBracket)
           || previous >= 0
             && previous < _tokens.len()
             && continues_after(tokens: _tokens, index: previous)
@@ -1136,11 +1030,11 @@ fn layout_keeps(_tokens: []Token) -> []Bool
         mut keeps.push(!dropped || before_comment)
       },
       CommentToken(_) => mut keeps.push(true),
-      Punctuation(text) => {
-        if text == "(" || text == "[" || text == "{" {
-          mut brackets.push(text)
+      Punctuation(mark) => {
+        if mark == OpenParenthesis || mark == OpenBracket || mark == OpenBrace {
+          mut brackets.push(mark)
         }
-        if (text == ")" || text == "]" || text == "}") && brackets.len() > 0 {
+        if (mark == CloseParenthesis || mark == CloseBracket || mark == CloseBrace) && brackets.len() > 0 {
           brackets = brackets[0..brackets.len() - 1]
         }
         previous = index
@@ -1176,50 +1070,50 @@ fn next_significant(tokens: []Token, index: Int where it >= -1) -> Int
 fn continues_after(tokens: []Token, index: Int where 0 <= it) -> Bool
   requires index < tokens.len() {
   match tokens[index].kind {
-    Punctuation(text) => text == "{"
-      || text == ","
-      || is_continuing_operator(text),
-    Keyword(text) => text == "for" && ends_derive_line(tokens, index),
+    Punctuation(mark) => mark == OpenBrace
+      || mark == Comma
+      || is_continuing_operator(mark),
+    Keyword(keyword) => keyword == ForKeyword && ends_derive_line(tokens, index),
     _ => false,
   }
 }
 
 /// The operators that continue a line across a newline (section 1.10).
-fn is_continuing_operator(_text: String) -> Bool {
+fn is_continuing_operator(_mark: Mark) -> Bool {
   [
-    "<=>",
-    "==>",
-    "|>",
-    "**",
-    "<<",
-    ">>",
-    ":=",
-    "->",
-    "=>",
-    "==",
-    "!=",
-    "<=",
-    ">=",
-    "&&",
-    "||",
-    "+=",
-    "-=",
-    "*=",
-    "/=",
-    "%=",
-    ":",
-    "=",
-    "<",
-    ">",
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "|",
-    "&",
-    "^",
-  ].contains(_text)
+    EquivalentArrow,
+    ImpliesArrow,
+    PipeArrow,
+    DoubleStar,
+    DoubleLess,
+    DoubleGreater,
+    ColonEqual,
+    ThinArrow,
+    FatArrow,
+    DoubleEqual,
+    BangEqual,
+    LessEqual,
+    GreaterEqual,
+    DoubleAmpersand,
+    DoubleBar,
+    PlusEqual,
+    MinusEqual,
+    StarEqual,
+    SlashEqual,
+    PercentEqual,
+    Colon,
+    Equal,
+    Less,
+    Greater,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Bar,
+    Ampersand,
+    Caret,
+  ].contains(_mark)
 }
 
 /// Whether the line that ends with the `for` at `index` holds a `derive`
@@ -1233,7 +1127,7 @@ fn ends_derive_line(tokens: []Token, index: Int) -> Bool
     if kind is Newline {
       return false
     }
-    if kind == Keyword("derive") {
+    if kind == Keyword(DeriveKeyword) {
       return true
     }
   }
@@ -1243,32 +1137,32 @@ fn ends_derive_line(tokens: []Token, index: Int) -> Bool
 /// Whether a newline before a token of this kind is dropped (rule 3).
 fn continues_before(_kind: TokenKind) -> Bool {
   match _kind {
-    Punctuation(text) => text == "}"
-      || text == ")"
-      || text == "]"
-      || text == "."
-      || text != "-" && is_continuing_operator(text),
-    Keyword(text) => is_continuing_keyword(text),
+    Punctuation(mark) => mark == CloseBrace
+      || mark == CloseParenthesis
+      || mark == CloseBracket
+      || mark == Dot
+      || mark != Minus && is_continuing_operator(mark),
+    Keyword(keyword) => is_continuing_keyword(keyword),
     _ => false,
   }
 }
 
 /// The keywords that continue the line before them (section 1.10).
-fn is_continuing_keyword(_text: String) -> Bool {
+fn is_continuing_keyword(_keyword: KeywordName) -> Bool {
   [
-    "else",
-    "or",
-    "except",
-    "with",
-    "where",
-    "requires",
-    "ensures",
-    "holds",
-    "decreases",
-    "invariant",
-    "by",
-    "as",
-  ].contains(_text)
+    ElseKeyword,
+    OrKeyword,
+    ExceptKeyword,
+    WithKeyword,
+    WhereKeyword,
+    RequiresKeyword,
+    EnsuresKeyword,
+    HoldsKeyword,
+    DecreasesKeyword,
+    InvariantKeyword,
+    ByKeyword,
+    AsKeyword,
+  ].contains(_keyword)
 }
 
 /// The bytes of a text.
@@ -1336,7 +1230,7 @@ fn reads_as_fraction(tokens: []Token, index: Int) -> Bool {
   if index < 1 || index + 1 >= tokens.len() {
     return false
   }
-  if tokens[index].kind != Punctuation(".") {
+  if tokens[index].kind != Punctuation(Dot) {
     return false
   }
   if !(tokens[index - 1].kind is IntegerToken(_)) {
@@ -1349,7 +1243,7 @@ fn reads_as_fraction(tokens: []Token, index: Int) -> Bool {
   if tokens[index + 1].space_before {
     return false
   }
-  !(index >= 2 && tokens[index - 2].kind == Punctuation("."))
+  !(index >= 2 && tokens[index - 2].kind == Punctuation(Dot))
 }
 
 /// Whether two tokens written with nothing between them would read as
@@ -1383,7 +1277,7 @@ fn would_join(
     }
     if kind is Punctuation(_)
       && punctuation_at(bytes: text_bytes(previous_text + text), position: 0)
-        != previous_text {
+        != mark_named(previous_text) {
       return true
     }
   }
@@ -1426,7 +1320,7 @@ fn render_tokens(tokens: []Token, leading: Bool) -> String {
       other => render_plain(other),
     }
     if index == 0 {
-      if leading && (token.space_before || token.kind == Punctuation("{")) {
+      if leading && (token.space_before || token.kind == Punctuation(OpenBrace)) {
         text += " "
       }
     } else if is_comment(previous) {
@@ -1511,7 +1405,7 @@ fn hexadecimal(_code: Int) -> String {
 fn render_plain(_kind: TokenKind) -> String {
   match _kind {
     Identifier(name) => name,
-    Keyword(name) => name,
+    Keyword(keyword) => keyword_text(keyword),
     WildcardToken => "_",
     HoleToken(name) => "?" + name,
     ConflictToken(marker) => marker,
@@ -1523,7 +1417,7 @@ fn render_plain(_kind: TokenKind) -> String {
     ModuleDocToken(text) => render_comment(marker: "//!", text),
     DocCommentToken(text) => render_comment(marker: "///", text),
     CommentToken(text) => render_comment(marker: "//", text),
-    Punctuation(text) => text,
+    Punctuation(mark) => mark_text(mark),
     Newline => "\n",
     End => "",
   }
@@ -2014,24 +1908,24 @@ test the_laws_of_section_1_11_hold_over_short_texts {
 /// punctuation is read by longest match
 test punctuation_is_read_by_longest_match {
   assert kinds_of("a!=b")
-    == [Identifier("a"), Punctuation("!="), Identifier("b"), End]
+    == [Identifier("a"), Punctuation(BangEqual), Identifier("b"), End]
   assert kinds_of("x..=y")
-    == [Identifier("x"), Punctuation("..="), Identifier("y"), End]
+    == [Identifier("x"), Punctuation(TwoDotsEqual), Identifier("y"), End]
   assert kinds_of("x**2")
-    == [Identifier("x"), Punctuation("**"), IntegerToken(Small(2)), End]
+    == [Identifier("x"), Punctuation(DoubleStar), IntegerToken(Small(2)), End]
   assert kinds_of("a<=>b==>c...d")
     == [
       Identifier("a"),
-      Punctuation("<=>"),
+      Punctuation(EquivalentArrow),
       Identifier("b"),
-      Punctuation("==>"),
+      Punctuation(ImpliesArrow),
       Identifier("c"),
-      Punctuation("..."),
+      Punctuation(ThreeDots),
       Identifier("d"),
       End,
     ]
   assert kinds_of("a|>f")
-    == [Identifier("a"), Punctuation("|>"), Identifier("f"), End]
+    == [Identifier("a"), Punctuation(PipeArrow), Identifier("f"), End]
 }
 
 /// words are identifiers, keywords, the wildcard or holes
@@ -2047,11 +1941,11 @@ test words_are_identifiers_keywords_the_wildcard_or_holes {
     ]
   assert kinds_of("fn Self self debug dbg")
     == [
-      Keyword("fn"),
-      Keyword("Self"),
-      Keyword("self"),
+      Keyword(FnKeyword),
+      Keyword(SelfTypeKeyword),
+      Keyword(SelfKeyword),
       Identifier("debug"),
-      Keyword("dbg"),
+      Keyword(DbgKeyword),
       End,
     ]
   assert kinds_of("?body ?conflict_1 x?")
@@ -2059,13 +1953,13 @@ test words_are_identifiers_keywords_the_wildcard_or_holes {
       HoleToken("body"),
       HoleToken("conflict_1"),
       Identifier("x"),
-      Punctuation("?"),
+      Punctuation(Question),
       End,
     ]
   assert kinds_of("x ?or y")
-    == [Identifier("x"), Punctuation("?"), Keyword("or"), Identifier("y"), End]
-  assert kinds_of("for\"x\"") == [Keyword("for"), StringToken("x"), End]
-  assert keywords().len() == 72
+    == [Identifier("x"), Punctuation(Question), Keyword(OrKeyword), Identifier("y"), End]
+  assert kinds_of("for\"x\"") == [Keyword(ForKeyword), StringToken("x"), End]
+  assert keyword_names().len() == 72
 }
 
 /// number literals have their values
@@ -2103,16 +1997,16 @@ test number_literals_have_their_values {
   assert kinds_of("pair.0.1")
     == [
       Identifier("pair"),
-      Punctuation("."),
+      Punctuation(Dot),
       IntegerToken(Small(0)),
-      Punctuation("."),
+      Punctuation(Dot),
       IntegerToken(Small(1)),
       End,
     ]
   assert kinds_of("1..n")
-    == [IntegerToken(Small(1)), Punctuation(".."), Identifier("n"), End]
+    == [IntegerToken(Small(1)), Punctuation(TwoDots), Identifier("n"), End]
   assert kinds_of("1.x")
-    == [IntegerToken(Small(1)), Punctuation("."), Identifier("x"), End]
+    == [IntegerToken(Small(1)), Punctuation(Dot), Identifier("x"), End]
 }
 
 /// string literals have their values
@@ -2135,9 +2029,9 @@ test an_f_string_is_its_texts_and_the_tokens_of_its_interpolations {
   name := Token { kind: Identifier("name"), position: 0, space_before: false }
   call := [
     Token { kind: Identifier("len"), position: 0, space_before: false },
-    Token { kind: Punctuation("("), position: 0, space_before: false },
+    Token { kind: Punctuation(OpenParenthesis), position: 0, space_before: false },
     Token { kind: Identifier("xs"), position: 0, space_before: false },
-    Token { kind: Punctuation(")"), position: 0, space_before: false },
+    Token { kind: Punctuation(CloseParenthesis), position: 0, space_before: false },
   ]
   expected := [
     Token {
@@ -2226,7 +2120,7 @@ test newlines_are_dropped_by_the_rules_of_section_1_10 {
   assert kinds_of("a + // why\n  b")
     == [
       Identifier("a"),
-      Punctuation("+"),
+      Punctuation(Plus),
       CommentToken("why"),
       Identifier("b"),
       End,
@@ -2256,7 +2150,7 @@ test render_writes_each_token_in_its_canonical_form {
 test render_parts_an_integer_from_a_fraction_it_never_had {
   tokens := lex("0x1.5") except []
   assert kinds_of("0x1.5")
-    == [IntegerToken(Small(1)), Punctuation("."), IntegerToken(Small(5)), End]
+    == [IntegerToken(Small(1)), Punctuation(Dot), IntegerToken(Small(5)), End]
   assert forces_some_space(tokens)
   assert render(tokens) == "1 .5"
 }
