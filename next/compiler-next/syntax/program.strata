@@ -43,3 +43,36 @@ pub fn module_place(_parts: []String) -> ModulePlace {
     None => ModulePlace { path: [], folder: [] },
   }
 }
+
+/// A problem as a command reports it: at a line and a column of a file (each counted from 1), or with no place.
+pub type Report =
+  | Located {
+    pub file: String,
+    pub line: Int,
+    pub column: Int,
+    pub message: String,
+  }
+  | Unplaced { pub message: String }
+
+impl Display for Report {
+  /// `file:line:column: message`, or the message alone.
+  fn text(self) -> String {
+    match self {
+      Located { file, line, column, message } => f"{file}:{line}:{column}: {message}",
+      Unplaced { message } => message,
+    }
+  }
+}
+
+/// A problem reported after its module's path, `a.b: message`, for when its module's text is not at hand.
+pub fn without_place(_problem: Problem) -> Report {
+  mut path := ""
+  for part in _problem.module.path {
+    path = if path == "" {
+      part
+    } else {
+      path + "." + part
+    }
+  }
+  Unplaced { message: path + ": " + _problem.message }
+}

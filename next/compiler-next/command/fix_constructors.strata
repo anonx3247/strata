@@ -1,5 +1,6 @@
 //! `fix` for the functions `check` refuses because they only build a value from their parameters (SPEC.md 6.4): each call in the package becomes the literal the function's body is, and the function is taken out. It works on the text, by its tokens; the reprint that follows writes the canonical form. A call from another package, a call written `module.name(…)` and a use of the function as a value are left for `check` to name.
 
+use syntax.program.{Report, Located, Unplaced}
 use std.fs.Files
 use syntax.token.{
   Token,
@@ -36,20 +37,24 @@ type Splice = { from: Int, to: Int, text: String }
 
 /// Rewrites the package's files for each function the messages refuse, and gives a line for each function taken out.
 pub fn fix(
-  messages: []String,
+  messages: []Report,
   folder: String,
   name: String?,
   cap disk: Files,
 ) -> []String {
   mut texts := package_texts(folder, name, cap disk) except { return [] }
   mut lines: []String = []
-  for message in messages {
-    if !message.contains(refusal()) {
+  for report in messages {
+    placed := match report {
+      Located { file, line, column, message } => (file, message),
+      Unplaced { message } => continue,
+    }
+    if !placed.1.contains(refusal()) {
       continue
     }
     mut at_home := -1
     for index in 0..texts.len() {
-      if message.starts_with(texts[index].file + ":") {
+      if texts[index].file == placed.0 {
         at_home = index
       }
     }
@@ -57,8 +62,7 @@ pub fn fix(
       continue
     }
     own := texts[at_home]
-    rest := message.slice(from: own.file.byte_len() + 1, to: message.byte_len())
-    named := rest.split("`").get(1) or ""
+    named := placed.1.split("`").get(1) or ""
     tokens := lex(own.text) except continue
     found := constructor_in(text: own.text, tokens, name: named) or continue
     home := join(parts: own.path.path, separator: ".")

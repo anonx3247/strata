@@ -8,7 +8,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use syntax.tree.ModulePath
-use syntax.program.Package
+use syntax.program.{Package, Report, Located, Unplaced}
 use storage.store.{
   FileText,
   BodyUse,
@@ -22,7 +22,7 @@ use storage.store.{
   lock_package,
   unlock_package,
 }
-use command.line.{Options, load_around, failed, mistaken}
+use command.line.{Options, load_around, mistaken, report_problems}
 use package.current.load_current
 use command.edit_module.edit_module
 use package.planning.{Change, Planned, plan, dotted, is_changed}
@@ -37,7 +37,7 @@ pub fn edit(
   dependencies: []Package,
   seed: String,
   cap disk: Files,
-) -> Planned ! []String {
+) -> Planned ! []Report {
   edit_once(
     folder,
     name,
@@ -62,9 +62,9 @@ pub fn edit_under_lock(
   removing_text: Bool,
   cap disk: Files,
   cap process: Process,
-) -> Planned ! []String {
+) -> Planned ! []Report {
   lock := lock_package(folder, cap disk, cap process) except problem {
-    return Err([problem])
+    return Err([Unplaced { message: problem }])
   }
   done := edit_once(
     folder,
@@ -90,7 +90,7 @@ fn edit_once(
   seed: String,
   removing_text: Bool,
   cap disk: Files,
-) -> Planned ! []String {
+) -> Planned ! []Report {
   if changes.len() == 1 && !removing_text {
     match changes.get(0) {
       Some(change) => match edit_module(
@@ -129,7 +129,7 @@ fn edit_once(
     }
   }
   write_texts(folder, texts, removed, cap disk) except problem {
-    return Err([problem])
+    return Err([Unplaced { message: problem }])
   }
   for stored in planned.modules {
     mut text := ""
@@ -149,7 +149,7 @@ fn edit_once(
       stored,
       digest: digest_of(text),
       cap disk,
-    ) except problem { return Err([problem]) }
+    ) except problem { return Err([Unplaced { message: problem }]) }
   }
   mut uses: []BodyUse = []
   for file in files.stored {
@@ -161,7 +161,7 @@ fn edit_once(
     uses += body_uses_of(stored)
   }
   write_body_uses(folder, uses, cap disk) except problem {
-    return Err([problem])
+    return Err([Unplaced { message: problem }])
   }
   planned
 }
@@ -206,57 +206,36 @@ pub fn json_list(_texts: []String) -> String {
 
 /// Prints problems: each on standard error, or with `--json` as one object
 /// on standard output, with its file, line and column when it has them.
-pub fn say_problems(messages: []String, json: Bool, cap console: Console) {
+pub fn say_problems(messages: []Report, json: Bool, cap console: Console) {
   for message in messages {
     if json {
       console.print(json_problem(message))
     } else {
-      console.print_error(message)
+      console.print_error(message.text())
     }
   }
 }
 
-/// A problem written `file:line:column: message` as a JSON object of those
-/// four; any other as its message alone.
-pub fn json_problem(_message: String) -> String {
-  parts := _message.split(":")
-  if parts.len() >= 4 && is_number(parts[1]) && is_number(parts[2]) {
-    start := parts[0].byte_len() + parts[1].byte_len() + parts[2].byte_len() + 3
-    rest := _message.slice(from: start, to: _message.byte_len())
-    text := if rest.starts_with(" ") {
-      rest.slice(from: 1, to: rest.byte_len())
-    } else {
-      rest
-    }
-    return "{\"file\": "
-      + json_text(parts[0])
+/// A problem as a JSON object: its file, line, column and message, or its message alone.
+pub fn json_problem(_report: Report) -> String {
+  match _report {
+    Located { file, line, column, message } => "{\"file\": "
+      + json_text(file)
       + ", \"line\": "
-      + parts[1]
+      + line.text()
       + ", \"column\": "
-      + parts[2]
+      + column.text()
       + ", \"message\": "
-      + json_text(text)
-      + "}"
+      + json_text(message)
+      + "}",
+    Unplaced { message } => "{\"message\": " + json_text(message) + "}",
   }
-  "{\"message\": " + json_text(_message) + "}"
-}
-
-fn is_number(_text: String) -> Bool {
-  mut index := 0
-  while index < _text.byte_len() {
-    byte := Int(_text.byte_at(index))
-    if byte < 48 || byte > 57 {
-      return false
-    }
-    index += 1
-  }
-  _text.byte_len() > 0
 }
 
 /// Says what an edit wrote, or why it was refused; the exit code.
 pub fn report(
   folder: String,
-  result: Planned ! []String,
+  result: Planned ! []Report,
   json: Bool,
   cap console: Console,
   cap disk: Files,
@@ -400,7 +379,7 @@ pub fn command(
     )
   }
   around := load_around(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   run_edit(
     folder: options.folder,
