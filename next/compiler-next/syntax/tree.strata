@@ -146,7 +146,7 @@ pub type ExpressionForm =
   | It
   // `self` where no parameter declares it: in a trait's own `ensures` and in an impl's ghost value
   | SelfValue
-  | Mock { pub mocked: Expression, pub behaviour: MockBehaviour }
+  | Mock { pub mocked: Expression }
   | Old { pub value: Expression }
   | Comptime { pub value: Expression }
   | RecordType { pub fields: []Field, pub open: Bool }
@@ -266,11 +266,6 @@ pub type RaceArm = {
   pub binding: Pattern?,
   pub body: Expression,
 }
-
-pub type MockBehaviour =
-  | DoesNothing
-  | Ghost
-  | Generated
 
 pub type Field = {
   pub id: Id,

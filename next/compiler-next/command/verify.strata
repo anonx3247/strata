@@ -903,7 +903,7 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   loaded := command_line.load(options, cap disk, cap process) except messages {
-    return command_line.failed(messages, cap console)
+    return command_line.report_problems(problems: messages, cap console)
   }
   verify_packages(
     packages: loaded.packages,

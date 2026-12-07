@@ -5,13 +5,13 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use syntax.tree.{Key, Definition, Module, Function, While}
-use syntax.program.{Package, PackageModule}
+use syntax.program.{Package, PackageModule, Report, Located, Unplaced}
 use syntax.token.{Token, Keyword, Punctuation, Identifier, Newline}
 use syntax.lex.lex
 use print.print_definition
 use print.settings.default_settings
 use syntax.walk.{Node, StatementNode, ExpressionNode, children, size}
-use command.line.{Options, load_around, failed}
+use command.line.{Options, load_around, failed, report_problems}
 use package.planning.{Change, plan}
 use command.edit.{edit_under_lock, seed_of}
 use storage.store.PackageFiles
@@ -449,22 +449,16 @@ fn with_clauses(
   (made, written)
 }
 
-/// The line a refusal names in the text given, `<input>:LINE:COLUMN: …`; 0 for any other message.
-fn refused_line(_message: String) -> Int {
-  if !_message.starts_with("<input>:") {
-    return 0
+/// The line a refusal names in the text given (`<input>`); 0 for any other.
+fn refused_line(_report: Report) -> Int {
+  match _report {
+    Located { file, line, column, message } => if file == "<input>" {
+      line
+    } else {
+      0
+    },
+    Unplaced { message } => 0,
   }
-  mut value := 0
-  mut at := 8
-  while at < _message.byte_len() {
-    byte := Int(_message.byte_at(at))
-    if byte < 48 || byte > 57 {
-      return value
-    }
-    value = value * 10 + byte - 48
-    at += 1
-  }
-  value
 }
 
 /// The nodes of each loop's `invariant` clauses under a node whose first node is `start`, the loops in the order written.
@@ -637,7 +631,7 @@ fn search(
           mut fewer.push(left)
           number += 1
         }
-        refusal = messages.get(0) or ""
+        refusal = (messages.get(0) or Unplaced { message: "" }).text()
         if dropped == 0 {
           tries = 4
         }
@@ -806,14 +800,14 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   around := load_around(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   loaded := load_package(
     folder: options.folder,
     name: around.name,
     dependencies: around.packages,
     cap disk,
-  ) except messages { return failed(messages, cap console) }
+  ) except messages { return report_problems(problems: messages, cap console) }
   solver_path := find_solver([], cap disk, cap process) except problem {
     return failed(messages: ["next fix: " + problem], cap console)
   }
@@ -920,7 +914,11 @@ pub fn command(
         ) {
           Ok(_) => (),
           Err(messages) => {
-            refused = Some(messages.get(0) or "the edit was refused")
+            refused = Some(
+              (messages.get(0) or Unplaced {
+                message: "the edit was refused",
+              }).text(),
+            )
           },
         }
       }
