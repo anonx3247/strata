@@ -758,7 +758,7 @@ fn tried(
   candidates: []Int,
   cap process: Process,
 ) -> (Int, []Int) {
-  walk.skipped = skipped
+  mut walk.skipped = skipped
   mut proven := 0
   mut failing: []Int = []
   for placed in functions {

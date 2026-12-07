@@ -199,7 +199,7 @@ fn read_unsigned(mut _reader: Reader) -> Int ! CacheError {
       return CutShort { at: _reader.at }
     }
     byte := _reader.bytes[_reader.at]
-    _reader.at += 1
+    mut _reader.at += 1
     if byte < 0 || byte > 255 {
       return NotCanonical { at: start }
     }
@@ -287,7 +287,7 @@ fn read_text(mut _reader: Reader) -> String ! CacheError {
     mut parts.push(part)
     at += count
   }
-  _reader.at = end
+  mut _reader.at = end
   concat(parts)
 }
 
@@ -308,7 +308,7 @@ fn read_hash(mut _reader: Reader) -> String ! CacheError {
       + digits.slice(from: byte / 16, to: byte / 16 + 1)
       + digits.slice(from: byte % 16, to: byte % 16 + 1)
   }
-  _reader.at = start + 16
+  mut _reader.at = start + 16
   text
 }
 
@@ -444,7 +444,7 @@ pub fn record(mut cache: ProofCache, entry: CachedVerdict) {
     }
   }
   mut verdicts.push(entry)
-  cache.verdicts = verdicts
+  mut cache.verdicts = verdicts
 }
 
 /// A cached verdict is used only for the code it was found for (SPEC.md 8.11, `cache_exact`).

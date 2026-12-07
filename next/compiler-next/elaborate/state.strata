@@ -237,46 +237,46 @@ pub fn new_state(
 
 /// Starts a definition: no node, no local, no type variable yet.
 pub fn begin_definition(mut state: State, id: Id) {
-  state.definition = id
-  state.next_node = 0
-  state.slots = []
-  state.slot_positions = []
-  state.solver = empty_solver()
-  state.generics = []
-  state.self_generic = false
-  state.self_type = None
-  state.in_contract = None
-  state.locals = []
-  state.lambda_depth = 0
-  state.loops = 0
-  state.result = None
-  state.it_type = None
-  state.result_names = []
-  state.literals = []
-  state.deferred = []
-  state.exit_facts = []
-  state.capability_type = false
-  state.targets = []
-  state.slots_checked = 0
-  state.obligations = []
-  state.used_capabilities = []
-  state.in_test = false
-  state.capability_code = false
-  state.in_clause = false
-  state.self_as_it = false
-  state.used_fields = []
-  state.scopes = 0
-  state.task_depth = 0
-  state.loops_around_task = 0
-  state.arenas = 0
-  state.frozen_names = []
-  state.linear = []
-  state.lambda_scopes = 0
-  state.lambda_spawns = false
-  state.argument_lambda = false
-  state.task_serial = 0
-  state.current_task = 0
-  state.lent = []
+  mut state.definition = id
+  mut state.next_node = 0
+  mut state.slots = []
+  mut state.slot_positions = []
+  mut state.solver = empty_solver()
+  mut state.generics = []
+  mut state.self_generic = false
+  mut state.self_type = None
+  mut state.in_contract = None
+  mut state.locals = []
+  mut state.lambda_depth = 0
+  mut state.loops = 0
+  mut state.result = None
+  mut state.it_type = None
+  mut state.result_names = []
+  mut state.literals = []
+  mut state.deferred = []
+  mut state.exit_facts = []
+  mut state.capability_type = false
+  mut state.targets = []
+  mut state.slots_checked = 0
+  mut state.obligations = []
+  mut state.used_capabilities = []
+  mut state.in_test = false
+  mut state.capability_code = false
+  mut state.in_clause = false
+  mut state.self_as_it = false
+  mut state.used_fields = []
+  mut state.scopes = 0
+  mut state.task_depth = 0
+  mut state.loops_around_task = 0
+  mut state.arenas = 0
+  mut state.frozen_names = []
+  mut state.linear = []
+  mut state.lambda_scopes = 0
+  mut state.lambda_spawns = false
+  mut state.argument_lambda = false
+  mut state.task_serial = 0
+  mut state.current_task = 0
+  mut state.lent = []
 }
 
 /// Reports something the language has and this compiler does not build yet.
@@ -307,7 +307,7 @@ pub fn remember_structural(
 pub fn remember_derived(mut state: State, position: Int, id: Id, name: String) {
   match with_derived_name(state.names, id, name) {
     Ok(table) => {
-      state.names = table
+      mut state.names = table
     },
     Err(other) => report(
       mut state,
@@ -320,7 +320,7 @@ pub fn remember_derived(mut state: State, position: Int, id: Id, name: String) {
 /// Draws the next id of the module and gives it its name.
 pub fn draw_id(mut state: State, name: String) -> Id {
   drawn := state.next_id
-  state.next_id = drawn + 1
+  mut state.next_id = drawn + 1
   id := if drawn > 0 && drawn < 2147483648 {
     drawn
   } else {
@@ -349,7 +349,7 @@ pub fn make_pattern(
 /// The index of a node that holds no type, as it is made.
 pub fn count_node(mut _state: State) -> Int {
   index := _state.next_node
-  _state.next_node = index + 1
+  mut _state.next_node = index + 1
   index
 }
 
@@ -556,12 +556,12 @@ pub fn end_narrowing(mut state: State, binder: Int) {
       mut changed.push(binding)
     }
   }
-  state.locals = changed
+  mut state.locals = changed
 }
 
 /// Cuts the scope back to its first `count` locals.
 pub fn leave_scope(mut state: State, count: Int) {
-  state.locals = state.locals.take(count)
+  mut state.locals = state.locals.take(count)
 }
 
 /// Reports a type, contract, member or type parameter whose name isn't in
@@ -755,7 +755,7 @@ pub fn make(
   declared: Type,
   form: ExpressionForm,
 ) -> Expression {
-  state.next_node += 1
+  mut state.next_node += 1
   Expression { type_: slot(mut state, position, declared), form }
 }
 

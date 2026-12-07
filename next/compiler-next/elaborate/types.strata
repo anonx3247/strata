@@ -245,18 +245,18 @@ fn bind(mut solver: Solver, core: CoreKeys, index: Int, bound: Type) -> Bool {
           return false
         }
         if is_integer {
-          solver.integer[other] = true
+          mut solver.integer[other] = true
           ()
         }
         if is_decimal {
-          solver.decimal[other] = true
+          mut solver.decimal[other] = true
           ()
         }
       }
     },
     _ => {
       if occurs(solver, index, declared: bound) {
-        solver.cyclic = true
+        mut solver.cyclic = true
         return false
       }
       if is_integer || is_decimal {
@@ -277,7 +277,7 @@ fn bind(mut solver: Solver, core: CoreKeys, index: Int, bound: Type) -> Bool {
     },
   }
   if index >= 0 && index < solver.bindings.len() {
-    solver.bindings[index] = Some(bound)
+    mut solver.bindings[index] = Some(bound)
     true
   } else {
     false

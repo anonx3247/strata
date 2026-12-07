@@ -415,7 +415,7 @@ fn goes_on(mut steps: Steps) -> Bool {
     },
     None => (),
   }
-  steps.done += 1
+  mut steps.done += 1
   true
 }
 

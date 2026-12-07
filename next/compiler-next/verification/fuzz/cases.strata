@@ -70,11 +70,7 @@ pub type Bounds = { pub low: Int?, pub high: Int?, pub apart: []Int }
 pub type Driver = { pub name: String, pub text: String, pub cases: []String }
 
 /// A function's parameters, result and contracts, read from its definition.
-type Head = {
-  parameters: []Parameter,
-  result: Expression,
-  contracts: []Clause,
-}
+type Head = { parameters: []Parameter, result: Expression, contracts: []Clause }
 
 /// Where a type is generated: the record or member a record type builds, its module, the bounds an integer takes, and how deep in named types.
 type Place = { named: Key?, home: ModulePath, bounds: Bounds, depth: Int }
@@ -672,7 +668,8 @@ fn context_of(program: []Package) -> Context {
               None => (),
             }
           },
-          Contract { methods, .. } => if package.name == "core" && name == "Neg" {
+          Contract { methods, .. } => if package.name == "core"
+            && name == "Neg" {
             for method in methods {
               if member.module.names.get(method.id) == Some("neg") {
                 negate = Some(Key { module: member.path, id: method.id })
