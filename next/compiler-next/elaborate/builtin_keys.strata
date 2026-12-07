@@ -57,7 +57,7 @@ pub type CoreKeys = {
   pub range_to_type: Key,
   pub range_from_type: Key,
   pub debug_text: OperatorMethod,
-  pub capability: Key, // the trait every capability trait is under
+  pub capability: Key, // the contract every capability contract is under
   pub iterable: Key, // `Iterable` and `Iterator`: what `for` goes through
   pub iterator: Key,
   pub hash: OperatorMethod,
@@ -103,8 +103,8 @@ pub type CoreKeys = {
 /// A machine integer type: `bits` wide, signed or not.
 pub type IntegerType = { pub key: Key, pub signed: Bool, pub width: Int }
 
-/// A trait of core and the method an operator is a call of.
-pub type OperatorMethod = { pub trait_: Key, pub method: Key }
+/// A contract of core and the method an operator is a call of.
+pub type OperatorMethod = { pub contract_: Key, pub method: Key }
 
 /// The keys of core, read from a world that holds core's modules. `missing`
 /// lists what core lacks.
@@ -544,24 +544,24 @@ fn find_method(
   mut missing: []String,
 ) -> OperatorMethod {
   implemented := lookup(world, module, name, mut missing)
-  match world.traits.get(implemented) {
+  match world.contracts.get(implemented) {
     Some(info) => {
       for candidate in info.methods {
         if candidate.name == method {
-          return OperatorMethod { trait_: implemented, method: candidate.key }
+          return OperatorMethod { contract_: implemented, method: candidate.key }
         }
       }
       mut missing.push(f"core.{module}.{name}.{method}")
-      OperatorMethod { trait_: implemented, method: no_key() }
+      OperatorMethod { contract_: implemented, method: no_key() }
     },
     None => {
       mut missing.push(f"core.{module}.{name}.{method}")
-      OperatorMethod { trait_: implemented, method: no_key() }
+      OperatorMethod { contract_: implemented, method: no_key() }
     },
   }
 }
 
-/// The trait method an operator is a call of: None for the range operators,
+/// The contract method an operator is a call of: None for the range operators,
 /// which are functions.
 pub fn operator_method(core: CoreKeys, operator: Operator) -> OperatorMethod? {
   match operator {

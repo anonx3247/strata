@@ -48,7 +48,7 @@ law subtype_transitive(a: Type, b: Type, c: Type)
   holds subtype(a, c)
 
 // at most one impl for a trait with its arguments and a type
-law one_impl(p: Program, tr: TraitApplication, t: Type)
+law one_impl(p: Program, tr: ContractApplication, t: Type)
   holds count(impls_for(p, tr, t)) <= 1
 
 // a method call resolves to exactly one target, or is refused

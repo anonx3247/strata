@@ -1,4 +1,4 @@
-//! Laws and their proofs, a trait's laws, supertraits.
+//! Laws and their proofs, a trait's laws, supercontracts.
 
 trait Sized {
   fn size(self) -> Int

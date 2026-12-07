@@ -1,4 +1,4 @@
-//! Traits, impls, own methods and operators on a program's types.
+//! Contracts, impls, own methods and operators on a program's types.
 
 pub type Money = { pub cents: Int }
 

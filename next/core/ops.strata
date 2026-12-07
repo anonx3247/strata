@@ -1,4 +1,4 @@
-//! The operator traits, equality and order (SPEC.md 12.3).
+//! The operator contracts, equality and order (SPEC.md 12.3).
 
 /// `a + b`.
 pub trait Add[Right = Self, Output = Self] {

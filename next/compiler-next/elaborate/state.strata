@@ -41,7 +41,7 @@ pub type State = {
   pub generics: []GenericBinder,
   pub self_generic: Bool,
   pub self_type: Type?,
-  pub in_trait: Key?,
+  pub in_contract: Key?,
   pub locals: []LocalBinding,
   pub lambda_depth: Int,
   pub loops: Int,
@@ -51,7 +51,7 @@ pub type State = {
   pub literals: []PendingLiteral,
   pub deferred: []DeferredOperator,
   pub exit_facts: []Fact,
-  pub capability_type: Bool, // true while a `cap` parameter's type is read: a trait may be named there
+  pub capability_type: Bool, // true while a `cap` parameter's type is read: a contract may be named there
   pub targets: []SettledTarget?,
   pub slots_checked: Int,
   pub member_owner: Dict[Id, Id],
@@ -59,9 +59,9 @@ pub type State = {
   pub obligations: []Obligation, // the bounds a call's type arguments must meet, checked once they are found
   pub used_capabilities: []Int, // the binders of the capabilities used so far
   pub in_test: Bool,
-  pub capability_code: Bool = false, // true in an impl of a capability trait for a concrete type, the one place `assumed` is written
-  pub in_contract: Bool, // true in a contract or a law, where ghost state is read
-  pub self_as_it: Bool, // true where `self` is the value a trait's rule or an impl's ghost value is about: an `It` node
+  pub capability_code: Bool = false, // true in an impl of a capability contract for a concrete type, the one place `assumed` is written
+  pub in_clause: Bool, // true in a contract or a law, where ghost state is read
+  pub self_as_it: Bool, // true where `self` is the value a contract's rule or an impl's ghost value is about: an `It` node
   pub used_fields: []String,
   pub scopes: Int, // the `scope` blocks, task bodies and arenas open around the code at hand
   pub task_depth: Int,
@@ -199,7 +199,7 @@ pub fn new_state(
     generics: [],
     self_generic: false,
     self_type: None,
-    in_trait: None,
+    in_contract: None,
     locals: [],
     lambda_depth: 0,
     loops: 0,
@@ -217,7 +217,7 @@ pub fn new_state(
     obligations: [],
     used_capabilities: [],
     in_test: false,
-    in_contract: false,
+    in_clause: false,
     self_as_it: false,
     used_fields: [],
     scopes: 0,
@@ -245,7 +245,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   mut state.generics = []
   mut state.self_generic = false
   mut state.self_type = None
-  mut state.in_trait = None
+  mut state.in_contract = None
   mut state.locals = []
   mut state.lambda_depth = 0
   mut state.loops = 0
@@ -262,7 +262,7 @@ pub fn begin_definition(mut state: State, id: Id) {
   mut state.used_capabilities = []
   mut state.in_test = false
   mut state.capability_code = false
-  mut state.in_contract = false
+  mut state.in_clause = false
   mut state.self_as_it = false
   mut state.used_fields = []
   mut state.scopes = 0
@@ -564,7 +564,7 @@ pub fn leave_scope(mut state: State, count: Int) {
   mut state.locals = state.locals.take(count)
 }
 
-/// Reports a type, trait, member or type parameter whose name isn't in
+/// Reports a type, contract, member or type parameter whose name isn't in
 /// `UpperCamel`. Core alone may declare a lowercase type: its machine types.
 pub fn require_upper_camel(
   mut state: State,

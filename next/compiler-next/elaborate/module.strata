@@ -26,7 +26,7 @@ use syntax.tree.{
   RecordPattern,
   Impl,
   TypeDefinition,
-  Trait,
+  Contract,
 }
 use syntax.written.{
   WrittenModule,
@@ -39,7 +39,7 @@ use syntax.written.{
   WrittenFunction,
   WrittenExtern,
   WrittenTypeDefinition,
-  WrittenTrait,
+  WrittenContract,
   WrittenImpl,
   WrittenTest,
   WrittenConstant,
@@ -62,7 +62,7 @@ use elaborate.world.{
   TypeEntry,
   MemberEntry,
   FunctionEntry,
-  TraitEntry,
+  ContractEntry,
   ConstantEntry,
   TestEntry,
   LawEntry,
@@ -610,7 +610,7 @@ fn with_derived_impls(module: WrittenModule) -> WrittenModule {
   WrittenModule { ...module, definitions }
 }
 
-/// The impls a written type definition's derives ask for: for each trait, an impl of it for the type, over the type's parameters, with nothing given; the impl keeps the derive as its own `derives`, which declares it derived.
+/// The impls a written type definition's derives ask for: for each contract, an impl of it for the type, over the type's parameters, with nothing given; the impl keeps the derive as its own `derives`, which declares it derived.
 fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
   ensures it.len() == written.derives.len() || it.len() == 0 {
   match written.form {
@@ -651,7 +651,7 @@ fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
             derives: [derive_],
             form: WrittenImpl {
               type_parameters,
-              trait_: derive_,
+              contract_: derive_,
               target,
               models: [],
               laws: [],
@@ -996,7 +996,7 @@ fn entry_kind(_form: WrittenDefinitionForm) -> EntryKind? {
     WrittenFunction { .. } => FunctionEntry,
     WrittenExtern { .. } => FunctionEntry,
     WrittenTypeDefinition { .. } => TypeEntry,
-    WrittenTrait { .. } => TraitEntry,
+    WrittenContract { .. } => ContractEntry,
     WrittenImpl { .. } => None,
     WrittenTest { .. } => TestEntry,
     WrittenConstant { .. } => ConstantEntry,
@@ -1157,10 +1157,10 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
   world
 }
 
-/// The id of the method at a place among a trait's or an impl's.
+/// The id of the method at a place among a contract's or an impl's.
 fn method_id(definition: Definition, place: Int) -> Id {
   methods := match definition.form {
-    Trait { methods: found, .. } => found,
+    Contract { methods: found, .. } => found,
     Impl { methods: found, .. } => found,
     _ => [],
   }
@@ -1545,7 +1545,7 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
 }
 
 /// The checks that read the whole package: no cycle of modules by their
-/// references (SPEC.md 5.7), one impl for a trait with its arguments and a
+/// references (SPEC.md 5.7), one impl for a contract with its arguments and a
 /// type (6.6), and no two sums with the same members (6.1, R1b).
 fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
   mut problems: []Problem = []
@@ -1554,8 +1554,8 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
     mut second := 0
     for right in world.impls {
       if second > first
-        && left.trait_ is Some(_)
-        && left.trait_ == right.trait_
+        && left.contract_ is Some(_)
+        && left.contract_ == right.contract_
         && works_hold(works, path: right.module) {
         mut solver := types.empty_solver()
         mut left_arguments: []Type = []
@@ -1596,7 +1596,7 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
           same = false
         }
         if same {
-          trait_name := implemented_name(world, implementation: right)
+          contract_name := implemented_name(world, implementation: right)
           mut problems.push(
             Problem {
               module: right.module,
@@ -1605,7 +1605,7 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
                 path: right.module,
                 id: right.key.id,
               ),
-              message: f"two impls of `{trait_name}` apply to one type: this one, and one in `{module_text(left.module)}`",
+              message: f"two impls of `{contract_name}` apply to one type: this one, and one in `{module_text(left.module)}`",
             },
           )
         }
@@ -1657,7 +1657,7 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
           Some(info) => mut shown.push(info.type_),
           None => (),
         }
-        match world.traits.get(entry.key) {
+        match world.contracts.get(entry.key) {
           Some(info) => {
             for method in info.methods {
               match world.functions.get(method.key) {
@@ -1727,7 +1727,7 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
     }
   }
   for implementation in world.impls {
-    if implementation.trait_ is None
+    if implementation.contract_ is None
       && works_hold(works, path: implementation.module) {
       for method in implementation.methods {
         match world.functions.get(method.key) {
@@ -1875,7 +1875,7 @@ fn reaches(
   false
 }
 
-/// A type's own method and a trait's method of one name (SPEC.md 6.7): an error where the second of the two impls is declared.
+/// A type's own method and a contract's method of one name (SPEC.md 6.7): an error where the second of the two impls is declared.
 fn method_name_clashes(
   world: World,
   core: CoreKeys,
@@ -1887,7 +1887,7 @@ fn method_name_clashes(
     mut second := 0
     for right in world.impls {
       if first != second
-        && left.trait_ is None
+        && left.contract_ is None
         && works_hold(
           works,
           path: if first < second {
@@ -1896,9 +1896,9 @@ fn method_name_clashes(
             left
           }.module,
         ) {
-        match right.trait_ {
-          Some(trait_key) => {
-            given: []MethodName = match world.traits.get(trait_key) {
+        match right.contract_ {
+          Some(contract_key) => {
+            given: []MethodName = match world.contracts.get(contract_key) {
               Some(info) => info.methods,
               None => right.methods,
             }
@@ -1910,7 +1910,7 @@ fn method_name_clashes(
                 } else {
                   left
                 }
-                trait_name := implemented_name(world, implementation: right)
+                contract_name := implemented_name(world, implementation: right)
                 mut problems.push(
                   Problem {
                     module: later.module,
@@ -1919,7 +1919,7 @@ fn method_name_clashes(
                       path: later.module,
                       id: later.key.id,
                     ),
-                    message: f"`{own.name}` is both a method of the type's own and a method of `{trait_name}`: rename the type's own",
+                    message: f"`{own.name}` is both a method of the type's own and a method of `{contract_name}`: rename the type's own",
                   },
                 )
               }
@@ -1964,7 +1964,7 @@ fn works_hold(works: []Work, path: ModulePath) -> Bool {
 }
 
 fn implemented_name(world: World, implementation: ImplInfo) -> String {
-  match implementation.trait_ {
+  match implementation.contract_ {
     Some(key) => world.names.get(key) or "?",
     None => "?",
   }

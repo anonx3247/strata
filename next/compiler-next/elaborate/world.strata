@@ -11,12 +11,12 @@ pub type World = {
   pub types: Dict[Key, TypeInfo],
   pub members: Dict[Key, MemberInfo],
   pub functions: Dict[Key, FunctionInfo],
-  pub traits: Dict[Key, TraitInfo],
+  pub contracts: Dict[Key, ContractInfo],
   pub constants: Dict[Key, ConstantInfo],
   pub impls: []ImplInfo,
   pub names: Dict[Key, String],
   pub own_methods: Dict[String, []OwnMethod],
-  pub trait_methods: Dict[String, []TraitMethodName],
+  pub contract_methods: Dict[String, []ContractMethodName],
   pub impls_of: Dict[Key, []Int],
 }
 
@@ -27,7 +27,7 @@ pub type EntryKind =
   | TypeEntry
   | MemberEntry
   | FunctionEntry
-  | TraitEntry
+  | ContractEntry
   | ConstantEntry
   | TestEntry
   | LawEntry
@@ -43,10 +43,10 @@ pub type TypeInfo = {
   pub shape: TypeShape,
 }
 
-/// What a type parameter's type must be: one that implements a trait with
+/// What a type parameter's type must be: one that implements a contract with
 /// these type arguments, or a record with these fields (SPEC.md 6.7).
 pub type Bound =
-  | TraitBound { pub trait_: Key, pub arguments: []Type }
+  | ContractBound { pub contract_: Key, pub arguments: []Type }
   | RecordBound { pub type_: Type }
 
 /// A type as elaboration computes with it. A stored type is an expression;
@@ -62,7 +62,7 @@ pub type Type =
   | TypeFunction { pub parameters: []FunctionParameter, pub result: Type }
   // `base where predicate`; `source` is the stored expression of the whole refinement
   | TypeRefined { pub base: Type, pub source: Expression }
-  // the type parameter at `index` among those of the definition being read: an impl's or trait's first, then the method's own
+  // the type parameter at `index` among those of the definition being read: an impl's or contract's first, then the method's own
   | TypeGeneric { pub index: Int }
   // a type still to be found by unification
   | TypeVariable { pub index: Int }
@@ -137,30 +137,30 @@ pub type ParameterInfo = {
 
 pub type FunctionHome =
   | FreeFunction
-  | TraitMethod { pub trait_: Key }
+  | ContractMethod { pub contract_: Key }
   | ImplMethod { pub implementation: Key }
 
-/// A trait above another, with the type arguments the lower trait writes for
-/// it, in the lower trait's own type parameters (`Self` first).
-pub type Supertrait = { pub trait_: Key, pub arguments: []Type }
+/// A contract above another, with the type arguments the lower contract writes for
+/// it, in the lower contract's own type parameters (`Self` first).
+pub type Supercontract = { pub contract_: Key, pub arguments: []Type }
 
-/// A trait. Its first type parameter is `Self`; `defaults` has one entry for
+/// A contract. Its first type parameter is `Self`; `defaults` has one entry for
 /// each type parameter.
-pub type TraitInfo = {
+pub type ContractInfo = {
   pub key: Key,
   pub name: String,
   pub public: Bool,
   pub generics: Int,
   pub defaults: []Type?,
-  pub supertraits: []Supertrait,
+  pub supercontracts: []Supercontract,
   pub methods: []MethodName,
   pub laws: []MethodName,
-  pub models: []ModelInfo, // the ghost state the trait declares
+  pub models: []ModelInfo, // the ghost state the contract declares
 }
 
 pub type MethodName = { pub name: String, pub key: Key }
 
-/// A trait's ghost state: `ghost name: T`.
+/// A contract's ghost state: `ghost name: T`.
 pub type ModelInfo = { pub name: String, pub key: Key, pub type_: Type }
 
 pub type ConstantInfo = {
@@ -170,13 +170,13 @@ pub type ConstantInfo = {
   pub type_: Type,
 }
 
-/// An impl. `arguments` are the trait's type arguments after `Self`.
+/// An impl. `arguments` are the contract's type arguments after `Self`.
 pub type ImplInfo = {
   pub key: Key,
   pub module: ModulePath,
   pub generics: Int,
   pub bounds: [][]Bound,
-  pub trait_: Key?,
+  pub contract_: Key?,
   pub arguments: []Type,
   pub target: Type,
   pub methods: []MethodName,
@@ -185,8 +185,8 @@ pub type ImplInfo = {
 /// A method of a type's own impl, by its name.
 pub type OwnMethod = { pub implementation: Int, pub method: Key }
 
-/// A trait's method, by its name.
-pub type TraitMethodName = { pub trait_: Key, pub method: Key }
+/// A contract's method, by its name.
+pub type ContractMethodName = { pub contract_: Key, pub method: Key }
 
 pub fn empty_world() -> World {
   World {
@@ -195,27 +195,27 @@ pub fn empty_world() -> World {
     types: Dict {},
     members: Dict {},
     functions: Dict {},
-    traits: Dict {},
+    contracts: Dict {},
     constants: Dict {},
     impls: [],
     names: Dict {},
     own_methods: Dict {},
-    trait_methods: Dict {},
+    contract_methods: Dict {},
     impls_of: Dict {},
   }
 }
 
-/// Rebuilds the tables that find methods and impls by name and by trait.
+/// Rebuilds the tables that find methods and impls by name and by contract.
 pub fn index_methods(mut _world: World) {
   mut own: Dict[String, []OwnMethod] = Dict {}
-  mut of_trait: Dict[Key, []Int] = Dict {}
+  mut of_contract: Dict[Key, []Int] = Dict {}
   mut position := 0
   for implementation in _world.impls {
-    match implementation.trait_ {
+    match implementation.contract_ {
       Some(implemented) => {
-        mut known := of_trait.get(implemented) or []
+        mut known := of_contract.get(implemented) or []
         mut known.push(position)
-        mut of_trait.insert(key: implemented, value: known)
+        mut of_contract.insert(key: implemented, value: known)
       },
       None => {
         for method in implementation.methods {
@@ -229,19 +229,19 @@ pub fn index_methods(mut _world: World) {
     }
     position += 1
   }
-  mut by_name: Dict[String, []TraitMethodName] = Dict {}
-  for implemented in _world.traits.values() {
+  mut by_name: Dict[String, []ContractMethodName] = Dict {}
+  for implemented in _world.contracts.values() {
     for method in implemented.methods {
       mut known := by_name.get(method.name) or []
       mut known.push(
-        TraitMethodName { trait_: implemented.key, method: method.key },
+        ContractMethodName { contract_: implemented.key, method: method.key },
       )
       mut by_name.insert(key: method.name, value: known)
     }
   }
   mut _world.own_methods = own
-  mut _world.impls_of = of_trait
-  mut _world.trait_methods = by_name
+  mut _world.impls_of = of_contract
+  mut _world.contract_methods = by_name
 }
 
 /// The key that stands for nothing: no module has it.

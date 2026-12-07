@@ -686,6 +686,7 @@ pub fn keywords() -> []String {
     "fn",
     "type",
     "distinct",
+    "contract",
     "trait",
     "impl",
     "test",

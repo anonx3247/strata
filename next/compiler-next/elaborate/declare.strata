@@ -10,7 +10,7 @@ use syntax.tree.{
   Definition,
   Function,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Constant,
@@ -35,7 +35,7 @@ use syntax.tree.{
   TypeParameter,
   Invariant,
   Field,
-  Contract,
+  Clause,
   Requires,
   Ensures,
   Decreases,
@@ -48,7 +48,7 @@ use syntax.written.{
   WrittenFunction,
   WrittenExtern,
   WrittenTypeDefinition,
-  WrittenTrait,
+  WrittenContract,
   WrittenImpl,
   WrittenTest,
   WrittenConstant,
@@ -68,7 +68,7 @@ use syntax.written.{
   WrittenParameter,
   WrittenTypeParameter,
   WrittenField,
-  WrittenContract,
+  WrittenClause,
   WrittenRequires,
   WrittenEnsures,
   WrittenDecreases,
@@ -81,7 +81,7 @@ use elaborate.world.{
   TypeGeneric,
   Entry,
   MemberEntry,
-  TraitEntry,
+  ContractEntry,
   substitute,
   AtomPayload,
   generic_arguments,
@@ -93,7 +93,7 @@ use elaborate.world.{
   DistinctShape,
   RecordShape,
   Bound,
-  TraitBound,
+  ContractBound,
   RecordBound,
 }
 use elaborate.types.empty_solver
@@ -147,7 +147,7 @@ pub type Declared = {
 }
 
 /// A function body still to elaborate, with what was in scope at the end of
-/// its signature. `method` is the function's place among its trait's or
+/// its signature. `method` is the function's place among its contract's or
 /// impl's methods, or -1 for a function of the module.
 pub type BodyJob = {
   pub method: Int,
@@ -155,13 +155,13 @@ pub type BodyJob = {
   pub generics: []GenericBinder,
   pub self_generic: Bool,
   pub self_type: Type?,
-  pub in_trait: Key?,
+  pub in_contract: Key?,
   pub locals: []LocalBinding,
   pub result: Type,
   pub is_proof: Bool, // a law's proof: its steps are stored, and it gives no value
   pub law_: Int, // the place, among an impl's proofs of laws, of the proof this is, or -1
   pub position: Int,
-  pub fixed_signature: Bool, // a trait's or an impl's method, whose signature is fixed: a capability it never uses is no problem
+  pub fixed_signature: Bool, // a contract's or an impl's method, whose signature is fixed: a capability it never uses is no problem
 }
 
 /// A function's interface: its type parameters, parameters, result and
@@ -169,8 +169,8 @@ pub type BodyJob = {
 /// A function's stored interface and its body still to elaborate.
 type Signature = { definition: Definition, job: BodyJob? }
 
-/// The trait a written expression names, with the nodes of its use.
-type TraitUse = { key: Key, node: Expression, arguments: []Type }
+/// The contract a written expression names, with the nodes of its use.
+type ContractUse = { key: Key, node: Expression, arguments: []Type }
 
 /// A definition's interface, stored and settled: None for a test, which has
 /// no interface and is elaborated whole with the bodies.
@@ -201,7 +201,7 @@ pub fn interface(
       }
     },
     WrittenTypeDefinition { .. } => type_definition(mut state, written, id),
-    WrittenTrait { .. } => trait_definition(mut state, written, id),
+    WrittenContract { .. } => contract_definition(mut state, written, id),
     WrittenImpl { .. } => impl_definition(mut state, written, id),
     WrittenConstant { type_: declared, value } => {
       require_snake_case(
@@ -317,7 +317,7 @@ pub fn interface(
         written,
         id,
         public: written.public,
-        in_trait: false,
+        in_contract: false,
       )
       jobs := match signature.job {
         Some(found) => [found],
@@ -460,7 +460,7 @@ fn function_interface(
             generics: state.generics,
             self_generic: state.self_generic,
             self_type,
-            in_trait: state.in_trait,
+            in_contract: state.in_contract,
             locals,
             result: settle_type(context, declared: typed_result.type_),
             is_proof: false,
@@ -508,8 +508,8 @@ fn function_interface(
   }
 }
 
-/// A definition's type parameters, each with its bounds: traits, or an open
-/// record. A default is read only where `defaults` allows one (a trait's).
+/// A definition's type parameters, each with its bounds: contracts, or an open
+/// record. A default is read only where `defaults` allows one (a contract's).
 fn type_parameters(
   mut state: State,
   written: []WrittenTypeParameter,
@@ -548,17 +548,17 @@ fn type_parameters(
             report(
               mut state,
               position: bound.position,
-              message: "a record is no bound: a bound is a trait, or a kind such as `Record` (kinds as bounds are not built yet)",
+              message: "a record is no bound: a bound is a contract, or a kind such as `Record` (kinds as bounds are not built yet)",
             )
           }
           mut stored_bounds.push(typed.expression)
           mut bounds.push(RecordBound { type_: typed.type_ })
         },
-        _ => match trait_use(mut state, written: bound) {
+        _ => match contract_use(mut state, written: bound) {
           Some(used) => {
             mut stored_bounds.push(used.node)
             mut bounds.push(
-              TraitBound { trait_: used.key, arguments: used.arguments },
+              ContractBound { contract_: used.key, arguments: used.arguments },
             )
           },
           None => (),
@@ -572,7 +572,7 @@ fn type_parameters(
         not_built(
           mut state,
           position: parameter.position,
-          what: "a default for a type parameter outside a trait",
+          what: "a default for a type parameter outside a contract",
         )
         None
       },
@@ -599,7 +599,7 @@ fn kind_type(_state: State) -> Type {
   TypeNamed { key: _state.core.type_of_types, arguments: [] }
 }
 
-fn trait_use(mut state: State, written: WrittenExpression) -> TraitUse? {
+fn contract_use(mut state: State, written: WrittenExpression) -> ContractUse? {
   base := match written.form {
     WrittenBracket { base: applied, .. } => applied,
     _ => written,
@@ -625,11 +625,11 @@ fn trait_use(mut state: State, written: WrittenExpression) -> TraitUse? {
   }
   match entry {
     Some(found) => {
-      if found.kind != TraitEntry {
+      if found.kind != ContractEntry {
         report(
           mut state,
           position: written.position,
-          message: "this names no trait",
+          message: "this names no contract",
         )
         return None
       }
@@ -650,7 +650,7 @@ fn trait_use(mut state: State, written: WrittenExpression) -> TraitUse? {
             mut arguments.push(typed.type_)
           }
           declared_value_2 := kind_type(state)
-          TraitUse {
+          ContractUse {
             key: found.key,
             node: make(
               mut state,
@@ -661,14 +661,14 @@ fn trait_use(mut state: State, written: WrittenExpression) -> TraitUse? {
             arguments,
           }
         },
-        _ => TraitUse { key: found.key, node: generic, arguments: [] },
+        _ => ContractUse { key: found.key, node: generic, arguments: [] },
       }
     },
     None => {
       report(
         mut state,
         position: written.position,
-        message: "no such trait is in scope",
+        message: "no such contract is in scope",
       )
       None
     },
@@ -676,7 +676,7 @@ fn trait_use(mut state: State, written: WrittenExpression) -> TraitUse? {
 }
 
 /// A function's, test's or law's parameters, each brought into scope as it is
-/// made. `self` takes the type the trait or impl is for.
+/// made. `self` takes the type the contract or impl is for.
 fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
   mut stored: []Parameter = []
   mut named_seen := false
@@ -757,7 +757,7 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
     if state.expressions && !is_self {
       holds_ := is_capability(state, declared: typed.type_)
       if parameter.mode == Capability && !holds_ {
-        message := f"`cap` marks a capability, and `{show(state, declared: typed.type_)}` is none: its type implements no trait under `Capability`"
+        message := f"`cap` marks a capability, and `{show(state, declared: typed.type_)}` is none: its type implements no contract under `Capability`"
         report(mut state, position: parameter.position, message)
       } else if parameter.mode != Capability && holds_ {
         report(
@@ -805,30 +805,30 @@ fn parameters(mut state: State, written: []WrittenParameter) -> []Parameter {
   stored
 }
 
-/// The contracts of a function, an extern or a trait. `assumed` is written
+/// The contracts of a function, an extern or a contract. `assumed` is written
 /// only in capability code and on an extern (SPEC.md 6.9, 8.1).
 fn contracts(
   mut state: State,
-  written: []WrittenContract,
+  written: []WrittenClause,
   result: Type,
   result_names: []String,
   assumed_allowed: Bool,
-) -> []Contract {
-  mut stored: []Contract = []
+) -> []Clause {
+  mut stored: []Clause = []
   if !state.expressions {
     return stored
   }
-  mut state.in_contract = true
-  for contract in written {
-    if contract.assumed_ && !assumed_allowed {
+  mut state.in_clause = true
+  for clause in written {
+    if clause.assumed_ && !assumed_allowed {
       report(
         mut state,
-        position: contract.position,
-        message: "`assumed` is written only in capability code, the methods of an impl of a capability trait for a concrete type, and on an extern",
+        position: clause.position,
+        message: "`assumed` is written only in capability code, the methods of an impl of a capability contract for a concrete type, and on an extern",
       )
     }
     mark := state.locals.len()
-    form: tree.ContractForm = match contract.form {
+    form: tree.ClauseForm = match clause.form {
       WrittenRequires { condition } => {
         expected := boolean(state)
         Requires { condition: check(mut state, written: condition, expected) }
@@ -854,9 +854,9 @@ fn contracts(
     }
     leave_scope(mut state, count: mark)
     _ := count_node(mut state)
-    mut stored.push(Contract { assumed_: contract.assumed_, form })
+    mut stored.push(Clause { assumed_: clause.assumed_, form })
   }
-  mut state.in_contract = false
+  mut state.in_clause = false
   stored
 }
 
@@ -1399,7 +1399,7 @@ fn settled_definition(mut state: State, definition: Definition) -> Definition {
   }
 }
 
-fn trait_definition(
+fn contract_definition(
   mut state: State,
   written: WrittenDefinition,
   id: Id,
@@ -1407,15 +1407,15 @@ fn trait_definition(
   key := Key { module: state.module_scope.path, id }
   mut jobs: []BodyJob = []
   match written.form {
-    WrittenTrait { type_parameters: written_type_parameters, supertraits, models, contracts: written_contracts, laws, methods } => {
+    WrittenContract { type_parameters: written_type_parameters, supercontracts, models, contracts: written_contracts, laws, methods } => {
       require_upper_camel(
         mut state,
         position: written.position,
-        what: "a trait",
+        what: "a contract",
         name: written.name,
       )
       mut state.self_generic = true
-      mut state.in_trait = Some(key)
+      mut state.in_contract = Some(key)
       mut state.self_type = Some(TypeGeneric { index: 0 })
       declared_value := kind_type(state)
       form_2 := Global { key: state.core.type_of_types }
@@ -1451,8 +1451,8 @@ fn trait_definition(
             GenericBinder {
               ...generic,
               bounds: [
-                TraitBound {
-                  trait_: key,
+                ContractBound {
+                  contract_: key,
                   arguments: generic_arguments(state.generics.len()).drop(1),
                 },
               ],
@@ -1463,10 +1463,10 @@ fn trait_definition(
         }
       }
       mut state.generics = with_self
-      mut stored_supertraits: []Expression = []
-      for supertrait in supertraits {
-        match trait_use(mut state, written: supertrait) {
-          Some(used_trait) => mut stored_supertraits.push(used_trait.node),
+      mut stored_supercontracts: []Expression = []
+      for supercontract in supercontracts {
+        match contract_use(mut state, written: supercontract) {
+          Some(used_contract) => mut stored_supercontracts.push(used_contract.node),
           None => (),
         }
       }
@@ -1487,17 +1487,17 @@ fn trait_definition(
         )
       }
       mut state.self_as_it = true
-      for contract in written_contracts {
-        match contract.form {
+      for clause in written_contracts {
+        match clause.form {
           WrittenEnsures { .. } => (),
           _ => report(
             mut state,
-            position: contract.position,
-            message: "a trait's own rule is an `ensures`: what every `mut` method keeps",
+            position: clause.position,
+            message: "a contract's own rule is an `ensures`: what every `mut` method keeps",
           ),
         }
       }
-      stored_trait_contracts := contracts(
+      stored_contract_contracts := contracts(
         mut state,
         written: written_contracts,
         result: TypeGeneric { index: 0 },
@@ -1514,7 +1514,7 @@ fn trait_definition(
             written: stated,
             id: law_id,
             public: true,
-            in_trait: true,
+            in_contract: true,
           ).definition,
         )
       }
@@ -1525,7 +1525,7 @@ fn trait_definition(
           report(
             mut state,
             position: method.position,
-            message: f"the trait has two methods `{method.name}`",
+            message: f"the contract has two methods `{method.name}`",
           )
         }
         mut names.push(method.name)
@@ -1550,11 +1550,11 @@ fn trait_definition(
       definition := Definition {
         id,
         public: written.public,
-        form: Trait {
+        form: Contract {
           type_parameters: stored_type_parameters,
-          supertraits: stored_supertraits,
+          supercontracts: stored_supercontracts,
           models: stored_models,
-          contracts: stored_trait_contracts,
+          contracts: stored_contract_contracts,
           laws: stored_laws,
           methods: stored_methods,
         },
@@ -1570,14 +1570,14 @@ fn trait_definition(
 }
 
 /// A law's interface: its parameters, what it requires and what holds. In a
-/// trait it is an obligation of every impl, stated over `Self`, and its proof
+/// contract it is an obligation of every impl, stated over `Self`, and its proof
 /// is not built; a law of the module leaves its proof for later, as a
 /// function leaves its body.
 fn law_interface(
   mut state: State,
   written: WrittenDefinition,
   id: Id,
-  public, in_trait: Bool,
+  public, in_contract: Bool,
 ) -> Signature {
   generics_mark := state.generics.len()
   locals_mark := state.locals.len()
@@ -1602,7 +1602,7 @@ fn law_interface(
       )
       stored_parameters := parameters(mut state, written: written_parameters)
       returned := variable(mut state)
-      mut state.in_contract = true
+      mut state.in_clause = true
       mut state.result = Some(returned)
       stored_required: Expression? = match required {
         Some(condition) => if state.expressions {
@@ -1626,13 +1626,13 @@ fn law_interface(
         )
       }
       mut state.result = None
-      mut state.in_contract = false
+      mut state.in_clause = false
       close_unknowns(mut state, declared: returned)
-      if proof is Some(_) && in_trait && state.expressions {
+      if proof is Some(_) && in_contract && state.expressions {
         not_built(
           mut state,
           position: written.position,
-          what: "the proof of a trait's law",
+          what: "the proof of a contract's law",
         )
       }
       index := count_node(mut state)
@@ -1658,7 +1658,7 @@ fn law_interface(
         _ => definition,
       }
       job: BodyJob? = match proof {
-        Some(steps) => if in_trait {
+        Some(steps) => if in_contract {
           None
         } else {
           mut locals: []LocalBinding = []
@@ -1677,7 +1677,7 @@ fn law_interface(
             generics: state.generics,
             self_generic: false,
             self_type: None,
-            in_trait: None,
+            in_contract: None,
             locals,
             result: unit(),
             is_proof: true,
@@ -1729,7 +1729,7 @@ fn impl_definition(
 ) -> Declared {
   mut jobs: []BodyJob = []
   match written.form {
-    WrittenImpl { type_parameters: written_type_parameters, trait_: implemented, target, models, laws, methods } => {
+    WrittenImpl { type_parameters: written_type_parameters, contract_: implemented, target, models, laws, methods } => {
       stored_type_parameters := type_parameters(
         mut state,
         written: written_type_parameters,
@@ -1737,14 +1737,14 @@ fn impl_definition(
       )
       impl_generics := stored_type_parameters.len()
       used := match implemented {
-        Some(written_trait) => trait_use(mut state, written: written_trait),
+        Some(written_contract) => contract_use(mut state, written: written_contract),
         None => None,
       }
       typed_target := type_node(mut state, written: target)
       mut state.self_type = Some(typed_target.type_)
       mut state.capability_code = !(typed_target.type_ is TypeGeneric)
         && match used {
-          Some(used_trait) => under_capability(state, key: used_trait.key),
+          Some(used_contract) => under_capability(state, key: used_contract.key),
           None => false,
         }
       target_module: ModulePath? = match typed_target.type_ {
@@ -1753,10 +1753,10 @@ fn impl_definition(
       }
       here: ModulePath = state.module_scope.path
       match used {
-        Some(used_trait) => {
-          trait_key := used_trait.key
-          arguments := used_trait.arguments
-          in_package := trait_key.module.package == here.package
+        Some(used_contract) => {
+          contract_key := used_contract.key
+          arguments := used_contract.arguments
+          in_package := contract_key.module.package == here.package
             || match target_module {
               Some(module) => module.package == here.package,
               None => false,
@@ -1769,15 +1769,15 @@ fn impl_definition(
             report(
               mut state,
               position: written.position,
-              message: "an impl is written in the package of its trait, of its target type or of a type among the trait's arguments",
+              message: "an impl is written in the package of its contract, of its target type or of a type among the contract's arguments",
             )
           }
           match typed_target.type_ {
-            TypeGeneric { .. } => if trait_key.module.package != here.package {
+            TypeGeneric { .. } => if contract_key.module.package != here.package {
               report(
                 mut state,
                 position: written.position,
-                message: "a blanket impl is written in its trait's package",
+                message: "a blanket impl is written in its contract's package",
               )
             },
             _ => (),
@@ -1794,8 +1794,8 @@ fn impl_definition(
       mut stored_models: []tree.ModelValue = []
       if state.expressions {
         declared_models: []ModelInfo = match used {
-          Some(used_trait) => match state.world.traits.get(used_trait.key) {
-            Some(trait_info) => trait_info.models,
+          Some(used_contract) => match state.world.contracts.get(used_contract.key) {
+            Some(contract_info) => contract_info.models,
             None => [],
           },
           None => [],
@@ -1816,11 +1816,11 @@ fn impl_definition(
               found = true
               mut state.self_as_it = true
               mut state.it_type = Some(typed_target.type_)
-              mut state.in_contract = true
+              mut state.in_clause = true
               mut arguments := [typed_target.type_]
               match used {
-                Some(used_trait) => {
-                  for argument in used_trait.arguments {
+                Some(used_contract) => {
+                  for argument in used_contract.arguments {
                     mut arguments.push(argument)
                   }
                 },
@@ -1833,7 +1833,7 @@ fn impl_definition(
               )
               mut state.self_as_it = false
               mut state.it_type = None
-              mut state.in_contract = false
+              mut state.in_clause = false
               mut stored_models.push(
                 tree.ModelValue { model: declared_model.key, value },
               )
@@ -1843,7 +1843,7 @@ fn impl_definition(
             report(
               mut state,
               position: model.position,
-              message: f"the trait declares no ghost state `{model.name}`",
+              message: f"the contract declares no ghost state `{model.name}`",
             )
           }
         }
@@ -1896,30 +1896,30 @@ fn impl_definition(
         mut stored_methods.push(signature.definition)
       }
       derived: Key? = match used {
-        Some(used_trait) => if written.derives.len() > 0 {
-          used_trait.key
+        Some(used_contract) => if written.derives.len() > 0 {
+          used_contract.key
         } else {
           None
         },
         None => None,
       }
       if match derived {
-        Some(derived_key) => !is_structural(state, trait_key: derived_key),
+        Some(derived_key) => !is_structural(state, contract_key: derived_key),
         None => false,
       } {
         not_built(
           mut state,
           position: written.position,
-          what: "`derive` of a trait other than `Eq`, `Hash`, `Debug` and `Display`",
+          what: "`derive` of a contract other than `Eq`, `Hash`, `Debug` and `Display`",
         )
       }
       if state.expressions && derived == None {
         match used {
-          Some(used_trait) => check_impl(
+          Some(used_contract) => check_impl(
             mut state,
             position: written.position,
-            trait_key: used_trait.key,
-            arguments: used_trait.arguments,
+            contract_key: used_contract.key,
+            arguments: used_contract.arguments,
             target: typed_target.type_,
             impl_generics,
             methods: stored_methods,
@@ -1931,7 +1931,7 @@ fn impl_definition(
       document(mut state, index, doc: written.doc)
       comment(mut state, index, lines: written.comments)
       stored_implemented := match used {
-        Some(used_trait) => Some(used_trait.node),
+        Some(used_contract) => Some(used_contract.node),
         None => None,
       }
       definition := Definition {
@@ -1939,7 +1939,7 @@ fn impl_definition(
         public: written.public,
         form: Impl {
           type_parameters: stored_type_parameters,
-          trait_: stored_implemented,
+          contract_: stored_implemented,
           target: typed_target.expression,
           models: stored_models,
           laws: stored_laws,
@@ -1957,27 +1957,27 @@ fn impl_definition(
   }
 }
 
-/// Whether a trait is one of core's with a structural impl for every type (SPEC.md 6.6): a derive of it keeps that impl and gives nothing of its own.
-fn is_structural(state: State, trait_key: Key) -> Bool {
-  trait_key == state.core.equal.trait_
-    || trait_key == state.core.hash.trait_
-    || trait_key == state.core.debug_text.trait_
-    || trait_key == state.core.display_text.trait_
+/// Whether a contract is one of core's with a structural impl for every type (SPEC.md 6.6): a derive of it keeps that impl and gives nothing of its own.
+fn is_structural(state: State, contract_key: Key) -> Bool {
+  contract_key == state.core.equal.contract_
+    || contract_key == state.core.hash.contract_
+    || contract_key == state.core.debug_text.contract_
+    || contract_key == state.core.display_text.contract_
 }
 
-/// Checks an impl of a trait against the trait (SPEC.md 6.6): each method
+/// Checks an impl of a contract against the contract (SPEC.md 6.6): each method
 /// without a default is given, no other method is, and each signature
 /// matches, parameter names included.
 fn check_impl(
   mut state: State,
   position: Int,
-  trait_key: Key,
+  contract_key: Key,
   arguments: []Type,
   target: Type,
   impl_generics: Int,
   methods: []Definition,
 ) {
-  info := state.world.traits.get(trait_key) or return
+  info := state.world.contracts.get(contract_key) or return
   mut full := [target]
   for argument in arguments {
     mut full.push(argument)
@@ -2011,23 +2011,23 @@ fn check_impl(
   for method in methods {
     name := state.names.get(method.id) or ""
     mut given.push(name)
-    mut in_trait: Key? = None
+    mut in_contract: Key? = None
     for candidate in info.methods {
       if candidate.name == name {
-        in_trait = Some(candidate.key)
+        in_contract = Some(candidate.key)
       }
     }
-    match in_trait {
+    match in_contract {
       None => report(
         mut state,
         position,
         message: f"`{info.name}` has no method `{name}`",
       ),
-      Some(trait_method) => {
+      Some(contract_method) => {
         own := state.world.functions.get(
           Key { module: state.module_scope.path, id: method.id },
         )
-        wanted := state.world.functions.get(trait_method)
+        wanted := state.world.functions.get(contract_method)
         match own {
           Some(mine) => match wanted {
             Some(theirs) => {
@@ -2233,14 +2233,14 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
     mut state.generics = job.generics
     mut state.self_generic = job.self_generic
     mut state.self_type = job.self_type
-    mut state.in_trait = job.in_trait
+    mut state.in_contract = job.in_contract
     mut state.locals = job.locals
     mut state.result = Some(job.result)
     mut state.lambda_depth = 0
     mut state.loops = 0
     mut state.used_capabilities = []
     mut state.used_fields = []
-    mut state.in_contract = job.is_proof
+    mut state.in_clause = job.is_proof
     body := if job.law_ >= 0 {
       infer(mut state, written: job.body, expected: job.result).expression
     } else if job.is_proof {
@@ -2298,29 +2298,29 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
   definition
 }
 
-/// An impl's proof of a law of its trait, still to elaborate, and the law it proves.
+/// An impl's proof of a law of its contract, still to elaborate, and the law it proves.
 type LawProofJob = { law_: Key, job: BodyJob }
 
 /// The job that elaborates `law name by proof` of an impl: the proof is read as the body of a function over the law's parameters, at the impl's target type.
 fn law_proof_job(
   mut state: State,
   proven: WrittenLawProof,
-  used: TraitUse?,
+  used: ContractUse?,
   target: Type,
   place: Int,
 ) -> LawProofJob? {
-  used_trait := used or {
+  used_contract := used or {
     report(
       mut state,
       position: proven.position,
-      message: "a law is proven in an impl of the trait that states it",
+      message: "a law is proven in an impl of the contract that states it",
     )
     return None
   }
   mut stated: Key? = None
-  match state.world.traits.get(used_trait.key) {
-    Some(trait_info) => {
-      for candidate in trait_info.laws {
+  match state.world.contracts.get(used_contract.key) {
+    Some(contract_info) => {
+      for candidate in contract_info.laws {
         if candidate.name == proven.name {
           stated = Some(candidate.key)
         }
@@ -2332,13 +2332,13 @@ fn law_proof_job(
     report(
       mut state,
       position: proven.position,
-      message: f"the trait states no law `{proven.name}`",
+      message: f"the contract states no law `{proven.name}`",
     )
     return None
   }
   info := state.world.functions.get(law_) or { return None }
   mut arguments := [target]
-  for argument in used_trait.arguments {
+  for argument in used_contract.arguments {
     mut arguments.push(argument)
   }
   over := match function_type(info, arguments) {
@@ -2374,7 +2374,7 @@ fn law_proof_job(
       generics: state.generics,
       self_generic: false,
       self_type: target,
-      in_trait: None,
+      in_contract: None,
       locals: [],
       result: over,
       is_proof: true,
@@ -2418,17 +2418,17 @@ fn with_body(
       holds_: held,
       proof: body,
     },
-    Trait { type_parameters, supertraits, models, contracts: stored_contracts, laws, methods } => Trait {
+    Contract { type_parameters, supercontracts, models, contracts: stored_contracts, laws, methods } => Contract {
       type_parameters,
-      supertraits,
+      supercontracts,
       models,
       contracts: stored_contracts,
       laws,
       methods: with_method_body(methods, method, body),
     },
-    Impl { type_parameters, trait_: implemented, target, models, laws, derived, methods } => Impl {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => Impl {
       type_parameters,
-      trait_: implemented,
+      contract_: implemented,
       target,
       models,
       laws: with_law_proof(laws, law_, body),

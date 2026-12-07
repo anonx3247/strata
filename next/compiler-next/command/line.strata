@@ -293,7 +293,7 @@ pub fn usage() -> String {
       "                          invariants, and write those that are proven and prove more; --dry-run writes",
       "                          nothing, --trace says what each round drops",
       "  view FOLDER [SELECTOR]  print the package's map, a module, or a definition;",
-      "                          -l 0|1|2 (names, interfaces, everything), -k fn,type,trait,impl,law,test,extern,let;",
+      "                          -l 0|1|2 (names, interfaces, everything), -k fn,type,contract,impl,law,test,extern,let;",
       "                          --types --as-core --raw-strings",
       "                          --split DIR writes every module as a text file under DIR",
       "  doc FOLDER [SELECTOR]   docs as a reader of the API wants them: a module's doc and its public definitions'",

@@ -581,7 +581,7 @@ fn fits_plain(
             wanted: wanted_arguments,
           )
         }
-        world.traits.contains(wanted_key)
+        world.contracts.contains(wanted_key)
           && implements(
             mut solver,
             world,
@@ -665,8 +665,8 @@ fn fits_plain(
   }
 }
 
-/// Whether a type implements a trait, by an impl or by being a value of a
-/// trait below it (SPEC.md 6.2 rule 8).
+/// Whether a type implements a contract, by an impl or by being a value of a
+/// contract below it (SPEC.md 6.2 rule 8).
 pub fn implements(
   mut solver: Solver,
   world: World,
@@ -680,14 +680,14 @@ pub fn implements(
       mut above := [key]
       mut place := 0
       while place < above.len() {
-        match world.traits.get(above.get(place) or key) {
+        match world.contracts.get(above.get(place) or key) {
           Some(info) => {
-            for parent in info.supertraits {
-              if parent.trait_ == wanted {
+            for parent in info.supercontracts {
+              if parent.contract_ == wanted {
                 return true
               }
-              if !above.contains(parent.trait_) {
-                mut above.push(parent.trait_)
+              if !above.contains(parent.contract_) {
+                mut above.push(parent.contract_)
               }
             }
           },
@@ -774,7 +774,7 @@ pub fn fresh(mut solver: Solver, integer: Bool) -> Type {
   TypeVariable { index }
 }
 
-/// Whether the type arguments an impl gives its trait are those wanted, as
+/// Whether the type arguments an impl gives its contract are those wanted, as
 /// far as both are written.
 fn same_arguments(
   mut solver: Solver,
@@ -1061,7 +1061,7 @@ fn as_type(core: CoreKeys, form: ExpressionForm) -> Expression {
 
 /// The stored expression of a settled type. `binders` gives the node index of
 /// each type parameter of the definition the expression is for;
-/// `self_generic` says that the first one is a trait's `Self`. A variable
+/// `self_generic` says that the first one is a contract's `Self`. A variable
 /// left in the type gives a hole: `has_variable` tells first.
 pub fn type_expression(
   core: CoreKeys,

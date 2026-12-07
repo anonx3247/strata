@@ -1,4 +1,4 @@
-//! `derive` of core's structural traits: the type keeps the structural `==`, hash and text, and the `derive` line is stored as its impl.
+//! `derive` of core's structural contracts: the type keeps the structural `==`, hash and text, and the `derive` line is stored as its impl.
 
 use std.io.Console
 

@@ -1,4 +1,4 @@
-//! More forms: calls, pipes, patterns, generics, traits.
+//! More forms: calls, pipes, patterns, generics, contracts.
 
 type Failure =
   | NotFound

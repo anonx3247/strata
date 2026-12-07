@@ -434,7 +434,7 @@ test contracts_about_one_value_are_refinements {
     "fn clamp(_x, lo, hi: s64) -> s64\n  requires lo <= hi\n  ensures lo <= it <= hi {\n  _x\n}",
   ).contains("WrittenEnsures")
   assert module_shape(
-    "trait T {\n  fn m(self, n: s64) -> s64\n    requires n > 0\n}",
+    "contract T {\n  fn m(self, n: s64) -> s64\n    requires n > 0\n}",
   ).contains("WrittenRequires")
   assert problem_of("fn f(a: s64) -> s64\n  requires 1 < 2 {\n  a\n}") != ""
   assert same_module(
@@ -516,12 +516,12 @@ test definitions {
   ) is Some(order)
     && order.derives.len() == 1
   assert first_form("impl Summary for Item") is Some(summary)
-    && summary is WrittenImpl { trait_, .. }
-    && trait_ is Some(_)
+    && summary is WrittenImpl { contract_, .. }
+    && contract_ is Some(_)
   assert first_form(
     "impl Item {\n  pub fn new() -> Item {\n    Item {}\n  }\n}",
   ) is Some(own)
-    && own is WrittenImpl { trait_: none, methods, .. }
+    && own is WrittenImpl { contract_: none, methods, .. }
     && none is None
     && methods.len() == 1
   assert module_shape(

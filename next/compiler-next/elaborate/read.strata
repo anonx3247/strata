@@ -10,7 +10,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -51,7 +51,7 @@ use elaborate.world.{
   TypeEntry,
   MemberEntry,
   FunctionEntry,
-  TraitEntry,
+  ContractEntry,
   ConstantEntry,
   TestEntry,
   LawEntry,
@@ -74,16 +74,16 @@ use elaborate.world.{
   FunctionInfo,
   FunctionHome,
   FreeFunction,
-  TraitMethod,
+  ContractMethod,
   ImplMethod,
-  TraitInfo,
-  Supertrait,
+  ContractInfo,
+  Supercontract,
   MethodName,
   ImplInfo,
   ConstantInfo,
   generic_arguments,
   Bound,
-  TraitBound,
+  ContractBound,
   RecordBound,
   ModelInfo,
 }
@@ -151,7 +151,7 @@ pub fn entries_of(path: ModulePath, module: Module) -> Dict[String, Entry] {
         }
         TypeEntry
       },
-      Trait { .. } => TraitEntry,
+      Contract { .. } => ContractEntry,
       Impl { .. } => None,
       Test { .. } => TestEntry,
       Conflict { .. } => None,
@@ -338,7 +338,7 @@ fn read_definition(
         },
       )
     },
-    Trait { type_parameters, supertraits, models, laws, methods, .. } => {
+    Contract { type_parameters, supercontracts, models, laws, methods, .. } => {
       generics := type_parameters.len()
       context := ReadContext {
         ...base,
@@ -354,11 +354,11 @@ fn read_definition(
           None => mut defaults.push(None),
         }
       }
-      mut parents: []Supertrait = []
-      for supertrait in supertraits {
-        match supertrait.form {
+      mut parents: []Supercontract = []
+      for supercontract in supercontracts {
+        match supercontract.form {
           Global { key: parent } => mut parents.push(
-            Supertrait { trait_: parent, arguments: [] },
+            Supercontract { contract_: parent, arguments: [] },
           ),
           TypeApplication { generic, arguments: written } => match generic.form {
             Global { key: parent } => {
@@ -366,7 +366,7 @@ fn read_definition(
               for argument in written {
                 mut given.push(stored_type(context, expression: argument)!)
               }
-              mut parents.push(Supertrait { trait_: parent, arguments: given })
+              mut parents.push(Supercontract { contract_: parent, arguments: given })
             },
             _ => (),
           },
@@ -411,24 +411,24 @@ fn read_definition(
         outer: generics,
         start,
         methods,
-        home: TraitMethod { trait_: key },
+        home: ContractMethod { contract_: key },
       )!
-      mut world.traits.insert(
+      mut world.contracts.insert(
         key,
-        value: TraitInfo {
+        value: ContractInfo {
           key,
           name,
           public: definition.public,
           generics,
           defaults,
-          supertraits: parents,
+          supercontracts: parents,
           methods: read,
           laws: stated_laws,
           models: stored_models,
         },
       )
     },
-    Impl { type_parameters, trait_: implemented, target, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, methods, .. } => {
       generics := type_parameters.len()
       outer := ReadContext {
         ...base,
@@ -440,17 +440,17 @@ fn read_definition(
       mut arguments: []Type = []
       match implemented {
         Some(applied) => match applied.form {
-          Global { key: trait_key } => {
-            implemented_key = Some(trait_key)
+          Global { key: contract_key } => {
+            implemented_key = Some(contract_key)
           },
           TypeApplication { generic, arguments: written } => match generic.form {
-            Global { key: trait_key } => {
-              implemented_key = Some(trait_key)
+            Global { key: contract_key } => {
+              implemented_key = Some(contract_key)
               arguments = stored_types(context, expressions: written)!
             },
-            _ => return "an impl of something other than a trait",
+            _ => return "an impl of something other than a contract",
           },
-          _ => return "an impl of something other than a trait",
+          _ => return "an impl of something other than a contract",
         },
         None => (),
       }
@@ -469,7 +469,7 @@ fn read_definition(
           module: path,
           generics,
           bounds: bounds_of(outer)!,
-          trait_: implemented_key,
+          contract_: implemented_key,
           arguments,
           target: target_type,
           methods: read,
@@ -649,7 +649,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
     },
     SelfType => match context.self_type {
       Some(declared) => declared,
-      None => "`Self` outside a trait or an impl",
+      None => "`Self` outside a contract or an impl",
     },
     RecordType { fields, open } => {
       mut read: []RecordField = []
@@ -725,26 +725,26 @@ fn bounds_of(_context: ReadContext) -> [][]Bound ! String {
             for bound in parameter.bounds {
               match bound.form {
                 Global { key } => mut bounds.push(
-                  TraitBound { trait_: key, arguments: [] },
+                  ContractBound { contract_: key, arguments: [] },
                 ),
                 TypeApplication { generic, arguments } => match generic.form {
                   Global { key } => mut bounds.push(
-                    TraitBound {
-                      trait_: key,
+                    ContractBound {
+                      contract_: key,
                       arguments: stored_types(
                         context: _context,
                         expressions: arguments,
                       )!,
                     },
                   ),
-                  _ => return "a bound that is no trait",
+                  _ => return "a bound that is no contract",
                 },
                 RecordType { .. } => mut bounds.push(
                   RecordBound {
                     type_: stored_type(context: _context, expression: bound)!,
                   },
                 ),
-                _ => return "a bound that is neither a trait nor a record",
+                _ => return "a bound that is neither a contract nor a record",
               }
             }
           },
@@ -785,7 +785,7 @@ fn type_parameter_count(_definition: Definition) -> Int {
   }
 }
 
-/// Reads the methods of a trait or an impl. `cursor` is how many of the
+/// Reads the methods of a contract or an impl. `cursor` is how many of the
 /// definition's type parameters come before the first method's own.
 fn read_methods(
   mut world: World,

@@ -1578,7 +1578,7 @@ pub fn parse_type_parameters(
   parameters
 }
 
-/// A type parameter's bound: a trait with its type arguments, or an open
+/// A type parameter's bound: a contract with its type arguments, or an open
 /// record, `{ total: Cents, .. }` (SPEC.md 6.7).
 fn parse_bound(mut _p: Parser) -> WrittenExpression ! ParseError {
   if at_punctuation(p: _p, text: "{") {

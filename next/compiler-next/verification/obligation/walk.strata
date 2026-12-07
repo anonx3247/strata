@@ -9,7 +9,7 @@ use syntax.tree.{
   Pattern,
   Statement,
   Parameter,
-  Contract,
+  Clause,
   Target,
   Argument,
   TypeParameter,
@@ -76,12 +76,12 @@ use syntax.walk.{
   StatementNode,
   ParameterNode,
   TypeParameterNode,
-  ContractNode,
+  ClauseNode,
   ArmNode,
 }
 use backend.lower.index.{
   PrimitiveEntry,
-  TraitMethodEntry,
+  ContractMethodEntry,
   entry_of,
   key_text,
   build_index,
@@ -227,7 +227,7 @@ type Signature = {
   type_parameters: []TypeParameter,
   parameters: []Parameter,
   result: Expression?,
-  contracts: []Contract,
+  contracts: []Clause,
   body: Expression?,
 }
 
@@ -307,7 +307,7 @@ fn place_functions(
       key: key_text(Key { module, id: top.id }),
       value: Placed { module, top, function: top, start: 0 },
     ),
-    Impl { type_parameters, trait_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
       mut next := 0
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
@@ -353,10 +353,10 @@ fn signature_of(_definition: Definition) -> Signature? {
       body: None,
     },
     Law { type_parameters, parameters, requires_: required, holds_: held, .. } => {
-      mut contracts: []Contract = []
+      mut contracts: []Clause = []
       match required {
         Some(condition) => mut contracts.push(
-          Contract { assumed_: false, form: Requires { condition } },
+          Clause { assumed_: false, form: Requires { condition } },
         ),
         None => (),
       }
@@ -490,8 +490,8 @@ fn interface_size(_definition: Definition) -> Int {
         },
         None => (),
       }
-      for contract in signature.contracts {
-        count += size(ContractNode(contract))
+      for clause in signature.contracts {
+        count += size(ClauseNode(clause))
       }
       count
     },
@@ -502,7 +502,7 @@ fn interface_size(_definition: Definition) -> Int {
 /// The number of nodes of a top-level definition's interface, its bodies left out.
 fn top_interface_size(_top: Definition) -> Int {
   match _top.form {
-    Impl { type_parameters, trait_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
       mut count := 1
       for type_parameter in type_parameters {
         count += size(TypeParameterNode(type_parameter))
@@ -558,9 +558,9 @@ fn layout_of(_placed: Placed) -> Layout {
     None => (),
   }
   mut contracts: []Int = []
-  for contract in signature.contracts {
+  for clause in signature.contracts {
     mut contracts.push(next)
-    next += size(ContractNode(contract))
+    next += size(ClauseNode(clause))
   }
   mut body := -1
   match _placed.function.form {
@@ -1617,9 +1617,9 @@ fn written_as_equal(walk: Walk, target: Target) -> Bool {
       in_core := definition.module.package == "core"
       match written_as {
         Some(method) => match entry_of(index: walk.logic.index, key: method) {
-          Some(TraitMethodEntry { implemented, name, .. }) => in_core
+          Some(ContractMethodEntry { implemented, name, .. }) => in_core
             && name == "eq"
-            && Some(implemented) == walk.logic.keys.eq_trait,
+            && Some(implemented) == walk.logic.keys.eq_contract,
           _ => false,
         },
         None => false,
@@ -1848,10 +1848,10 @@ fn eval_call(
   indexed := match target {
     Static { written_as, .. } => match written_as {
       Some(method) => match entry_of(index: walk.logic.index, key: method) {
-        Some(TraitMethodEntry { implemented, name: method_name, .. }) => Some(
+        Some(ContractMethodEntry { implemented, name: method_name, .. }) => Some(
           implemented,
         )
-          == walk.logic.keys.index_trait
+          == walk.logic.keys.index_contract
           && method_name == "at",
         _ => false,
       },
@@ -1992,8 +1992,8 @@ fn eval_call(
     place += 1
   }
   place = 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Requires { condition } => if place < layout.contracts.len() {
         goal := eval(
           mut walk,
@@ -2203,8 +2203,8 @@ fn eval_call(
     None => (),
   }
   place = 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Ensures { condition } => if place < layout.contracts.len() {
         promised := eval(
           mut walk,
@@ -2349,8 +2349,8 @@ fn state_decrease(
 ) {
   mut reader := callee
   mut place := 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Decreases { measures } => match measures.first() {
         Some(measure) => if place < layout.contracts.len()
           && measures.len() == 1 {
@@ -3922,10 +3922,10 @@ fn state_ensures(mut walk: Walk, mut frame: Frame, value, node: Int) {
     None => (),
   }
   mut place := 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Ensures { condition } => if place < layout.contracts.len()
-        && !contract.assumed_ {
+        && !clause.assumed_ {
         mut reader := Frame { ...frame, emit: false }
         goal := eval(
           mut walk,
@@ -4064,8 +4064,8 @@ pub fn walk_function(mut walk: Walk, placed: Placed) {
   }
   state_ensures_say_something(mut walk, typed: frame)
   place = 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Requires { condition } => if place < layout.contracts.len() {
         mut reader := Frame { ...frame, emit: false }
         required := eval(
@@ -4269,7 +4269,7 @@ fn states_refinements(walk: Walk, type_: Expression, start: Int) -> Bool {
 fn checks_on_entry(walk: Walk, key: String) -> Bool {
   placed := walk.places.get(key) or { return true }
   signature := signature_of(placed.function) or { return true }
-  signature.contracts.any(contract -> contract.form is Requires)
+  signature.contracts.any(clause -> clause.form is Requires)
     || signature.parameters.any(
       parameter -> refined_at_top(walk, type_: parameter.type_),
     )
@@ -4305,7 +4305,7 @@ fn is_to_int(walk: Walk, target: Target) -> Bool {
       index: walk.logic.index,
       key: method,
     ) {
-      Some(TraitMethodEntry { implemented, name: method_name, .. }) => method_name
+      Some(ContractMethodEntry { implemented, name: method_name, .. }) => method_name
         == "to_int"
         && implemented.module.package == "core"
         && name_of(index: walk.logic.index, key: implemented) == "Integer",
@@ -4326,8 +4326,8 @@ fn state_ensures_say_something(mut walk: Walk, typed: Frame) {
   signature := signature_of(own.function) or return
   layout := layout_of(own)
   mut place := 0
-  for contract in signature.contracts {
-    match contract.form {
+  for clause in signature.contracts {
+    match clause.form {
       Ensures { condition } => if place < layout.contracts.len() {
         mut alone := Frame { ...typed, emit: false }
         mut at := 0

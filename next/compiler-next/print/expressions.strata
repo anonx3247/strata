@@ -2514,13 +2514,8 @@ fn bare_statement(
         written: value,
         start: start + expression_size(target),
       )
-      mark := match target.form {
-        Local { .. } => "",
-        _ => "mut ",
-      }
       target_form := Sequence(
         [
-          Words(mark),
           operand(
             site: without_types(site),
             part: target_part,
@@ -2676,7 +2671,6 @@ fn bare_statement(
         match read_index_set(site, part) {
           Some(set) => return Sequence(
             [
-              Words("mut "),
               operand(
                 site,
                 part: set.base,
@@ -3604,7 +3598,7 @@ fn nested_place_form(
             || symbol == "%") {
           return Sequence(
             [
-              Words("mut " + place_read.place + " " + symbol + "= "),
+              Words(place_read.place + " " + symbol + "= "),
               expression(site: typed_site, part: right, place: around),
             ],
           )
@@ -3613,7 +3607,7 @@ fn nested_place_form(
       }
       Sequence(
         [
-          Words("mut " + place_read.place + " = "),
+          Words(place_read.place + " = "),
           expression(site: typed_site, part: place_read.value, place: around),
         ],
       )

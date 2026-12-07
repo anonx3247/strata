@@ -6,7 +6,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -89,7 +89,7 @@ use syntax.tree.{
   TuplePattern,
   TypeTest,
   Alternatives,
-  Contract,
+  Clause,
   Requires,
   Ensures,
   Decreases,
@@ -175,7 +175,7 @@ use syntax.walk.{
   ArmNode,
   SelectArmNode,
   RaceArmNode,
-  ContractNode,
+  ClauseNode,
 }
 use storage.node_writer.{PoolConstant, TextConstant, NumberConstant, is_large}
 use storage.file_layout.{
@@ -1074,7 +1074,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
     flags := take_flags(mut reader, bits_: 1)!
     id := take_declared(mut reader)!
     type_parameter_count := take(mut reader)!
-    supertrait_count := take(mut reader)!
+    supercontract_count := take(mut reader)!
     model_count := take(mut reader)!
     mut model_ids: []Id = []
     mut index := 0
@@ -1089,7 +1089,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
     laws := pop_definitions(mut reader, count: law_count)!
     contracts := pop_contracts(mut reader, count: contract_count)!
     model_types := pop_expressions(mut reader, count: model_ids.len())!
-    supertraits := pop_expressions(mut reader, count: supertrait_count)!
+    supercontracts := pop_expressions(mut reader, count: supercontract_count)!
     type_parameters := pop_type_parameters(
       mut reader,
       count: type_parameter_count,
@@ -1106,9 +1106,9 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
     return Definition {
       id,
       public: flag(flags, index: 0),
-      form: Trait {
+      form: Contract {
         type_parameters,
-        supertraits,
+        supercontracts,
         models,
         contracts,
         laws,
@@ -1154,7 +1154,7 @@ fn read_definition(mut reader: Reader, tag: Int) -> Definition ! DecodeError {
       public: flag(flags, index: 0),
       form: Impl {
         type_parameters,
-        trait_: implemented,
+        contract_: implemented,
         target,
         models,
         laws,
@@ -1269,12 +1269,12 @@ fn take_declared(mut _reader: Reader) -> Id ! DecodeError {
 }
 
 /// Takes the last `count` nodes off the stack as contracts, in order.
-fn pop_contracts(mut reader: Reader, count: Int) -> []Contract ! DecodeError {
+fn pop_contracts(mut reader: Reader, count: Int) -> []Clause ! DecodeError {
   nodes := pop_nodes(mut reader, count)!
-  mut taken: []Contract = []
+  mut taken: []Clause = []
   for node in nodes {
     match node {
-      ContractNode(present) => mut taken.push(present),
+      ClauseNode(present) => mut taken.push(present),
       _ => return refused(
         reader,
         message: "a child is not of the type its place takes",
@@ -2185,23 +2185,23 @@ fn read_part(mut reader: Reader, tag: Int) -> Node ! DecodeError {
   if tag == 100 {
     flags := take_flags(mut reader, bits_: 1)!
     condition := pop_expression(mut reader)!
-    return ContractNode(
-      Contract { assumed_: flag(flags, index: 0), form: Requires { condition } },
+    return ClauseNode(
+      Clause { assumed_: flag(flags, index: 0), form: Requires { condition } },
     )
   }
   if tag == 101 {
     flags := take_flags(mut reader, bits_: 1)!
     condition := pop_expression(mut reader)!
-    return ContractNode(
-      Contract { assumed_: flag(flags, index: 0), form: Ensures { condition } },
+    return ClauseNode(
+      Clause { assumed_: flag(flags, index: 0), form: Ensures { condition } },
     )
   }
   if tag == 102 {
     flags := take_flags(mut reader, bits_: 1)!
     count := take(mut reader)!
     measures := pop_expressions(mut reader, count)!
-    return ContractNode(
-      Contract { assumed_: flag(flags, index: 0), form: Decreases { measures } },
+    return ClauseNode(
+      Clause { assumed_: flag(flags, index: 0), form: Decreases { measures } },
     )
   }
   if tag == 103 {
@@ -2284,7 +2284,7 @@ fn with_bodies(definition: Definition, mut source: BodySource) -> Definition {
         proof: filled(place: proof, mut source),
       },
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       mut filled_laws: []Definition = []
       for stated in laws {
         mut filled_laws.push(with_bodies(definition: stated, mut source))
@@ -2295,9 +2295,9 @@ fn with_bodies(definition: Definition, mut source: BodySource) -> Definition {
       }
       Definition {
         ...definition,
-        form: Trait {
+        form: Contract {
           type_parameters,
-          supertraits,
+          supercontracts,
           models,
           contracts,
           laws: filled_laws,
@@ -2305,7 +2305,7 @@ fn with_bodies(definition: Definition, mut source: BodySource) -> Definition {
         },
       }
     },
-    Impl { type_parameters, trait_: implemented, target, models, laws, derived, methods } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
       mut filled_laws: []LawProof = []
       for stated in laws {
         mut filled_laws.push(
@@ -2323,7 +2323,7 @@ fn with_bodies(definition: Definition, mut source: BodySource) -> Definition {
         ...definition,
         form: Impl {
           type_parameters,
-          trait_: implemented,
+          contract_: implemented,
           target,
           models,
           laws: filled_laws,
