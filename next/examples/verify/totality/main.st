@@ -44,11 +44,12 @@ pub fn fourfold(n: Int) -> Int
   doubled(n: doubled(n))
 }
 
-/// What a function gives for one, the function held in a local.
+/// A number, after a function held in a local is called with it.
 pub fn through_a_value(n: Int) -> Int
-  ensures it + n == n + it {
+  ensures it == n {
   held := spin
-  held(n)
+  _ := held(n)
+  n
 }
 
 /// What a function gives for a number.
@@ -56,16 +57,18 @@ pub fn applied(f: (Int) -> Int, n: Int) -> Int {
   f(n)
 }
 
-/// Twice a number, by a lambda given to `applied`.
+/// A number, after a lambda given to `applied`.
 pub fn applies_a_lambda(n: Int) -> Int
-  ensures it + n == n + it {
-  applied(f: x -> x + x, n)
+  ensures it == n {
+  _ := applied(f: x -> x + x, n)
+  n
 }
 
-/// Zero, by `spin` given to `applied`.
+/// A number, after `spin` given to `applied`.
 pub fn applies_spin(n: Int) -> Int
-  ensures it + n == n + it {
-  applied(f: spin, n)
+  ensures it == n {
+  _ := applied(f: spin, n)
+  n
 }
 
 /// A thing with a size.
@@ -91,10 +94,11 @@ impl Sized for Slow {
   }
 }
 
-/// The size of anything with one, and a number more: `Slow`'s impl is not known to end.
+/// A number, after the size of anything with one: `Slow`'s impl is not known to end.
 pub fn size_of[T: Sized](thing: T, n: Int) -> Int
-  ensures it + n == n + it {
-  thing.size() + n
+  ensures it == n {
+  _ := thing.size()
+  n
 }
 
 law absurd(n: Int)
