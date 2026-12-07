@@ -301,3 +301,14 @@ law fuzz_only_pure(packages: []Package, run, reached: Key)
   requires sealed_functions(packages).contains(run)
     && reached_from(packages, key: run).contains(reached)
   holds !leaves_the_program(packages, key: reached)
+
+/// The functions of these packages whose stored calls name `key`.
+pub fn callers_of(packages: []Package, key: Key) -> []Key {
+  mut callers: []Key = []
+  for reach in known_reaches(packages, trusting: false).0 {
+    if reach.calls.contains(key) {
+      mut callers.push(reach.key)
+    }
+  }
+  callers
+}

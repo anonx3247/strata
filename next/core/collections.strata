@@ -52,22 +52,6 @@ pub type RangeTo[T] = { pub end: T }
 /// `start..`.
 pub type RangeFrom[T] = { pub start: T }
 
-pub fn range[T](_start, _end: T) -> Range[T] {
-  _start.._end
-}
-
-pub fn range_inclusive[T](_start, _last: T) -> RangeInclusive[T] {
-  _start..=_last
-}
-
-pub fn range_to[T](_end: T) -> RangeTo[T] {
-  .._end
-}
-
-pub fn range_from[T](_start: T) -> RangeFrom[T] {
-  _start..
-}
-
 /// The list of no items.
 pub fn empty_list[T]() -> []T {
   List { buffer: value_of(0), length: 0 }
@@ -215,11 +199,14 @@ fn table_with_room[T](keys: []T, table: Buffer[s64]) -> Buffer[s64] {
   table_of(keys, room)
 }
 
-impl[T] []T {
+impl[T] Finite for []T {
   /// The number of items.
-  pub fn len(self) -> Natural {
+  fn len(self) -> Natural {
     int_of(self.length)
   }
+}
+
+impl[T] []T {
   /// The item at an index inside the list.
   pub fn item(self, _index: Int where 0 <= it) -> T
     requires _index < self.len() {
@@ -583,11 +570,14 @@ impl[T] Add for []T {
   }
 }
 
-impl[K, V] Dict[K, V] {
+impl[K, V] Finite for Dict[K, V] {
   /// The number of entries.
-  pub fn len(self) -> Natural {
+  fn len(self) -> Natural {
     self.held_keys.len()
   }
+}
+
+impl[K, V] Dict[K, V] {
   /// Where a key is among the keys, or -1.
   fn place(self, _key: K) -> Int {
     int_of(place_of(keys: self.held_keys, slots: self.table, key: _key))
@@ -655,11 +645,14 @@ impl[K, V] Index[K, V] for Dict[K, V] {
   }
 }
 
-impl[T] Set[T] {
+impl[T] Finite for Set[T] {
   /// The number of values.
-  pub fn len(self) -> Natural {
+  fn len(self) -> Natural {
     self.items.len()
   }
+}
+
+impl[T] Set[T] {
   pub fn contains(self, _item: T) -> Bool {
     place_of(keys: self.items, slots: self.table, key: _item) >= 0
   }
@@ -740,15 +733,18 @@ impl[T] Eq for Set[T] {
   }
 }
 
-impl Range[Int] {
+impl Finite for Range[Int] {
   /// The number of integers in the range.
-  pub fn len(self) -> Natural {
+  fn len(self) -> Natural {
     if self.end < self.start {
       0
     } else {
       self.end - self.start
     }
   }
+}
+
+impl Range[Int] {
   /// Whether the range holds a number.
   pub fn contains(self, _number: Int) -> Bool {
     self.start <= _number < self.end

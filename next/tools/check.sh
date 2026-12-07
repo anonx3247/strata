@@ -2,13 +2,16 @@
 # What to run before a pull request: builds the compiler if it is not built
 # (next/tools/bootstrap.sh; BUILD=1 builds it again), then
 #   next check   compiler-next, with core and std
-#                (an example's check reads core and std alone)
+#                (an example's check reads core and std alone); before it,
+#                core, std and compiler-next read from text with no cache:
+#                each file must be in the built compiler's canonical form
 #   packages     the sample packages with `[dependencies]`: accepted ones
 #                check and run, refused ones are refused as expected
 #   examples     each program of next/examples/run built through LLVM and
 #                run: its output against expected.txt, its exit code against
 #                exit-code.txt; then run with freed blocks poisoned: the same
-#                output, and no block left at the end; an example with a
+#                output, and no block left at the end; then as it first
+#                ran, with the blocks counted: none left; an example with a
 #                proven-calls.txt is verified first, and each function
 #                the file names must be called through its entry that
 #                checks nothing
@@ -54,11 +57,24 @@ if [ ! -x "$next" ] || [ "${BUILD:-}" = 1 ]; then
   "$root/next/tools/bootstrap.sh" || exit 1
 fi
 mkdir -p "$logs"
-parts=${*:-check packages examples invariants fuzz kernel tests integration storage}
+parts=${*:-check packages examples invariants fuzz verdicts kernel tests integration storage}
 integration=
 # Examples the LLVM backend does not build yet, by name: none today.
 not_yet=${NEXT_NOT_YET-}
 failed=0
+
+# core, std and compiler-next read from their text alone by the built
+# compiler, with no cache: a file the printer would write another way fails
+# the step, so a change to the printer comes with its reprint.
+in_form() {
+  local out="$root/next/target/form" package
+  rm -rf "$out" && mkdir -p "$out" || return 1
+  for package in core std compiler-next; do
+    mkdir "$out/$package" && cp "$root/next/$package"/*.strata "$out/$package/" || return 1
+    [ ! -f "$root/next/$package/strata.toml" ] || cp "$root/next/$package/strata.toml" "$out/$package/" || return 1
+    run "$cap" 900 "$next" check "$out/$package" --core "$out/core" --std "$out/std" || { echo "run: next fix next/$package"; return 1; }
+  done
+}
 
 # step NAME COMMAND…: runs the command, its output in the logs; prints the
 # time it took, or the end of its output when it fails.
@@ -84,6 +100,19 @@ invariants() {
   run 3000 300 "$next" verify "$out/loops" --core "$core" --std "$std" --require proven > "$out/verified.txt" 2>&1 || { tail -5 "$out/verified.txt"; return 1; }
 }
 
+# `next fix` on a copy of the constructors example: what it prints, the
+# files it leaves and what the program then prints are expected.txt.
+constructors() {
+  local out="$root/next/target/fix-constructors"
+  rm -rf "$out" && mkdir -p "$out" && cp -R "$root/next/examples/fix/constructors" "$out/c" || return 1
+  {
+    run 3000 300 "$next" fix "$out/c" --core "$core" --std "$std" 2>&1 | sed "s|$out/||"
+    cat "$out/c/main.st" "$out/c/shapes.st"
+    run 3000 300 "$next" run "$out/c" --core "$core" --std "$std" --runtime "$runtime" 2>&1
+  } > "$out/fixed.txt"
+  diff -u "$root/next/examples/fix/constructors/expected.txt" "$out/fixed.txt"
+}
+
 # `next verify` on a copy of the fuzz example: its lines, the traces of the
 # failed cases left out, are those of expected.txt (a failed check refuted, a
 # case stopped at its one second), and it exits with 1.
@@ -94,6 +123,17 @@ fuzzed() {
   [ $? = 1 ] || { echo "verify did not exit with 1"; return 1; }
   grep -v '^  ' "$out/all.txt" > "$out/fuzzed.txt"
   diff -u "$root/next/examples/fuzz/cases/expected.txt" "$out/fuzzed.txt" || return 1
+}
+
+# verdicts FOLDER: `next verify` on a copy of the package, with no fuzzing and
+# no cache, prints the lines of its expected.txt, which ends with the exit code.
+verdicts() {
+  local name=$(basename "$1") out="$root/next/target/verify"
+  rm -rf "$out/$name" && mkdir -p "$out" && cp -R "$1" "$out/$name" || return 1
+  rm -f "$out/$name/expected.txt"
+  run 3000 300 "$next" verify "$out/$name" --core "$core" --std "$std" --no-fuzz --no-cache > "$out/$name.txt" 2>&1
+  echo "exit $?" >> "$out/$name.txt"
+  diff -u "$1/expected.txt" "$out/$name.txt" || return 1
 }
 
 # example FOLDER: builds the program through LLVM, runs it with its
@@ -133,6 +173,15 @@ example() {
   diff -u "$folder/expected.txt" "$out/poisoned.txt" || return 1
   if ! grep -q '^memory: 0 blocks live\|^memory: .*an exit inside the program' "$out/memory.txt"; then
     echo "blocks are left when it ends: $(grep '^memory: ' "$out/memory.txt")"
+    return 1
+  fi  # and once more as a program runs, freed memory used again: a block tallied
+  # in another heap than its own, or an arena that kept its memory, is a
+  # block left
+  (cd "$folder" && STRATA_MEMORY=1 perl -e 'alarm 120; exec @ARGV' ./.next/check/program ${arguments[@]+"${arguments[@]}"}) > "$out/plain-memory.txt" 2>&1
+  grep -v '^memory: ' "$out/plain-memory.txt" > "$out/plain.txt"
+  diff -u "$folder/expected.txt" "$out/plain.txt" || return 1
+  if ! grep -q '^memory: 0 blocks live\|^memory: .*an exit inside the program' "$out/plain-memory.txt"; then
+    echo "blocks are left when it ends, with freed memory used again: $(grep '^memory: ' "$out/plain-memory.txt")"
     return 1
   fi
 }
@@ -334,6 +383,7 @@ git_driver() {
 for part in $parts; do
   case $part in
     check)
+      step "core, std and compiler-next are in canonical form" in_form
       step "check core and std" run 4000 300 "$next" check "$root/next/examples/run/hello" --core "$core" --std "$std"
       for package in compiler-next; do
         step "check $package" run "$cap" 600 "$next" check "$root/next/$package" --core "$core" --std "$std"
@@ -351,9 +401,14 @@ for part in $parts; do
         esac
       done ;;
     invariants)
-      step "fix --invariants" invariants ;;
+      step "fix --invariants" invariants
+      step "fix writes constructors as literals" constructors ;;
     fuzz)
       step "fuzz" fuzzed ;;
+    verdicts)
+      for folder in "$root"/next/examples/verify/*/; do
+        step "verdicts of $(basename "$folder")" verdicts "${folder%/}"
+      done ;;
     kernel)
       step "the sample laws through verify" env NEXT="$next" "$root/next/tools/kernel-check.sh" ;;
     tests)
@@ -376,7 +431,7 @@ for part in $parts; do
       step "check refuses, fix and build reprint" canonical
       step "git merges module files as text" git_text
       step "git merges through merge-file" git_driver ;;
-    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, kernel, tests, integration, storage)"; exit 2 ;;
+    *) echo "check.sh: no part \`$part\` (check, packages, examples, invariants, fuzz, verdicts, kernel, tests, integration, storage)"; exit 2 ;;
   esac
 done
 exit $failed

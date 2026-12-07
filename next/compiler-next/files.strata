@@ -1,8 +1,6 @@
-//! Reading a package folder: every `.st` file under it as a module's text.
+//! A package's texts as the loader gives them, and what a strata.toml says.
 
-use std.fs.Files
 use tree.ModulePath
-use program.module_place
 
 /// A package as read from a folder.
 pub type SourcePackage = { pub name: String, pub modules: []SourceModule }
@@ -13,35 +11,6 @@ pub type SourceModule = {
   pub folder: []String,
   pub file: String,
   pub text: String,
-}
-
-/// The package in `folder`: named `name`, or else by the `name` of its
-/// strata.toml.
-pub fn read_package(
-  folder: String,
-  name: String?,
-  cap disk: Files,
-) -> SourcePackage ! String {
-  package := name or {
-    match disk.read(folder + "/strata.toml") {
-      Ok(toml) => package_name(toml) or {
-        return folder + "/strata.toml: no `name = \"…\"`"
-      },
-      Err(problem) => return folder + "/strata.toml: " + problem.message,
-    }
-  }
-  mut modules: []SourceModule = []
-  match read_folder(
-    package,
-    folder,
-    inside: [],
-    depth: 16,
-    mut modules,
-    cap disk,
-  ) {
-    Ok(_) => SourcePackage { name: package, modules },
-    Err(problem) => problem,
-  }
 }
 
 /// The package's name in a strata.toml's text: `name = "…"` of `[package]`,
@@ -139,60 +108,6 @@ fn without_spaces(_line: String) -> String {
     end -= 1
   }
   _line.slice(from: start, to: end)
-}
-
-/// Adds the modules of the `.st` files under `folder`, whose path in the
-/// package is `inside`; a folder with its own strata.toml is another package
-/// (SPEC.md 5.1). `depth` bounds how deep folders are read.
-fn read_folder(
-  package, folder: String,
-  inside: []String,
-  depth: Int,
-  mut modules: []SourceModule,
-  cap disk: Files,
-) -> () ! String {
-  names := disk.list(folder) except problem {
-    return folder + ": " + problem.message
-  }
-  for name in names {
-    file := folder + "/" + name
-    if name.starts_with(".") {
-      continue
-    }
-    if disk.is_folder(file) {
-      if depth > 0 && !disk.exists(file + "/strata.toml") {
-        match read_folder(
-          package,
-          folder: file,
-          inside: inside + [name],
-          depth: depth - 1,
-          mut modules,
-          cap disk,
-        ) {
-          Ok(_) => (),
-          Err(problem) => return problem,
-        }
-      }
-    } else if name.ends_with(".st") {
-      match disk.read(file) {
-        Ok(text) => {
-          place := module_place(
-            inside + [name.slice(from: 0, to: name.byte_len() - 3)],
-          )
-          mut modules.push(
-            SourceModule {
-              path: ModulePath { package, path: place.path },
-              folder: place.folder,
-              file,
-              text,
-            },
-          )
-        },
-        Err(problem) => return file + ": " + problem.message,
-      }
-    }
-  }
-  ()
 }
 
 /// a package's name is read from its strata.toml

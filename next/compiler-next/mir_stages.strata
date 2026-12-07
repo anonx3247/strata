@@ -1,0 +1,68 @@
+//! The stages of the mid-level IR (SPEC.md 10): which instructions a program may hold after each pass of the backend. A stage is a refinement of `Program`, one test per instruction, so a pass says in its types the stage it takes and the stage it gives.
+
+use mir.{Program, Instruction, Dup, Drop, Move, TakeOut}
+
+/// How far a program is through the backend's passes.
+pub type Stage =
+  /// What translating the stored tree gives: no count operation of the counting pass.
+  | TranslatedStage
+  /// What the counting pass gives.
+  | CountedStage
+
+/// Whether a program at `stage` may hold `instruction`.
+pub fn allowed(instruction: Instruction, stage: Stage) -> Bool {
+  match stage {
+    TranslatedStage => match instruction.operation {
+      Dup { .. } => false,
+      Drop { .. } => false,
+      Move { .. } => false,
+      TakeOut { .. } => false,
+      _ => true,
+    },
+    CountedStage => true,
+  }
+}
+
+/// Whether every instruction of a program is allowed at `stage`.
+pub fn at_stage(program: Program, stage: Stage) -> Bool {
+  program.all_instructions(instruction -> allowed(instruction, stage))
+}
+
+/// A program as translating gives it.
+pub type TranslatedProgram = Program where at_stage(
+  program: it,
+  stage: TranslatedStage,
+)
+
+/// A program with its counts.
+pub type CountedProgram = Program where at_stage(
+  program: it,
+  stage: CountedStage,
+)
+
+/// A program with each instruction replaced by what `rewrite` gives for it, in place and in order: the shape of a pass that works one instruction at a time.
+pub fn rewritten(
+  program: Program,
+  rewrite: (Instruction) -> []Instruction,
+) -> Program {
+  ?rewritten
+}
+
+/// A pass that replaces each instruction of a program by instructions allowed at a stage gives a program at that stage: the lemma a pass's result type is proven with, from one fact about one instruction.
+law rewriting_reaches_stage(
+  program: Program,
+  stage: Stage,
+  rewrite: (Instruction) -> []Instruction,
+)
+  requires program.all_instructions(
+    instruction -> rewrite(instruction).all(
+      made -> allowed(instruction: made, stage),
+    ),
+  )
+  holds at_stage(program: rewritten(program, rewrite), stage)
+  by ?proof_of_rewriting_reaches_stage
+
+/// Whether an instruction may make a block: a call of an allocating routine of the runtime, or a `Unique`, which copies a block more than one place holds. One test per instruction, so "this routine never allocates" is a predicate over a counted program that names the instruction where it fails.
+pub fn allocates(instruction: Instruction) -> Bool {
+  ?allocates
+}

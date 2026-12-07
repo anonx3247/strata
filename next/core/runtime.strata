@@ -49,6 +49,25 @@ pub fn hash_of[T](_value: T) -> s64 {
   ?primitive
 }
 
+/// The structural order of two values of a type: -1, 0 or 1, and 0 only for values whose parts are all equal. The backend makes it from the values' type, beside `hash_of`.
+pub fn order_of[T](left, right: T) -> s64 {
+  ?primitive
+}
+
+extern c fn strata_int_order(left, right: s64) -> s64 where -1 <= it <= 1
+
+/// The order of two integers: -1, 0 or 1.
+pub fn runtime_int_order(left, right: s64) -> s64 {
+  strata_int_order(left, right)
+}
+
+extern c fn strata_word_order(left, right: s64) -> s64 where -1 <= it <= 1
+
+/// The order of two plain words: -1, 0 or 1.
+pub fn runtime_word_order(left, right: s64) -> s64 {
+  strata_word_order(left, right)
+}
+
 extern c fn strata_hash_mix(hash, word: s64) -> s64 where it >= 0
 
 /// A hash and one more word, mixed into a hash.
@@ -704,6 +723,13 @@ extern c fn strata_select_outcome() -> s64 where it == 0 || it == 1
 /// For the arm a `select` carried out: 0 when a value was taken or sent, 1 when the channel had ended or no receiver was left.
 pub fn runtime_select_outcome() -> s64 {
   strata_select_outcome()
+}
+
+extern c fn strata_program_identity() -> s64
+
+/// The program's identity: a hash of the LLVM text it was built from, the same for two builds of one text.
+pub fn runtime_program_identity() -> s64 {
+  strata_program_identity()
 }
 
 extern c fn strata_time_now() -> s64
