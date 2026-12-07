@@ -355,6 +355,8 @@ type Lowering = {
   left_out: Set[String],
   /// Whether each check says which obligation it is of (`check_tag`, `entry_tag`): a build for fuzzing, which ties a failed run to a line of `verify`.
   located: Bool,
+  /// Whether a loop invariant that is not proven is checked at run time (`build --check-invariants`); by default none is, and an invariant serves the proofs only (SPEC.md 8.3).
+  checks_invariants: Bool,
   /// The type each generated release routine is of, by the routine's name.
   released: Dict[String, Expression],
 }
@@ -6281,6 +6283,14 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       after := new_block(mut f.builder)
       end_block(b: mut f.builder, end: Jump(head), next: head)
       poll(mut l, mut f)
+      condition_start := l.next
+      check_invariants(
+        mut l,
+        mut f,
+        invariants,
+        start: condition_start + size(ExpressionNode(condition)),
+      )
+      mut l.next = condition_start
       tested := lower_expression(mut l, mut f, expression: condition)
       bit := truth(b: mut f.builder, word: tested)
       end_block(
@@ -6303,14 +6313,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       _ := take(mut l)
     },
     For { pattern, iterable, invariants, decreases_, body, .. } => {
-      lower_for(
-        mut l,
-        mut f,
-        pattern,
-        iterable,
-        clauses: invariants + decreases_,
-        body,
-      )
+      lower_for(mut l, mut f, pattern, iterable, invariants, decreases_, body)
       _ := take(mut l)
     },
     Assert { condition, proof } => {
@@ -6355,7 +6358,7 @@ fn lower_for(
   mut f: Frame,
   pattern: Pattern,
   iterable: Expression,
-  clauses: []Expression,
+  invariants, decreases_: []Expression,
   body: Expression,
 ) {
   start := l.next
@@ -6363,7 +6366,8 @@ fn lower_for(
   subject := concrete(l, type_: iterable.type_)
   whole := lower_expression(mut l, mut f, expression: iterable)
   source := kept(mut f, value: whole)
-  for clause in clauses {
+  invariants_start := l.next
+  for clause in invariants + decreases_ {
     skip(mut l, node: ExpressionNode(clause))
   }
   head_of := head_key(subject)
@@ -6524,6 +6528,7 @@ fn lower_for(
     ended := new_block(mut f.builder)
     end_block(b: mut f.builder, end: Jump(again), next: again)
     poll(mut l, mut f)
+    check_invariants(mut l, mut f, invariants, start: invariants_start)
     receiver := read_slot(mut f, slot: source)
     got := foreign_call(
       mut l,
@@ -6570,6 +6575,7 @@ fn lower_for(
   after := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump(head), next: head)
   poll(mut l, mut f)
+  check_invariants(mut l, mut f, invariants, start: invariants_start)
   now := read_slot(mut f, slot: counter)
   bound := read_slot(mut f, slot: limit)
   more := emit(
@@ -7937,6 +7943,7 @@ fn lower_pending(mut _l: Lowering) {
 pub fn lower_program(
   packages: []Package,
   left_out: Set[String],
+  checks_invariants: Bool = false,
 ) -> Program ! []Problem {
   index := build_index(packages)
   nowhere := ModulePath { package: "", path: [] }
@@ -8016,6 +8023,7 @@ pub fn lower_program(
     function: "",
     left_out,
     located: false,
+    checks_invariants,
     released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
@@ -8153,6 +8161,7 @@ pub fn lower_tests(
     function: "",
     left_out: Set {},
     located,
+    checks_invariants: false,
     released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
@@ -9019,4 +9028,30 @@ fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
 /// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
 fn divisor_site(function: String, node: Int) -> String {
   f"{function} divisor {node}"
+}
+
+/// With `checks_invariants`, checks at a loop's head, on entry and after each pass, each invariant whose first node is counted from `start` and that is not proven (SPEC.md 8.3); the node counter is left where it was.
+fn check_invariants(
+  mut l: Lowering,
+  mut f: Frame,
+  invariants: []Expression,
+  start: Int,
+) {
+  if !l.checks_invariants {
+    return
+  }
+  resume := l.next
+  mut l.next = start
+  for clause in invariants {
+    node := l.next + size(ExpressionNode(clause)) - 1
+    key := f"{l.function} invariant {node}"
+    if l.left_out.contains(key) {
+      skip(mut l, node: ExpressionNode(clause))
+    } else {
+      held := lower_expression(mut l, mut f, expression: clause)
+      message := "a loop invariant is false" + check_tag(l, check: key)
+      check(mut l, mut f, value: held, message)
+    }
+  }
+  mut l.next = resume
 }

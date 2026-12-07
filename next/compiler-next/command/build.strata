@@ -54,7 +54,12 @@ fn build_through_llvm(
   left_out: Set[String] = if options.flags.contains("--no-verify") {
     Set {}
   } else {
-    proven_checks(packages: loaded.packages, files: loaded.files, cap disk)
+    proven_checks(
+      packages: loaded.packages,
+      files: loaded.files,
+      checks_invariants: options.flags.contains("--check-invariants"),
+      cap disk,
+    )
   }
   settings := match disk.read(options.folder + "/strata.toml") {
     Ok(found) => found,
@@ -66,6 +71,7 @@ fn build_through_llvm(
     output,
     left_out,
     task_stack: task_stack(settings),
+    checks_invariants: options.flags.contains("--check-invariants"),
     cap disk,
     cap process,
   ) {
@@ -126,9 +132,18 @@ fn dump_mir(
   left_out: Set[String] = if options.flags.contains("--no-verify") {
     Set {}
   } else {
-    proven_checks(packages: loaded.packages, files: loaded.files, cap disk)
+    proven_checks(
+      packages: loaded.packages,
+      files: loaded.files,
+      checks_invariants: options.flags.contains("--check-invariants"),
+      cap disk,
+    )
   }
-  translated := match lower_program(packages: loaded.packages, left_out) {
+  translated := match lower_program(
+    packages: loaded.packages,
+    left_out,
+    checks_invariants: options.flags.contains("--check-invariants"),
+  ) {
     Ok(found) => found,
     Err(problems) => {
       mut messages: []Report = []

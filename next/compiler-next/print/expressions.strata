@@ -115,7 +115,7 @@ use print.layout.{
   code_point_text,
   Line,
 }
-use syntax.lex.{render_number, render_decimal, render_string}
+use print.tokens.{render_number, render_decimal, render_string}
 use print.settings.{
   mentions_kept,
   mentions_unnamed,

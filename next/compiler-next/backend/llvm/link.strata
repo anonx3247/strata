@@ -12,7 +12,7 @@ fn inline_limit() -> Int {
   25
 }
 
-/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. The IR goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), then is compiled with no pass of clang's own (`-O0`). `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10).
+/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. The IR goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), then is compiled to an object by the `llc` beside that `opt`, with no pass of its own (`-O0`): the IR `opt` writes is of its LLVM, which the system's `clang` may not read; `clang` compiles the runtime and links. `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10).
 pub fn link(
   llvm_path, runtime_path, output: String,
   task_stack: Int = 0,
@@ -52,18 +52,28 @@ pub fn link(
     },
     Err(problem) => return "clang: " + problem.message,
   }
+  program_object := output + ".o"
   match process.run(
-    program: "clang",
+    program: beside(program: opt, name: "llc"),
     arguments: [
       "-O0",
-      "-fno-omit-frame-pointer",
-      "-Wno-override-module",
+      "--frame-pointer=all",
+      "--relocation-model=pic",
+      "-filetype=obj",
       "-o",
-      output,
+      program_object,
       passed,
-      runtime_object,
-      "-lpthread",
     ],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      return "llc: " + finished.errors
+    },
+    Err(problem) => return "llc: " + problem.message,
+  }
+  match process.run(
+    program: "clang",
+    arguments: ["-o", output, program_object, runtime_object, "-lpthread"],
     input: "",
   ) {
     Ok(finished) => if finished.code == 0 {
@@ -73,6 +83,16 @@ pub fn link(
     },
     Err(problem) => "clang: " + problem.message,
   }
+}
+
+/// The program `name` in the folder of the program `program`, or `name` alone when `program` names no folder.
+fn beside(program, name: String) -> String {
+  parts := program.split("/")
+  if parts.len() < 2 {
+    return name
+  }
+  folder := parts.take(parts.len() - 1)
+  join(parts: folder, separator: "/") + "/" + name
 }
 
 /// A path the system runs as a program: one with no `/` is in this folder.

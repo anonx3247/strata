@@ -554,6 +554,11 @@ fn type_parameters(
           mut stored_bounds.push(typed.expression)
           mut bounds.push(RecordBound { type_: typed.type_ })
         },
+        WrittenSumType { .. } => not_built(
+          mut state,
+          position: bound.position,
+          what: "a sum as a bound (SPEC.md 6.7)",
+        ),
         _ => match trait_use(mut state, written: bound) {
           Some(used) => {
             mut stored_bounds.push(used.node)
