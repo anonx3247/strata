@@ -2,6 +2,7 @@
 fn f() -> Int {
   scope {
     start := (_n: Int) -> spawn _n + 1
-    await start(1)
+    keep := start
+    await keep(1)
   }
 }
