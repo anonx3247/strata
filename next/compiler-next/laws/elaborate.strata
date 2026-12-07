@@ -615,7 +615,7 @@ integration test a_modules_own_definition_takes_a_name_of_cores_and_core_gives_w
 integration test how_a_method_call_an_operator_an_index_a_constructor_and_a_closure_are_stored(
   cap disk: Files,
 ) {
-  text := "fn first(numbers: List[Int]) -> Option[Int] {\n  mut copy := numbers\n  mut copy.push(-1)\n  mut copy[0] = 5\n  squares := copy.map(number -> number * number + len(copy))\n  squares[0]\n}\n"
+  text := "fn first(numbers: List[Int]) -> Option[Int] {\n  mut copy := numbers\n  mut copy.push(-1)\n  copy[0] = 5\n  squares := copy.map(number -> number * number + len(copy))\n  squares[0]\n}\n"
   assert lines_for(text, name: "first", cap disk)
     == [
       "0 Global List : Type",

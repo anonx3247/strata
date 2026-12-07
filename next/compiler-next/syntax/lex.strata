@@ -2066,7 +2066,7 @@ test words_are_identifiers_keywords_the_wildcard_or_holes {
   assert kinds_of("x ?or y")
     == [Identifier("x"), Punctuation("?"), Keyword("or"), Identifier("y"), End]
   assert kinds_of("for\"x\"") == [Keyword("for"), StringToken("x"), End]
-  assert keywords().len() == 72
+  assert keywords().len() == 73
 }
 
 /// number literals have their values
