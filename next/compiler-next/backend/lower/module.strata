@@ -1239,7 +1239,7 @@ fn hash_payload(
       }
     },
     _ => {
-      loaded := unwrap(mut f, whole: ValueIndex(0), held)
+      loaded := unwrap(mut f, whole: 0, held)
       hash_word(mut l, mut f, total, type_: payload, loaded)
     },
   }
@@ -1857,7 +1857,7 @@ fn add_payload_text(
     },
     _ => {
       add_literal(mut l, mut f, total, text: "(")
-      loaded := unwrap(mut f, whole: ValueIndex(0), held)
+      loaded := unwrap(mut f, whole: 0, held)
       add_word_text(mut l, mut f, total, type_: payload, loaded, debug)
       add_literal(mut l, mut f, total, text: ")")
     },
@@ -6695,7 +6695,7 @@ fn compare_payload(
       }
     },
     _ => {
-      first := unwrap(mut f, whole: ValueIndex(0), held)
+      first := unwrap(mut f, whole: 0, held)
       left := typed(mut l, mut f, value: first, type_: payload)
       second := unwrap(mut f, whole: 1, held)
       right := typed(mut l, mut f, value: second, type_: payload)
