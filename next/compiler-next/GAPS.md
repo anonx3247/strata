@@ -163,3 +163,11 @@ What the proofs wait for, in this order:
 2. A model of `Dict` in the kernel (a world's `integers`, `flags` and `makers` are dicts; the translation takes `Dict` as a type with no definition, and `==` on it is refused).
 3. `return` inside a loop, and assignment to an element (`mut bound[i] = v`), read by the translation.
 4. The nine proofs, the three about values first (`plus_adds`, `scaled_scales`, `negated_is_negation`), then `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.
+
+## Integer induction in the kernel (left after the first PR)
+
+- `while … decreases` is not read as a recursion over its measure (`translate.entries_of` refuses `While`); functions that call themselves at integers are not translated either. Only laws are.
+- A generic law that calls itself at an integer is refused.
+- In a proof, `if n == 0 { … } else { law(n: n - 1) }` gives the second branch no fact (`n != 0` is not linear): write `if n <= 0`.
+- The lexer's five laws (`lex_render`, `tokens_in_order`, `strings_round_trip`, `numbers_round_trip`, `layout_drops_only_newlines`) wait for the two points above.
+- Group induction with a motive per member, and `nonlinear`/`bits` through the solver, are not started.
