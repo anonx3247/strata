@@ -5,7 +5,7 @@
 
 use std.fs.Files
 use syntax.tree.ModulePath
-use syntax.program.Package
+use syntax.program.{Package, Report, Unplaced}
 use storage.file_layout.StoredModule
 use storage.files.SourceModule
 use storage.store.{
@@ -32,7 +32,7 @@ use package.planning.{Change, Planned, plan, stale_modules}
 
 /// What writing the caches found: the modules out of canonical form, and
 /// each conflict git left in a module's text, as `check` lists it.
-type Written = { reprinted: []Reprinted, conflicts: []String }
+type Written = { reprinted: []Reprinted, conflicts: []Report }
 
 /// A module whose text is not canonical (SPEC.md 2.10): its file, and the
 /// text the printer writes for it.
@@ -43,7 +43,7 @@ pub type Reprinted = { pub file: String, pub text: String }
 pub type Current = {
   pub loaded: Loaded,
   pub reprinted: []Reprinted,
-  pub conflicts: []String,
+  pub conflicts: []Report,
   pub read_again: Int,
 }
 
@@ -61,9 +61,9 @@ pub fn load_current(
   dependencies: []Package,
   reprint: Bool,
   cap disk: Files,
-) -> Current ! []String {
+) -> Current ! []Report {
   files := read_files(folder, name, cap disk) except problem {
-    return Err([problem])
+    return Err([Unplaced { message: problem }])
   }
   mut changes: []Change = []
   for file in files.stored {
@@ -93,22 +93,24 @@ pub fn load_current(
   if changes.len() == 0 && stale.len() == 0 {
     loaded := load_files(files, dependencies)!
     if read_body_uses(folder, cap disk) is None {
-      list_body_uses(files, cap disk) except problem { return Err([problem]) }
+      list_body_uses(files, cap disk) except problem {
+        return Err([Unplaced { message: problem }])
+      }
     }
     return Current { loaded, reprinted: [], conflicts: [], read_again: 0 }
   }
   planned := plan(files, changes, also: stale, dependencies, seed: "")!
   written := write_caches(files, planned, reprint, cap disk) except problem {
-    return Err([problem])
+    return Err([Unplaced { message: problem }])
   }
   if reprint && written.conflicts.len() > 0 {
     return written.conflicts
   }
   again := read_files(folder, name, cap disk) except problem {
-    return Err([problem])
+    return Err([Unplaced { message: problem }])
   }
   list_body_uses(files: again, cap disk) except problem {
-    return Err([problem])
+    return Err([Unplaced { message: problem }])
   }
   loaded := load_files(
     files: with_planned(files: again, planned),
@@ -169,7 +171,7 @@ pub fn load_package(
   name: String?,
   dependencies: []Package,
   cap disk: Files,
-) -> Loaded ! []String {
+) -> Loaded ! []Report {
   current := load_current(folder, name, dependencies, reprint: false, cap disk)!
   current.loaded
 }
@@ -232,7 +234,7 @@ fn write_caches(
   cap disk: Files,
 ) -> Written ! String {
   mut reprinted: []Reprinted = []
-  mut conflicts: []String = []
+  mut conflicts: []Report = []
   mut texts: []FileText = []
   mut caches: []Cache = []
   for stored in planned.modules {

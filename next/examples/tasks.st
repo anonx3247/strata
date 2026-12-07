@@ -111,7 +111,7 @@ law seed_replays(test_case: Test where replayable(it), seed: u64)
 // a task placed on a carrier runs there for its whole life
 law placement_kept(run: Run, t: TaskId, c: u32, at: Time)
   requires placed(run, t) == Carrier(c)
-  holds carrier_at(run, t, at) == c % carriers()
+  holds carrier_at(run, t, at) == c % carrier_count()
 
 // an OwnThread task shares its thread with no other task
 law own_thread_alone(run: Run, t: TaskId where placed(run, it) == OwnThread, u: TaskId, at: Time)

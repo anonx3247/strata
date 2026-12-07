@@ -2,6 +2,7 @@
 //! module files (and text where there is no module file), and built through
 //! LLVM.
 
+use syntax.program.{Report, without_place}
 use std.io.Console
 use std.fs.Files
 use std.process.Process
@@ -53,7 +54,12 @@ fn build_through_llvm(
   left_out: Set[String] = if options.flags.contains("--no-verify") {
     Set {}
   } else {
-    proven_checks(packages: loaded.packages, files: loaded.files, cap disk)
+    proven_checks(
+      packages: loaded.packages,
+      files: loaded.files,
+      checks_invariants: options.flags.contains("--check-invariants"),
+      cap disk,
+    )
   }
   settings := match disk.read(options.folder + "/strata.toml") {
     Ok(found) => found,
@@ -65,6 +71,7 @@ fn build_through_llvm(
     output,
     left_out,
     task_stack: task_stack(settings),
+    checks_invariants: options.flags.contains("--check-invariants"),
     cap disk,
     cap process,
   ) {
@@ -125,18 +132,23 @@ fn dump_mir(
   left_out: Set[String] = if options.flags.contains("--no-verify") {
     Set {}
   } else {
-    proven_checks(packages: loaded.packages, files: loaded.files, cap disk)
+    proven_checks(
+      packages: loaded.packages,
+      files: loaded.files,
+      checks_invariants: options.flags.contains("--check-invariants"),
+      cap disk,
+    )
   }
-  translated := match lower_program(packages: loaded.packages, left_out) {
+  translated := match lower_program(
+    packages: loaded.packages,
+    left_out,
+    checks_invariants: options.flags.contains("--check-invariants"),
+  ) {
     Ok(found) => found,
     Err(problems) => {
-      mut messages: []String = []
+      mut messages: []Report = []
       for problem in problems {
-        mut messages.push(
-          join(parts: problem.module.path, separator: ".")
-            + ": "
-            + problem.message,
-        )
+        mut messages.push(without_place(problem))
       }
       return not_built(options, messages, cap console)
     },
@@ -192,7 +204,7 @@ pub fn command(
 /// own codes are its program's (SPEC.md 14.5), else 1.
 fn not_built(
   options: Options,
-  messages: []String,
+  messages: []Report,
   cap console: Console,
 ) -> Int {
   say_problems(messages, json: options.flags.contains("--json"), cap console)

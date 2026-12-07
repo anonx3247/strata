@@ -1,6 +1,7 @@
 //! Stored modules made from a seed, of every node form, for the tests of
 //! the binary format.
 
+use bytes.byte_of
 use syntax.tree.{
   Definition,
   Function,
@@ -139,7 +140,6 @@ use syntax.tree.{
   ModelValue,
   LawProof,
 }
-use bytes.Byte
 use storage.nodes.definition_node_count
 use storage.file_layout.{
   Hash,
@@ -698,14 +698,14 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
 fn random_number(mut source: Generator, for_decimal: Bool) -> LiteralNumber {
   which := pick(mut source, bound: 6)
   if which == 5 {
-    mut content: []Int = []
+    mut content: []u8 = []
     count := 9 + pick(mut source, bound: 4)
     mut index := 0
     while index < count {
-      mut content.push(pick(mut source, bound: 256))
+      mut content.push(byte_of(pick(mut source, bound: 256)))
       index += 1
     }
-    mut content.push(1 + pick(mut source, bound: 255))
+    mut content.push(byte_of(1 + pick(mut source, bound: 255)))
     if for_decimal {
       mut content[0] = content[0] / 2 * 2 + 1
       ()
@@ -1263,11 +1263,11 @@ pub fn stored_with(
 
 /// A hash that follows from the generator.
 fn random_hash(mut _source: Generator) -> Hash {
-  mut hash: []Byte = []
+  mut hash: []u8 = []
   mut index := 0
   while index < 16
     invariant index >= 0 && index <= 16 && hash.len() == index {
-    mut hash.push(pick(source: mut _source, bound: 256) % 256)
+    mut hash.push(byte_of(pick(source: mut _source, bound: 256)))
     index += 1
   }
   hash
