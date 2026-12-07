@@ -2152,9 +2152,10 @@ fn named_in(declared: Type, mut found: []Key) {
 }
 
 /// R4 (SPEC.md 6.1): the types and atoms a private sum declares that nothing
-/// in the package uses. A warning for `check` and a build, an error for a
-/// release build: the caller decides which.
-pub fn unused_members(written: WrittenPackage, stored: Package) -> []Problem {
+/// in the package uses, one line each, `module: `Blue`, a member of `Colour`,
+/// …`. A warning for `check` and a build, an error for a release build: the
+/// caller decides which.
+pub fn unused_members(stored: Package) -> []String {
   mut used: []Key = []
   for module in stored.modules {
     for definition in module.module.definitions {
@@ -2180,69 +2181,40 @@ pub fn unused_members(written: WrittenPackage, stored: Package) -> []Problem {
       }
     }
   }
-  mut problems: []Problem = []
-  for source in written.modules {
-    for module in stored.modules {
-      if module.path == source.path {
-        for definition in source.module.definitions {
-          match definition.form {
-            WrittenTypeDefinition { value, .. } => match value.form {
-              WrittenSumType { members, .. } => {
-                for member in members {
-                  match member.form {
-                    WrittenDeclared { name, .. } => {
-                      for id in module.module.names.keys() {
-                        if module.module.names.get(id) == Some(name)
-                          && !definition.public
-                          && is_member(module: module.module, id)
-                          && !used.contains(Key { module: module.path, id }) {
-                          mut problems.push(
-                            Problem {
-                              module: module.path,
-                              position: member.position,
-                              message: f"`{name}` is a member of `{definition.name}` that nothing uses",
-                            },
-                          )
-                        }
-                      }
-                    },
-                    _ => (),
-                  }
+  mut lines: []String = []
+  for module in stored.modules {
+    place := join(parts: module.path.path, separator: ".")
+    for definition in module.module.definitions {
+      if !definition.public {
+        match definition.form {
+          TypeDefinition { value, .. } => match value.form {
+            tree.SumType { members } => {
+              sum := module.module.names.get(definition.id) or "?"
+              for member in members {
+                declared: Id? = match member.form {
+                  tree.Named { id, .. } => id,
+                  tree.Atom { id } => id,
+                  _ => None,
                 }
-              },
-              _ => (),
+                match declared {
+                  Some(id) => if !used.contains(
+                    Key { module: module.path, id },
+                  ) {
+                    name := module.module.names.get(id) or "?"
+                    mut lines.push(
+                      f"{place}: `{name}`, a member of `{sum}`, is used nowhere (R4, SPEC.md 6.1)",
+                    )
+                  },
+                  None => (),
+                }
+              }
             },
             _ => (),
-          }
+          },
+          _ => (),
         }
       }
     }
   }
-  problems
-}
-
-/// Whether an id is a type's or an atom's declared in a sum of the module.
-fn is_member(module: Module, id: Id) -> Bool {
-  for definition in module.definitions {
-    match definition.form {
-      TypeDefinition { value, .. } => match value.form {
-        tree.SumType { members } => {
-          for member in members {
-            match member.form {
-              tree.Named { id: member_id, .. } => if member_id == id {
-                return true
-              },
-              tree.Atom { id: member_id } => if member_id == id {
-                return true
-              },
-              _ => (),
-            }
-          }
-        },
-        _ => (),
-      },
-      _ => (),
-    }
-  }
-  false
+  lines
 }
