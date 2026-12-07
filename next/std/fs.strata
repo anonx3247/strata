@@ -21,7 +21,7 @@ use core.runtime.{
 use io.IoError
 
 /// Files and folders.
-pub trait Files: Capability {
+pub contract Files: Capability {
   /// The whole file at a path, as text.
   fn read(self, _path: String) -> String ! IoError
   /// Replaces the file at a path with a text, making it if needed.

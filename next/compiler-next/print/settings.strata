@@ -14,7 +14,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -76,7 +76,7 @@ pub type Site = {
   // imported names the text must use: no type, constructor or receiver
   // form that leaves one of them unwritten is chosen
   pub kept: []Key,
-  // `it` is the receiver, written `self`: in a trait's own contracts and an
+  // `it` is the receiver, written `self`: in a contract's own contracts and an
   // impl's ghost values
   pub it_is_self: Bool,
   // binders written as a place: the nameless copy of an element passed to a
@@ -90,7 +90,6 @@ pub type Settings = {
   pub short_list: Bool, // `[]T` for `List[T]`
   pub short_result: Bool, // `A ! E` for `Result[A, E]`
   pub types: Bool, // every expression's type written, as `(e: T)`
-  pub raw_strings: Bool, // a string written raw where it can be and holds a backslash
   pub core: Bool, // every sugar written as its core form
   pub conflict_blocks: Bool, // a conflict written as `?conflict { … }` rather than between markers
   pub indentation: Int where it >= 0,
@@ -100,11 +99,11 @@ pub type Settings = {
 /// What a call's printed form needs of its callee.
 pub type Signature = {
   pub name: String,
-  pub owner: String?, // the trait or the impl's trait the callee is a method of
+  pub owner: String?, // the contract or the impl's contract the callee is a method of
   pub parameters: []SignatureParameter,
   pub generic: Bool,
   pub settled_by_context: Bool, // a type parameter its result names and no parameter's type does: only the expected type settles it
-  pub method: Bool, // a method of a trait or an impl
+  pub method: Bool, // a method of a contract or an impl
   pub target: String?, // the type an impl's method is for
 }
 
@@ -126,7 +125,6 @@ pub fn default_settings() -> Settings where !it.core
     short_list: true,
     short_result: true,
     types: false,
-    raw_strings: false,
     core: false,
     conflict_blocks: false,
     indentation: 2,
@@ -246,14 +244,14 @@ pub fn interface_children(_definition: Definition) -> []Node {
       Some(_) => without_last(all),
       None => all,
     },
-    Impl { type_parameters, trait_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
       mut nodes: []Node = []
       for type_parameter in type_parameters {
         mut nodes.push(TypeParameterNode(type_parameter))
       }
       match implemented {
-        Some(implemented_trait) => mut nodes.push(
-          ExpressionNode(implemented_trait),
+        Some(implemented_contract) => mut nodes.push(
+          ExpressionNode(implemented_contract),
         ),
         None => (),
       }
@@ -296,7 +294,7 @@ pub fn bodies_of(_definition: Definition) -> []Expression {
       Some(written) => [written],
       None => [],
     },
-    Trait { laws, methods, .. } => {
+    Contract { laws, methods, .. } => {
       mut bodies: []Expression = []
       for stated in laws {
         bodies += bodies_of(stated)
@@ -481,14 +479,14 @@ pub fn takes_self(_signature: Signature) -> Bool {
   }
 }
 
-/// The trait a key's method belongs to and the method's name, for a method
-/// declared in a trait; a top-level definition has no owner.
+/// The contract a key's method belongs to and the method's name, for a method
+/// declared in a contract; a top-level definition has no owner.
 pub fn owner_and_name(site: Site, key: Key) -> Signature? {
   signature_of(site, key)
 }
 
 /// The callee a key names, in any module read: a function, an extern, or a
-/// method of a trait or an impl.
+/// method of a contract or an impl.
 pub fn signature_of(site: Site, key: Key) -> Signature? {
   module := find_module(site, path: key.module)?
   for definition in module.definitions {
@@ -503,7 +501,7 @@ pub fn signature_of(site: Site, key: Key) -> Signature? {
       )
     }
     match definition.form {
-      Trait { methods, .. } => {
+      Contract { methods, .. } => {
         for method in methods {
           if method.id == key.id {
             return signature_from(
@@ -520,13 +518,13 @@ pub fn signature_of(site: Site, key: Key) -> Signature? {
           }
         }
       },
-      Impl { methods, trait_: implemented, target, .. } => {
+      Impl { methods, contract_: implemented, target, .. } => {
         for method in methods {
           if method.id == key.id {
             owner := match implemented {
-              Some(implemented_trait) => global_name(
+              Some(implemented_contract) => global_name(
                 site,
-                written: implemented_trait,
+                written: implemented_contract,
               ),
               None => None,
             }

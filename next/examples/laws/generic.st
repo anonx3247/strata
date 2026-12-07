@@ -16,7 +16,7 @@ type Node =
   | StatementNode(Statement)
 
 /// A kind of node: a value that is made a `Node` and read back from one.
-trait Child: Eq {
+contract Child: Eq {
   /// A value read back from the node made of it is the value.
   law reads_back(value, otherwise: Self)
     holds otherwise.or_from(value.node()) == value

@@ -1,5 +1,5 @@
 // expect: needs a type that meets `Priced`
-trait Priced {
+contract Priced {
   fn price(self) -> Int
 }
 type Box[T] = { held: T }

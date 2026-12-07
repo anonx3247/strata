@@ -676,11 +676,11 @@ pub fn grouped_parameters(
 }
 
 /// The home of a `requires` part that mentions these names: the one plain
-/// parameter it is about, unless the function is a trait's method.
+/// parameter it is about, unless the function is a contract's method.
 pub fn requires_home(
   mentions: []String,
   parameters: []WrittenParameter,
-  in_trait: Bool,
+  in_contract: Bool,
 ) -> ContractHome {
   (count, last) := mentioned_among(
     mentions,
@@ -688,7 +688,7 @@ pub fn requires_home(
   )
   if count == 0 {
     SaysNothing
-  } else if count > 1 || in_trait || mentions.contains("it") {
+  } else if count > 1 || in_contract || mentions.contains("it") {
     StaysContract
   } else {
     match parameters.get(last) {

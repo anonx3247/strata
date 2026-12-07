@@ -1,13 +1,13 @@
-//! A trait used as a type: any value whose type implements it, its methods called through its table.
+//! A contract used as a type: any value whose type implements it, its methods called through its table.
 
-trait Drawable {
+contract Drawable {
   fn draw(self) -> String
   fn twice(self) -> String {
     self.draw() + self.draw()
   }
 }
 
-trait Counter {
+contract Counter {
   fn count(self) -> Int
   fn bump(mut self)
 }
@@ -35,7 +35,7 @@ impl Counter for Tally {
     self.seen
   }
   fn bump(mut self) {
-    mut self.seen += 1
+    self.seen += 1
   }
 }
 

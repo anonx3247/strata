@@ -17,11 +17,11 @@ use syntax.tree.{
 use syntax.number.{nodes, parameter_indices}
 use elaborate.world.{World, FieldInfo, RecordShape, RecordPayload}
 
-/// The functions a definition holds that a call could be of: the function itself, or the methods of a type's own impl. A trait's impl has none: its methods' signatures are the trait's.
+/// The functions a definition holds that a call could be of: the function itself, or the methods of a type's own impl. A contract's impl has none: its methods' signatures are the contract's.
 pub fn callable_functions(definition: Definition) -> []Definition {
   match definition.form {
     Function { .. } => [definition],
-    Impl { trait_, methods, .. } => if trait_ is None {
+    Impl { contract_, methods, .. } => if contract_ is None {
       methods
     } else {
       []

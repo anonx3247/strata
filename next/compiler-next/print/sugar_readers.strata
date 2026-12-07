@@ -227,7 +227,7 @@ pub fn read_index_set(site: Site, part: Placed) -> IndexSet? {
   }
 }
 
-/// The method or function a call names in the source: the trait method it
+/// The method or function a call names in the source: the contract method it
 /// was written as, else the definition it runs.
 pub fn named_key(_target: Target) -> Key? {
   match _target {

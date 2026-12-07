@@ -1,8 +1,8 @@
-//! Methods a trait gives without a receiver: called on a type parameter, on `Self` in a default, and on a type by name where the result says which type.
+//! Methods a contract gives without a receiver: called on a type parameter, on `Self` in a default, and on a type by name where the result says which type.
 
 use std.io.Console
 
-trait Bounded {
+contract Bounded {
   fn least() -> Self
   fn greatest() -> Self
   fn label(self) -> String

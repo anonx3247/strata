@@ -2,7 +2,7 @@
 type Shape =
   | Circle(Int)
   | Square(Int)
-trait Drawing {
+contract Drawing {
   fn shape(self) -> Shape
 }
 test t {

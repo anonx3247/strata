@@ -616,7 +616,7 @@ integration test a_modules_own_definition_takes_a_name_of_cores_and_core_gives_w
 integration test how_a_method_call_an_operator_an_index_a_constructor_and_a_closure_are_stored(
   cap disk: Files,
 ) {
-  text := "fn first(numbers: List[Int]) -> Option[Int] {\n  mut copy := numbers\n  mut copy.push(-1)\n  mut copy[0] = 5\n  squares := copy.map(number -> number * number + len(copy))\n  squares[0]\n}\n"
+  text := "fn first(numbers: List[Int]) -> Option[Int] {\n  mut copy := numbers\n  mut copy.push(-1)\n  copy[0] = 5\n  squares := copy.map(number -> number * number + len(copy))\n  squares[0]\n}\n"
   assert lines_for(text, name: "first", cap disk)
     == [
       "0 Global List : Type",
@@ -718,11 +718,11 @@ integration test a_sums_declared_members_a_record_literal_and_a_match_are_stored
     ]
 }
 
-/// structural equality, a trait's default method and a conversion are stored as calls
-integration test structural_equality_a_traits_default_method_and_a_conversion_are_stored_as_calls(
+/// structural equality, a contract's default method and a conversion are stored as calls
+integration test structural_equality_a_contracts_default_method_and_a_conversion_are_stored_as_calls(
   cap disk: Files,
 ) {
-  text := "trait Priced {\n  fn price(self) -> s64\n  fn doubled(self) -> s64 {\n    self.price() + self.price()\n  }\n}\n\nfn same(left: String, right: String) -> Bool {\n  left == right\n}\n\nfn small(value: s64) -> u8 ! OutOfRange {\n  u8(value)\n}\n\nfn wide(value: u8) -> s64 {\n  s64(value)\n}\n"
+  text := "contract Priced {\n  fn price(self) -> s64\n  fn doubled(self) -> s64 {\n    self.price() + self.price()\n  }\n}\n\nfn same(left: String, right: String) -> Bool {\n  left == right\n}\n\nfn small(value: s64) -> u8 ! OutOfRange {\n  u8(value)\n}\n\nfn wide(value: u8) -> s64 {\n  s64(value)\n}\n"
   assert lines_for(text, name: "same", cap disk)
     == [
       "0 Global String : Type",
@@ -748,7 +748,7 @@ integration test structural_equality_a_traits_default_method_and_a_conversion_ar
       "7 Parameter self",
       "8 Global s64 : Type",
       "9 Function doubled",
-      "10 Trait Priced",
+      "10 Contract Priced",
       "11 Local #7 : Self",
       "12 Call Bound #1 price (self) : s64",
       "13 Local #7 : Self",
@@ -1170,11 +1170,11 @@ integration test variance_is_found_for_each_type_parameter_and_stored_spec_md_6_
     == "1 TypeParameter invariant \"T\""
 }
 
-/// a call through a bound and a call through a trait value are stored as Bound and Dynamic
-integration test a_call_through_a_bound_and_a_call_through_a_trait_value_are_stored_as_bound_and_dynamic(
+/// a call through a bound and a call through a contract value are stored as Bound and Dynamic
+integration test a_call_through_a_bound_and_a_call_through_a_contract_value_are_stored_as_bound_and_dynamic(
   cap disk: Files,
 ) {
-  text := "trait Priced {\n  fn price(self) -> Int\n}\n\nfn total[T: Priced](item: T) -> Int {\n  item.price()\n}\n\nfn cost(item: Priced) -> Int {\n  item.price()\n}\n"
+  text := "contract Priced {\n  fn price(self) -> Int\n}\n\nfn total[T: Priced](item: T) -> Int {\n  item.price()\n}\n\nfn cost(item: Priced) -> Int {\n  item.price()\n}\n"
   assert lines_for(text, name: "total", cap disk)
     == [
       "0 Global Type : (none)",

@@ -6,7 +6,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -143,7 +143,7 @@ use syntax.walk.{
   ArmNode,
   SelectArmNode,
   RaceArmNode,
-  ContractNode,
+  ClauseNode,
 }
 use storage.nodes.{interface_children, node_count}
 
@@ -211,7 +211,7 @@ pub fn put(mut writer: Writer, value: Int) {
 /// Records the first thing that can't be written.
 pub fn fail(mut writer: Writer, message: String) {
   if writer.problem is None {
-    mut writer.problem = Some(message)
+    writer.problem = Some(message)
   }
 }
 
@@ -257,18 +257,18 @@ fn write_own(mut writer: Writer, node: Node) {
       put(mut writer, value: node_tag(node))
       put_flags(mut writer, flags: [arm.condition is Some(_)])
     },
-    ContractNode(contract) => match contract.form {
+    ClauseNode(clause) => match clause.form {
       Requires { .. } => {
         put(mut writer, value: node_tag(node))
-        put_flags(mut writer, flags: [contract.assumed_])
+        put_flags(mut writer, flags: [clause.assumed_])
       },
       Ensures { .. } => {
         put(mut writer, value: node_tag(node))
-        put_flags(mut writer, flags: [contract.assumed_])
+        put_flags(mut writer, flags: [clause.assumed_])
       },
       Decreases { measures } => {
         put(mut writer, value: node_tag(node))
-        put_flags(mut writer, flags: [contract.assumed_])
+        put_flags(mut writer, flags: [clause.assumed_])
         put(mut writer, value: measures.len())
       },
     },
@@ -306,11 +306,11 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       put_flags(mut writer, flags: [definition.public])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
-      put(mut writer, value: supertraits.len())
+      put(mut writer, value: supercontracts.len())
       put(mut writer, value: models.len())
       for model in models {
         put_id(mut writer, id: model.id)
@@ -319,7 +319,7 @@ fn write_definition(mut writer: Writer, definition: Definition) {
       put(mut writer, value: laws.len())
       put(mut writer, value: methods.len())
     },
-    Impl { type_parameters, trait_: implemented, models, laws, derived, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, models, laws, derived, methods, .. } => {
       put_flags(mut writer, flags: [definition.public, implemented is Some(_)])
       put_id(mut writer, id: definition.id)
       put(mut writer, value: type_parameters.len())
@@ -366,7 +366,7 @@ pub fn definition_tag(_definition: Definition) -> Int {
     Function { .. } => 0,
     Extern { .. } => 1,
     TypeDefinition { .. } => 2,
-    Trait { .. } => 3,
+    Contract { .. } => 3,
     Impl { .. } => 4,
     Test { .. } => 5,
     Conflict { .. } => 6,
@@ -997,7 +997,7 @@ pub fn node_tag(_node: Node) -> Int {
     TypeParameterNode(_) => 97,
     FieldNode(_) => 98,
     ArmNode(_) => 99,
-    ContractNode(contract) => match contract.form {
+    ClauseNode(clause) => match clause.form {
       Requires { .. } => 100,
       Ensures { .. } => 101,
       Decreases { .. } => 102,

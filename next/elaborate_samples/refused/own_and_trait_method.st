@@ -1,5 +1,5 @@
 // expect: `shown` is both a method of the type's own and a method of `Shown`
-trait Shown {
+contract Shown {
   fn shown(self) -> String
 }
 type Point = { x: Int }
@@ -10,6 +10,6 @@ impl Point {
 }
 impl Shown for Point {
   fn shown(self) -> String {
-    "trait"
+    "contract"
   }
 }
