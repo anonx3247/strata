@@ -1,18 +1,25 @@
-//! Arenas inside each other (SPEC.md 10.3): a `return` that leaves two arenas at once copies its value out of both; a `break` and a `continue` leave one; an outer `mut` variable the body only reads is not copied at the arena's end, and one it changes is.
+//! Arenas inside each other (SPEC.md 10.3): each names what it reads, and its value leaves by copy into the enclosing arena or the task's heap. The loop around an arena decides when to stop; the arena only computes.
 
 use std.io.Console
 
 fn first_above(rows: List[List[Int]], limit: Int) -> List[Int] {
   for row in rows {
-    arena {
+    found := arena (row, limit) {
+      mut hit: List[Int] = []
       for cell in row {
-        arena {
-          squares := [cell * cell, cell]
+        if hit.len() == 0 {
+          squares := arena (cell) {
+            [cell * cell, cell]
+          }
           if squares[0] > limit {
-            return squares
+            hit = squares
           }
         }
       }
+      hit
+    }
+    if found.len() > 0 {
+      return found
     }
   }
   []
@@ -24,21 +31,22 @@ fn main(cap console: Console) {
   console.print(f"the first square above 30: {found[0]}, of {found[1]}")
   none := first_above(rows, limit: 100)
   console.print(f"none above 100: {len(none)} items")
-  mut names: List[String] = ["read", "only"]
+  names: List[String] = ["read", "only"]
   mut lengths: List[Int] = []
   mut rounds := 0
   while true {
-    arena {
-      rounds += 1
-      if rounds > 5 {
-        break
-      }
-      if rounds == 2 {
-        continue
-      }
-      label := f"{names[0]} {names[1]} {rounds}"
-      mut lengths.push(label.byte_len())
+    rounds += 1
+    if rounds > 5 {
+      break
     }
+    if rounds == 2 {
+      continue
+    }
+    length := arena (names, rounds) {
+      label := f"{names[0]} {names[1]} {rounds}"
+      label.byte_len()
+    }
+    mut lengths.push(length)
   }
   console.print(f"{len(names)} names read, {len(lengths)} lengths kept, the last {lengths[3]}")
 }

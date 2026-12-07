@@ -1,4 +1,4 @@
-//! Blocks that cross an arena's edge (SPEC.md 10.3), round after round: an outer variable given another value inside, a value made outside and let go of inside, and a task's value awaited inside. Each block is tallied in the heap it is in, so each arena's memory goes back at its end and no block is left when the program ends.
+//! Blocks that cross an arena's edge (SPEC.md 10.3), round after round: an arena's value given to an outer variable, a value made outside and read inside, and a task spawned and awaited inside. Each arena's memory goes back at its end and no block is left when the program ends.
 
 use std.io.Console
 
@@ -6,8 +6,8 @@ fn last_label(rounds: Int) -> String {
   mut last := "none"
   mut round := 0
   while round < rounds {
-    arena {
-      last = f"round {round}"
+    last = arena (round) {
+      f"round {round}"
     }
     round += 1
   }
@@ -19,9 +19,9 @@ fn lengths(rounds: Int) -> Int {
   mut round := 0
   while round < rounds {
     label := f"round {round}"
-    arena {
+    total += arena (label) {
       inner := f"{label}!"
-      total += inner.byte_len()
+      inner.byte_len()
     }
     round += 1
   }
@@ -37,11 +37,11 @@ fn awaited(rounds: Int) -> Int {
   mut round := 0
   while round < rounds {
     now := round
-    scope {
-      made: Task[String] = spawn label(round: now)
-      arena {
+    total += arena (now) {
+      scope {
+        made: Task[String] = spawn label(round: now)
         text: String = await made
-        total += text.byte_len()
+        text.byte_len()
       }
     }
     round += 1

@@ -1,4 +1,4 @@
-//! An arena in a loop, round after round (SPEC.md 10.3): what a round's body binds is let go of before that round's arena ends, by the body's end, by a `break` out of a loop inside it, and by a `return`.
+//! An arena in a loop, round after round (SPEC.md 10.3): what a round's body makes is freed when that round's arena ends, and only its value leaves.
 
 use std.io.Console
 
@@ -6,16 +6,18 @@ fn lengths(rounds: Int) -> Int {
   mut total := 0
   mut round := 0
   while round < rounds {
-    arena {
+    total += arena (round) {
       mut rows: List[List[String]] = []
       mut at := 0
       while at < 50 {
         mut rows.push([f"row {at}", f"of {round}"])
         at += 1
       }
+      mut sum := 0
       for row in rows {
-        total += row[0].byte_len()
+        sum += row[0].byte_len()
       }
+      sum
     }
     round += 1
   }
@@ -25,18 +27,23 @@ fn lengths(rounds: Int) -> Int {
 fn first_long(rounds: Int) -> String {
   mut round := 0
   while round < rounds {
-    arena {
+    found := arena (round) {
       mut names: List[String] = []
       mut at := 0
       while at < 50 {
         mut names.push(f"name {at * round}")
         at += 1
       }
+      mut first := ""
       for name in names {
-        if name.byte_len() > 8 {
-          return name
+        if first == "" && name.byte_len() > 8 {
+          first = name
         }
       }
+      first
+    }
+    if found != "" {
+      return found
     }
     round += 1
   }
@@ -47,7 +54,7 @@ fn rounds_until(limit: Int) -> Int {
   mut seen := 0
   mut round := 0
   while true {
-    arena {
+    seen += arena (round) {
       mut names: List[String] = []
       mut at := 0
       while at < 50 {
@@ -60,10 +67,10 @@ fn rounds_until(limit: Int) -> Int {
           long += 1
         }
       }
-      seen += long
-      if seen > limit {
-        break
-      }
+      long
+    }
+    if seen > limit {
+      break
     }
     round += 1
   }
