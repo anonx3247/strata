@@ -294,6 +294,8 @@ type InstanceKind =
   | FunctionInstance
   /// A function for the calls that proved its `requires` and its parameters' refinements: it checks neither on entry.
   | UncheckedInstance
+  /// A function for the calls of a build for fuzzing: it takes the calling function's key and the call's node after its parameters, for the record of a failed check on entry.
+  | SitedInstance
   | ConstantInstance
   /// The structural `==` of the type `subject`.
   | EqualInstance { subject: Expression }
@@ -1051,25 +1053,34 @@ fn from_call(caller: (SlotIndex, SlotIndex)?, kind: Int) -> Recorded? {
   }
 }
 
-/// Writes a failed check's record (`strata_check_failed`).
+/// Writes a failed check's record (core's `record_failed_check`).
 fn record_failure(mut l: Lowering, mut f: Frame, record: Recorded?) {
   arguments := match record {
     Some(FromCall { kind, definition, node }) => [
-      constant(b: mut f.builder, value: kind),
-      read_slot(mut f, slot: definition),
+      int_constant(mut f, value: kind),
       read_slot(mut f, slot: node),
+      read_slot(mut f, slot: definition),
     ],
     Some(Here { kind, node }) => {
       function := l.function
       [
-        constant(b: mut f.builder, value: kind),
+        int_constant(mut f, value: kind),
+        int_constant(mut f, value: node),
         text_address(mut l, mut f, text: function),
-        constant(b: mut f.builder, value: node),
       ]
     },
     None => return,
   }
-  _ := foreign_call(mut l, mut f, symbol: "strata_check_failed", arguments)
+  routine := core_routine(
+    mut l,
+    module: "errors",
+    name: "record_failed_check",
+    arguments: [],
+  )
+  _ := word(
+    b: mut f.builder,
+    operation: CallNamed { function: routine, arguments },
+  )
 }
 
 fn routine_name(l: Lowering, key: Key, arguments: []Expression) -> String {
@@ -4990,16 +5001,23 @@ fn lower_call(
             },
             None => {},
           }
-          values := lower_arguments(mut l, mut f, arguments)
+          mut values := lower_arguments(mut l, mut f, arguments)
           if l.located && (name.ends_with(".div") || name.ends_with(".rem")) {
-            function := l.function
-            dividing := text_address(mut l, mut f, text: function)
-            at := constant(b: mut f.builder, value: l.next)
-            _ := foreign_call(
+            zero := int_constant(mut f, value: 0)
+            is_zero := compare(
+              mut f,
+              comparison: Equal,
+              left: values.get(1) or zero,
+              right: zero,
+            )
+            record := here(l, kind: 6, node: l.next)
+            values = stop_when(
               mut l,
               mut f,
-              symbol: "strata_division_note",
-              arguments: [dividing, at],
+              failing: is_zero,
+              message: "a division by zero",
+              record,
+              carried: values,
             )
           }
           if name == "copy_routine_of" {
@@ -5568,21 +5586,24 @@ fn lower_function_call(
   } else {
     routine
   }
-  if l.located && entered == routine {
-    function := l.function
-    definition := text_address(mut l, mut f, text: function)
-    node := constant(b: mut f.builder, value: l.next)
-    entered_name := text_address(mut l, mut f, text: routine)
-    _ := foreign_call(
+  mut called := entered
+  if l.located && entered == routine && checks_on_entry(l, interface) {
+    called = request(
       mut l,
-      mut f,
-      symbol: "strata_call_note",
-      arguments: [definition, node, entered_name],
+      instance: Instance {
+        name: routine + "$sited",
+        home,
+        arguments: type_arguments_given,
+        kind: SitedInstance,
+      },
     )
+    function := l.function
+    mut values.push(text_address(mut l, mut f, text: function))
+    mut values.push(int_constant(mut f, value: l.next))
   }
   result := word(
     b: mut f.builder,
-    operation: CallNamed { function: entered, arguments: values },
+    operation: CallNamed { function: called, arguments: values },
   )
   if pending.len() == 0 {
     return result
@@ -6554,9 +6575,15 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     },
     _ => {},
   }
+  sited := instance.kind is SitedInstance
   mut f := new_frame(
     name: instance.name,
-    parameters: interface.parameters.len(),
+    parameters: interface.parameters.len()
+      + if sited {
+        2
+      } else {
+        0
+      },
   )
   f.builder.result_kind = kind_read(mut l, type_: interface.result)
   poll(mut l, mut f)
@@ -6577,22 +6604,9 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     position += 1
   }
   checked := !(instance.kind is UncheckedInstance)
-  caller: (SlotIndex, SlotIndex)? = if l.located && checked {
-    routine_name := text_address(mut l, mut f, text: instance.name)
-    definition := foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_call_take",
-      arguments: [routine_name],
-    )
-    kept_definition := kept(mut f, value: definition)
-    node := foreign_call(
-      mut l,
-      mut f,
-      symbol: "strata_call_taken_node",
-      arguments: [],
-    )
-    (kept_definition, kept(mut f, value: node))
+  caller: (SlotIndex, SlotIndex)? = if sited {
+    count := interface.parameters.len()
+    (kept(mut f, value: count), kept(mut f, value: count + 1))
   } else {
     None
   }
@@ -7774,6 +7788,7 @@ fn lower_pending(mut _l: Lowering) {
       Some(instance) => match instance.kind {
         FunctionInstance => lower_function_instance(l: mut _l, instance),
         UncheckedInstance => lower_function_instance(l: mut _l, instance),
+        SitedInstance => lower_function_instance(l: mut _l, instance),
         RefinementInstance => lower_refinement_instance(l: mut _l, instance),
         HashInstance { subject } => lower_hash_instance(
           l: mut _l,

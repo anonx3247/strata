@@ -314,13 +314,14 @@ static void print_trace(void) {
 
 static void fail(const char *message) { task_panic(message, strlen(message)); }
 
-// A division by zero: in a build for fuzzing, the division noted its site,
-// which is recorded as a failed divisor check.
-static word noted_division, noted_division_node;
-word strata_check_failed(word kind, word definition, word node);
+// A division by zero: the site the division noted (a build for fuzzing notes
+// one) is printed first.
+static word noted_site;
+word strata_site_show(word site);
 static void fail_division(void) {
-  if (noted_division) strata_check_failed(6, noted_division, noted_division_node);
-  noted_division = 0;
+  word site = noted_site;
+  noted_site = 0;
+  strata_site_show(site);
   fail("a division by zero");
 }
 
@@ -865,43 +866,12 @@ word strata_panic(word message) {
 }
 
 // In a build for fuzzing, a call notes which call it is before it enters a
-// routine that checks on entry, and the routine takes the note; a division
-// notes its site the same way. A failed check writes its record, in the
-// encoding of SPEC.md 4.1 (`uint` kind, `bytes` definition, `uint` node), to
-// the file named by the program's second argument.
-static word noted_call, noted_call_node, noted_call_routine, taken_node;
-static int same_text(word left, word right) {
-  return text_length(left) == text_length(right)
-    && memcmp(text_bytes(left), text_bytes(right), (size_t)text_length(left)) == 0;
-}
-word strata_call_note(word definition, word node, word routine) {
-  noted_call = definition; noted_call_node = node; noted_call_routine = routine;
-  return 0;
-}
-word strata_call_take(word routine) {
-  word definition = noted_call && same_text(noted_call_routine, routine) ? noted_call : 0;
-  taken_node = noted_call_node;
-  noted_call = 0;
-  return definition;
-}
-word strata_call_taken_node(void) { return taken_node; }
-word strata_division_note(word definition, word node) {
-  noted_division = definition; noted_division_node = node;
-  return 0;
-}
-static void put_unsigned(FILE *out, uint64_t value) {
-  while (value >= 128) { fputc((int)(value % 128 + 128), out); value /= 128; }
-  fputc((int)value, out);
-}
-word strata_check_failed(word kind, word definition, word node) {
-  if (started_argc < 3 || !definition) return 0;
-  FILE *out = fopen(started_argv[2], "wb");
-  if (!out) return 0;
-  put_unsigned(out, (uint64_t)kind);
-  put_unsigned(out, (uint64_t)text_length(definition));
-  fwrite(text_bytes(definition), 1, (size_t)text_length(definition), out);
-  put_unsigned(out, (uint64_t)node);
-  fclose(out);
+// routine that checks on entry; the routine takes the note, and shows it when
+// one of those checks fails. A division notes its site the same way.
+word strata_site_note(word site) { noted_site = site; return 0; }
+word strata_site_take(void) { word site = noted_site; noted_site = 0; return site; }
+word strata_site_show(word site) {
+  if (site) fprintf(stderr, "site %.*s\n", (int)text_length(site), text_bytes(site));
   return 0;
 }
 

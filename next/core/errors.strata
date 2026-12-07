@@ -1,10 +1,65 @@
-//! `Error` and `panic` (SPEC.md 7.5).
+//! `Error` and `panic` (SPEC.md 7.5), and the record a failed check leaves in a build for fuzzing.
 
-use runtime.{word_of, value_of, runtime_panic}
+use runtime.{
+  word_of,
+  value_of,
+  runtime_panic,
+  runtime_argument,
+  runtime_argument_count,
+  runtime_text_new,
+  runtime_text_address,
+  runtime_store_byte,
+  runtime_write_file,
+  int_word,
+}
 
 pub contract Error {}
 
 /// Stops the task with a message: for a state the code holds impossible.
 pub fn panic(_message: String) -> Never {
   word_of(_message) |> runtime_panic |> value_of
+}
+
+/// Writes a failed check's record to the file named by the program's second argument, in a build for fuzzing: a `uint` kind, the definition as `bytes`, a `uint` node (SPEC.md 4.1).
+pub fn record_failed_check(kind, node: Int, definition: String) {
+  if runtime_argument_count() < 2 {
+    return
+  }
+  written := definition.bytes()
+  bytes := unsigned_bytes(kind) + unsigned_bytes(written.len()) + written
+    + unsigned_bytes(node)
+  made := runtime_text_new(int_word(bytes.len()))
+  mut at: s64 = 0
+  for byte in bytes {
+    _ := runtime_store_byte(
+      address: runtime_text_address(made),
+      offset: at,
+      value: word_of(byte),
+    )
+    at += 1
+  }
+  _ := runtime_write_file(path: runtime_argument(1), text: made)
+}
+
+/// The `uint` encoding of a number: 7 bits a byte, least significant first; nothing for a negative one.
+fn unsigned_bytes(_value: Int) -> []u8 {
+  mut bytes: []u8 = []
+  mut left := _value
+  while left >= 128
+    decreases left {
+    mut bytes.push(byte_of(left % 128 + 128))
+    left = left / 128
+  }
+  if left >= 0 {
+    mut bytes.push(byte_of(left))
+  }
+  bytes
+}
+
+/// A number from 0 to 255 as a byte; 0 for any other.
+fn byte_of(_value: Int) -> u8 {
+  match u8(_value) {
+    Ok(byte) => byte,
+    Err(_) => 0,
+  }
 }
