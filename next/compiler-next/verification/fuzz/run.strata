@@ -4,7 +4,6 @@ use syntax.tree.{
   Module,
   Definition,
   ModulePath,
-  TypeDefinition,
   Key,
   Id,
   Function,
@@ -18,7 +17,6 @@ use syntax.tree.{
   Race,
 }
 use syntax.program.{Package, PackageModule, Report, Located, Unplaced}
-use print.print_definition
 use print.settings.{Settings, default_settings}
 use package.planning.{Change, plan}
 use backend.llvm.link.program_path
@@ -36,7 +34,7 @@ use verification.obligation.{
   DivisorFailed,
   NotTied,
 }
-use verification.fuzz.cases.{Driver, driver, type_value}
+use verification.fuzz.cases.{Driver, driver}
 use syntax.walk
 use syntax.walk.{Node, DefinitionNode, ExpressionNode}
 use syntax.number.nodes
@@ -191,38 +189,6 @@ type Prepared = { target: Target, driver: Driver, tied: Bool }
 /// Whether every definition of a module has its id and name in another form of it.
 fn keeps_keys(before, after: Module) -> Bool {
   before.names.items().all(item -> after.names.get(item.0) == Some(item.1))
-}
-
-/// The text of each type that takes no type parameter, by name; of two with one name, the later package's or module's.
-fn type_texts(packages: []Package, settings: Settings) -> Dict[String, String] {
-  mut texts: Dict[String, String] = Dict {}
-  for package in packages {
-    for module in package.modules {
-      for definition in module.module.definitions {
-        match definition.form {
-          TypeDefinition { distinct_, type_parameters, .. } => if !distinct_
-            && type_parameters.len() == 0 {
-            match module.module.names.get(definition.id) {
-              Some(name) => mut texts.insert(
-                key: name,
-                value: type_value(
-                  print_definition(
-                    module,
-                    program: packages,
-                    settings,
-                    definition,
-                  ),
-                ),
-              ),
-              None => (),
-            }
-          },
-          _ => (),
-        }
-      }
-    }
-  }
-  texts
 }
 
 /// The line a refusal names in the text given (`<input>`); 0 for any other.
@@ -398,18 +364,19 @@ pub fn fuzz(
     short_list: false,
     short_result: false,
   }
-  types := type_texts(packages, settings)
   mut prepared: []Prepared = []
   for target in targets {
     for module in own.modules {
       if module.path == target.module {
-        text := print_definition(
+        match driver(
           module,
           program: packages,
           settings,
           definition: target.definition,
-        )
-        match driver(text, foreign: target.foreign, types, runs, seed) {
+          foreign: target.foreign,
+          runs,
+          seed,
+        ) {
           Ok(made) => mut prepared.push(
             Prepared { target, driver: made, tied: false },
           ),
