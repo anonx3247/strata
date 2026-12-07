@@ -354,6 +354,8 @@ type Lowering = {
   left_out: Set[String],
   /// Whether each check says which obligation it is of (`check_tag`, `entry_tag`): a build for fuzzing, which ties a failed run to a line of `verify`.
   located: Bool,
+  /// Whether a loop invariant that is not proven is checked at run time (`build --check-invariants`); by default none is, and an invariant serves the proofs only (SPEC.md 8.3).
+  checks_invariants: Bool,
   /// The type each generated release routine is of, by the routine's name.
   released: Dict[String, Expression],
 }
@@ -1801,7 +1803,6 @@ fn default_method(
   implemented: Key,
   name: String,
   subject: Expression,
-  trait_arguments: []Expression,
 ) -> String? {
   source := l.index.modules.get(module_text(implemented.module))?
   for candidate in source.definitions {
@@ -1815,7 +1816,7 @@ fn default_method(
                 Some(entry) => match entry {
                   TraitMethodEntry { home, has_body, .. } => {
                     if has_body {
-                      mut arguments := [subject] + trait_arguments
+                      mut arguments := [subject]
                       match layout_at(home) {
                         Some(layout) => {
                           while arguments.len() < layout.type_parameters.len() {
@@ -1936,24 +1937,11 @@ fn method_target(
           },
           None => {},
         },
-        None => match default_method(
-          mut l,
-          implemented,
-          name,
-          subject,
-          trait_arguments: type_arguments(
-            substituted(bindings: found, type_: candidate.trait_),
-          ),
-        ) {
-          Some(routine) => {
-            return RoutineTarget { name: routine }
-          },
-          None => {},
-        },
+        None => {},
       }
     }
   }
-  match default_method(mut l, implemented, name, subject, trait_arguments: []) {
+  match default_method(mut l, implemented, name, subject) {
     Some(routine) => {
       return RoutineTarget { name: routine }
     },
@@ -6258,6 +6246,14 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       after := new_block(mut f.builder)
       end_block(b: mut f.builder, end: Jump(head), next: head)
       poll(mut l, mut f)
+      condition_start := l.next
+      check_invariants(
+        mut l,
+        mut f,
+        invariants,
+        start: condition_start + size(ExpressionNode(condition)),
+      )
+      mut l.next = condition_start
       tested := lower_expression(mut l, mut f, expression: condition)
       bit := truth(b: mut f.builder, word: tested)
       end_block(
@@ -6280,14 +6276,7 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
       _ := take(mut l)
     },
     For { pattern, iterable, invariants, decreases_, body, .. } => {
-      lower_for(
-        mut l,
-        mut f,
-        pattern,
-        iterable,
-        clauses: invariants + decreases_,
-        body,
-      )
+      lower_for(mut l, mut f, pattern, iterable, invariants, decreases_, body)
       _ := take(mut l)
     },
     Assert { condition, proof } => {
@@ -6316,6 +6305,32 @@ fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
   }
 }
 
+/// With `checks_invariants`, checks at a loop's head, on entry and after each pass, each invariant whose first node is counted from `start` and that is not proven (SPEC.md 8.3); the node counter is left where it was.
+fn check_invariants(
+  mut l: Lowering,
+  mut f: Frame,
+  invariants: []Expression,
+  start: Int,
+) {
+  if !l.checks_invariants {
+    return
+  }
+  resume := l.next
+  mut l.next = start
+  for clause in invariants {
+    node := l.next + size(ExpressionNode(clause)) - 1
+    key := f"{l.function} invariant {node}"
+    if l.left_out.contains(key) {
+      skip(mut l, node: ExpressionNode(clause))
+    } else {
+      held := lower_expression(mut l, mut f, expression: clause)
+      message := "a loop invariant is false" + check_tag(l, check: key)
+      check(mut l, mut f, value: held, message)
+    }
+  }
+  mut l.next = resume
+}
+
 fn same_key(left, right: Key?) -> Bool {
   match left {
     Some(first) => match right {
@@ -6332,15 +6347,16 @@ fn lower_for(
   mut f: Frame,
   pattern: Pattern,
   iterable: Expression,
-  clauses: []Expression,
+  invariants, decreases_: []Expression,
   body: Expression,
 ) {
   start := l.next
   skip(mut l, node: PatternNode(pattern))
   subject := concrete(l, type_: iterable.type_)
   whole := lower_expression(mut l, mut f, expression: iterable)
-  mut source := kept(mut f, value: whole)
-  for clause in clauses {
+  source := kept(mut f, value: whole)
+  invariants_start := l.next
+  for clause in invariants + decreases_ {
     skip(mut l, node: ExpressionNode(clause))
   }
   head_of := head_key(subject)
@@ -6441,14 +6457,10 @@ fn lower_for(
         b: mut f.builder,
         operation: CallNamed { function: listed, arguments: [whole] },
       )
-      listed_type := core_type(
-        l,
-        module: "collections",
-        name: "List",
-        arguments: element,
+      effect(
+        b: mut f.builder,
+        operation: WriteSlot { slot: source, value: items },
       )
-      _ := typed(mut l, mut f, value: items, type_: listed_type)
-      source = kept(mut f, value: items)
     }
     if same_key(
       left: head_of,
@@ -6464,17 +6476,13 @@ fn lower_for(
         b: mut f.builder,
         operation: CallNamed { function: listed, arguments: [whole] },
       )
+      effect(
+        b: mut f.builder,
+        operation: WriteSlot { slot: source, value: items },
+      )
       element = [
         Expression { type_: None, form: TupleType { elements: element } },
       ]
-      pairs := core_type(
-        l,
-        module: "collections",
-        name: "List",
-        arguments: element,
-      )
-      _ := typed(mut l, mut f, value: items, type_: pairs)
-      source = kept(mut f, value: items)
     }
     length = core_routine(
       mut l,
@@ -6509,6 +6517,7 @@ fn lower_for(
     ended := new_block(mut f.builder)
     end_block(b: mut f.builder, end: Jump(again), next: again)
     poll(mut l, mut f)
+    check_invariants(mut l, mut f, invariants, start: invariants_start)
     receiver := read_slot(mut f, slot: source)
     got := foreign_call(
       mut l,
@@ -6555,6 +6564,7 @@ fn lower_for(
   after := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump(head), next: head)
   poll(mut l, mut f)
+  check_invariants(mut l, mut f, invariants, start: invariants_start)
   now := read_slot(mut f, slot: counter)
   bound := read_slot(mut f, slot: limit)
   more := emit(
@@ -7906,6 +7916,7 @@ fn lower_pending(mut _l: Lowering) {
 pub fn lower_program(
   packages: []Package,
   left_out: Set[String],
+  checks_invariants: Bool = false,
 ) -> Program ! []Problem {
   index := build_index(packages)
   nowhere := ModulePath { package: "", path: [] }
@@ -7985,6 +7996,7 @@ pub fn lower_program(
     function: "",
     left_out,
     located: false,
+    checks_invariants,
     released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of", "lent"] {
@@ -8122,6 +8134,7 @@ pub fn lower_tests(
     function: "",
     left_out: Set {},
     located,
+    checks_invariants: false,
     released: Dict {},
   }
   for name in ["retain", "release", "held_once", "owned_of"] {
