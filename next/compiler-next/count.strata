@@ -1,5 +1,5 @@
 //! Counting (SPEC.md 10.1): the pass that gives a lowered routine its count operations. Lowering says what each value is (its kind) and which stores take a place's old value; this pass says who holds what, and adds `Dup`, `Drop` and the taking of a slot's old word.
-//! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
+//! A counted slot holds one count of its word. A value a routine came to hold (a call's result, a word taken out of a place) is given to the first place that takes it, or dropped where its block ends; seen as another type (a `Same`) before any place took it, it is held as that value from there on (a `Move`). A word read out of a block the basic block holds, and given to a slot only this routine reaches, gets its holder where the basic block ends: the block's own holder of the word, taken out, when one place holds the block (a `TakeOut`). Any other value is borrowed: a parameter, a word read from a slot or from a block; a place that takes it is first given a holder of its own. Arguments are borrowed by the callee, but for the parameters it keeps (`kept_parameters`): the callee holds those from its first block on, and a caller hands over its own holder where the call is the value's one use in its block. A slot is let go of at the end of the last block that can still reach a read of it. Every `Drop` of a block comes after its other instructions, so nothing of a block reads a value a `Drop` of the block freed.
 //! Counting frees everything because no block reaches itself: a word of a block is written when the block is made, or later, in place, when the block is held once; the value written was made before that write and was not reached from the block's place, which the language's `mut` rule keeps apart from every other argument.
 
 use mir.{
@@ -50,41 +50,73 @@ use mir.{
   successors,
   counts_balance,
   owning_routines,
+  values_read,
 }
 
-/// The routine `counted` gives balances: on every path to a return each value the routine came to hold is given to one place or dropped once, a value given to a place it was only lent is first given a holder, a parameter (always lent) is never dropped without one, a `WriteSlot` is only to a slot holding nothing, and no slot is left holding a value.
+/// The routine `counted` gives balances: on every path to a return each value the routine came to hold is given to one place or dropped once, a value given to a place it was only lent is first given a holder, a parameter the routine does not keep is never dropped without one, a `WriteSlot` is only to a slot holding nothing, and no slot is left holding a value.
 law counted_balances(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds counts_balance(
     owning: owning_routines(counted_program(program)),
-    routine: counted(results: result_kinds(program), routine),
+    keeping: kept_parameters(program),
+    routine: counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
   )
 
 /// No instruction of a block follows a `Drop` of the block but another `Drop`: no value is used after the drop that may be its last.
 law drops_come_last(program: Program, routine: Routine)
   requires program.functions.contains(routine)
-  holds drops_last(counted(results: result_kinds(program), routine))
+  holds drops_last(
+    counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
 
-/// The pass never drops a parameter: a callee only borrows what it is given.
+/// The pass drops a parameter only where the routine keeps it: a callee only borrows the others.
 law parameters_stay_borrowed(program: Program, routine: Routine)
   requires program.functions.contains(routine)
-  holds drops_no_parameter(counted(results: result_kinds(program), routine))
+  holds drops_no_parameter(
+    counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
 
 /// The pass adds count operations and nothing else: without them, with each taking of a slot's word read as the plain read or write it was, and with each slot that only copied a word within a block read as that word, a counted routine is the routine it was made from. So counting changes no result (SPEC.md 10.8, `memory_invisible`, for this pass).
 law counting_keeps_the_work(program: Program, routine: Routine)
   requires program.functions.contains(routine)
   holds same_work(
     before: without_copies(
-      facts: complete_kinds(results: result_kinds(program), routine),
+      facts: complete_kinds(
+        results: result_kinds(program),
+        kept: kept_parameters(program).get(routine.name) or { Set {} },
+        routine,
+      ),
       routine,
     ),
-    after: counted(results: result_kinds(program), routine),
+    after: counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
   )
 
 /// A word inside a block is replaced, and its address given out, only for a block held once: the result of a `Unique` of the same basic block. The pass keeps each `Unique` where lowering put it.
 law in_place_only_when_held_once(program: Program, routine: Routine)
   requires program.functions.contains(routine)
-  holds changes_only_unique(counted(results: result_kinds(program), routine))
+  holds changes_only_unique(
+    counted(
+      results: result_kinds(program),
+      keeping: kept_parameters(program),
+      routine,
+    ),
+  )
 
 /// Whether no instruction of a block follows a `Drop` of it but another `Drop`.
 pub fn drops_last(_routine: Routine) -> Bool {
@@ -101,13 +133,14 @@ pub fn drops_last(_routine: Routine) -> Bool {
   true
 }
 
-/// Whether no `Drop` of a routine is of one of its parameters.
+/// Whether no `Drop` of a routine is of a parameter it does not keep.
 pub fn drops_no_parameter(_routine: Routine) -> Bool {
   for block in _routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
         Drop { value, .. } => {
-          if value < _routine.parameters.len() {
+          if value < _routine.parameters.len()
+            && !_routine.kept.contains(value) {
             return false
           }
         },
@@ -250,9 +283,10 @@ pub fn result_kinds(_program: Program) -> Dict[String, Kind] {
 /// A program with every routine counted.
 pub fn counted_program(_program: Program) -> Program {
   results := result_kinds(_program)
+  keeping := kept_parameters(_program)
   mut functions: []Routine = []
   for function in _program.functions {
-    mut functions.push(counted(results, routine: function))
+    mut functions.push(counted(results, keeping, routine: function))
   }
   Program {
     functions,
@@ -262,8 +296,248 @@ pub fn counted_program(_program: Program) -> Program {
   }
 }
 
-/// What the pass knows of a routine before it rewrites it: each counted value's and slot's kind, the values that are never a block's address, the slots only lent a parameter, and the slots whose address is taken.
+/// The routines whose parameters stay borrowed whatever they do with them: one whose address is taken or that code with counts written by hand calls (the caller gives no holder), one that lends its result, and the entry.
+fn always_borrowing(_program: Program) -> Set[String] {
+  mut names: Set[String] = Set {}
+  mut names.insert(_program.entry)
+  for function in _program.functions {
+    if function.lends {
+      mut names.insert(function.name)
+    }
+    for block in function.blocks {
+      for instruction in block.instructions {
+        match instruction.operation {
+          FunctionAddress { function: taken } => {
+            mut names.insert(taken)
+          },
+          CallNamed { function: called, .. } => {
+            if function.by_hand {
+              mut names.insert(called)
+            }
+          },
+          _ => {},
+        }
+      }
+    }
+  }
+  names
+}
+
+/// Whether a routine gives the parameter `parameter` to a place on every path from its start to a return, as far as `keeping` says of its callees. `facts` and `direct` are the routine's with every parameter borrowed. The parameter must be read in the first block only and written to slots that are lent it; the values that are it are the reads of those slots, seen as any type.
+fn gives_on_every_path(
+  facts: Facts,
+  direct: Routine,
+  keeping: Dict[String, Set[Int]],
+  parameter: Int,
+) -> Bool {
+  mut own_slots: Set[Int] = Set {}
+  mut it_is: Set[Int] = Set {}
+  mut it_is.insert(parameter)
+  mut gives: []Bool = []
+  mut at := 0
+  for block in direct.blocks {
+    mut given := false
+    for instruction in block.instructions {
+      if at > 0 && values_read(instruction.operation).contains(parameter) {
+        return false
+      }
+      match instruction.operation {
+        WriteSlot { slot, value } => {
+          if value == parameter {
+            if !facts.lent.contains(slot) {
+              return false
+            }
+            mut own_slots.insert(slot)
+          } else if it_is.contains(value)
+            && facts.slots.contains(slot)
+            && !facts.lent.contains(slot) {
+            given = true
+          }
+        },
+        ReadSlot { slot } => {
+          if own_slots.contains(slot) {
+            mut it_is.insert(instruction.defines)
+          }
+        },
+        Same { value } => {
+          if it_is.contains(value) {
+            mut it_is.insert(instruction.defines)
+          }
+        },
+        Store { value, .. } => {
+          given = given || it_is.contains(value)
+        },
+        Replace { value, .. } => {
+          given = given || it_is.contains(value)
+        },
+        Unique { value, .. } => {
+          given = given || it_is.contains(value)
+        },
+        SwapSlot { slot, value } => {
+          given = given || it_is.contains(value) && facts.slots.contains(slot)
+        },
+        CallNamed { function, arguments } => {
+          match keeping.get(function) {
+            Some(kept) => {
+              mut position := 0
+              for argument in arguments {
+                if kept.contains(position) && it_is.contains(argument) {
+                  given = true
+                }
+                position += 1
+              }
+            },
+            None => {},
+          }
+        },
+        _ => {},
+      }
+    }
+    match block.end {
+      ReturnValue { value } => {
+        if at > 0 && value == parameter {
+          return false
+        }
+        if it_is.contains(value)
+          && is_counted(direct.result_kind)
+          && !direct.lends {
+          given = true
+        }
+      },
+      Branch { condition, .. } => {
+        if at > 0 && condition == parameter {
+          return false
+        }
+      },
+      _ => {},
+    }
+    mut gives.push(given)
+    at += 1
+  }
+  mut every: []Bool = []
+  for _ in direct.blocks {
+    mut every.push(true)
+  }
+  mut changed := true
+  while changed {
+    changed = false
+    mut index := 0
+    for block in direct.blocks {
+      mut now := gives.get(index) or false
+      if !now {
+        now = match block.end {
+          Unreachable => true,
+          ReturnValue { .. } => false,
+          ReturnNothing => false,
+          _ => {
+            mut all := true
+            for next in successors(block.end) {
+              all = all && (every.get(next) or false)
+            }
+            all
+          },
+        }
+      }
+      if now != (every.get(index) or false) {
+        mut every[index] = now
+        changed = true
+      }
+      index += 1
+    }
+  }
+  every.get(0) or false
+}
+
+/// Adds to `unknown` the parameters of each routine `routine` calls that are given a value the pass can't say is counted or never a block's address: a caller of one could give it no holder, so the callee can't keep it.
+fn unknown_arguments(
+  facts: Facts,
+  routine: Routine,
+  mut unknown: Dict[String, Set[Int]],
+) {
+  mut plain: Set[Int] = Set {}
+  for block in routine.blocks {
+    for instruction in block.instructions {
+      if never_counted(instruction.operation) {
+        mut plain.insert(instruction.defines)
+      }
+      match instruction.operation {
+        CallNamed { function, arguments } => {
+          mut position := 0
+          for argument in arguments {
+            if !facts.values.contains(argument) && !plain.contains(argument) {
+              mut positions: Set[Int] = unknown.get(function) or { Set {} }
+              mut positions.insert(position)
+              mut unknown.insert(key: function, value: positions)
+            }
+            position += 1
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+}
+
+/// The parameters each routine of a program keeps (SPEC.md 10.1): a counted parameter the routine gives to a place on every path to a return, so that a caller's holder is handed over where the routine would take one of its own. Found round after round, a routine that hands a parameter to a keeping callee keeping it too, until a round adds none.
+pub fn kept_parameters(_program: Program) -> Dict[String, Set[Int]] {
+  results := result_kinds(_program)
+  borrowing := always_borrowing(_program)
+  mut facts_of: []Facts = []
+  mut direct_of: []Routine = []
+  for function in _program.functions {
+    facts := complete_kinds(results, kept: Set {}, routine: function)
+    mut direct_of.push(without_copies(facts, routine: function))
+    mut facts_of.push(facts)
+  }
+  mut unknown: Dict[String, Set[Int]] = Dict {}
+  mut index_ := 0
+  for function in _program.functions {
+    match facts_of.get(index_) {
+      Some(facts) => unknown_arguments(facts, routine: function, mut unknown),
+      None => {},
+    }
+    index_ += 1
+  }
+  mut keeping: Dict[String, Set[Int]] = Dict {}
+  mut changed := true
+  while changed {
+    changed = false
+    mut index := 0
+    for function in _program.functions {
+      if !function.by_hand && !borrowing.contains(function.name) {
+        match facts_of.get(index) {
+          Some(facts) => match direct_of.get(index) {
+            Some(direct) => {
+              mut kept: Set[Int] = keeping.get(function.name) or { Set {} }
+              for parameter in 0..function.parameters.len() {
+                if facts.values.contains(parameter)
+                  && !kept.contains(parameter)
+                  && !(unknown.get(function.name) or { Set {} }).contains(
+                    parameter,
+                  )
+                  && gives_on_every_path(facts, direct, keeping, parameter) {
+                  mut kept.insert(parameter)
+                  changed = true
+                }
+              }
+              if kept.len() > 0 {
+                mut keeping.insert(key: function.name, value: kept)
+              }
+            },
+            None => {},
+          },
+          None => {},
+        }
+      }
+      index += 1
+    }
+  }
+  keeping
+}
+
+/// What the pass knows of a routine before it rewrites it: each counted value's and slot's kind, the values that are never a block's address, the slots only lent a parameter, the slots whose address is taken, and the parameters the routine keeps.
 type Facts = {
+  kept: Set[Int],
   results: Dict[String, Kind],
   values: Dict[Int, Kind],
   slots: Dict[Int, Kind],
@@ -291,7 +565,11 @@ fn never_counted(_operation: Operation) -> Bool {
 }
 
 /// The kinds of a routine's values and slots, completed: lowering gave the kind of each value it knew the type of; a call's result has the kind its callee gives; a slot has the kind of a value written to it or read from it, and so do the other values written to it and read from it.
-fn complete_kinds(results: Dict[String, Kind], routine: Routine) -> Facts {
+fn complete_kinds(
+  results: Dict[String, Kind],
+  kept: Set[Int],
+  routine: Routine,
+) -> Facts {
   mut values: Dict[Int, Kind] = Dict {}
   mut never: Set[Int] = Set {}
   for block in routine.blocks {
@@ -442,7 +720,8 @@ fn complete_kinds(results: Dict[String, Kind], routine: Routine) -> Facts {
             if at == 0
               && !first.contains(slot)
               && !unlent.contains(slot)
-              && (value < routine.parameters.len() || loaded.contains(value)) {
+              && (value < routine.parameters.len() && !kept.contains(value)
+                || loaded.contains(value)) {
               mut first.insert(slot)
             } else {
               mut unlent.insert(slot)
@@ -479,7 +758,7 @@ fn complete_kinds(results: Dict[String, Kind], routine: Routine) -> Facts {
       }
     }
   }
-  Facts { results, values, slots, lent, pinned }
+  Facts { kept, results, values, slots, lent, pinned }
 }
 
 /// A routine without its copies of a block's own: a counted slot written once, with a word read from another slot that only this routine writes or with a parameter, and read only after that in the same block, is left out, and each read of it is the word itself. So is one written with a lent result (an item read out of a list) when no call but of such readers comes before its last read: only a callee given the list's place could let the item go, and the checker keeps a place apart from the other arguments of its call. The word stays good to the block's end: the slot it was read from is let go of no earlier, and no callee can change a block that slot holds.
@@ -516,7 +795,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         },
         WriteSlot { slot, value } => {
           if written.contains(slot)
-            || !(value < routine.parameters.len()
+            || !(value < routine.parameters.len() && !facts.kept.contains(value)
               || borrowed.contains(value)
               || lent_results.contains(value)) {
             mut refused.insert(slot)
@@ -855,6 +1134,16 @@ fn settle_all(mut r: Rewrite, value: Int) {
   }
 }
 
+/// A callee that keeps a parameter takes a value: the holder the block has of it when the call is the value's one use in the block, since the callee may let the value go before it returns; one more holder otherwise.
+fn give_callee(facts: Facts, mut r: Rewrite, value: Int, sole: Bool) {
+  if sole {
+    give_out(facts, mut r, value)
+  } else if facts.values.contains(value) || r.made.contains(value) {
+    settle_all(mut r, value)
+    _ := add(mut r, gives: Nothing, operation: Dup { value })
+  }
+}
+
 /// `give` to a place other than a slot the pass follows.
 fn give_out(facts: Facts, mut r: Rewrite, value: Int) {
   settle_all(mut r, value)
@@ -895,11 +1184,13 @@ fn let_go(facts: Facts, mut r: Rewrite, slot: Int) {
   mut r.drops.push(Drop { value: former, release: release_of(kind) })
 }
 
-/// One block with its count operations. `start` holds the followed slots that may hold a value where it starts, `after` those live where it ends; the next free value index goes in and out through `values`.
+/// One block with its count operations. `start` holds the followed slots that may hold a value where it starts, `after` those live where it ends; the next free value index goes in and out through `values`. `keeping` gives the parameters each routine keeps, and `first` says the block is the routine's first: it holds the parameters the routine keeps.
 fn counted_block(
   facts: Facts,
+  keeping: Dict[String, Set[Int]],
   routine: Routine,
   block: BasicBlock,
+  first: Bool,
   start: Dict[Int, Bool],
   after: Set[Int],
   mut values: Int,
@@ -907,8 +1198,22 @@ fn counted_block(
 ) -> BasicBlock {
   mut last: Dict[Int, Int] = Dict {}
   mut reads: Dict[Int, Int] = Dict {}
+  mut uses: Dict[Int, Int] = Dict {}
+  match block.end {
+    ReturnValue { value } => {
+      mut uses.insert(key: value, value: 1)
+    },
+    Branch { condition, .. } => {
+      mut uses.insert(key: condition, value: 1)
+    },
+    _ => {},
+  }
   mut position := 0
   for instruction in block.instructions {
+    for read in values_read(instruction.operation) {
+      seen := (uses.get(read) or 0) + 1
+      mut uses.insert(key: read, value: seen)
+    }
     match instruction.operation {
       ReadSlot { slot } => {
         if followed(facts, slot) {
@@ -946,6 +1251,11 @@ fn counted_block(
     carried: Dict {},
     slot_carried: Dict {},
     settled: Set {},
+  }
+  if first {
+    for parameter in facts.kept.to_list() {
+      hold(facts, mut r, value: parameter)
+    }
   }
   position = 0
   for instruction in block.instructions {
@@ -1086,7 +1396,24 @@ fn counted_block(
           mut r.instructions.push(instruction)
         }
       },
-      CallNamed { function, .. } => {
+      CallNamed { function, arguments } => {
+        match keeping.get(function) {
+          Some(kept) => {
+            mut at := 0
+            for argument in arguments {
+              if kept.contains(at) {
+                give_callee(
+                  facts,
+                  mut r,
+                  value: argument,
+                  sole: (uses.get(argument) or 0) == 1,
+                )
+              }
+              at += 1
+            }
+          },
+          None => {},
+        }
         mut r.instructions.push(instruction)
         if facts.results.get(function) is Some(Counted { .. }) {
           hold(facts, mut r, value: own)
@@ -1182,12 +1509,17 @@ fn counted_block(
   BasicBlock { instructions: r.instructions, end: block.end }
 }
 
-/// A routine with its count operations (the module's first lines say where each goes). `results` gives the kind of each routine's counted result: a caller holds one. A routine whose counts are written by hand is given its kinds and nothing else.
-pub fn counted(results: Dict[String, Kind], routine: Routine) -> Routine {
+/// A routine with its count operations (the module's first lines say where each goes). `results` gives the kind of each routine's counted result: a caller holds one. `keeping` gives the parameters each routine keeps. A routine whose counts are written by hand is given its kinds and nothing else.
+pub fn counted(
+  results: Dict[String, Kind],
+  keeping: Dict[String, Set[Int]],
+  routine: Routine,
+) -> Routine {
   if routine.by_hand {
     return routine
   }
-  facts := complete_kinds(results, routine)
+  kept: Set[Int] = keeping.get(routine.name) or { Set {} }
+  facts := complete_kinds(results, kept, routine)
   direct := without_copies(facts, routine)
   live := live_at_starts(facts, routine: direct)
   starts := held_at_starts(facts, routine: direct, live)
@@ -1199,8 +1531,10 @@ pub fn counted(results: Dict[String, Kind], routine: Routine) -> Routine {
     mut blocks.push(
       counted_block(
         facts,
+        keeping,
         routine,
         block,
+        first: index == 0,
         start: starts.get(index) or { Dict {} },
         after: live_after(live, block),
         mut values,
@@ -1236,6 +1570,7 @@ pub fn counted(results: Dict[String, Kind], routine: Routine) -> Routine {
     result_kind: routine.result_kind,
     by_hand: false,
     lends: routine.lends,
+    kept,
   }
 }
 
@@ -1426,14 +1761,22 @@ test the_laws_hold_of_the_samples {
   results := result_kinds(program)
   whole := counted_program(program)
   owning := owning_routines(whole)
+  keeping := kept_parameters(program)
   for routine in program.functions {
-    made := counted(results, routine)
-    assert counts_balance(owning, routine: made)
+    made := counted(results, keeping, routine)
+    assert counts_balance(owning, keeping, routine: made)
     assert drops_last(made)
     assert drops_no_parameter(made)
     assert changes_only_unique(made)
     assert same_work(
-      before: without_copies(facts: complete_kinds(results, routine), routine),
+      before: without_copies(
+        facts: complete_kinds(
+          results,
+          kept: keeping.get(routine.name) or { Set {} },
+          routine,
+        ),
+        routine,
+      ),
       after: made,
     )
   }
@@ -1463,7 +1806,7 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
     counted_values: [0],
     gives: false,
   )
-  assert !counts_balance(owning, routine: leak)
+  assert !counts_balance(owning, keeping: Dict {}, routine: leak)
   taken := sample_routine(
     name: "taken",
     parameters: 1,
@@ -1485,6 +1828,6 @@ test the_balance_refuses_a_leak_and_a_drop_of_a_parameter {
     counted_values: [0],
     gives: false,
   )
-  assert !counts_balance(owning, routine: taken)
+  assert !counts_balance(owning, keeping: Dict {}, routine: taken)
   assert !drops_no_parameter(taken)
 }
