@@ -94,7 +94,7 @@ type Expression =
   // the value a refinement, an ensures or a where-arm is about
   | It
   // tests
-  | Mock { _trait: Expression, behaviour: MockBehaviour }
+  | Mock { _trait: Expression }
   // contracts and compile time
   | Old { value: Expression }
   | Comptime { value: Expression }
@@ -125,7 +125,6 @@ type Target =
 
 type Argument = { parameter: Key, value: Expression }
 type FieldValue = { field: Key, value: Expression }
-type MockBehaviour = | DoesNothing | Ghost | Generated
 type SelectArm = { operation: Expression, binding: Option[Pattern], body: Expression }
 type RaceArm = { _supervised: Bool, task: Expression, binding: Option[Pattern], body: Expression }
 
