@@ -96,6 +96,7 @@ pub type Linear = {
   pub loops: Int,
   pub local: Int,
   pub given: Bool = false, // its last use was a task's capture, outside any loop of this block: the task has it
+  pub answered: Bool = false, // a `Reply`, given up by its `send`
 }
 
 /// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.

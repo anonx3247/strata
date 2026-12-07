@@ -651,7 +651,10 @@ fn write_expression(mut writer: Writer, expression: Expression) {
     },
     Mock { .. } => put_head(mut writer, tag, typed),
     Iff { .. } => put_head(mut writer, tag, typed),
-    Arena { .. } => put_head(mut writer, tag, typed),
+    Arena { inputs, .. } => {
+      put_head(mut writer, tag, typed)
+      put(mut writer, value: inputs.len())
+    },
     Frozen { .. } => put_head(mut writer, tag, typed),
     It => put_head(mut writer, tag, typed),
     Move { .. } => put_head(mut writer, tag, typed),

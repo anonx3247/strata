@@ -589,3 +589,12 @@ test each_reader_reads_back_what_its_builder_built {
   )
     == None
 }
+
+/// an arena names its inputs (SPEC.md 10.3); the form without them is refused
+test an_arena_names_its_inputs {
+  assert refused("arena (request, routes) { render(routes, request) }") == ""
+  assert refused("arena () { 1 }") == ""
+  assert refused("arena (a,) { a }") == ""
+  assert refused("arena { 1 }").contains("names what it reads")
+  assert refused("arena (a.b) { 1 }") != ""
+}

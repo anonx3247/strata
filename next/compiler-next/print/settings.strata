@@ -471,6 +471,15 @@ pub fn expression_size(_written: Expression) -> Int {
   size(ExpressionNode(_written))
 }
 
+/// The nodes of expressions written one after another.
+pub fn expressions_size(written: []Expression) -> Int {
+  mut total := 0
+  for item in written {
+    total += expression_size(item)
+  }
+  total
+}
+
 /// Whether a callee takes `self`.
 pub fn takes_self(_signature: Signature) -> Bool {
   match _signature.parameters.get(0) {
