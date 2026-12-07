@@ -2139,12 +2139,14 @@ pub fn unused_members(stored: Package) -> []String {
               sum := module.module.names.get(definition.id) or "?"
               for member in members {
                 declared: Id? = match member.form {
-                  tree.Named { id, .. } => Some(id),
-                  tree.Atom { id } => Some(id),
+                  tree.Named { id, .. } => id,
+                  tree.Atom { id } => id,
                   _ => None,
                 }
                 match declared {
-                  Some(id) => if !used.contains(Key { module: module.path, id }) {
+                  Some(id) => if !used.contains(
+                    Key { module: module.path, id },
+                  ) {
                     name := module.module.names.get(id) or "?"
                     mut lines.push(
                       f"{place}: `{name}`, a member of `{sum}`, is used nowhere (R4, SPEC.md 6.1)",
@@ -2163,4 +2165,3 @@ pub fn unused_members(stored: Package) -> []String {
   }
   lines
 }
-
