@@ -133,11 +133,11 @@ fn shared_routes(routes: List[String], connections: List[Int]) -> Int {
   }
 }
 
-trait Ledger: Capability {
+contract Ledger: Capability {
   fn add(mut self, _amount: Int)
 }
 
-trait Sky: Capability {
+contract Sky: Capability {
   fn height(self) -> Int
 }
 

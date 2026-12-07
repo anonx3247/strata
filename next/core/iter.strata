@@ -1,22 +1,22 @@
 //! Iteration (SPEC.md 12.7): `Iterator`, `Iterable`, and the lazy adapters.
 
 /// One value after another.
-pub trait Iterator[T] {
+pub contract Iterator[T] {
   /// The next value, or `None` when there is none left.
   fn next(mut self) -> T?
 }
 
 /// A collection that holds a known number of values (SPEC.md 12.7).
-pub trait Finite {
+pub contract Finite {
   /// The number of values.
   fn len(self) -> Natural
 }
 
 /// An iterator that ends: a `for` over one is known to end (SPEC.md 12.7).
-pub trait FiniteIterator[T]: Iterator[T] + Finite {}
+pub contract FiniteIterator[T]: Iterator[T] + Finite {}
 
 /// What `for` goes through.
-pub trait Iterable[T] {
+pub contract Iterable[T] {
   /// The values, one after another.
   fn iter(self) -> Iterator[T]
 }
@@ -84,7 +84,7 @@ impl[T] Iterator[T] for Taken[T] {
     if self.left <= 0 {
       return None
     }
-    mut self.left -= 1
+    self.left -= 1
     mut self.source.next()
   }
 }
@@ -96,7 +96,7 @@ impl[T] Iterator[T] for Dropped[T] {
   fn next(mut self) -> T? {
     while self.left > 0 {
       _ := mut self.source.next()?
-      mut self.left -= 1
+      self.left -= 1
     }
     mut self.source.next()
   }
@@ -109,7 +109,7 @@ impl[T] Iterator[(Int, T)] for Enumerated[T] {
   fn next(mut self) -> (Int, T)? {
     item := mut self.source.next()?
     place := self.at
-    mut self.at += 1
+    self.at += 1
     Some((place, item))
   }
 }
@@ -140,17 +140,17 @@ impl[T, U] Iterator[U] for Flattened[T, U] {
           mut values := current
           match mut values.next() {
             Some(item) => {
-              mut self.inner = Some(values)
+              self.inner = Some(values)
               return Some(item)
             },
             None => {
-              mut self.inner = None
+              self.inner = None
             },
           }
         },
         None => {
           outer := mut self.source.next()?
-          mut self.inner = Some(self.change(outer))
+          self.inner = Some(self.change(outer))
         },
       }
     }
@@ -227,3 +227,43 @@ impl[T] Iterator[T] {
     items
   }
 }
+
+/// What a comprehension asks of the collection it goes over (SPEC.md 2.7): its values changed or kept, as a list. A list has these as its own methods.
+pub contract Gathered[T]: Iterable[T] {
+  /// Each value changed by a function.
+  fn map[U](self, _change: (T) -> U) -> []U {
+    mut made: []U = []
+    for item_ in self {
+      mut made.push(_change(item_))
+    }
+    made
+  }
+  /// The values a test keeps.
+  fn filter(self, _keep: (T) -> Bool) -> []T {
+    mut made: []T = []
+    for item_ in self {
+      if _keep(item_) {
+        mut made.push(item_)
+      }
+    }
+    made
+  }
+  /// The lists a function gives for each value, one after the other.
+  fn flat_map[U](self, _change: (T) -> []U) -> []U {
+    mut made: []U = []
+    for item_ in self {
+      for inner in _change(item_) {
+        mut made.push(inner)
+      }
+    }
+    made
+  }
+}
+
+impl[T] Gathered[T] for Set[T]
+
+impl[K, V] Gathered[(K, V)] for Dict[K, V]
+
+impl[T] Gathered[T] for Range[T]
+
+impl[T] Gathered[T] for RangeInclusive[T]

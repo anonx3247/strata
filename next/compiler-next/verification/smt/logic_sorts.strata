@@ -57,8 +57,8 @@ pub type LogicKeys = {
   pub list_push: Key?,
   pub byte_len: Key?,
   pub panic: Key?,
-  pub eq_trait: Key?,
-  pub index_trait: Key?,
+  pub eq_contract: Key?,
+  pub index_contract: Key?,
 }
 
 /// What the encoder of types works on: the program's index, core's keys, and the terms, where it declares datatypes.
@@ -103,8 +103,8 @@ pub fn find_logic_keys(_index: Index) -> LogicKeys {
     ),
     byte_len: core_key(index: _index, module: "text", name: "String.byte_len"),
     panic: core_key(index: _index, module: "errors", name: "panic"),
-    eq_trait: core_key(index: _index, module: "ops", name: "Eq"),
-    index_trait: core_key(index: _index, module: "ops", name: "Index"),
+    eq_contract: core_key(index: _index, module: "ops", name: "Eq"),
+    index_contract: core_key(index: _index, module: "ops", name: "Index"),
   }
 }
 
@@ -225,7 +225,7 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
       mut declared.push(datatype)
     }
   }
-  mut logic.terms.datatypes = declared
+  logic.terms.datatypes = declared
   DatatypeSort { name }
 }
 

@@ -11,7 +11,7 @@ use syntax.tree.{
   Arm,
   SelectArm,
   RaceArm,
-  Contract,
+  Clause,
   Argument,
   FieldValue,
   FieldPattern,
@@ -94,7 +94,7 @@ use syntax.tree.{
   SumType,
   Test,
   Text,
-  Trait,
+  Contract,
   Tuple,
   TupleElement,
   TuplePattern,
@@ -121,7 +121,7 @@ pub type Node =
   | ArmNode(Arm)
   | SelectArmNode(SelectArm)
   | RaceArmNode(RaceArm)
-  | ContractNode(Contract)
+  | ClauseNode(Clause)
 
 /// An item passed through the identity is itself, for every kind of node.
 law through_identity[T: Child](_item: T)
@@ -241,8 +241,8 @@ law map_identity(_node: Node)
           _ => simplify by through_identity, through_all_identity, through_optional_identity, all_held_through_identity,
         }
       },
-      ContractNode(contract) => {
-        match contract {
+      ClauseNode(clause) => {
+        match clause {
           { form, .. } => {
             match form {
               _ => simplify by through_identity, through_all_identity, through_optional_identity, all_held_through_identity,
@@ -312,10 +312,10 @@ pub fn map_children(node: Node, change: (Node) -> Node) -> Node {
         body: through(change, item: arm.body),
       },
     ),
-    ContractNode(contract) => ContractNode(
-      Contract {
-        assumed_: contract.assumed_,
-        form: match contract.form {
+    ClauseNode(clause) => ClauseNode(
+      Clause {
+        assumed_: clause.assumed_,
+        form: match clause.form {
           Requires { condition } => Requires {
             condition: through(change, item: condition),
           },
@@ -356,20 +356,20 @@ fn map_definition(
       type_parameters: through_all(change, items: type_parameters),
       value: through(change, item: value),
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       changed_type_parameters := through_all(change, items: type_parameters)
-      changed_supertraits := through_all(change, items: supertraits)
+      changed_supercontracts := through_all(change, items: supercontracts)
       changed_models := all_held_through(change, items: models)
-      Trait {
+      Contract {
         type_parameters: changed_type_parameters,
-        supertraits: changed_supertraits,
+        supercontracts: changed_supercontracts,
         models: changed_models,
         contracts: through_all(change, items: contracts),
         laws: through_all(change, items: laws),
         methods: through_all(change, items: methods),
       }
     },
-    Impl { type_parameters, trait_: implemented, target, models, laws, derived, methods } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
       changed_type_parameters := through_all(change, items: type_parameters)
       changed_implemented := through_optional(change, item: implemented)
       changed_target := through(change, item: target)
@@ -377,7 +377,7 @@ fn map_definition(
       changed_laws := all_held_through(change, items: laws)
       Impl {
         type_parameters: changed_type_parameters,
-        trait_: changed_implemented,
+        contract_: changed_implemented,
         target: changed_target,
         models: changed_models,
         laws: changed_laws,
@@ -777,8 +777,8 @@ law children_map_kept(change: (Node) -> Node, node: Node)
       ExpressionNode(expression) => simplify by expression_children_kept,
       PatternNode(pattern) => simplify by pattern_children_kept,
       StatementNode(statement) => simplify by statement_children_kept,
-      ContractNode(contract) => {
-        match contract {
+      ClauseNode(clause) => {
+        match clause {
           { form, .. } => {
             match form {
               _ => simplify by through_kept, optional_kept, nodes_kept, all_held_kept, map_append,
@@ -826,7 +826,7 @@ pub fn children(_node: Node) -> []Node {
     RaceArmNode(arm) => [ExpressionNode(arm.task)]
       + optional_node(arm.binding)
       + [ExpressionNode(arm.body)],
-    ContractNode(contract) => match contract.form {
+    ClauseNode(clause) => match clause.form {
       Requires { condition } => [ExpressionNode(condition)],
       Ensures { condition } => [ExpressionNode(condition)],
       Decreases { measures } => [item.node() for item in measures],
@@ -846,13 +846,13 @@ fn definition_children(_definition: Definition) -> []Node {
       + [item.node() for item in contracts],
     TypeDefinition { type_parameters, value, .. } => [item.node() for item in type_parameters]
       + [ExpressionNode(value)],
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => [item.node() for item in type_parameters]
-      + [item.node() for item in supertraits]
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => [item.node() for item in type_parameters]
+      + [item.node() for item in supercontracts]
       + all_held(models)
       + [item.node() for item in contracts]
       + [item.node() for item in laws]
       + [item.node() for item in methods],
-    Impl { type_parameters, trait_: implemented, target, models, laws, methods, .. } => [item.node() for item in type_parameters]
+    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => [item.node() for item in type_parameters]
       + optional_node(implemented)
       + [ExpressionNode(target)]
       + all_held(models)
@@ -1014,7 +1014,7 @@ pub fn kind(_node: Node) -> Int where 0 <= it <= 10 {
     ArmNode(_) => 7,
     SelectArmNode(_) => 8,
     RaceArmNode(_) => 9,
-    ContractNode(_) => 10,
+    ClauseNode(_) => 10,
   }
 }
 
@@ -1033,7 +1033,7 @@ pub fn size(_node: Node) -> Int where it >= 1 {
 }
 
 /// A kind of node: a value of the tree that is a `Node` of its own kind, and is read back from one.
-pub trait Child: Eq {
+pub contract Child: Eq {
   /// A value read back from its own node is the value.
   law reads_back(value, otherwise: Self)
     holds otherwise.or_from(value.node()) == value
@@ -1166,13 +1166,13 @@ impl Child for RaceArm {
   }
 }
 
-impl Child for Contract {
+impl Child for Clause {
   fn node(self) -> Node {
-    ContractNode(self)
+    ClauseNode(self)
   }
-  fn or_from(self, _node: Node) -> Contract {
+  fn or_from(self, _node: Node) -> Clause {
     match _node {
-      ContractNode(found) => found,
+      ClauseNode(found) => found,
       _ => self,
     }
   }
@@ -1210,7 +1210,7 @@ law nodes_kept[T: Child](change: (Node) -> Node, items: []T)
   }
 
 /// A record of the tree that holds nodes without being one.
-trait Holder: Eq {
+contract Holder: Eq {
   /// A holder with its nodes passed through the identity is itself.
   law identity_through(_holder: Self)
     holds _holder.held_through(change: child -> child) == _holder

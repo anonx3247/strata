@@ -71,7 +71,7 @@ pub fn report(mut state: State, position: Int, message: String) {
 
 pub fn draw_id(mut state: State, name: String) -> Int {
   drawn := state.next_id
-  mut state.next_id = drawn + 1
+  state.next_id = drawn + 1
   if name != "" {
     mut state.names.insert(
       key: name,
@@ -119,7 +119,7 @@ pub fn bind(mut state: State, index: Int, kind: Kind) -> Bool {
     return false
   }
   if index >= 0 && index < state.bindings.len() {
-    mut state.bindings[index] = Some(kind)
+    state.bindings[index] = Some(kind)
     true
   } else {
     false

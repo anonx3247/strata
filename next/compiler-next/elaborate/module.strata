@@ -26,7 +26,7 @@ use syntax.tree.{
   RecordPattern,
   Impl,
   TypeDefinition,
-  Trait,
+  Contract,
 }
 use syntax.written.{
   WrittenModule,
@@ -39,7 +39,7 @@ use syntax.written.{
   WrittenFunction,
   WrittenExtern,
   WrittenTypeDefinition,
-  WrittenTrait,
+  WrittenContract,
   WrittenImpl,
   WrittenTest,
   WrittenConstant,
@@ -63,7 +63,7 @@ use elaborate.world.{
   TypeEntry,
   MemberEntry,
   FunctionEntry,
-  TraitEntry,
+  ContractEntry,
   ConstantEntry,
   TestEntry,
   LawEntry,
@@ -618,7 +618,7 @@ fn with_derived_impls(module: WrittenModule) -> WrittenModule {
   WrittenModule { ...module, definitions }
 }
 
-/// The impls a written type definition's derives ask for: for each trait, an impl of it for the type, over the type's parameters, with nothing given; the impl keeps the derive as its own `derives`, which declares it derived.
+/// The impls a written type definition's derives ask for: for each contract, an impl of it for the type, over the type's parameters, with nothing given; the impl keeps the derive as its own `derives`, which declares it derived.
 fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
   ensures it.len() == written.derives.len() || it.len() == 0 {
   match written.form {
@@ -659,7 +659,7 @@ fn derived_impls(written: WrittenDefinition) -> []WrittenDefinition
             derives: [derive_],
             form: WrittenImpl {
               type_parameters,
-              trait_: derive_,
+              contract_: derive_,
               target,
               models: [],
               laws: [],
@@ -976,7 +976,7 @@ fn open_module(
     core: find_builtin_keys(empty_world()),
     module_scope,
   )
-  mut state.member_owner = member_owner
+  state.member_owner = member_owner
   Work {
     path,
     written: expanded,
@@ -1004,7 +1004,7 @@ fn entry_kind(_form: WrittenDefinitionForm) -> EntryKind? {
     WrittenFunction { .. } => FunctionEntry,
     WrittenExtern { .. } => FunctionEntry,
     WrittenTypeDefinition { .. } => TypeEntry,
-    WrittenTrait { .. } => TraitEntry,
+    WrittenContract { .. } => ContractEntry,
     WrittenImpl { .. } => None,
     WrittenTest { .. } => TestEntry,
     WrittenConstant { .. } => ConstantEntry,
@@ -1026,8 +1026,8 @@ fn declare_module(
   expressions: Bool,
 ) -> Work {
   mut state := work.state
-  mut state.world = seen
-  mut state.core = core
+  state.world = seen
+  state.core = core
   (prelude, core_modules) := prelude_of(world: seen, path: work.path)
   mut aliases := core_modules
   for (name, alias) in work.state.module_scope.aliases.items() {
@@ -1035,7 +1035,7 @@ fn declare_module(
       mut aliases.insert(key: name, value: alias)
     }
   }
-  mut state.module_scope = ModuleScope {
+  state.module_scope = ModuleScope {
     ...state.module_scope,
     aliases,
     prelude,
@@ -1043,13 +1043,13 @@ fn declare_module(
     used_names: [],
     reached: [],
   }
-  mut state.expressions = expressions
-  mut state.next_id = work.first_free_id
-  mut state.names = work.opened_names
-  mut state.local_names = Dict {}
-  mut state.docs = Dict {}
-  mut state.comments = Dict {}
-  mut state.problems = []
+  state.expressions = expressions
+  state.next_id = work.first_free_id
+  state.names = work.opened_names
+  state.local_names = Dict {}
+  state.docs = Dict {}
+  state.comments = Dict {}
+  state.problems = []
   mut declared: []Declared? = []
   mut definitions: []Definition = []
   mut ordinal := 0
@@ -1067,7 +1067,7 @@ fn declare_module(
     ordinal += 1
   }
   if !expressions {
-    mut state.problems = []
+    state.problems = []
   }
   Work {
     ...work,
@@ -1165,10 +1165,10 @@ fn read_works(base: World, works: []Work, mut problems: []Problem) -> World {
   world
 }
 
-/// The id of the method at a place among a trait's or an impl's.
+/// The id of the method at a place among a contract's or an impl's.
 fn method_id(definition: Definition, place: Int) -> Id {
   methods := match definition.form {
-    Trait { methods: found, .. } => found,
+    Contract { methods: found, .. } => found,
     Impl { methods: found, .. } => found,
     _ => [],
   }
@@ -1343,7 +1343,7 @@ fn mark_uses(
   match declared {
     TypeGeneric { index } => if index >= 0 && index < marks.len() {
       before := marks.get(index) or 0
-      mut marks[index] = if before == position || before == 0 {
+      marks[index] = if before == position || before == 0 {
         position
       } else {
         3
@@ -1480,8 +1480,8 @@ fn varied(
 /// definition's node count against the nodes `number` finds in it.
 fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
   mut state := work.state
-  mut state.world = seen
-  mut state.core = core
+  state.world = seen
+  state.core = core
   mut definitions: []Definition = []
   mut ordinal := 0
   for written in work.written.definitions {
@@ -1553,7 +1553,7 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
 }
 
 /// The checks that read the whole package: no cycle of modules by their
-/// references (SPEC.md 5.7), one impl for a trait with its arguments and a
+/// references (SPEC.md 5.7), one impl for a contract with its arguments and a
 /// type (6.6), and no two sums with the same members (6.1, R1b).
 fn package_problems(
   world: World,
@@ -1567,8 +1567,8 @@ fn package_problems(
     mut second := 0
     for right in world.impls {
       if second > first
-        && left.trait_ is Some(_)
-        && left.trait_ == right.trait_
+        && left.contract_ is Some(_)
+        && left.contract_ == right.contract_
         && works_hold(works, path: right.module) {
         mut solver := types.empty_solver()
         mut left_arguments: []Type = []
@@ -1609,7 +1609,7 @@ fn package_problems(
           same = false
         }
         if same {
-          trait_name := implemented_name(world, implementation: right)
+          contract_name := implemented_name(world, implementation: right)
           mut problems.push(
             Problem {
               module: right.module,
@@ -1618,7 +1618,7 @@ fn package_problems(
                 path: right.module,
                 id: right.key.id,
               ),
-              message: f"two impls of `{trait_name}` apply to one type: this one, and one in `{module_text(left.module)}`",
+              message: f"two impls of `{contract_name}` apply to one type: this one, and one in `{module_text(left.module)}`",
             },
           )
         }
@@ -1676,7 +1676,7 @@ fn package_problems(
           Some(info) => mut shown.push(info.type_),
           None => (),
         }
-        match world.traits.get(entry.key) {
+        match world.contracts.get(entry.key) {
           Some(info) => {
             for method in info.methods {
               match world.functions.get(method.key) {
@@ -1746,7 +1746,7 @@ fn package_problems(
     }
   }
   for implementation in world.impls {
-    if implementation.trait_ is None
+    if implementation.contract_ is None
       && works_hold(works, path: implementation.module) {
       for method in implementation.methods {
         match world.functions.get(method.key) {
@@ -1894,7 +1894,7 @@ fn reaches(
   false
 }
 
-/// A type's own method and a trait's method of one name (SPEC.md 6.7): an error where the second of the two impls is declared.
+/// A type's own method and a contract's method of one name (SPEC.md 6.7): an error where the second of the two impls is declared.
 fn method_name_clashes(
   world: World,
   core: CoreKeys,
@@ -1903,11 +1903,11 @@ fn method_name_clashes(
   mut problems: []Problem = []
   mut by_head: Dict[Key, []Int] = Dict {}
   mut headless: []Int = []
-  mut every_trait_impl: []Int = []
+  mut every_contract_impl: []Int = []
   mut place := 0
   for implementation in world.impls {
-    if implementation.trait_ is Some(_) {
-      mut every_trait_impl.push(place)
+    if implementation.contract_ is Some(_) {
+      mut every_contract_impl.push(place)
       match implementation.target {
         TypeNamed { key, .. } => {
           mut found := by_head.get(key) or []
@@ -1923,10 +1923,10 @@ fn method_name_clashes(
   }
   mut first := 0
   for left in world.impls {
-    if left.trait_ is None {
+    if left.contract_ is None {
       candidates := match left.target {
         TypeNamed { key, .. } => (by_head.get(key) or []) + headless,
-        _ => every_trait_impl,
+        _ => every_contract_impl,
       }
       for second in candidates {
         match world.impls.get(second) {
@@ -1937,16 +1937,18 @@ fn method_name_clashes(
               left
             }
             if works_hold(works, path: later.module) {
-              match right.trait_ {
-                Some(trait_key) => {
-                  given: []MethodName = match world.traits.get(trait_key) {
+              match right.contract_ {
+                Some(contract_key) => {
+                  given: []MethodName = match world.contracts.get(
+                    contract_key,
+                  ) {
                     Some(info) => info.methods,
                     None => right.methods,
                   }
                   for own in left.methods {
                     if given.any(method -> method.name == own.name)
                       && targets_unify(world, core, left, right) {
-                      trait_name := implemented_name(
+                      contract_name := implemented_name(
                         world,
                         implementation: right,
                       )
@@ -1958,7 +1960,7 @@ fn method_name_clashes(
                             path: later.module,
                             id: later.key.id,
                           ),
-                          message: f"`{own.name}` is both a method of the type's own and a method of `{trait_name}`: rename the type's own",
+                          message: f"`{own.name}` is both a method of the type's own and a method of `{contract_name}`: rename the type's own",
                         },
                       )
                     }
@@ -2006,7 +2008,7 @@ fn works_hold(works: []Work, path: ModulePath) -> Bool {
 }
 
 fn implemented_name(world: World, implementation: ImplInfo) -> String {
-  match implementation.trait_ {
+  match implementation.contract_ {
     Some(key) => world.names.get(key) or "?",
     None => "?",
   }
