@@ -796,7 +796,9 @@ fn parse_impl(mut _p: Parser) -> Named ! ParseError {
       doc := documentation(mut _p)
       position := here(_p)
       if at_keyword(p: _p, text: "fn") || at_keyword(p: _p, text: "pub") {
-        mut methods.push(parse_method(p: mut _p, above, doc, in_contract: false)!)
+        mut methods.push(
+          parse_method(p: mut _p, above, doc, in_contract: false)!,
+        )
       } else if doc.len() > 0 {
         return unexpected(p: _p, expected: "a method after the doc comment")
       } else if accept_keyword(p: mut _p, text: "ghost") {

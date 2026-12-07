@@ -477,9 +477,7 @@ fn definition_form(
         next += expression_size(model_declaration.type_)
       }
       for clause in contracts {
-        mut lines.push(
-          clause_form(site: with_self(site), clause, start: next),
-        )
+        mut lines.push(clause_form(site: with_self(site), clause, start: next))
         next += size(ClauseNode(clause))
       }
       mut body_ordinal := ordinal

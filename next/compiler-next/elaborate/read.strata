@@ -366,7 +366,9 @@ fn read_definition(
               for argument in written {
                 mut given.push(stored_type(context, expression: argument)!)
               }
-              mut parents.push(Supercontract { contract_: parent, arguments: given })
+              mut parents.push(
+                Supercontract { contract_: parent, arguments: given },
+              )
             },
             _ => (),
           },

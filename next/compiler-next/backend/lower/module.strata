@@ -8100,7 +8100,8 @@ fn ghost_tag() -> Int {
 
 /// Whether a key names a contract whose values hold blocks: one with an impl, or one with ghost values, which a ghost mock holds.
 fn has_contract_values(l: Lowering, key: Key) -> Bool {
-  l.index.impls.contains(key_text(key)) || ghost_types(l, contract_: key).len() > 0
+  l.index.impls.contains(key_text(key))
+    || ghost_types(l, contract_: key).len() > 0
 }
 
 /// The types of a contract's ghost values, in the order it declares them.
@@ -8151,7 +8152,11 @@ fn ghost_place(l: Lowering, field: Key) -> Int? {
 }
 
 /// `mock T with Ghost` (SPEC.md 6.10): a block that holds each ghost value of `T`, from its zero.
-fn ghost_mock(mut l: Lowering, mut f: Frame, contract_: Expression) -> ValueIndex {
+fn ghost_mock(
+  mut l: Lowering,
+  mut f: Frame,
+  contract_: Expression,
+) -> ValueIndex {
   types := match head_key(contract_) {
     Some(key) => ghost_types(l, contract_: key),
     None => [],

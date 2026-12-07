@@ -548,7 +548,10 @@ fn find_method(
     Some(info) => {
       for candidate in info.methods {
         if candidate.name == method {
-          return OperatorMethod { contract_: implemented, method: candidate.key }
+          return OperatorMethod {
+            contract_: implemented,
+            method: candidate.key,
+          }
         }
       }
       mut missing.push(f"core.{module}.{name}.{method}")

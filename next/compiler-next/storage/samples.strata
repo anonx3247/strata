@@ -1097,9 +1097,7 @@ fn random_contracts(mut source: Generator, depth: Int) -> []Clause {
     } else {
       Decreases { measures: random_expressions(mut source, depth, most: 2) }
     }
-    mut contracts.push(
-      Clause { assumed_: chance(mut source, one_in: 2), form },
-    )
+    mut contracts.push(Clause { assumed_: chance(mut source, one_in: 2), form })
     index += 1
   }
   contracts

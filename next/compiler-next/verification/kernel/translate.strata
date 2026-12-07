@@ -1875,7 +1875,9 @@ fn value_inside(
     },
     Local { binder } => local_value(f, binder),
     It => Name(f.it_name),
-    SelfValue => unsupported("`self` in a contract's own rule or a ghost value"),
+    SelfValue => unsupported(
+      "`self` in a contract's own rule or a ghost value",
+    ),
     Move { value: moved } => value_inside(mut t, mut f, e: moved),
     Global { key } => {
       match t.members.get(key_text(key)) {
@@ -4878,7 +4880,9 @@ fn instance(
   supercontracts := match found.1.form {
     Contract { supercontracts: above, .. } => above,
     _ => {
-      return unsupported(f"the bound `{qualified(t, key)}`, which is no contract,")
+      return unsupported(
+        f"the bound `{qualified(t, key)}`, which is no contract,",
+      )
     },
   }
   mut arguments: []NamedTerm = []
