@@ -1,2 +1,4 @@
 42
 2.5
+an integer
+a float

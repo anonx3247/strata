@@ -5566,6 +5566,15 @@ fn lower_match(
   name: Pattern?,
   arms: []Arm,
 ) -> ValueIndex {
+  match subject.form {
+    Local { binder } => match l.bindings.get(binder) {
+      Some(given) => {
+        return lower_member_match(mut l, mut f, subject, name, given, arms)
+      },
+      None => (),
+    },
+    _ => (),
+  }
   value := lower_expression(mut l, mut f, expression: subject)
   subject_ := kept(mut f, value)
   match name {
@@ -5608,6 +5617,54 @@ fn lower_match(
   panic(mut l, mut f, message: "no arm of a match takes the value")
   end_block(b: mut f.builder, end: Unreachable, next: done)
   read_slot(mut f, slot: result)
+}
+
+/// A `match` over a type parameter bound by a sum (SPEC.md 6.7), in a function compiled for one member `given`: only the arm that names that member is compiled, and the others are skipped.
+fn lower_member_match(
+  mut l: Lowering,
+  mut f: Frame,
+  subject: Expression,
+  name: Pattern?,
+  given: Expression,
+  arms: []Arm,
+) -> ValueIndex {
+  skip(mut l, node: ExpressionNode(subject))
+  match name {
+    Some(pattern) => skip(mut l, node: PatternNode(pattern)),
+    None => {},
+  }
+  wanted := type_key(concrete(l, type_: given))
+  mut chosen: ValueIndex? = None
+  for arm in arms {
+    taken := chosen is None
+      && match arm.pattern.form {
+        TypeTest { tested, .. } => type_key(concrete(l, type_: tested))
+          == wanted,
+        Wildcard => true,
+        _ => false,
+      }
+    skip(mut l, node: PatternNode(arm.pattern))
+    match arm.condition {
+      Some(condition) => skip(mut l, node: ExpressionNode(condition)),
+      None => {},
+    }
+    if taken {
+      chosen = Some(lower_expression(mut l, mut f, expression: arm.body))
+    } else {
+      skip(mut l, node: ExpressionNode(arm.body))
+    }
+    _ := take(mut l)
+  }
+  match chosen {
+    Some(value) => value,
+    None => {
+      report(
+        mut l,
+        message: f"no arm of a match over a type parameter names {wanted}",
+      )
+      constant(b: mut f.builder, value: 0)
+    },
+  }
 }
 
 /// Tests the value in `slot` against a pattern and binds its variables: goes on in the open block when it matches, and to `fail` when it doesn't.

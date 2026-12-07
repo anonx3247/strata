@@ -1402,6 +1402,34 @@ fn generics_of(state: State, key: Key) -> Int {
   }
 }
 
+/// A type parameter bound by a sum, used as a value (`match T { s64 => …, f64 => … }`, SPEC.md 6.7): the parameter's node, of the sum of its members, so a `match` over it names each member. `None` for any other name; a parameter with no sum bound is no value yet (types as values, L6).
+fn parameter_as_value(mut state: State, position: Int, name: String) -> Typed? {
+  for generic in state.generics {
+    if generic.name == name
+      && generic.binder >= 0
+      && generic.binder < 4294967296 {
+      for bound in generic.bounds {
+        match bound {
+          world.MemberBound { members } => {
+            declared := TypeSum { members }
+            return Typed {
+              expression: make(
+                mut state,
+                position,
+                declared,
+                form: Local { binder: generic.binder },
+              ),
+              type_: declared,
+            }
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  None
+}
+
 /// A written type as the node the stored tree holds, and the type it stands
 /// for.
 pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
@@ -1944,6 +1972,10 @@ fn infer_form(
           spawning_name_used(mut state, position, binding, called: passed)
           return local_value(mut state, position, binding)
         },
+        None => (),
+      }
+      match parameter_as_value(mut state, position, name) {
+        Some(typed) => return typed,
         None => (),
       }
       if name == "self" && state.self_as_it {
