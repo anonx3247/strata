@@ -6,10 +6,10 @@ use syntax.tree.{
   Expression,
   Parameter,
   TypeParameter,
-  Contract,
+  Clause,
   Function,
   Impl,
-  Trait,
+  Contract,
   Law,
   TypeDefinition,
   Constant,
@@ -24,7 +24,7 @@ use syntax.walk.{
   ExpressionNode,
   ParameterNode,
   TypeParameterNode,
-  ContractNode,
+  ClauseNode,
   FieldNode,
 }
 
@@ -44,7 +44,7 @@ pub type Interface = {
   pub type_parameters: []TypeParameter,
   pub parameters: []Parameter,
   pub result: Expression,
-  pub contracts: []Contract,
+  pub contracts: []Clause,
   pub body: Expression?,
 }
 
@@ -91,9 +91,9 @@ fn lay_interface(
   result := next
   next += size(ExpressionNode(interface.result))
   mut contracts: []Int = []
-  for contract in interface.contracts {
+  for clause in interface.contracts {
     mut contracts.push(next)
-    next += size(ContractNode(contract))
+    next += size(ClauseNode(clause))
   }
   mut layouts.push(
     FunctionLayout {
@@ -131,7 +131,7 @@ fn methods_interfaces(_methods: []Definition) -> []Interface {
   found
 }
 
-/// The interfaces of the functions a definition holds: a function's own, or each method's of an impl or a trait.
+/// The interfaces of the functions a definition holds: a function's own, or each method's of an impl or a contract.
 pub fn interfaces(_top: Definition) -> []Interface {
   match _top.form {
     Function { type_parameters, parameters, result, contracts, body } => [
@@ -146,7 +146,7 @@ pub fn interfaces(_top: Definition) -> []Interface {
         body: body,
       },
     ],
-    Trait { methods, .. } => methods_interfaces(methods),
+    Contract { methods, .. } => methods_interfaces(methods),
     Impl { methods, .. } => {
       mut found: []Interface = []
       for method in methods {
@@ -217,9 +217,9 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
   mut proofs := 0
   mut outer: []Int = []
   match _top.form {
-    Impl { type_parameters, trait_, target, models, laws, .. } => {
+    Impl { type_parameters, contract_, target, models, laws, .. } => {
       next = type_parameter_nodes(type_parameters, start: 0, nodes: mut outer)
-      match trait_ {
+      match contract_ {
         Some(implemented) => {
           next += size(ExpressionNode(implemented))
         },
@@ -233,16 +233,16 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
         proofs += body_size(proven.proof)
       }
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, .. } => {
+    Contract { type_parameters, supercontracts, models, contracts, laws, .. } => {
       next = type_parameter_nodes(type_parameters, start: 0, nodes: mut outer)
-      for above in supertraits {
+      for above in supercontracts {
         next += size(ExpressionNode(above))
       }
       for declared in models {
         next += size(ExpressionNode(declared.type_))
       }
-      for contract in contracts {
-        next += size(ContractNode(contract))
+      for clause in contracts {
+        next += size(ClauseNode(clause))
       }
       for stated in laws {
         match stated.form {
@@ -270,7 +270,7 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
     Impl { .. } => {
       next += 1
     },
-    Trait { .. } => {
+    Contract { .. } => {
       next += 1
     },
     _ => {},
@@ -280,7 +280,7 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
   mut position := 0
   for draft in drafts {
     mut placed := draft
-    mut placed.body = next
+    placed.body = next
     mut layouts.push(placed)
     match found.get(position) {
       Some(interface) => {

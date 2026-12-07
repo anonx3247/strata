@@ -11,7 +11,7 @@ use syntax.tree.{
   NodeKey,
   Function,
   Impl,
-  Trait,
+  Contract,
   While,
   Bind,
   Assign,
@@ -81,7 +81,7 @@ type Search = {
   note: String?,
 }
 
-/// A method of an impl: the function, its parameters' keys in order, and the trait's method it is written as.
+/// A method of an impl: the function, its parameters' keys in order, and the contract's method it is written as.
 type Method = { function: Key, parameters: []Key, written_as: Key? }
 
 /// The methods candidates are built from: each impl method by its target type and name, and every name.
@@ -93,12 +93,12 @@ type Operators = {
 /// The methods of every impl of a program, by target type and name.
 fn operators_of(program: []Package) -> Operators {
   names := names_world(program)
-  mut traits: Dict[Key, Dict[String, Key]] = Dict {}
+  mut contracts: Dict[Key, Dict[String, Key]] = Dict {}
   for package in program {
     for member in package.modules {
       for definition in member.module.definitions {
         match definition.form {
-          Trait { methods, .. } => {
+          Contract { methods, .. } => {
             mut named: Dict[String, Key] = Dict {}
             for method in methods {
               mut named.insert(
@@ -106,7 +106,7 @@ fn operators_of(program: []Package) -> Operators {
                 value: Key { module: member.path, id: method.id },
               )
             }
-            mut traits.insert(
+            mut contracts.insert(
               key: Key { module: member.path, id: definition.id },
               value: named,
             )
@@ -121,14 +121,14 @@ fn operators_of(program: []Package) -> Operators {
     for member in package.modules {
       for definition in member.module.definitions {
         match definition.form {
-          Impl { trait_, target, methods: own, .. } => {
+          Impl { contract_, target, methods: own, .. } => {
             target_key := match target.form {
               Global { key } => key,
               _ => continue,
             }
-            trait_methods: Dict[String, Key] = match trait_ {
+            contract_methods: Dict[String, Key] = match contract_ {
               Some(written) => match written.form {
-                Global { key } => traits.get(key) or { Dict {} },
+                Global { key } => contracts.get(key) or { Dict {} },
                 _ => Dict {},
               },
               None => Dict {},
@@ -154,7 +154,7 @@ fn operators_of(program: []Package) -> Operators {
                     value: Method {
                       function: Key { module: member.path, id: method.id },
                       parameters: keys,
-                      written_as: trait_methods.get(name),
+                      written_as: contract_methods.get(name),
                     },
                   )
                 },
@@ -758,7 +758,7 @@ fn tried(
   candidates: []Int,
   cap process: Process,
 ) -> (Int, []Int) {
-  mut walk.skipped = skipped
+  walk.skipped = skipped
   mut proven := 0
   mut failing: []Int = []
   for placed in functions {

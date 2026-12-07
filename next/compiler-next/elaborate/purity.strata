@@ -21,7 +21,7 @@ type Reach = { key: Key, impure: Bool, calls: []Key }
 
 /// The functions of these packages that are pure: no capability parameter, no
 /// call of an extern that isn't `pure`, no `spawn` and no channel operation,
-/// by themselves or through what they call. A call through a bound, a trait
+/// by themselves or through what they call. A call through a bound, a contract
 /// value or a function value reaches the outside world only through a
 /// capability, which its caller holds.
 pub fn pure_functions(_packages: []Package) -> []Key {

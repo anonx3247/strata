@@ -14,7 +14,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -28,7 +28,7 @@ use syntax.tree.{
   Refinement,
   Block,
   TypeParameter,
-  Contract,
+  Clause,
   Requires,
   Ensures,
   Decreases,
@@ -42,7 +42,7 @@ use syntax.walk.{
   DefinitionNode,
   ParameterNode,
   TypeParameterNode,
-  ContractNode,
+  ClauseNode,
   size,
 }
 use print.layout.{
@@ -108,8 +108,8 @@ use print.expressions.{
 /// Where a definition stands.
 type Container =
   | AtTopLevel
-  | InTrait
-  | InTraitImpl
+  | InContract
+  | InContractImpl
   | InOwnImpl
 
 /// A stored module as text.
@@ -229,7 +229,7 @@ fn import_form(site: Site, imported: Import) -> Document {
 /// module: it is written as the `derive … for` line above that type.
 pub fn is_shown_as_derive(module: Module, definition: Definition) -> Bool {
   match definition.form {
-    Impl { derived, target, trait_: implemented, .. } => derived != None
+    Impl { derived, target, contract_: implemented, .. } => derived != None
       && implemented != None
       && target_definition(module, target) != None,
     _ => false,
@@ -432,16 +432,16 @@ fn definition_form(
         ]
       }
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       mut next := start
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
       }
       parts += [
-        Words(visibility + "trait " + name),
+        Words(visibility + "contract " + name),
         type_parameters_form(site, type_parameters, start, skipped: 1),
       ]
-      if supertraits.len() > 0 {
+      if supercontracts.len() > 0 {
         mut parts.push(Words(": "))
         mut parts.push(
           joined(
@@ -450,12 +450,12 @@ fn definition_form(
               part: bound,
               place: Place { ...before_block(anywhere()), in_type: true },
               limit: 0,
-            ) for bound in placed_in_order(items: supertraits, start: next)],
+            ) for bound in placed_in_order(items: supercontracts, start: next)],
             separator: " + ",
           ),
         )
       }
-      for bound in supertraits {
+      for bound in supercontracts {
         next += expression_size(bound)
       }
       mut lines: []Document = []
@@ -476,11 +476,9 @@ fn definition_form(
         )
         next += expression_size(model_declaration.type_)
       }
-      for contract in contracts {
-        mut lines.push(
-          contract_form(site: with_self(site), contract, start: next),
-        )
-        next += size(ContractNode(contract))
+      for clause in contracts {
+        mut lines.push(clause_form(site: with_self(site), clause, start: next))
+        next += size(ClauseNode(clause))
       }
       mut body_ordinal := ordinal
       for stated in laws {
@@ -491,7 +489,7 @@ fn definition_form(
             start: next,
             ordinal: body_ordinal,
             starts,
-            container: InTrait,
+            container: InContract,
           ),
         )
         next += span(DefinitionNode(stated))
@@ -505,7 +503,7 @@ fn definition_form(
             start: next,
             ordinal: body_ordinal,
             starts,
-            container: InTrait,
+            container: InContract,
           ),
         )
         next += span(DefinitionNode(method))
@@ -513,7 +511,7 @@ fn definition_form(
       }
       parts += [Words(" "), braced_lines(lines)]
     },
-    Impl { type_parameters, trait_: implemented, target, models, laws, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, methods, .. } => {
       mut next := start
       for type_parameter in type_parameters {
         next += size(TypeParameterNode(type_parameter))
@@ -525,17 +523,17 @@ fn definition_form(
       ]
       head := Place { ...before_block(anywhere()), in_type: true }
       match implemented {
-        Some(implemented_trait) => {
+        Some(implemented_contract) => {
           parts += [
             type_operand(
               site,
-              part: placed(written: implemented_trait, start: next),
+              part: placed(written: implemented_contract, start: next),
               place: head,
               limit: 0,
             ),
             Words(" for "),
           ]
-          next += expression_size(implemented_trait)
+          next += expression_size(implemented_contract)
         },
         None => (),
       }
@@ -597,7 +595,7 @@ fn definition_form(
       inner: Container = if implemented == None {
         InOwnImpl
       } else {
-        InTraitImpl
+        InContractImpl
       }
       for method in methods {
         mut lines.push(
@@ -758,7 +756,7 @@ fn definition_form(
 }
 
 /// `[T: A + B = D, N: s64]`; the first `skipped` are not written (a
-/// trait's `Self`).
+/// contract's `Self`).
 fn type_parameters_form(
   site: Site,
   type_parameters: []TypeParameter,
@@ -1011,26 +1009,26 @@ fn on_one_line(_document: Document) -> Document {
 }
 
 /// A function's contracts, each on a line of its own after the signature.
-fn contracts_form(site: Site, contracts: []Contract, start: Int) -> Document {
+fn contracts_form(site: Site, contracts: []Clause, start: Int) -> Document {
   mut lines: []Document = []
   mut next := start
-  for contract in contracts {
-    lines += [Forced, contract_form(site, contract, start: next)]
-    next += size(ContractNode(contract))
+  for clause in contracts {
+    lines += [Forced, clause_form(site, clause, start: next)]
+    next += size(ClauseNode(clause))
   }
   Nested(Sequence(lines))
 }
 
 /// One contract: `requires e`, `ensures e`, `decreases a, b`, after
 /// `assumed` when it is.
-fn contract_form(site: Site, contract: Contract, start: Int) -> Document {
+fn clause_form(site: Site, clause: Clause, start: Int) -> Document {
   head := before_block(Place { ...anywhere(), chained: false })
-  prefix := if contract.assumed_ {
+  prefix := if clause.assumed_ {
     "assumed "
   } else {
     ""
   }
-  match contract.form {
+  match clause.form {
     Requires { condition } => Sequence(
       [
         Words(prefix + "requires "),
@@ -1075,19 +1073,19 @@ fn body_start(starts: []Int, ordinal: Int) -> Int {
   starts.get(ordinal) or 0
 }
 
-/// The traits derived for a type definition, in the order of their impls.
+/// The contracts derived for a type definition, in the order of their impls.
 fn derived_for(site: Site, id: Id) -> []String {
-  mut traits: []String = []
+  mut contracts: []String = []
   for definition in site.module.module.definitions {
     match definition.form {
-      Impl { derived, target, trait_: implemented, .. } => if derived != None
+      Impl { derived, target, contract_: implemented, .. } => if derived != None
         && target_definition(module: site.module.module, target) == Some(id) {
         match implemented {
-          Some(implemented_trait) => mut traits.push(
+          Some(implemented_contract) => mut contracts.push(
             render(
               document: type_document(
                 site,
-                part: placed(written: implemented_trait, start: 0),
+                part: placed(written: implemented_contract, start: 0),
                 place: anywhere(),
               ),
               width: 1000000,
@@ -1100,7 +1098,7 @@ fn derived_for(site: Site, id: Id) -> []String {
       _ => (),
     }
   }
-  traits
+  contracts
 }
 
 /// The imported names a module's text never writes after its imports. A

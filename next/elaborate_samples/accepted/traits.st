@@ -1,8 +1,8 @@
-//! Traits, impls, own methods and operators on a program's types.
+//! Contracts, impls, own methods and operators on a program's types.
 
 pub type Money = { pub cents: Int }
 
-trait Priced {
+contract Priced {
   fn price(self) -> Money
   fn doubled(self) -> Money {
     self.price() + self.price()
@@ -29,7 +29,7 @@ impl Money {
     self.cents == 0
   }
   fn raise(mut self, amount: Int) {
-    mut self.cents += amount
+    self.cents += amount
   }
 }
 
