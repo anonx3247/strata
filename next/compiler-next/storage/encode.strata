@@ -155,17 +155,17 @@ pub fn encode_buffer(
   }
   plan := Plan { stored, table, law_: used, module_positions, hashes }
   write_header(mut writer, plan, sizes: [])
-  mut writer.out = []
+  writer.out = []
   interface_sizes := write_interfaces(mut writer, definitions, types)
   interfaces := writer.out
-  mut writer.out = []
+  writer.out = []
   body_sizes := write_bodies(mut writer, definitions, types)
   of_bodies := writer.out
-  mut writer.out = []
+  writer.out = []
   first_of_texts := writer.constants.len()
   text_sizes := write_texts(mut writer, texts)
   of_texts := writer.out
-  mut writer.out = []
+  writer.out = []
   mut sizes: []Sizes = []
   mut place := 0
   while place < interface_sizes.len()
@@ -183,7 +183,7 @@ pub fn encode_buffer(
   }
   write_header(mut writer, plan, sizes)
   header := writer.out
-  mut writer.out = []
+  writer.out = []
   match writer.problem {
     Some(message) => return EncodeError { message },
     None => (),
@@ -410,7 +410,7 @@ fn write_interfaces(
     } else {
       []
     }
-    mut writer.local_types = positions_of(own_types)
+    writer.local_types = positions_of(own_types)
     put(mut writer, value: own_types.len())
     for stored in own_types {
       write_type_entry(mut writer, stored)
@@ -444,7 +444,7 @@ fn write_bodies(
       of_interface = types.locals[place].interface
       of_bodies = types.locals[place].bodies
     }
-    mut writer.local_types = positions_of(of_interface + of_bodies)
+    writer.local_types = positions_of(of_interface + of_bodies)
     put(mut writer, value: of_bodies.len())
     for stored in of_bodies {
       write_type_entry(mut writer, stored)

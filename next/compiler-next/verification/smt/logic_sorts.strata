@@ -225,7 +225,7 @@ fn declare_shape(mut logic: Logic, name: String, shape: Expression) -> Sort {
       mut declared.push(datatype)
     }
   }
-  mut logic.terms.datatypes = declared
+  logic.terms.datatypes = declared
   DatatypeSort { name }
 }
 

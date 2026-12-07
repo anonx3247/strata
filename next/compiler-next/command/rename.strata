@@ -283,7 +283,7 @@ fn with_name(module: Module, own: ModulePath, key: Key, new: String) -> Module {
     return module
   }
   mut names := module.names
-  mut names[key.id] = new
+  names[key.id] = new
   Module { ...module, names }
 }
 

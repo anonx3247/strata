@@ -211,7 +211,7 @@ pub fn put(mut writer: Writer, value: Int) {
 /// Records the first thing that can't be written.
 pub fn fail(mut writer: Writer, message: String) {
   if writer.problem is None {
-    mut writer.problem = Some(message)
+    writer.problem = Some(message)
   }
 }
 
