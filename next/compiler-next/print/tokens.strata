@@ -241,25 +241,25 @@ fn render_character(code: Int, escape_braces: Bool) -> String {
     return "\\\""
   }
   if code == 92 {
-    return "\\\\"
+    return r"\\"
   }
   if code == 10 {
-    return "\\n"
+    return r"\n"
   }
   if code == 9 {
-    return "\\t"
+    return r"\t"
   }
   if code == 13 {
-    return "\\r"
+    return r"\r"
   }
   if code == 0 {
-    return "\\0"
+    return r"\0"
   }
   if is_control(code) || code == 65279 {
-    return "\\u" + character_text(123) + hexadecimal(code) + character_text(125)
+    return r"\u" + character_text(123) + hexadecimal(code) + character_text(125)
   }
   if escape_braces && (code == 123 || code == 125) {
-    return "\\" + character_text(code)
+    return r"\" + character_text(code)
   }
   character_text(code)
 }
@@ -618,7 +618,7 @@ test a_strings_value_survives_rendering {
     "{braces}",
     "\u{feff}",
     "",
-    "\\n",
+    r"\n",
   ]
   for value in values {
     assert string_value(render_string(value)) == Some(value)

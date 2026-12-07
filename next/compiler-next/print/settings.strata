@@ -90,7 +90,6 @@ pub type Settings = {
   pub short_list: Bool, // `[]T` for `List[T]`
   pub short_result: Bool, // `A ! E` for `Result[A, E]`
   pub types: Bool, // every expression's type written, as `(e: T)`
-  pub raw_strings: Bool, // a string written raw where it can be and holds a backslash
   pub core: Bool, // every sugar written as its core form
   pub conflict_blocks: Bool, // a conflict written as `?conflict { … }` rather than between markers
   pub indentation: Int where it >= 0,
@@ -126,7 +125,6 @@ pub fn default_settings() -> Settings where !it.core
     short_list: true,
     short_result: true,
     types: false,
-    raw_strings: false,
     core: false,
     conflict_blocks: false,
     indentation: 2,

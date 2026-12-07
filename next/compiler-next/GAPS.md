@@ -94,7 +94,7 @@ Built: `mut` belonging to the variable, the marks, overlapping `mut` arguments r
 Open:
 
 17. (built) `Display` of a `List`, a `Dict` or a `Set` is its `Debug`: the literal, its items shown by their `Debug` (`["a"]`, `Dict { "a": 3 }`). The spec says nothing of a collection's `Display`.
-18. **A comprehension over anything but a list**: `[n * n for n in 0..4]`, over a `Set` and over a `Dict` are refused ("`Range[_]` has no method `map`"): the comprehension is stored as a call of the list's `map`.
+18. (built) A comprehension goes over a `Set`, a `Dict`, a `Range` and a `RangeInclusive` too: core's `Gathered[T]: Iterable[T]` gives them `map`, `filter` and `flat_map`, written once over `for item in self`. A type of a program gets them with `impl Gathered[T] for …`. Each gives a list at once: nothing is lazy.
 19. (answered by the spec) `for c in text` over a `String` is refused: SPEC.md 12.5 reads a text through its parts, and the message names `s.bytes()`, `s.code_points()` and `s.graphemes()`.
 20. **`dbg`** checks and is left out of every build; `run --debug` is no flag.
 21. **`len` on a trait of finite collections**, `FiniteIterator` as that trait and `Iterator` both, and `xs.iter()` giving one (the user's decision of 2026-12-03): `len` is each collection's own method.
@@ -144,6 +144,20 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - A binding written with a type that inference would give anyway still loses it (`pattern: Int? = if …` becomes `pattern := if …`); the tree is the same.
 - Other forms whose type only an annotation settles (a literal of a type that is not the default, an empty list) are not covered by this rule: none was seen to lose its meaning, and none is tested.
 - The contracts of `print_expressions.operand` and the law `looser_operand_is_parenthesized` are not proven: `verify` gives `unknown: not encoded` for them (a `mut` argument after a call, forms the encoder does not read: `value`, `matches`; a parameter with refined parts), here and before this change. The premise added for the kept annotation is checked only when the tests run.
+
+# L4: layout, to build
+
+- **A general niche rule in `wrapper_of`** (`lower.strata`). A sum's member that wraps a value is held as the value itself whenever the payload's type has a word it can never be, and that word stands for the other member: an odd word, a pointer, a value out of a refinement's range. Built so far: a machine integer of at most 32 bits, held in the member's word beside the tag. Not built: a pointer payload held as the pointer (the shared `strata$tag` would have to know the static type, since it would read the payload's own tag), and refined integers. Exceptions: payloads that use every bit pattern (`s64`, `u64`, `Int`), and nested options, which need two different `None`s.
+- **A refined integer held in the smallest width its range needs.** `Int where 0 <= it < 10` as a `u8`, or as 4 bits in a `Packed` record or an array. `a + b` on refined values gives an `Int`. Where a refined result is expected, the operation is refused unless the bound is proven: nothing is refined back for free. Narrow arithmetic applies only where the result's range is known from proven bounds (an interval for each expression); anywhere else it is ordinary `Int` arithmetic. The type's out-of-range values give an option over it a niche for free.
+- A `distinct` type that wraps a narrow integer is still a block: its word is reached as a field's place (`field_place`) in the reads, writes and `mut` paths.
+
+# L7: backend passes, to build
+
+Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M blocks, 366 MB allocated.
+
+- **Inlining of small core routines.** 5.35M of the 5.88M `Some` values built come from `List.get` (`core:collections.get`): 4.09M at `u32`, 0.68M at `u8`, 0.58M at `Int`. Inlined into a caller that tests the result at once (`xs.get(i) or d`, `match xs.get(i)`), the `Option` is a bounds test and a branch and is never built. The layout above removes the allocation for `u32` and `u8`; `Int` (0.58M), `String` (0.24M) and other pointers (0.28M) still allocate.
+- **`collections.copied`** is the largest allocator by bytes: 49 MB at `u8` and 39 MB at `Int` (88 MB of 366 MB), then 15 MB at `u32`.
+- The runtime's big-`Int` results (`add_numbers`, `int_of_wide`) are 1.3M blocks.
 
 # Coarser than the spec
 
