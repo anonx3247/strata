@@ -81,6 +81,156 @@ type Search = {
   note: String?,
 }
 
+/// A method of an impl: the function, its parameters' keys in order, and the trait's method it is written as.
+type Method = { function: Key, parameters: []Key, written_as: Key? }
+
+/// The methods candidates are built from: each impl method by its target type and name, and every name.
+type Operators = {
+  methods: Dict[Key, Dict[String, Method]],
+  names: Dict[Key, String],
+}
+
+/// The methods of every impl of a program, by target type and name.
+fn operators_of(program: []Package) -> Operators {
+  names := names_world(program)
+  mut traits: Dict[Key, Dict[String, Key]] = Dict {}
+  for package in program {
+    for member in package.modules {
+      for definition in member.module.definitions {
+        match definition.form {
+          Trait { methods, .. } => {
+            mut named: Dict[String, Key] = Dict {}
+            for method in methods {
+              mut named.insert(
+                key: member.module.names.get(method.id) or "",
+                value: Key { module: member.path, id: method.id },
+              )
+            }
+            mut traits.insert(
+              key: Key { module: member.path, id: definition.id },
+              value: named,
+            )
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  mut methods: Dict[Key, Dict[String, Method]] = Dict {}
+  for package in program {
+    for member in package.modules {
+      for definition in member.module.definitions {
+        match definition.form {
+          Impl { trait_, target, methods: own, .. } => {
+            target_key := match target.form {
+              Global { key } => key,
+              _ => continue,
+            }
+            trait_methods: Dict[String, Key] = match trait_ {
+              Some(written) => match written.form {
+                Global { key } => traits.get(key) or { Dict {} },
+                _ => Dict {},
+              },
+              None => Dict {},
+            }
+            mut found: Dict[String, Method] = methods.get(target_key) or {
+              Dict {}
+            }
+            for method in own {
+              name := member.module.names.get(method.id) or ""
+              match method.form {
+                Function { parameters, .. } => if !found.contains(name) {
+                  mut keys: []Key = []
+                  for parameter in parameters {
+                    match parameter.id {
+                      Some(id) => mut keys.push(
+                        Key { module: member.path, id },
+                      ),
+                      None => (),
+                    }
+                  }
+                  mut found.insert(
+                    key: name,
+                    value: Method {
+                      function: Key { module: member.path, id: method.id },
+                      parameters: keys,
+                      written_as: trait_methods.get(name),
+                    },
+                  )
+                },
+                _ => (),
+              }
+            }
+            mut methods.insert(key: target_key, value: found)
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  Operators { methods, names }
+}
+
+/// A call of the method of that name of the left operand's type on two operands, of the given type; None when the type has no such method.
+fn operation(
+  operators: Operators,
+  name: String,
+  left, right: Expression,
+  result: Expression?,
+) -> Expression? {
+  operand_type := left.type_?
+  type_key := match operand_type.form {
+    Global { key } => key,
+    _ => return None,
+  }
+  method := operators.methods.get(type_key)?.get(name)?
+  first := method.parameters.get(0)?
+  second := method.parameters.get(1)?
+  Expression {
+    type_: result,
+    form: Call {
+      target: Static {
+        definition: method.function,
+        written_as: method.written_as,
+      },
+      arguments: [
+        Argument { parameter: first, value: left },
+        Argument { parameter: second, value: right },
+      ],
+    },
+  }
+}
+
+/// An integer literal of an operand's type.
+fn number_like(operand: Expression, number: Int) -> Expression {
+  Expression { type_: operand.type_, form: Integer { value: Small(number) } }
+}
+
+/// The name of a call's method, as its operator is written or else its own.
+fn method_name(operators: Operators, call: Expression) -> String {
+  match call.form {
+    Call { target, .. } => match target {
+      Static { definition, written_as } => operators.names.get(
+        written_as or definition,
+      ) or "",
+      _ => "",
+    },
+    _ => "",
+  }
+}
+
+/// The two operands of a call.
+fn operands_of(_call: Expression) -> (Expression, Expression)? {
+  match _call.form {
+    Call { arguments, .. } => {
+      first := arguments.get(0)?
+      second := arguments.get(1)?
+      (first.value, second.value)
+    },
+    _ => None,
+  }
+}
+
 fn add_candidate(mut found: []Expression, candidate: Expression?) {
   match candidate {
     Some(made) => if !found.contains(made) && found.len() < 16 {
@@ -211,6 +361,236 @@ fn assigned_in(node: Node, mut found: []Expression) {
   }
 }
 
+/// What the binder at an index is bound to by its `mut name := value`, when the value is a few nodes at most.
+fn bound_value(ordered: []Node, binder: Int) -> Expression? {
+  for index in 0..ordered.len() {
+    match ordered[index] {
+      StatementNode(statement) => match statement {
+        Bind { pattern, value } => {
+          start := index - size(ordered[index]) + 1
+          own := start + size(PatternNode(pattern)) - 1
+          if own == binder && size(ExpressionNode(value)) <= 3 {
+            return value
+          }
+        },
+        _ => (),
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
+/// The candidates of a loop: from its condition, then for each variable its body assigns.
+fn loop_candidates(
+  operators: Operators,
+  ordered: []Node,
+  statement: Statement,
+) -> []Expression {
+  mut found: []Expression = []
+  (condition, body) := match statement {
+    While { condition, body, .. } => (condition, body),
+    _ => return found,
+  }
+  if condition.form is Global {
+    return found
+  }
+  truth := condition.type_
+  condition_candidates(operators, condition, mut found)
+  mut variables: []Expression = []
+  assigned_in(node: ExpressionNode(body), found: mut variables)
+  for variable in variables {
+    add_candidate(
+      mut found,
+      candidate: operation(
+        operators,
+        name: "ge",
+        left: variable,
+        right: number_like(operand: variable, number: 0),
+        result: truth,
+      ),
+    )
+    binder := match variable.form {
+      Local { binder } => binder,
+      _ => continue,
+    }
+    match bound_value(ordered, binder) {
+      Some(bound) => if bound.form != (Integer { value: Small(0) }) {
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "ge",
+            left: variable,
+            right: bound,
+            result: truth,
+          ),
+        )
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "le",
+            left: variable,
+            right: bound,
+            result: truth,
+          ),
+        )
+      },
+      None => (),
+    }
+  }
+  for name in variables.take(3) {
+    for other in variables.take(3) {
+      if name.form != other.form && name.type_ == other.type_ {
+        add_candidate(
+          mut found,
+          candidate: operation(
+            operators,
+            name: "le",
+            left: name,
+            right: other,
+            result: truth,
+          ),
+        )
+      }
+    }
+  }
+  found
+}
+
+/// The `while` statements under a node whose first node is `start`, in the order `invariant_nodes` gives, each with where it starts.
+fn loops_under(node: Node, start: Int, mut found: []Loop) {
+  match node {
+    StatementNode(statement) => match statement {
+      While { .. } => mut found.push(Loop { start, statement, candidates: [] }),
+      _ => (),
+    },
+    _ => (),
+  }
+  mut next := start
+  for child in children(node) {
+    loops_under(node: child, start: next, mut found)
+    next += size(child)
+  }
+}
+
+/// The loops of a top-level definition's functions, each with its candidates.
+fn loops_of(
+  operators: Operators,
+  functions: []Placed,
+  top: Definition,
+) -> []Loop {
+  ordered := nodes(top)
+  mut found: []Loop = []
+  for placed in functions {
+    match placed.function.form {
+      Function { body, .. } => match body {
+        Some(code) => loops_under(
+          node: ExpressionNode(code),
+          start: body_start(placed),
+          mut found,
+        ),
+        None => (),
+      },
+      _ => (),
+    }
+  }
+  [Loop {
+    ...each,
+    candidates: loop_candidates(operators, ordered, statement: each.statement),
+  } for each in found]
+}
+
+/// A node index within the range of node indices.
+fn node_index(_index: Int) -> Int where it >= 0 && it < 4294967296 {
+  if _index < 0 || _index >= 4294967296 {
+    0
+  } else {
+    _index
+  }
+}
+
+/// A node with each binder index at or past `from` moved by `shift`.
+fn shifted(node: Node, from, shift: Int) -> Node {
+  moved := map_children(
+    node,
+    change: child -> shifted(node: child, from, shift),
+  )
+  match moved {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => if binder >= from {
+        ExpressionNode(
+          Expression {
+            type_: expression.type_,
+            form: Local { binder: node_index(binder + shift) },
+          },
+        )
+      } else {
+        moved
+      },
+      Call { target, arguments } => match target {
+        Bound { type_parameter, method } => if type_parameter >= from {
+          ExpressionNode(
+            Expression {
+              type_: expression.type_,
+              form: Call {
+                target: Bound {
+                  type_parameter: node_index(type_parameter + shift),
+                  method,
+                },
+                arguments,
+              },
+            },
+          )
+        } else {
+          moved
+        },
+        _ => moved,
+      },
+      _ => moved,
+    },
+    _ => moved,
+  }
+}
+
+/// A table by node with the nodes of one definition at or past `from` moved by `shift`.
+fn shifted_keys[T](
+  table: Dict[NodeKey, T],
+  definition, from, shift: Int,
+) -> Dict[NodeKey, T] {
+  mut kept: Dict[NodeKey, T] = Dict {}
+  for key in table.keys() {
+    value := table.get(key) or continue
+    if key.definition == definition && key.node >= from {
+      mut kept.insert(
+        key: NodeKey {
+          definition: key.definition,
+          node: node_index(key.node + shift),
+        },
+        value,
+      )
+    } else {
+      mut kept.insert(key, value)
+    }
+  }
+  kept
+}
+
+/// A node with the statement replaced.
+fn replaced(node: Node, before_change, after_change: Statement) -> Node {
+  match node {
+    StatementNode(statement) => if statement == before_change {
+      return StatementNode(after_change)
+    },
+    _ => (),
+  }
+  map_children(
+    node,
+    change: child -> replaced(node: child, before_change, after_change),
+  )
+}
+
 /// A module whose definition `top` has each loop's chosen clauses added after its own, the loops taken from the last; None when a loop is not found once.
 fn with_clauses(
   module: Module,
@@ -292,6 +672,28 @@ fn with_clauses(
     each
   } for each in current.definitions]
   (Module { ...current, definitions }, definition)
+}
+
+/// The number of nodes of expressions together.
+fn sizes(_expressions: []Expression) -> Int {
+  mut total := 0
+  for each in _expressions {
+    total += size(ExpressionNode(each))
+  }
+  total
+}
+
+/// An expression of a definition as the printer writes it on one line.
+fn shown(site: Site, value: Expression) -> String {
+  render(
+    document: expressions.expression(
+      site,
+      part: PrintPlaced { written: value, start: 0 },
+      place: expressions.anywhere(),
+    ),
+    width: 1000000,
+    indentation: site.settings.indentation,
+  )
 }
 
 /// The nodes of each loop's `invariant` clauses under a node whose first node is `start`, the loops in the order written.
@@ -744,6 +1146,14 @@ pub fn command(
   exit
 }
 
+/// A loop's condition as the printer writes it.
+fn loop_condition(site: Site, statement: Statement) -> String {
+  match statement {
+    While { condition, .. } => shown(site, value: condition),
+    _ => "",
+  }
+}
+
 /// The functions among these whose body holds a `while` or a `loop`.
 fn looping(_functions: []Placed) -> []Placed {
   mut found: []Placed = []
@@ -765,414 +1175,4 @@ fn looping(_functions: []Placed) -> []Placed {
     }
   }
   found
-}
-
-/// A method of an impl: the function, its parameters' keys in order, and the trait's method it is written as.
-type Method = { function: Key, parameters: []Key, written_as: Key? }
-
-/// The methods candidates are built from: each impl method by its target type and name, and every name.
-type Operators = {
-  methods: Dict[Key, Dict[String, Method]],
-  names: Dict[Key, String],
-}
-
-/// The methods of every impl of a program, by target type and name.
-fn operators_of(program: []Package) -> Operators {
-  names := names_world(program)
-  mut traits: Dict[Key, Dict[String, Key]] = Dict {}
-  for package in program {
-    for member in package.modules {
-      for definition in member.module.definitions {
-        match definition.form {
-          Trait { methods, .. } => {
-            mut named: Dict[String, Key] = Dict {}
-            for method in methods {
-              mut named.insert(
-                key: member.module.names.get(method.id) or "",
-                value: Key { module: member.path, id: method.id },
-              )
-            }
-            mut traits.insert(
-              key: Key { module: member.path, id: definition.id },
-              value: named,
-            )
-          },
-          _ => (),
-        }
-      }
-    }
-  }
-  mut methods: Dict[Key, Dict[String, Method]] = Dict {}
-  for package in program {
-    for member in package.modules {
-      for definition in member.module.definitions {
-        match definition.form {
-          Impl { trait_, target, methods: own, .. } => {
-            target_key := match target.form {
-              Global { key } => key,
-              _ => continue,
-            }
-            trait_methods: Dict[String, Key] = match trait_ {
-              Some(written) => match written.form {
-                Global { key } => traits.get(key) or { Dict {} },
-                _ => Dict {},
-              },
-              None => Dict {},
-            }
-            mut found: Dict[String, Method] = methods.get(target_key) or {
-              Dict {}
-            }
-            for method in own {
-              name := member.module.names.get(method.id) or ""
-              match method.form {
-                Function { parameters, .. } => if !found.contains(name) {
-                  mut keys: []Key = []
-                  for parameter in parameters {
-                    match parameter.id {
-                      Some(id) => mut keys.push(
-                        Key { module: member.path, id },
-                      ),
-                      None => (),
-                    }
-                  }
-                  mut found.insert(
-                    key: name,
-                    value: Method {
-                      function: Key { module: member.path, id: method.id },
-                      parameters: keys,
-                      written_as: trait_methods.get(name),
-                    },
-                  )
-                },
-                _ => (),
-              }
-            }
-            mut methods.insert(key: target_key, value: found)
-          },
-          _ => (),
-        }
-      }
-    }
-  }
-  Operators { methods, names }
-}
-
-/// A call of the method of that name of the left operand's type on two operands, of the given type; None when the type has no such method.
-fn operation(
-  operators: Operators,
-  name: String,
-  left, right: Expression,
-  result: Expression?,
-) -> Expression? {
-  operand_type := left.type_?
-  type_key := match operand_type.form {
-    Global { key } => key,
-    _ => return None,
-  }
-  method := operators.methods.get(type_key)?.get(name)?
-  first := method.parameters.get(0)?
-  second := method.parameters.get(1)?
-  Expression {
-    type_: result,
-    form: Call {
-      target: Static {
-        definition: method.function,
-        written_as: method.written_as,
-      },
-      arguments: [
-        Argument { parameter: first, value: left },
-        Argument { parameter: second, value: right },
-      ],
-    },
-  }
-}
-
-/// An integer literal of an operand's type.
-fn number_like(operand: Expression, number: Int) -> Expression {
-  Expression { type_: operand.type_, form: Integer { value: Small(number) } }
-}
-
-/// The name of a call's method, as its operator is written or else its own.
-fn method_name(operators: Operators, call: Expression) -> String {
-  match call.form {
-    Call { target, .. } => match target {
-      Static { definition, written_as } => operators.names.get(
-        written_as or definition,
-      ) or "",
-      _ => "",
-    },
-    _ => "",
-  }
-}
-
-/// The two operands of a call.
-fn operands_of(_call: Expression) -> (Expression, Expression)? {
-  match _call.form {
-    Call { arguments, .. } => {
-      first := arguments.get(0)?
-      second := arguments.get(1)?
-      (first.value, second.value)
-    },
-    _ => None,
-  }
-}
-
-/// What the binder at an index is bound to by its `mut name := value`, when the value is a few nodes at most.
-fn bound_value(ordered: []Node, binder: Int) -> Expression? {
-  for index in 0..ordered.len() {
-    match ordered[index] {
-      StatementNode(statement) => match statement {
-        Bind { pattern, value } => {
-          start := index - size(ordered[index]) + 1
-          own := start + size(PatternNode(pattern)) - 1
-          if own == binder && size(ExpressionNode(value)) <= 3 {
-            return value
-          }
-        },
-        _ => (),
-      },
-      _ => (),
-    }
-  }
-  None
-}
-
-/// The candidates of a loop: from its condition, then for each variable its body assigns.
-fn loop_candidates(
-  operators: Operators,
-  ordered: []Node,
-  statement: Statement,
-) -> []Expression {
-  mut found: []Expression = []
-  (condition, body) := match statement {
-    While { condition, body, .. } => (condition, body),
-    _ => return found,
-  }
-  if condition.form is Global {
-    return found
-  }
-  truth := condition.type_
-  condition_candidates(operators, condition, mut found)
-  mut variables: []Expression = []
-  assigned_in(node: ExpressionNode(body), found: mut variables)
-  for variable in variables {
-    add_candidate(
-      mut found,
-      candidate: operation(
-        operators,
-        name: "ge",
-        left: variable,
-        right: number_like(operand: variable, number: 0),
-        result: truth,
-      ),
-    )
-    binder := match variable.form {
-      Local { binder } => binder,
-      _ => continue,
-    }
-    match bound_value(ordered, binder) {
-      Some(bound) => if bound.form != (Integer { value: Small(0) }) {
-        add_candidate(
-          mut found,
-          candidate: operation(
-            operators,
-            name: "ge",
-            left: variable,
-            right: bound,
-            result: truth,
-          ),
-        )
-        add_candidate(
-          mut found,
-          candidate: operation(
-            operators,
-            name: "le",
-            left: variable,
-            right: bound,
-            result: truth,
-          ),
-        )
-      },
-      None => (),
-    }
-  }
-  for name in variables.take(3) {
-    for other in variables.take(3) {
-      if name.form != other.form && name.type_ == other.type_ {
-        add_candidate(
-          mut found,
-          candidate: operation(
-            operators,
-            name: "le",
-            left: name,
-            right: other,
-            result: truth,
-          ),
-        )
-      }
-    }
-  }
-  found
-}
-
-/// The `while` statements under a node whose first node is `start`, in the order `invariant_nodes` gives, each with where it starts.
-fn loops_under(node: Node, start: Int, mut found: []Loop) {
-  match node {
-    StatementNode(statement) => match statement {
-      While { .. } => mut found.push(Loop { start, statement, candidates: [] }),
-      _ => (),
-    },
-    _ => (),
-  }
-  mut next := start
-  for child in children(node) {
-    loops_under(node: child, start: next, mut found)
-    next += size(child)
-  }
-}
-
-/// The loops of a top-level definition's functions, each with its candidates.
-fn loops_of(
-  operators: Operators,
-  functions: []Placed,
-  top: Definition,
-) -> []Loop {
-  ordered := nodes(top)
-  mut found: []Loop = []
-  for placed in functions {
-    match placed.function.form {
-      Function { body, .. } => match body {
-        Some(code) => loops_under(
-          node: ExpressionNode(code),
-          start: body_start(placed),
-          mut found,
-        ),
-        None => (),
-      },
-      _ => (),
-    }
-  }
-  [Loop {
-    ...each,
-    candidates: loop_candidates(operators, ordered, statement: each.statement),
-  } for each in found]
-}
-
-/// A node index within the range of node indices.
-fn node_index(_index: Int) -> Int where it >= 0 && it < 4294967296 {
-  if _index < 0 || _index >= 4294967296 {
-    0
-  } else {
-    _index
-  }
-}
-
-/// A node with each binder index at or past `from` moved by `shift`.
-fn shifted(node: Node, from, shift: Int) -> Node {
-  moved := map_children(
-    node,
-    change: child -> shifted(node: child, from, shift),
-  )
-  match moved {
-    ExpressionNode(expression) => match expression.form {
-      Local { binder } => if binder >= from {
-        ExpressionNode(
-          Expression {
-            type_: expression.type_,
-            form: Local { binder: node_index(binder + shift) },
-          },
-        )
-      } else {
-        moved
-      },
-      Call { target, arguments } => match target {
-        Bound { type_parameter, method } => if type_parameter >= from {
-          ExpressionNode(
-            Expression {
-              type_: expression.type_,
-              form: Call {
-                target: Bound {
-                  type_parameter: node_index(type_parameter + shift),
-                  method,
-                },
-                arguments,
-              },
-            },
-          )
-        } else {
-          moved
-        },
-        _ => moved,
-      },
-      _ => moved,
-    },
-    _ => moved,
-  }
-}
-
-/// A table by node with the nodes of one definition at or past `from` moved by `shift`.
-fn shifted_keys[T](
-  table: Dict[NodeKey, T],
-  definition, from, shift: Int,
-) -> Dict[NodeKey, T] {
-  mut kept: Dict[NodeKey, T] = Dict {}
-  for key in table.keys() {
-    value := table.get(key) or continue
-    if key.definition == definition && key.node >= from {
-      mut kept.insert(
-        key: NodeKey {
-          definition: key.definition,
-          node: node_index(key.node + shift),
-        },
-        value,
-      )
-    } else {
-      mut kept.insert(key, value)
-    }
-  }
-  kept
-}
-
-/// A node with the statement replaced.
-fn replaced(node: Node, before_change, after_change: Statement) -> Node {
-  match node {
-    StatementNode(statement) => if statement == before_change {
-      return StatementNode(after_change)
-    },
-    _ => (),
-  }
-  map_children(
-    node,
-    change: child -> replaced(node: child, before_change, after_change),
-  )
-}
-
-/// The number of nodes of expressions together.
-fn sizes(_expressions: []Expression) -> Int {
-  mut total := 0
-  for each in _expressions {
-    total += size(ExpressionNode(each))
-  }
-  total
-}
-
-/// An expression of a definition as the printer writes it on one line.
-fn shown(site: Site, value: Expression) -> String {
-  render(
-    document: expressions.expression(
-      site,
-      part: PrintPlaced { written: value, start: 0 },
-      place: expressions.anywhere(),
-    ),
-    width: 1000000,
-    indentation: site.settings.indentation,
-  )
-}
-
-/// A loop's condition as the printer writes it.
-fn loop_condition(site: Site, statement: Statement) -> String {
-  match statement {
-    While { condition, .. } => shown(site, value: condition),
-    _ => "",
-  }
 }
