@@ -2476,13 +2476,13 @@ scope {
     },
   )
   spawn server.run()
-  counter.send(Add(3))
+  counter.send(Add(3)) except {}
   total := counter.ask(Get) or 0
   counter.close()
 }
 ```
 
-`server.run()` loops over the requests and ends when every copy of the handle is closed, giving back the final state. `counter.ask(Get)` passes the constructor `Get` as a function, `(Reply[s64]) -> Request` (section 6.4).
+`server.run()` loops over the requests and ends when every copy of the handle is closed, giving back the final state. The handle's `send` gives `Result[(), NoReceiver]`, as a sender's does: `Err(NoReceiver)` once the server has ended. `ask` gives `Option[T]`: `None` once the server has ended, or when it drops the `Reply` unanswered. `counter.ask(Get)` passes the constructor `Get` as a function, `(Reply[s64]) -> Request` (section 6.4).
 
 ### 9.7 Scheduling and deadlocks
 
