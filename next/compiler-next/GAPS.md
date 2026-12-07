@@ -4,7 +4,7 @@
 
 Left from the lab's modules when the `.st` files became the source: the laws' `decreases` clauses (a law has none in SPEC.md 2.3), and the lab proofs of the laws the lab's prover had proven (the laws are stated here, with their proof holes; `verify` is not built yet).
 
-Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters and `mock T` are do-nothing values; a do-nothing method gives `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""` or a record of zeros. Not built: `with Ghost`, `with Generated`, and the concrete capabilities the runtime is to give tests (`Files` with a temporary folder): a test's `Files` is a mock too.
+Mocks (SPEC.md 6.10) as the LLVM backend builds them: a test's `cap` parameters and `mock T` are do-nothing values; a do-nothing method gives `()`, `None`, `Ok(())`, the `Err` of a record of zeros, `false`, 0, `""` or a record of zeros. Not built: the concrete capabilities the runtime is to give tests (`Files` with a temporary folder): a test's `Files` is a mock too.
 
 # Open after text became the source
 
@@ -70,7 +70,7 @@ Open:
 2. **A trait value of a type without a tag** (a number, a text, a `Bool`, a tuple): a variable of such a type passes the check; a literal does not (`shown(thing: 4)`: "`Named` is expected, found `_`"), and no impl can be written for a tuple.
 4. **A parameter with a default that an impl adds** runs on the type; through a bound the backend refuses the program (`through#…<…>` is not well formed).
 7. **`Ord`** has no default for `gt` and `ge` (12.3 writes them from `lt` and `le`), and `Low < High` on two atoms of one sum finds no impl: the operands keep their members' types.
-8. **`derive`** of `Eq`, `Hash`, `Debug` and `Display` is built: it stores an impl with no methods that keeps the structural one, written back as the `derive` line. A derive of another trait (`derive Ord`, `derive Add for distinct type`) is reported as not built; derives with exceptions are not built.
+8. **`derive`** of `Eq`, `Hash`, `Debug` and `Display` is refused: they are built in for every type (SPEC.md 6.6). A derive of another trait (`derive Ord`, `derive Add for distinct type`) is reported as not built; derives with exceptions are not built.
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.
 10. (built) The underscore rule (5.6): a leading `_` is refused on a field, a variable, a function, a constant, a law, a test, a module and a package.
 
@@ -81,7 +81,7 @@ Built: `Capability`; a named record refused a capability field; a structural rec
 Open:
 
 11. (built) A do-nothing method gives an empty `List`, `Set` or `Dict`, and a tuple of its elements' zeros.
-12. **`mock T with Ghost`** and **`with Generated`**: the backend says they are not built, and a test's read of the mock's ghost state (`ledger.total`) finds no field.
+12. (removed from the language: `mock T with Ghost` and `with Generated`, IDEAS.md "Richer mocks".)
 13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
 14. (built) `view` shows a pure function as `pure fn NAME` at level 0, `pure` before its `fn` at level 1, and `"pure": true` with `--json`; the text at level 2 (what `edit` reads) leaves it out.
 15. (built) `assumed` is refused outside capability code (an impl of a capability trait for a concrete type) and externs.
@@ -177,3 +177,11 @@ What the proofs wait for, in this order:
 2. A model of `Dict` in the kernel (a world's `integers`, `flags` and `makers` are dicts; the translation takes `Dict` as a type with no definition, and `==` on it is refused).
 3. `return` inside a loop, and assignment to an element (`mut bound[i] = v`), read by the translation.
 4. The nine proofs, the three about values first (`plus_adds`, `scaled_scales`, `negated_is_negation`), then `nothing_known_agrees`, `with_fact_keeps_worlds`, `closed_keeps_worlds`, `proves_is_sound`, and `static_sound` and `refuted_has_counterexample` from those.
+
+## Integer induction in the kernel (left after the first PR)
+
+- `while … decreases` is not read as a recursion over its measure (`translate.entries_of` refuses `While`); functions that call themselves at integers are not translated either. Only laws are.
+- A generic law that calls itself at an integer is refused.
+- In a proof, `if n == 0 { … } else { law(n: n - 1) }` gives the second branch no fact (`n != 0` is not linear): write `if n <= 0`.
+- The lexer's five laws (`lex_render`, `tokens_in_order`, `strings_round_trip`, `numbers_round_trip`, `layout_drops_only_newlines`) wait for the two points above.
+- Group induction with a motive per member, and `nonlinear`/`bits` through the solver, are not started.

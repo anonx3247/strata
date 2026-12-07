@@ -2,6 +2,7 @@
 //! module files (and text where there is no module file), and built through
 //! LLVM.
 
+use syntax.program.{Report, without_place}
 use std.io.Console
 use std.fs.Files
 use std.process.Process
@@ -130,13 +131,9 @@ fn dump_mir(
   translated := match lower_program(packages: loaded.packages, left_out) {
     Ok(found) => found,
     Err(problems) => {
-      mut messages: []String = []
+      mut messages: []Report = []
       for problem in problems {
-        mut messages.push(
-          join(parts: problem.module.path, separator: ".")
-            + ": "
-            + problem.message,
-        )
+        mut messages.push(without_place(problem))
       }
       return not_built(options, messages, cap console)
     },
@@ -192,7 +189,7 @@ pub fn command(
 /// own codes are its program's (SPEC.md 14.5), else 1.
 fn not_built(
   options: Options,
-  messages: []String,
+  messages: []Report,
   cap console: Console,
 ) -> Int {
   say_problems(messages, json: options.flags.contains("--json"), cap console)

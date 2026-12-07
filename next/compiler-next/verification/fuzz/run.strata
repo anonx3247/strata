@@ -17,7 +17,7 @@ use syntax.tree.{
   Select,
   Race,
 }
-use syntax.program.{Package, PackageModule}
+use syntax.program.{Package, PackageModule, Report, Located, Unplaced}
 use print.print_definition
 use print.settings.{Settings, default_settings}
 use package.planning.{Change, plan}
@@ -225,22 +225,16 @@ fn type_texts(packages: []Package, settings: Settings) -> Dict[String, String] {
   texts
 }
 
-/// The line a refusal names in the text given, `<input>:LINE:COLUMN: …`; 0 for any other message.
-fn refused_line(_message: String) -> Int {
-  if !_message.starts_with("<input>:") {
-    return 0
+/// The line a refusal names in the text given (`<input>`); 0 for any other.
+fn refused_line(_report: Report) -> Int {
+  match _report {
+    Located { file, line, column, message, .. } => if file == "<input>" {
+      line
+    } else {
+      0
+    },
+    Unplaced { message } => 0,
   }
-  mut value := 0
-  mut at := 8
-  while at < _message.byte_len() {
-    byte := Int(_message.byte_at(at))
-    if byte < 48 || byte > 57 {
-      return value
-    }
-    value = value * 10 + byte - 48
-    at += 1
-  }
-  value
 }
 
 /// The tests of each, one after another, and the line each one's start at.
@@ -309,7 +303,7 @@ fn with_tests(
             mut refused.insert(at)
           }
         }
-        reason := messages.get(0) or ""
+        reason: String = (messages.get(0) or Unplaced { message: "" }).text()
         mut left: []Prepared = []
         mut at := 0
         for each in waiting {
@@ -469,10 +463,10 @@ pub fn fuzz(
       cap disk,
       cap process,
     ),
-    Err(problem) => Err([problem.message]),
+    Err(problem) => Err([Unplaced { message: problem.message }]),
   }
   tests := built except messages {
-    reason := messages.get(0) or ""
+    reason: String = (messages.get(0) or Unplaced { message: "" }).text()
     for each in ready {
       mut found.push(
         finding(
@@ -583,7 +577,6 @@ fn stays_inside(_name: String) -> Bool {
     || _name == "strata_frozen_value"
     || _name == "strata_frozen_end"
     || _name == "strata_hash_mix"
-    || _name == "strata_equal_words"
     || _name == "strata_panic"
     || _name == "strata_fail"
     || _name == "strata_utf8_fault"
