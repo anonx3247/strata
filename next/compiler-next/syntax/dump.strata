@@ -10,7 +10,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -46,7 +46,7 @@ use syntax.walk.{
   ArmNode,
   SelectArmNode,
   RaceArmNode,
-  ContractNode,
+  ClauseNode,
 }
 use syntax.number.nodes
 
@@ -126,7 +126,7 @@ pub fn definition_lines(
       ArmNode(_) => "Arm",
       SelectArmNode(_) => "SelectArm",
       RaceArmNode(_) => "RaceArm",
-      ContractNode(_) => "Contract",
+      ClauseNode(_) => "Contract",
     }
     named := if index >= 0 && index < 4294967296 {
       match module.local_names.get(
@@ -158,7 +158,7 @@ fn definition_text(
     } else {
       f"TypeDefinition {name}"
     },
-    Trait { .. } => f"Trait {name}",
+    Contract { .. } => f"Contract {name}",
     Impl { .. } => "Impl",
     Test { .. } => f"Test {name}",
     Conflict { .. } => "Conflict",

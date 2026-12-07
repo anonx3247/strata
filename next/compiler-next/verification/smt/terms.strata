@@ -815,7 +815,7 @@ pub fn reached(terms: Terms, roots: []TermId) -> []Bool
   }
   for root in roots {
     if has_term(terms, id: root) {
-      mut marks[root] = true
+      marks[root] = true
       ()
     }
   }
@@ -826,7 +826,7 @@ pub fn reached(terms: Terms, roots: []TermId) -> []Bool
     if marks[id] {
       for argument in arguments_of(terms, id) {
         if 0 <= argument < id {
-          mut marks[argument] = true
+          marks[argument] = true
           ()
         }
       }
@@ -846,7 +846,7 @@ fn uses(terms: Terms, roots: []TermId, marks: []Bool) -> []Int
   }
   for root in roots {
     if has_term(terms, id: root) {
-      mut counts[root] = counts[root] + 1
+      counts[root] = counts[root] + 1
       ()
     }
   }
@@ -854,7 +854,7 @@ fn uses(terms: Terms, roots: []TermId, marks: []Bool) -> []Int
     if marks[id] {
       for argument in arguments_of(terms, id) {
         if 0 <= argument < id {
-          mut counts[argument] = counts[argument] + 1
+          counts[argument] = counts[argument] + 1
           ()
         }
       }

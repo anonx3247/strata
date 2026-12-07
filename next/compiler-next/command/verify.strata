@@ -204,19 +204,19 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
       name := f"{join(parts: item.path.path, separator: ".")}.{name_of(index: walk.logic.index, key: Key { module: item.path, id: top.id })}"
       match top.form {
         Function { contracts, .. } => {
-          for contract in contracts {
-            if contract.assumed_ {
+          for clause in contracts {
+            if clause.assumed_ {
               mut lines.push(f"{name}: an assumed contract")
             }
           }
         },
         Extern { contracts, .. } => {
-          for contract in contracts {
-            match contract.form {
+          for clause in contracts {
+            match clause.form {
               Ensures { .. } => mut lines.push(
                 f"{name}: an extern's `ensures`",
               ),
-              Requires { .. } => if contract.assumed_ {
+              Requires { .. } => if clause.assumed_ {
                 mut lines.push(f"{name}: an assumed contract")
               },
               _ => (),
@@ -947,8 +947,8 @@ fn is_pure_promise(_definition: Definition) -> Bool {
         Refinement { .. } => true,
         _ => false,
       }
-      for contract in contracts {
-        match contract.form {
+      for clause in contracts {
+        match clause.form {
           Ensures { .. } => {
             promises = true
           },

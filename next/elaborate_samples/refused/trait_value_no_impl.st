@@ -1,5 +1,5 @@
 // expect: `Drawable` is expected, found `String`
-trait Drawable {
+contract Drawable {
   fn draw(self) -> String
 }
 fn shown(shape: Drawable) -> String {

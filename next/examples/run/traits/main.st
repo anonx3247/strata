@@ -1,8 +1,8 @@
-//! A trait of the program: a default method that calls another method of the trait, impls that keep it or replace it, an impl for a generic type, methods called through a bound.
+//! A contract of the program: a default method that calls another method of the contract, impls that keep it or replace it, an impl for a generic type, methods called through a bound.
 
 use std.io.Console
 
-trait Shape {
+contract Shape {
   fn area(self) -> Int
   fn describe(self, _prefix: String) -> String {
     f"{_prefix} of area {self.area()}"

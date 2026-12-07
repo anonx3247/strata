@@ -332,16 +332,16 @@ fn solver_verdicts(
 /// An obligation with facts of five origins: `r > 4` from a callee's contract `r == x * x` and a refinement `x > 2`, beside three facts it does not need. `contract` picks the callee's contract, `other` the stamp of another callee.
 fn cache_sample(
   mut terms: Terms,
-  contract: Int,
+  clause: Int,
   other: String,
 ) -> Obligation ! TermError {
   x := whole(mut terms, name: "x")!
   r := whole(mut terms, name: "r")!
   y := whole(mut terms, name: "y")!
   w := whole(mut terms, name: "w")!
-  result := if contract == 0 {
+  result := if clause == 0 {
     apply(mut terms, operator: Multiply, arguments: [x, x])!
-  } else if contract == 1 {
+  } else if clause == 1 {
     apply(mut terms, operator: Multiply, arguments: [x, x, x])!
   } else {
     apply(mut terms, operator: Multiply, arguments: [x, y])!
@@ -365,14 +365,14 @@ fn cache_sample(
   Obligation {
     definition: "sample.g",
     code_hash: stamp("1"),
-    stamp: f"000000000000000000000000000000{contract}"
+    stamp: f"000000000000000000000000000000{clause}"
       + other.slice(from: 31, to: 32),
     node: 9,
     part: 0,
     facts: [
       Fact {
         origin: CalleeContract { callee: "sample.square" },
-        stamp: stamp(f"{3 + contract}"),
+        stamp: stamp(f"{3 + clause}"),
         term: promised,
       },
       Fact {
@@ -399,13 +399,13 @@ fn cache_step(
   mut cache: ProofCache,
   label: String,
   expected: (Outcome) -> Bool,
-  contract: Int,
+  clause: Int,
   other: String,
   cap console: Console,
   cap process: Process,
 ) {
   mut store := empty_terms()
-  match cache_sample(terms: mut store, contract, other) {
+  match cache_sample(terms: mut store, clause, other) {
     Ok(obligation) => match decide(
       settings,
       terms: mut store,
@@ -458,7 +458,7 @@ fn cache_story(
         && outcome.how == ByFullQuery { fell_back: None },
       _ => false,
     },
-    contract: 0,
+    clause: 0,
     other: stamp("5"),
     cap console,
     cap process,
@@ -508,7 +508,7 @@ fn cache_story(
     mut cache,
     label: "the same code hash and stamp: the kept verdict, no solver",
     expected: outcome -> is_proven(outcome.verdict) && outcome.how == FromCache,
-    contract: 0,
+    clause: 0,
     other: stamp("5"),
     cap console,
     cap process,
@@ -520,7 +520,7 @@ fn cache_story(
     label: "a callee it did not use changed: its core and that callee's fact",
     expected: outcome -> is_proven(outcome.verdict)
       && outcome.how == ByCore { sent: 3, of: 5 },
-    contract: 0,
+    clause: 0,
     other: stamp("6"),
     cap console,
     cap process,
@@ -532,7 +532,7 @@ fn cache_story(
     label: "the callee it used changed: its core and the new contract",
     expected: outcome -> is_proven(outcome.verdict)
       && outcome.how == ByCore { sent: 2, of: 5 },
-    contract: 1,
+    clause: 1,
     other: stamp("6"),
     cap console,
     cap process,
@@ -547,7 +547,7 @@ fn cache_story(
         ByFullQuery { fell_back } => fell_back is Some(_),
         _ => false,
       },
-    contract: 2,
+    clause: 2,
     other: stamp("6"),
     cap console,
     cap process,

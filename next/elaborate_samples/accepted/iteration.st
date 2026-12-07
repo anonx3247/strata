@@ -9,7 +9,7 @@ impl Iterator[Int] for Steps {
     if self.left <= 0 {
       return None
     }
-    mut self.left -= 1
+    self.left -= 1
     self.left
   }
 }
@@ -80,13 +80,13 @@ fn hashed(shape: Shape, name: String) -> u64 {
   shape.hash() ^ name.hash()
 }
 
-/// A mock of a trait does nothing.
+/// A mock of a contract does nothing.
 test mocked {
   mut steps := mock Iterator[Int]
   assert mut steps.next() == None
 }
 
-trait Sink {
+contract Sink {
   fn put(mut self, _item: Int)
   fn count(self) -> Int
   fn last(self) -> Option[Int]
@@ -101,8 +101,8 @@ test zeros {
   assert sink.last() == None
 }
 
-/// A trait above `Iterable` goes through its own values: the item type is the one the trait writes for the trait above it.
-trait Summed[T]: Iterable[T] {
+/// A contract above `Iterable` goes through its own values: the item type is the one the contract writes for the contract above it.
+contract Summed[T]: Iterable[T] {
   fn count_where(self, _keep: (T) -> Bool) -> Int {
     mut count := 0
     for item in self {

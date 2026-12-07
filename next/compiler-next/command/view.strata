@@ -12,7 +12,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -194,7 +194,7 @@ pub fn kind_of(_definition: Definition) -> String {
     Function { .. } => "fn",
     Extern { .. } => "extern",
     TypeDefinition { .. } => "type",
-    Trait { .. } => "trait",
+    Contract { .. } => "contract",
     Impl { .. } => "impl",
     Test { .. } => "test",
     Conflict { .. } => "conflict",
@@ -204,7 +204,7 @@ pub fn kind_of(_definition: Definition) -> String {
 }
 
 /// A definition with each body left out: a function's, a law's proof, the
-/// bodies of a trait's and an impl's methods.
+/// bodies of a contract's and an impl's methods.
 pub fn interface_of(_definition: Definition) -> Definition {
   form := match _definition.form {
     Function { type_parameters, parameters, result, contracts, .. } => Function {
@@ -221,22 +221,22 @@ pub fn interface_of(_definition: Definition) -> Definition {
       holds_: held,
       proof: None,
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => Trait {
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => Contract {
       type_parameters,
-      supertraits,
+      supercontracts,
       models,
       contracts,
       laws: interfaces_of(laws),
       methods: interfaces_of(methods),
     },
-    Impl { type_parameters, trait_: implemented, target, models, laws, derived, methods } => {
+    Impl { type_parameters, contract_: implemented, target, models, laws, derived, methods } => {
       mut stated: []LawProof = []
       for proven in laws {
         mut stated.push(LawProof { law_: proven.law_, proof: None })
       }
       Impl {
         type_parameters,
-        trait_: implemented,
+        contract_: implemented,
         target,
         models,
         laws: stated,

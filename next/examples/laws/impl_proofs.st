@@ -1,4 +1,4 @@
-//! An impl proves a law of its trait with a written proof, where `auto` alone would not find one.
+//! An impl proves a law of its contract with a written proof, where `auto` alone would not find one.
 
 /// The items, each put back in its place.
 fn rebuilt(items: []Int) -> []Int {
@@ -23,7 +23,7 @@ law rebuilt_is_same(items: []Int)
 type Shelf = { items: []Int }
 
 /// A value with a copy of itself that is the same value.
-trait Copied: Eq {
+contract Copied: Eq {
   law copy_is_same(value: Self)
     holds value.copy() == value
   fn copy(self) -> Self
