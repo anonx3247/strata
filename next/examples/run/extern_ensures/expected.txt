@@ -1,0 +1,4 @@
+before
+panic: a value is outside its refined type: the result of `extern_ensures:main.getpid#1302815890`
+  in extern_ensures:main.getpid
+  in extern_ensures:main.main
