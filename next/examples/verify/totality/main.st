@@ -72,7 +72,7 @@ pub fn applies_spin(n: Int) -> Int
 }
 
 /// A thing with a size.
-pub trait Sized {
+pub contract Sized {
   fn size(self) -> Int
 }
 

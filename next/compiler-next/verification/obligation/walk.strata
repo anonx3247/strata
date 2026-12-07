@@ -1587,7 +1587,7 @@ pub fn calls_of(mut walk: Walk, placed: Placed) -> Calls {
 /// What a trait method of a key stands for in a call through a bound or a trait value: each impl's method of its name, and what its default body calls. None for a key that names no trait method.
 pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
   match walk.logic.index.entries.get(key) {
-    Some(TraitMethodEntry { implemented, name: method_name, home, .. }) => {
+    Some(ContractMethodEntry { implemented, name: method_name, home, .. }) => {
       list_impl_methods(mut walk)
       mut calls := Calls {
         named: walk.impl_methods.get(
@@ -1596,7 +1596,7 @@ pub fn trait_method_calls(mut walk: Walk, key: String) -> Calls? {
         unknown: None,
       }
       match home.top.form {
-        tree.Trait { methods, .. } => match methods.get(home.method) {
+        tree.Contract { methods, .. } => match methods.get(home.method) {
           Some(method) => match method.form {
             Function { body, .. } => match body {
               Some(written) => scan_calls(
@@ -1625,20 +1625,20 @@ fn list_impl_methods(mut walk: Walk) {
   if walk.impl_methods_listed {
     return
   }
-  mut walk.impl_methods_listed = true
+  walk.impl_methods_listed = true
   for item in walk.places.items() {
     (method_key, placed) := item
     match placed.top.form {
-      Impl { trait_: of_trait, .. } => match of_trait {
+      Impl { contract_: of_contract, .. } => match of_contract {
         Some(written) => match head_key(written) {
-          Some(trait_key) => {
+          Some(contract_key) => {
             name := match walk.logic.index.modules.get(
               module_text(placed.module),
             ) {
               Some(module) => module.names.get(placed.function.id) or "",
               None => "",
             }
-            listed := f"{key_text(trait_key)}.{name}"
+            listed := f"{key_text(contract_key)}.{name}"
             longer := (walk.impl_methods.get(listed) or []) + [method_key]
             mut walk.impl_methods.insert(key: listed, value: longer)
           },
@@ -1673,7 +1673,7 @@ fn scan_calls(
   match node {
     StatementNode(statement) => match statement {
       While { .. } => if in_lambda && calls.unknown is None {
-        mut calls.unknown = Some(
+        calls.unknown = Some(
           "a loop in a lambda or a trait's own method states no termination",
         )
       },
@@ -1699,7 +1699,7 @@ fn scan_calls(
           },
           Value { function } => if !is_known_function(function, own)
             && calls.unknown is None {
-            mut calls.unknown = Some(
+            calls.unknown = Some(
               "a call of a function value: what it calls is not known",
             )
           },
@@ -1714,7 +1714,7 @@ fn scan_calls(
           if passes_function
             && !is_known_function(argument.value, own)
             && calls.unknown is None {
-            mut calls.unknown = Some(
+            calls.unknown = Some(
               "a function value is passed on: what it calls is not known",
             )
           }
