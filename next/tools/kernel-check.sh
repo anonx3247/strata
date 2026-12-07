@@ -23,6 +23,7 @@ if grep ", law: " "$out/laws.txt" | grep -v ", law: proven"; then
 fi
 grep -q "positive_product .*, law: proven \[z3\]" "$out/laws.txt" || { echo "FAIL a law \`by auto\` did not reach the ladder"; failed=1; }
 grep -q "spread .*, assert: proven \[kernel" "$out/laws.txt" || { echo "FAIL an \`assert … by\` was not proven by the kernel"; failed=1; }
+grep -q "doubled_at_least .*, law: proven \[kernel" "$out/laws.txt" || { echo "FAIL a law by induction over an integer is not proven by the kernel"; failed=1; }
 grep -q ", law: proven \[kernel" "$out/laws.txt" || { echo "FAIL no law of next/examples/laws was read"; tail -5 "$out/laws.txt"; failed=1; }
 run 3000 300 "$next" verify next/examples/laws-refused --core next/core > "$out/refused.txt" 2>&1
 if grep ", law: proven" "$out/refused.txt"; then

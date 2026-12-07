@@ -1,13 +1,18 @@
 //! The integer lemmas the arithmetic procedure builds its terms from, each proven from the kernel's integer axioms by written steps and checked by `kernel_core`.
 
+use verification.kernel.core.LiteralNotLessEqual
 use verification.kernel.names.{
   NamedTerm,
   Name,
   Number,
+  Exactly,
+  Applied,
+  ForAll,
   Library,
   ProofError,
   call,
   for_all,
+  function_of,
   equals,
 }
 use verification.kernel.library.base_library
@@ -15,6 +20,9 @@ use verification.kernel.steps.{
   Step,
   Simplify,
   Fact,
+  Lemma,
+  Decide,
+  Arithmetic,
   Calc,
   CalcLink,
   IsEqual,
@@ -657,10 +665,193 @@ fn with_order_lemmas(_library: Library) -> Library ! ProofError {
   )
 }
 
+/// Strong induction over the integers from 0 up: a property holds at every `n >= 0` when it holds at each `n >= 0` given that it holds below `n`. Proven from `Integer.recursor` at the property of every value from 0 to `k`.
+fn with_induction_lemmas(_library: Library) -> Library ! ProofError {
+  zero := Number(0)
+  one := Number(1)
+  m := Name("m")
+  j := Name("j")
+  k := Name("k")
+  added(
+    library: _library,
+    name: "Integer.strong_induction",
+    statement: for_all(
+      binders: [
+        ("motive", implies_type()),
+        (
+          "step",
+          for_all(
+            binders: [
+              ("n", integer()),
+              ("n.bound", at_most(left: zero, right: Name("n"))),
+              ("before", held_below(Name("n"))),
+            ],
+            body: held(Name("n")),
+          ),
+        ),
+        ("n", integer()),
+        ("bound", at_most(left: zero, right: Name("n"))),
+      ],
+      body: held(Name("n")),
+    ),
+    steps: [
+      Lemma {
+        name: "base",
+        statement: held_up_to(zero),
+        proof: [
+          none_below(
+            limit: m,
+            steps: [
+              Lemma {
+                name: "impossible",
+                statement: at_most(left: one, right: zero),
+                proof: [Decide(Arithmetic)],
+              },
+              Fact {
+                name: "known",
+                proof: Applied {
+                  function: Exactly(
+                    LiteralNotLessEqual { left: 1, right: 0, level: 0 },
+                  ),
+                  arguments: [Name("impossible"), held(j)],
+                },
+              },
+            ],
+          ),
+          Fact {
+            name: "known",
+            proof: call(
+              function: "step",
+              arguments: [m, Name("m.bound"), Name("none_below")],
+            ),
+          },
+        ],
+      },
+      Lemma {
+        name: "next",
+        statement: for_all(
+          binders: [
+            ("k", integer()),
+            ("k.bound", at_most(left: zero, right: k)),
+            ("previous", held_up_to(k)),
+          ],
+          body: held_up_to(plus(left: k, right: one)),
+        ),
+        proof: [
+          none_below(
+            limit: m,
+            steps: [
+              Lemma {
+                name: "j.at_most",
+                statement: at_most(left: j, right: k),
+                proof: [Decide(Arithmetic)],
+              },
+              Fact {
+                name: "known",
+                proof: call(
+                  function: "previous",
+                  arguments: [j, Name("j.bound"), Name("j.at_most")],
+                ),
+              },
+            ],
+          ),
+          Fact {
+            name: "known",
+            proof: call(
+              function: "step",
+              arguments: [m, Name("m.bound"), Name("none_below")],
+            ),
+          },
+        ],
+      },
+      Fact {
+        name: "known",
+        proof: call(
+          function: "Integer.recursor",
+          arguments: [
+            function_of(binders: [("k", integer())], body: held_up_to(k)),
+            Name("base"),
+            Name("next"),
+            Name("n"),
+            Name("bound"),
+            Name("n"),
+            Name("bound"),
+            call(
+              function: "Integer.less_equal_reflexive",
+              arguments: [Name("n")],
+            ),
+          ],
+        ),
+      },
+    ],
+  )
+}
+
+/// `motive` holds at `value`.
+fn held(_value: NamedTerm) -> NamedTerm {
+  call(function: "motive", arguments: [_value])
+}
+
+/// `motive` holds at every value from 0 up to below `limit`.
+fn held_below(_limit: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: [
+      ("smaller", integer()),
+      ("smaller.bound", at_most(left: Number(0), right: Name("smaller"))),
+      (
+        "smaller.below",
+        at_most(
+          left: plus(left: Name("smaller"), right: Number(1)),
+          right: _limit,
+        ),
+      ),
+    ],
+    body: held(Name("smaller")),
+  )
+}
+
+/// `motive` holds at every value from 0 up to `limit`.
+fn held_up_to(_limit: NamedTerm) -> NamedTerm {
+  for_all(
+    binders: [
+      ("m", integer()),
+      ("m.bound", at_most(left: Number(0), right: Name("m"))),
+      ("m.at_most", at_most(left: Name("m"), right: _limit)),
+    ],
+    body: held(Name("m")),
+  )
+}
+
+/// The lemma `none_below`: `motive` at every value from 0 to below `limit`, by `steps`.
+fn none_below(limit: NamedTerm, steps: []Step) -> Step {
+  j := Name("j")
+  Lemma {
+    name: "none_below",
+    statement: for_all(
+      binders: [
+        ("j", integer()),
+        ("j.bound", at_most(left: Number(0), right: j)),
+        (
+          "j.below",
+          at_most(left: plus(left: j, right: Number(1)), right: limit),
+        ),
+      ],
+      body: held(j),
+    ),
+    proof: steps,
+  }
+}
+
+/// The type of a property of integers.
+fn implies_type() -> NamedTerm {
+  ForAll { name: "_", domain: integer(), body: Name("Type") }
+}
+
 /// The base library with the integer lemmas: the library every proof starts from.
 pub fn full_library() -> Library ! ProofError {
   base := base_library()!
   ring := with_ring_lemmas(base)!
   normal := with_normal_form_lemmas(ring)!
-  with_order_lemmas(normal)
+  order := with_order_lemmas(normal)!
+  with_induction_lemmas(order)
 }
