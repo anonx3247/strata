@@ -5857,7 +5857,7 @@ fn debug_line(
   mut l: Lowering,
   mut f: Frame,
   label: String,
-  value: Int,
+  value: ValueIndex,
   type_: Expression?,
 ) {
   subject := concrete(l, type_)
@@ -5885,7 +5885,7 @@ fn debug_line(
 }
 
 /// Writes a text to the standard error through the runtime's `strata_write`, which flushes the standard output first.
-fn write_error(mut l: Lowering, mut f: Frame, text: Int) {
+fn write_error(mut l: Lowering, mut f: Frame, text: ValueIndex) {
   descriptor := constant(b: mut f.builder, value: 2)
   address := foreign_call(
     mut l,
