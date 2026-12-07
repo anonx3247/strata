@@ -1,0 +1,107 @@
+//! The LLVM backend, end to end: stored packages lowered to the mid-level IR, checked, printed as LLVM IR, and linked with the C runtime.
+
+use std.fs.Files
+use std.process.Process
+use syntax.program.{Package, Report, Unplaced, without_place}
+use backend.mir.{Program, well_formed, first_misfit}
+use backend.lower.{lower_program, lower_tests, LoweredTest}
+use backend.mir.count.counted_program
+use backend.llvm.text.llvm_text
+use backend.llvm.link.link
+
+/// Builds the program of `packages` (core first, the program's own package last) as the executable `output`, beside its LLVM IR `output.ll`. `runtime_path` is the C runtime's source; `task_stack` the size of a task's stack that the program's strata.toml gives, or 0. Else the problems, as messages.
+pub fn build_llvm(
+  packages: []Package,
+  runtime_path, output: String,
+  left_out: Set[String],
+  task_stack: Int = 0,
+  cap disk: Files,
+  cap process: Process,
+) -> () ! []Report {
+  lowered := match lower_program(packages, left_out) {
+    Ok(found) => counted_program(found),
+    Err(problems) => {
+      mut messages: []Report = []
+      for problem in problems {
+        mut messages.push(without_place(problem))
+      }
+      return messages
+    },
+  }
+  write_and_link(
+    lowered,
+    runtime_path,
+    output,
+    task_stack,
+    cap disk,
+    cap process,
+  )
+}
+
+/// Builds the tests of the last package whose names hold `filter` as the executable `output`: run with a test's position, it runs that test. The integration tests are among them with `integration_`. Gives the tests, in the order of their positions.
+pub fn build_tests_llvm(
+  packages: []Package,
+  filter: String,
+  integration_: Bool,
+  runtime_path, output: String,
+  located: Bool = false,
+  cap disk: Files,
+  cap process: Process,
+) -> []LoweredTest ! []Report {
+  lowered := match lower_tests(packages, filter, integration_, located) {
+    Ok(found) => found,
+    Err(problems) => {
+      mut messages: []Report = []
+      for problem in problems {
+        mut messages.push(without_place(problem))
+      }
+      return messages
+    },
+  }
+  match write_and_link(
+    lowered: counted_program(lowered.program),
+    runtime_path,
+    output,
+    cap disk,
+    cap process,
+  ) {
+    Ok(_) => lowered.tests,
+    Err(messages) => messages,
+  }
+}
+
+/// A lowered program checked, written as `output.ll` and linked as `output`.
+fn write_and_link(
+  lowered: Program,
+  runtime_path, output: String,
+  task_stack: Int = 0,
+  cap disk: Files,
+  cap process: Process,
+) -> () ! []Report {
+  if !well_formed(lowered) {
+    return Err(
+      [
+        Unplaced {
+          message: "backend: the lowered program is not well formed: "
+            + (first_misfit(lowered) or "its entry, or a name defined twice"),
+        },
+      ],
+    )
+  }
+  match disk.write(path: output + ".ll", text: llvm_text(lowered)) {
+    Ok(_) => {},
+    Err(problem) => {
+      return Err([Unplaced { message: problem.message }])
+    },
+  }
+  match link(
+    llvm_path: output + ".ll",
+    runtime_path,
+    output,
+    task_stack,
+    cap process,
+  ) {
+    Ok(_) => (),
+    Err(problem) => Err([Unplaced { message: problem }]),
+  }
+}

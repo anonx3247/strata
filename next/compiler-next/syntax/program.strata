@@ -1,0 +1,85 @@
+//! Packages of modules, written and stored, and the problems a pass reports.
+
+use syntax.tree.{Module, ModulePath, Key}
+use syntax.written.WrittenModule
+
+/// A package as read from text: each module at its path.
+pub type WrittenPackage = {
+  pub name: String,
+  pub modules: []WrittenPackageModule,
+}
+
+pub type WrittenPackageModule = {
+  pub path: ModulePath,
+  pub folder: []String, // the folder its file sits in, from the package's folder
+  pub text: String,
+  pub module: WrittenModule,
+}
+
+/// A package of stored modules.
+pub type Package = { pub name: String, pub modules: []PackageModule }
+
+pub type PackageModule = { pub path: ModulePath, pub module: Module }
+
+/// Something wrong at a byte offset of a module's text.
+pub type Problem = {
+  pub module: ModulePath,
+  pub position: Int,
+  pub message: String,
+  pub kind: ProblemKind = Other,
+}
+
+/// What a command can act on in a problem: a function `check` refuses because it only builds a value from its parameters (SPEC.md 6.4), or any other.
+pub type ProblemKind =
+  | OnlyBuildsValue { pub function: Key }
+  | Other
+
+/// Where a file is among its package's modules (SPEC.md 5.1): its module's path and its folder. `module` is a folder's own module, whose path is the folder's.
+pub type ModulePlace = { pub path: []String, pub folder: []String }
+
+/// The place of the file with these folder names and file name, the file's without its ending.
+pub fn module_place(_parts: []String) -> ModulePlace {
+  folder := _parts.take((_parts.len() - 1).max(0))
+  match _parts.get(_parts.len() - 1) {
+    Some(last) => if last == "module" {
+      ModulePlace { path: folder, folder }
+    } else {
+      ModulePlace { path: _parts, folder }
+    },
+    None => ModulePlace { path: [], folder: [] },
+  }
+}
+
+/// A problem as a command reports it: at a line and a column of a file (each counted from 1), or with no place.
+pub type Report =
+  | Located {
+    pub file: String,
+    pub line: Int,
+    pub column: Int,
+    pub message: String,
+    pub kind: ProblemKind = Other,
+  }
+  | Unplaced { pub message: String }
+
+impl Display for Report {
+  /// `file:line:column: message`, or the message alone.
+  fn text(self) -> String {
+    match self {
+      Located { file, line, column, message, .. } => f"{file}:{line}:{column}: {message}",
+      Unplaced { message } => message,
+    }
+  }
+}
+
+/// A problem reported after its module's path, `a.b: message`, for when its module's text is not at hand.
+pub fn without_place(_problem: Problem) -> Report {
+  mut path := ""
+  for part in _problem.module.path {
+    path = if path == "" {
+      part
+    } else {
+      path + "." + part
+    }
+  }
+  Unplaced { message: path + ": " + _problem.message }
+}

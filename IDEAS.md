@@ -15,6 +15,9 @@ Proposed (user, 2026-11-27): arguments named at every call (`send(to: user, mess
 - A parameter's name is part of the interface: renaming it is a breaking change, and `rename` rewrites every call site in the package (user, 2026-11-27).
 - **Optional arguments can be left out**: a parameter with a default (`timeout: Duration = seconds(30)`, `limit: Option[I64] = None`) is omitted at calls that don't need it; no `None` written (user, 2026-11-27; see "Parameter defaults").
 - **An impl may add parameters to a trait's method only if they have defaults**, so a call through the trait still fits. A capability can't have a default (that would be authority from nowhere), so a method that may need capabilities takes them as a trait argument chosen per impl (`Component[E, O, C]` with `C` the exact record of capabilities, `{}` for none). Where that record type is `{}`, the argument is left out at calls (sugar for passing `{}`), so pure impls show no capabilities anywhere (user, 2026-11-27).
+### Richer mocks (user, 2026-12-06)
+Removed for now, because the design needs more thought; `mock T` gives only do-nothing methods. Two kinds were tried: a mock that runs its contract's ghost state from what each `ensures` determines (`mock T with Ghost`, #926, merged, then removed), and one giving, for each call, a generated result meeting the method's `ensures` (`mock T with Generated`, #980, closed unmerged).
+
 ### A power operator: `x ** 2` (user, 2026-11-28)
 `a ** b` is the trait call `Pow.pow(a, b)`, like every operator. It binds tighter than unary minus and is right-associative, as in Python: `-x ** 2` is `-(x ** 2)`, `2 ** 3 ** 2` is `2 ** (3 ** 2)`. Core implements it for the number types (integer powers with a natural exponent, floats); array types implement it per element, for NumPy-like code.
 
@@ -116,9 +119,6 @@ Per package or module, like SPARK's levels: default (unproven checks run, a brok
 
 ### Two solvers, each for its strengths
 Z3 and cvc5 are both wired in. A query could go to cvc5 when it holds strings or large Unicode regex classes, to Z3 otherwise, or to both with the first definite answer taken. This pairs with full-Unicode regex proofs, which Z3 can't decide. (user, 2026-11-20)
-
-### Cost of a function
-A function can terminate and still take exponential time. A cost class per function (constant, linear in a list, ...) would also let `build` flag a contract that walks the whole data through a helper, not only through `all`, `map` and the like. Nothing is designed. (user, 2026-11-20)
 
 ### Verification fast enough to run with every check
 Two tiers: a fast pass next to the type check with a small budget per query, then a slow pass in the background with full limits and fuzzing. A long-running verification server would keep the tree, the call graph and the verdicts, and re-verify on each change. Open: what an agent sees while the slow pass runs, and whether `edit` waits for the fast pass. (user, 2026-11-20)
@@ -244,9 +244,6 @@ Store the program desugared and let only the printer put sugar back. Fewer node 
 ### Codegen through LLVM's builder
 Codegen writes IR text that is then read back. Calling the builder from codegen's emit sites, with operands as handles, would save the string building (about 0.3 s on compiler/). (Claude, 2026-11-24)
 
-### Fully in-place functions
-After Koka's `fip`: a marked function is checked to run without allocating, each constructor reusing memory an input gave up. Then no counting in hot loops and bounded memory, as properties the checker or `verify` proves. (user, 2026-11-21)
-
 ### Less counting
 Ideas not built: values of types whose values are all constants (enums) as immortal; a dict lookup that returns a borrowed slot instead of an `Option`; arenas for decoding and compile-time values; string interpolation as one runtime call; tracking fields in the static uniqueness analysis; moving a variable at its last use (needs liveness). (Claude, 2026-11-24)
 
@@ -291,6 +288,19 @@ The runtime is a native object linked into each program, so its calls are never 
 
 ### A larger stack for native `main`
 The JIT runs `main` on a larger stack; a native binary could too, so recursion depth doesn't depend on how a program is run. (Claude, 2026-11-23)
+
+### `ROA` as a type function, a sketch
+SPEC §6.7 makes representation types type functions; this is how the user sketched `ROA` (a record of arrays: one column per field). It takes a list of records whose fields are all lists of primitives and gives a record with a list per field:
+
+```
+type ROA[T: List[K: Record where all(K.fields, f -> f.type == List[P: Primitive])]] = Record {
+  fields: [Field { name: f.name, type_: List[f.type] } for f in K.fields]
+}
+
+type Vec3 = { x, y, z: f32 }
+```
+
+Open: the bound's syntax (a pattern `List[K: …]` inside a bound, `Primitive` now `MachineScalar`), and whether the columns are `[..]T` arrays rather than lists. (user, 2026-12-07)
 
 ## Concurrency
 
@@ -353,6 +363,19 @@ fn start_cache(s: Scope) -> Cache {
 - **Read-mostly state** (configuration, route tables, a game world's static map): the owner publishes frozen snapshots on a watch channel (it keeps only the latest value); readers take the current snapshot and read it without counting or copying.
 - **std could give the generic form**: `actor(initial, (state, request) -> state)` returning a handle, with `ask` for requests that reply, so most programs write only the state type and the update.
 - Cost: one message hop per access on the green scheduler; batched requests or snapshots where that is too much. (user asked for the sketch, 2026-11-27; REBUILD.md L3)
+### Proofs about allocation and copies (user, 2026-12-04; replaces "Cost of a function" and "Fully in-place functions")
+Facts about memory a function uses, proven, in three levels from cheapest:
+1. **No allocation** (`noalloc`; Koka's `fip` its strict form, constructors reusing what an input gave up). A fact about the counted MIR: no allocating instruction, every callee `noalloc`. Checked statically on the MIR stage types (no solver, no run-time cost); a failure names the instruction and its source line.
+2. **No copies** (`inplace`): every `Unique` in the function is proven held once, so no copy happens at run time. Needs the static held-once proof that `update_in_place` wants; a failure names the value held twice.
+3. **Bounds:** a contract over a ghost count of bytes allocated, `ensures allocated <= 2 * len(xs) + 64`, with sizes from the MIR's layouts; loops need invariants over the count. RAML (Hoffmann's automatic amortized resource analysis) shows bounds polynomial in input sizes can often be inferred; time bounds ("cost of a function": terminating but exponential) the same way, counting steps.
+- **O notation as a contract** (user, 2026-12-04): `ensures allocated in O(len(xs))`, `ensures steps in O(n log n)`. Solvers are poor at "there exist constants", so the tool infers a concrete bound (`16 * len(xs) + 48`), proves that, and keeps the constants as the O contract's evidence; a hand-written concrete bound is the fallback.
+  - Unproven, it is fuzzed by measurement: run many sizes and shapes, fit the growth (trend-prof, Aprof). One large value proves nothing (a naive quicksort is quadratic only on sorted input), so this stays a fuzzed verdict, never proven.
+  - Time needs a unit (MIR steps, calls, or comparisons for a sort, the easiest). `log` comes from recurrences (`T(n) = 2T(n/2) + n`), solved by the master theorem or Akra–Bazzi (verified in Isabelle by Eberl) as one std lemma the kernel uses.
+  - Size needs a measure: `len`, a derived `size` for trees (the one `decreases` uses).
+  - Order: concrete bounds (allocation, comparisons); inferred constants for polynomial O; recurrences for `n log n`.
+- Prior art: Koka `fip`/`fbip`; RAML; Liquid Haskell's amortized complexity; time and space credits in Iris and CFML; SPARK and Ada's `No_Allocators`; Zig's explicit allocators. Rust, Lean, Dafny, Verus and F* prove nothing about allocation.
+- These are facts about compiled code, so they hold for one compiler (stamped like any proof). Until §10's compact layouts land (every record and `Some(x)` is a heap block today), little passes level 1.
+
 ### Specifications that matter: suggested laws, unused contracts, weak specs (user, 2026-12-04)
 Benchmarks of agents writing verified code (vericoding, arXiv 2509.22908; "Verified but Vacuous", 2611.05590) find the weak point is the specification, not the proof: agents forget laws, write contracts nothing needs, or write ones too weak to mean anything. Contracts belong where something uses them, not on every function: refinements cover most input restrictions.
 - **Suggested laws** (`strata suggest`, on demand). From a function's examples (SPEC section 2, `example`, built late) and its shape, `strata` proposes laws an agent would miss, each only if fuzzing finds no counterexample and the examples agree, proven ones first:

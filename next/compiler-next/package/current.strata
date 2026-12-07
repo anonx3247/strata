@@ -1,0 +1,296 @@
+//! A package as its text is now (SPEC.md section 4): each module from its
+//! cache file while that was read from the module's text; a module whose
+//! text changed, or whose stamps no longer hold, read again from its text,
+//! and its cache file written.
+
+use std.fs.Files
+use syntax.tree.ModulePath
+use syntax.program.{Package, Report, Unplaced}
+use storage.file_layout.StoredModule
+use storage.files.SourceModule
+use storage.store.{
+  PackageFiles,
+  ModuleFile,
+  FileText,
+  BodyUse,
+  body_uses_of,
+  read_body_uses,
+  write_body_uses,
+  read_files,
+  read_module_file,
+  module_file,
+  write_cache,
+  cache_file,
+  write_texts,
+  digest_of,
+  own_cache,
+}
+use package.loading.{Loaded, load_files, folder_among}
+use storage.conflicts.{conflicts_in, conflict_lines}
+use storage.hashes.module_hashes
+use package.planning.{Change, Planned, plan, stale_modules}
+
+/// What writing the caches found: the modules out of canonical form, and
+/// each conflict git left in a module's text, as `check` lists it.
+type Written = { reprinted: []Reprinted, conflicts: []Report }
+
+/// A module whose text is not canonical (SPEC.md 2.10): its file, and the
+/// text the printer writes for it.
+pub type Reprinted = { pub file: String, pub text: String }
+
+/// A package loaded from its text as it is now, its modules whose text is
+/// not canonical, and how many modules were read again from their text.
+pub type Current = {
+  pub loaded: Loaded,
+  pub reprinted: []Reprinted,
+  pub conflicts: []Report,
+  pub read_again: Int,
+}
+
+/// A cache file to write: the module file it is of, the tree, and the text
+/// the tree was read from.
+type Cache = { file: String, stored: StoredModule, text: String }
+
+/// The package in `folder` as its text is now, against its dependencies.
+/// With `reprint`, a module whose text is not canonical is written as the
+/// printer writes it; without, it is read as it is and is left with no
+/// cache file.
+pub fn load_current(
+  folder: String,
+  name: String?,
+  dependencies: []Package,
+  reprint: Bool,
+  cap disk: Files,
+) -> Current ! []Report {
+  files := read_files(folder, name, cap disk) except problem {
+    return Err([Unplaced { message: problem }])
+  }
+  mut changes: []Change = []
+  for file in files.stored {
+    if !file.fresh {
+      mut changes.push(
+        Change { module: file.stored.path, text: "", removals: [] },
+      )
+    }
+  }
+  for source in files.texts {
+    if source.file.ends_with(".strata") {
+      mut changes.push(Change { module: source.path, text: "", removals: [] })
+    }
+  }
+  mut stale: []ModulePath = []
+  for path in stale_modules(files, dependencies) {
+    mut changed := false
+    for change in changes {
+      if change.module == path {
+        changed = true
+      }
+    }
+    if !changed {
+      mut stale.push(path)
+    }
+  }
+  if changes.len() == 0 && stale.len() == 0 {
+    loaded := load_files(files, dependencies)!
+    if read_body_uses(folder, cap disk) is None {
+      list_body_uses(files, cap disk) except problem {
+        return Err([Unplaced { message: problem }])
+      }
+    }
+    return Current { loaded, reprinted: [], conflicts: [], read_again: 0 }
+  }
+  planned := plan(files, changes, also: stale, dependencies, seed: "")!
+  written := write_caches(files, planned, reprint, cap disk) except problem {
+    return Err([Unplaced { message: problem }])
+  }
+  if reprint && written.conflicts.len() > 0 {
+    return written.conflicts
+  }
+  again := read_files(folder, name, cap disk) except problem {
+    return Err([Unplaced { message: problem }])
+  }
+  list_body_uses(files: again, cap disk) except problem {
+    return Err([Unplaced { message: problem }])
+  }
+  loaded := load_files(
+    files: with_planned(files: again, planned),
+    dependencies,
+  )!
+  Current {
+    loaded,
+    reprinted: written.reprinted,
+    conflicts: written.conflicts,
+    read_again: planned.modules.len(),
+  }
+}
+
+/// The files with each module that has no cache held as the plan elaborated
+/// it: a module left out of canonical form is cached nowhere, and is not
+/// elaborated a second time.
+fn with_planned(files: PackageFiles, planned: Planned) -> PackageFiles {
+  mut stored := files.stored
+  mut texts: []SourceModule = []
+  for source in files.texts {
+    mut held := false
+    for module in planned.modules {
+      if module.path == source.path && !held {
+        held = true
+        mut stored.push(
+          ModuleFile {
+            file: source.file,
+            stored: module,
+            hashes: module_hashes(
+              own: module.path,
+              definitions: module.module.definitions,
+            ),
+            text: source.text,
+            fresh: false,
+          },
+        )
+      }
+    }
+    if !held {
+      mut texts.push(source)
+    }
+  }
+  PackageFiles { name: files.name, folder: files.folder, stored, texts }
+}
+
+/// Writes the list of the uses of bodies the cached modules' checks hold.
+pub fn list_body_uses(files: PackageFiles, cap disk: Files) -> () ! String {
+  mut uses: []BodyUse = []
+  for file in files.stored {
+    uses += body_uses_of(file.stored)
+  }
+  write_body_uses(folder: files.folder, uses, cap disk)
+}
+
+/// The package in `folder` loaded as its text is now.
+pub fn load_package(
+  folder: String,
+  name: String?,
+  dependencies: []Package,
+  cap disk: Files,
+) -> Loaded ! []Report {
+  current := load_current(folder, name, dependencies, reprint: false, cap disk)!
+  current.loaded
+}
+
+/// Every module's text in `folder`, those read with a cache file and those
+/// without.
+pub fn package_texts(
+  folder: String,
+  name: String?,
+  cap disk: Files,
+) -> []SourceModule ! String {
+  files := read_files(folder, name, cap disk)!
+  mut paths: []ModulePath = []
+  for file in files.stored {
+    mut paths.push(file.stored.path)
+  }
+  for source in files.texts {
+    mut paths.push(source.path)
+  }
+  mut texts: []SourceModule = []
+  for file in files.stored {
+    mut texts.push(
+      SourceModule {
+        path: file.stored.path,
+        folder: folder_among(path: file.stored.path, modules: paths),
+        file: file.file,
+        text: file.text,
+      },
+    )
+  }
+  texts + files.texts
+}
+
+/// A module of the package in `folder` from its cache file, when it has one
+/// read from the module's text as it is now.
+pub fn fresh_module(
+  folder: String,
+  path: ModulePath,
+  cap disk: Files,
+) -> ModuleFile? {
+  own_cache(folder, cap disk) except { return None }
+  file := module_file(folder, path, cap disk)
+  read := read_module_file(root: folder, file, path, cap disk) except {
+    return None
+  }
+  if read.fresh {
+    read
+  } else {
+    None
+  }
+}
+
+/// Writes the cache file of each module a plan read again whose text is
+/// canonical; gives the modules whose text is not, written as the printer
+/// writes them when `reprint` is set.
+fn write_caches(
+  files: PackageFiles,
+  planned: Planned,
+  reprint: Bool,
+  cap disk: Files,
+) -> Written ! String {
+  mut reprinted: []Reprinted = []
+  mut conflicts: []Report = []
+  mut texts: []FileText = []
+  mut caches: []Cache = []
+  for stored in planned.modules {
+    mut file := ""
+    mut text := ""
+    for known in files.stored {
+      if known.stored.path == stored.path {
+        file = known.file
+        text = known.text
+      }
+    }
+    for source in files.texts {
+      if source.path == stored.path {
+        file = source.file
+        text = source.text
+      }
+    }
+    mut canonical := true
+    places := conflicts_in(text)
+    for place in places {
+      mut conflicts.push(conflict_lines(file, place))
+    }
+    if places.len() > 0 {
+      canonical = false
+      _ := disk.remove(cache_file(root: files.folder, file))
+    }
+    for printed in planned.texts {
+      if printed.module == stored.path
+        && printed.text != text
+        && places.len() == 0 {
+        mut reprinted.push(Reprinted { file, text: printed.text })
+        if reprint {
+          mut texts.push(FileText { file, text: printed.text })
+          text = printed.text
+        } else {
+          canonical = false
+          // the tree its old cache holds is of another text
+          _ := disk.remove(cache_file(root: files.folder, file))
+        }
+      }
+    }
+    if canonical && file != "" {
+      mut caches.push(Cache { file, stored, text })
+    }
+  }
+  if texts.len() > 0 {
+    write_texts(folder: files.folder, texts, removed: [], cap disk)!
+  }
+  for cache in caches {
+    write_cache(
+      root: files.folder,
+      file: cache.file,
+      stored: cache.stored,
+      digest: digest_of(cache.text),
+      cap disk,
+    )!
+  }
+  Written { reprinted, conflicts }
+}

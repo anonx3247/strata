@@ -1,0 +1,85 @@
+//! Linking: a program's LLVM IR text run through the passes that are always on, then made an executable with the C runtime by `clang`.
+
+use std.process.Process
+
+/// The passes every build runs (SPEC.md 14.5, no `-O` levels): locals in registers (SROA, `mem2reg`), one peephole pass (`instcombine`), and inlining of functions under a size limit. Everything else LLVM could do is left to suggestions.
+fn always_on_passes() -> String {
+  "function(sroa,mem2reg,instcombine<no-verify-fixpoint>),cgscc(inline)"
+}
+
+/// The size under which a function is inlined: tiny functions and the compiler's own (counts, wrappers).
+fn inline_limit() -> Int {
+  25
+}
+
+/// Compiles the LLVM IR at `llvm_path` with the runtime's C source at `runtime_path` into the executable `output`, with frame pointers kept: the runtime reads a parked task's calls from them. The IR goes through `always_on_passes` with LLVM's `opt` (`$NEXT_OPT`, else Homebrew's), then is compiled with no pass of clang's own (`-O0`). `task_stack` is the size in bytes of a task's stack that the program's strata.toml gives, or 0: the runtime is compiled with it as its own (SPEC.md 9.10).
+pub fn link(
+  llvm_path, runtime_path, output: String,
+  task_stack: Int = 0,
+  cap process: Process,
+) -> () ! String {
+  passed := output + ".passed.ll"
+  opt := process.variable("NEXT_OPT") or "/opt/homebrew/opt/llvm/bin/opt"
+  match process.run(
+    program: opt,
+    arguments: [
+      "-S",
+      "-passes=" + always_on_passes(),
+      f"-inline-threshold={inline_limit()}",
+      "-o",
+      passed,
+      llvm_path,
+    ],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      return "opt: " + finished.errors
+    },
+    Err(problem) => return "opt: " + problem.message,
+  }
+  runtime_object := output + ".runtime.o"
+  mut runtime_arguments := ["-c", "-O1", "-fno-omit-frame-pointer"]
+  if task_stack > 0 {
+    mut runtime_arguments.push(f"-DSTRATA_TASK_STACK={task_stack}")
+  }
+  match process.run(
+    program: "clang",
+    arguments: runtime_arguments + ["-o", runtime_object, runtime_path],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code != 0 {
+      return "clang: " + finished.errors
+    },
+    Err(problem) => return "clang: " + problem.message,
+  }
+  match process.run(
+    program: "clang",
+    arguments: [
+      "-O0",
+      "-fno-omit-frame-pointer",
+      "-Wno-override-module",
+      "-o",
+      output,
+      passed,
+      runtime_object,
+      "-lpthread",
+    ],
+    input: "",
+  ) {
+    Ok(finished) => if finished.code == 0 {
+      ()
+    } else {
+      "clang: " + finished.errors
+    },
+    Err(problem) => "clang: " + problem.message,
+  }
+}
+
+/// A path the system runs as a program: one with no `/` is in this folder.
+pub fn program_path(_output: String) -> String {
+  if _output.contains("/") {
+    _output
+  } else {
+    "./" + _output
+  }
+}

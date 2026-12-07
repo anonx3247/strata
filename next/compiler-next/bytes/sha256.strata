@@ -1,0 +1,286 @@
+//! SHA-256 (FIPS 180-4) in 32-bit machine words: of a module's text
+//! (SPEC.md 4.2), and of the buffers the format's hashes are taken over
+//! (4.7).
+
+use bytes.low_byte
+
+/// The 32 bytes of the SHA-256 digest of a message.
+pub fn sha256(_message: []u8) -> []u8 {
+  constants := round_constants()
+  total := ((_message.len() + 8) / 64 + 1) * 64
+  mut state: []u32 = [
+    1779033703,
+    3144134277,
+    1013904242,
+    2773480762,
+    1359893119,
+    2600822924,
+    528734635,
+    1541459225,
+  ]
+  mut offset := 0
+  while offset < total {
+    state = compressed(state, constants, message: _message, total, offset)
+    offset += 64
+  }
+  mut digest: []u8 = []
+  for part in state {
+    value := u64(part)
+    mut digest.push(low_byte(value >> 24))
+    mut digest.push(low_byte(value >> 16))
+    mut digest.push(low_byte(value >> 8))
+    mut digest.push(low_byte(value))
+  }
+  digest
+}
+
+/// The round constants: the first 32 bits of the fractional parts of the
+/// cube roots of the first 64 primes.
+fn round_constants() -> ([]u32) where it.len() == 64 {
+  [
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298,
+  ]
+}
+
+/// The state after the 64-byte block at `offset` of the padded message.
+fn compressed(
+  state, constants: []u32,
+  message: []u8,
+  total, offset: Int,
+) -> []u32 {
+  mut schedule: []u32 = []
+  mut index := 0
+  while index < 16 {
+    at := offset + 4 * index
+    mut schedule.push(
+      padded(message, total, index: at) << 24
+        | padded(message, total, index: at + 1) << 16
+        | padded(message, total, index: at + 2) << 8
+        | padded(message, total, index: at + 3),
+    )
+    index += 1
+  }
+  while index < 64 {
+    early := schedule.get(index - 15) or 0
+    late := schedule.get(index - 2) or 0
+    low := turned(word: early, count: 7)
+      ^ turned(word: early, count: 18)
+      ^ early >> 3
+    high := turned(word: late, count: 17)
+      ^ turned(word: late, count: 19)
+      ^ late >> 10
+    next := (schedule.get(index - 16) or 0).wrapping_add(low).wrapping_add(
+      schedule.get(index - 7) or 0,
+    ).wrapping_add(high)
+    mut schedule.push(next)
+    index += 1
+  }
+  mut a := state.get(0) or 0
+  mut b := state.get(1) or 0
+  mut c := state.get(2) or 0
+  mut d := state.get(3) or 0
+  mut e := state.get(4) or 0
+  mut f := state.get(5) or 0
+  mut g := state.get(6) or 0
+  mut h := state.get(7) or 0
+  mut round := 0
+  while round < 64 {
+    mixed := turned(word: e, count: 6)
+      ^ turned(word: e, count: 11)
+      ^ turned(word: e, count: 25)
+    choice := e & f ^ (4294967295 ^ e) & g
+    first := h.wrapping_add(mixed).wrapping_add(choice).wrapping_add(
+      constants.get(round) or 0,
+    ).wrapping_add(schedule.get(round) or 0)
+    second := (turned(word: a, count: 2)
+      ^ turned(word: a, count: 13)
+      ^ turned(word: a, count: 22)).wrapping_add(a & b ^ a & c ^ b & c)
+    h = g
+    g = f
+    f = e
+    e = d.wrapping_add(first)
+    d = c
+    c = b
+    b = a
+    a = first.wrapping_add(second)
+    round += 1
+  }
+  [
+    (state.get(0) or 0).wrapping_add(a),
+    (state.get(1) or 0).wrapping_add(b),
+    (state.get(2) or 0).wrapping_add(c),
+    (state.get(3) or 0).wrapping_add(d),
+    (state.get(4) or 0).wrapping_add(e),
+    (state.get(5) or 0).wrapping_add(f),
+    (state.get(6) or 0).wrapping_add(g),
+    (state.get(7) or 0).wrapping_add(h),
+  ]
+}
+
+/// The byte at `index` of the padded message, as a word.
+fn padded(message: []u8, total, index: Int) -> u32 {
+  length := message.len()
+  if index < length {
+    match message.get(index) {
+      Some(byte) => u32(byte),
+      None => 0,
+    }
+  } else if index == length {
+    128
+  } else if index >= total - 8 {
+    mut value := match u64(length * 8) {
+      Ok(bits_) => bits_,
+      Err(_) => 0,
+    }
+    mut step := 7
+    while step > index - (total - 8) {
+      value /= 256
+      step -= 1
+    }
+    u32(low_byte(value))
+  } else {
+    0
+  }
+}
+
+/// A word turned right by `count` bits.
+fn turned(word, count: u32) -> u32 {
+  word >> count | word << 32 - count
+}
+
+/// Bytes as lowercase hexadecimal text.
+pub fn hexadecimal(_bytes: []u8) -> String {
+  mut text := ""
+  for byte in _bytes {
+    text += hexadecimal_digit(Int(byte / 16))
+      + hexadecimal_digit(Int(byte % 16))
+  }
+  text
+}
+
+/// One hexadecimal digit, lowercase.
+fn hexadecimal_digit(_value: Int where it >= 0 && it < 16) -> String {
+  if _value < 10 {
+    String.from_code_point(_value + 48) or ""
+  } else {
+    String.from_code_point(_value + 87) or ""
+  }
+}
+
+/// The bytes of an ASCII text repeated `count` times.
+fn repeated(text: String, count: Int) -> []u8 {
+  mut bytes: []u8 = []
+  for _ in 0..count {
+    for index in 0..text.byte_len() {
+      mut bytes.push(text.byte_at(index))
+    }
+  }
+  bytes
+}
+
+/// the standard test vectors
+test the_standard_test_vectors {
+  assert hexadecimal(sha256([]))
+    == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  assert hexadecimal(sha256(repeated(text: "abc", count: 1)))
+    == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  assert hexadecimal(
+    sha256(
+      repeated(
+        text: "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+        count: 1,
+      ),
+    ),
+  )
+    == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+  assert hexadecimal(
+    sha256(
+      repeated(
+        text: "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+        count: 1,
+      ),
+    ),
+  )
+    == "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+}
+
+/// messages around the block boundary
+test messages_around_the_block_boundary {
+  assert hexadecimal(sha256(repeated(text: "a", count: 55)))
+    == "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
+  assert hexadecimal(sha256(repeated(text: "a", count: 56)))
+    == "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
+  assert hexadecimal(sha256(repeated(text: "a", count: 64)))
+    == "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
+  assert hexadecimal(sha256(repeated(text: "a", count: 119)))
+    == "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb"
+}
+
+/// a million bytes
+test a_million_bytes {
+  assert hexadecimal(sha256(repeated(text: "a", count: 1000000)))
+    == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+}
