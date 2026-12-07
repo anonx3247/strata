@@ -332,8 +332,8 @@ pub fn parse_piped(mut _p: Parser) -> WrittenExpression ! ParseError {
   while accept_punctuation(p: mut _p, text: "|>") {
     outer := _p.piped
     outer_used := _p.piped_used
-    mut _p.piped = Some(left)
-    mut _p.piped_used = false
+    _p.piped = Some(left)
+    _p.piped_used = false
     first := _p.at
     step := parse_range(mut _p)!
     if _p.piped_used {
@@ -345,8 +345,8 @@ pub fn parse_piped(mut _p: Parser) -> WrittenExpression ! ParseError {
         parenthesized: parenthesized(p: _p, first),
       )
     }
-    mut _p.piped = outer
-    mut _p.piped_used = outer_used
+    _p.piped = outer
+    _p.piped_used = outer_used
   }
   left
 }
@@ -547,7 +547,7 @@ fn parse_primary(
         ParseError { position, message: "a pipe step holds at most one `_`" }
       } else {
         advance(mut p)
-        mut p.piped_used = true
+        p.piped_used = true
         value
       },
       None => ParseError {
@@ -604,14 +604,14 @@ fn parse_interpolation(
   tokens: []Token,
 ) -> WrittenExpression ! ParseError {
   mut inner := start(tokens)
-  mut inner.tracking = p.tracking
-  mut inner.renamed = p.renamed
+  inner.tracking = p.tracking
+  inner.renamed = p.renamed
   value := parse_expression_here(mut inner)!
   skip_newlines(mut inner)
   if !at_end(inner) {
     return unexpected(p: inner, expected: "the end of the interpolation")
   }
-  mut p.mentions += inner.mentions
+  p.mentions += inner.mentions
   value
 }
 
@@ -628,15 +628,15 @@ fn parse_lambda(mut _p: Parser) -> WrittenExpression ! ParseError {
       }
     }
     pass_punctuation(p: mut _p, text_: ")")!
-    mut _p.head = was
+    _p.head = was
   } else {
     mut parameters.push(parse_lambda_parameter(mut _p)!)
   }
   pass_punctuation(p: mut _p, text_: "->")!
   outer := _p.piped
-  mut _p.piped = None
+  _p.piped = None
   body := parse_expression_here(mut _p)!
-  mut _p.piped = outer
+  _p.piped = outer
   expression(position, form: WrittenLambda { parameters, body })
 }
 
@@ -674,7 +674,7 @@ fn parse_collection(mut _p: Parser) -> WrittenExpression ! ParseError {
   was := enter(mut _p)
   if !is_dict {
     elements := parse_expression_list(p: mut _p, close: "}")!
-    mut _p.head = was
+    _p.head = was
     return set_literal(position, elements)
   }
   mut entries: []Entry = []
@@ -685,7 +685,7 @@ fn parse_collection(mut _p: Parser) -> WrittenExpression ! ParseError {
     if at_keyword(p: _p, text: "for") && entries.len() == 0 {
       (clauses, condition) := parse_for_clauses(mut _p)!
       pass_punctuation(p: mut _p, text_: "}")!
-      mut _p.head = was
+      _p.head = was
       return dict_comprehension(
         position,
         entry: Entry { key, value },
@@ -699,7 +699,7 @@ fn parse_collection(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: "}")!
-  mut _p.head = was
+  _p.head = was
   dict_literal(position, entries)
 }
 
@@ -717,7 +717,7 @@ fn parse_expression_list(
     }
   }
   pass_punctuation(mut p, text_: close)!
-  mut p.head = was
+  p.head = was
   items
 }
 
@@ -846,7 +846,7 @@ fn parse_if(mut _p: Parser) -> WrittenExpression ! ParseError {
 pub fn parse_head(mut _p: Parser) -> WrittenExpression ! ParseError {
   was := enter_head(mut _p)
   value := parse_expression_here(mut _p)!
-  mut _p.head = was
+  _p.head = was
   value
 }
 
@@ -898,7 +898,7 @@ pub fn parse_arms(mut _p: Parser) -> []WrittenArm ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: "}")!
-  mut _p.head = was
+  _p.head = was
   arms
 }
 
@@ -999,7 +999,7 @@ fn parse_spawn(mut _p: Parser) -> WrittenExpression ! ParseError {
       }
     }
     pass_punctuation(p: mut _p, text_: ")")!
-    mut _p.head = was
+    _p.head = was
   }
   task := parse_expression_here(mut _p)!
   expression(position, form: WrittenSpawn { supervised_, stack, on, task })
@@ -1035,7 +1035,7 @@ fn parse_select(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: "}")!
-  mut _p.head = was
+  _p.head = was
   expression(position, form: WrittenSelect { arms })
 }
 
@@ -1070,7 +1070,7 @@ fn parse_race(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: "}")!
-  mut _p.head = was
+  _p.head = was
   expression(position, form: WrittenRace { arms })
 }
 
@@ -1088,14 +1088,14 @@ fn parse_parenthesized(mut _p: Parser) -> WrittenExpression ! ParseError {
   advance(mut _p)
   was := enter(mut _p)
   if accept_punctuation(p: mut _p, text: ")") {
-    mut _p.head = was
+    _p.head = was
     return expression(position, form: WrittenTuple { elements: [] })
   }
   first := parse_expression_here(mut _p)!
   if accept_punctuation(p: mut _p, text: ":") {
     annotation := parse_type(mut _p)!
     pass_punctuation(p: mut _p, text_: ")")!
-    mut _p.head = was
+    _p.head = was
     if first.annotation is Some(_) {
       return ParseError {
         position,
@@ -1106,7 +1106,7 @@ fn parse_parenthesized(mut _p: Parser) -> WrittenExpression ! ParseError {
   }
   if at_punctuation(p: _p, text: ")") {
     advance(mut _p)
-    mut _p.head = was
+    _p.head = was
     return first
   }
   mut elements := [first]
@@ -1117,7 +1117,7 @@ fn parse_parenthesized(mut _p: Parser) -> WrittenExpression ! ParseError {
     mut elements.push(parse_expression_here(mut _p)!)
   }
   pass_punctuation(p: mut _p, text_: ")")!
-  mut _p.head = was
+  _p.head = was
   expression(position, form: WrittenTuple { elements })
 }
 
@@ -1132,7 +1132,7 @@ fn parse_list(mut _p: Parser) -> WrittenExpression ! ParseError {
     if at_keyword(p: _p, text: "for") {
       (clauses, condition) := parse_for_clauses(mut _p)!
       pass_punctuation(p: mut _p, text_: "]")!
-      mut _p.head = was
+      _p.head = was
       return list_comprehension(position, element: first, clauses, condition)
     }
     mut elements.push(first)
@@ -1144,7 +1144,7 @@ fn parse_list(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: "]")!
-  mut _p.head = was
+  _p.head = was
   expression(position, form: WrittenList { elements })
 }
 
@@ -1194,7 +1194,7 @@ fn parse_field_values(mut _p: Parser) -> []WrittenFieldValue ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: "}")!
-  mut _p.head = was
+  _p.head = was
   fields
 }
 
@@ -1237,7 +1237,7 @@ fn parse_arguments(mut _p: Parser) -> []WrittenArgument ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: ")")!
-  mut _p.head = was
+  _p.head = was
   arguments
 }
 
@@ -1560,15 +1560,32 @@ pub fn parse_type_parameters(
     }
   }
   pass_punctuation(p: mut _p, text_: "]")!
-  mut _p.head = was
+  _p.head = was
   parameters
 }
 
-/// A type parameter's bound: a trait with its type arguments, or an open
+/// A type parameter's bound: a contract with its type arguments, or an open
 /// record, `{ total: Cents, .. }` (SPEC.md 6.7).
 fn parse_bound(mut _p: Parser) -> WrittenExpression ! ParseError {
   if at_punctuation(p: _p, text: "{") {
-    parse_type(mut _p)
+    return parse_type(mut _p)
+  }
+  position := here(_p)
+  first := parse_bound_member(mut _p)!
+  if !at_punctuation(p: _p, text: "|") {
+    return first
+  }
+  mut members := [first]
+  while accept_punctuation(p: mut _p, text: "|") {
+    mut members.push(parse_bound_member(mut _p)!)
+  }
+  expression(position, form: WrittenSumType { members, shared: [] })
+}
+
+/// A member of a sum written as a bound (SPEC.md 6.7): a named type, or a type in parentheses, which stays one member (`T: A | (B | C)` takes `A` or the sum `B | C`).
+fn parse_bound_member(mut _p: Parser) -> WrittenExpression ! ParseError {
+  if at_punctuation(p: _p, text: "(") {
+    parse_tuple_type(mut _p)
   } else {
     parse_named_type(mut _p)
   }
@@ -1708,7 +1725,7 @@ pub fn parse_type_arguments(
     }
   }
   pass_punctuation(p: mut _p, text_: "]")!
-  mut _p.head = was
+  _p.head = was
   items
 }
 
@@ -1744,7 +1761,7 @@ fn parse_function_type(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: ")")!
-  mut _p.head = was
+  _p.head = was
   pass_punctuation(p: mut _p, text_: "->")!
   result := parse_type(mut _p)!
   expression(position, form: WrittenFunctionType { parameters, result })
@@ -1778,7 +1795,7 @@ fn parse_tuple_type(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: ")")!
-  mut _p.head = was
+  _p.head = was
   if elements.len() == 1 && commas == 0 {
     return Ok(elements.get(0) or unit_type(position))
   }
@@ -1832,7 +1849,7 @@ pub fn parse_fields(mut _p: Parser) -> ([]WrittenField, Bool) ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: "}")!
-  mut _p.head = was
+  _p.head = was
   (fields, open)
 }
 
@@ -1900,7 +1917,7 @@ pub fn parse_parameters(mut _p: Parser) -> []WrittenParameter ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: ")")!
-  mut _p.head = was
+  _p.head = was
   parameters
 }
 
@@ -2208,7 +2225,7 @@ fn parse_pattern_list(
     }
   }
   pass_punctuation(mut p, text_: close)!
-  mut p.head = was
+  p.head = was
   patterns
 }
 
@@ -2239,7 +2256,7 @@ fn parse_field_patterns(
     }
   }
   pass_punctuation(p: mut _p, text_: "}")!
-  mut _p.head = was
+  _p.head = was
   (fields, rest)
 }
 
@@ -2264,7 +2281,7 @@ fn parse_tuple_pattern(mut _p: Parser) -> WrittenPattern ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: ")")!
-  mut _p.head = was
+  _p.head = was
   if elements.len() == 1 && commas == 0 {
     return Ok(elements.get(0) or pattern(position, form: WrittenWildcard))
   }
@@ -2301,7 +2318,7 @@ fn parse_list_pattern(mut _p: Parser) -> WrittenPattern ! ParseError {
     }
   }
   pass_punctuation(p: mut _p, text_: "]")!
-  mut _p.head = was
+  _p.head = was
   pattern(position, form: WrittenListPattern { elements, rest })
 }
 
@@ -2328,7 +2345,7 @@ pub fn parse_block(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   advance(mut _p)
-  mut _p.head = was
+  _p.head = was
   mut result: WrittenExpression? = None
   match last {
     Some(final) => match final.form {
@@ -2432,9 +2449,9 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
     unrolled := accept_keyword(p: mut _p, text: "comptime")
     advance(mut _p)
     was := _p.head
-    mut _p.head = true
+    _p.head = true
     taken := parse_pattern(mut _p)!
-    mut _p.head = was
+    _p.head = was
     pass_keyword(p: mut _p, text_: "in")!
     iterable := parse_head(mut _p)!
     (invariants, decreasing) := parse_loop_clauses(mut _p)!
@@ -2515,7 +2532,10 @@ fn parse_statement_form(mut _p: Parser) -> WrittenStatementForm ! ParseError {
   }
   if sign != "" {
     if mutable {
-      advance(mut _p)
+      return ParseError {
+        position,
+        message: "an assignment is written without `mut`: `=` already says the value changes (SPEC.md 2.8)",
+      }
     }
     place := parse_postfix(p: mut _p, mark: Unmarked)!
     if !is_place(place) {
@@ -2592,7 +2612,7 @@ fn parse_proof_block(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   advance(mut _p)
-  mut _p.head = was
+  _p.head = was
   expression(position, form: WrittenBlock { statements, result: None })
 }
 
@@ -2787,7 +2807,7 @@ fn parse_proof_match(mut _p: Parser) -> WrittenExpression ! ParseError {
     }
   }
   advance(mut _p)
-  mut _p.head = was
+  _p.head = was
   expression(position, form: WrittenMatch { subject, name: None, arms })
 }
 
@@ -2832,7 +2852,7 @@ fn parse_calc(mut _p: Parser) -> WrittenStatementForm ! ParseError {
     }
   }
   advance(mut _p)
-  mut _p.head = was
+  _p.head = was
   WrittenCalc { first, steps }
 }
 

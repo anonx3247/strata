@@ -28,7 +28,7 @@ law rebuilt_twice(items: []Int)
 type Shelf = { items: []Int }
 
 /// A value with a copy of itself that is the same value.
-trait Copied: Eq {
+contract Copied: Eq {
   law copy_is_same(value: Self)
     holds value.copy() == value
   fn copy(self) -> Self

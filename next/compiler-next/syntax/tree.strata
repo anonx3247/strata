@@ -39,7 +39,7 @@ pub type DefinitionForm =
     pub type_parameters: []TypeParameter,
     pub parameters: []Parameter,
     pub result: Expression,
-    pub contracts: []Contract,
+    pub contracts: []Clause,
     pub body: Expression?,
   }
   | Extern {
@@ -48,24 +48,24 @@ pub type DefinitionForm =
     pub pure_: Bool,
     pub parameters: []Parameter,
     pub result: Expression,
-    pub contracts: []Contract,
+    pub contracts: []Clause,
   }
   | TypeDefinition {
     pub distinct_: Bool,
     pub type_parameters: []TypeParameter,
     pub value: Expression,
   }
-  | Trait {
+  | Contract {
     pub type_parameters: []TypeParameter,
-    pub supertraits: []Expression,
+    pub supercontracts: []Expression,
     pub models: []ModelDeclaration,
-    pub contracts: []Contract,
+    pub contracts: []Clause,
     pub laws: []Definition,
     pub methods: []Definition,
   }
   | Impl {
     pub type_parameters: []TypeParameter,
-    pub trait_: Expression?,
+    pub contract_: Expression?,
     pub target: Expression,
     pub models: []ModelValue,
     pub laws: []LawProof,
@@ -144,7 +144,7 @@ pub type ExpressionForm =
   // `move e`: an `Owned` value given away (SPEC.md 10.7, to try)
   | Move { pub value: Expression }
   | It
-  // `self` where no parameter declares it: in a trait's own `ensures` and in an impl's ghost value
+  // `self` where no parameter declares it: in a contract's own `ensures` and in an impl's ghost value
   | SelfValue
   | Mock { pub mocked: Expression }
   | Old { pub value: Expression }
@@ -163,7 +163,7 @@ pub type ExpressionForm =
 /// first.
 pub type LiteralNumber =
   | Small(Int)
-  | Large([]Int)
+  | Large([]u8)
 
 /// A node's postorder index within its definition.
 pub type NodeIndex = Int where it >= 0 && it < 4294967296
@@ -279,9 +279,9 @@ pub type Variance =
   | Contravariant
   | Invariant
 
-pub type Contract = { pub assumed_: Bool, pub form: ContractForm }
+pub type Clause = { pub assumed_: Bool, pub form: ClauseForm }
 
-pub type ContractForm =
+pub type ClauseForm =
   | Requires { pub condition: Expression }
   | Ensures { pub condition: Expression }
   | Decreases { pub measures: []Expression }

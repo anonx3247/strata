@@ -1,6 +1,6 @@
 //! Packages of modules, written and stored, and the problems a pass reports.
 
-use syntax.tree.{Module, ModulePath}
+use syntax.tree.{Module, ModulePath, Key}
 use syntax.written.WrittenModule
 
 /// A package as read from text: each module at its path.
@@ -26,7 +26,13 @@ pub type Problem = {
   pub module: ModulePath,
   pub position: Int,
   pub message: String,
+  pub kind: ProblemKind = Other,
 }
+
+/// What a command can act on in a problem: a function `check` refuses because it only builds a value from its parameters (SPEC.md 6.4), or any other.
+pub type ProblemKind =
+  | OnlyBuildsValue { pub function: Key }
+  | Other
 
 /// Where a file is among its package's modules (SPEC.md 5.1): its module's path and its folder. `module` is a folder's own module, whose path is the folder's.
 pub type ModulePlace = { pub path: []String, pub folder: []String }
@@ -51,6 +57,7 @@ pub type Report =
     pub line: Int,
     pub column: Int,
     pub message: String,
+    pub kind: ProblemKind = Other,
   }
   | Unplaced { pub message: String }
 
@@ -58,7 +65,7 @@ impl Display for Report {
   /// `file:line:column: message`, or the message alone.
   fn text(self) -> String {
     match self {
-      Located { file, line, column, message } => f"{file}:{line}:{column}: {message}",
+      Located { file, line, column, message, .. } => f"{file}:{line}:{column}: {message}",
       Unplaced { message } => message,
     }
   }

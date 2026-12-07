@@ -115,7 +115,7 @@ use print.layout.{
   code_point_text,
   Line,
 }
-use syntax.lex.{render_number, render_decimal, render_string}
+use print.tokens.{render_number, render_decimal, render_string}
 use print.settings.{
   mentions_kept,
   mentions_unnamed,
@@ -1149,9 +1149,9 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
   }
 }
 
-/// A string literal: raw when the reader asks and it can be, else plain.
+/// A string literal: raw when it can be and holds a backslash (SPEC.md 1.6), else plain.
 fn string_form(site: Site, value: String) -> String {
-  if site.settings.raw_strings && can_be_raw(value) {
+  if can_be_raw(value) {
     "r\"" + value + "\""
   } else {
     render_string(value)
@@ -2504,13 +2504,8 @@ fn bare_statement(
         written: value,
         start: start + expression_size(target),
       )
-      mark := match target.form {
-        Local { .. } => "",
-        _ => "mut ",
-      }
       target_form := Sequence(
         [
-          Words(mark),
           operand(
             site: without_types(site),
             part: target_part,
@@ -2666,7 +2661,6 @@ fn bare_statement(
         match read_index_set(site, part) {
           Some(set) => return Sequence(
             [
-              Words("mut "),
               operand(
                 site,
                 part: set.base,
@@ -3594,7 +3588,7 @@ fn nested_place_form(
             || symbol == "%") {
           return Sequence(
             [
-              Words("mut " + place_read.place + " " + symbol + "= "),
+              Words(place_read.place + " " + symbol + "= "),
               expression(site: typed_site, part: right, place: around),
             ],
           )
@@ -3603,7 +3597,7 @@ fn nested_place_form(
       }
       Sequence(
         [
-          Words("mut " + place_read.place + " = "),
+          Words(place_read.place + " = "),
           expression(site: typed_site, part: place_read.value, place: around),
         ],
       )
@@ -4291,7 +4285,7 @@ fn format_text(_value: String) -> String {
     code := points.get(index) or 0
     if code == 92 && index + 1 < end {
       following := points.get(index + 1) or 0
-      text += "\\" + code_point_text(following)
+      text += r"\" + code_point_text(following)
       if following == 117 {
         in_code_point = true
       }
@@ -4303,9 +4297,9 @@ fn format_text(_value: String) -> String {
       } else if code == 123 && in_code_point {
         text += "{"
       } else if code == 123 {
-        text += "\\{"
+        text += r"\{"
       } else if code == 125 {
-        text += "\\}"
+        text += r"\}"
       } else {
         text += code_point_text(code)
       }

@@ -1,23 +1,67 @@
-use syntax.token.{
-  Token,
-  Identifier,
-  Keyword,
-  Punctuation,
-  IntegerToken,
-  Newline,
-  End,
-  DocCommentToken,
-  CommentToken,
+//! Fuzzing's cases (SPEC.md 8.2): values generated from a function's elaborated parameter types and refinements, each a literal tree, and the tests that run the function on them, written by the printer.
+
+use syntax.tree.{
+  Module,
+  Key,
+  Id,
+  ModulePath,
+  Definition,
+  Function,
+  Extern,
+  TypeDefinition,
+  Contract,
+  Impl,
+  Expression,
+  Parameter,
+  Plain,
+  Mutable,
+  Capability,
+  AtComptime,
+  Clause,
+  Requires,
+  Ensures,
+  Integer,
+  Small,
+  Text,
+  Local,
+  Global,
+  It,
+  Call,
+  Static,
+  Argument,
+  Construct,
+  RecordLiteral,
+  FieldValue,
+  Tuple,
+  ListLiteral,
+  And,
+  Not,
+  Or,
+  Implies,
+  Iff,
+  SumType,
+  Atom,
+  Named,
+  RecordType,
+  TupleType,
+  Refinement,
+  TypeApplication,
 }
-use syntax.tree.Small
-use syntax.lex.lex
+use syntax.walk.{Node, ExpressionNode, map_children, children}
+use syntax.number.{nodes, parameter_indices}
+use syntax.program.{Package, PackageModule}
+use package.loading.names_world
+use print.print_definition
+use print.settings.{Settings, Site, module_scope, definition_scope}
+use print.expressions
+use print.sugar_readers.Placed
+use print.layout.render
 
 /// The generator's state: a linear congruential sequence modulo 2^31.
-// // Fuzzing's cases (SPEC.md 8.2): values generated from a function's parameter types and refinements, and the tests that run the function on them.
 pub type State = Int where 0 <= it < 2147483648
 
-/// A generated value: its literal, and each refinement it must meet with the value written for `it`.
-pub type Made = { pub text: String, pub guards: []String }
+/// A generated value: its literal, and each refinement it must meet with the value in place of `it`.
+pub type Made = { pub value: Expression, pub guards: []Expression }
 
 /// The closed range an integer is generated in, and the numbers in it that are left out; an end left open is `None`.
 pub type Bounds = { pub low: Int?, pub high: Int?, pub apart: []Int }
@@ -25,29 +69,11 @@ pub type Bounds = { pub low: Int?, pub high: Int?, pub apart: []Int }
 /// A function's fuzzing: the definitions and tests added to its module, and each case's call as a report shows it.
 pub type Driver = { pub name: String, pub text: String, pub cases: []String }
 
-/// A text and its tokens, comments and line ends left out.
-type Written = { text: String, tokens: []Token }
+/// A function's parameters, result and contracts, read from its definition.
+type Head = { parameters: []Parameter, result: Expression, contracts: []Clause }
 
-/// Tokens from one index up to another.
-type Span = { from: Int, to: Int }
-
-/// Names written before one type: `a, b: T`, with the mode word before them.
-type Item = { names: []String, mode: String, from: Int, to: Int }
-
-/// A contract clause: `requires`, `ensures` or `decreases`, and what it states.
-type Clause = { word: String, text: String }
-
-/// The head of a function's text.
-type Head = {
-  name: String,
-  parameters: []Item,
-  written: String,
-  result: String,
-  clauses: []Clause,
-}
-
-/// Where a type is written: the name a record or variant takes, the bounds an integer takes, how deep in named types, and whether an unknown name is a variant.
-type Place = { named: String, bounds: Bounds, depth: Int, member: Bool }
+/// Where a type is generated: the record or member a record type builds, its module, the bounds an integer takes, and how deep in named types.
+type Place = { named: Key?, home: ModulePath, bounds: Bounds, depth: Int }
 
 /// The state after `_state`.
 pub fn stepped(_state: State) -> State {
@@ -106,7 +132,7 @@ fn whole(mut state: State, bounds: Bounds) -> Int {
   kept_apart(number: clipped(number: picked, bounds), bounds)
 }
 
-/// Up to five characters among letters, digits, a space, `_` and `-`, as a literal.
+/// Up to five characters among letters, digits, a space, `_` and `-`.
 fn word(mut state: State) -> String {
   letters := "abz 09_-"
   count := below(mut state, bound: 6)
@@ -117,7 +143,7 @@ fn word(mut state: State) -> String {
     text += letters.slice(from: place, to: place + 1)
     at += 1
   }
-  "\"" + text + "\""
+  text
 }
 
 /// The bounds both give.
@@ -139,191 +165,53 @@ fn both(first, second: Bounds) -> Bounds {
   Bounds { low, high, apart: first.apart + second.apart }
 }
 
-fn mark_of(_token: Token) -> String {
-  match _token.kind {
-    Punctuation(mark) => mark,
-    _ => "",
-  }
-}
-
-fn word_of(_token: Token) -> String {
-  match _token.kind {
-    Keyword(written) => written,
-    _ => "",
-  }
-}
-
-fn name_of(_token: Token) -> String {
-  match _token.kind {
-    Identifier(name) => name,
-    _ => "",
-  }
-}
-
-fn mark_at(tokens: []Token, at: Int) -> String {
-  match tokens.get(at) {
-    Some(token) => mark_of(token),
-    None => "",
-  }
-}
-
-fn word_at(tokens: []Token, at: Int) -> String {
-  match tokens.get(at) {
-    Some(token) => word_of(token),
-    None => "",
-  }
-}
-
-fn name_at(tokens: []Token, at: Int) -> String {
-  match tokens.get(at) {
-    Some(token) => name_of(token),
-    None => "",
-  }
-}
-
-/// How a bracket changes the depth.
-fn depth_step(_mark: String) -> Int {
-  if _mark == "(" || _mark == "[" || _mark == "{" {
-    1
-  } else if _mark == ")" || _mark == "]" || _mark == "}" {
-    -1
-  } else {
-    0
-  }
-}
-
-/// The tokens that are neither comments nor line ends nor the end.
-fn significant(_tokens: []Token) -> []Token {
-  mut kept: []Token = []
-  for token in _tokens {
-    match token.kind {
-      Newline => (),
-      End => (),
-      DocCommentToken(_) => (),
-      CommentToken(_) => (),
-      _ => mut kept.push(token),
-    }
-  }
-  kept
-}
-
-/// A text without the blanks at its ends.
-fn without_blanks(_text: String) -> String {
-  _text.trimmed()
-}
-
-/// The text from one token to the start of another.
-fn between(written: Written, from, to: Int) -> String {
-  first := match written.tokens.get(from) {
-    Some(token) => token.position,
-    None => written.text.byte_len(),
-  }
-  last := match written.tokens.get(to) {
-    Some(token) => token.position,
-    None => written.text.byte_len(),
-  }
-  if first >= last {
-    return ""
-  }
-  without_blanks(written.text.slice(from: first, to: last))
-}
-
-/// Whether a token is the refined value's name.
-fn is_it(_token: Token) -> Bool {
-  name_of(_token) == "it" || word_of(_token) == "it"
-}
-
-/// A predicate with a value written for each `it`.
-pub fn with_it(predicate, value: String) -> String {
-  tokens := match lex(predicate) {
-    Ok(found) => found,
-    Err(_) => return predicate,
-  }
-  mut written := ""
-  mut copied := 0
-  for token in tokens {
-    if is_it(token) && token.position >= copied {
-      written = written
-        + predicate.slice(from: copied, to: token.position)
-        + "("
-        + value
-        + ")"
-      copied = token.position + 2
-    }
-  }
-  written + predicate.slice(from: copied, to: predicate.byte_len())
-}
-
-/// The integer written at a place, after a `-` or not, and the place after it.
-fn number_at(tokens: []Token, at: Int) -> (Int, Int)? {
-  first := tokens.get(at) or { return None }
-  if mark_of(first) == "-" {
-    return match tokens.get(at + 1) {
-      Some(next) => match next.kind {
-        IntegerToken(number) => match number {
-          Small(value) => (0 - value, at + 2),
-          _ => None,
-        },
-        _ => None,
-      },
-      None => None,
-    }
-  }
-  match first.kind {
-    IntegerToken(number) => match number {
-      Small(value) => (value, at + 1),
-      _ => None,
+/// A predicate with a value in place of each `it`.
+fn with_it(node: Node, value: Expression) -> Node {
+  match node {
+    ExpressionNode(expression) => if expression.form is It {
+      return ExpressionNode(value)
     },
-    _ => None,
+    _ => (),
   }
+  map_children(node, change: child -> with_it(node: child, value))
 }
 
-/// Whether a comparison's side ends at a place: nothing is there, or `&&`, a comparison or a bracket.
-fn side_ends(tokens: []Token, at: Int) -> Bool {
-  if at < 0 || at >= tokens.len() {
-    return true
-  }
-  mark := mark_at(tokens, at)
-  mark == "&&" || is_comparison(mark) || mark == "(" || mark == ")"
-}
-
-fn is_comparison(_mark: String) -> Bool {
-  _mark == "<"
-    || _mark == "<="
-    || _mark == ">"
-    || _mark == ">="
-    || _mark == "=="
-    || _mark == "!="
+fn is_comparison(_operator: String) -> Bool {
+  _operator == "lt"
+    || _operator == "le"
+    || _operator == "gt"
+    || _operator == "ge"
+    || _operator == "eq"
 }
 
 /// The comparison with its sides exchanged.
-fn turned(_mark: String) -> String {
-  if _mark == "<" {
-    ">"
-  } else if _mark == "<=" {
-    ">="
-  } else if _mark == ">" {
-    "<"
-  } else if _mark == ">=" {
-    "<="
+fn turned(_operator: String) -> String {
+  if _operator == "lt" {
+    "gt"
+  } else if _operator == "le" {
+    "ge"
+  } else if _operator == "gt" {
+    "lt"
+  } else if _operator == "ge" {
+    "le"
   } else {
-    _mark
+    _operator
   }
 }
 
 /// The bounds with `it OPERATOR number` added.
 fn tighter(bounds: Bounds, operator: String, number: Int) -> Bounds {
-  stated := if operator == "<" {
+  stated := if operator == "lt" {
     Bounds { low: None, high: number - 1, apart: [] }
-  } else if operator == "<=" {
+  } else if operator == "le" {
     Bounds { low: None, high: number, apart: [] }
-  } else if operator == ">" {
+  } else if operator == "gt" {
     Bounds { low: number + 1, high: None, apart: [] }
-  } else if operator == ">=" {
+  } else if operator == "ge" {
     Bounds { low: number, high: None, apart: [] }
-  } else if operator == "==" {
+  } else if operator == "eq" {
     Bounds { low: number, high: number, apart: [] }
-  } else if operator == "!=" {
+  } else if operator == "ne" {
     Bounds { low: None, high: None, apart: [number] }
   } else {
     Bounds { low: None, high: None, apart: [] }
@@ -331,203 +219,31 @@ fn tighter(bounds: Bounds, operator: String, number: Int) -> Bounds {
   both(first: bounds, second: stated)
 }
 
-/// The bounds a predicate's conjuncts state by comparing `it` with a number. A predicate with `||` or `==>` states none.
-pub fn bounds_of(predicate: String) -> Bounds {
+/// The bounds a predicate's conjuncts state by comparing `it` with a number. A predicate with `||`, `==>`, `<=>` or a negation other than `!=` states none.
+fn bounds_of(context: Context, predicate: Expression) -> Bounds {
   open := Bounds { low: None, high: None, apart: [] }
-  tokens := match lex(predicate) {
-    Ok(found) => significant(found),
-    Err(_) => return open,
+  if has_alternatives(context, written: predicate) {
+    return open
   }
-  for token in tokens {
-    mark := mark_of(token)
-    if mark == "||" || mark == "==>" || mark == "<=>" || mark == "!" {
-      return open
-    }
-  }
-  mut bounds := open
-  mut at := 0
-  while at < tokens.len() {
-    match tokens.get(at) {
-      Some(token) => if is_it(token) && side_ends(tokens, at: at - 1) {
-        operator := mark_at(tokens, at: at + 1)
-        match number_at(tokens, at: at + 2) {
-          Some((number, after)) => if is_comparison(operator)
-            && side_ends(tokens, at: after) {
-            bounds = tighter(bounds, operator, number)
-          },
-          None => (),
-        }
-      },
-      None => (),
-    }
-    match number_at(tokens, at) {
-      Some((number, after)) => {
-        operator := mark_at(tokens, at: after)
-        following := match tokens.get(after + 1) {
-          Some(token) => is_it(token),
-          None => false,
-        }
-        if is_comparison(operator)
-          && following
-          && side_ends(tokens, at: at - 1)
-          && side_ends(tokens, at: after + 2) {
-          bounds = tighter(bounds, operator: turned(operator), number)
-        }
-      },
-      None => (),
-    }
-    at += 1
-  }
-  bounds
+  conjunct_bounds(context, predicate)
 }
 
-/// The spans between the `mark`s at depth 0 of `from..to`, empty ones left out. With `to_where`, nothing after a `where` at depth 0 is split.
-fn spans(
-  tokens: []Token,
-  from, to: Int,
-  mark: String,
-  to_where: Bool,
-) -> []Span {
-  mut found: []Span = []
-  mut depth := 0
-  mut start := from
-  mut refined := false
-  mut at := from
-  while at < to {
-    here := mark_at(tokens, at)
-    if depth == 0 && to_where && word_at(tokens, at) == "where" {
-      refined = true
-    }
-    if depth == 0 && here == mark && !refined {
-      if at > start {
-        mut found.push(Span { from: start, to: at })
-      }
-      start = at + 1
-    }
-    depth += depth_step(here)
-    at += 1
-  }
-  if to > start {
-    mut found.push(Span { from: start, to })
-  }
-  found
-}
-
-/// The first place in `from..to` at depth 0 that holds the mark or the keyword, or `to`.
-fn place_of(tokens: []Token, from, to: Int, wanted: String) -> Int {
-  mut depth := 0
-  mut at := from
-  while at < to {
-    here := mark_at(tokens, at)
-    if depth == 0 && (here == wanted || word_at(tokens, at) == wanted) {
-      return at
-    }
-    depth += depth_step(here)
-    at += 1
-  }
-  to
-}
-
-/// The names and types written in `from..to`: `a, b: T, c: U`, a default after `=` left out.
-fn items(tokens: []Token, from, to: Int) -> []Item {
-  mut found: []Item = []
-  mut waiting: []String = []
-  mut mode := ""
-  for part in spans(tokens, from, to, mark: ",", to_where: false) {
-    mut start := part.from
-    first := word_at(tokens, at: start)
-    if first == "mut"
-      || first == "cap"
-      || first == "comptime"
-      || first == "self" {
-      mode = first
-    }
-    if name_at(tokens, at: start) == "self" {
-      mode = "self"
-    }
-    while start < part.to && word_at(tokens, at: start) != "" {
-      start += 1
-    }
-    colon := place_of(tokens, from: start, to: part.to, wanted: ":")
-    mut waiting.push(name_at(tokens, at: start))
-    if colon < part.to {
-      mut found.push(
-        Item {
-          names: waiting,
-          mode,
-          from: colon + 1,
-          to: place_of(tokens, from: colon + 1, to: part.to, wanted: "="),
-        },
-      )
-      waiting = []
-      mode = ""
-    }
-  }
-  if waiting.len() > 0 {
-    mut found.push(Item { names: waiting, mode: "self", from: to, to })
-  }
-  found
-}
-
-/// The values of the types in each span, and their guards together.
+/// The values of types, each at a depth, and their guards together.
 fn made_each(
-  types: Dict[String, String],
-  written: Written,
-  parts: []Span,
+  context: Context,
+  types: []Expression,
+  home: ModulePath,
   depth: Int,
   mut state: State,
-) -> Made ! String {
-  mut texts: []String = []
-  mut guards: []String = []
-  for part in parts {
-    value := made(
-      types,
-      written,
-      from: part.from,
-      to: part.to,
-      place: Place {
-        named: "",
-        bounds: Bounds { low: None, high: None, apart: [] },
-        depth,
-        member: false,
-      },
-      mut state,
-    )!
-    mut texts.push(value.text)
+) -> ([]Expression, []Expression) ! String {
+  mut values: []Expression = []
+  mut guards: []Expression = []
+  for type_ in types {
+    value := made(context, type_, place: part_place(home, depth), mut state)!
+    mut values.push(value.value)
     guards += value.guards
   }
-  Made { text: join(parts: texts, separator: ", "), guards }
-}
-
-/// A record's fields, each with a value: `a: 1, b: true`.
-fn made_fields(
-  types: Dict[String, String],
-  written: Written,
-  from, to, depth: Int,
-  mut state: State,
-) -> Made ! String {
-  mut texts: []String = []
-  mut guards: []String = []
-  for item in items(tokens: written.tokens, from, to) {
-    for name in item.names {
-      value := made(
-        types,
-        written,
-        from: item.from,
-        to: item.to,
-        place: Place {
-          named: "",
-          bounds: Bounds { low: None, high: None, apart: [] },
-          depth,
-          member: false,
-        },
-        mut state,
-      )!
-      mut texts.push(name + ": " + value.text)
-      guards += value.guards
-    }
-  }
-  Made { text: join(parts: texts, separator: ", "), guards }
+  (values, guards)
 }
 
 /// The range of a machine integer type, or `None` for another name. The 64-bit ones stop at 2^62.
@@ -546,366 +262,213 @@ fn machine_range(_name: String) -> Bounds? {
     Bounds { low: 0, high: 4294967295, apart: [] }
   } else if _name == "s64" {
     Bounds { low: -4611686018427387904, high: 4611686018427387904, apart: [] }
-  } else if _name == "u64" {
+  } else if _name == "u64" || _name == "usize" {
     Bounds { low: 0, high: 4611686018427387904, apart: [] }
   } else {
     None
   }
 }
 
-/// A value of the type written in `from..to`, or why none is made. `types` gives each named type's text.
+/// A value of a type, or why none is made.
 fn made(
-  types: Dict[String, String],
-  written: Written,
-  from, to: Int,
+  context: Context,
+  type_: Expression,
   place: Place,
   mut state: State,
 ) -> Made ! String {
-  tokens := written.tokens
   if place.depth > 8 {
     return "a type nested too deep"
   }
-  members := spans(tokens, from, to, mark: "|", to_where: true)
-  if members.len() == 0 {
-    return "a type that is not written"
-  }
-  if members.len() > 1 || mark_at(tokens, at: from) == "|" {
-    pick := below(mut state, bound: members.len().max(1))
-    chosen := members.get(pick) or { return "a sum with no member" }
-    return made(
-      types,
-      written,
-      from: chosen.from,
-      to: chosen.to,
-      place: Place { ...place, depth: place.depth + 1, member: true },
-      mut state,
-    )
-  }
-  refined := place_of(tokens, from, to, wanted: "where")
-  if refined < to {
-    predicate := between(written, from: refined + 1, to)
-    base := made(
-      types,
-      written,
-      from,
-      to: refined,
-      place: Place {
-        ...place,
-        bounds: both(first: place.bounds, second: bounds_of(predicate)),
-        depth: place.depth + 1,
-      },
-      mut state,
-    )!
-    return Made {
-      text: base.text,
-      guards: base.guards + [with_it(predicate, value: base.text)],
-    }
-  }
-  opening := mark_at(tokens, at: from)
-  if opening == "(" {
-    parts := spans(
-      tokens,
-      from: from + 1,
-      to: to - 1,
-      mark: ",",
-      to_where: false,
-    )
-    match parts.get(0) {
-      Some(only) => if parts.len() == 1 {
-        return made(
-          types,
-          written,
-          from: only.from,
-          to: only.to,
-          place: Place { ...place, depth: place.depth + 1 },
-          mut state,
-        )
-      },
-      None => (),
-    }
-    inside := made_each(
-      types,
-      written,
-      parts,
-      depth: place.depth + 1,
-      mut state,
-    )!
-    return Made { text: "(" + inside.text + ")", guards: inside.guards }
-  }
-  if opening == "{" {
-    if place.named == "" {
-      return "a record type with no name"
-    }
-    inside := made_fields(
-      types,
-      written,
-      from: from + 1,
-      to: to - 1,
-      depth: place.depth + 1,
-      mut state,
-    )!
-    return Made {
-      text: place.named + " { " + inside.text + " }",
-      guards: inside.guards,
-    }
-  }
-  mut after := from + 1
-  while mark_at(tokens, at: after) == "." && after + 1 < to {
-    after += 2
-  }
-  name := name_at(tokens, at: after - 1)
-  shown := between(written, from, to: after)
-  if name == "" {
-    return f"no generator for `{between(written, from, to)}`"
-  }
-  following := if after < to {
-    mark_at(tokens, at: after)
-  } else {
-    ""
-  }
-  if following == "(" {
-    inside := made_each(
-      types,
-      written,
-      parts: spans(
-        tokens,
-        from: after + 1,
-        to: to - 1,
-        mark: ",",
-        to_where: false,
-      ),
-      depth: place.depth + 1,
-      mut state,
-    )!
-    return Made { text: shown + "(" + inside.text + ")", guards: inside.guards }
-  }
-  if following == "{" {
-    inside := made_fields(
-      types,
-      written,
-      from: after + 1,
-      to: to - 1,
-      depth: place.depth + 1,
-      mut state,
-    )!
-    return Made {
-      text: shown + " { " + inside.text + " }",
-      guards: inside.guards,
-    }
-  }
-  arguments := if following == "[" {
-    spans(tokens, from: after + 1, to: to - 1, mark: ",", to_where: false)
-  } else {
-    []
-  }
-  if name == "Int" && arguments.len() == 0 {
-    number := whole(mut state, bounds: place.bounds)
-    return Made { text: f"{number}", guards: [] }
-  }
-  match machine_range(name) {
-    Some(range) => {
-      number := whole(
-        mut state,
-        bounds: both(first: place.bounds, second: range),
-      )
-      return Made { text: f"{number}", guards: [] }
-    },
-    None => (),
-  }
-  if name == "Bool" {
-    truth := if below(mut state, bound: 2) == 0 {
-      "false"
-    } else {
-      "true"
-    }
-    return Made { text: truth, guards: [] }
-  }
-  if name == "String" {
-    return Made { text: word(mut state), guards: [] }
-  }
-  if name == "List" || name == "Set" || name == "Dict" {
-    least := if name == "List" {
-      0
-    } else {
-      1
-    }
-    count := least + below(mut state, bound: 5)
-    mut texts: []String = []
-    mut guards: []String = []
-    mut at := 0
-    while at < count {
-      inside := made_each(
-        types,
-        written,
-        parts: arguments,
-        depth: place.depth + 1,
-        mut state,
-      )!
-      if name == "Dict" {
-        mut texts.push("(" + inside.text + ")")
-      } else {
-        mut texts.push(inside.text)
-      }
-      guards += inside.guards
-      at += 1
-    }
-    listed := "[" + join(parts: texts, separator: ", ") + "]"
-    text := if name == "List" {
-      listed
-    } else if name == "Set" {
-      "set(" + listed + ")"
-    } else {
-      "dict(" + listed + ")"
-    }
-    return Made { text, guards }
-  }
-  if name == "Option" {
-    if below(mut state, bound: 4) == 0 {
-      return Made { text: "None", guards: [] }
-    }
-    inside := made_each(
-      types,
-      written,
-      parts: arguments,
-      depth: place.depth + 1,
-      mut state,
-    )!
-    return Made { text: "Some(" + inside.text + ")", guards: inside.guards }
-  }
-  if name == "Result" {
-    side := below(mut state, bound: 4)
-    part := if side == 0 {
-      arguments.get(1)
-    } else {
-      arguments.get(0)
-    } or { return "a `Result` without its two types" }
-    inside := made_each(
-      types,
-      written,
-      parts: [part],
-      depth: place.depth + 1,
-      mut state,
-    )!
-    wrapped := if side == 0 {
-      "Err(" + inside.text + ")"
-    } else {
-      "Ok(" + inside.text + ")"
-    }
-    return Made { text: wrapped, guards: inside.guards }
-  }
-  if arguments.len() > 0 {
-    return f"no generator for `{name}`"
-  }
-  match types.get(name) {
-    Some(text) => {
-      inner := match lex(text) {
-        Ok(found) => significant(found),
-        Err(_) => return f"the type `{name}` was not read",
-      }
+  deeper := place.depth + 1
+  match type_.form {
+    SumType { members } => {
+      pick := below(mut state, bound: members.len().max(1))
+      chosen := members.get(pick) or { return "a sum with no member" }
       made(
-        types,
-        written: Written { text, tokens: inner },
-        from: 0,
-        to: inner.len(),
+        context,
+        type_: chosen,
+        place: Place { ...place, depth: deeper },
+        mut state,
+      )
+    },
+    Refinement { base, predicate } => {
+      inner := made(
+        context,
+        type_: base,
         place: Place {
-          named: shown,
-          bounds: place.bounds,
-          depth: place.depth + 1,
-          member: true,
+          ...place,
+          bounds: both(
+            first: place.bounds,
+            second: bounds_of(context, predicate),
+          ),
+          depth: deeper,
         },
         mut state,
-      )
+      )!
+      guard := match with_it(
+        node: ExpressionNode(predicate),
+        value: inner.value,
+      ) {
+        ExpressionNode(expression) => expression,
+        _ => predicate,
+      }
+      Made { value: inner.value, guards: inner.guards + [guard] }
     },
-    None => if place.member {
-      Made { text: shown, guards: [] }
-    } else {
-      f"no generator for `{name}`"
+    TupleType { elements } => {
+      match elements.get(0) {
+        Some(only) => if elements.len() == 1 {
+          return made(
+            context,
+            type_: only,
+            place: Place { ...place, depth: deeper },
+            mut state,
+          )
+        },
+        None => (),
+      }
+      parts := made_each(
+        context,
+        types: elements,
+        home: place.home,
+        depth: deeper,
+        mut state,
+      )!
+      Made {
+        value: Expression { type_: type_, form: Tuple { elements: parts.0 } },
+        guards: parts.1,
+      }
     },
-  }
-}
-
-/// The index of the bracket that closes the one at `open`, or the number of tokens.
-fn closing(tokens: []Token, open: Int) -> Int {
-  mut depth := 0
-  mut at := open
-  while at < tokens.len() {
-    depth += depth_step(mark_at(tokens, at))
-    if depth == 0 {
-      return at
-    }
-    at += 1
-  }
-  tokens.len()
-}
-
-/// The first place from `from` on, outside brackets, that holds a contract's keyword or the body's `{`, or the number of tokens.
-fn clause_end(tokens: []Token, from: Int) -> Int {
-  mut depth := 0
-  mut at := from
-  while at < tokens.len() {
-    here := mark_at(tokens, at)
-    held := word_at(tokens, at)
-    if depth == 0
-      && (here == "{"
-        || held == "requires"
-        || held == "ensures"
-        || held == "decreases") {
-      return at
-    }
-    depth += depth_step(here)
-    at += 1
-  }
-  tokens.len()
-}
-
-/// The head of a function's text, or why it is not fuzzed.
-fn head_of(written: Written) -> Head ! String {
-  tokens := written.tokens
-  mut start := 0
-  while start < tokens.len() && word_at(tokens, at: start) != "fn" {
-    start += 1
-  }
-  name := name_at(tokens, at: start + 1)
-  if name == "" {
-    return "it has no name"
-  }
-  if mark_at(tokens, at: start + 2) == "[" {
-    return "it is generic"
-  }
-  if mark_at(tokens, at: start + 2) != "(" {
-    return "its parameters were not read"
-  }
-  close := closing(tokens, open: start + 2)
-  parameters := items(tokens, from: start + 3, to: close)
-  for parameter in parameters {
-    if parameter.mode != "" {
-      return f"it takes a `{parameter.mode}` parameter"
-    }
-  }
-  mut at := clause_end(tokens, from: close + 1)
-  result := if mark_at(tokens, at: close + 1) == "->" {
-    between(written, from: close + 2, to: at)
-  } else {
-    ""
-  }
-  mut clauses: []Clause = []
-  while at < tokens.len() && word_at(tokens, at) != "" {
-    next := clause_end(tokens, from: at + 1)
-    mut clauses.push(
-      Clause {
-        word: word_at(tokens, at),
-        text: between(written, from: at + 1, to: next),
+    RecordType { fields, .. } => {
+      named := place.named or { return "a record type with no name" }
+      mut values: []FieldValue = []
+      mut guards: []Expression = []
+      for field in fields {
+        value := made(
+          context,
+          type_: field.type_,
+          place: part_place(home: place.home, depth: deeper),
+          mut state,
+        )!
+        mut values.push(
+          FieldValue {
+            field: Key { module: place.home, id: field.id },
+            value: value.value,
+          },
+        )
+        guards += value.guards
+      }
+      Made {
+        value: Expression {
+          type_: type_,
+          form: Construct {
+            named,
+            value: Expression {
+              type_: type_,
+              form: RecordLiteral { base: None, fields: values },
+            },
+          },
+        },
+        guards,
+      }
+    },
+    Named { id, inner } => {
+      key := Key { module: place.home, id }
+      match inner.form {
+        RecordType { .. } => made(
+          context,
+          type_: inner,
+          place: Place { ...place, named: key, depth: place.depth },
+          mut state,
+        ),
+        TupleType { elements } => {
+          parts := made_each(
+            context,
+            types: elements,
+            home: place.home,
+            depth: deeper,
+            mut state,
+          )!
+          value := match parts.0.get(0) {
+            Some(only) => if parts.0.len() == 1 {
+              only
+            } else {
+              Expression { type_: inner, form: Tuple { elements: parts.0 } }
+            },
+            None => Expression { type_: inner, form: Tuple { elements: [] } },
+          }
+          Made {
+            value: Expression {
+              type_: type_,
+              form: Construct { named: key, value },
+            },
+            guards: parts.1,
+          }
+        },
+        _ => {
+          part := made(
+            context,
+            type_: inner,
+            place: part_place(home: place.home, depth: deeper),
+            mut state,
+          )!
+          Made {
+            value: Expression {
+              type_: type_,
+              form: Construct { named: key, value: part.value },
+            },
+            guards: part.guards,
+          }
+        },
+      }
+    },
+    Atom { id } => Made {
+      value: Expression {
+        type_: type_,
+        form: Global { key: Key { module: place.home, id } },
       },
-    )
-    at = next
+      guards: [],
+    },
+    Global { key } => named_value(context, key, type_, place, mut state),
+    TypeApplication { generic, arguments } => {
+      key := global_key(generic) or {
+        return "no generator for a type of this form"
+      }
+      applied(context, key, arguments, type_, place, mut state)
+    },
+    _ => "no generator for a type of this form",
   }
-  Head {
-    name,
-    parameters,
-    written: between(written, from: start + 3, to: close),
-    result,
-    clauses,
+}
+
+fn head_of(definition: Definition) -> Head ! String {
+  head := match definition.form {
+    Function { type_parameters, parameters, result, contracts, .. } => if type_parameters.len()
+      > 0 {
+      return "it is generic"
+    } else {
+      Head { parameters, result, contracts }
+    },
+    Extern { parameters, result, contracts, .. } => Head {
+      parameters,
+      result,
+      contracts,
+    },
+    _ => return "it is no function",
   }
+  for parameter in head.parameters {
+    mode := match parameter.mode {
+      Plain => "",
+      Mutable => "mut",
+      Capability => "cap",
+      AtComptime => "comptime",
+    }
+    if mode != "" {
+      return f"it takes a `{mode}` parameter"
+    }
+    if parameter.id is None {
+      return "its parameters were not read"
+    }
+  }
+  head
 }
 
 /// The arguments that pass each parameter its value: `name: value`, or the value alone for a `_name`.
@@ -933,123 +496,89 @@ pub fn started(seed: Int, name: String) -> State {
   stepped((seed % 32768 + 32768) % 32768 * 65536 + sum)
 }
 
-/// The tests that run a function on `runs` generated cases, from its text; `foreign` for an extern, whose `ensures` a wrapper checks. `Err` says why the function is not fuzzed.
+/// The tests that run a function of a module on `runs` generated cases; `foreign` for an extern, whose `ensures` a wrapper checks. `Err` says why the function is not fuzzed.
 pub fn driver(
-  text: String,
+  module: PackageModule,
+  program: []Package,
+  settings: Settings,
+  definition: Definition,
   foreign: Bool,
-  types: Dict[String, String],
   runs: Int where it > 0,
   seed: Int,
 ) -> Driver ! String {
-  tokens := match lex(text) {
-    Ok(found) => significant(found),
-    Err(_) => return "its text was not read",
-  }
-  written := Written { text, tokens }
-  head := head_of(written)!
+  name := module.module.names.get(definition.id) or { return "it has no name" }
+  head := head_of(definition)!
+  context := context_of(program)
+  site := definition_scope(
+    site: module_scope(module, program, settings),
+    definition,
+  )
   mut names: []String = []
   for parameter in head.parameters {
-    for name in parameter.names {
-      mut names.push(name)
-    }
+    mut names.push(module.module.names.get(parameter.id or 0) or "_")
   }
-  own := passed(names, values: names)
-  mut conditions: []String = []
-  mut promised := ""
-  for clause in head.clauses {
-    if clause.word == "requires" {
-      mut conditions.push("(" + clause.text + ")")
-    }
-    if clause.word == "ensures" {
-      promised = promised + "\n  ensures " + clause.text
-    }
-  }
-  meets := if conditions.len() == 0 {
-    "true"
+  prefix := "fuzzed_" + name
+  key := Key { module: module.path, id: definition.id }
+  mut code := ""
+  callee := if foreign {
+    code = kept_text(
+      module,
+      program,
+      settings,
+      key,
+      head,
+      name: prefix + "_kept",
+    )
+      + "\n\n"
+    prefix + "_kept"
   } else {
-    join(parts: conditions, separator: " && ")
+    name
   }
-  prefix := "fuzzed_" + head.name
-  arrow := if head.result == "" {
-    ""
-  } else {
-    " -> " + head.result
+  meets := match meets_text(
+    module,
+    program,
+    settings,
+    head,
+    name: prefix + "_meets",
+  ) {
+    Some(text) => {
+      code = code + text + "\n\n"
+      prefix + "_meets"
+    },
+    None => "",
   }
-  mut code := "fn "
-    + prefix
-    + "_meets("
-    + head.written
-    + ") -> Bool {\n  "
-    + meets
-    + "\n}\n\n"
-  called := if foreign {
-    code = code
-      + "fn "
-      + prefix
-      + "_kept("
-      + head.written
-      + ")"
-      + arrow
-      + promised
-      + " {\n  "
-      + head.name
-      + "("
-      + own
-      + ")\n}\n\n"
-    prefix + "_kept(" + own + ")"
-  } else {
-    head.name + "(" + own + ")"
-  }
-  code = code
-    + "fn "
-    + prefix
-    + "_on("
-    + head.written
-    + ") -> Bool {\n  if !"
-    + prefix
-    + "_meets("
-    + own
-    + ") {\n    return false\n  }\n  _ := "
-    + called
-    + "\n  true\n}\n\n"
-  mut state := started(seed, name: head.name)
+  mut state := started(seed, name)
   mut cases: []String = []
   mut all := "test " + prefix + "_run {\n  mut met := 0\n"
   mut number := 0
   while number < runs {
     mut values: []String = []
-    mut guards: []String = []
+    mut conditions: []String = []
     for parameter in head.parameters {
-      for each in parameter.names {
-        value := made(
-          types,
-          written,
-          from: parameter.from,
-          to: parameter.to,
-          place: Place {
-            named: "",
-            bounds: Bounds { low: None, high: None, apart: [] },
-            depth: 0,
-            member: false,
-          },
-          mut state,
-        )!
-        mut values.push(value.text)
-        for guard in value.guards {
-          mut guards.push("(" + guard + ")")
-        }
+      value := made(
+        context,
+        type_: parameter.type_,
+        place: part_place(home: module.path, depth: 0),
+        mut state,
+      )!
+      mut values.push(shown(site, value: value.value))
+      for guard in value.guards {
+        mut conditions.push("(" + shown(site, value: guard) + ")")
       }
     }
-    given := passed(names, values)
-    call := prefix + "_on(" + given + ")"
-    body := if guards.len() == 0 {
-      "  " + call + "\n"
+    arguments := passed(names, values)
+    if meets != "" {
+      mut conditions.push(meets + "(" + arguments + ")")
+    }
+    call := "_ := " + callee + "(" + arguments + ")\n"
+    body := if conditions.len() == 0 {
+      "  " + call + "  true\n"
     } else {
       "  if "
-        + join(parts: guards, separator: " && ")
+        + join(parts: conditions, separator: " && ")
         + " {\n    "
         + call
-        + "\n  } else {\n    false\n  }\n"
+        + "    true\n  } else {\n    false\n  }\n"
     }
     code = code
       + f"fn {prefix}_case_{number}() -> Bool "
@@ -1061,30 +590,11 @@ pub fn driver(
       + f"  _ := {prefix}_case_{number}()\n"
       + "}\n\n"
     all = all + f"  if {prefix}_case_{number}() " + "{\n    met += 1\n  }\n"
-    mut cases.push(head.name + "(" + given + ")")
+    mut cases.push(name + "(" + arguments + ")")
     number += 1
   }
   code = code + all + "  assert met > 0\n}\n"
-  Driver { name: head.name, text: code, cases }
-}
-
-/// What a type definition's text gives the type: the text after its `=`.
-pub fn type_value(_text: String) -> String {
-  tokens := match lex(_text) {
-    Ok(found) => significant(found),
-    Err(_) => return "",
-  }
-  mut at := 0
-  while at < tokens.len() {
-    if mark_at(tokens, at) == "=" {
-      return match tokens.get(at + 1) {
-        Some(token) => _text.slice(from: token.position, to: _text.byte_len()),
-        None => "",
-      }
-    }
-    at += 1
-  }
-  ""
+  Driver { name, text: code, cases }
 }
 
 /// A number of the bounds that is none of those left out: the number itself, or the nearest above it in the bounds, or below. The number itself when the bounds hold no other.
@@ -1102,4 +612,653 @@ fn kept_apart(number: Int, bounds: Bounds) -> Int {
     }
   }
   number
+}
+
+/// A call a literal is written with: the function, its one parameter, and the operator it is written as.
+type Callee = { function: Key, parameter: Key, written_as: Key? }
+
+/// What generated literals are built from: core's members and functions, the negation of each integer type, every name, and each type definition by its key.
+type Context = {
+  names: Dict[Key, String],
+  types: Dict[Key, Definition],
+  members: Dict[String, Key],
+  functions: Dict[String, Callee],
+  negations: Dict[Key, Callee],
+}
+
+/// The context of a program's literals: core's `Bool`, `Option` and `Result` members, its `set` and `dict`, and the `Neg` method of each type that has one.
+fn context_of(program: []Package) -> Context {
+  names := names_world(program)
+  mut types: Dict[Key, Definition] = Dict {}
+  mut members: Dict[String, Key] = Dict {}
+  mut functions: Dict[String, Callee] = Dict {}
+  mut negations: Dict[Key, Callee] = Dict {}
+  mut negate: Key? = None
+  for package in program {
+    for member in package.modules {
+      for definition in member.module.definitions {
+        key := Key { module: member.path, id: definition.id }
+        name := names.get(key) or ""
+        match definition.form {
+          TypeDefinition { value, .. } => {
+            mut types.insert(key, value: definition)
+            if package.name == "core" {
+              for id in member_ids(value) {
+                mut members.insert(
+                  key: member.module.names.get(id) or "",
+                  value: Key { module: member.path, id },
+                )
+              }
+            }
+          },
+          Function { parameters, .. } => if package.name == "core"
+            && (name == "set" || name == "dict") {
+            match parameters.get(0) {
+              Some(first) => match first.id {
+                Some(id) => mut functions.insert(
+                  key: name,
+                  value: Callee {
+                    function: key,
+                    parameter: Key { module: member.path, id },
+                    written_as: None,
+                  },
+                ),
+                None => (),
+              },
+              None => (),
+            }
+          },
+          Contract { methods, .. } => if package.name == "core"
+            && name == "Neg" {
+            for method in methods {
+              if member.module.names.get(method.id) == Some("neg") {
+                negate = Some(Key { module: member.path, id: method.id })
+              }
+            }
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  for package in program {
+    for member in package.modules {
+      for definition in member.module.definitions {
+        match definition.form {
+          Impl { contract_, target, methods, .. } => {
+            implemented := match contract_ {
+              Some(written) => global_key(written),
+              None => None,
+            }
+            is_negation := match implemented {
+              Some(key) => names.get(key) == Some("Neg"),
+              None => false,
+            }
+            match global_key(target) {
+              Some(numeric) => if is_negation {
+                for method in methods {
+                  match method.form {
+                    Function { parameters, .. } => match parameters.get(0) {
+                      Some(first) => match first.id {
+                        Some(id) => mut negations.insert(
+                          key: numeric,
+                          value: Callee {
+                            function: Key {
+                              module: member.path,
+                              id: method.id,
+                            },
+                            parameter: Key { module: member.path, id },
+                            written_as: negate,
+                          },
+                        ),
+                        None => (),
+                      },
+                      None => (),
+                    },
+                    _ => (),
+                  }
+                }
+              },
+              None => (),
+            }
+          },
+          _ => (),
+        }
+      }
+    }
+  }
+  Context { names, types, members, functions, negations }
+}
+
+/// The ids of a sum type's members.
+fn member_ids(_value: Expression) -> []Int {
+  match _value.form {
+    SumType { members } => {
+      mut ids: []Int = []
+      for member in members {
+        match member.form {
+          Atom { id } => mut ids.push(id),
+          Named { id, .. } => mut ids.push(id),
+          _ => (),
+        }
+      }
+      ids
+    },
+    _ => [],
+  }
+}
+
+/// The key an expression names, when it is a name.
+fn global_key(_written: Expression) -> Key? {
+  match _written.form {
+    Global { key } => key,
+    _ => None,
+  }
+}
+
+/// The name of a call's method, as its operator is written or else its own.
+fn method_name(context: Context, written: Expression) -> String {
+  match written.form {
+    Call { target, .. } => match target {
+      Static { definition, written_as } => context.names.get(
+        written_as or definition,
+      ) or "",
+      _ => "",
+    },
+    _ => "",
+  }
+}
+
+/// The two values a call is given, in order.
+fn operands(_call: Expression) -> []Expression {
+  match _call.form {
+    Call { arguments, .. } => [argument.value for argument in arguments],
+    _ => [],
+  }
+}
+
+/// The integer an expression is when it is a literal or a negated literal.
+fn number_of(context: Context, written: Expression) -> Int? {
+  match written.form {
+    Integer { value } => match value {
+      Small(number) => number,
+      _ => None,
+    },
+    Call { .. } => if method_name(context, written) == "neg" {
+      match operands(written).get(0) {
+        Some(inner) => match number_of(context, written: inner) {
+          Some(number) => 0 - number,
+          None => None,
+        },
+        None => None,
+      }
+    } else {
+      None
+    },
+    _ => None,
+  }
+}
+
+/// Whether an expression holds an `||`, an implication, an equivalence or a negation of anything but `==`.
+fn has_alternatives(context: Context, written: Expression) -> Bool {
+  match written.form {
+    Or { .. } => return true,
+    Implies { .. } => return true,
+    Iff { .. } => return true,
+    Not { value } => if method_name(context, written: value) != "eq" {
+      return true
+    },
+    _ => (),
+  }
+  for child in children(ExpressionNode(written)) {
+    match child {
+      ExpressionNode(inner) => if has_alternatives(context, written: inner) {
+        return true
+      },
+      _ => (),
+    }
+  }
+  false
+}
+
+fn conjunct_bounds(context: Context, predicate: Expression) -> Bounds {
+  open := Bounds { low: None, high: None, apart: [] }
+  match predicate.form {
+    And { left, right } => both(
+      first: conjunct_bounds(context, predicate: left),
+      second: conjunct_bounds(context, predicate: right),
+    ),
+    Not { value } => match compared(context, comparison: value) {
+      Some((operator, number)) => if operator == "eq" {
+        tighter(bounds: open, operator: "ne", number)
+      } else {
+        open
+      },
+      None => open,
+    },
+    _ => match compared(context, comparison: predicate) {
+      Some((operator, number)) => tighter(bounds: open, operator, number),
+      None => open,
+    },
+  }
+}
+
+/// A comparison of `it` with a number, as `it OPERATOR number`.
+fn compared(context: Context, comparison: Expression) -> (String, Int)? {
+  operator := method_name(context, written: comparison)
+  if !is_comparison(operator) {
+    return None
+  }
+  sides := operands(comparison)
+  left := sides.get(0)?
+  right := sides.get(1)?
+  if left.form is It {
+    return (operator, number_of(context, written: right)?)
+  }
+  if right.form is It {
+    return (turned(operator), number_of(context, written: left)?)
+  }
+  None
+}
+
+/// Open bounds at a depth, for a part of a value.
+fn part_place(home: ModulePath, depth: Int) -> Place {
+  Place {
+    named: None,
+    home,
+    bounds: Bounds { low: None, high: None, apart: [] },
+    depth,
+  }
+}
+
+/// The literal of an integer of a type: a negative one is `Neg.neg` of its size.
+fn integer(
+  context: Context,
+  number: Int,
+  type_: Expression,
+) -> Expression ! String {
+  if number >= 0 {
+    return Expression { type_: type_, form: Integer { value: Small(number) } }
+  }
+  negation := context.negations.get(
+    global_key(type_) or { return "a number type with no `Neg`" },
+  ) or { return "a number type with no `Neg`" }
+  Expression {
+    type_: type_,
+    form: Call {
+      target: Static {
+        definition: negation.function,
+        written_as: negation.written_as,
+      },
+      arguments: [
+        Argument {
+          parameter: negation.parameter,
+          value: Expression {
+            type_: type_,
+            form: Integer { value: Small(0 - number) },
+          },
+        },
+      ],
+    },
+  }
+}
+
+/// A value of core's member of that name: an atom alone, any other around its value.
+fn member_value(
+  context: Context,
+  name: String,
+  value: Expression?,
+  type_: Expression,
+) -> Expression ! String {
+  key := context.members.get(name) or { return f"core has no `{name}`" }
+  match value {
+    Some(inner) => Expression {
+      type_: type_,
+      form: Construct { named: key, value: inner },
+    },
+    None => Expression { type_: type_, form: Global { key } },
+  }
+}
+
+/// A call of core's `set` or `dict` on a list.
+fn collection(
+  context: Context,
+  name: String,
+  list, type_: Expression,
+) -> Expression ! String {
+  callee := context.functions.get(name) or { return f"core has no `{name}`" }
+  Expression {
+    type_: type_,
+    form: Call {
+      target: Static { definition: callee.function, written_as: None },
+      arguments: [Argument { parameter: callee.parameter, value: list }],
+    },
+  }
+}
+
+/// A value of a type a name gives: a number, a truth, a text, or a type definition's value.
+fn named_value(
+  context: Context,
+  key: Key,
+  type_: Expression,
+  place: Place,
+  mut state: State,
+) -> Made ! String {
+  name := context.names.get(key) or ""
+  if name == "Int" {
+    number := whole(mut state, bounds: place.bounds)
+    return Made { value: integer(context, number, type_)!, guards: [] }
+  }
+  match machine_range(name) {
+    Some(range) => {
+      number := whole(
+        mut state,
+        bounds: both(first: place.bounds, second: range),
+      )
+      return Made { value: integer(context, number, type_)!, guards: [] }
+    },
+    None => (),
+  }
+  if name == "Bool" {
+    truth := if below(mut state, bound: 2) == 0 {
+      "False"
+    } else {
+      "True"
+    }
+    return Made {
+      value: member_value(context, name: truth, value: None, type_)!,
+      guards: [],
+    }
+  }
+  if name == "String" {
+    return Made {
+      value: Expression { type_: type_, form: Text { value: word(mut state) } },
+      guards: [],
+    }
+  }
+  definition := context.types.get(key) or {
+    return f"no generator for `{name}`"
+  }
+  match definition.form {
+    TypeDefinition { distinct_, type_parameters, value } => if distinct_
+      || type_parameters.len() > 0 {
+      f"no generator for `{name}`"
+    } else {
+      made(
+        context,
+        type_: value,
+        place: Place {
+          named: key,
+          home: key.module,
+          bounds: place.bounds,
+          depth: place.depth + 1,
+        },
+        mut state,
+      )
+    },
+    _ => f"no generator for `{name}`",
+  }
+}
+
+/// A value of a generic type of core applied to its arguments: a list, a set, a dictionary, an option or a result.
+fn applied(
+  context: Context,
+  key: Key,
+  arguments: []Expression,
+  type_: Expression,
+  place: Place,
+  mut state: State,
+) -> Made ! String {
+  name := context.names.get(key) or ""
+  deeper := place.depth + 1
+  if name == "List" || name == "Set" || name == "Dict" {
+    least := if name == "List" {
+      0
+    } else {
+      1
+    }
+    count := least + below(mut state, bound: 5)
+    mut values: []Expression = []
+    mut guards: []Expression = []
+    mut at := 0
+    while at < count {
+      parts := made_each(
+        context,
+        types: arguments,
+        home: place.home,
+        depth: deeper,
+        mut state,
+      )!
+      if name == "Dict" {
+        mut values.push(
+          Expression { type_: type_, form: Tuple { elements: parts.0 } },
+        )
+      } else {
+        values += parts.0
+      }
+      guards += parts.1
+      at += 1
+    }
+    listed := Expression {
+      type_: type_,
+      form: ListLiteral { elements: values },
+    }
+    value := if name == "List" {
+      listed
+    } else if name == "Set" {
+      collection(context, name: "set", list: listed, type_)!
+    } else {
+      collection(context, name: "dict", list: listed, type_)!
+    }
+    return Made { value, guards }
+  }
+  if name == "Option" {
+    if below(mut state, bound: 4) == 0 {
+      return Made {
+        value: member_value(context, name: "None", value: None, type_)!,
+        guards: [],
+      }
+    }
+    parts := made_each(
+      context,
+      types: arguments,
+      home: place.home,
+      depth: deeper,
+      mut state,
+    )!
+    inner := parts.0.get(0) or { return "an `Option` without its type" }
+    return Made {
+      value: member_value(context, name: "Some", value: inner, type_)!,
+      guards: parts.1,
+    }
+  }
+  if name == "Result" {
+    side := below(mut state, bound: 4)
+    part := if side == 0 {
+      arguments.get(1)
+    } else {
+      arguments.get(0)
+    } or { return "a `Result` without its two types" }
+    parts := made_each(
+      context,
+      types: [part],
+      home: place.home,
+      depth: deeper,
+      mut state,
+    )!
+    inner := parts.0.get(0) or { return "a `Result` without its two types" }
+    wrapper := if side == 0 {
+      "Err"
+    } else {
+      "Ok"
+    }
+    return Made {
+      value: member_value(context, name: wrapper, value: inner, type_)!,
+      guards: parts.1,
+    }
+  }
+  f"no generator for `{name}`"
+}
+
+/// An expression as the printer writes it on one line, in the site of a definition.
+fn shown(site: Site, value: Expression) -> String {
+  render(
+    document: expressions.expression(
+      site,
+      part: Placed { written: value, start: 0 },
+      place: expressions.anywhere(),
+    ),
+    width: 1000000,
+    indentation: site.settings.indentation,
+  )
+}
+
+/// An id no name of the module has.
+fn unused_id(module: PackageModule) -> Id {
+  mut id := 1
+  for taken in module.module.names.keys() {
+    if taken >= id {
+      id = taken + 1
+    }
+  }
+  if id < 4294967296 {
+    id
+  } else {
+    1
+  }
+}
+
+/// An extern's wrapper that states its `ensures` and calls it, as text: what checks a foreign function's promise.
+fn kept_text(
+  module: PackageModule,
+  program: []Package,
+  settings: Settings,
+  key: Key,
+  head: Head,
+  name: String,
+) -> String {
+  id := unused_id(module)
+  interface := Definition {
+    id,
+    public: false,
+    form: Function {
+      type_parameters: [],
+      parameters: head.parameters,
+      result: head.result,
+      contracts: promised(head.contracts),
+      body: None,
+    },
+  }
+  indices := parameter_indices(nodes(interface))
+  mut arguments: []Argument = []
+  for parameter in head.parameters {
+    match parameter.id {
+      Some(parameter_id) => mut arguments.push(
+        Argument {
+          parameter: Key { module: module.path, id: parameter_id },
+          value: Expression {
+            type_: parameter.type_,
+            form: Local { binder: binder_index(indices.get(parameter_id) or 0) },
+          },
+        },
+      ),
+      None => (),
+    }
+  }
+  wrapper := Definition {
+    id,
+    public: false,
+    form: Function {
+      type_parameters: [],
+      parameters: head.parameters,
+      result: head.result,
+      contracts: promised(head.contracts),
+      body: Expression {
+        type_: head.result,
+        form: Call {
+          target: Static { definition: key, written_as: None },
+          arguments,
+        },
+      },
+    },
+  }
+  mut names := module.module.names
+  mut names.insert(key: id, value: name)
+  print_definition(
+    module: PackageModule {
+      path: module.path,
+      module: Module { ...module.module, names },
+    },
+    program,
+    settings,
+    definition: wrapper,
+  )
+}
+
+/// A function that says whether its parameters meet a function's `requires`, as text; None for a function with none.
+fn meets_text(
+  module: PackageModule,
+  program: []Package,
+  settings: Settings,
+  head: Head,
+  name: String,
+) -> String? {
+  mut conditions: []Expression = []
+  for clause in head.contracts {
+    match clause.form {
+      Requires { condition } => mut conditions.push(condition),
+      _ => (),
+    }
+  }
+  first := conditions.get(0)?
+  truth := first.type_?
+  mut body := first
+  for at in 1..conditions.len() {
+    body = Expression {
+      type_: truth,
+      form: And { left: body, right: conditions[at] },
+    }
+  }
+  id := unused_id(module)
+  mut names := module.module.names
+  mut names.insert(key: id, value: name)
+  print_definition(
+    module: PackageModule {
+      path: module.path,
+      module: Module { ...module.module, names },
+    },
+    program,
+    settings,
+    definition: Definition {
+      id,
+      public: false,
+      form: Function {
+        type_parameters: [],
+        parameters: head.parameters,
+        result: truth,
+        contracts: [],
+        body: body,
+      },
+    },
+  )
+}
+
+/// The `ensures` among contracts.
+fn promised(_contracts: []Clause) -> []Clause {
+  mut kept: []Clause = []
+  for clause in _contracts {
+    if clause.form is Ensures {
+      mut kept.push(clause)
+    }
+  }
+  kept
+}
+
+/// A node index within the range of node indices.
+fn binder_index(_index: Int) -> Int where it >= 0 && it < 4294967296 {
+  if _index < 0 || _index >= 4294967296 {
+    0
+  } else {
+    _index
+  }
 }

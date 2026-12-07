@@ -3,7 +3,7 @@ type Definition =
       type_parameters: List[TypeParameter],
       parameters: List[Parameter],
       result: Expression,
-      contracts: List[Contract],
+      contracts: List[Clause],
       body: Option[Expression],
     }
   | Extern {
@@ -12,23 +12,23 @@ type Definition =
       _pure: Bool,
       parameters: List[Parameter],
       result: Expression,
-      contracts: List[Contract],
+      contracts: List[Clause],
     }
   | TypeDefinition {
       type_parameters: List[TypeParameter],
       value: Expression,
     }
-  | Trait {
+  | Contract {
       type_parameters: List[TypeParameter],
-      supertraits: List[Expression],
+      supercontracts: List[Expression],
       models: List[ModelDeclaration],
-      contracts: List[Contract],
+      contracts: List[Clause],
       laws: List[Definition.Law],
       methods: List[Definition.Function],
     }
   | Impl {
       type_parameters: List[TypeParameter],
-      _trait: Option[Expression],
+      _contract: Option[Expression],
       target: Expression,
       models: List[ModelValue],
       laws: List[LawProof],
@@ -94,7 +94,7 @@ type Expression =
   // the value a refinement, an ensures or a where-arm is about
   | It
   // tests
-  | Mock { _trait: Expression }
+  | Mock { _contract: Expression }
   // contracts and compile time
   | Old { value: Expression }
   | Comptime { value: Expression }

@@ -1,4 +1,4 @@
-//! What each key of a program names, for lowering: where each function is, each type's and member's tag, the impls of each trait, and core's definitions the backend itself calls, found by name once, here.
+//! What each key of a program names, for lowering: where each function is, each type's and member's tag, the impls of each contract, and core's definitions the backend itself calls, found by name once, here.
 
 use syntax.tree.{
   Module,
@@ -10,7 +10,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Constant,
   Test,
@@ -31,12 +31,19 @@ pub type Home = { pub module: ModulePath, pub top: Definition, pub method: Int }
 pub type Entry =
   /// A function or a method with a body.
   | FunctionEntry { pub home: Home }
-  /// A function the backend gives the code of, by the name core declares it with: `word_of`, or `Add.s64.add` for an impl's method (trait, type, method; a conversion's is `Conversion.u8.s8.Result`: from, to, and what it gives).
+  /// A function the backend gives the code of, by the name core declares it with: `word_of`, or `Add.s64.add` for an impl's method (contract, type, method; a conversion's is `Conversion.u8.s8.Result`: from, to, and what it gives).
   | PrimitiveEntry { pub name: String }
   /// A C function of the runtime, by its symbol.
-  | ForeignEntry { pub symbol: String, pub parameters: Int, pub waits: Bool }
-  /// A trait's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
-  | TraitMethodEntry {
+  /// `home` is its definition; `trusted` marks core's runtime declarations, whose contracts are never checked (SPEC.md 11.1).
+  | ForeignEntry {
+    pub symbol: String,
+    pub parameters: Int,
+    pub waits: Bool,
+    pub home: Home,
+    pub trusted: Bool,
+  }
+  /// A contract's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
+  | ContractMethodEntry {
     pub implemented: Key,
     pub name: String,
     pub home: Home,
@@ -58,9 +65,10 @@ pub type Entry =
   | AtomEntry { pub tag: Int }
   | ConstantEntry { pub home: Home }
 
-/// An impl of a trait: the type it is for and its methods by name.
+/// An impl of a contract: the type it is for and its methods by name.
 pub type ImplEntry = {
   pub home: Home,
+  pub contract_: Expression,
   pub target: Expression,
   pub methods: Dict[String, Key],
 }
@@ -68,9 +76,9 @@ pub type ImplEntry = {
 pub type Index = {
   pub entries: Dict[String, Entry],
   pub modules: Dict[String, Module],
-  /// The impls of each trait, by the trait's key.
+  /// The impls of each contract, by the contract's key.
   pub impls: Dict[String, []ImplEntry],
-  /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a trait's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
+  /// The key of each named definition, member and method: `core:types.True`, `core:collections.List.push`; a method of a contract's impl under its target's name where the type has no own method of that name (`core:collections.List.len`).
   pub named: Dict[String, Key],
   /// The name each key was declared with.
   pub names: Dict[String, String],
@@ -85,11 +93,11 @@ pub fn key_text(_key: Key) -> String {
 }
 
 /// Tags below this are atoms held as the tag itself; a value at or above it is the address of a block whose first word is its tag.
-pub fn tag_limit() -> Int {
+pub fn tag_limit() -> Int where it == 1048576 {
   1048576
 }
 
-/// The key of the type or trait an expression starts with: `List` for `List[T]`.
+/// The key of the type or contract an expression starts with: `List` for `List[T]`.
 pub fn head_key(_type: Expression) -> Key? {
   match _type.form {
     Global { key } => key,
@@ -115,7 +123,7 @@ type Tags = { next: Int }
 
 fn next_tag(mut _tags: Tags) -> Int {
   tag := _tags.next
-  mut _tags.next = tag + 1
+  _tags.next = tag + 1
   tag
 }
 
@@ -214,10 +222,10 @@ fn add_type(
   }
 }
 
-/// Indexes an impl's methods under the name the backend knows them by (`Trait.Type.method`, or `.Type.method` for an inherent one), and the impl among its trait's impls.
+/// Indexes an impl's methods under the name the backend knows them by (`Contract.Type.method`, or `.Type.method` for an inherent one), and the impl among its contract's impls.
 fn add_impl(
   mut index: Index,
-  trait_: Expression?,
+  contract_: Expression?,
   target: Expression,
   methods: []Definition,
   path: ModulePath,
@@ -230,14 +238,14 @@ fn add_impl(
     None => "",
   }
   mut prefix := "." + target_name + "."
-  match trait_ {
+  match contract_ {
     Some(implemented) => {
-      trait_name := match head_key(implemented) {
+      contract_name := match head_key(implemented) {
         Some(found) => index.names.get(key_text(found)) or "",
         None => "",
       }
-      prefix = trait_name + "." + target_name + "."
-      if trait_name == "Conversion" {
+      prefix = contract_name + "." + target_name + "."
+      if contract_name == "Conversion" {
         match implemented.form {
           TypeApplication { arguments, .. } => {
             mut heads: []String = []
@@ -272,7 +280,7 @@ fn add_impl(
         mut by_name.insert(key: method_name, value: method_key)
         mut index.names.insert(key: key_text(method_key), value: method_name)
         method_path := module_text(path) + "." + target_name + "." + method_name
-        if trait_ is None || index.named.get(method_path) is None {
+        if contract_ is None || index.named.get(method_path) is None {
           mut index.named.insert(key: method_path, value: method_key)
         }
         add_function(
@@ -289,18 +297,19 @@ fn add_impl(
       _ => {},
     }
   }
-  match trait_ {
+  match contract_ {
     Some(implemented) => match head_key(implemented) {
-      Some(trait_key) => {
-        mut known := index.impls.get(key_text(trait_key)) or []
+      Some(contract_key) => {
+        mut known := index.impls.get(key_text(contract_key)) or []
         mut known.push(
           ImplEntry {
             home: Home { module: path, top: definition, method: 0 },
+            contract_: implemented,
             target,
             methods: by_name,
           },
         )
-        mut index.impls.insert(key: key_text(trait_key), value: known)
+        mut index.impls.insert(key: key_text(contract_key), value: known)
       },
       None => {},
     },
@@ -352,6 +361,8 @@ fn add_definition(
           symbol: name,
           parameters: parameters.len(),
           waits: is_blocking,
+          home: Home { module: path, top: definition, method: 0 },
+          trusted: module_text(path) == "core:runtime",
         },
       )
     },
@@ -359,7 +370,7 @@ fn add_definition(
       mut index.named.insert(key: qualified, value: key)
       add_type(mut index, mut tags, path, source, key, definition, type_: value)
     },
-    Trait { methods, .. } => {
+    Contract { methods, .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut position := 0
       for method in methods {
@@ -370,7 +381,7 @@ fn add_definition(
           Function { body, .. } => {
             mut index.entries.insert(
               key: key_text(method_key),
-              value: TraitMethodEntry {
+              value: ContractMethodEntry {
                 implemented: key,
                 name: method_name,
                 home: Home { module: path, top: definition, method: position },
@@ -383,9 +394,9 @@ fn add_definition(
         }
       }
     },
-    Impl { trait_, target, methods, .. } => add_impl(
+    Impl { contract_, target, methods, .. } => add_impl(
       mut index,
-      trait_,
+      contract_,
       target,
       methods,
       path,

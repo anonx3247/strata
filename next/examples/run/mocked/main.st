@@ -67,7 +67,7 @@ test a_mock_written_out {
   assert greet(name: "abc", cap console) == 3
 }
 
-trait Ledger: Capability {
+contract Ledger: Capability {
   fn names(self) -> List[String]
   fn seen(self) -> Set[Int]
   fn table(self) -> Dict[String, Int]

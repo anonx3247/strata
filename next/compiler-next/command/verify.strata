@@ -68,6 +68,7 @@ use verification.kernel.translate.{
 use verification.obligation.{
   Stated,
   LawHolds,
+  Terminates,
   FailedCheck,
   AssertFailed,
   EnsuresFailed,
@@ -92,6 +93,8 @@ use verification.run.{
   accepted,
   report,
   after_failed_run,
+  with_the_end,
+  ends_by_its_lines,
 }
 use verification.obligation.walk.{
   Walk,
@@ -104,6 +107,8 @@ use verification.obligation.walk.{
   code_hash_of,
   current_hash,
   trust_stored_hashes,
+  calls_of,
+  trait_method_calls,
   proof_is_auto,
 }
 use storage.store.PackageFiles
@@ -200,19 +205,19 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
       name := f"{join(parts: item.path.path, separator: ".")}.{name_of(index: walk.logic.index, key: Key { module: item.path, id: top.id })}"
       match top.form {
         Function { contracts, .. } => {
-          for contract in contracts {
-            if contract.assumed_ {
+          for clause in contracts {
+            if clause.assumed_ {
               mut lines.push(f"{name}: an assumed contract")
             }
           }
         },
         Extern { contracts, .. } => {
-          for contract in contracts {
-            match contract.form {
+          for clause in contracts {
+            match clause.form {
               Ensures { .. } => mut lines.push(
                 f"{name}: an extern's `ensures`",
               ),
-              Requires { .. } => if contract.assumed_ {
+              Requires { .. } => if clause.assumed_ {
                 mut lines.push(f"{name}: an assumed contract")
               },
               _ => (),
@@ -224,6 +229,70 @@ fn assumed_lines(walk: Walk, package: Package) -> []String {
     }
   }
   lines
+}
+
+/// Whether a function ends, and everything it calls: each of its termination lines is proven (one is stated, and never proven, where a callee cannot be known), and none of its calls leads back to a function being asked about. A trait method ends when each impl's method of its name does, and its default body has no loop and calls only what ends. A function with no body (an extern, a primitive) ends. What is found is kept in `ends`.
+fn ends_wholly(
+  mut walk: Walk,
+  mut ends: Dict[String, Bool],
+  settings: Settings where it.budget > 0,
+  key: String,
+  mut asking: []String,
+  cap process: Process,
+) -> Bool {
+  match ends.get(key) {
+    Some(known) => return known,
+    None => (),
+  }
+  if asking.contains(key) {
+    return false
+  }
+  mut whole := true
+  mut callees: []String = []
+  match walk.places.get(key) {
+    Some(placed) => {
+      walk_function(mut walk, placed)
+      mut scratch := empty_cache(prover_version())
+      measured: []Stated = walk.stated.filter(
+        stated -> stated.kind == Terminates,
+      )
+      own_lines := verify_stated(
+        settings,
+        terms: mut walk.logic.terms,
+        cache: mut scratch,
+        stated: measured,
+        callees_end: true,
+        cap process,
+      )
+      whole = ends_by_its_lines(own_lines)
+      callees = calls_of(mut walk, placed).named
+    },
+    None => match trait_method_calls(mut walk, key) {
+      Some(stood_for) => {
+        whole = stood_for.unknown is None
+        callees = stood_for.named
+      },
+      None => return true,
+    },
+  }
+  mut asking.push(key)
+  for callee in callees {
+    if whole
+      && callee != key
+      && !ends_wholly(
+        mut walk,
+        mut ends,
+        settings,
+        key: callee,
+        mut asking,
+        cap process,
+      ) {
+      whole = false
+    }
+  }
+  _ := mut asking.pop()
+  mut ends.insert(key, value: whole)
+  whole
 }
 
 /// The lines of a definition's kept verdicts, when all of them stand (SPEC.md 8.7): the definition's code hash and the hash of everything its proofs read are the ones they were found with. None when one is refuted or a failed proof: those are found again, for what they show.
@@ -348,6 +417,7 @@ pub fn verify_packages(
   mut lines: []Line = []
   mut targets: []Target = []
   mut translator: Translator? = None
+  mut ended: Dict[String, Bool] = Dict {}
   for placed in provable(walk, package) {
     name := shown_name(walk, placed)
     wanted := match selector {
@@ -371,6 +441,23 @@ pub fn verify_packages(
         _ => (),
       }
     }
+    mut callees_end := true
+    if wanted {
+      for callee in calls_of(mut walk, placed).named {
+        mut asking := [own_key]
+        if callee != own_key
+          && !ends_wholly(
+            mut walk,
+            ends: mut ended,
+            settings,
+            key: callee,
+            mut asking,
+            cap process,
+          ) {
+          callees_end = false
+        }
+      }
+    }
     standing := if wanted && keeps {
       kept_lines(
         mut walk,
@@ -383,7 +470,8 @@ pub fn verify_packages(
       None
     }
     match standing {
-      Some(kept) => {
+      Some(as_kept) => {
+        kept := with_the_end(lines: as_kept, callees_end)
         for line in kept {
           mut lines.push(line)
         }
@@ -436,6 +524,7 @@ pub fn verify_packages(
         terms: mut walk.logic.terms,
         mut cache,
         stated,
+        callees_end,
         cap process,
       )
       mut decided: []Line = []
@@ -859,8 +948,8 @@ fn is_pure_promise(_definition: Definition) -> Bool {
         Refinement { .. } => true,
         _ => false,
       }
-      for contract in contracts {
-        match contract.form {
+      for clause in contracts {
+        match clause.form {
           Ensures { .. } => {
             promises = true
           },

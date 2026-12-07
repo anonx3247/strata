@@ -73,6 +73,8 @@ pub type ArithmeticOperator =
   | ShiftLeft
   | ShiftRightSigned
   | ShiftRightUnsigned
+  | DivideSigned
+  | DivideUnsigned
 
 pub type Comparison =
   | Equal
@@ -103,6 +105,13 @@ pub type Operation =
   /// A comparison of two words, a bit.
   | Compare {
     pub comparison: Comparison,
+    pub left: ValueIndex,
+    pub right: ValueIndex,
+  }
+  /// Whether the exact result of an operation on two words, signed or not, is outside the 64-bit integers of that sign: a bit.
+  | Overflows {
+    pub operator: OverflowOperator,
+    pub signed: Bool,
     pub left: ValueIndex,
     pub right: ValueIndex,
   }
@@ -328,6 +337,9 @@ fn instruction_fits(
       && usable(function, defined, index: left, wanted: Word)
       && usable(function, defined, index: right, wanted: Word),
     Compare { left, right, .. } => instruction.gives == Bit
+      && usable(function, defined, index: left, wanted: Word)
+      && usable(function, defined, index: right, wanted: Word),
+    Overflows { left, right, .. } => instruction.gives == Bit
       && usable(function, defined, index: left, wanted: Word)
       && usable(function, defined, index: right, wanted: Word),
     BitWord(bit) => instruction.gives == Word
@@ -576,7 +588,7 @@ fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
           }
         }
         if grew {
-          mut starts[target.value] = known
+          starts[target.value] = known
           changed = true
         }
       }
@@ -737,6 +749,7 @@ pub fn values_read(_operation: Operation) -> []ValueIndex {
   match _operation {
     WordArithmetic { left, right, .. } => [left, right],
     Compare { left, right, .. } => [left, right],
+    Overflows { left, right, .. } => [left, right],
     BitWord(bit) => [bit],
     Load { address, .. } => [address],
     Store { address, value, .. } => [address, value],
@@ -893,3 +906,9 @@ law routines_balance(program: Program where well_formed(it), routine: Routine)
     keeping: keeping_routines(program),
     routine,
   )
+
+/// An operation whose exact result an `Overflows` asks about.
+pub type OverflowOperator =
+  | AddOverflows
+  | SubtractOverflows
+  | MultiplyOverflows

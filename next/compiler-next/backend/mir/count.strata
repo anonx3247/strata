@@ -22,6 +22,7 @@ use backend.mir.{
   TextAddress,
   FunctionAddress,
   WordArithmetic,
+  Overflows,
   BitWord,
   Load,
   Store,
@@ -443,7 +444,7 @@ fn gives_on_every_path(
         }
       }
       if now != (every.get(index) or false) {
-        mut every[index] = now
+        every[index] = now
         changed = true
       }
       index += 1
@@ -565,7 +566,7 @@ fn kind_at[I](kinds: Dict[I, Kind], index: I) -> Kind {
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 fn never_counted(_operation: Operation) -> Bool {
   match _operation {
-    WordConstant(_) | TextAddress(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | BitWord(_) | SlotAddress(_) | PartAddress { .. } => true,
+    WordConstant(_) | TextAddress(_) | FunctionAddress(_) | WordArithmetic { .. } | Compare { .. } | Overflows { .. } | BitWord(_) | SlotAddress(_) | PartAddress { .. } => true,
     _ => false,
   }
 }
@@ -962,7 +963,7 @@ fn live_at_starts(facts: Facts, routine: Routine) -> []Set[SlotIndex] {
             }
           }
           if grew {
-            mut live[back] = start
+            live[back] = start
             changed = true
           }
         },
@@ -1058,7 +1059,7 @@ fn held_at_starts(
           }
         }
         if grew {
-          mut starts[target.value] = known
+          starts[target.value] = known
           changed = true
         }
       }
@@ -1092,7 +1093,7 @@ type Rewrite = {
 
 fn add(mut r: Rewrite, gives: ValueType, operation: Operation) -> ValueIndex {
   defines := ValueIndex(r.values)
-  mut r.values = defines.value + 1
+  r.values = defines.value + 1
   mut r.instructions.push(Instruction { defines, gives, operation })
   defines
 }
