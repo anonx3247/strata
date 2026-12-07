@@ -116,10 +116,6 @@ use syntax.tree.{
   Rust,
   Python,
   TypeScript,
-  MockBehaviour,
-  DoesNothing,
-  Ghost,
-  Generated,
   Procedure,
   Arithmetic,
   Nonlinear,
@@ -647,10 +643,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
       put_head(mut writer, tag, typed)
       put(mut writer, value: arms.len())
     },
-    Mock { behaviour, .. } => {
-      put_head(mut writer, tag, typed)
-      put(mut writer, value: behaviour_position(behaviour))
-    },
+    Mock { .. } => put_head(mut writer, tag, typed),
     Iff { .. } => put_head(mut writer, tag, typed),
     Arena { .. } => put_head(mut writer, tag, typed),
     Frozen { .. } => put_head(mut writer, tag, typed),
@@ -836,15 +829,6 @@ fn put_flagged_head(
   put(mut writer, value: tag)
   put_flags(mut writer, flags)
   put_typed(mut writer, typed)
-}
-
-/// The position of a mock's behaviour among its type's members.
-pub fn behaviour_position(_behaviour: MockBehaviour) -> Int {
-  match _behaviour {
-    DoesNothing => 0,
-    Ghost => 1,
-    Generated => 2,
-  }
 }
 
 /// Writes a pattern's own fields.

@@ -1,12 +1,6 @@
 //! The tree as written: what `parse` gives before names and types are settled. Every sugar is already its core form; what stays by name here is resolved by `elaborate`, which gives the stored tree of `tree`.
 
-use syntax.tree.{
-  LiteralNumber,
-  ForeignLanguage,
-  ParameterMode,
-  MockBehaviour,
-  Procedure,
-}
+use syntax.tree.{LiteralNumber, ForeignLanguage, ParameterMode, Procedure}
 
 pub type WrittenModule = {
   pub doc: []String,
@@ -127,7 +121,7 @@ pub type WrittenExpressionForm =
     pub name: String,
     pub body: WrittenExpression,
   }
-  | WrittenMock { pub mocked: WrittenExpression, pub behaviour: MockBehaviour }
+  | WrittenMock { pub mocked: WrittenExpression }
   | WrittenOld { pub value: WrittenExpression }
   | WrittenComptime { pub value: WrittenExpression }
   | WrittenRecordType { pub fields: []WrittenField, pub open: Bool }
