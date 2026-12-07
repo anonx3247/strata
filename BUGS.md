@@ -278,6 +278,9 @@ Bugs to fix in Strata, newest review 2026-11-27 at v0.5.0 (origin/main 5f039e07)
 
 ## Tools
 
+- [ ] **next's printer writes a distinct type's literal with an unresolvable path.** Reprinting `next/compiler-next/backend/mir/count.strata`, where `BlockIndex` was not imported, wrote `backend.mir.BlockIndex(1)`, which the checker can't resolve. The file's own import fixed it there. The printer should write a name the module can resolve, adding the import or writing the path through an existing one.
+  Where: next/compiler-next print (expressions, sugar). Source: compiler-reorg PR #979. Confidence: confirmed.
+
 - [ ] **`strata edit` of a compiler module used over 3 GB while the package didn't check.** In lab trial 13, re-editing `compiler/main` partway through a port, while the package had type errors, passed the guard's 3000 MB cap and was killed. The remaining module edits ran under 4 GB. The cause isn't known; a guess, untested, is that `edit` re-checks the whole package and a broken package is expensive to check.
   Where: compiler main (edit). Source: lab trial 13, PR #781. Confidence: seen once.
 

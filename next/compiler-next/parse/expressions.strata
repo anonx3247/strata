@@ -1568,7 +1568,24 @@ pub fn parse_type_parameters(
 /// record, `{ total: Cents, .. }` (SPEC.md 6.7).
 fn parse_bound(mut _p: Parser) -> WrittenExpression ! ParseError {
   if at_punctuation(p: _p, text: "{") {
-    parse_type(mut _p)
+    return parse_type(mut _p)
+  }
+  position := here(_p)
+  first := parse_bound_member(mut _p)!
+  if !at_punctuation(p: _p, text: "|") {
+    return first
+  }
+  mut members := [first]
+  while accept_punctuation(p: mut _p, text: "|") {
+    mut members.push(parse_bound_member(mut _p)!)
+  }
+  expression(position, form: WrittenSumType { members, shared: [] })
+}
+
+/// A member of a sum written as a bound (SPEC.md 6.7): a named type, or a type in parentheses, which stays one member (`T: A | (B | C)` takes `A` or the sum `B | C`).
+fn parse_bound_member(mut _p: Parser) -> WrittenExpression ! ParseError {
+  if at_punctuation(p: _p, text: "(") {
+    parse_tuple_type(mut _p)
   } else {
     parse_named_type(mut _p)
   }

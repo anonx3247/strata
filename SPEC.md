@@ -500,7 +500,8 @@ record_type = "{" [ field { "," field } ] [ "," ".." ] "}" ;
 field       = { doc_comment } [ "pub" ] identifier ":" type [ "=" expression ] ;
 function_type = "(" [ function_param { "," function_param } ] ")" "->" type ;
 function_param = [ "mut" | "cap" ] [ identifier ":" ] type ;
-bound       = named_type ;
+bound       = bound_member { "|" bound_member } ;
+bound_member = named_type | "(" type ")" ;
 type_value  = type | member { member } [ "with" record_type ] | expression ;
 member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 ```
@@ -2025,7 +2026,7 @@ Every condition the program states or the language implies (section 8 lists them
 - a `requires`, at the call, after the arguments are evaluated;
 - an `ensures`, when the function returns, with each `old e` evaluated when the function was entered;
 - a refinement, where a value is given the refined type: a call's argument, a return, a binding, a field, a conversion;
-- an `assert`, where it is written; an unproven loop `invariant`, before the first pass and after each pass (once `verify` has proven it, it is never checked);
+- an `assert`, where it is written; an unproven loop `invariant`, only in a build with `--check-invariants`, before the first pass and after each pass (by default an invariant serves the proofs of `ensures`, laws and termination, and never runs; once `verify` has proven it, it is never checked);
 - an implicit check (overflow, division by zero, range, a float's finiteness), at the operation.
 
 `assumed` contracts are never checked: they are trusted, and `verify` tests them (section 8).
@@ -2351,7 +2352,7 @@ total := scope {
 
 - `scope { body }` runs its body, then waits until every task spawned in it has ended. Its value is the body's.
 - `spawn e` starts a task that evaluates `e`, and gives its handle, a `Task[T]` where `T` is `e`'s type. A `spawn` must be written inside a `scope` block of the same function, a lambda's body included, so a task never outlives the call that started its scope. A helper that sets up a long-lived task (an actor, a pool) returns its parts, and its caller writes the `spawn` (section 9.6).
-- A task has its own stack (section 9.10), of the program's size or the one a spawn asks for: `spawn(stack: mebibytes(64)) search(tree)` (section 2.6). Where it runs is the runtime's choice, or the one a spawn asks for with `on:` (section 9.9).
+- A task has its own stack (section 9.10), of the program's size or the one a spawn asks for: `spawn(stack: stack_size_from_mebibytes(64)) search(tree)` (section 2.6). Where it runs is the runtime's choice, or the one a spawn asks for with `on:` (section 9.9).
 - `await h` waits for the task and gives its value. `await` on a tuple or a list of handles waits for all of them and gives a tuple or list of their values, in the same order.
 - A handle can't leave its scope: it can't be returned from it, stored in a value made outside it, or captured by another task. A task never awaited still runs to its end before its scope ends, and its value is dropped.
 - A spawned expression is a body of its own. `return`, `!` and `?` in it end the task with that value; `break` and `continue` can't leave it.
@@ -2510,7 +2511,7 @@ The runtime is the part of a program that runs tasks and waits. It is C (`runtim
 
 ```strata
 scope {
-  parts := chunks(items, count: carriers())
+  parts := chunks(items, count: carrier_count())
   tasks := [spawn(on: Carrier(i)) part.map(transform) for (i, part) in parts.enumerate()]
   await tasks
 }
@@ -2528,15 +2529,15 @@ type Placement =
 
 - `Anywhere`, the default: the carrier with the fewest tasks living on it (ready, running or parked) when the task starts, the spawner's own on a tie. A carrier not started yet has none.
 - `Here`: the spawner's carrier. Tasks that mostly talk to each other ask for it: a round trip between two tasks on one carrier costs about 0.2 µs, between two carriers 9 to 13 µs on macOS under load (about 4 µs on a quiet machine, up to 160 µs in a Linux VM). A task that answers one request and ends, such as std.http's handler, is spawned `Here`.
-- `Carrier(i)`: carrier `i` modulo `carriers()`, the number of carriers. `Carrier(0)` is the program's main thread. `map_parallel` cuts its list into `carriers()` parts and places part `i` on carrier `i`.
+- `Carrier(i)`: carrier `i` modulo `carrier_count()`, the number of carriers. `Carrier(0)` is the program's main thread. `map_parallel` cuts its list into `carrier_count()` parts and places part `i` on carrier `i`.
 - `OwnThread`: a new OS thread that runs only this task. Every call the task makes runs in place on that thread, `blocking` ones included (section 9.13). It is for a C library that both waits and keeps state per thread, such as an embedded interpreter: an actor serving it is spawned `on: OwnThread`. Such a task costs a thread. A `Here` spawn from an `OwnThread` task is placed as `Anywhere`.
-- The options combine (`spawn(on: Here, stack: mebibytes(1))`), and `supervised spawn(on: p) e` takes them too.
+- The options combine (`spawn(on: Here, stack: stack_size_from_mebibytes(1))`), and `supervised spawn(on: p) e` takes them too.
 - Once placed, a task never moves. Under `strata test`, every task runs on the test's one carrier, so that the seed alone decides the order (section 9.7), except an `OwnThread` task, which keeps its thread: what it receives and sends crosses the carrier in the order the seed gives.
 
 ### 9.10 Stacks
 
 - A task's stack is reserved with `mmap` and a guard page below it. Pages are committed only when touched, so an idle task costs one page (16 KB on Apple silicon) and about 1 KB of records.
-- Its size is the program's (`task_stack` under `[run]` in `strata.toml`, in bytes or as `"8 MiB"`, 8 MiB by default; the environment variable `STRATA_TASK_STACK` overrides it) or the spawn's (`spawn(stack: mebibytes(64))`). It costs address space, and memory only as deep as the task goes. It never grows or moves: frames can't be moved while C may hold pointers into them.
+- Its size is the program's (`task_stack` under `[run]` in `strata.toml`, in bytes or as `"8 MiB"`, 8 MiB by default; the environment variable `STRATA_TASK_STACK` overrides it) or the spawn's (`spawn(stack: stack_size_from_mebibytes(64))`). It costs address space, and memory only as deep as the task goes. It never grows or moves: frames can't be moved while C may hold pointers into them.
 - A touch of the guard page is a stack overflow: the signal is taken on the carrier's own signal stack and becomes a panic of the task (section 9.2).
 - Up to 256 freed stacks are kept per carrier for reuse.
 - Switching tasks saves and restores the registers a call must keep: a short assembly routine per architecture. On x86-64 it also saves MXCSR and the x87 control word, which the System V ABI makes callee-saved. It doesn't use `ucontext`. Only stacks of the program's size are kept for reuse.
@@ -2657,7 +2658,7 @@ law seed_replays(test_case: Test where replayable(it), seed: u64)
 // a task placed on a carrier runs there for its whole life
 law placement_kept(run: Run, t: TaskId, c: u32, at: Time)
   requires placed(run, t) == Carrier(c)
-  holds carrier_at(run, t, at) == c % carriers()
+  holds carrier_at(run, t, at) == c % carrier_count()
 
 // an OwnThread task shares its thread with no other task
 law own_thread_alone(run: Run, t: TaskId where placed(run, it) == OwnThread, u: TaskId, at: Time)
@@ -3186,7 +3187,7 @@ contract Hash: Eq {
 ### 12.8 Tasks and channels
 
 - `Task[T]`, the handle `spawn` gives (section 9.1); `Panic`, what a supervised task's `await` gives on a panic, with its message and trace.
-- `Placement` and `carriers()` (section 9.9).
+- `Placement` and `carrier_count()` (section 9.9).
 - `channel()` and `channel(capacity: n)`, `Sender[T]` with `send` and `close`, `Receiver[T]` with `recv`, `NoReceiver`, and `Reply[T]` (section 9.3).
 - A `select`'s `clock.after(d)` arm gives a core `Deadline = { at: s64 }`, a time on its clock in nanoseconds, which the runtime waits on; so core never names std's `Clock`.
 
@@ -3376,7 +3377,7 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 
 ### 14.5 Building and running
 
-**`build`** compiles the program to an executable, through LLVM. It runs the static rung and the kernel on what changed, which are fast, and leaves out every check they or a cached `verify` proved; every other check stays in the program, run while it runs. Z3 runs only under `verify` and `build --release` (section 8). Goal (user, 2026-12-06): the compiler built cold without Z3 in under 1 s at the least, 100 ms as the target, 10 ms ideally. `--release` adds Z3, link-time optimisation and dead stripping; `--certify` writes the certificate beside it (section 8.8).
+**`build`** compiles the program to an executable, through LLVM. It runs the static rung and the kernel on what changed, which are fast, and leaves out every check they or a cached `verify` proved; every other check stays in the program, run while it runs, but a loop's `invariant`: by default it serves the proofs only, and `--check-invariants` (for development builds) checks each one not proven at run time (user, 2026-12-07). Z3 runs only under `verify` and `build --release` (section 8). Goal (user, 2026-12-06): the compiler built cold without Z3 in under 1 s at the least, 100 ms as the target, 10 ms ideally. `--release` adds Z3, link-time optimisation and dead stripping; `--certify` writes the certificate beside it (section 8.8).
 
 **Optimisations are suggested, not applied** (user, 2026-12-07). The compiler turns the code written into machine code and leaves its algorithm as written, so the binary shipped is the code read.
 - Always on, in `build` and `--release`: locals in registers (`mem2reg`, SROA), instruction selection, register allocation and scheduling, one peephole pass, inlining of tiny and compiler-made functions (`Dup`, `Drop`, wrappers) under a size limit, non-`mut` values marked constant, and no code at all for a proven check. There are no `-O` levels.
