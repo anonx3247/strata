@@ -79,7 +79,7 @@ wildcard   = "_" ;
 Example: `total`, `Point`, `_x`, `s12`, `u3`.
 
 - Identifiers are ASCII only. Case has no lexical meaning; section 5 states the naming conventions.
-- `_` alone is the wildcard token, not an identifier. A leading or trailing `_` is part of a name: `_x` and `type_` are identifiers. A leading `_` means something only on a function's parameter, which is then passed without its name (section 2). A trailing `_` means nothing: it is how a name that would be a keyword is written (`type_`, `trait_`).
+- `_` alone is the wildcard token, not an identifier. A leading or trailing `_` is part of a name: `_x` and `type_` are identifiers. A leading `_` means something only on a function's parameter, which is then passed without its name (section 2). A trailing `_` means nothing: it is how a name that would be a keyword is written (`type_`, `contract_`).
 - A letter, digit or `_` directly after an identifier is part of it. So `x1` is one identifier.
 
 The keywords are reserved: none of them can be an identifier anywhere, including as a field name after `.`.
@@ -99,7 +99,7 @@ The groups are only for reading; every keyword is reserved alike, `arena` and `f
 
 The proof steps are section 8.4's.
 
-The names of built-in types and core's collections (`Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`, `Option`, `Result`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these. So `Set { a, b }` and `Dict { k: v }` are always the collections' literals, never a record of a type of that name.
+The names of built-in types and core's collections (`Int`, `Natural`, `Real`, `Bool`, `String`, `List`, `Dict`, `Set`, `Option`, `Result`, `s1` … `s128`, `u1` … `u128`, `usize`, `f16`, `f32`, `f64`, `bf16`) are identifiers, not keywords. Core declares them, and no binder or definition may take one: core gives way for its other names (section 5.3), never for these. So `Set { a, b }` and `Dict { k: v }` are always the collections' literals, never a record of a type of that name.
 
 ### 1.4 Holes
 
@@ -367,8 +367,8 @@ contract    = [ "assumed" ] ( "requires" expression | "ensures" expression )
             | "decreases" expression { "," expression } ;
 type_def    = [ "distinct" ] "type" identifier [ type_params ] "=" type_value ;
 contract       = "contract" identifier [ type_params ] [ ":" bound { "+" bound } ]
-              "{" { trait_item } "}" ;
-trait_item  = method | { doc_comment } "ghost" identifier ":" type
+              "{" { contract_item } "}" ;
+contract_item  = method | { doc_comment } "ghost" identifier ":" type
             | "ensures" expression | { doc_comment } law ;
 impl        = "impl" [ type_params ] [ type "for" ] type [ "{" { impl_item } "}" ] ;
 impl_item   = method | "ghost" identifier "=" expression
@@ -470,7 +470,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
   - **The result** is compared with `==`, so its type implements `Eq`.
   - **`=> prints text`** checks instead what the call writes to the console. The example takes exactly one `Console` parameter, in `with(…)`.
   - **Capabilities** an example needs are its parameters, in `with(…)`, mocked as a test's are (section 6.10).
-- `derive Tr for` before a definition derives `Tr` for it: the contract's module provides `fn derived(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. Core derives `Ord`; std derives `Json`, `Toml` and `CommandLine`; any contract may provide one. The impl stores the derive it came from (`Impl.derived`), and the printer writes the `derive Tr for` line back above the type instead of the impl.
+- `derive Tr for` before a definition derives `Tr` for it: the contract's module provides `fn derived(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. std derives `Json`, `Toml` and `CommandLine`; any contract may provide one. Core's `Eq`, `Hash`, `Debug` and `Display` are built in and `Ord` has no impl outside core (section 6.6), so none of them is derived: `derive` of one is refused. The impl stores the derive it came from (`Impl.derived`), and the printer writes the `derive Tr for` line back above the type instead of the impl.
 - **Derives with exceptions.** `derive Tr for T { Member { … } => … }` keeps the arms written by hand, and `derived` fills in the members not written. The stored impl records which arms were written by hand. The printer writes the `derive` line with those arms and nothing else. A call that reaches a hand-written arm, or an impl that isn't the derived one, is marked by `view` and the editor, so the exceptions stay visible.
 - Repeated code is turned into an abstraction, never hidden by a view: text is the source, and there is no reader setting to fold code with (`fix --generalize`, section 14.3).
 - **Ghost state.** A contract may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. A mock runs its contract's ghost state (section 6.10). `ghost` is the one keyword for it: `model` is an ordinary name.
@@ -490,7 +490,7 @@ A type is an expression (section 6). In the places that hold a type (after `:` i
 type        = error_type ;
 error_type  = sum_type [ "!" sum_type ] ;
 sum_type    = [ "|" ] list_type { "|" list_type } ;
-list_type   = { "[" [ expression ] "]" } option_type ;
+list_type   = { "[" [ expression | ".." ] "]" } option_type ;
 option_type = type_atom { "?" } ;
 type_atom   = named_type | "(" [ type { "," type } ] ")" | record_type
             | function_type | type_atom "where" expression ;
@@ -510,6 +510,8 @@ member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 | `T?` | `Option[T]` |
 | `[]T` | `List[T]` |
 | `[n]T` | `Array[T, n]` |
+| `[..]T` | `Array[T]` |
+| `(A, B)` | `Tuple[A, B]` |
 | `A ! E` | `Result[A, E]` |
 | `A \| B` | `SumType { members: [A, B] }` |
 | `T where p` | `Refinement { base: T, predicate: p }` |
@@ -517,10 +519,11 @@ member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 
 - A function type's parameters may be unnamed, `(Reply[s64]) -> Get`: each is then a `_` parameter, passed positionally (section 2.6). Unnamed parameters are named by position, `_0`, `_1`, …, so each has its own id.
 - A `type_value` that isn't a type is a type function's body (section 6.7), an expression giving a `Type`. A `type_argument` that isn't a type is a value argument (`Matrix[3, 4]`).
-- Postfix `?` binds tightest, then prefix `[]` and `[n]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
-- `[n]T` is a list of exactly `n` items, `Array[T, n]`; `n` is a compile-time `u64` expression (`[3]f64`, `[N * 2]u8`).
+- Postfix `?` binds tightest, then prefix `[]`, `[n]` and `[..]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
+- `[n]T` is an array of exactly `n` items, `Array[T, n]`, stored inline; `n` is a `usize` known while compiling (`[3]f64`, `[n * 2]u8`). `[..]T` is `Array[T]`, an array whose length is known only while running (section 12.6); `..` stands for that length, as it stands for the rest of an open record. `[]T` stays `List[T]` (user, 2026-12-07).
+- `(A, B)` is `Tuple[A, B]`, with any number of elements of any types (`("hi", 2.3)` has type `Tuple[String, Real]`). `Tuple[T, n]`, with a value as its second argument, is `n` elements all of type `T` (section 6.7). A value's tuple type always has a known length; `Tuple[T, ..]` is only a value parameter's type (section 6.7).
 - A `?` must touch the type before it, with no space or newline.
-- These shorthands are the canonical text: the printer always writes `T?`, `[]T`, `[n]T` and `A ! E`, never the applications they stand for.
+- These shorthands are the canonical text: the printer always writes `T?`, `[]T`, `[n]T`, `[..]T` and `A ! E`, never the applications they stand for.
 - Elsewhere, `|`, `!` and `?` are the value operators of section 2.5.
 
 ### 2.5 Expressions and precedence
@@ -801,7 +804,7 @@ law sugar_pairs(form: Sugar, n: Node)
 
 A module is stored as a tree. This section lists every node and its fields. Section 4 gives the bytes, section 2 the text each node is written as, and section 6 the typing rules a stored tree obeys.
 
-The tree is written here as Strata types. `Option[T]`, `List[T]`, `Dict[K, V]` and `String` are core's. A field whose name would be a keyword takes a trailing `_` (`type_`, `trait_`), as any name does (section 5.6).
+The tree is written here as Strata types. `Option[T]`, `List[T]`, `Dict[K, V]` and `String` are core's. A field whose name would be a keyword takes a trailing `_` (`type_`, `contract_`), as any name does (section 5.6).
 
 ### 3.1 Ids, keys and node indices
 
@@ -825,7 +828,7 @@ type Name = String where is_identifier(it)
   - A name with no match gets a new id. A name that disappears takes its id with it: `edit` reports each definition, field or member removed.
   - `strata rename old new` rewrites the name and every use of it in the package's text, and moves the cached id to the new name, so this machine's caches stay valid. Elsewhere (after a pull, or a rename made by hand) the new name gets a new id: a rename is then a removal and an addition, and what was cached for the old name is computed again.
 - A `Key` names something in any module: the module and the id.
-- A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Contract` reachable from it, except through the `type_` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
+- A definition's nodes are every value of the types `Definition`, `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm` and `Clause` reachable from it, except through the `type_` field of an expression or a pattern. A type stored in that field is not a node of the definition and has no index.
 - The nodes are numbered from 0 in postorder: a node's children first, in the order of their fields in this section and of their lists, then the node. Bodies are numbered last, so the interface can be read alone (section 4):
   1. first the definition with each body left out, in postorder, which ends with the definition itself;
   2. then each body (section 4.4: a function's or a test's body, an example's call and expected value, a law's proof, an impl's proof of a law), in postorder, in the order the definition's fields hold them.
@@ -913,7 +916,7 @@ type Definition =
       type_parameters: List[TypeParameter],
       parameters: List[Parameter],
       result: Expression,
-      contracts: List[Contract],
+      contracts: List[Clause],
       body: Option[Expression],
     }
   | Extern {
@@ -922,7 +925,7 @@ type Definition =
       pure_: Bool,
       parameters: List[Parameter],
       result: Expression,
-      contracts: List[Contract],
+      contracts: List[Clause],
     }
   | TypeDefinition {
       distinct_: Bool,
@@ -933,13 +936,13 @@ type Definition =
       type_parameters: List[TypeParameter],
       supercontracts: List[Expression],
       models: List[ModelDeclaration],
-      contracts: List[Contract],
+      contracts: List[Clause],
       laws: List[Definition.Law],
       methods: List[Definition.Function],
     }
   | Impl {
       type_parameters: List[TypeParameter],
-      trait_: Option[Expression],
+      contract_: Option[Expression],
       target: Expression,
       models: List[ModelValue],
       laws: List[LawProof],
@@ -972,11 +975,11 @@ type ModelValue = { model: Key, value: Expression }
 Examples:
 - `fn area(s: Shape) -> f64 { … }` is a `Function` with one parameter, `result` the expression `f64`, no contracts, and a body. `names` maps its id to `area`.
 - `type Positive = Int where it > 0` is a `TypeDefinition` whose `value` is a `Refinement` (section 3.4). `distinct type Meters = f64` is one with `distinct_: true`.
-- `impl Mul[s64, Money] for Money { … }` is an `Impl` whose `trait_` is the expression `Mul[s64, Money]` and `target` the expression `Money`.
+- `impl Mul[s64, Money] for Money { … }` is an `Impl` whose `contract_` is the expression `Mul[s64, Money]` and `target` the expression `Money`.
 
 - A `Function` at the top level, or in an `Impl`, has a body. A method of a `Contract` may have none; then each impl gives it.
 - Named results (`-> (low: s64, high: s64)`) are a `TupleType` result whose elements are named in `local_names`. Contracts refer to the result as `it` (section 3.6) and to its parts as `it.0`, `it.1`; the printer writes them by their names.
-- An `Impl` has no name. Section 5 states how a reader finds it, by its contract and target. An `Impl` with no `trait_` gives its target type methods of its own (section 6.6).
+- An `Impl` has no name. Section 5 states how a reader finds it, by its contract and target. An `Impl` with no `contract_` gives its target type methods of its own (section 6.6).
 - A method is a `Definition.Function`, so it has an id of its own. A contract's methods, and those of an impl of a contract, are as visible as the contract. A method of an own `impl T` has its own `public`, so a type's module can keep helper methods private.
 - A contract's `ghost name: T` is a `ModelDeclaration`, with an id. An impl's `ghost name = e` is a `ModelValue`: a field of the impl, not a node; its `value` is.
 - A contract's first type parameter is always its `Self`, never written; a use of the contract (`Mul[s64, Money]`) gives the ones after it. In a default method, a call of another method of the contract is `Bound { type_parameter: <that Self>, … }`, and `SelfType` is that parameter's type.
@@ -1037,7 +1040,7 @@ type Expression =
   // `self` where no parameter declares it: a contract's own `ensures`, an impl's ghost value
   | SelfValue
   // tests
-  | Mock { trait_: Expression, behaviour: MockBehaviour }
+  | Mock { contract_: Expression, behaviour: MockBehaviour }
   // contracts and compile time
   | Old { value: Expression }
   | Comptime { value: Expression }
@@ -1058,7 +1061,7 @@ with {
   type_: Option[Expression],
 }
 
-type LiteralNumber = | Small(u64) | Large(Bytes)
+type LiteralNumber = | Small(u64) | Large([..]u8)
 
 type Target =
   | Static { definition: Key, written_as: Option[Key] }
@@ -1113,7 +1116,7 @@ Types:
 - A sum with shared fields (`| A { x: s64 } | B with { id: Id }`) is stored with each shared field in every member's record, under one id, and **first**, in the same order in every member: a read of a shared field finds it at one position whatever the member. Every member must then be a `Named` record. The printer writes `with` when every member starts with the same fields under the same ids.
 - On a sum value, `T { ...d, f: v }` with `f` shared updates that field and keeps the member; `M { ...d, own: v }` makes member `M` from any member, copying the shared fields; `f(...d)` spreads the shared fields. Ref fields may have defaults.
 - `TypeApplication` is a generic type with its arguments: `List[Int]`, `Result[Config, NotFound]`, `Patch[User]`, `Matrix[3, 4]`. It isn't a `Call`, because a call's arguments are by parameter id and a type parameter has none.
-- `it` is its own node, `It`, never a `Local`: inside a `Refinement`'s predicate, the value refined (the nearest enclosing one); in an `ensures`, outside any refinement, the function's result; in a match arm's `where` with no pattern, the matched value. So a `Local` always refers to a node of its definition, in a stored type too (`Array[u8, size]`), and a stored type needs no indices of its own.
+- `it` is its own node, `It`, never a `Local`: inside a `Refinement`'s predicate, the value refined (the nearest enclosing one); in an `ensures`, outside any refinement, the function's result; in a match arm's `where` with no pattern, the matched value. So a `Local` always refers to a node of its definition, in a stored type too (`[]u8 where it.len == size`), and a stored type needs no indices of its own.
 
 The `type_` field:
 - Every expression's `type_` is `Some(t)`, where `t` is an expression whose own type is `Type`.
@@ -1212,7 +1215,7 @@ type Field = {
   default: Option[Expression],
 }
 
-type Contract =
+type Clause =
   | Requires { condition: Expression }
   | Ensures { condition: Expression }
   | Decreases { measures: List[Expression] }
@@ -1223,7 +1226,7 @@ with {
 
 - A parameter named `_x` is passed without its name (section 2). Its name keeps the `_`.
 - A function type's parameters are `Parameter`s with ids, because names are part of a function type. A lambda's parameters are `Parameter`s too, but bind like locals (section 3.1): their `id` is `None`, and their names are in `local_names`. A lambda passed where a function type is expected takes that type's names. A function type's parameter's `id` is its name's hash, and its key's module is `core` (section 3.4).
-- A `TypeParameter`'s `type_` is `Type` for a type parameter, or an integer, `Bool` or atom type for a value parameter (`type Matrix[R: s64, C: s64]`).
+- A `TypeParameter`'s `type_` is `Type` for a type parameter, or the value's type for a value parameter (`type Matrix[S: Scalar, rows: u64, columns: u64]`; section 6.7 lists the types allowed).
 - `variance` is computed by elaborate (section 6) and is part of the type's interface.
 - `it` is an `It` node (section 3.4).
 
@@ -1380,7 +1383,7 @@ Node = tag:uint  flags:uint  fields
 - `tag` is the node's tag in section 4.6. `Inferred` has no tag, since a stored tree has none.
 - `flags` holds the node's yes-or-no fields, one bit each, the first in the lowest bit, in the order of its fields: each `Bool`, each `Option` of a node (set when the child is there) and each body (set when there is one). A node with none of these writes no `flags`. Bits past the last are 0, and the decoder refuses a set one.
 - `fields` are the node's fields in the order section 3 lists them, each written as follows:
-  - a node (an `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm`, `Contract`, or a method's `Definition.Function`): nothing, since it was written before as a child;
+  - a node (an `Expression`, `Pattern`, `Statement`, `Parameter`, `TypeParameter`, `Field`, `Arm`, `SelectArm`, `RaceArm`, `Clause`, or a method's `Definition.Function`): nothing, since it was written before as a child;
   - an `Option` of a node: nothing here, its bit is in `flags`;
   - a `List` of nodes: a `uint`, the number of children;
   - a `List` of non-node records (`Argument`, `FieldValue`, `LawProof`, `ModelValue`) or of keys (`Unfold.functions`): `list(…)`, each item by these same rules;
@@ -1399,7 +1402,7 @@ Node = tag:uint  flags:uint  fields
   - a `Target`: its member's position from 0, then that member's fields by these same rules.
 - A decoder keeps a stack of nodes. Reading a node, it takes its children off the stack, the last child first, and refuses a child of the wrong type. A count of children is checked against the stack, not the bytes left. After a definition's interface, the stack holds the definition alone. After each body, it holds that body's root alone.
 
-**Types.** Each distinct type stored in a `type_` field is written once per module, as a `TypeEntry`: the type's nodes, in postorder. The interfaces section starts with the types every interface uses, and the bodies section with the further types the bodies use, with indices continuing. A type enters the list the first time a node being written needs it, after the types its own nodes need. A type's nodes are not nodes of any definition (section 3.1). A node that is itself a type writes no `type_`: its type is `Type`, or follows from its form. A node that isn't a type (a literal or a call in a refinement's predicate, a value argument as in `Matrix[3, 4]`) writes its `type_` as any node does. A type holding a `Local` (`Array[u8, size]`) refers to a node of one definition, so it is written in that definition's part instead, as before.
+**Types.** Each distinct type stored in a `type_` field is written once per module, as a `TypeEntry`: the type's nodes, in postorder. The interfaces section starts with the types every interface uses, and the bodies section with the further types the bodies use, with indices continuing. A type enters the list the first time a node being written needs it, after the types its own nodes need. A type's nodes are not nodes of any definition (section 3.1). A node that is itself a type writes no `type_`: its type is `Type`, or follows from its form. A node that isn't a type (a literal or a call in a refinement's predicate, a value argument as in `Matrix[3, 4]`) writes its `type_` as any node does. A type holding a `Local` (`[]u8 where it.len == size`) refers to a node of one definition, so it is written in that definition's part instead, as before.
 
 ### 4.5 Constants
 
@@ -1426,7 +1429,7 @@ NodeLines = node:uint  lines:list(uint)
 | 57–63 | `Expression`: `Mock`, `Iff`, `Arena`, `Frozen`, `It`, `SelfValue`, `Move` |
 | 64–70 | `Statement`: `Bind`, `Assign`, `While`, `For`, `Assert`, `Evaluate`, `Debug` |
 | 80–88 | `Pattern`: `Wildcard`, `Binding`, `LiteralPattern`, `NamedPattern`, `RecordPattern`, `TuplePattern`, `TypeTest`, `Alternatives`, `ListPattern` |
-| 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Contract`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
+| 96–104 | `Parameter`, `TypeParameter`, `Field`, `Arm`, `Clause`'s `Requires`, `Ensures`, `Decreases`, `SelectArm`, `RaceArm` |
 
 Within a row, tags are numbered from the first in the order listed: `Integer` is 16, `Hole` 51. `Conflict` is 6; section 8.9 adds `Law` (7) and the proof statements (71 to 78).
 
@@ -1499,7 +1502,7 @@ The decoder checks no hash: hashes are computed when a definition is read from t
 law decode_encode(m: Module where stored(it))
   holds decode(encode(m)) == Ok(m)
 
-law encode_decode(b: Bytes where decode(it) is Ok && hashes_right(it))
+law encode_decode(b: [..]u8 where decode(it) is Ok && hashes_right(it))
   holds encode(decode(b)!) == b
 ```
 
@@ -1528,7 +1531,7 @@ law proofs_outside_hashes(m: Module, proofs: Certificate)
   holds all_hashes(with_proofs(m, proofs)) == all_hashes(m)
 
 // decoding is total: an answer for every byte string, never a crash
-law decode_total(b: Bytes)
+law decode_total(b: [..]u8)
   holds decode(b) is Ok || decode(b) is Err
 ```
 
@@ -1637,11 +1640,11 @@ law one_meaning(m: Module, d: Definition, at: NodeIndex, name: Name)
 
 | what | form | examples |
 |---|---|---|
-| types, types declared in sums, atoms, contracts, type parameters | `UpperCamel`: `[A-Z][A-Za-z0-9]*` | `Order`, `NotFound`, `T`, `R` |
-| functions, methods, parameters, fields, locals, globals, tests, modules, packages | `snake_case`: `[a-z_][a-z0-9_]*` | `total`, `_x`, `unit_price` |
+| types, types declared in sums, atoms, contracts, type parameters (but value parameters) | `UpperCamel`: `[A-Z][A-Za-z0-9]*` | `Order`, `NotFound`, `T`, `R` |
+| functions, methods, parameters, value parameters (`n: u64`), fields, locals, globals, tests, modules, packages | `snake_case`: `[a-z_][a-z0-9_]*` | `total`, `_x`, `unit_price` |
 | constants (`let`) | `CAPITAL_SNAKE_CASE`: `[A-Z][A-Z0-9_]*` | `PI`, `MAX_TABS`, `CRC_TABLE` |
 
-- Core's machine types (`s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
+- Core's machine types (`s1` … `s128`, `u1` … `u128`, `usize`, `f16`, `f32`, `f64`, `bf16`) are the only types not in `UpperCamel`. Core declares them, and no other module can declare a type with a lowercase name.
 - A leading `_` is allowed only on a function's or method's parameter, and makes it positional (section 2.6). `edit` refuses it on any other name: a field, a local, a definition.
 - A trailing `_` escapes a keyword and means nothing else: a field, a parameter or a foreign name that would be `type` is `type_`. A parameter named `type_` is passed by name, `f(type_: t)`; only a leading `_` makes one positional.
 - A test is named like a function, in `snake_case`; its sentence is its `///` doc (section 2.3). The lab's tests, named by sentences, are renamed by script.
@@ -1701,7 +1704,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 
 | type | written | values |
 |---|---|---|
-| core's built-in types | `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `f16`, `f32`, `f64`, `bf16`, `Int`, `Natural`, `Real`, `List[T]`, `Dict[K, V]`, `Set[T]`, `Option[T]`, `Result[T, E]` | section 12 |
+| core's built-in types | `Bool`, `String`, `s1` … `s128`, `u1` … `u128`, `usize`, `f16`, `f32`, `f64`, `bf16`, `Int`, `Natural`, `Real`, `List[T]`, `Dict[K, V]`, `Set[T]`, `Option[T]`, `Result[T, E]` | section 12 |
 | a nominal record | `type Point = { x: f64, y: f64 }` | `Point { x: 1.0, y: 2.0 }` |
 | a structural record | `{ x: f64, y: f64 }` | `{ x: 1.0, y: 2.0 }` |
 | an open record | `{ x: f64, .. }` | any record with at least a field `x: f64` |
@@ -1711,7 +1714,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 | a refinement | `s64 where it > 0` | the base's values for which the predicate holds |
 | a distinct type | `distinct type Meters = f64` | `Meters(3.0)` |
 | a generic type applied | `List[s64]`, `Patch[User]`, `Matrix[3, 4]` | |
-| a packed array | `Packed[f32]`, for an element type implementing core's `Machine` | elements of a machine type, packed at their own size (section 10.2), passed to C as a pointer (section 11.1); `a[i..j]` and `mut a[i..j]` are views of part of it, read or changed without a copy, as `mut xs[i]` lends an element. `a[i..j]` as an argument, with or without `mut`, is lent without a copy; anywhere else it is `Index.at`'s value, a copy. A view is never a value that can be stored or returned, so values keep their meaning (section 7.2); an element type's refinement holds of every element read |
+| an array | `[..]f32`, `[32]f32`, for an element type meant to be `Plain` (section 6.7) | elements packed at their own size (section 10.2). `Array[T]` is a fat pointer (data and length) to elements on the heap; `Array[T, n]` holds its `n` elements inline, in a field or on the stack. `Array[T, n]` is lent as an `Array[T]` without a copy. `a[i..j]` and `mut a[i..j]` are views of part of an array, read or changed without a copy, as `mut xs[i]` lends an element. `a[i..j]` as an argument, with or without `mut`, is lent without a copy; anywhere else it is `Index.at`'s value, a copy. A view is never a value that can be stored or returned, so values keep their meaning (section 7.2); an element type's refinement holds of every element read |
 | a contract used as a type | `Drawable` where `Drawable` is a contract | any value whose type implements it (section 6.6) |
 | `Type` | `Type` | the types |
 | `Never` | `Never` | none |
@@ -1727,7 +1730,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 - R4. A member of a sum that is never used is a warning in `check` and in a build, and an error in `build --release`.
 - A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
 - **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Replace(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
-- `T?` is `Option[T]`, `[]T` is `List[T]`, `[n]T` is `Array[T, n]` (a list whose length is `n`, known when compiling) and `A ! E` is `Result[A, E]`, written so in canonical text (section 2.4). They never change the tree.
+- `T?` is `Option[T]`, `[]T` is `List[T]`, `[n]T` is `Array[T, n]` (an array whose length `n` is known when compiling), `[..]T` is `Array[T]` (its length known while running) and `A ! E` is `Result[A, E]`, written so in canonical text (section 2.4). They never change the tree.
 - There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
 
 ### 6.2 Subtyping
@@ -1820,11 +1823,20 @@ type Change[T] = Keep | Replace(T)
 type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.type_], public: f.public, default: Some(Keep) } for f in T.fields] }
 ```
 
-- A function or type has type parameters, each with bounds: contracts, a kind (`T: Record`, section 12), or a sum. A record type is never a bound, open or not: `edit` refuses `T: { x: f64, .. }`; a parameter of the open record type takes any record with that field. A value parameter (`R: s64`) takes an integer, `Bool` or atom.
+- A function or type has type parameters, each with bounds: contracts, a kind (`T: Record`, section 12), or a sum. A record type is never a bound, open or not: `edit` refuses `T: { x: f64, .. }`; a parameter of the open record type takes any record with that field. A value parameter is a type parameter that takes a value.
+- **Value parameters** (user, 2026-12-07). A type's arguments are known while compiling, always: a type never depends on a value known only while running.
+  - A value parameter is named in `snake_case` and declared with its type, `n: usize`, so the case alone tells a value from a type: in `Array[T, n + m]`, `n + m` is arithmetic, never a bound. Type parameters stay `UpperCamel`.
+  - Its type is a machine integer (`s8` … `u64`, `usize`), an atom sum (`type Layout = RowMajor | ColumnMajor`), or a tuple of machine integers. No `Bool`: an atom names what the value means, since arguments are written without their parameter names (`Matrix[f64, 3, 3, ColumnMajor]`, not `Matrix[f64, 3, 3, false]`). No `Int`, `String`, list, record or function: two applications are the same type when their arguments are equal, and that must be cheap and total.
+  - **An optional value parameter** is written like an optional function parameter, `size: usize?`, with no `= None`: it may be left out, and the type's definition matches on it while compiling. Its type is an `Option` of an allowed type. `Array[T, size: usize?]` is one such type function: `Array[T]` and `Array[T, 32]` are two types with two representations (section 12.6).
+  - A value parameter may have a default, written last: `type Matrix[S: MachineScalar, rows: usize, columns: usize, layout: Layout = RowMajor]`.
+  - **Tuples of any length** as parameters: `Tuple[T, ..]`, `T` repeated any number of times, is allowed only as a value parameter's type, since each use fixes its length: `type Tensor[S: MachineScalar, shape: Tuple[usize, ..]]`, used as `Tensor[f32, (2, 3, 4)]`. Its length is `shape.len`, known while compiling, so the rank isn't a second parameter.
+  - In a generic signature, arithmetic over value parameters is written in the type: `fn concat[T, n: usize, m: usize](a: [n]T, b: [m]T) -> [n + m]T`. Each use has concrete values, so the arithmetic is computed there.
+  - A size known only while running is never a type argument: it is an `Array[T]`'s length, or a refinement (`[]T where it.len == n`). `xs.to_array[n]()` gives `[n]T?`, or `[n]T` when `xs.len == n` is proven.
+- **`Plain`** (user, 2026-12-07) is a type refinement, not a contract and not a type application: `Plain` is the types `T` where `is_plain(T)` holds, a predicate on types evaluated while compiling (written with `Where[T]` and type functions). A plain type has a fixed size and holds nothing counted: the machine numbers, `Bool`, and records, tuples and sums made only of plain types (`Option` and other sums with a tagged layout, sized arrays nested). `String`, `List`, `Dict`, `Array[T]` without a size, closures and capabilities aren't plain. **Not yet enforced** (user, 2026-12-07): until the checker can verify it through `where` clauses, `Array` takes any element type and plainness is a convention; the bound `T: Plain` is added to `Array` when `Where[T]` lands. This definition is the target.
 - **A sum as a bound** (user, 2026-12-06) means the parameter is **one of its members**, never the sum itself: `T: Scalar`, with core's `type Scalar = s64 | f64 | …`, takes `s64` or `f64`, and `Array[s64 | f64]` doesn't meet `S: Scalar`. A written bound is read one level deep: `T: A | (B | C)` takes `A` or the sum `B | C`; a named sum's members are its flattened ones. The body is checked for each member, `match T { s64 => …, f64 => … }` over them is exhaustive, and `impl[T: Scalar] Mul[T, Array[T]] for T` stands for one impl per member, expanded before coherence is checked (section 6.6); several such parameters expand to every combination.
 - Type arguments are never written at a call. They are inferred from the arguments and the expected type, and must all be known.
 - A generic function is checked once, for every type meeting its bounds: its body uses only the bounds' methods and fields. It is verified once the same way (section 8), and compiled once per type it is used with (section 10).
-- In generic code, value arguments are compared after normalizing linear arithmetic (`R + 1`, `2 * C`). Anything else is an error asking for a simpler form.
+- In generic code, value arguments are compared after normalizing linear arithmetic (`r + 1`, `2 * c`). Anything else is an error asking for a simpler form.
 - **Type functions.** A `type` definition with parameters whose value is an expression computes a type while compiling. It must be proven to terminate when it is stored (section 8). A type it makes is identified by the function's key and its arguments' keys: `Patch[User]` is the same type wherever it is written.
 - **Evaluated while compiling** (user, 2026-12-06: no `comptime` keyword). What runs while compiling is known by what it is: a constant's value, a type function, a derive, and any expression over `Type`, `Field`, `Key` or `Impl` values, or over type parameters. A parameter of one of those types takes a value known while compiling, and the function is compiled once per value. A branch on a value known while compiling (`if OS == MacOs`, `match T { … }`) keeps only the branch taken. Nothing else is evaluated early by request: a value wanted folded is a constant.
 - **`Where[T]`**, a predicate as a value: `where e` is a predicate over `it`, its one variable, whose type comes from the expected `Where[T]` (`mask: Where[Vec3] = where it.x > threshold`); with no expected type it is an error. It captures as a lambda does (section 6.12): values, read when it is made. It keeps its expression, so the checker and `verify` read it as they read a refinement, and `xs.filter(mask)` can give `List[Vec3 where it.x > threshold]`. A function that takes a predicate may take a `Where[T]` or a function.
@@ -1965,7 +1977,7 @@ Evaluation is strict, and goes left to right in the order the text is written:
 
 ### 7.3 Numbers
 
-- **Machine integers** (`s1` … `s128`, `u1` … `u128`) hold their range exactly. An arithmetic operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12).
+- **Machine integers** (`s1` … `s128`, `u1` … `u128`, `usize`) hold their range exactly. `usize` is the target's word size, `u64` on a 64-bit target and `u32` on a 32-bit one, as a distinct type, for sizes, lengths and indexes. There is no signed word type: a difference of offsets is an `s64`. An arithmetic operation whose exact result is outside the range panics. Wrapping and saturating arithmetic are separate, named methods (section 12).
 - **Bit operations** (`&`, `|`, `^`, `<<`, `>>`) never panic. A shift drops the bits shifted out; a shift by the width or more gives 0, or, for `>>` on a signed number, all sign bits. Rotations are named methods (`rotate_left`, `rotate_right`).
 - **`Int`** is an integer of any size; `Natural` is its refinement `Int where it >= 0` (section 12.2), so `n - 1` with `n: Natural` is an `Int`, and giving it to a `Natural` is an obligation. **`Real`** holds exact rationals.
 - **Division.** `/` and `%` on integers are Euclidean: `a == b * (a / b) + a % b` and `0 <= a % b < |b|`, so `-7 / 2 == -4` and `-7 % 2 == 1`. Division by zero panics.
@@ -2762,7 +2774,7 @@ frozen (routes) {
 Counting stays the default. `Owned[T]` is ownership asked for on the few values that need it, as C++'s `unique_ptr` or Rust's `Box`: a borrow check on those values only.
 
 ```strata
-buf: Owned[Bytes] = Owned(read_file(path)!)
+buf: Owned[[..]u8] = Owned(read_file(path)!)
 alias := buf                  // error: `buf` is `Owned`: write `move buf`
 total := checksum(buf)        // borrowed: buf is still yours
 compress(mut buf)             // changed in place
@@ -2881,15 +2893,15 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 | `()` (as a result) | `void` |
 | a handle type, `distinct type Statement = Ptr` | a pointer C made |
 | `Option[H]` of a handle | a pointer that may be `NULL` |
-| `String`, `Bytes` (a parameter) | two parameters: `const uint8_t *`, `size_t` |
+| `String`, `[..]u8` (a parameter) | two parameters: `const uint8_t *`, `size_t` |
 | `CString` (a parameter) | `const char *`, NUL-terminated |
 | `CString` (a result) | `const char *`, copied at once |
 | `mut x: T` | a pointer to `T`, copied in and back out |
-| `Packed[T]` (a parameter) | a pointer to its first element; its length is another parameter, tied to it by a `requires` (`requires n == len(a)`) |
+| `Array[T]` or `Array[T, n]` (a parameter) | a pointer to its first element; its length is another parameter, tied to it by a `requires` (`requires n == len(a)`) proven at each call. Bindings generated from a header add that `requires` when the header names the length parameter. Only here is an array a bare pointer: inside Strata an array always knows its length, and every index is checked or proven against it |
 | `Result[T, ForeignError]` (a result) | `T`, with C++'s exceptions caught by a wrapper the compiler generates and given as `Err` |
 
 - `Int` doesn't cross: its size isn't fixed. A record whose fields all cross crosses as a C `struct`, laid out as C lays it out, by value or, as a `mut` parameter, by pointer; this is how section 11.2 reads a C `struct`. Lists, other records and sums don't cross, except in core's own runtime declarations, which pass values as compiled code holds them. A float a foreign call returns that isn't finite gives `Err` when the extern returns a `Result`, and is a panic of the calling task otherwise (section 7.3).
-- A `String` or `Bytes` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer. Its length has the C type the header gives it: a `size_t`, or an `int` (as `sqlite3_bind_text` takes), for which the call adds `requires byte_len(text) < 2 ** 31`.
+- A `String` or `[..]u8` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer. Its length has the C type the header gives it: a `size_t`, or an `int` (as `sqlite3_bind_text` takes), for which the call adds `requires byte_len(text) < 2 ** 31`.
 - A `CString` argument is the string copied with a NUL added. `CString` is core's `String where !it.contains("\0")`: the refinement holds at each call, proven by `verify` or else checked at run time. A wrapper that tests for a NUL and returns an error, as std's do, makes it provable.
 - A string result of a known length comes back through `mut` parameters for its pointer and length. The C side keeps its buffer, which Strata copies.
 - **Foreign memory as `Owned`** (to try, section 10.7): a C or GPU buffer or a mapped file may be an `Owned[T]`, freed at its owner's last use with no count.
@@ -2929,7 +2941,7 @@ fn spread(cap np: Numpy, xs: List[f64]) -> Result[f64, PythonError] {
 |---|---|---|---|
 | C | the headers, by clang | in the program | as section 11.1; `struct` → record, `enum` → sum, simple `#define` → constant, a pointer to an opaque struct → handle |
 | Rust | the crate's public API | in the program, through glue the compiler generates and cargo builds | `struct` → record, `enum` → sum, `Option`, `Result`, `Vec`, `String`, `&str`, `&[T]` → their Strata forms, borrowed where Rust borrows; any other type (generic, with lifetimes, a contract object) → a handle |
-| Python | signatures, type hints, `.pyi` stubs | embedded, the interpreter served by an actor `on: OwnThread` | `int`, `float`, `str`, `bytes`, `list`, `dict`, `tuple`, `None`, dataclasses → their Strata forms; a `Packed` argument is lent to Python as a buffer, without a copy; anything else, a NumPy array among them, → a Python object handle |
+| Python | signatures, type hints, `.pyi` stubs | embedded, the interpreter served by an actor `on: OwnThread` | `int`, `float`, `str`, `bytes`, `list`, `dict`, `tuple`, `None`, dataclasses → their Strata forms; an `Array` argument is lent to Python as a buffer, without a copy; anything else, a NumPy array among them, → a Python object handle |
 | TypeScript | the `.d.ts` files | in a Node worker process | data as JSON; class instances → handles |
 
   - A Python `int` crosses as `Int`: both are unbounded.
@@ -3074,7 +3086,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
 | `resource` | `Resource`, `Capability` |
 | `memory` | `Ref`, `Weak`, `Owned`, `Atomic`, `Mutex`, `same` (section 12.9) |
 | `keys` | `Key`, `key_of`, the hashes, `KeyPath` (section 12.10) |
-| `foreign` | `Ptr`, `CString`, `Packed`, `Machine`, `ForeignError` (section 12.11) |
+| `foreign` | `Ptr`, `CString`, `Machine`, `ForeignError` (section 12.11) |
 | `runtime` | the C runtime's declarations (section 12.12); never bare |
 
 ### 12.2 Types
@@ -3137,7 +3149,7 @@ contract Hash: Eq {
 ```
 
 - **The operators:** `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Pow`, `Neg`, `BitAnd`, `BitOr`, `BitXor`, `Shl`, `Shr`, written as section 2.5's table says. A binary one is declared `contract Add[Right = Self, Output = Self]`, so its `Right` and `Output` are `Self` unless an impl names them: `impl Mul[s64, Money] for Money` is `Money * s64` giving `Money`. A type has at most one impl of an operator contract per `Right`: `Output` is decided by `Self` and `Right`, so `x + 1` always has one meaning. `Neg` has one method, `neg(self) -> Self`.
-- `Index` is `[ ]` (section 2.5). A `List`, a `String`'s parts and a `Packed` implement it for every integer type, so `xs[0]` and `xs[i]` with `i: u32` both work, each requiring the key in range. Its key may be any type: an integer, a string, a range, or a tuple of them, which several indices give (`m[i, j]`, `a[0, 1..3]`); a type implements `Index` once per key type it takes. A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
+- `Index` is `[ ]` (section 2.5). A `List`, a `String`'s parts and an `Array` implement it for every integer type, so `xs[0]` and `xs[i]` with `i: u32` both work, each requiring the key in range. Its key may be any type: an integer, a string, a range, or a tuple of them, which several indices give (`m[i, j]`, `a[0, 1..3]`); a type implements `Index` once per key type it takes. A `List`'s `at` requires `0 <= key < len(self)`; a `Dict`'s requires `self.contains(key)`, and its `set` inserts or replaces. Both have `get(key) -> Option[V]`, which never fails. A slice is `at` with a range.
 - `Ord`'s `gt` and `ge` are written from `lt` and `le` the same way. `Eq`, `Hash`, `Debug` and `Display` have a built-in impl for every type (section 6.6); `Ord` is core's, for the numbers and `String`, and has no other impl.
 - A float's `Eq` and `Ord` are IEEE's, which with finite values only are an equivalence and a total order (section 7.3).
 
@@ -3152,7 +3164,7 @@ contract Hash: Eq {
 ### 12.5 Text
 
 - A `String` is valid UTF-8, read by byte offsets (section 7.4). `byte_len(s)`, and its parts as iterators: `s.bytes()`, `s.code_points()`, `s.graphemes()`. `s.slice(a, b)` requires `a` and `b` to be on code point boundaries. `code_points()` gives `CodePoint`s, `u32 where it <= 0x10FFFF && !(0xD800 <= it <= 0xDFFF)`; `graphemes()` gives `String`s.
-- `Bytes` is `distinct type Bytes = Packed[u8]`. `String.from_utf8(b: Bytes) -> Result[String, InvalidUtf8]` is the one way from bytes to text, where `InvalidUtf8 = { at: Natural }` gives the first bad byte's offset. `s.to_bytes()` goes back.
+- Bytes are `[..]u8`, with no name of their own (user, 2026-12-07: a plain alias is refused by R1c, section 6.1). `String.from_utf8(b: [..]u8) -> Result[String, InvalidUtf8]` is the one way from bytes to text, where `InvalidUtf8 = { at: Natural }` gives the first bad byte's offset. `s.to_bytes()` goes back.
 - `Display.text(x)` is what a user reads; `Debug.debug(x)` what a programmer reads (`dbg` writes it). An f-string is `concat` of its parts' `text` (section 2.7).
 - `trimmed`, `lowercase`, `uppercase`, `split`, `join`, `starts_with`, `ends_with`, `contains`, `replace`, `parse_int`, `parse_float`, each total or giving a `Result`.
 
@@ -3160,6 +3172,8 @@ contract Hash: Eq {
 
 - **`List[T]`:** `len`, `push`, `pop`, `insert`, `remove`, `map`, `filter`, `flat_map`, `fold`, `all`, `any`, `find`, `sorted`, `reversed`, `take`, `drop`, `slice`, `contains`, `enumerate`, `zip`, and `+` to concatenate. An update is in place when the list is held once (section 10.1).
 - **`Dict[K: Hash, V]`:** `d[k]`, `get`, `contains`, `insert`, `inserted` (a copy with one entry set), `remove`, `keys`, `values`, `items`, `len`. Its items come in an order that depends on its contents alone, so two equal dicts give the same order (section 7.2); which order isn't promised. A `Set` likewise.
+- **`Array[T, size: usize?]`** (user, 2026-12-07), the one array type, a type function matching on `size` while compiling. `Array[T]`, written `[..]T`, has its length at run time: a fat pointer (data and length) to elements packed on the heap. `Array[T, n]`, written `[n]T`, holds exactly `n` elements inline, in a field or on the stack, with no pointer, and is lent as an `Array[T]` without a copy. Both index against a length always known (checked or proven), with views (section 6.1). `List` is the general sequence; an array is for plain data laid out flat. `xs.to_array[n]()` converts a list (section 6.7).
+- **`Vector[S: MachineScalar, lanes: usize]`** (user, 2026-12-07): SIMD lanes of a machine number, lowered to LLVM's `<lanes x S>`, with the arithmetic operators lane by lane, `splat`, `sum`, `min`, `max`, loads from and stores to an `Array` or an `ROA` column. Code is vectorised only where it uses `Vector`, never by the compiler.
 - **`Set[T: Hash]`:** `contains`, `insert`, `remove`, `union`, `intersection`, `difference`, `len`.
 - **Ranges:** `Range[T]` is `{ start: T, end: T }`, written `a..b`; `RangeInclusive[T]` is `{ start: T, last: T }`, written `a..=b`; `RangeTo[T]` is `{ end: T }`, written `..b`; `RangeFrom[T]` is `{ start: T }`, written `a..`. Each operator is the record literal, and core has no function that builds one. A range is a value: iterable, and a slice when indexed with.
 - `dict(pairs)` and `set(items)` build what `Dict { … }` and `Set { … }` write (section 2.7).
@@ -3192,7 +3206,7 @@ contract Hash: Eq {
 
 - `Ptr`, a pointer C made; a handle type is `distinct type H = Ptr` (section 11.1).
 - `CString` is `String where !it.contains("\0")`.
-- `Packed[T: Machine]`, with views (section 6.1). `Machine` is implemented by the machine numbers and `Bool`.
+- **Number sums** (user, 2026-12-07), bounds read as one member each (section 6.7): `MachineScalar` is the machine integers and floats (`s1` … `s128`, `u1` … `u128`, `usize`, `f16`, `f32`, `f64`, `bf16`); `Scalar` is `MachineScalar | Int | Real`; `Machine` is `MachineScalar | Bool`, C's scalar types; array elements are meant to be `Plain` (section 6.7).
 - `ForeignError = { code: s32, message: String }`, the error of an extern that returns `Result[T, ForeignError]`.
 
 ### 12.12 The runtime module
@@ -3254,7 +3268,7 @@ std is the package above core that programs import by `use std.…`. It is writt
 - **Programs:** `cli` (`derive CommandLine`), `term`, `process`, `fs`, `io`, `time`.
 - **Networks:** `net`, `http` (a client, and a server with a `Router`; handlers run in a task of their own, each request's work in an `arena`, section 10.3), `web` (pages as values, live pages through `serve_app`).
 - **Concurrency:** `actor(initial, update)`, with `ask` over a `Reply` (section 9.6); subscriptions send back a receiver (section 9.3).
-- **Numbers:** `array`, N-dimensional arrays over `Packed`, with BLAS for products.
+- **Numbers:** `array`, N-dimensional arrays over `Array`, with BLAS for products.
 - **Storage:** `sqlite`, `orm` (the mapping between records and tables; every operation on the `Database` capability).
 - **Agents:** `agent`, an LLM loop with tools.
 - Calls into Python, Rust and TypeScript are bindings (section 11.2), not std modules: `std.python`, `std.rust` and `std.ts` give way to them.
@@ -3262,7 +3276,7 @@ std is the package above core that programs import by `use std.…`. It is writt
 ### 13.3 Built late
 
 - `Random` and `SeededRandom` (std has no random source: session ids are the clock and a counter today).
-- Streaming HTTP responses: a response's body is `Bytes | Stream(Receiver[Bytes])`.
+- Streaming HTTP responses: a response's body is `[..]u8 | Stream(Receiver[[..]u8])`.
 - std's `lemmas` moves to core, next to the functions (section 12.6).
 
 ## 14. Commands
@@ -3364,7 +3378,13 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 
 ### 14.5 Building and running
 
-**`build`** compiles the program to an executable, through LLVM. It runs the static rung and the kernel on what changed, which are fast, and leaves out every check they or a cached `verify` proved; every other check stays in the program, run while it runs. Z3 runs only under `verify` and `build --release` (section 8). Goal (user, 2026-12-06): the compiler built cold without Z3 in under 1 s at the least, 100 ms as the target, 10 ms ideally. `--release` optimizes; `--certify` writes the certificate beside it (section 8.8).
+**`build`** compiles the program to an executable, through LLVM. It runs the static rung and the kernel on what changed, which are fast, and leaves out every check they or a cached `verify` proved; every other check stays in the program, run while it runs. Z3 runs only under `verify` and `build --release` (section 8). Goal (user, 2026-12-06): the compiler built cold without Z3 in under 1 s at the least, 100 ms as the target, 10 ms ideally. `--release` adds Z3, link-time optimisation and dead stripping; `--certify` writes the certificate beside it (section 8.8).
+
+**Optimisations are suggested, not applied** (user, 2026-12-07). The compiler turns the code written into machine code and leaves its algorithm as written, so the binary shipped is the code read.
+- Always on, in `build` and `--release`: locals in registers (`mem2reg`, SROA), instruction selection, register allocation and scheduling, one peephole pass, inlining of tiny and compiler-made functions (`Dup`, `Drop`, wrappers) under a size limit, non-`mut` values marked constant, and no code at all for a proven check. There are no `-O` levels.
+- Suggested instead: moving loop-invariant code out of loops, constant branches and dead code, specialising for particular values, unrolling, vectorising (as `Vector` code), inlining larger functions.
+- A suggestion is a typed rewrite of the tree, with the definition's key, the edit, and the facts that make it valid. It is made only when the static rung or the kernel proves those facts (the expression is pure, from capabilities; it can't fail, or the loop runs at least once, from proven preconditions), never Z3; otherwise it names the fact missing ("this moves out if `xs` is non-empty").
+- `build` prints how many suggestions there are, on one line. `strata optimise` lists them, ranked by measured time under `--profile`; `strata fix --optimise` applies those chosen.
 
 **`run [NAME] [ARGUMENTS]`** builds what is needed and runs `main`, or a function given its arguments as code, checked against its parameters' types. `--trace` shows each call and result. `--debug` turns `dbg` on (section 2.8). `--copies`, `--stalls` and `--memory` report copies made between tasks (section 9.6), calls that held a carrier (section 9.13), and memory per place.
 
