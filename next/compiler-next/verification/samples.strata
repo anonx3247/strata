@@ -365,14 +365,14 @@ fn cache_sample(
   Obligation {
     definition: "sample.g",
     code_hash: stamp("1"),
-    stamp: f"000000000000000000000000000000{contract}"
+    stamp: f"000000000000000000000000000000{clause}"
       + other.slice(from: 31, to: 32),
     node: 9,
     part: 0,
     facts: [
       Fact {
         origin: CalleeContract { callee: "sample.square" },
-        stamp: stamp(f"{3 + contract}"),
+        stamp: stamp(f"{3 + clause}"),
         term: promised,
       },
       Fact {
