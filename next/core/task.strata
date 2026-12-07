@@ -64,14 +64,12 @@ pub type Placement =
   | Carrier(Natural)
   | OwnThread
 
-/// The number of carriers.
-pub fn carriers() -> Natural {
+pub fn num_carriers() -> Natural {
   int_of(runtime_task_carriers())
 }
 
-/// A stack's size in bytes, from mebibytes.
-pub fn mebibytes(_count: Natural) -> Natural {
-  _count * 1048576
+pub fn stack_size_from_mebibytes(_mebibytes: Natural) -> Natural {
+  _mebibytes * 1048576
 }
 
 /// A placement as the runtime takes it: -1 anywhere, -2 here, -3 a thread of its own, else a carrier's number.
@@ -93,6 +91,7 @@ pub fn awaited[T](_task: Task[T]) -> T {
 pub fn awaited_all[T](_tasks: []Task[T]) -> []T {
   mut values: []T = []
   for task in _tasks {
+    // aren't we awaiting these in order here instead of concurrently?
     mut values.push(awaited(task))
   }
   values

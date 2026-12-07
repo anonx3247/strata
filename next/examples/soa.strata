@@ -1,0 +1,9 @@
+type ROA[T: List[K: Record where all(K.fields, f -> f.type == List[P: Primitive])]] = Record {
+  fields: [Field {name: f.name, type_: List[f.type]] } for f in K.fields]
+}
+
+//  e.g.
+
+type Vec3 = {
+  x, y, z: f32
+}

@@ -28,7 +28,7 @@ use store.{
   digest_of,
 }
 use loading.{written_module, interface_modules}
-use planning.{Change, Planned, Printed, Alone, plan_alone, definition_key}
+use planning.{Change, Planned, Printed, ModuleChange, plan_module_change, definition_key}
 use command_merge.cut
 
 /// Edits one module of the package in `folder`, reading only the modules
@@ -37,7 +37,7 @@ use command_merge.cut
 /// package: the module or one it refers to has no cache of its text, the
 /// change doesn't check among them, an interface changed, or another
 /// module's check relied on a body that changed.
-pub fn edit_alone(
+pub fn edit_module(
   folder: String,
   name: String?,
   change: Change,
@@ -72,7 +72,7 @@ pub fn edit_alone(
     }
   }
   files := files_around(folder, package, held, wanted, cap disk)?
-  alone := plan_alone(files, change, dependencies, seed) except { return None }
+  alone := plan_module_change(files, change, dependencies, seed) except { return None }
   for reference in alone.stored.references {
     if reference.key.module.package == package
       && !is_derived(reference.key.id)
@@ -207,7 +207,7 @@ fn users_stand(
 /// the change did not give and whose tree is as it was, the printer's for
 /// every other; the whole module printed when its doc or imports changed,
 /// or a `derive` line stands for one of its definitions.
-fn spliced(held: ModuleFile, alone: Alone, given: []String) -> String {
+fn spliced(held: ModuleFile, alone: ModuleChange, module_change: []String) -> String {
   earlier := held.stored.module
   later := alone.module.module
   parts := cut(held.text)

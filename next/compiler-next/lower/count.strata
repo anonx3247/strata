@@ -354,12 +354,12 @@ fn gives_on_every_path(
             given = true
           }
         },
-        ReadSlot { slot } => {
+        ReadSlot(slot) => {
           if own_slots.contains(slot) {
             mut it_is.insert(instruction.defines)
           }
         },
-        Same { value } => {
+        Same(value) => {
           if it_is.contains(value) {
             mut it_is.insert(instruction.defines)
           }
@@ -394,7 +394,7 @@ fn gives_on_every_path(
       }
     }
     match block.end {
-      ReturnValue { value } => {
+      ReturnValue(value) => {
         if at > 0 && value == parameter {
           return false
         }
@@ -552,15 +552,8 @@ fn kind_at(kinds: Dict[Int, Kind], index: Int) -> Kind {
 /// Whether an operation's value is never the address of a counted block: a constant, a text of the program, arithmetic, an address the routine made.
 fn never_counted(_operation: Operation) -> Bool {
   match _operation {
-    WordConstant { .. } => true,
-    TextAddress { .. } => true,
-    FunctionAddress { .. } => true,
-    WordArithmetic { .. } => true,
-    Compare { .. } => true,
-    BitWord { .. } => true,
-    SlotAddress { .. } => true,
-    PartAddress { .. } => true,
-    _ => false,
+    WordConstant(_) | TextAddress(_) | FunctionAddress { .. } | WordArithmetic { .. } | Compare { .. } | BitWord(_) | SlotAddress(_) | PartAddress { .. } => true,
+     _ => false,
   }
 }
 
@@ -611,7 +604,7 @@ fn complete_kinds(
       for instruction in block.instructions {
         own := instruction.defines
         match instruction.operation {
-          ReadSlot { slot } => {
+          ReadSlot(slot) => {
             if values.contains(own) && !slots.contains(slot) {
               kind := kind_at(kinds: values, index: own)
               mut slots.insert(key: slot, value: kind)
@@ -702,7 +695,7 @@ fn complete_kinds(
   for block in routine.blocks {
     for instruction in block.instructions {
       match instruction.operation {
-        SlotAddress { slot } => {
+        SlotAddress(slot) => {
           mut pinned.insert(slot)
         },
         SwapSlot { slot, .. } => {
@@ -742,10 +735,10 @@ fn complete_kinds(
   if routine.lends {
     for block in routine.blocks {
       match block.end {
-        ReturnValue { value } => {
+        ReturnValue(value) => {
           for instruction in block.instructions {
             match instruction.operation {
-              ReadSlot { slot } => {
+              ReadSlot(slot) => {
                 if instruction.defines == value && !pinned.contains(slot) {
                   mut lent.insert(slot)
                 }
@@ -784,7 +777,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         CallAddress { .. } => {
           calls += 1
         },
-        ReadSlot { slot } => {
+        ReadSlot(slot) => {
           if (written.get(slot) or -1) != at
             || (calls_before.get(slot) or calls) != calls {
             mut refused.insert(slot)
@@ -809,7 +802,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
         SwapSlot { slot, .. } => {
           mut refused.insert(slot)
         },
-        SlotAddress { slot } => {
+        SlotAddress(slot) => {
           mut refused.insert(slot)
         },
         _ => {},
@@ -833,7 +826,7 @@ fn without_copies(facts: Facts, routine: Routine) -> Routine {
     mut instructions: []Instruction = []
     for instruction in block.instructions {
       match instruction.operation {
-        ReadSlot { slot } => {
+        ReadSlot(slot) => {
           if copies.contains(slot) {
             mut instructions.push(
               Instruction {
@@ -889,7 +882,7 @@ fn block_slots(facts: Facts, block: BasicBlock) -> BlockSlots {
   mut writes: Set[Int] = Set {}
   for instruction in block.instructions {
     match instruction.operation {
-      ReadSlot { slot } => {
+      ReadSlot(slot) => {
         if followed(facts, slot)
           && !writes.contains(slot)
           && !read.contains(slot) {
@@ -1200,7 +1193,7 @@ fn counted_block(
   mut reads: Dict[Int, Int] = Dict {}
   mut uses: Dict[Int, Int] = Dict {}
   match block.end {
-    ReturnValue { value } => {
+    ReturnValue(value) => {
       mut uses.insert(key: value, value: 1)
     },
     Branch { condition, .. } => {
@@ -1215,7 +1208,7 @@ fn counted_block(
       mut uses.insert(key: read, value: seen)
     }
     match instruction.operation {
-      ReadSlot { slot } => {
+      ReadSlot(slot) => {
         if followed(facts, slot) {
           mut last.insert(key: slot, value: position)
           seen := (reads.get(slot) or 0) + 1
@@ -1261,7 +1254,7 @@ fn counted_block(
   for instruction in block.instructions {
     own := instruction.defines
     match instruction.operation {
-      ReadSlot { slot } => {
+      ReadSlot(slot) => {
         if followed(facts, slot)
           && holds_now(held, slot)
           && !after.contains(slot)
@@ -1372,7 +1365,7 @@ fn counted_block(
         mut r.instructions.push(instruction)
         hold(facts, mut r, value: own)
       },
-      Same { value } => {
+      Same(value) => {
         if facts.values.contains(own)
           && r.held.contains(value)
           && !r.given.contains(value) {
@@ -1423,7 +1416,7 @@ fn counted_block(
         mut r.instructions.push(instruction)
         hold(facts, mut r, value: own)
       },
-      Retain { value } => {
+      Retain(value) => {
         if facts.values.contains(value) {
           mut r.instructions.push(instruction)
         }
@@ -1452,7 +1445,7 @@ fn counted_block(
     Unreachable => {},
     _ => {
       match block.end {
-        ReturnValue { value } => {
+        ReturnValue(value) => {
           if is_counted(routine.result_kind) && !routine.lends {
             give_out(facts, mut r, value)
           }

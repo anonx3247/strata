@@ -5,63 +5,30 @@
 use std.io.Console
 use std.fs.Files
 use std.process.Process
-use command_line.{parse_options, mistaken, usage}
-use command_check
-use command_view
-use command_holes
-use command_edit
-use command_build
-use command_test
-use verify_command
-use command_rename
-use renaming
-use command_merge
-use command_doc
-use command_fix
+use command.command_line.{parse_options, mistaken, usage}
+use command.{check,view,holes,edit,build,test_,verify,rename,renaming,merge,doc,fix}
 
 fn main(cap console: Console, cap disk: Files, cap process: Process) -> Int {
   options := parse_options(process.arguments()) except problem {
     return mistaken(messages: ["next: " + problem, usage()], cap console)
   }
-  command := options.command
-  if command == "check" {
-    return command_check.command(options, cap console, cap disk, cap process)
+
+  match options.command {
+    "check" => check.command(options, cap console, cap disk, cap process),
+    "view" => view.command(options, cap console, cap disk, cap process),
+    "doc" => doc.command(options, cap console, cap disk, cap process),
+    "holes" => holes.command(options, cap console, cap disk, cap process),
+    "edit" => edit.command(options, cap console, cap disk, cap process),
+    "fix" => fix.command(options, cap console, cap disk, cap process),
+    "build" |  "run" |  "dump" => build.command(options, cap console, cap disk, cap process),
+    "test" => test_.command(options, cap console, cap disk, cap process),
+    "verify" => verify.command(options, cap console, cap disk, cap process),
+    "merge-file" |  "setup-git" => merge.command(options, cap console, cap disk, cap process),
+    "rename" => renaming.command(options, cap console, cap disk, cap process),
+    "rename-parameters" => rename.command(options, cap console, cap disk, cap process),
+    _ => mistaken(
+      messages: ["next: no command `" + command + "`", usage()],
+      cap console,
+    )
   }
-  if command == "view" {
-    return command_view.command(options, cap console, cap disk, cap process)
-  }
-  if command == "doc" {
-    return command_doc.command(options, cap console, cap disk, cap process)
-  }
-  if command == "holes" {
-    return command_holes.command(options, cap console, cap disk, cap process)
-  }
-  if command == "edit" {
-    return command_edit.command(options, cap console, cap disk, cap process)
-  }
-  if command == "fix" {
-    return command_fix.command(options, cap console, cap disk, cap process)
-  }
-  if command == "build" || command == "run" || command == "dump" {
-    return command_build.command(options, cap console, cap disk, cap process)
-  }
-  if command == "test" {
-    return command_test.command(options, cap console, cap disk, cap process)
-  }
-  if command == "verify" {
-    return verify_command.command(options, cap console, cap disk, cap process)
-  }
-  if command == "merge-file" || command == "setup-git" {
-    return command_merge.command(options, cap console, cap disk, cap process)
-  }
-  if command == "rename" {
-    return renaming.command(options, cap console, cap disk, cap process)
-  }
-  if command == "rename-parameters" {
-    return command_rename.command(options, cap console, cap disk, cap process)
-  }
-  mistaken(
-    messages: ["next: no command `" + command + "`", usage()],
-    cap console,
-  )
 }

@@ -1,0 +1,164 @@
+//! `String`, `Display`, `concat` and the string functions (SPEC.md 12.5), written over the runtime's bytes. A `String` is the address of a block the runtime knows: its length in bytes, then the bytes.
+//! Interim: case changes only ASCII letters.
+
+use runtime.{
+  word_of,
+  value_of,
+  owned_of,
+  runtime_fail,
+  runtime_load_byte,
+  runtime_store_byte,
+  runtime_copy_bytes,
+  runtime_integer_text,
+  runtime_text_address,
+  runtime_text_length,
+  runtime_text_new,
+  runtime_text_equal,
+  runtime_text_compare,
+  runtime_text_find,
+  int_word,
+  int_of,
+  runtime_int_text,
+  runtime_utf8_fault,
+}
+
+/// What a user reads.
+pub trait Display {
+  fn text(self) -> String
+}
+
+/// What a programmer reads.
+pub trait Debug {
+  fn debug(self) -> String
+}
+
+// Use debug as default implementation
+impl[T: Debug] Display for T {
+  fn text(self) -> String {
+    self.debug()
+  }
+}
+
+
+/// A list as its literal, `[a, b]`, each element shown by `show`.
+pub fn shown_list[T](items: []T, show: (T) -> String) -> String {
+  mut out := "["
+  mut first := true
+  for item in items {
+    if !first {
+      out += ", "
+    }
+    out += show(item)
+    first = false
+  }
+  out + "]"
+}
+
+/// A dict as its literal, `Dict { key: value }` or `Dict {}`.
+pub fn shown_dict[K, V](
+  entries: Dict[K, V],
+  show_key: (K) -> String,
+  show_value: (V) -> String,
+) -> String {
+  mut out := "Dict {"
+  mut first := true
+  for entry in entries.items() {
+    if first {
+      out += " "
+    } else {
+      out += ", "
+    }
+    out = out + show_key(entry.0) + ": " + show_value(entry.1)
+    first = false
+  }
+  if first {
+    out + "}"
+  } else {
+    out + " }"
+  }
+}
+
+/// A set as its literal, `Set { a, b }` or `Set {}`.
+pub fn shown_set[T](items: Set[T], show: (T) -> String) -> String {
+  mut out := "Set {"
+  mut first := true
+  for item in items.to_list() {
+    if first {
+      out += " "
+    } else {
+      out += ", "
+    }
+    out += show(item)
+    first = false
+  }
+  if first {
+    out + "}"
+  } else {
+    out + " }"
+  }
+}
+
+impl Debug for Bool {
+  fn debug(self) -> String {
+    if self {
+      "true"
+    } else {
+      "false"
+    }
+  }
+}
+
+
+impl Debug for Int {
+  fn debug(self) -> String {
+    word_of(self) |> runtime_int_text |> owned_of
+  }
+}
+
+impl Debug for s8 {
+  fn debug(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 1))
+  }
+}
+
+impl Debug for u8 {
+  fn debug(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
+  }
+}
+
+impl Debug for s16 {
+  fn debug(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 1))
+  }
+}
+
+impl Debug for u16 {
+  fn debug(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
+  }
+}
+
+impl Debug for s32 {
+  fn debug(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 1))
+  }
+}
+
+impl Debug for u32 {
+  fn debug(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
+  }
+}
+
+impl Debug for s64 {
+  fn debug(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 1))
+  }
+}
+
+impl Debug for u64 {
+  fn debug(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
+  }
+}

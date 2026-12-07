@@ -1,0 +1,82 @@
+use collections.{Buffer,fill_slot,table_of,place_of,table_with_room}
+use text.{shown_set}
+
+/// A set of values, each once.
+pub type Set[T] =
+  | SetOf { items: []T, table: Buffer[s64] }
+
+/// The set of no items.
+pub fn empty_set[T]() -> Set[T] {
+  SetOf { items: empty_list(), table: value_of(0) }
+}
+
+/// The set of these items.
+pub fn set[T](_items: []T) -> Set[T] {
+  mut made: Set[T] = empty_set()
+  for item in _items {
+    mut made.insert(item)
+  }
+  made
+}
+
+
+impl[T] Set[T] {
+  /// The number of values.
+  pub fn len(self) -> Natural {
+    self.items.len()
+  }
+  pub fn contains(self, _item: T) -> Bool {
+    place_of(keys: self.items, slots: self.table, key: _item) >= 0
+  }
+  pub fn insert(mut self, _item: T) {
+    if place_of(keys: self.items, slots: self.table, key: _item) < 0 {
+      table := table_with_room(keys: self.items, table: self.table)
+      fill_slot(slots: table, hash: hash_of(_item), index: self.items.length)
+      mut self.items.push(_item)
+      mut self.table = table
+    }
+  }
+  pub fn remove(mut self, _item: T) {
+    self = set(
+      self.items.filter(other -> !same_value(left: other, right: _item)),
+    )
+  }
+  /// The values of either set.
+  pub fn union(self, _other: Set[T]) -> Set[T] {
+    mut made := self
+    for item in _other.items {
+      mut made.insert(item)
+    }
+    made
+  }
+  /// The values of both sets.
+  pub fn intersection(self, _other: Set[T]) -> Set[T] {
+    set(self.items.filter(item -> _other.contains(item)))
+  }
+  /// The values of this set that `_other` lacks.
+  pub fn difference(self, _other: Set[T]) -> Set[T] {
+    set(self.items.filter(item -> !_other.contains(item)))
+  }
+  pub fn to_list(self) -> []T {
+    self.items
+  }
+}
+
+
+impl[T] Eq for Set[T] {
+  fn eq(self, other: Set[T]) -> Bool {
+    self.len() == other.len() && self.items.all(item -> other.contains(item))
+  }
+}
+
+
+impl[T: Debug] Debug for Set[T] {
+  fn debug(self) -> String {
+    shown_set(self, show: s -> s.debug())
+  }
+}
+
+/// SPEC.md 12.6, 7.2: two equal sets give their values in the same order.
+law equal_sets_same_order[T: Hash](a, b: Set[T])
+  requires a == b
+  holds a.to_list() == b.to_list()

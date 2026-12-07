@@ -75,30 +75,30 @@ fn values_text(_values: []Int) -> String {
 /// An operation as its name and its operands.
 pub fn operation_text(_operation: Operation) -> String {
   match _operation {
-    WordConstant { value } => f"WordConstant {value}",
-    TextAddress { text } => f"TextAddress {text}",
+    WordConstant(value) => f"WordConstant {value}",
+    TextAddress(text) => f"TextAddress {text}",
     FunctionAddress { function } => f"FunctionAddress \"{function}\"",
     WordArithmetic { operator, left, right } => f"WordArithmetic {operator.debug()} v{left}, v{right}",
     Compare { comparison, left, right } => f"Compare {comparison.debug()} v{left}, v{right}",
-    BitWord { bit } => f"BitWord v{bit}",
+    BitWord(bit) => f"BitWord v{bit}",
     Load { address, offset } => f"Load v{address} + {offset}",
     Store { address, offset, value } => f"Store v{address} + {offset} <- v{value}",
     Replace { address, offset, value } => f"Replace v{address} + {offset} <- v{value}",
     PartAddress { block, offset } => f"PartAddress v{block} + {offset}",
-    ReadSlot { slot } => f"ReadSlot s{slot}",
+    ReadSlot(slot) => f"ReadSlot s{slot}",
     WriteSlot { slot, value } => f"WriteSlot s{slot} <- v{value}",
     SwapSlot { slot, value } => f"SwapSlot s{slot} <- v{value}",
-    SlotAddress { slot } => f"SlotAddress s{slot}",
-    Same { value } => f"Same v{value}",
-    Take { value } => f"Take v{value}",
-    Move { value } => f"Move v{value}",
+    SlotAddress(slot) => f"SlotAddress s{slot}",
+    Same(value) => f"Same v{value}",
+    Take(value) => f"Take v{value}",
+    Move(value) => f"Move v{value}",
     Unique { value, copy } => f"Unique v{value}, \"{copy}\"",
     CallNamed { function, arguments } => f"CallNamed \"{function}\" [{values_text(arguments)}]",
     CallAddress { address, arguments } => f"CallAddress v{address} [{values_text(arguments)}]",
-    Dup { value } => f"Dup v{value}",
+    Dup(value) => f"Dup v{value}",
     TakeOut { value, block, offset } => f"TakeOut v{value}, v{block} + {offset}",
     Drop { value, release } => f"Drop v{value}, \"{release}\"",
-    Retain { value } => f"Retain v{value}",
+    Retain(value) => f"Retain v{value}",
     Release { value, release } => f"Release v{value}, \"{release}\"",
   }
 }
@@ -119,9 +119,9 @@ pub fn instruction_text(routine: Routine, instruction: Instruction) -> String {
 
 fn end_text(_end: Terminator) -> String {
   match _end {
-    Jump { block } => f"  Jump b{block}",
+    Jump(block) => f"  Jump b{block}",
     Branch { condition, then, otherwise } => f"  Branch v{condition}, b{then}, b{otherwise}",
-    ReturnValue { value } => f"  ReturnValue v{value}",
+    ReturnValue(value) => f"  ReturnValue v{value}",
     ReturnNothing => "  ReturnNothing",
     Unreachable => "  Unreachable",
   }

@@ -147,6 +147,167 @@ fn add_function(
   mut index.entries.insert(key: key_text(key), value: entry)
 }
 
+fn add_type(
+  mut index: Index,
+  mut tags: Tags
+  path: ModulePath,
+  key: Key,
+  definition: Definition,
+  type_: Expression,
+) {  
+  mut index.entries.insert(
+    key: key_text(key),
+    value: TypeEntry { module: path, definition, tag: next_tag(mut tags) },
+  )
+  match type_ {
+    SumType { members } => {
+      for member in members {
+        match member.form {
+          Named { id, inner } => {
+            member_name := source.names.get(id) or ""
+            member_key := Key { module: path, id }
+            mut index.named.insert(
+              key: module_text(path) + "." + member_name,
+              value: member_key,
+            )
+            mut index.names.insert(
+              key: key_text(member_key),
+              value: member_name,
+            )
+            mut index.entries.insert(
+              key: key_text(member_key),
+              value: MemberEntry {
+                module: path,
+                owner: definition,
+                inner,
+                tag: member_tag(mut tags, core, name: member_name),
+              },
+            )
+          },
+          Atom { id } => {
+            member_name := source.names.get(id) or ""
+            member_key := Key { module: path, id }
+            mut index.named.insert(
+              key: module_text(path) + "." + member_name,
+              value: member_key,
+            )
+            mut index.names.insert(
+              key: key_text(member_key),
+              value: member_name,
+            )
+            mut index.entries.insert(
+              key: key_text(member_key),
+              value: AtomEntry {
+                tag: member_tag(mut tags, core, name: member_name),
+              },
+            )
+          },
+          _ => {},
+        }
+      }
+    },
+    _ => {},
+  }
+}
+
+fn add_impl(
+  mut index: Index,
+  trait_: Expression?,
+  target: Expression,
+  methods: []Definition,
+  path: ModulePath,
+  source: Module,
+  definition: Definition,
+) {
+  mut by_name: Dict[String, Key] = Dict {}
+  target_name := match head_key(target) {
+    Some(found) => index.names.get(key_text(found)) or "",
+    None => "",
+  }
+  mut prefix := "." + target_name + "."
+  match trait_ {
+    Some(implemented) => {
+      trait_name := match head_key(implemented) {
+        Some(found) => index.names.get(key_text(found)) or "",
+        None => "",
+      }
+      prefix = trait_name + "." + target_name + "."
+      if trait_name == "Conversion" {
+        match implemented.form {
+          TypeApplication { arguments, .. } => {
+            mut heads: []String = []
+            for argument in arguments {
+              match head_key(argument) {
+                Some(found) => {
+                  mut heads.push(index.names.get(key_text(found)) or "")
+                },
+                None => {},
+              }
+            }
+            prefix = "Conversion."
+              + (heads.get(0) or "")
+              + "."
+              + target_name
+              + "."
+              + (heads.get(1) or "")
+              + "."
+          },
+          _ => {},
+        }
+      }
+    },
+    None => {},
+  }
+  mut position := 0
+  for method in methods {
+    match method.form {
+      Function { parameters, body, .. } => {
+        method_name := source.names.get(method.id) or ""
+        method_key := Key { module: path, id: method.id }
+        mut by_name.insert(key: method_name, value: method_key)
+        mut index.names.insert(
+          key: key_text(method_key),
+          value: method_name,
+        )
+        if trait_ is None {
+          mut index.named.insert(
+            key: module_text(path) + "." + target_name + "." + method_name,
+            value: method_key,
+          )
+        }
+        add_function(
+          mut index,
+          path,
+          key: method_key,
+          name: prefix + method_name,
+          parameters,
+          body,
+          home: Home { module: path, top: definition, method: position },
+        )
+        position += 1
+      },
+      _ => {},
+    }
+  }
+  match trait_ {
+    Some(implemented) => match head_key(implemented) {
+      Some(trait_key) => {
+        mut known := index.impls.get(key_text(trait_key)) or []
+        mut known.push(
+          ImplEntry {
+            home: Home { module: path, top: definition, method: 0 },
+            target,
+            methods: by_name,
+          },
+        )
+        mut index.impls.insert(key: key_text(trait_key), value: known)
+      },
+      None => {},
+    },
+    None => {},
+  }
+}
+
 fn add_definition(
   mut index: Index,
   mut tags: Tags,
@@ -196,59 +357,14 @@ fn add_definition(
     },
     TypeDefinition { value, .. } => {
       mut index.named.insert(key: qualified, value: key)
-      mut index.entries.insert(
-        key: key_text(key),
-        value: TypeEntry { module: path, definition, tag: next_tag(mut tags) },
+      add_type(
+        mut index,
+        mut tags,
+        path,
+        key,
+        definition,
+        type_: value,
       )
-      match value.form {
-        SumType { members } => {
-          for member in members {
-            match member.form {
-              Named { id, inner } => {
-                member_name := source.names.get(id) or ""
-                member_key := Key { module: path, id }
-                mut index.named.insert(
-                  key: module_text(path) + "." + member_name,
-                  value: member_key,
-                )
-                mut index.names.insert(
-                  key: key_text(member_key),
-                  value: member_name,
-                )
-                mut index.entries.insert(
-                  key: key_text(member_key),
-                  value: MemberEntry {
-                    module: path,
-                    owner: definition,
-                    inner,
-                    tag: member_tag(mut tags, core, name: member_name),
-                  },
-                )
-              },
-              Atom { id } => {
-                member_name := source.names.get(id) or ""
-                member_key := Key { module: path, id }
-                mut index.named.insert(
-                  key: module_text(path) + "." + member_name,
-                  value: member_key,
-                )
-                mut index.names.insert(
-                  key: key_text(member_key),
-                  value: member_name,
-                )
-                mut index.entries.insert(
-                  key: key_text(member_key),
-                  value: AtomEntry {
-                    tag: member_tag(mut tags, core, name: member_name),
-                  },
-                )
-              },
-              _ => {},
-            }
-          }
-        },
-        _ => {},
-      }
     },
     Trait { methods, .. } => {
       mut index.named.insert(key: qualified, value: key)
@@ -274,95 +390,15 @@ fn add_definition(
         }
       }
     },
-    Impl { trait_, target, methods, .. } => {
-      mut by_name: Dict[String, Key] = Dict {}
-      target_name := match head_key(target) {
-        Some(found) => index.names.get(key_text(found)) or "",
-        None => "",
-      }
-      mut prefix := "." + target_name + "."
-      match trait_ {
-        Some(implemented) => {
-          trait_name := match head_key(implemented) {
-            Some(found) => index.names.get(key_text(found)) or "",
-            None => "",
-          }
-          prefix = trait_name + "." + target_name + "."
-          if trait_name == "Conversion" {
-            match implemented.form {
-              TypeApplication { arguments, .. } => {
-                mut heads: []String = []
-                for argument in arguments {
-                  match head_key(argument) {
-                    Some(found) => {
-                      mut heads.push(index.names.get(key_text(found)) or "")
-                    },
-                    None => {},
-                  }
-                }
-                prefix = "Conversion."
-                  + (heads.get(0) or "")
-                  + "."
-                  + target_name
-                  + "."
-                  + (heads.get(1) or "")
-                  + "."
-              },
-              _ => {},
-            }
-          }
-        },
-        None => {},
-      }
-      mut position := 0
-      for method in methods {
-        match method.form {
-          Function { parameters, body, .. } => {
-            method_name := source.names.get(method.id) or ""
-            method_key := Key { module: path, id: method.id }
-            mut by_name.insert(key: method_name, value: method_key)
-            mut index.names.insert(
-              key: key_text(method_key),
-              value: method_name,
-            )
-            if trait_ is None {
-              mut index.named.insert(
-                key: module_text(path) + "." + target_name + "." + method_name,
-                value: method_key,
-              )
-            }
-            add_function(
-              mut index,
-              path,
-              key: method_key,
-              name: prefix + method_name,
-              parameters,
-              body,
-              home: Home { module: path, top: definition, method: position },
-            )
-            position += 1
-          },
-          _ => {},
-        }
-      }
-      match trait_ {
-        Some(implemented) => match head_key(implemented) {
-          Some(trait_key) => {
-            mut known := index.impls.get(key_text(trait_key)) or []
-            mut known.push(
-              ImplEntry {
-                home: Home { module: path, top: definition, method: 0 },
-                target,
-                methods: by_name,
-              },
-            )
-            mut index.impls.insert(key: key_text(trait_key), value: known)
-          },
-          None => {},
-        },
-        None => {},
-      }
-    },
+    Impl { trait_, target, methods, .. } => add_impl(
+      mut index,
+      trait_,
+      target,
+      methods,
+      path,
+      source,
+      definition,
+    ),
     Constant { .. } => {
       mut index.named.insert(key: qualified, value: key)
       mut index.entries.insert(

@@ -27,6 +27,8 @@ use walk.{
   FieldNode,
 }
 
+let NO_DEFAULT = -1
+
 /// A function among its definition's nodes: the node of each type parameter (an impl's first, then its own) and of each parameter, the first node of each parameter's type, of its default (-1 with none), of the result type and of each contract, and the first node of its body.
 pub type FunctionLayout = {
   pub type_parameters: []Int,
@@ -82,7 +84,7 @@ fn lay_interface(
     if parameter.default is Some {
       mut defaults.push(next + size(ExpressionNode(parameter.type_)))
     } else {
-      mut defaults.push(-1)
+      mut defaults.push(NO_DEFAULT)
     }
     next += size(ParameterNode(parameter))
     mut parameters.push(next - 1)

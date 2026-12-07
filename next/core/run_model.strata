@@ -4,24 +4,17 @@
 pub type Run = ?primitive
 
 /// A moment of a run.
-pub type Time = { pub at: s64 }
-
-pub type TaskId = { pub number: s64 }
-
-pub type ScopeId = { pub number: s64 }
-
-pub type ChannelId = { pub number: s64 }
-
-pub type SelectId = { pub number: s64 }
-
-pub type RaceId = { pub number: s64 }
-
-pub type CallId = { pub number: s64 }
-
-pub type ArenaId = { pub number: s64 }
+pub distinct type Time = s64
+pub distinct type TaskId = s64
+pub distinct type ScopeId = s64
+pub distinct type ChannelId = s64
+pub distinct type SelectId = s64
+pub distinct type RaceId = s64
+pub distinct type CallId = s64
+pub distinct type ArenaId = s64
 
 /// A block of memory, by its address.
-pub type Block = { pub address: s64 }
+pub distinct type BlockAddr = s64
 
 /// A value sent on a channel, by the order it was sent in.
 pub type Message = { pub sender: TaskId, pub number: s64 }
@@ -213,52 +206,52 @@ pub fn body_start(run: Run, race_: RaceId) -> Time {
 }
 
 /// The carrier whose tasks count a block at a time.
-pub fn counting_carrier(run: Run, block: Block, at: Time) -> s64 {
+pub fn counting_carrier(run: Run, block: BlockAddr, at: Time) -> s64 {
   ?primitive
 }
 
 /// The thread that counts a block at a time.
-pub fn counting_thread(run: Run, block: Block, at: Time) -> s64 {
+pub fn counting_thread(run: Run, block: BlockAddr, at: Time) -> s64 {
   ?primitive
 }
 
 /// Whether a block can be reached from a task's variables at a time.
-pub fn reachable(run: Run, block: Block, at: Time) -> Bool {
+pub fn reachable(run: Run, block: BlockAddr, at: Time) -> Bool {
   ?primitive
 }
 
 /// Whether a block was freed by a time.
-pub fn freed(run: Run, block: Block, at: Time) -> Bool {
+pub fn freed(run: Run, block: BlockAddr, at: Time) -> Bool {
   ?primitive
 }
 
 /// Whether a block reaches another through the words it holds, at a time.
-pub fn reaches(run: Run, from, to: Block, at: Time) -> Bool {
+pub fn reaches(run: Run, from, to: BlockAddr, at: Time) -> Bool {
   ?primitive
 }
 
 /// Whether a block holds the address of another at a time.
-pub fn points_to(run: Run, from, to: Block, at: Time) -> Bool {
+pub fn points_to(run: Run, from, to: BlockAddr, at: Time) -> Bool {
   ?primitive
 }
 
 /// Whether a block is in an arena.
-pub fn inside(run: Run, block: Block, arena_: ArenaId) -> Bool {
+pub fn inside(run: Run, block: BlockAddr, arena_: ArenaId) -> Bool {
   ?primitive
 }
 
 /// Whether a block is in a frozen region.
-pub fn is_frozen(run: Run, block: Block) -> Bool {
+pub fn is_frozen(run: Run, block: BlockAddr) -> Bool {
   ?primitive
 }
 
 /// Whether a block is one of the program's own texts.
-pub fn is_static(run: Run, block: Block) -> Bool {
+pub fn is_static(run: Run, block: BlockAddr) -> Bool {
   ?primitive
 }
 
 /// The count of a block at a time.
-pub fn count_at(run: Run, block: Block, at: Time) -> s64 {
+pub fn count_at(run: Run, block: BlockAddr, at: Time) -> s64 {
   ?primitive
 }
 
@@ -266,7 +259,7 @@ pub fn count_at(run: Run, block: Block, at: Time) -> s64 {
 pub fn held_by_arena(
   run: Run,
   arena_: ArenaId,
-  block: Block,
+  block: BlockAddr,
   at: Time,
 ) -> Bool {
   ?primitive
@@ -276,7 +269,7 @@ pub fn held_by_arena(
 pub type WeakLink = { pub address: s64 }
 
 /// The `Shared` block a link was made for.
-pub fn link_target(run: Run, link: WeakLink) -> Block {
+pub fn link_target(run: Run, link: WeakLink) -> BlockAddr {
   ?primitive
 }
 
@@ -286,11 +279,11 @@ pub fn link_address(run: Run, link: WeakLink, at: Time) -> s64 {
 }
 
 /// The block a `frozen` at a time copies a block to.
-pub fn frozen_copy(run: Run, original: Block, at: Time) -> Block {
+pub fn frozen_copy(run: Run, original: BlockAddr, at: Time) -> BlockAddr {
   ?primitive
 }
 
 /// How many words a block reaches at a time, itself included, each block counted once.
-pub fn words_reached(run: Run, block: Block, at: Time) -> s64 {
+pub fn words_reached(run: Run, block: BlockAddr, at: Time) -> s64 {
   ?primitive
 }

@@ -1,0 +1,106 @@
+//! `List`, `Dict`, `Set`, the ranges, `dict` and `set` (SPEC.md 12.6), written over the runtime's raw memory.
+//! A list is a buffer and a length. The buffer's first word counts the items written to it and its second is its room; a push writes in place when the list ends where the buffer's items end, and copies otherwise, so a list another list was pushed from keeps its items.
+//! A dict and a set keep their keys in a list, in the order they were added, and find one through a table of the keys' places, by the key's hash. The table is shared by the copies of a dict as a list's buffer is: a slot is only ever filled, and a place past a copy's own keys, or whose key differs, is not that copy's.
+//! Counts (SPEC.md 10.1) are kept by hand here and nowhere else: a buffer holds one count of each item written to it (`retain` where an item is stored, `release` where one is taken out, and the backend's release of a buffer lets go of them all); the backend counts the buffers and tables themselves, as the values of `Buffer`. An item is set, and a list's length changed, where it is when one place holds the list and one list the buffer (`held_once`); otherwise in a copy.
+//! Interim: the hash is the backend's structural one (`hash_of`), until `Hash` bounds are built.
+
+use runtime.{
+  word_of,
+  value_of,
+  owned_of,
+  lent,
+  retain,
+  release,
+  held_once,
+  runtime_allocate,
+  runtime_fail,
+  runtime_load,
+  runtime_store,
+  runtime_copy_words,
+  hash_of,
+  int_word,
+  int_of,
+  same_value,
+}
+
+/// The block a list keeps its items in: the count of items written, its room, then the items. A table of a dict is one of plain words: its room, the count of slots filled, then the slots. A buffer is made and read through the runtime, never as a record; the word 0 is no buffer.
+pub type Buffer[T] = { first: T }
+
+/// Puts the place `index` of a key in a table of places, at the first free slot from the key's hash. The table's first word is its room, its second how many slots are filled; a slot holds 0 or a place plus 1.
+fn fill_slot(slots: Buffer[s64] where word_of(it) != 0, hash, index: s64) {
+  table := word_of(slots)
+  room := runtime_load(address: table, offset: 0)
+  mut at := hash % room
+  while runtime_load(address: table, offset: at + header_words) != 0 {
+    at = (at + 1) % room
+  }
+  _ := runtime_store(
+    address: table,
+    offset: at + header_words,
+    value: index + 1,
+  )
+  _ := runtime_store(
+    address: table,
+    offset: 1,
+    value: runtime_load(address: table, offset: 1) + 1,
+  )
+}
+
+/// A new table of `room` slots holding the place of each of `keys`.
+fn table_of[T](
+  keys: []T,
+  room: s64 where it >= 0 && it <= 9223372036854775805,
+) -> Buffer[s64] {
+  made := runtime_allocate(room + header_words)
+  _ := runtime_store(address: made, offset: 0, value: room)
+  table: Buffer[s64] = owned_of(made)
+  mut at: s64 = 0
+  while at < keys.length
+    invariant at >= 0 {
+    key: T = value_of(
+      runtime_load(address: word_of(keys.buffer), offset: at + header_words),
+    )
+    fill_slot(slots: table, hash: hash_of(key), index: at)
+    at += 1
+  }
+  table
+}
+
+/// The place of `key` among `keys` through their table, or -1.
+fn place_of[T](keys: []T, slots: Buffer[s64], key: T) -> s64 {
+  table := word_of(slots)
+  if table == 0 {
+    return -1
+  }
+  room := runtime_load(address: table, offset: 0)
+  mut at := hash_of(key) % room
+  mut held := runtime_load(address: table, offset: at + header_words)
+  while held != 0 {
+    if held <= keys.length {
+      other: T = value_of(
+        runtime_load(address: word_of(keys.buffer), offset: held + 1),
+      )
+      if same_value(left: other, right: key) {
+        return held - 1
+      }
+    }
+    at = (at + 1) % room
+    held = runtime_load(address: table, offset: at + header_words)
+  }
+  -1
+}
+
+/// A table with a free slot for one more key than `keys`: `table` when under half of it is filled, else a new one of twice the room.
+fn table_with_room[T](keys: []T, table: Buffer[s64]) -> Buffer[s64] {
+  if word_of(table) != 0
+    && (runtime_load(address: word_of(table), offset: 1) + 1) * 2
+      <= runtime_load(address: word_of(table), offset: 0) {
+    return table
+  }
+  room := if keys.length < 4 {
+    16
+  } else {
+    keys.length * 4
+  }
+  table_of(keys, room)
+}

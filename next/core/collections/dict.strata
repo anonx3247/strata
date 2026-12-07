@@ -1,0 +1,140 @@
+use collections.{Buffer,fill_slot,table_of,place_of,table_with_room}
+use text.{shown_dict}
+
+/// A dict from keys to values: the keys and the values, each at the same place in its list.
+pub type Dict[K, V] =
+  | DictOf { held_keys: []K, held_values: []V, table: Buffer[s64] }
+
+/// The dict of no entries.
+pub fn empty_dict[K, V]() -> Dict[K, V] {
+  DictOf {
+    held_keys: empty_list(),
+    held_values: empty_list(),
+    table: value_of(0),
+  }
+}
+
+/// The dict of these pairs; a later pair of a key replaces an earlier one.
+pub fn dict[K, V](_pairs: [](K, V)) -> Dict[K, V] {
+  mut made: Dict[K, V] = empty_dict()
+  for pair in _pairs {
+    mut made.insert(key: pair.0, value: pair.1)
+  }
+  made
+}
+
+impl[K, V] Dict[K, V] {
+  /// The number of entries.
+  pub fn len(self) -> Natural {
+    self.held_keys.len()
+  }
+  /// Where a key is among the keys, or -1.
+  fn place(self, _key: K) -> Int {
+    int_of(place_of(keys: self.held_keys, slots: self.table, key: _key))
+  }
+  pub fn get(self, _key: K) -> V? {
+    self.held_values.get(self.place(_key))
+  }
+  pub fn contains(self, _key: K) -> Bool {
+    self.place(_key) >= 0
+  }
+  /// Sets a key's value, adding the key when the dict lacks it.
+  pub fn insert(mut self, key: K, value: V) {
+    at := self.place(key)
+    if at >= 0 {
+      mut self.held_values.put(index: at, item: value)
+    } else {
+      table := table_with_room(keys: self.held_keys, table: self.table)
+      fill_slot(slots: table, hash: hash_of(key), index: self.held_keys.length)
+      mut self.held_keys.push(key)
+      mut self.held_values.push(value)
+      mut self.table = table
+    }
+  }
+  /// A copy with one entry set.
+  pub fn inserted(self, key: K, value: V) -> Dict[K, V] {
+    mut made := self
+    mut made.insert(key, value)
+    made
+  }
+  pub fn remove(mut self, _key: K) {
+    at := self.place(_key)
+    if at >= 0 {
+      mut keys := self.held_keys
+      mut values := self.held_values
+      mut keys.remove(at)
+      mut values.remove(at)
+      self = DictOf {
+        held_keys: keys,
+        held_values: values,
+        table: table_with_room(keys, table: value_of(0)),
+      }
+    }
+  }
+  pub fn keys(self) -> []K {
+    self.held_keys
+  }
+  pub fn values(self) -> []V {
+    self.held_values
+  }
+  pub fn items(self) -> [](K, V) {
+    self.held_keys.zip(self.held_values)
+  }
+}
+
+impl[K, V] Index[K, V] for Dict[K, V] {
+  fn at(self, key: K) -> V
+    requires self.contains(key) {
+    match self.get(key) {
+      Some(found) => found,
+      None => value_of(runtime_fail(4)),
+    }
+  }
+  fn set(mut self, key: K, value: V) {
+    mut self.insert(key, value)
+  }
+}
+
+impl[K, V] Eq for Dict[K, V] {
+  fn eq(self, other: Dict[K, V]) -> Bool {
+    if self.len() != other.len() {
+      return false
+    }
+    mut at := 0
+    for key in self.held_keys {
+      place := other.place(key)
+      if place < 0
+        || !same_value(
+          left: self.held_values.item(at),
+          right: other.held_values.item(place),
+        ) {
+        return false
+      }
+      at += 1
+    }
+    true
+  }
+}
+
+impl[K, V: Debug] Debug for Dict[K, V] {
+  fn debug(self) -> String {
+    shown_dict(self, show_key: k -> k.debug(), show_value: v -> v.debug())
+  }
+}
+
+/// SPEC.md 12.13 `insert_then_get`: a dict holds what was inserted, and nothing else changed.
+law insert_then_get[K: Hash, V](d: Dict[K, V], k, other: K, v: V)
+  holds d.inserted(key: k, value: v).get(other)
+    == if other == k {
+      Some(v)
+    } else {
+      d.get(other)
+    }
+
+/// SPEC.md 12.6, 7.2: a dict's items come in an order that depends on its contents alone: two equal dicts give the same keys, values and items.
+law equal_dicts_same_order[K: Hash, V](a, b: Dict[K, V])
+  requires a == b
+  holds a.keys() == b.keys()
+    && a.values() == b.values()
+    && a.items() == b.items()
+
