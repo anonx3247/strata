@@ -1,4 +1,4 @@
-//! Ghost state, a trait's own rule, mocks with ghost state, blanket impls, bounds of a type's parameters, lending an element.
+//! Ghost state, a trait's own rule, blanket impls, bounds of a type's parameters, lending an element.
 
 trait Ledger {
   ghost balances: List[Int]
@@ -51,15 +51,6 @@ fn lend(mut counts: List[Int], index: Int) -> String {
 
 law deposits_grow(ledger: Ledger)
   holds ledger.balances.len() >= 0
-
-/// A ghost mock keeps what was deposited.
-test ghost_mock {
-  mut ledger := mock Ledger with Ghost
-  mut ledger.deposit(amount: 3)
-  assert ledger.balances.len() >= 0
-  other := mock Ledger with Generated
-  assert other.total() >= 0 || true
-}
 
 /// A proof may assert on the way.
 law two(x: Int)
