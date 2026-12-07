@@ -7,7 +7,7 @@ use std.io.Console
 use std.fs.Files
 use std.process.Process
 use package.current.load_current
-use command.line.{Options, load_around, failed}
+use command.line.{Options, load_around, report_problems}
 use command.fix_invariants
 use command.fix_constructors
 
@@ -21,7 +21,7 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   around := load_around(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   current := load_current(
     folder: options.folder,
@@ -30,8 +30,10 @@ pub fn command(
     reprint: true,
     cap disk,
   ) except messages {
-    if !messages.any(message -> message.contains(fix_constructors.refusal())) {
-      return failed(messages, cap console)
+    if !messages.any(
+      message -> message.text().contains(fix_constructors.refusal()),
+    ) {
+      return report_problems(problems: messages, cap console)
     }
     for line in fix_constructors.fix(
       messages,
@@ -47,7 +49,7 @@ pub fn command(
       dependencies: around.packages,
       reprint: true,
       cap disk,
-    ) except left { return failed(messages: left, cap console) }
+    ) except left { return report_problems(problems: left, cap console) }
   }
   for module in current.reprinted {
     console.print("reprinted " + module.file)
