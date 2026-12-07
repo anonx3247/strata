@@ -238,9 +238,9 @@ pub fn index_methods(mut _world: World) {
       mut by_name.insert(key: method.name, value: known)
     }
   }
-  _world.own_methods = own
-  _world.impls_of = of_contract
-  _world.contract_methods = by_name
+  mut _world.own_methods = own
+  mut _world.impls_of = of_contract
+  mut _world.contract_methods = by_name
 }
 
 /// The key that stands for nothing: no module has it.

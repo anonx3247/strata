@@ -976,7 +976,7 @@ fn open_module(
     core: find_builtin_keys(empty_world()),
     module_scope,
   )
-  state.member_owner = member_owner
+  mut state.member_owner = member_owner
   Work {
     path,
     written: expanded,
@@ -1026,8 +1026,8 @@ fn declare_module(
   expressions: Bool,
 ) -> Work {
   mut state := work.state
-  state.world = seen
-  state.core = core
+  mut state.world = seen
+  mut state.core = core
   (prelude, core_modules) := prelude_of(world: seen, path: work.path)
   mut aliases := core_modules
   for (name, alias) in work.state.module_scope.aliases.items() {
@@ -1035,7 +1035,7 @@ fn declare_module(
       mut aliases.insert(key: name, value: alias)
     }
   }
-  state.module_scope = ModuleScope {
+  mut state.module_scope = ModuleScope {
     ...state.module_scope,
     aliases,
     prelude,
@@ -1043,13 +1043,13 @@ fn declare_module(
     used_names: [],
     reached: [],
   }
-  state.expressions = expressions
-  state.next_id = work.first_free_id
-  state.names = work.opened_names
-  state.local_names = Dict {}
-  state.docs = Dict {}
-  state.comments = Dict {}
-  state.problems = []
+  mut state.expressions = expressions
+  mut state.next_id = work.first_free_id
+  mut state.names = work.opened_names
+  mut state.local_names = Dict {}
+  mut state.docs = Dict {}
+  mut state.comments = Dict {}
+  mut state.problems = []
   mut declared: []Declared? = []
   mut definitions: []Definition = []
   mut ordinal := 0
@@ -1067,7 +1067,7 @@ fn declare_module(
     ordinal += 1
   }
   if !expressions {
-    state.problems = []
+    mut state.problems = []
   }
   Work {
     ...work,
@@ -1343,7 +1343,7 @@ fn mark_uses(
   match declared {
     TypeGeneric { index } => if index >= 0 && index < marks.len() {
       before := marks.get(index) or 0
-      marks[index] = if before == position || before == 0 {
+      mut marks[index] = if before == position || before == 0 {
         position
       } else {
         3
@@ -1480,8 +1480,8 @@ fn varied(
 /// definition's node count against the nodes `number` finds in it.
 fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
   mut state := work.state
-  state.world = seen
-  state.core = core
+  mut state.world = seen
+  mut state.core = core
   mut definitions: []Definition = []
   mut ordinal := 0
   for written in work.written.definitions {

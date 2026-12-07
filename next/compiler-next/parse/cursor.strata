@@ -229,7 +229,7 @@ pub fn here(_p: Parser) -> Int {
 /// Moves past the current token.
 pub fn advance(mut _p: Parser) {
   if _p.at < _p.tokens.len() {
-    _p.at += 1
+    mut _p.at += 1
   }
 }
 
@@ -392,7 +392,7 @@ pub fn comments_above(mut _p: Parser) -> []String {
 /// `with_trailing` those at the end of the line before it too.
 fn claim(mut p: Parser, limit: Int, with_trailing: Bool) -> []String {
   mut taken := p.orphans
-  p.orphans = []
+  mut p.orphans = []
   mut index := p.claimed
   while index < p.comments.len() {
     comment := p.comments.get(index) or PlacedComment {
@@ -408,7 +408,7 @@ fn claim(mut p: Parser, limit: Int, with_trailing: Bool) -> []String {
       break
     }
   }
-  p.claimed = index
+  mut p.claimed = index
   taken
 }
 
@@ -421,7 +421,7 @@ pub fn comments_within(mut _p: Parser) -> []String {
 
 /// Hands comments back, for the next node that takes comments.
 pub fn leave_comments(mut p: Parser, comments: []String) {
-  p.orphans += comments
+  mut p.orphans += comments
 }
 
 /// The `///` lines at the current place.
@@ -445,7 +445,7 @@ pub fn documentation(mut _p: Parser) -> []String {
 /// Moves past the newline at the current place, if there is one.
 pub fn skip_newlines(mut _p: Parser) {
   while at_newline(_p) && _p.at < _p.tokens.len() {
-    _p.at += 1
+    mut _p.at += 1
   }
 }
 
@@ -535,14 +535,14 @@ pub fn statement_operator(_p: Parser) -> String {
 /// what `head` was, to set back after the closing bracket.
 pub fn enter(mut _p: Parser) -> Bool {
   was := _p.head
-  _p.head = false
+  mut _p.head = false
   was
 }
 
 /// Enters a head, where `{` starts the block. Gives what `head` was.
 pub fn enter_head(mut _p: Parser) -> Bool {
   was := _p.head
-  _p.head = true
+  mut _p.head = true
   was
 }
 

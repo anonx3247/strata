@@ -444,7 +444,7 @@ fn gives_on_every_path(
         }
       }
       if now != (every.get(index) or false) {
-        every[index] = now
+        mut every[index] = now
         changed = true
       }
       index += 1
@@ -963,7 +963,7 @@ fn live_at_starts(facts: Facts, routine: Routine) -> []Set[SlotIndex] {
             }
           }
           if grew {
-            live[back] = start
+            mut live[back] = start
             changed = true
           }
         },
@@ -1059,7 +1059,7 @@ fn held_at_starts(
           }
         }
         if grew {
-          starts[target.value] = known
+          mut starts[target.value] = known
           changed = true
         }
       }
@@ -1093,7 +1093,7 @@ type Rewrite = {
 
 fn add(mut r: Rewrite, gives: ValueType, operation: Operation) -> ValueIndex {
   defines := ValueIndex(r.values)
-  r.values = defines.value + 1
+  mut r.values = defines.value + 1
   mut r.instructions.push(Instruction { defines, gives, operation })
   defines
 }

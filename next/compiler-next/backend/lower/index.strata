@@ -115,7 +115,7 @@ type Tags = { next: Int }
 
 fn next_tag(mut _tags: Tags) -> Int {
   tag := _tags.next
-  _tags.next = tag + 1
+  mut _tags.next = tag + 1
   tag
 }
 

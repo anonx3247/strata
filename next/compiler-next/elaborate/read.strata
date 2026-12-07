@@ -183,7 +183,7 @@ pub fn read_module(
       mut kept.push(implementation)
     }
   }
-  world.impls = kept
+  mut world.impls = kept
   mut problems: []String = []
   for definition in module.definitions {
     match read_definition(mut world, path, module, definition) {
