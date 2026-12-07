@@ -890,8 +890,8 @@ word strata_write(word descriptor, word address, word length) {
   return (word)write((int)descriptor, (char *)address, (size_t)length);
 }
 
-// Integers of `bits` bits, signed or not, held as the low bits of a word.
-// An operation whose exact result is outside the type panics.
+// `pow` of integers of `bits` bits, signed or not, held as the low bits of a
+// word; a result outside the type panics. The other operations are inline code.
 static wide exact(word value, word is_signed) { return is_signed ? (wide)value : (wide)(uint64_t)value; }
 
 static word within(wide value, word bits, word is_signed) {
@@ -900,10 +900,6 @@ static word within(wide value, word bits, word is_signed) {
   if (value < low || value > high) fail("an integer operation overflows its type");
   return (word)value;
 }
-
-word strata_integer_add(word left, word right, word bits, word is_signed) { return within(exact(left, is_signed) + exact(right, is_signed), bits, is_signed); }
-word strata_integer_sub(word left, word right, word bits, word is_signed) { return within(exact(left, is_signed) - exact(right, is_signed), bits, is_signed); }
-word strata_integer_neg(word value, word bits, word is_signed) { return within(-exact(value, is_signed), bits, is_signed); }
 
 // The product of two wide integers, or 1 when it does not fit one. (The compiler's own overflow check of this width calls a routine that clang's default libraries on Linux lack.)
 static int wide_mul(wide left, wide right, wide *product) {
@@ -915,29 +911,6 @@ static int wide_mul(wide left, wide right, wide *product) {
   unsigned __int128 size = a * b;
   *product = (wide)(negative ? -size : size);
   return 0;
-}
-
-word strata_integer_mul(word left, word right, word bits, word is_signed) {
-  wide a = exact(left, is_signed), b = exact(right, is_signed), product;
-  if (wide_mul(a, b, &product)) fail("an integer operation overflows its type");
-  return within(product, bits, is_signed);
-}
-
-// Euclidean: the remainder is never negative.
-word strata_integer_div(word left, word right, word bits, word is_signed) {
-  wide a = exact(left, is_signed), b = exact(right, is_signed);
-  if (b == 0) fail_division();
-  wide quotient = a / b, remainder = a % b;
-  if (remainder < 0) quotient += b > 0 ? -1 : 1;
-  return within(quotient, bits, is_signed);
-}
-
-word strata_integer_rem(word left, word right, word bits, word is_signed) {
-  wide a = exact(left, is_signed), b = exact(right, is_signed);
-  if (b == 0) fail_division();
-  wide remainder = a % b;
-  if (remainder < 0) remainder += b > 0 ? b : -b;
-  return within(remainder, bits, is_signed);
 }
 
 word strata_integer_pow(word base, word exponent, word bits, word is_signed) {
@@ -953,40 +926,6 @@ word strata_integer_pow(word base, word exponent, word bits, word is_signed) {
     if (left > 0 && wide_mul(factor, factor, &factor)) fail("an integer operation overflows its type");
   }
   return within(result, bits, is_signed);
-}
-
-static word masked(word value, word bits, word is_signed) {
-  if (bits >= 64) return value;
-  uint64_t low = (uint64_t)value & (((uint64_t)1 << bits) - 1);
-  if (is_signed && (low >> (bits - 1))) low |= ~(((uint64_t)1 << bits) - 1);
-  return (word)low;
-}
-
-word strata_integer_and(word left, word right) { return left & right; }
-word strata_integer_or(word left, word right) { return left | right; }
-word strata_integer_xor(word left, word right) { return left ^ right; }
-
-// Shifts never panic: bits shifted out are dropped.
-word strata_integer_shl(word value, word count, word bits, word is_signed) {
-  if (count < 0 || count >= bits) return 0;
-  return masked((word)((uint64_t)value << count), bits, is_signed);
-}
-
-word strata_integer_shr(word value, word count, word bits, word is_signed) {
-  if (count < 0 || count >= bits) return is_signed && value < 0 ? -1 : 0;
-  return is_signed ? value >> count : (word)((uint64_t)value >> count);
-}
-
-word strata_integer_less(word left, word right, word is_signed) { return exact(left, is_signed) < exact(right, is_signed); }
-word strata_integer_less_or_equal(word left, word right, word is_signed) { return exact(left, is_signed) <= exact(right, is_signed); }
-word strata_equal_words(word left, word right) { return left == right; }
-
-// Whether an integer of a type fits another type.
-word strata_integer_fits(word value, word from_signed, word bits, word to_signed) {
-  wide number = exact(value, from_signed);
-  wide low = to_signed ? -((wide)1 << (bits - 1)) : 0;
-  wide high = to_signed ? ((wide)1 << (bits - 1)) - 1 : ((wide)1 << bits) - 1;
-  return number >= low && number <= high;
 }
 
 word strata_integer_text(word value, word is_signed) {
@@ -1215,15 +1154,6 @@ word strata_list_folder(word path) {
 }
 
 word strata_folder_entry(word index) { return text_of(folder_names[index], strlen(folder_names[index])); }
-
-// Arithmetic that keeps the low bits of a result outside the type.
-word strata_integer_wrapping_add(word left, word right, word bits, word is_signed) { return masked((word)((uint64_t)left + (uint64_t)right), bits, is_signed); }
-word strata_integer_wrapping_sub(word left, word right, word bits, word is_signed) { return masked((word)((uint64_t)left - (uint64_t)right), bits, is_signed); }
-word strata_integer_wrapping_mul(word left, word right, word bits, word is_signed) { return masked((word)((uint64_t)left * (uint64_t)right), bits, is_signed); }
-
-word strata_integer_min(word left, word right, word is_signed) { return exact(left, is_signed) < exact(right, is_signed) ? left : right; }
-word strata_integer_max(word left, word right, word is_signed) { return exact(left, is_signed) < exact(right, is_signed) ? right : left; }
-word strata_integer_abs(word value, word bits, word is_signed) { return exact(value, is_signed) < 0 ? within(-exact(value, is_signed), bits, is_signed) : value; }
 
 // Stops the program with the message of a code.
 word strata_fail(word code) {

@@ -10,6 +10,8 @@ use package.current.load_current
 use command.line.{Options, load_around, report_problems}
 use command.fix_invariants
 use command.fix_constructors
+use syntax.tree.Key
+use syntax.program.{Located, Unplaced, OnlyBuildsValue, Other}
 
 /// `next fix FOLDER`: reprints the module files that are not canonical, and
 /// names each. With `--invariants [NAME]`, then searches for loop invariants
@@ -30,18 +32,33 @@ pub fn command(
     reprint: true,
     cap disk,
   ) except messages {
-    if !messages.any(
-      message -> message.text().contains(fix_constructors.refusal()),
-    ) {
+    mut builders: []Key = []
+    for message in messages {
+      match message {
+        Located { kind, .. } => match kind {
+          OnlyBuildsValue { function } => mut builders.push(function),
+          Other => (),
+        },
+        Unplaced { .. } => (),
+      }
+    }
+    if builders.len() == 0 {
       return report_problems(problems: messages, cap console)
     }
-    for line in fix_constructors.fix(
-      messages,
+    taken := fix_constructors.fix(
+      functions: builders,
       folder: options.folder,
       name: around.name,
+      dependencies: around.packages,
       cap disk,
-    ) {
-      console.print(line)
+    ) except problem {
+      return report_problems(
+        problems: [Unplaced { message: problem }],
+        cap console,
+      )
+    }
+    for one in taken {
+      console.print(one.text())
     }
     load_current(
       folder: options.folder,

@@ -4,8 +4,8 @@ c/shapes.st: `dot` is taken out, and 1 calls of it are written as its literal
 //! Calls of functions that only build a value: `fix` writes each as its literal, by the bare name where it can import it, and as `shapes.Dot` where this module has a `Dot` of its own.
 
 use std.io.Console
+use shapes.{origin, Point, Circle}
 use shapes
-use shapes.{Circle, Point, origin}
 
 type Mark =
   | Dot
@@ -13,9 +13,9 @@ type Mark =
 
 fn main(cap console: Console) {
   x := 3
-  round := (Circle { center: (Point { x, y: 4 }), radius: 2 })
-  small := (shapes.Dot((Point { x: 1, y: x + 1 })))
-  marks := [Dot, Dash]
+  round := Circle { center: Point { x, y: 4 }, radius: 2 }
+  small := shapes.Dot(Point { x: 1, y: x + 1 })
+  marks: []Mark = [Dot, Dash]
   console.print(f"{round == small} {marks.len()} {origin().x}")
 }
 //! Shapes, with three functions that only build a value.
@@ -28,6 +28,6 @@ pub type Shape =
 
 /// Where both are 0.
 pub fn origin() -> Point {
-  (Point { x: 0, y: 0 })
+  Point { x: 0, y: 0 }
 }
 false 2 0
