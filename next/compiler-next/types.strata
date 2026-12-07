@@ -38,7 +38,6 @@ use world.{
   flattened_members,
   declaring_sum,
   fields_of,
-  structural_id,
   substitute,
 }
 use builtin_keys.{CoreKeys, integer_type}
@@ -975,6 +974,7 @@ pub fn settled(solver: Solver, declared: Type) -> Type {
       for field in fields {
         mut changed.push(
           RecordField {
+            id: field.id,
             name: field.name,
             type_: settled(solver, declared: field.type_),
           },
@@ -993,6 +993,7 @@ pub fn settled(solver: Solver, declared: Type) -> Type {
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
+            id: parameter.id,
             name: parameter.name,
             type_: settled(solver, declared: parameter.type_),
             mode: parameter.mode,
@@ -1029,21 +1030,17 @@ law occurs_check(
   index: Int,
   declared: Type,
 )
-  requires resolve(solver, declared: variable(index)) == variable(index)
+  requires resolve(solver, declared: TypeVariable { index })
+    == TypeVariable { index }
     && occurs(solver, index, declared)
-    && head(solver, world, declared) != variable(index)
+    && head(solver, world, declared) != TypeVariable { index }
   holds unified(
     solver,
     world,
     core,
-    left: variable(index),
+    left: TypeVariable { index },
     right: declared,
   ) is None
-
-/// The type variable numbered `index`.
-pub fn variable(_index: Int) -> Type {
-  TypeVariable { index: _index }
-}
 
 /// The expression naming core's `Type`: the one expression with no type.
 pub fn type_of_types(_core: CoreKeys) -> Expression {
@@ -1097,7 +1094,7 @@ pub fn type_expression(
       for field in fields {
         mut stored.push(
           Field {
-            id: structural_id(field.name),
+            id: field.id,
             public: true,
             type_: type_expression(
               core,
@@ -1128,7 +1125,7 @@ pub fn type_expression(
       for parameter in parameters {
         mut stored.push(
           Parameter {
-            id: structural_id(parameter.name),
+            id: parameter.id,
             type_: type_expression(
               core,
               binders,
