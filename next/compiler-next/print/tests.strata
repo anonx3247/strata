@@ -10,7 +10,7 @@ use syntax.tree.{
   Definition,
   Function,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Constant,
@@ -67,7 +67,7 @@ use syntax.tree.{
   Arm,
   Field,
   Invariant,
-  Contract,
+  Clause,
   Requires,
   Ensures,
   Break,
@@ -181,13 +181,13 @@ fn clamp() -> Definition {
       ],
       result: s64,
       contracts: [
-        Contract {
+        Clause {
           assumed_: false,
           form: Requires {
             condition: less_or_equal(left: local(3), right: local(5)),
           },
         },
-        Contract {
+        Clause {
           assumed_: false,
           form: Ensures {
             condition: node(
@@ -265,7 +265,7 @@ fn printed(_module: PackageModule) -> String {
 }
 
 /// A core with the names the printer reads: types 1 to 14, the operator
-/// traits from 20, functions from 100.
+/// contracts from 20, functions from 100.
 fn small_core() -> Package {
   mut names: Dict[Id, String] = Dict {}
   mut definitions: []Definition = []
@@ -292,7 +292,7 @@ fn small_core() -> Package {
     }
     id += 1
   }
-  // each trait at 20 + 10 k, its methods at +1 and +5
+  // each contract at 20 + 10 k, its methods at +1 and +5
   mut base := 20
   for entry in [
     "Add add",
@@ -347,7 +347,7 @@ fn small_core() -> Package {
           },
         ))
       }
-      mut definitions.push(core_trait(id: base, methods))
+      mut definitions.push(core_contract(id: base, methods))
     }
     base += 10
   }
@@ -401,7 +401,7 @@ fn core_type_definition(_id: Id) -> Definition {
   }
 }
 
-/// A method of a trait of core: `self` and the parameters after it take the
+/// A method of a contract of core: `self` and the parameters after it take the
 /// ids that follow the method's.
 fn core_method(
   id: Id,
@@ -434,13 +434,13 @@ fn core_method(
   }
 }
 
-fn core_trait(id: Id, methods: []Definition) -> Definition {
+fn core_contract(id: Id, methods: []Definition) -> Definition {
   Definition {
     id,
     public: true,
-    form: Trait {
+    form: Contract {
       type_parameters: [],
-      supertraits: [],
+      supercontracts: [],
       models: [],
       contracts: [],
       laws: [],
@@ -1027,13 +1027,13 @@ test a_line_too_long_breaks_one_item_per_line_an_operator_first {
     == "fn f() {\n  \"a text long enough to fill a good part of the line\"\n    + \"a text long enough to fill a good part of the line\"\n    + \"a text long enough to fill a good part of the line\"\n}\n"
 }
 
-/// traits, impls, tests, constants and externs
-test traits_impls_tests_constants_and_externs {
+/// contracts, impls, tests, constants and externs
+test contracts_impls_tests_constants_and_externs {
   s64 := core_type(4)
   area := Definition {
     id: 200,
     public: false,
-    form: Trait {
+    form: Contract {
       type_parameters: [
         TypeParameter {
           type_: core_type(1),
@@ -1042,7 +1042,7 @@ test traits_impls_tests_constants_and_externs {
           default: None,
         },
       ],
-      supertraits: [],
+      supercontracts: [],
       models: [],
       contracts: [],
       laws: [],
@@ -1063,7 +1063,7 @@ test traits_impls_tests_constants_and_externs {
     public: false,
     form: Impl {
       type_parameters: [],
-      trait_: node(Global { key: own(200) }),
+      contract_: node(Global { key: own(200) }),
       target: node(Global { key: own(105) }),
       models: [],
       laws: [],
@@ -1145,5 +1145,5 @@ test traits_impls_tests_constants_and_externs {
     },
   }
   assert printed(module)
-    == "//! Shapes.\n\nuse std.time as t\n\ntrait Area {\n  /// The area.\n  fn area(self) -> s64\n  fn describe(self) -> String {\n    \"x\"\n  }\n}\n\nimpl Area for Circle {\n  fn area(self) -> s64 {\n    self.r\n  }\n}\n\ntest clamps_high {\n  // always\n  assert true\n}\n\npub let limit: s64 = 3\n\nextern c blocking fn step(statement: s64) -> s64\n"
+    == "//! Shapes.\n\nuse std.time as t\n\ncontract Area {\n  /// The area.\n  fn area(self) -> s64\n  fn describe(self) -> String {\n    \"x\"\n  }\n}\n\nimpl Area for Circle {\n  fn area(self) -> s64 {\n    self.r\n  }\n}\n\ntest clamps_high {\n  // always\n  assert true\n}\n\npub let limit: s64 = 3\n\nextern c blocking fn step(statement: s64) -> s64\n"
 }

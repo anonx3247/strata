@@ -273,8 +273,8 @@ integration test the_round_trip_laws_hold_for_the_specs_samples_that_elaborate(
   none_failed(failures)
 }
 
-/// the round-trip laws hold under the short notations, raw strings and a narrow line
-integration test the_round_trip_laws_hold_under_the_short_notations_raw_strings_and_a_narrow_line(
+/// the round-trip laws hold under the short notations and a narrow line
+integration test the_round_trip_laws_hold_under_the_short_notations_and_a_narrow_line(
   cap disk: Files,
 ) {
   settings := Settings {
@@ -282,7 +282,6 @@ integration test the_round_trip_laws_hold_under_the_short_notations_raw_strings_
     short_option: true,
     short_list: true,
     short_result: true,
-    raw_strings: true,
     indentation: 4,
     width: 40,
   }

@@ -1,5 +1,5 @@
 // expect: the impl gives no `ghost balances = …`
-trait Ledger {
+contract Ledger {
   ghost balances: List[Int]
   fn total(self) -> Int
 }

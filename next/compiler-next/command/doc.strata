@@ -23,7 +23,7 @@ use print.settings.default_settings
 
 /// A definition's documentation: where it is, what kind it is, its doc
 /// lines, and its interface as text (a function's signature and contracts,
-/// a type's value, a trait's methods), without a body.
+/// a type's value, a contract's methods), without a body.
 pub type DefinitionDoc = {
   pub module: String,
   pub name: String,

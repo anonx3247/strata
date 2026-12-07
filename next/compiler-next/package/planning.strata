@@ -177,7 +177,7 @@ fn dependents(files: PackageFiles, from: []ModulePath) -> []ModulePath {
 }
 
 /// What a definition is matched by in its module (SPEC.md 3.1): its name,
-/// or for an impl, which has none, its trait and target as written.
+/// or for an impl, which has none, its contract and target as written.
 pub fn definition_key(definition: WrittenDefinition, text: String) -> String {
   if definition.name != "" {
     return definition.name

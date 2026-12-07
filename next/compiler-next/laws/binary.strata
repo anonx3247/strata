@@ -259,7 +259,7 @@ fn file_hashes(_stored: StoredModule) -> []EntryHashes {
 fn mark_tags(mut seen: []Bool, node: Node) {
   tag := node_tag(node)
   if tag >= 0 && tag < seen.len() {
-    mut seen[tag] = true
+    seen[tag] = true
     ()
   }
   match stored_type(node) {

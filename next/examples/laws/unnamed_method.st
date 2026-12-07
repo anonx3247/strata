@@ -1,4 +1,4 @@
-//! A law over a bound, used by `simplify` at an impl, when the law's statement names one of the trait's two methods.
+//! A law over a bound, used by `simplify` at an impl, when the law's statement names one of the contract's two methods.
 
 /// The items, each put back in its place.
 fn put_back(items: []Int) -> []Int {
@@ -23,7 +23,7 @@ law put_back_is_same(items: []Int)
 type Crate = { items: []Int }
 
 /// A value with a count, and a tidied form that is the same value.
-trait Tidy: Eq {
+contract Tidy: Eq {
   law tidied_is_same(value: Self)
     holds value.tidied() == value
   fn count(self) -> Int

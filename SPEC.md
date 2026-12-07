@@ -734,6 +734,7 @@ loop_clause = "invariant" expression | "decreases" expression { "," expression }
 | `xs[i].f = v` | `Index.set(mut xs, i, RecordLiteral { base: Index.at(xs, i), f: v })` |
 
 - **Assignment is unmarked** (user, 2026-12-06). `=` and the compound forms assign, whether to a whole `mut` variable (`x = 3`), an element or a field (`xs[i] = 3`, `p.x += 1`, `grid[r][c] = v`); `:=` declares. `=` versus `:=` already says a value changes, so `mut` is written only where a value is passed to be changed: a `mut` parameter, its argument (`bump(mut xs[i])`), and a call of a `mut self` method (`mut q.claim(2)`). `edit` refuses a `mut` written on an assignment.
+- **Compound assignment is sugar** (user, 2026-12-07). `a op= b` is `a = a op b` for every binary operator, with the place `a` evaluated once, and uses `op`'s contract; there is no separate contract for `+=` and no impl can give it another meaning. A value held once is already updated in place (section 10.1), so a separate in-place operator would add nothing but a way for `a += b` to differ from `a = a + b`.
 - **`defer e`** runs `e` when the block it is written in ends, by any way out: its end, `return`, `?`, `break`, `continue`, cancellation (section 9.5), or a panic (section 9.2). Defers run last first. `e` is a call whose value is dropped; it can't leave by `return`, `?`, `break` or `continue`. A `defer` that closes a value discharges its duty to close on every path (section 9.3): `source := files.open(from)?` then `defer source.close()`. On a panic the task's defers run from a list the task keeps; a panic inside a deferred call is printed and the remaining defers still run.
 - **Nested places** are assigned from the inside out: each outer place is set to its old value with the inner place changed, as the table shows. A field place of a record is a record update. The value is read once, at the innermost place's base.
 - A block's value is its last statement when that is an expression, else `()`. No newline is needed before `}` (section 1.10).
@@ -1840,7 +1841,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 - **Type functions.** A `type` definition with parameters whose value is an expression computes a type while compiling. It must be proven to terminate when it is stored (section 8). A type it makes is identified by the function's key and its arguments' keys: `Patch[User]` is the same type wherever it is written.
 - **Evaluated while compiling** (user, 2026-12-06: no `comptime` keyword). What runs while compiling is known by what it is: a constant's value, a type function, a derive, and any expression over `Type`, `Field`, `Key` or `Impl` values, or over type parameters. A parameter of one of those types takes a value known while compiling, and the function is compiled once per value. A branch on a value known while compiling (`if OS == MacOs`, `match T { … }`) keeps only the branch taken. Nothing else is evaluated early by request: a value wanted folded is a constant.
 - **`Where[T]`**, a predicate as a value: `where e` is a predicate over `it`, its one variable, whose type comes from the expected `Where[T]` (`mask: Where[Vec3] = where it.x > threshold`); with no expected type it is an error. It captures as a lambda does (section 6.12): values, read when it is made. It keeps its expression, so the checker and `verify` read it as they read a refinement, and `xs.filter(mask)` can give `List[Vec3 where it.x > threshold]`. A function that takes a predicate may take a `Where[T]` or a function.
-- **Type functions** compute types with the full language evaluated while compiling, `where` predicates over a type's fields included, so `Patch[T]` and representation types (`ROA[List[Vec3]]`: a type with a column per field and its own functions, converted to and from explicitly) are type functions.
+- **Type functions** compute types with the full language evaluated while compiling, `where` predicates over a type's fields included, so `Patch[T]` and representation types (`simd.ROA[[..]Vec3]`: a type with a column per field, section 12.13) are type functions.
 - **Keys and hashes while compiling**. `key_of(x)` gives the `Key` of what `x` names: a definition (`key_of(area)`, `key_of(Point)`), a type or atom declared in a sum (`key_of(Circle)`), or a field (`key_of(Point.x)`). `interface_hash(x)`, `code_hash(x)` and `text_hash(x)` give a definition's hashes (section 4.7). Each is evaluated while compiling and gives a constant that run-time code may use. Applied to anything without an id (a local, an expression), it is an error where it is written.
   - A key is stable through edits and renames, so it refers to the same definition in the proof kernel (section 8), in derived code and in stored data, one to one.
   - Reading a hash makes that definition a dependency of the reader, so a change to it is seen through the reader's stamp. A definition can't read the hash of itself or of a definition that depends on it.
@@ -3086,6 +3087,7 @@ law cstrings_hold_no_nul(d: Definition, call: NodeIndex, i: u32)
 | `memory` | `Ref`, `Weak`, `Owned`, `Atomic`, `Mutex`, `same` (section 12.9) |
 | `keys` | `Key`, `key_of`, the hashes, `KeyPath` (section 12.10) |
 | `foreign` | `Ptr`, `CString`, `Machine`, `ForeignError` (section 12.11) |
+| `simd` | `Vector`, `width`, `Chunk`, `chunks`, `Lanes`, `ROA`, and the functions across lanes (section 12.13) |
 | `runtime` | the C runtime's declarations (section 12.12); never bare |
 
 ### 12.2 Types
@@ -3172,7 +3174,7 @@ contract Hash: Eq {
 - **`List[T]`:** `len`, `push`, `pop`, `insert`, `remove`, `map`, `filter`, `flat_map`, `fold`, `all`, `any`, `find`, `sorted`, `reversed`, `take`, `drop`, `slice`, `contains`, `enumerate`, `zip`, and `+` to concatenate. An update is in place when the list is held once (section 10.1).
 - **`Dict[K: Hash, V]`:** `d[k]`, `get`, `contains`, `insert`, `inserted` (a copy with one entry set), `remove`, `keys`, `values`, `items`, `len`. Its items come in an order that depends on its contents alone, so two equal dicts give the same order (section 7.2); which order isn't promised. A `Set` likewise.
 - **`Array[T, size: usize?]`** (user, 2026-12-07), the one array type, a type function matching on `size` while compiling. `Array[T]`, written `[..]T`, has its length at run time: a fat pointer (data and length) to elements packed on the heap. `Array[T, n]`, written `[n]T`, holds exactly `n` elements inline, in a field or on the stack, with no pointer, and is lent as an `Array[T]` without a copy. Both index against a length always known (checked or proven), with views (section 6.1). `List` is the general sequence; an array is for plain data laid out flat. `xs.to_array[n]()` converts a list (section 6.7).
-- **`Vector[S: MachineScalar, lanes: usize]`** (user, 2026-12-07): SIMD lanes of a machine number, lowered to LLVM's `<lanes x S>`, with the arithmetic operators lane by lane, `splat`, `sum`, `min`, `max`, loads from and stores to an `Array` or an `ROA` column. Code is vectorised only where it uses `Vector`, never by the compiler.
+- **SIMD** is the `simd` module (section 12.13): `Vector`, `ROA`, chunks.
 - **`Set[T: Hash]`:** `contains`, `insert`, `remove`, `union`, `intersection`, `difference`, `len`.
 - **Ranges:** `Range[T]` is `{ start: T, end: T }`, written `a..b`; `RangeInclusive[T]` is `{ start: T, last: T }`, written `a..=b`; `RangeTo[T]` is `{ end: T }`, written `..b`; `RangeFrom[T]` is `{ start: T }`, written `a..`. Each operator is the record literal, and core has no function that builds one. A range is a value: iterable, and a slice when indexed with.
 - `dict(pairs)` and `set(items)` build what `Dict { … }` and `Set { … }` write (section 2.7).
@@ -3215,7 +3217,57 @@ contract Hash: Eq {
 - Its contracts are part of the trusted base (section 8.6), and `verify` fuzzes those of its `pure` declarations.
 - Three things write without a capability, through the runtime directly: a panic's message and trace, `dbg`, and the deadlock report.
 
-### 12.13 Laws
+### 12.13 SIMD (user, 2026-12-07)
+
+SIMD happens only where a program uses the `simd` module: no syntax is given to it, and the compiler never vectorises on its own (section 14.5). The vector operators are core's contracts implemented for these types.
+
+```strata
+use simd.{ROA, Lanes}
+
+type Vec3 = { x, y, z: f32 }
+
+/// Rotates every point by `angle` radians about the z axis.
+fn rotate_z(mut points: ROA[[..]Vec3], angle: f32) {
+  cosine := cos(angle)
+  sine := sin(angle)
+  for c in simd.chunks(points.len) {
+    p := points[c]
+    points[c] = Lanes[Vec3] { x: p.x * cosine - p.y * sine, y: p.x * sine + p.y * cosine, z: p.z }
+  }
+}
+
+/// Adds `offsets` to `points`, row by row.
+fn translate_each(mut points: ROA[[..]Vec3], offsets: ROA[[..]Vec3])
+  requires points.len == offsets.len
+{
+  for c in simd.chunks(points.len) {
+    points.x[c] += offsets.x[c]
+    points.y[c] += offsets.y[c]
+    points.z[c] += offsets.z[c]
+  }
+}
+
+/// The sum of every point's length.
+fn total_length(points: ROA[[..]Vec3]) -> f32 {
+  simd.sum(points.lanes().fold(simd.splat(0.0), (total, p) -> total + sqrt(p.x * p.x + p.y * p.y + p.z * p.z)))
+}
+```
+
+- **`Vector[S: MachineScalar, lanes: usize?]`**: SIMD lanes of a machine number, lowered to LLVM's `<lanes x S>`. With `lanes` left out it is the target's width for `S` (section 14.5, `--cpu`). Arithmetic, comparisons, `sqrt`, `abs`, `min` and `max` work **lane by lane**, between two vectors and between a vector and one `S` (`v * c`). Only the functions across lanes mix them: `simd.sum`, `simd.min_of`, `simd.max_of`, `simd.select(mask, a, b)` and the shuffles.
+- **`simd.width(S) -> usize`**: the target's lane count for `S`, evaluated while compiling (its argument is a type). `simd.splat(x: S) -> Vector[S]` repeats one value; `Vector(xs)` converts a slice of exactly that many elements.
+- **Chunks.** `simd.chunks(len)` gives the `Chunk`s that cover `0..len`, each `width` consecutive indices with a mask; every one is full but perhaps the last, whose mask turns off the lanes past `len`. So one loop covers every element, with no second loop for the rest.
+  - `xs[c]` on an array of `S` is a `Vector[S]` reading only the lanes on (the others read 0), and `xs[c] = v` writes only those. `xs[c] += v` is `xs[c] = xs[c] + v`.
+  - `c + offset` is the chunk moved by `offset`, mask kept, to reach another row of a flat matrix (`out[c + i * n] += b[c + k * n] * a[i * n + k]`).
+  - A chunk of `chunks(len)` is in bounds for any array of length `len`; a loop over several arrays `requires` their lengths, and the static rung proves each access.
+  - An obligation of an operation on vectors (a float's result finite, section 12.4) is about the lanes on only.
+- **`Lanes[T]`**, for a record `T` of machine numbers: the same record with each field a `Vector`, one chunk of rows (`Lanes[Vec3]` is `{ x, y, z: Vector[f32] }`). The width is the one of `T`'s widest field.
+- **`ROA[A]`** (a record of arrays), for `A` an array of records `T` (`[n]T`, `[..]T`, or `[]T` to grow): a type function giving a record with one column per field of `T`, each the same kind of array of that field's type. All columns have the same length, an invariant of the type: a column is changed element by element, and its length only through `push` and `pop` of whole rows.
+  - `rows.x` is a column, an ordinary field. `rows[i]` is the row `i`, a `T`; `rows[i].x = v` is `rows.x[i] = v` (a place, section 2.8). `rows[c]` with a chunk is a `Lanes[T]`, and `rows[c] = l` writes it back.
+  - `rows.lanes()` iterates over `rows[c]` for each chunk, to read: with `fold` and `map` it gives sums and new columns.
+  - Columns of a fixed-size `ROA` start apart by a size that isn't a multiple of 4 KiB, so they don't share cache sets; a heap one is allocated the same way. This is layout, not a change to the program.
+- `simd.update(mut rows, f: (Lanes[T]) -> Lanes[T])`, `simd.map` and `simd.fold` are written in Strata over `chunks` and `lanes`, for the common one-input cases. Several inputs use a `chunks` loop.
+
+### 12.14 Laws
 
 The laws of core's contracts are those above (`Eq`'s, `Ord`'s, `Hash`'s), obligations of every impl. Further laws, sketched, proven on core:
 
@@ -3384,6 +3436,7 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 - Suggested instead: moving loop-invariant code out of loops, constant branches and dead code, specialising for particular values, unrolling, vectorising (as `Vector` code), inlining larger functions.
 - A suggestion is a typed rewrite of the tree, with the definition's key, the edit, and the facts that make it valid. It is made only when the static rung or the kernel proves those facts (the expression is pure, from capabilities; it can't fail, or the loop runs at least once, from proven preconditions), never Z3; otherwise it names the fact missing ("this moves out if `xs` is non-empty").
 - `build` prints how many suggestions there are, on one line. `strata optimise` lists them, ranked by measured time under `--profile`; `strata fix --optimise` applies those chosen.
+- **The target CPU** (user, 2026-12-07): `build` targets a baseline CPU of its platform (SSE2 on x86-64, NEON on ARM), so a binary runs on any machine of it. `--cpu native` or `--cpu NAME` (`x86-64-v3`, `x86-64-v4`, `apple-m1`) widens every `Vector[S]` without a `lanes`, with no change to the source. A binary never picks among several widths by itself: a program that wants to writes the `match` on the CPU's features.
 
 **`run [NAME] [ARGUMENTS]`** builds what is needed and runs `main`, or a function given its arguments as code, checked against its parameters' types. `--trace` shows each call and result. `--debug` turns `dbg` on (section 2.8). `--copies`, `--stalls` and `--memory` report copies made between tasks (section 9.6), calls that held a carrier (section 9.13), and memory per place.
 
