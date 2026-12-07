@@ -5,7 +5,7 @@ use std.fs.Files
 use std.process.Process
 use syntax.program.Package
 use package.current.load_package
-use command.line.{Options, load_around, failed}
+use command.line.{Options, load_around, failed, report_problems}
 use command.convert_names.converted
 use print.print_module_beside
 use print.settings.{default_settings, module_scope}
@@ -21,14 +21,14 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   around := load_around(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   loaded := load_package(
     folder: options.folder,
     name: around.name,
     dependencies: around.packages,
     cap disk,
-  ) except messages { return failed(messages, cap console) }
+  ) except messages { return report_problems(problems: messages, cap console) }
   mut renamed: []Package = []
   mut before: []Package = []
   for dependency in around.packages {

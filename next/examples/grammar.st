@@ -304,8 +304,6 @@ test clamps_high {
 
 test prints(cap console: Console) {
   mut db := mock Db
-  ledger := mock Ledger with Ghost
-  values := mock Source with Generated
   console.print("done")
 }
 
