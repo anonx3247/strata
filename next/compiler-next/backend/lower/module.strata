@@ -919,17 +919,6 @@ fn is_core(l: Lowering, type_: Expression, module, name: String) -> Bool {
   same_key(left: head_key(type_), right: core_key(index: l.index, module, name))
 }
 
-/// Whether the runtime hashes a type's values with no routine of their own: a text, a machine integer, an `Int`.
-fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
-  is_core(l, type_, module: "text", name: "String")
-    || is_core(l, type_, module: "numbers", name: "Int")
-    || match head_key(type_) {
-      Some(key) => key.module.package == "core"
-        && integer_kind(name_of(index: l.index, key)) is Some,
-      None => false,
-    }
-}
-
 /// The hash of a value of a type, a word that is never negative.
 fn hash_value(
   mut l: Lowering,
@@ -7812,62 +7801,6 @@ fn checks_on_entry(l: Lowering, interface: Interface) -> Bool {
     )
 }
 
-/// The part of the type `actual` that stands where the type `declared` says `Self`.
-fn self_within(declared, actual: Expression) -> Expression? {
-  match declared.form {
-    SelfType => actual,
-    Refinement { base, .. } => self_within(declared: base, actual),
-    TypeApplication { arguments: wanted, .. } => match actual.form {
-      TypeApplication { arguments: given, .. } => {
-        mut position := 0
-        for part in wanted {
-          match given.get(position) {
-            Some(found) => match self_within(declared: part, actual: found) {
-              Some(subject) => {
-                return subject
-              },
-              None => {},
-            },
-            None => {},
-          }
-          position += 1
-        }
-        None
-      },
-      _ => None,
-    },
-    _ => None,
-  }
-}
-
-/// The type a trait's method is called for: its receiver's, or, for a method that takes none, the type the call's result has where the method's result says `Self`.
-fn method_subject(
-  l: Lowering,
-  home: Home,
-  expression: Expression,
-  arguments: []Argument,
-) -> Expression {
-  match interface_at(home) {
-    Some(interface) => {
-      takes_self := match interface.parameters.get(0) {
-        Some(first) => first.type_.form is SelfType,
-        None => false,
-      }
-      if !takes_self {
-        return self_within(
-          declared: interface.result,
-          actual: concrete(l, type_: expression.type_),
-        ) or unknown_type()
-      }
-    },
-    None => {},
-  }
-  match arguments.get(0) {
-    Some(first) => concrete(l, type_: first.value.type_),
-    None => unknown_type(),
-  }
-}
-
 /// The arguments of a call of a trait's method, at `home`: a place given for a `mut` parameter is passed as its address, read where the call is; the others as `lower_operands` keeps them.
 fn lower_method_arguments(
   mut l: Lowering,
@@ -7983,6 +7916,62 @@ fn changes_variables(l: Lowering, node: Node) -> Bool {
   false
 }
 
+/// The part of the type `actual` that stands where the type `declared` says `Self`.
+fn self_within(declared, actual: Expression) -> Expression? {
+  match declared.form {
+    SelfType => actual,
+    Refinement { base, .. } => self_within(declared: base, actual),
+    TypeApplication { arguments: wanted, .. } => match actual.form {
+      TypeApplication { arguments: given, .. } => {
+        mut position := 0
+        for part in wanted {
+          match given.get(position) {
+            Some(found) => match self_within(declared: part, actual: found) {
+              Some(subject) => {
+                return subject
+              },
+              None => {},
+            },
+            None => {},
+          }
+          position += 1
+        }
+        None
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The type a trait's method is called for: its receiver's, or, for a method that takes none, the type the call's result has where the method's result says `Self`.
+fn method_subject(
+  l: Lowering,
+  home: Home,
+  expression: Expression,
+  arguments: []Argument,
+) -> Expression {
+  match interface_at(home) {
+    Some(interface) => {
+      takes_self := match interface.parameters.get(0) {
+        Some(first) => first.type_.form is SelfType,
+        None => false,
+      }
+      if !takes_self {
+        return self_within(
+          declared: interface.result,
+          actual: concrete(l, type_: expression.type_),
+        ) or unknown_type()
+      }
+    },
+    None => {},
+  }
+  match arguments.get(0) {
+    Some(first) => concrete(l, type_: first.value.type_),
+    None => unknown_type(),
+  }
+}
+
 /// Whether a variable of a routine was bound before the first `mark` of its pattern-bound variables. A parameter, and a variable a lambda captured, is bound by no pattern of the routine: it was there before any of them.
 fn bound_before(f: Frame, binder, mark: Int) -> Bool {
   mut position := 0
@@ -8009,25 +7998,6 @@ fn scope_mark(f: Frame) -> Int {
   found
 }
 
-/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
-fn check_tag(l: Lowering, check: String) -> String {
-  if l.located && l.function != "" {
-    " [" + check + "]"
-  } else {
-    ""
-  }
-}
-
-/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
-fn entry_tag(routine: String) -> String {
-  " [entry " + routine + "]"
-}
-
-/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
-fn call_site(function: String, node: Int, routine: String) -> String {
-  f"{function} call {node} {routine}"
-}
-
 /// A literal of type `Real`: core's `real_of_decimal` called with the digits' text and the power of ten.
 fn lower_real_literal(
   mut l: Lowering,
@@ -8047,6 +8017,25 @@ fn lower_real_literal(
     b: mut f.builder,
     operation: CallNamed { function: routine, arguments: [text, power] },
   )
+}
+
+/// What a check's message ends with in a build for fuzzing: the check's name, as `proven_checks` names it, between ` [` and `]`. Nothing in any other build.
+fn check_tag(l: Lowering, check: String) -> String {
+  if l.located && l.function != "" {
+    " [" + check + "]"
+  } else {
+    ""
+  }
+}
+
+/// What the message of a check on entry ends with in a build for fuzzing: the routine entered.
+fn entry_tag(routine: String) -> String {
+  " [entry " + routine + "]"
+}
+
+/// What a call notes for the checks on its callee's entry, in a build for fuzzing: the calling function's key, the call's node and the routine entered.
+fn call_site(function: String, node: Int, routine: String) -> String {
+  f"{function} call {node} {routine}"
 }
 
 /// The float type an expression has, by its name in core, when it has one.
@@ -8880,6 +8869,17 @@ fn release_ghost_mock(
   }
   _ := foreign_call(mut l, mut f, symbol: "strata_free_last", arguments: [0])
   end_block(b: mut f.builder, end: Jump(exit), next: other)
+}
+
+/// Whether the runtime hashes a type's values with no routine of their own: a text, a machine integer, an `Int`.
+fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
+  is_core(l, type_, module: "text", name: "String")
+    || is_core(l, type_, module: "numbers", name: "Int")
+    || match head_key(type_) {
+      Some(key) => key.module.package == "core"
+        && integer_kind(name_of(index: l.index, key)) is Some,
+      None => false,
+    }
 }
 
 /// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
