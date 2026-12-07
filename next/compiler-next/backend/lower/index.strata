@@ -34,7 +34,14 @@ pub type Entry =
   /// A function the backend gives the code of, by the name core declares it with: `word_of`, or `Add.s64.add` for an impl's method (contract, type, method; a conversion's is `Conversion.u8.s8.Result`: from, to, and what it gives).
   | PrimitiveEntry { pub name: String }
   /// A C function of the runtime, by its symbol.
-  | ForeignEntry { pub symbol: String, pub parameters: Int, pub waits: Bool }
+  /// `home` is its definition; `trusted` marks core's runtime declarations, whose contracts are never checked (SPEC.md 11.1).
+  | ForeignEntry {
+    pub symbol: String,
+    pub parameters: Int,
+    pub waits: Bool,
+    pub home: Home,
+    pub trusted: Bool,
+  }
   /// A contract's own method: a call of it is settled by the receiver's type when the function is compiled for its types.
   | ContractMethodEntry {
     pub implemented: Key,
@@ -354,6 +361,8 @@ fn add_definition(
           symbol: name,
           parameters: parameters.len(),
           waits: is_blocking,
+          home: Home { module: path, top: definition, method: 0 },
+          trusted: module_text(path) == "core:runtime",
         },
       )
     },
