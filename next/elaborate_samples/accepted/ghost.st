@@ -1,6 +1,6 @@
-//! Ghost state, a trait's own rule, mocks with ghost state, blanket impls, bounds of a type's parameters, lending an element.
+//! Ghost state, a contract's own rule, mocks with ghost state, blanket impls, bounds of a type's parameters, lending an element.
 
-trait Ledger {
+contract Ledger {
   ghost balances: List[Int]
   ensures self.balances.len() >= old self.balances.len()
   /// A ledger never loses an entry.
@@ -24,7 +24,7 @@ impl Ledger for Bank {
   }
 }
 
-trait Described {
+contract Described {
   fn described(self) -> String
 }
 

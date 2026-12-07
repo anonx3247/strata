@@ -360,7 +360,7 @@ pub fn references(
 fn add_key(mut collector: KeyCollector, key: Key) {
   if key.module == collector.own {
     if !collector.type_.contains(key.id) {
-      mut collector.dangling = true
+      collector.dangling = true
     }
   } else if !collector.found.contains(key) {
     mut collector.found.insert(key, value: true)
@@ -452,8 +452,8 @@ pub fn type_lists(_definitions: []Definition) -> TypeLists {
   }
   mut of_interfaces: [][]Expression = []
   for definition in _definitions {
-    mut collector.local = []
-    mut collector.local_index = Dict {}
+    collector.local = []
+    collector.local_index = Dict {}
     collect_types(mut collector, node: DefinitionNode(definition))
     mut of_interfaces.push(collector.local)
   }
@@ -466,8 +466,8 @@ pub fn type_lists(_definitions: []Definition) -> TypeLists {
     } else {
       []
     }
-    mut collector.local = interface
-    mut collector.local_index = positions_of(interface)
+    collector.local = interface
+    collector.local_index = positions_of(interface)
     for body in bodies(definition) {
       collect_types(mut collector, node: ExpressionNode(body))
     }
@@ -552,7 +552,7 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
       || key.node >= counts[place] {
       return unknown
     }
-    mut texts[place] = DefinitionTexts {
+    texts[place] = DefinitionTexts {
       ...texts[place],
       local_names: with_name(
         names: texts[place].local_names,
@@ -569,7 +569,7 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
       || key.node >= counts[place] {
       return unknown
     }
-    mut texts[place] = DefinitionTexts {
+    texts[place] = DefinitionTexts {
       ...texts[place],
       docs: with_lines(
         all: texts[place].docs,
@@ -586,7 +586,7 @@ pub fn module_texts(_module: Module) -> []DefinitionTexts ! EncodeError {
       || key.node >= counts[place] {
       return unknown
     }
-    mut texts[place] = DefinitionTexts {
+    texts[place] = DefinitionTexts {
       ...texts[place],
       comments: with_lines(
         all: texts[place].comments,

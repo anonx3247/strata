@@ -36,7 +36,7 @@ fn lengths(words: List[String]) -> Dict[String, Int] {
 
 fn replace_first(mut numbers: List[Int], value: Int) {
   if numbers.len() > 0 {
-    mut numbers[0] = value
+    numbers[0] = value
     ()
   }
 }

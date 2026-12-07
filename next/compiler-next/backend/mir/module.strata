@@ -576,7 +576,7 @@ fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
           }
         }
         if grew {
-          mut starts[target.value] = known
+          starts[target.value] = known
           changed = true
         }
       }

@@ -42,7 +42,7 @@ fn filled(_count: Int) -> List[Int] {
 
 fn doubled(mut _cells: List[Int]) {
   for index in 0.._cells.len() {
-    mut _cells[index] = _cells[index] * 2
+    _cells[index] = _cells[index] * 2
     ()
   }
 }
@@ -75,10 +75,10 @@ fn main(cap console: Console) {
     origin: Point { x: 1, y: 2 },
   }
   before := board
-  mut board.origin.x = 10
-  mut board.cells[2] = 20
+  board.origin.x = 10
+  board.cells[2] = 20
   mut board.names.push("c")
-  mut board.names[0] = "z" + "z"
+  board.names[0] = "z" + "z"
   console.print(
     f"{before.origin.x} {board.origin.x} {before.cells[2]} {board.cells[2]} {before.names.len()} {board.names.len()} {before.names[0]} {board.names[0]}",
   )

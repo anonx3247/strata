@@ -9,11 +9,11 @@ distinct type Meters = Int
 
 type Box[T] = { inner: T }
 
-trait Sized {
+contract Sized {
   fn size(self) -> Int
 }
 
-trait Named: Sized {
+contract Named: Sized {
   fn name(self) -> String
   fn label(self) -> String {
     "a name"

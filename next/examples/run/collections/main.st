@@ -56,7 +56,7 @@ fn main(cap console: Console) {
     f"a {counts["a"]}, b {counts["b"]}, c {counts.get("c") or 0}, d {counts.get("d") or 0}",
   )
   mut row := [3, 4]
-  mut row[0] = 9
+  row[0] = 9
   console.print(joined(row))
   doubled := values.flat_map(v -> [v, v])
   console.print(

@@ -355,12 +355,12 @@ fn report(mut l: Lowering, message: String) {
 
 fn take(mut _l: Lowering) -> Int {
   index := _l.next
-  mut _l.next = index + 1
+  _l.next = index + 1
   index
 }
 
 fn skip(mut l: Lowering, node: Node) {
-  mut l.next += size(node)
+  l.next += size(node)
 }
 
 /// A type read in the definition being walked, with its type parameters put in and the names of refinements at its top replaced by what they refine.
@@ -1202,7 +1202,7 @@ fn lower_dynamic_instance(
   mut f := new_frame(name: instance.name, parameters: count)
   match interface_at(instance.home) {
     Some(interface) => {
-      mut f.builder.result_kind = kind_read(mut l, type_: interface.result)
+      f.builder.result_kind = kind_read(mut l, type_: interface.result)
     },
     None => {},
   }
@@ -1635,7 +1635,7 @@ fn lower_show_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 2)
-  mut f.builder.result_kind = leaf_kind(mut l)
+  f.builder.result_kind = leaf_kind(mut l)
   set_kind(b: mut f.builder, value: 1, kind: kind_of(mut l, given: subject))
   result := match core_key(index: l.index, module: "text", name: "Debug") {
     Some(key) => call_method(
@@ -1730,7 +1730,7 @@ fn lower_text_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
-  mut f.builder.result_kind = leaf_kind(mut l)
+  f.builder.result_kind = leaf_kind(mut l)
   set_kind(b: mut f.builder, value: 0, kind: kind_of(mut l, given: subject))
   match collection_text(mut l, mut f, subject) {
     Some(shown) => {
@@ -2085,17 +2085,17 @@ fn refinement_holds(
       next := l.next
       it_before := f.it_slot
       if start < 0 {
-        mut l.next = 1000000000
+        l.next = 1000000000
       } else {
-        mut l.next = start + size(ExpressionNode(base))
+        l.next = start + size(ExpressionNode(base))
       }
       kind_before := f.it_kind
-      mut f.it_slot = Some(slot)
-      mut f.it_kind = kind_read(mut l, type_: base)
+      f.it_slot = Some(slot)
+      f.it_kind = kind_read(mut l, type_: base)
       value := lower_expression(mut l, mut f, expression: predicate)
-      mut l.next = next
-      mut f.it_slot = it_before
-      mut f.it_kind = kind_before
+      l.next = next
+      f.it_slot = it_before
+      f.it_kind = kind_before
       before := read_slot(mut f, slot: result)
       word(
         b: mut f.builder,
@@ -2174,12 +2174,12 @@ fn check_in_definition(
   next := l.next
   bindings := l.bindings
   variables := f.variables
-  mut l.function = ""
-  mut l.module = module
-  mut l.source = l.index.modules.get(module_text(module)) or source
-  mut l.definition = top.id
-  mut l.bindings = Dict {}
-  mut f.variables = Dict {}
+  l.function = ""
+  l.module = module
+  l.source = l.index.modules.get(module_text(module)) or source
+  l.definition = top.id
+  l.bindings = Dict {}
+  f.variables = Dict {}
   check_refinement(
     mut l,
     mut f,
@@ -2188,13 +2188,13 @@ fn check_in_definition(
     slot,
     what,
   )
-  mut l.module = module_
-  mut l.source = source
-  mut l.definition = definition
-  mut l.function = function
-  mut l.next = next
-  mut l.bindings = bindings
-  mut f.variables = variables
+  l.module = module_
+  l.source = source
+  l.definition = definition
+  l.function = function
+  l.next = next
+  l.bindings = bindings
+  f.variables = variables
 }
 
 /// The routine of a named refinement: whether its one parameter is in it.
@@ -3065,7 +3065,7 @@ fn skip_type(
   mut f: Frame,
   expression: Expression,
 ) -> ValueIndex {
-  mut l.next = l.next + size(ExpressionNode(expression)) - 1
+  l.next = l.next + size(ExpressionNode(expression)) - 1
   constant(b: mut f.builder, value: 0)
 }
 
@@ -3227,7 +3227,7 @@ fn function_value(
           type_: substituted(bindings, type_: interface.result),
         )
         kind := kind_of(mut l, given)
-        mut b.result_kind = kind
+        b.result_kind = kind
         set_kind(mut b, value: result, kind)
       },
       None => {},
@@ -3285,11 +3285,11 @@ fn lower_closure(
       mut captured.push(binder)
     }
   }
-  mut l.lambdas += 1
+  l.lambdas += 1
   name := f"{l.instance}$lambda{l.lambdas}"
   mut inner := new_frame(name, parameters: parameters.len() + 1)
   set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
-  mut inner.builder.result_kind = match wrapped {
+  inner.builder.result_kind = match wrapped {
     Some(whole) => kind_of(mut l, given: whole),
     None => kind_read(mut l, type_: body.type_),
   }
@@ -3313,8 +3313,8 @@ fn lower_closure(
     mut shared.push(false)
     value := word(b: mut inner.builder, operation: Load { address: 0, offset })
     set_kind(b: mut inner.builder, value, kind: f.it_kind)
-    mut inner.it_slot = Some(kept(f: mut inner, value))
-    mut inner.it_kind = f.it_kind
+    inner.it_slot = Some(kept(f: mut inner, value))
+    inner.it_kind = f.it_kind
   }
   around := if own_task {
     None
@@ -3329,7 +3329,7 @@ fn lower_closure(
       b: mut inner.builder,
       operation: Load { address: 0, offset: offset_ },
     )
-    mut inner.written_in_scope = Some(kept(f: mut inner, value))
+    inner.written_in_scope = Some(kept(f: mut inner, value))
   }
   mut position := 1
   for parameter in parameters {
@@ -3462,7 +3462,7 @@ fn closure_copy(
   }
   name := lambda + "$copy"
   mut b := new_builder(name, parameters: 1)
-  mut b.by_hand = true
+  b.by_hand = true
   mut offset := 4
   mut position := 0
   for kind in kinds {
@@ -3923,7 +3923,7 @@ fn lower_select(
       end: Branch { condition: bit, then: here, otherwise: other },
       next: here,
     )
-    mut l.next = bodies.get(number) or 0
+    l.next = bodies.get(number) or 0
     operation := concrete(l, type_: arm.operation.type_)
     if !is_core(l, type_: operation, module: "channel", name: "Deadline") {
       outcome := foreign_call(
@@ -3949,7 +3949,7 @@ fn lower_select(
   }
   panic(mut l, mut f, message: "a `select` carried out no arm")
   end_block(b: mut f.builder, end: Unreachable, next: after)
-  mut l.next = end
+  l.next = end
   read_slot(mut f, slot: result)
 }
 
@@ -4054,7 +4054,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
       end: Branch { condition: bit, then: here, otherwise: other },
       next: here,
     )
-    mut l.next = bodies.get(number) or 0
+    l.next = bodies.get(number) or 0
     handle := handles.get(number) or None
     mut bound: SlotIndex? = None
     if handle is Some(_) {
@@ -4104,7 +4104,7 @@ fn lower_race(mut l: Lowering, mut f: Frame, arms: []RaceArm) -> ValueIndex {
   }
   panic(mut l, mut f, message: "a `race` had no winner")
   end_block(b: mut f.builder, end: Unreachable, next: after)
-  mut l.next = end
+  l.next = end
   read_slot(mut f, slot: result)
 }
 
@@ -4126,7 +4126,7 @@ fn closure_release(
   }
   name := lambda + "$release"
   mut b := new_builder(name, parameters: 1)
-  mut b.by_hand = true
+  b.by_hand = true
   mut offset := 4
   for kind in kinds {
     match kind {
@@ -4492,21 +4492,21 @@ fn lower_default(
   next := l.next
   bindings := l.bindings
   variables := f.variables
-  mut l.function = ""
-  mut l.module = home.module
-  mut l.source = l.index.modules.get(module_text(home.module)) or source
-  mut l.definition = home.top.id
-  mut l.next = start
-  mut l.bindings = Dict {}
-  mut f.variables = given
+  l.function = ""
+  l.module = home.module
+  l.source = l.index.modules.get(module_text(home.module)) or source
+  l.definition = home.top.id
+  l.next = start
+  l.bindings = Dict {}
+  f.variables = given
   value := lower_expression(mut l, mut f, expression: default)
-  mut l.module = module
-  mut l.source = source
-  mut l.definition = definition
-  mut l.function = function
-  mut l.next = next
-  mut l.bindings = bindings
-  mut f.variables = variables
+  l.module = module
+  l.source = source
+  l.definition = definition
+  l.function = function
+  l.next = next
+  l.bindings = bindings
+  f.variables = variables
   value
 }
 
@@ -4919,7 +4919,7 @@ fn lower_count_operation(
     declare_foreign(mut l, symbol: "strata_drop", parameters: 1)
     constant(b: mut f.builder, value: 0)
   } else if name == "lent" {
-    mut f.builder.lends = true
+    f.builder.lends = true
     word(b: mut f.builder, operation: Same(value))
   } else if name == "held_once" {
     foreign_call(mut l, mut f, symbol: "strata_held_once", arguments: [value])
@@ -5195,11 +5195,11 @@ fn lower_match(
       Some(condition) => {
         outer := f.it_slot
         outer_kind := f.it_kind
-        mut f.it_slot = Some(subject_)
-        mut f.it_kind = kind_read(mut l, type_: subject.type_)
+        f.it_slot = Some(subject_)
+        f.it_kind = kind_read(mut l, type_: subject.type_)
         tested := lower_expression(mut l, mut f, expression: condition)
-        mut f.it_slot = outer
-        mut f.it_kind = outer_kind
+        f.it_slot = outer
+        f.it_kind = outer_kind
         bit := truth(b: mut f.builder, word: tested)
         branch_or_fail(mut f, bit, fail: next_arm)
       },
@@ -5640,14 +5640,14 @@ fn bind_pattern(
   start: Int,
 ) {
   after := l.next
-  mut l.next = start
+  l.next = start
   fail := new_block(mut f.builder)
   lower_pattern(mut l, mut f, slot, pattern, fail)
   ok := new_block(mut f.builder)
   end_block(b: mut f.builder, end: Jump(ok), next: fail)
   panic(mut l, mut f, message: "a binding's pattern does not take the value")
   end_block(b: mut f.builder, end: Unreachable, next: ok)
-  mut l.next = after
+  l.next = after
 }
 
 fn lower_statement(mut l: Lowering, mut f: Frame, statement: Statement) {
@@ -6022,12 +6022,10 @@ fn lower_for(
 }
 
 fn enter(mut l: Lowering, instance: Instance) {
-  mut l.module = instance.home.module
-  mut l.source = l.index.modules.get(
-    module_text(instance.home.module),
-  ) or l.source
-  mut l.definition = instance.home.top.id
-  mut l.function = key_text(Key {
+  l.module = instance.home.module
+  l.source = l.index.modules.get(module_text(instance.home.module)) or l.source
+  l.definition = instance.home.top.id
+  l.function = key_text(Key {
     module: instance.home.module,
     id: match instance.home.top.form {
       Impl { methods, .. } => match methods.get(instance.home.method) {
@@ -6037,11 +6035,11 @@ fn enter(mut l: Lowering, instance: Instance) {
       _ => instance.home.top.id,
     },
   })
-  mut l.next = 0
-  mut l.bindings = Dict {}
-  mut l.self_type = unknown_type()
-  mut l.instance = instance.name
-  mut l.lambdas = 0
+  l.next = 0
+  l.bindings = Dict {}
+  l.self_type = unknown_type()
+  l.instance = instance.name
+  l.lambdas = 0
 }
 
 /// An `old e` of an `ensures`: the first node of `e`, and `e`.
@@ -6091,13 +6089,13 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   }
   match instance.home.top.form {
     Impl { target, .. } => {
-      mut l.self_type = without_names(
+      l.self_type = without_names(
         index: l.index,
         type_: substituted(bindings: l.bindings, type_: target),
       )
     },
     Contract { .. } => {
-      mut l.self_type = instance.arguments.get(0) or unknown_type()
+      l.self_type = instance.arguments.get(0) or unknown_type()
     },
     _ => {},
   }
@@ -6105,7 +6103,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     name: instance.name,
     parameters: interface.parameters.len(),
   )
-  mut f.builder.result_kind = kind_read(mut l, type_: interface.result)
+  f.builder.result_kind = kind_read(mut l, type_: interface.result)
   poll(mut l, mut f)
   position = 0
   for parameter in interface.parameters {
@@ -6170,7 +6168,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     match clause.form {
       Requires { condition } => {
         if checked && !clause.assumed_ {
-          mut l.next = layout.contracts.get(position) or 0
+          l.next = layout.contracts.get(position) or 0
           tested := lower_expression(mut l, mut f, expression: condition)
           name := l.index.names.get(l.function) or instance.name
           check(
@@ -6198,7 +6196,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
             mut found,
           )
           for early in found {
-            mut l.next = early.start
+            l.next = early.start
             value := lower_expression(mut l, mut f, expression: early.value)
             slot := kept(mut f, value)
             mut f.olds.insert(key: early.start, value: slot)
@@ -6211,7 +6209,7 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   }
   match interface.body {
     Some(body) => {
-      mut l.next = layout.body
+      l.next = layout.body
       result := lower_expression(mut l, mut f, expression: body)
       finish_frame(mut l, mut f, value: result)
     },
@@ -6226,9 +6224,9 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     match clause.form {
       Ensures { condition } => {
         if !clause.assumed_ {
-          mut l.next = layout.contracts.get(position) or 0
-          mut f.it_slot = Some(f.result_slot)
-          mut f.it_kind = f.builder.result_kind
+          l.next = layout.contracts.get(position) or 0
+          f.it_slot = Some(f.result_slot)
+          f.it_kind = f.builder.result_kind
           tested := lower_expression(mut l, mut f, expression: condition)
           if !l.left_out.contains(f"{l.function} ensures") {
             message := "an `ensures` is false"
@@ -6260,8 +6258,8 @@ fn lower_constant_instance(mut l: Lowering, instance: Instance) {
   mut f := new_frame(name: instance.name, parameters: 0)
   match instance.home.top.form {
     Constant { value, .. } => {
-      mut f.builder.result_kind = kind_read(mut l, type_: value.type_)
-      mut l.next = constant_value_start(instance.home.top)
+      f.builder.result_kind = kind_read(mut l, type_: value.type_)
+      l.next = constant_value_start(instance.home.top)
       result := lower_expression(mut l, mut f, expression: value)
       finish_frame(mut l, mut f, value: result)
     },
@@ -6691,7 +6689,7 @@ fn lower_release_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
-  mut f.builder.by_hand = true
+  f.builder.by_hand = true
   zero := constant(b: mut f.builder, value: 0)
   slot := f.result_slot
   exit := f.exit_block
@@ -6860,7 +6858,7 @@ fn lower_unique_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
-  mut f.builder.by_hand = true
+  f.builder.by_hand = true
   slot := f.result_slot
   exit := f.exit_block
   effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
@@ -6911,7 +6909,7 @@ fn lower_copy_instance(
 ) {
   enter(mut l, instance)
   mut f := new_frame(name: instance.name, parameters: 1)
-  mut f.builder.by_hand = true
+  f.builder.by_hand = true
   slot := f.result_slot
   exit := f.exit_block
   effect(b: mut f.builder, operation: WriteSlot { slot, value: 0 })
@@ -7168,7 +7166,7 @@ fn lower_copy_instance(
 
 /// The routine a program starts with: it runs `main` and gives the exit code. An `Int` is the code itself; an `Err` is 1, after its text on standard error; anything else is 0.
 fn lower_entry(mut l: Lowering, main: String, home: Home) {
-  mut l.instance = "strata$entry"
+  l.instance = "strata$entry"
   mut f := new_frame(name: "strata$entry", parameters: 0)
   mut capabilities: []ValueIndex = []
   match interface_at(home) {
@@ -7567,7 +7565,7 @@ pub fn lower_tests(
     place += 1
   }
   lower_pending(mut l)
-  mut l.instance = "strata$entry"
+  l.instance = "strata$entry"
   mut f := new_frame(name: "strata$entry", parameters: 0)
   given := foreign_call(
     mut l,
@@ -8007,11 +8005,11 @@ fn member_value(
         report(mut l, message: "a member used as a function with no payload")
         return constant(b: mut f.builder, value: 0)
       }
-      mut l.lambdas += 1
+      l.lambdas += 1
       name := f"{l.instance}$member{l.lambdas}"
       mut inner := new_frame(name, parameters: parameters.len() + 1)
       set_kind(b: mut inner.builder, value: 0, kind: closure_kind(mut l))
-      mut inner.builder.result_kind = kind_read(mut l, type_: result)
+      inner.builder.result_kind = kind_read(mut l, type_: result)
       mut position := 0
       for parameter in parameters {
         kind := kind_read(mut l, type_: parameter.type_)
@@ -8078,7 +8076,7 @@ fn member_value(
         named: key,
         value: payload,
       )
-      mut l.next = next
+      l.next = next
       finish_frame(mut l, f: mut inner, value: built)
       return_frame(mut l, f: mut inner)
       address := word(b: mut f.builder, operation: FunctionAddress(name))
@@ -8337,7 +8335,7 @@ fn lower_ghost_method(
         start := layout.contracts.get(position) or 0
         match determined(l, condition, start) {
           NextGhost { offset, value, start: from } => {
-            mut l.next = from
+            l.next = from
             next_value := lower_expression(mut l, mut f, expression: value)
             mut places.push(offset)
             mut slots.push(kept(mut f, value: next_value))
@@ -8385,7 +8383,7 @@ fn lower_ghost_method(
   wanted_result := without_names(index: l.index, type_: interface.result)
   given: ValueIndex? = match result {
     Some(stated) => {
-      mut l.next = stated.start
+      l.next = stated.start
       lower_expression(mut l, mut f, expression: stated.value)
     },
     None => zero_value(mut l, mut f, type_: wanted_result),

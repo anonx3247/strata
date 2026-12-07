@@ -78,7 +78,7 @@ pub fn fix(
       if index == at_home {
         changed := without_calls(text: module.text, made, own: true)
         calls += changed.calls
-        mut texts[index] = SourceModule { ...module, text: changed.text }
+        texts[index] = SourceModule { ...module, text: changed.text }
         ()
       } else {
         imported := without_import(text: module.text, made, home)
@@ -89,7 +89,7 @@ pub fn fix(
             own: false,
           )
           calls += changed.calls
-          mut texts[index] = SourceModule { ...module, text: changed.text }
+          texts[index] = SourceModule { ...module, text: changed.text }
           ()
         }
       }

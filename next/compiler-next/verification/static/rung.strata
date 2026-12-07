@@ -300,8 +300,8 @@ fn with_difference(
   }
   mut bound := known.bound
   mut has := known.has
-  mut bound[at] = limit
-  mut has[at] = true
+  bound[at] = limit
+  has[at] = true
   Known { ...known, bound, has }
 }
 
@@ -428,8 +428,8 @@ fn closed(_known: Known) -> Known {
               + bound[through * count + low]
             at := high * count + low
             if !has[at] || limit < bound[at] {
-              mut bound[at] = limit
-              mut has[at] = true
+              bound[at] = limit
+              has[at] = true
               ()
             }
           }

@@ -125,14 +125,14 @@ law renamed_label(shape: Shape, label: String)
     }
   }
 
-trait Combine: Eq {
+contract Combine: Eq {
   /// Combining is associative.
   law combine_associative(a, b, c: Self)
     holds a.combine(b).combine(c) == a.combine(b.combine(c))
   fn combine(self, _other: Self) -> Self
 }
 
-/// Four values combined from the left are the four combined from the right: from the trait's law alone, for every type.
+/// Four values combined from the left are the four combined from the right: from the contract's law alone, for every type.
 law combine_four[T: Combine](a, b, c, d: T)
   holds a.combine(b).combine(c).combine(d) == a.combine(b.combine(c.combine(d)))
   by simplify

@@ -69,7 +69,7 @@ pub fn emit(
   operation: Operation,
 ) -> ValueIndex {
   defines := ValueIndex(b.values)
-  mut b.values = defines.value + 1
+  b.values = defines.value + 1
   mut b.instructions.push(Instruction { defines, gives, operation })
   defines
 }
@@ -102,14 +102,14 @@ pub fn truth(mut b: Builder, word: ValueIndex) -> ValueIndex {
 /// A new block, not yet started; its index.
 pub fn new_block(mut _b: Builder) -> BlockIndex {
   block := BlockIndex(_b.blocks)
-  mut _b.blocks = block.value + 1
+  _b.blocks = block.value + 1
   block
 }
 
 /// A new slot; its index.
 pub fn new_slot(mut _b: Builder) -> SlotIndex {
   slot := SlotIndex(_b.slots)
-  mut _b.slots = slot.value + 1
+  _b.slots = slot.value + 1
   slot
 }
 
@@ -119,8 +119,8 @@ pub fn end_block(mut b: Builder, end: Terminator, next: BlockIndex) {
     key: b.current,
     value: BasicBlock { instructions: b.instructions, end },
   )
-  mut b.instructions = []
-  mut b.current = next
+  b.instructions = []
+  b.current = next
 }
 
 /// The function built: the open block ends as unreachable, as does a block never opened.

@@ -1,5 +1,5 @@
 // expect: `SystemLedger` is a capability, and a program makes none
-trait Ledger: Capability {
+contract Ledger: Capability {
   fn note(self, _line: String)
 }
 

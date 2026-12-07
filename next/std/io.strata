@@ -12,7 +12,7 @@ use core.runtime.{
 pub type IoError = { pub code: Int, pub message: String }
 
 /// Standard input, output and error.
-pub trait Console: Capability {
+pub contract Console: Capability {
   ghost written: []String
   /// Writes a line to standard output.
   fn print(self, _line: String)

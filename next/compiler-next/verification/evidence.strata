@@ -272,14 +272,14 @@ fn open_file(bytes: []Int, kind: Int) -> Cursor ! DecodeError {
 /// Reads a `text`.
 fn take_text(mut _cursor: Cursor) -> String ! DecodeError {
   read := read_text(bytes: _cursor.bytes, at: _cursor.at)!
-  mut _cursor.at = read.next
+  _cursor.at = read.next
   read.value
 }
 
 /// Reads a `uint`.
 fn take(mut _cursor: Cursor) -> Int ! DecodeError {
   read := read_unsigned(bytes: _cursor.bytes, at: _cursor.at)!
-  mut _cursor.at = read.next
+  _cursor.at = read.next
   read.value
 }
 
@@ -318,7 +318,7 @@ fn take_raw(
     mut content.push(byte)
     index += 1
   }
-  mut cursor.at += count
+  cursor.at += count
   content
 }
 
@@ -393,7 +393,7 @@ fn parse_certificate(_bytes: []Int) -> Certificate ! DecodeError {
           part += 1
         }
         id := read_id(bytes: cursor.bytes, at: cursor.at)!
-        mut cursor.at = id.next
+        cursor.at = id.next
         stamp := take_hash(mut cursor)!
         term := take_hash(mut cursor)!
         mut facts.push(

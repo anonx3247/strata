@@ -45,7 +45,7 @@ pub fn module_hashes_from(
   for index in 0..known.len() {
     match known.get(index) {
       Some(definition) => {
-        mut places[definition.id] = index
+        places[definition.id] = index
         ()
       },
       None => (),

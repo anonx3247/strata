@@ -1,10 +1,10 @@
-//! Laws and their proofs, a trait's laws, supercontracts.
+//! Laws and their proofs, a contract's laws, supercontracts.
 
-trait Sized {
+contract Sized {
   fn size(self) -> Int
 }
 
-trait Stack: Sized {
+contract Stack: Sized {
   /// A stack is never smaller than nothing.
   law never_negative(a: Self)
     holds a.size() >= 0
@@ -14,7 +14,7 @@ trait Stack: Sized {
   }
 }
 
-trait Ordered: Ord {
+contract Ordered: Ord {
   fn smaller(self, other: Self) -> Bool {
     self < other || self == other
   }
@@ -54,7 +54,7 @@ fn checked(numbers: List[Int]) -> Int {
   numbers.len()
 }
 
-trait Combine: Eq {
+contract Combine: Eq {
   /// Combining is associative.
   law combine_associative(a, b, c: Self)
     holds a.combine(b).combine(c) == a.combine(b.combine(c))

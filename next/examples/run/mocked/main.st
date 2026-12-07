@@ -62,7 +62,7 @@ integration test files_are_real(cap files: Files) {
 }
 
 /// A tally: its ghost state is the amounts added.
-trait Tally {
+contract Tally {
   ghost added: []Int
   fn add(mut self, amount: Int)
     ensures self.added == old self.added + [amount]
@@ -72,7 +72,7 @@ trait Tally {
 }
 
 /// A journal: a capability whose ghost state is the amounts entered.
-trait Journal: Capability {
+contract Journal: Capability {
   ghost entered: []Int
   fn enter(mut self, amount: Int)
     ensures self.entered == old self.entered + [amount]
@@ -116,7 +116,7 @@ test a_mock_written_out {
   assert greet(name: "abc", cap console) == 3
 }
 
-trait Ledger: Capability {
+contract Ledger: Capability {
   fn names(self) -> List[String]
   fn seen(self) -> Set[Int]
   fn table(self) -> Dict[String, Int]

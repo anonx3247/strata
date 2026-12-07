@@ -1,13 +1,13 @@
-trait Add[Right = Self, Output = Self] {
+contract Add[Right = Self, Output = Self] {
   fn add(self, other: Right) -> Output
 }
 
-trait Index[K, V] {
+contract Index[K, V] {
   fn at(self, key: K) -> V
   fn set(mut self, key: K, value: V)
 }
 
-trait Eq {
+contract Eq {
   fn eq(self, other: Self) -> Bool
   law reflexive(a: Self) holds a == a
   law symmetric(a, b: Self) holds (a == b) == (b == a)
@@ -16,7 +16,7 @@ trait Eq {
     holds a == c
 }
 
-trait Ord: Eq {
+contract Ord: Eq {
   fn lt(self, other: Self) -> Bool
   fn le(self, other: Self) -> Bool {
     self < other || self == other
@@ -28,7 +28,7 @@ trait Ord: Eq {
   law total(a, b: Self) holds a < b || a == b || b < a
 }
 
-trait Hash: Eq {
+contract Hash: Eq {
   fn hash(self) -> u64
   law agrees_with_eq(a, b: Self)
     requires a == b

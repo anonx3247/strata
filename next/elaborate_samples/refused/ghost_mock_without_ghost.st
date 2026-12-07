@@ -1,5 +1,5 @@
 // expect: declares none
-trait Priced {
+contract Priced {
   fn price(self) -> Int
 }
 test t {

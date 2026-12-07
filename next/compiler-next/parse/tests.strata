@@ -381,11 +381,9 @@ test the_head_rule {
 /// statements
 test statements {
   assert same(left: "{ x += 1 }", right: "{ x = x + 1 }")
-  assert same(left: "{ mut p.x -= 2 }", right: "{ mut p.x = p.x - 2 }")
-  assert shape("{ mut xs[i] = v }").contains("WrittenAssign { marked: true")
-  assert shape("{ mut grid[r][c] = v }").contains(
-    "WrittenAssign { marked: true",
-  )
+  assert same(left: "{ p.x -= 2 }", right: "{ p.x = p.x - 2 }")
+  assert shape("{ xs[i] = v }").contains("WrittenAssign { marked: false")
+  assert shape("{ grid[r][c] = v }").contains("WrittenAssign { marked: false")
   assert shape("{ x = 3 }").contains("WrittenAssign { marked: false")
   assert shape("{ loop { break } }").contains(
     "WrittenWhile { condition: WrittenExpression { @annotation: None, form: WrittenCore { item: CoreTrue }",

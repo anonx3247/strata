@@ -289,7 +289,7 @@ fn read_contents(_bytes: []Int) -> Contents ! DecodeError {
   }
   _ := read_pool(mut reader)!
   texts_at := reader.at
-  mut reader.at = preamble_length()
+  reader.at = preamble_length()
   header := read_header_fields(mut reader, offsets)!
   if reader.at != header.interfaces_start {
     return refused(
@@ -365,7 +365,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
   mut index := 0
   while index < count {
     read := read_fixed(bytes: _reader.bytes, at: _reader.at, width: 4)!
-    mut _reader.at = read.next
+    _reader.at = read.next
     mut offsets.push(read.value)
     index += 1
   }
@@ -379,7 +379,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
     tag := take(mut _reader)!
     if tag == 0 {
       read := read_text(bytes: _reader.bytes, at: _reader.at)!
-      mut _reader.at = read.next
+      _reader.at = read.next
       mut _reader.constants.push(TextConstant(read.value))
     } else if tag == 1 {
       read := read_bytes(bytes: _reader.bytes, at: _reader.at)!
@@ -389,7 +389,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
           message: "a large number is below 2^64 or ends with a zero byte",
         )
       }
-      mut _reader.at = read.next
+      _reader.at = read.next
       mut _reader.constants.push(NumberConstant(read.value))
     } else {
       return refused(
@@ -404,7 +404,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
 /// Reads a `uint`.
 fn take(mut _reader: Reader) -> Int ! DecodeError {
   read := read_unsigned(bytes: _reader.bytes, at: _reader.at)!
-  mut _reader.at = read.next
+  _reader.at = read.next
   read.value
 }
 
@@ -573,14 +573,14 @@ fn take_optional_text(mut _reader: Reader) -> String? ! DecodeError {
 /// Reads a `bool`.
 fn take_bool(mut _reader: Reader) -> Bool ! DecodeError {
   read := read_bool(bytes: _reader.bytes, at: _reader.at)!
-  mut _reader.at = read.next
+  _reader.at = read.next
   read.value
 }
 
 /// Reads an `id`.
 fn take_id(mut _reader: Reader) -> Id ! DecodeError {
   read := read_id(bytes: _reader.bytes, at: _reader.at)!
-  mut _reader.at = read.next
+  _reader.at = read.next
   read.value
 }
 
@@ -604,7 +604,7 @@ fn take_hash(mut _reader: Reader) -> Hash ! DecodeError {
     mut hash.push(byte)
     index += 1
   }
-  mut _reader.at += 16
+  _reader.at += 16
   hash
 }
 
@@ -737,7 +737,7 @@ fn parse_file(bytes: []Int, path: ModulePath) -> Parsed ! DecodeError {
     stack: [],
   }
   interfaces_shared := take(mut reader)!
-  mut reader.shared_total = interfaces_shared + bodies_shared.value
+  reader.shared_total = interfaces_shared + bodies_shared.value
   mut index := 0
   while index < interfaces_shared {
     value_2 := read_expression_nodes(mut reader)!
@@ -751,7 +751,7 @@ fn parse_file(bytes: []Int, path: ModulePath) -> Parsed ! DecodeError {
   mut own_types: [][]Expression = []
   for entry in header.entries {
     began := reader.at
-    mut reader.local = []
+    reader.local = []
     local_count := take(mut reader)!
     index = 0
     while index < local_count {
@@ -781,7 +781,7 @@ fn parse_file(bytes: []Int, path: ModulePath) -> Parsed ! DecodeError {
       message: "the interfaces do not end where the bodies start",
     )
   }
-  mut reader.local = []
+  reader.local = []
   _ := take(mut reader)!
   index = 0
   while index < bodies_shared.value {
@@ -796,7 +796,7 @@ fn parse_file(bytes: []Int, path: ModulePath) -> Parsed ! DecodeError {
   mut place := 0
   for entry in header.entries {
     began := reader.at
-    mut reader.local = if place < own_types.len() {
+    reader.local = if place < own_types.len() {
       own_types[place]
     } else {
       []
@@ -840,7 +840,7 @@ fn parse_file(bytes: []Int, path: ModulePath) -> Parsed ! DecodeError {
       message: "the bodies do not end where the constants start",
     )
   }
-  mut reader.at = contents.texts_at
+  reader.at = contents.texts_at
   if take(mut reader)! != header.entries.len() {
     return refused(reader, message: "the texts are not one part per entry")
   }
@@ -947,7 +947,7 @@ fn read_expression_nodes(mut _reader: Reader) -> Expression ! DecodeError {
 /// Reads `count` nodes onto an empty stack and gives the one node left.
 fn read_nodes(mut _reader: Reader) -> Node ! DecodeError {
   count := take(mut _reader)!
-  mut _reader.stack = []
+  _reader.stack = []
   mut index := 0
   while index < count {
     _ := read_node(mut _reader)!
@@ -960,7 +960,7 @@ fn read_nodes(mut _reader: Reader) -> Node ! DecodeError {
     )
   }
   root := _reader.stack[0]
-  mut _reader.stack = []
+  _reader.stack = []
   root
 }
 
@@ -1513,7 +1513,7 @@ fn read_expression(
   if tag == 17 {
     digits := take_number(mut reader)!
     read := read_signed(bytes: reader.bytes, at: reader.at)!
-    mut reader.at = read.next
+    reader.at = read.next
     return Decimal { digits, exponent: read.value }
   }
   if tag == 18 {
@@ -2355,7 +2355,7 @@ fn filled(place: Expression?, mut source: BodySource) -> Expression? {
 /// The next body of a source; `body_to_come` past its last.
 fn next_body(mut _source: BodySource) -> Expression {
   place := _source.next
-  mut _source.next = place + 1
+  _source.next = place + 1
   if place >= 0 && place < _source.bodies.len() {
     _source.bodies[place]
   } else {
