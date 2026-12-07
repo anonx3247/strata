@@ -9386,29 +9386,3 @@ fn check_invariants(
   }
   mut l.next = resume
 }
-
-/// With `checks_invariants`, checks at a loop's head, on entry and after each pass, each invariant whose first node is counted from `start` and that is not proven (SPEC.md 8.3); the node counter is left where it was.
-fn check_invariants(
-  mut l: Lowering,
-  mut f: Frame,
-  invariants: []Expression,
-  start: Int,
-) {
-  if !l.checks_invariants {
-    return
-  }
-  resume := l.next
-  mut l.next = start
-  for clause in invariants {
-    node := l.next + size(ExpressionNode(clause)) - 1
-    key := f"{l.function} invariant {node}"
-    if l.left_out.contains(key) {
-      skip(mut l, node: ExpressionNode(clause))
-    } else {
-      held := lower_expression(mut l, mut f, expression: clause)
-      message := "a loop invariant is false" + check_tag(l, check: key)
-      check(mut l, mut f, value: held, message)
-    }
-  }
-  mut l.next = resume
-}
