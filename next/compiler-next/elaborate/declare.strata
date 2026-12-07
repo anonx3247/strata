@@ -1471,7 +1471,9 @@ fn contract_definition(
       mut stored_supercontracts: []Expression = []
       for supercontract in supercontracts {
         match contract_use(mut state, written: supercontract) {
-          Some(used_contract) => mut stored_supercontracts.push(used_contract.node),
+          Some(used_contract) => mut stored_supercontracts.push(
+            used_contract.node,
+          ),
           None => (),
         }
       }
@@ -1742,14 +1744,20 @@ fn impl_definition(
       )
       impl_generics := stored_type_parameters.len()
       used := match implemented {
-        Some(written_contract) => contract_use(mut state, written: written_contract),
+        Some(written_contract) => contract_use(
+          mut state,
+          written: written_contract,
+        ),
         None => None,
       }
       typed_target := type_node(mut state, written: target)
       state.self_type = Some(typed_target.type_)
       state.capability_code = !(typed_target.type_ is TypeGeneric)
         && match used {
-          Some(used_contract) => under_capability(state, key: used_contract.key),
+          Some(used_contract) => under_capability(
+            state,
+            key: used_contract.key,
+          ),
           None => false,
         }
       target_module: ModulePath? = match typed_target.type_ {
@@ -1778,7 +1786,8 @@ fn impl_definition(
             )
           }
           match typed_target.type_ {
-            TypeGeneric { .. } => if contract_key.module.package != here.package {
+            TypeGeneric { .. } => if contract_key.module.package
+              != here.package {
               report(
                 mut state,
                 position: written.position,
@@ -1799,7 +1808,9 @@ fn impl_definition(
       mut stored_models: []tree.ModelValue = []
       if state.expressions {
         declared_models: []ModelInfo = match used {
-          Some(used_contract) => match state.world.contracts.get(used_contract.key) {
+          Some(used_contract) => match state.world.contracts.get(
+            used_contract.key,
+          ) {
             Some(contract_info) => contract_info.models,
             None => [],
           },

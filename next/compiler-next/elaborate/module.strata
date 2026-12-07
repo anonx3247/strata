@@ -1939,7 +1939,9 @@ fn method_name_clashes(
             if works_hold(works, path: later.module) {
               match right.contract_ {
                 Some(contract_key) => {
-                  given: []MethodName = match world.contracts.get(contract_key) {
+                  given: []MethodName = match world.contracts.get(
+                    contract_key,
+                  ) {
                     Some(info) => info.methods,
                     None => right.methods,
                   }

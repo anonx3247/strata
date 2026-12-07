@@ -225,7 +225,8 @@ fn context_of(program: []Package) -> Context {
               None => (),
             }
           },
-          Contract { methods, .. } => if package.name == "core" && name == "Neg" {
+          Contract { methods, .. } => if package.name == "core"
+            && name == "Neg" {
             for method in methods {
               if member.module.names.get(method.id) == Some("neg") {
                 negate = Some(Key { module: member.path, id: method.id })
@@ -960,11 +961,7 @@ fn passed(names, values: []String) -> String {
 }
 
 /// A function's parameters, result and contracts, read from its definition.
-type Head = {
-  parameters: []Parameter,
-  result: Expression,
-  contracts: []Clause,
-}
+type Head = { parameters: []Parameter, result: Expression, contracts: []Clause }
 
 fn head_of(definition: Definition) -> Head ! String {
   head := match definition.form {

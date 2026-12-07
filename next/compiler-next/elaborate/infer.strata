@@ -2641,7 +2641,8 @@ fn member_value(
       name: base_name,
     ) is Some(_)) {
       match find_global(mut state, name: base_name) {
-        Some(entry) => if entry.kind == TypeEntry || entry.kind == ContractEntry {
+        Some(entry) => if entry.kind == TypeEntry
+          || entry.kind == ContractEntry {
           match bound_law(state, name, only: entry.key) {
             Some(stated) => return law_value(mut state, position, stated),
             None => (),
@@ -2865,7 +2866,10 @@ fn ghost_of(
             state,
             solver: state.solver,
             declared: subject,
-            bound: world.ContractBound { contract_: contract_info.key, arguments: [] },
+            bound: world.ContractBound {
+              contract_: contract_info.key,
+              arguments: [],
+            },
             depth: 0,
           ) {
           mut candidates.push(contract_info.key)
@@ -4620,7 +4624,8 @@ fn methods_of(
         None => 0,
       }
       for through in bound_contracts(state, index) {
-        if (only is None || only == Some(through.contract_)) && found.len() == 0 {
+        if (only is None || only == Some(through.contract_))
+          && found.len() == 0 {
           match state.world.contracts.get(through.contract_) {
             Some(contract_info) => match method_named(
               methods: contract_info.methods,
@@ -5161,7 +5166,9 @@ fn operator_call(
       for through in bound_contracts(state, index) {
         if through.contract_ == method.contract_ {
           match state.world.contracts.get(through.contract_) {
-            Some(contract_info) => match state.world.functions.get(method.method) {
+            Some(contract_info) => match state.world.functions.get(
+              method.method,
+            ) {
               Some(info) => {
                 binder := match state.generics.get(index) {
                   Some(generic) => generic.binder,

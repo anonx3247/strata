@@ -6611,9 +6611,7 @@ fn lower_for(
 
 fn enter(mut l: Lowering, instance: Instance) {
   l.module = instance.home.module
-  l.source = l.index.modules.get(
-    module_text(instance.home.module),
-  ) or l.source
+  l.source = l.index.modules.get(module_text(instance.home.module)) or l.source
   l.definition = instance.home.top.id
   l.function = key_text(Key {
     module: instance.home.module,
