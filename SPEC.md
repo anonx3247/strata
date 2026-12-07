@@ -490,7 +490,7 @@ A type is an expression (section 6). In the places that hold a type (after `:` i
 type        = error_type ;
 error_type  = sum_type [ "!" sum_type ] ;
 sum_type    = [ "|" ] list_type { "|" list_type } ;
-list_type   = { "[" [ expression ] "]" } option_type ;
+list_type   = { "[" [ expression | ".." ] "]" } option_type ;
 option_type = type_atom { "?" } ;
 type_atom   = named_type | "(" [ type { "," type } ] ")" | record_type
             | function_type | type_atom "where" expression ;
@@ -510,6 +510,7 @@ member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 | `T?` | `Option[T]` |
 | `[]T` | `List[T]` |
 | `[n]T` | `Array[T, n]` |
+| `[..]T` | `Array[T]` |
 | `(A, B)` | `Tuple[A, B]` |
 | `A ! E` | `Result[A, E]` |
 | `A \| B` | `SumType { members: [A, B] }` |
@@ -518,11 +519,11 @@ member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 
 - A function type's parameters may be unnamed, `(Reply[s64]) -> Get`: each is then a `_` parameter, passed positionally (section 2.6). Unnamed parameters are named by position, `_0`, `_1`, …, so each has its own id.
 - A `type_value` that isn't a type is a type function's body (section 6.7), an expression giving a `Type`. A `type_argument` that isn't a type is a value argument (`Matrix[3, 4]`).
-- Postfix `?` binds tightest, then prefix `[]` and `[n]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
-- `[n]T` is an array of exactly `n` items, `Array[T, n]`, stored inline; `n` is a `usize` known while compiling (`[3]f64`, `[n * 2]u8`). `Array[T]` is an array whose length is known only while running (section 12.6).
+- Postfix `?` binds tightest, then prefix `[]`, `[n]` and `[..]`, then `|`, then `!`, which splits a whole type at most once: `A | B ! C | D` is `Result[A | B, C | D]`. `[]User?` is `List[Option[User]]`; `([]User)?` is an optional list.
+- `[n]T` is an array of exactly `n` items, `Array[T, n]`, stored inline; `n` is a `usize` known while compiling (`[3]f64`, `[n * 2]u8`). `[..]T` is `Array[T]`, an array whose length is known only while running (section 12.6); `..` stands for that length, as it stands for the rest of an open record. `[]T` stays `List[T]` (user, 2026-12-07).
 - `(A, B)` is `Tuple[A, B]`, with any number of elements of any types (`("hi", 2.3)` has type `Tuple[String, Real]`). `Tuple[T, n]`, with a value as its second argument, is `n` elements all of type `T` (section 6.7). A value's tuple type always has a known length; `Tuple[T, ..]` is only a value parameter's type (section 6.7).
 - A `?` must touch the type before it, with no space or newline.
-- These shorthands are the canonical text: the printer always writes `T?`, `[]T`, `[n]T` and `A ! E`, never the applications they stand for.
+- These shorthands are the canonical text: the printer always writes `T?`, `[]T`, `[n]T`, `[..]T` and `A ! E`, never the applications they stand for.
 - Elsewhere, `|`, `!` and `?` are the value operators of section 2.5.
 
 ### 2.5 Expressions and precedence
@@ -1060,7 +1061,7 @@ with {
   type_: Option[Expression],
 }
 
-type LiteralNumber = | Small(u64) | Large(Array[u8])
+type LiteralNumber = | Small(u64) | Large([..]u8)
 
 type Target =
   | Static { definition: Key, written_as: Option[Key] }
@@ -1501,7 +1502,7 @@ The decoder checks no hash: hashes are computed when a definition is read from t
 law decode_encode(m: Module where stored(it))
   holds decode(encode(m)) == Ok(m)
 
-law encode_decode(b: Array[u8] where decode(it) is Ok && hashes_right(it))
+law encode_decode(b: [..]u8 where decode(it) is Ok && hashes_right(it))
   holds encode(decode(b)!) == b
 ```
 
@@ -1530,7 +1531,7 @@ law proofs_outside_hashes(m: Module, proofs: Certificate)
   holds all_hashes(with_proofs(m, proofs)) == all_hashes(m)
 
 // decoding is total: an answer for every byte string, never a crash
-law decode_total(b: Array[u8])
+law decode_total(b: [..]u8)
   holds decode(b) is Ok || decode(b) is Err
 ```
 
@@ -1713,7 +1714,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 | a refinement | `s64 where it > 0` | the base's values for which the predicate holds |
 | a distinct type | `distinct type Meters = f64` | `Meters(3.0)` |
 | a generic type applied | `List[s64]`, `Patch[User]`, `Matrix[3, 4]` | |
-| an array | `Array[f32]`, `Array[f32, 32]`, for an element type meant to be `Plain` (section 6.7) | elements packed at their own size (section 10.2). `Array[T]` is a fat pointer (data and length) to elements on the heap; `Array[T, n]` holds its `n` elements inline, in a field or on the stack. `Array[T, n]` is lent as an `Array[T]` without a copy. `a[i..j]` and `mut a[i..j]` are views of part of an array, read or changed without a copy, as `mut xs[i]` lends an element. `a[i..j]` as an argument, with or without `mut`, is lent without a copy; anywhere else it is `Index.at`'s value, a copy. A view is never a value that can be stored or returned, so values keep their meaning (section 7.2); an element type's refinement holds of every element read |
+| an array | `[..]f32`, `[32]f32`, for an element type meant to be `Plain` (section 6.7) | elements packed at their own size (section 10.2). `Array[T]` is a fat pointer (data and length) to elements on the heap; `Array[T, n]` holds its `n` elements inline, in a field or on the stack. `Array[T, n]` is lent as an `Array[T]` without a copy. `a[i..j]` and `mut a[i..j]` are views of part of an array, read or changed without a copy, as `mut xs[i]` lends an element. `a[i..j]` as an argument, with or without `mut`, is lent without a copy; anywhere else it is `Index.at`'s value, a copy. A view is never a value that can be stored or returned, so values keep their meaning (section 7.2); an element type's refinement holds of every element read |
 | a contract used as a type | `Drawable` where `Drawable` is a contract | any value whose type implements it (section 6.6) |
 | `Type` | `Type` | the types |
 | `Never` | `Never` | none |
@@ -1729,7 +1730,7 @@ Every type is an expression whose type is `Type` (section 3). `elaborate` checks
 - R4. A member of a sum that is never used is a warning in `check` and in a build, and an error in `build --release`.
 - A sum is a sum of types, never of variants (section 3). `A | (B | C)` is `A | B | C`, and a member written twice is there once. `Never` is the empty sum.
 - **A type parameter in a sum is wrapped**, in a `type` definition and in a sum written in a signature (`fn f[T](x: T | Missing)` is refused) alike, unless it is bounded by `Error`. `type Change[T] = T | Keep` is an error: `T` may overlap `Keep`, and the sum would then collapse for some `T`, so generic code would mean different things for different types. Write `Keep | Replace(T)`, or `Left(A) | Right(B)` for `A | B`. A parameter bounded by `Error` may stand bare, because error sums merge on purpose (section 6.8): `T ! E | TimedOut`. A sum a type function builds while compiling is checked on its actual member types.
-- `T?` is `Option[T]`, `[]T` is `List[T]`, `[n]T` is `Array[T, n]` (an array whose length `n` is known when compiling) and `A ! E` is `Result[A, E]`, written so in canonical text (section 2.4). They never change the tree.
+- `T?` is `Option[T]`, `[]T` is `List[T]`, `[n]T` is `Array[T, n]` (an array whose length `n` is known when compiling), `[..]T` is `Array[T]` (its length known while running) and `A ! E` is `Result[A, E]`, written so in canonical text (section 2.4). They never change the tree.
 - There are no implicit conversions between number types. Core's conversions are named by their target type (section 12).
 
 ### 6.2 Subtyping
@@ -2773,7 +2774,7 @@ frozen (routes) {
 Counting stays the default. `Owned[T]` is ownership asked for on the few values that need it, as C++'s `unique_ptr` or Rust's `Box`: a borrow check on those values only.
 
 ```strata
-buf: Owned[Array[u8]] = Owned(read_file(path)!)
+buf: Owned[[..]u8] = Owned(read_file(path)!)
 alias := buf                  // error: `buf` is `Owned`: write `move buf`
 total := checksum(buf)        // borrowed: buf is still yours
 compress(mut buf)             // changed in place
@@ -2892,7 +2893,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 | `()` (as a result) | `void` |
 | a handle type, `distinct type Statement = Ptr` | a pointer C made |
 | `Option[H]` of a handle | a pointer that may be `NULL` |
-| `String`, `Array[u8]` (a parameter) | two parameters: `const uint8_t *`, `size_t` |
+| `String`, `[..]u8` (a parameter) | two parameters: `const uint8_t *`, `size_t` |
 | `CString` (a parameter) | `const char *`, NUL-terminated |
 | `CString` (a result) | `const char *`, copied at once |
 | `mut x: T` | a pointer to `T`, copied in and back out |
@@ -2900,7 +2901,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 | `Result[T, ForeignError]` (a result) | `T`, with C++'s exceptions caught by a wrapper the compiler generates and given as `Err` |
 
 - `Int` doesn't cross: its size isn't fixed. A record whose fields all cross crosses as a C `struct`, laid out as C lays it out, by value or, as a `mut` parameter, by pointer; this is how section 11.2 reads a C `struct`. Lists, other records and sums don't cross, except in core's own runtime declarations, which pass values as compiled code holds them. A float a foreign call returns that isn't finite gives `Err` when the extern returns a `Result`, and is a panic of the calling task otherwise (section 7.3).
-- A `String` or `Array[u8]` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer. Its length has the C type the header gives it: a `size_t`, or an `int` (as `sqlite3_bind_text` takes), for which the call adds `requires byte_len(text) < 2 ** 31`.
+- A `String` or `[..]u8` argument is the value's own bytes, borrowed for the call: no copy. C must not keep the pointer. Its length has the C type the header gives it: a `size_t`, or an `int` (as `sqlite3_bind_text` takes), for which the call adds `requires byte_len(text) < 2 ** 31`.
 - A `CString` argument is the string copied with a NUL added. `CString` is core's `String where !it.contains("\0")`: the refinement holds at each call, proven by `verify` or else checked at run time. A wrapper that tests for a NUL and returns an error, as std's do, makes it provable.
 - A string result of a known length comes back through `mut` parameters for its pointer and length. The C side keeps its buffer, which Strata copies.
 - **Foreign memory as `Owned`** (to try, section 10.7): a C or GPU buffer or a mapped file may be an `Owned[T]`, freed at its owner's last use with no count.
@@ -3163,7 +3164,7 @@ contract Hash: Eq {
 ### 12.5 Text
 
 - A `String` is valid UTF-8, read by byte offsets (section 7.4). `byte_len(s)`, and its parts as iterators: `s.bytes()`, `s.code_points()`, `s.graphemes()`. `s.slice(a, b)` requires `a` and `b` to be on code point boundaries. `code_points()` gives `CodePoint`s, `u32 where it <= 0x10FFFF && !(0xD800 <= it <= 0xDFFF)`; `graphemes()` gives `String`s.
-- Array[u8] are `Array[u8]`, with no name of their own (user, 2026-12-07: a plain alias is refused by R1c, section 6.1). `String.from_utf8(b: Array[u8]) -> Result[String, InvalidUtf8]` is the one way from bytes to text, where `InvalidUtf8 = { at: Natural }` gives the first bad byte's offset. `s.to_bytes()` goes back.
+- Bytes are `[..]u8`, with no name of their own (user, 2026-12-07: a plain alias is refused by R1c, section 6.1). `String.from_utf8(b: [..]u8) -> Result[String, InvalidUtf8]` is the one way from bytes to text, where `InvalidUtf8 = { at: Natural }` gives the first bad byte's offset. `s.to_bytes()` goes back.
 - `Display.text(x)` is what a user reads; `Debug.debug(x)` what a programmer reads (`dbg` writes it). An f-string is `concat` of its parts' `text` (section 2.7).
 - `trimmed`, `lowercase`, `uppercase`, `split`, `join`, `starts_with`, `ends_with`, `contains`, `replace`, `parse_int`, `parse_float`, each total or giving a `Result`.
 
@@ -3171,7 +3172,7 @@ contract Hash: Eq {
 
 - **`List[T]`:** `len`, `push`, `pop`, `insert`, `remove`, `map`, `filter`, `flat_map`, `fold`, `all`, `any`, `find`, `sorted`, `reversed`, `take`, `drop`, `slice`, `contains`, `enumerate`, `zip`, and `+` to concatenate. An update is in place when the list is held once (section 10.1).
 - **`Dict[K: Hash, V]`:** `d[k]`, `get`, `contains`, `insert`, `inserted` (a copy with one entry set), `remove`, `keys`, `values`, `items`, `len`. Its items come in an order that depends on its contents alone, so two equal dicts give the same order (section 7.2); which order isn't promised. A `Set` likewise.
-- **`Array[T, size: usize?]`** (user, 2026-12-07), the one array type, a type function matching on `size` while compiling. `Array[T]` has its length at run time: a fat pointer (data and length) to elements packed on the heap. `Array[T, n]` holds exactly `n` elements inline, in a field or on the stack, with no pointer, and is lent as an `Array[T]` without a copy. Both index against a length always known (checked or proven), with views (section 6.1). `List` is the general sequence; an array is for plain data laid out flat. `xs.to_array[n]()` converts a list (section 6.7).
+- **`Array[T, size: usize?]`** (user, 2026-12-07), the one array type, a type function matching on `size` while compiling. `Array[T]`, written `[..]T`, has its length at run time: a fat pointer (data and length) to elements packed on the heap. `Array[T, n]`, written `[n]T`, holds exactly `n` elements inline, in a field or on the stack, with no pointer, and is lent as an `Array[T]` without a copy. Both index against a length always known (checked or proven), with views (section 6.1). `List` is the general sequence; an array is for plain data laid out flat. `xs.to_array[n]()` converts a list (section 6.7).
 - **`Vector[S: MachineScalar, lanes: usize]`** (user, 2026-12-07): SIMD lanes of a machine number, lowered to LLVM's `<lanes x S>`, with the arithmetic operators lane by lane, `splat`, `sum`, `min`, `max`, loads from and stores to an `Array` or an `ROA` column. Code is vectorised only where it uses `Vector`, never by the compiler.
 - **`Set[T: Hash]`:** `contains`, `insert`, `remove`, `union`, `intersection`, `difference`, `len`.
 - **Ranges:** `Range[T]` is `{ start: T, end: T }`, written `a..b`; `RangeInclusive[T]` is `{ start: T, last: T }`, written `a..=b`; `RangeTo[T]` is `{ end: T }`, written `..b`; `RangeFrom[T]` is `{ start: T }`, written `a..`. Each operator is the record literal, and core has no function that builds one. A range is a value: iterable, and a slice when indexed with.
@@ -3275,7 +3276,7 @@ std is the package above core that programs import by `use std.…`. It is writt
 ### 13.3 Built late
 
 - `Random` and `SeededRandom` (std has no random source: session ids are the clock and a counter today).
-- Streaming HTTP responses: a response's body is `Array[u8] | Stream(Receiver[Array[u8]])`.
+- Streaming HTTP responses: a response's body is `[..]u8 | Stream(Receiver[[..]u8])`.
 - std's `lemmas` moves to core, next to the functions (section 12.6).
 
 ## 14. Commands
