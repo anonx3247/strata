@@ -536,7 +536,10 @@ fn map_expression(
       changed := through_all(change, items: arms)
       Race { arms: changed }
     },
-    Arena { body } => Arena { body: through(change, item: body) },
+    Arena { inputs, body } => Arena {
+      inputs: through_all(change, items: inputs),
+      body: through(change, item: body),
+    },
     Frozen { value, binding, body } => Frozen {
       value: through(change, item: value),
       binding: through(change, item: binding),
@@ -921,7 +924,8 @@ fn expression_children(_expression: Expression) -> []Node {
     Await { tasks } => [ExpressionNode(tasks)],
     Select { arms } => [item.node() for item in arms],
     Race { arms } => [item.node() for item in arms],
-    Arena { body } => [ExpressionNode(body)],
+    Arena { inputs, body } => [item.node() for item in inputs]
+      + [ExpressionNode(body)],
     Frozen { value, binding, body } => [
       ExpressionNode(value),
       PatternNode(binding),

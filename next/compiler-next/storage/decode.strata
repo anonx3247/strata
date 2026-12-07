@@ -1739,8 +1739,10 @@ fn read_expression(
     return Mock { mocked }
   }
   if tag == 59 {
+    count := take(mut reader)!
     body := pop_expression(mut reader)!
-    return Arena { body }
+    inputs := pop_expressions(mut reader, count)!
+    return Arena { inputs, body }
   }
   if tag == 60 {
     body := pop_expression(mut reader)!
