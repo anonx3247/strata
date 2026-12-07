@@ -761,13 +761,44 @@ fn bound_contracts(state: State, index: Int) -> []BoundContract {
             }
           },
           world.RecordBound { .. } => (),
-          world.MemberBound { .. } => (),
+          world.MemberBound { members } => {
+            for shared in contracts_of_every_member(state, members) {
+              if !found.any(earlier -> earlier.contract_ == shared.contract_) {
+                mut found.push(shared)
+              }
+            }
+          },
         }
       }
     },
     None => (),
   }
   found
+}
+
+/// The contracts each of a sum bound's members implements: what a body over the bound may use, as it is checked for each member (SPEC.md 6.7).
+fn contracts_of_every_member(state: State, members: []Type) -> []BoundContract {
+  mut shared: []BoundContract = []
+  if members.len() == 0 {
+    return shared
+  }
+  for contract_info in state.world.contracts.values() {
+    bound := world.ContractBound { contract_: contract_info.key, arguments: [] }
+    if members.all(
+      member -> meets(
+        state,
+        solver: state.solver,
+        declared: member,
+        bound,
+        depth: 0,
+      ),
+    ) {
+      mut shared.push(
+        BoundContract { contract_: contract_info.key, arguments: [] },
+      )
+    }
+  }
+  shared
 }
 
 /// A contract and the contracts above it, the contract first, each with the type
