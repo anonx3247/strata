@@ -55,17 +55,17 @@ impl Debug for String {
       escape := if byte == 34 {
         "\\\""
       } else if byte == 92 {
-        "\\\\"
+        r"\\"
       } else if byte == 10 {
-        "\\n"
+        r"\n"
       } else if byte == 9 {
-        "\\t"
+        r"\t"
       } else if byte == 13 {
-        "\\r"
+        r"\r"
       } else if byte == 0 {
-        "\\0"
+        r"\0"
       } else if byte < 32 || byte == 127 {
-        "\\u{" + hexadecimal(byte) + "}"
+        r"\u{" + hexadecimal(byte) + "}"
       } else {
         ""
       }
@@ -553,6 +553,12 @@ impl Display for s64 {
 }
 
 impl Display for u64 {
+  fn text(self) -> String {
+    owned_of(runtime_integer_text(value: word_of(self), signed: 0))
+  }
+}
+
+impl Display for usize {
   fn text(self) -> String {
     owned_of(runtime_integer_text(value: word_of(self), signed: 0))
   }

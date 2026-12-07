@@ -49,6 +49,7 @@ use syntax.written.{
 }
 use syntax.program.{
   WrittenPackage,
+  OnlyBuildsValue,
   WrittenPackageModule,
   Package,
   PackageModule,
@@ -142,10 +143,12 @@ pub fn elaborate_with_core(
 /// Elaborates a package against its dependencies, core among them: each
 /// written module becomes its stored module. Every problem found is given,
 /// each at its module and byte offset; a package with a problem gives no
-/// stored module.
+/// stored module. With `refuse_builders` false, a function that only builds a
+/// value (SPEC.md 6.4) is no problem: `fix` reads the package so.
 pub fn elaborate_package(
   written: WrittenPackage,
   dependencies: []Package,
+  refuse_builders: Bool = true,
 ) -> Package ! []Problem {
   mut problems: []Problem = []
   mut base := empty_world()
@@ -280,7 +283,12 @@ pub fn elaborate_package(
       mut problems.push(found)
     }
   }
-  for found in package_problems(world: varied_world, core, works: finished) {
+  for found in package_problems(
+    world: varied_world,
+    core,
+    works: finished,
+    refuse_builders,
+  ) {
     mut problems.push(found)
   }
   for found in folder_cycles(written, known, works: finished) {
@@ -1547,7 +1555,12 @@ fn finish_module(work: Work, seen: World, core: CoreKeys) -> Work {
 /// The checks that read the whole package: no cycle of modules by their
 /// references (SPEC.md 5.7), one impl for a trait with its arguments and a
 /// type (6.6), and no two sums with the same members (6.1, R1b).
-fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
+fn package_problems(
+  world: World,
+  core: CoreKeys,
+  works: []Work,
+  refuse_builders: Bool,
+) -> []Problem {
   mut problems: []Problem = []
   mut first := 0
   for left in world.impls {
@@ -1615,6 +1628,9 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
     first += 1
   }
   problems += method_name_clashes(world, core, works)
+  if !refuse_builders {
+    return problems
+  }
   for work in works {
     for definition in work.module.definitions {
       for function in callable_functions(definition) {
@@ -1632,6 +1648,9 @@ fn package_problems(world: World, core: CoreKeys, works: []Work) -> []Problem {
                   id: definition.id,
                 ),
                 message: f"`{name}` only builds a value from its parameters, passed as they are: write `{literal_text(world, literal)}` where it is called (`fix` does it)",
+                kind: OnlyBuildsValue {
+                  function: Key { module: work.path, id: function.id },
+                },
               },
             )
           },
@@ -1882,53 +1901,76 @@ fn method_name_clashes(
   works: []Work,
 ) -> []Problem {
   mut problems: []Problem = []
+  mut by_head: Dict[Key, []Int] = Dict {}
+  mut headless: []Int = []
+  mut every_trait_impl: []Int = []
+  mut place := 0
+  for implementation in world.impls {
+    if implementation.trait_ is Some(_) {
+      mut every_trait_impl.push(place)
+      match implementation.target {
+        TypeNamed { key, .. } => {
+          mut found := by_head.get(key) or []
+          mut found.push(place)
+          mut by_head.insert(key, value: found)
+        },
+        _ => {
+          mut headless.push(place)
+        },
+      }
+    }
+    place += 1
+  }
   mut first := 0
   for left in world.impls {
-    mut second := 0
-    for right in world.impls {
-      if first != second
-        && left.trait_ is None
-        && works_hold(
-          works,
-          path: if first < second {
-            right
-          } else {
-            left
-          }.module,
-        ) {
-        match right.trait_ {
-          Some(trait_key) => {
-            given: []MethodName = match world.traits.get(trait_key) {
-              Some(info) => info.methods,
-              None => right.methods,
+    if left.trait_ is None {
+      candidates := match left.target {
+        TypeNamed { key, .. } => (by_head.get(key) or []) + headless,
+        _ => every_trait_impl,
+      }
+      for second in candidates {
+        match world.impls.get(second) {
+          Some(right) => {
+            later := if first < second {
+              right
+            } else {
+              left
             }
-            for own in left.methods {
-              if given.any(method -> method.name == own.name)
-                && targets_unify(world, core, left, right) {
-                later := if first < second {
-                  right
-                } else {
-                  left
-                }
-                trait_name := implemented_name(world, implementation: right)
-                mut problems.push(
-                  Problem {
-                    module: later.module,
-                    position: position_of(
-                      works,
-                      path: later.module,
-                      id: later.key.id,
-                    ),
-                    message: f"`{own.name}` is both a method of the type's own and a method of `{trait_name}`: rename the type's own",
-                  },
-                )
+            if works_hold(works, path: later.module) {
+              match right.trait_ {
+                Some(trait_key) => {
+                  given: []MethodName = match world.traits.get(trait_key) {
+                    Some(info) => info.methods,
+                    None => right.methods,
+                  }
+                  for own in left.methods {
+                    if given.any(method -> method.name == own.name)
+                      && targets_unify(world, core, left, right) {
+                      trait_name := implemented_name(
+                        world,
+                        implementation: right,
+                      )
+                      mut problems.push(
+                        Problem {
+                          module: later.module,
+                          position: position_of(
+                            works,
+                            path: later.module,
+                            id: later.key.id,
+                          ),
+                          message: f"`{own.name}` is both a method of the type's own and a method of `{trait_name}`: rename the type's own",
+                        },
+                      )
+                    }
+                  }
+                },
+                None => (),
               }
             }
           },
           None => (),
         }
       }
-      second += 1
     }
     first += 1
   }

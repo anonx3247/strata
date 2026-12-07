@@ -656,19 +656,6 @@ pub fn byte_of(_value: Int) -> u8 {
   }
 }
 
-/// Whole numbers as bytes: each one modulo 256.
-pub fn as_bytes(_values: []Int) -> []u8
-  ensures it.len() == _values.len() {
-  mut result: []u8 = []
-  mut index := 0
-  while index < _values.len()
-    invariant index >= 0 && index <= _values.len() && result.len() == index {
-    mut result.push(byte_of(_values[index]))
-    index += 1
-  }
-  result
-}
-
 /// 300 is ac 02
 test test_300_is_ac_02 {
   assert unsigned_bytes(300) == [172, 2]

@@ -289,20 +289,12 @@ The runtime is a native object linked into each program, so its calls are never 
 ### A larger stack for native `main`
 The JIT runs `main` on a larger stack; a native binary could too, so recursion depth doesn't depend on how a program is run. (Claude, 2026-11-23)
 
-### `ROA` as a type function, a sketch
-SPEC §6.7 makes representation types type functions; this is how the user sketched `ROA` (a record of arrays: one column per field). It takes a list of records whose fields are all lists of primitives and gives a record with a list per field:
-
-```
-type ROA[T: List[K: Record where all(K.fields, f -> f.type == List[P: Primitive])]] = Record {
-  fields: [Field { name: f.name, type_: List[f.type] } for f in K.fields]
-}
-
-type Vec3 = { x, y, z: f32 }
-```
-
-Open: the bound's syntax (a pattern `List[K: …]` inside a bound, `Primitive` now `MachineScalar`), and whether the columns are `[..]T` arrays rather than lists. (user, 2026-12-07)
-
-## Concurrency
+### SIMD, left open after SPEC §12.13 (user, 2026-12-07)
+`ROA`, `Vector`, chunks and `Lanes` are in SPEC §12.13. Left open:
+- `Add` and the other operators on `Lanes[T]`, lifted field by field from `T`'s own, so `points[c] = points[c] + offsets[c]` works on whole rows.
+- Padding a partial chunk with a copy of a real row instead of 0, if "obligations hold only on the lanes on" proves hard to state for the kernel.
+- A record mixing field widths (`f32` with `f64`): `Lanes` takes the widest field's width; whether another choice is ever better.
+- Choosing a width while running, for one binary on several CPUs: written by the program as a `match` on `cpu.features()`, never generated.
 
 ### A deterministic scheduler for tests
 `strata test` could run tasks on a seeded scheduler, try several orders and replay a failing one, as loom and shuttle do, chosen by the test runner's `RunMode`. (user, 2026-11-22)

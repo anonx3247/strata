@@ -1,700 +1,659 @@
-//! `fix` for the functions `check` refuses because they only build a value from their parameters (SPEC.md 6.4): each call in the package becomes the literal the function's body is, and the function is taken out. It works on the text, by its tokens; the reprint that follows writes the canonical form. A call from another package, a call written `module.name(…)` and a use of the function as a value are left for `check` to name.
+//! `fix` for the functions `check` refuses because they only build a value from their parameters (SPEC.md 6.4). The package is elaborated with such functions let through; on its tree, each call of one becomes the literal its body is, and the function is taken out; the printer writes each module changed. A call from another package, a method, and a use of the function as a value are left for `check` to name.
 
-use syntax.program.{Report, Located, Unplaced}
 use std.fs.Files
-use syntax.token.{
-  Token,
-  Identifier,
-  Keyword,
-  Punctuation,
-  Newline,
-  CommentToken,
-  DocCommentToken,
+use syntax.tree.{
+  Module,
+  ModulePath,
+  Import,
+  WholeModule,
+  Names,
+  ImportedName,
+  ImportedDefinition,
+  ImportedModule,
+  Key,
+  Id,
+  Definition,
+  Function,
+  Expression,
+  Block,
+  Local,
+  Call,
+  Static,
+  Bound,
+  Construct,
+  RecordLiteral,
+  Tuple,
+  NodeKey,
+  NodeIndex,
 }
-use syntax.lex.lex
-use storage.files.SourceModule
+use syntax.walk.{Node, ExpressionNode, DefinitionNode, map_children, size}
+use syntax.number.{nodes, parameter_indices}
+use syntax.program.{Package, PackageModule}
+use storage.files.{SourcePackage, SourceModule}
 use package.current.package_texts
+use package.loading.written_package
+use elaborate.elaborate_package
+use print.print_module
+use print.settings.default_settings
 
-/// What `check` says of such a function, after its name.
-pub fn refusal() -> String {
-  "only builds a value from its parameters"
+/// A function taken out of a module, and the number of its calls written as its literal.
+pub type TakenOut = { pub file: String, pub name: String, pub calls: Int }
+
+impl Display for TakenOut {
+  /// `file: `name` is taken out, and N calls of it are written as its literal`.
+  fn text(self) -> String {
+    f"{self.file}: `{self.name}` is taken out, and {self.calls} calls of it are written as its literal"
+  }
 }
 
-/// A function to take out: its parameters in order, its body's text, the name its literal starts with, the module that name is defined in, what a caller writes before the name (`module.` where the bare name is taken), and the bytes of its definition in its module's text.
-type Constructor = {
-  name: String,
-  parameters: []String,
-  body: String,
-  built: String,
-  built_home: String,
-  prefix: String,
-  from: Int,
-  to: Int,
+/// A function to take out: its key, the literal its body is, the id of the parameter each binder of the literal is, by the binder's index, the parameters' ids in the order the literal holds them, and whether it has type parameters.
+type Builder = {
+  key: Key,
+  literal: Expression,
+  binders: Dict[Int, Int],
+  order: []Int,
+  generic: Bool,
 }
 
-/// A change of a text: the bytes from `from` to `to` become `text`.
-type Splice = { from: Int, to: Int, text: String }
+/// Where the calls of one round stood among a definition's nodes, and where the nodes of each argument went in the literal. Indices are from the start of the call.
+type Step = { start: Int, end: Int, moves: []Move, delta: Int }
 
-/// Rewrites the package's files for each function the messages refuse, and gives a line for each function taken out.
+/// The nodes of one argument: their first index in the call, their number, and their first index in the literal.
+type Move = { from: Int, count: Int, to: Int }
+
+/// A module with the calls of a function written as its literal, and the number of calls.
+type Rewritten = { module: Module, calls: Int }
+
+/// A definition with the calls written as the literal, the number of calls, and the steps of each round, in order.
+type RewrittenDefinition = {
+  definition: Definition,
+  calls: Int,
+  rounds: [][]Step,
+}
+
+/// Takes out each function of `functions` from the package in `folder`, writes its calls as its literal, and writes the modules changed.
 pub fn fix(
-  messages: []Report,
+  functions: []Key,
   folder: String,
   name: String?,
+  dependencies: []Package,
   cap disk: Files,
-) -> []String {
-  mut texts := package_texts(folder, name, cap disk) except { return [] }
-  mut lines: []String = []
-  for report in messages {
-    placed := match report {
-      Located { file, line, column, message } => (file, message),
-      Unplaced { message } => continue,
-    }
-    if !placed.1.contains(refusal()) {
-      continue
-    }
-    mut at_home := -1
-    for index in 0..texts.len() {
-      if texts[index].file == placed.0 {
-        at_home = index
-      }
-    }
-    if at_home < 0 {
-      continue
-    }
-    own := texts[at_home]
-    named := placed.1.split("`").get(1) or ""
-    tokens := lex(own.text) except continue
-    found := constructor_in(text: own.text, tokens, name: named) or continue
-    home := join(parts: own.path.path, separator: ".")
-    mut built_home := home
-    for import_ in imports(tokens) {
-      if import_.last == found.built
-        || import_.entries.any(
-          entry -> name_at(tokens, index: entry) == found.built,
-        ) {
-        built_home = import_.module
-      }
-    }
-    made := Constructor { ...found, built_home }
-    mut calls := 0
-    for index in 0..texts.len() {
-      module := texts[index]
-      if index == at_home {
-        changed := without_calls(text: module.text, made, own: true)
-        calls += changed.calls
-        mut texts[index] = SourceModule { ...module, text: changed.text }
-        ()
-      } else {
-        imported := without_import(text: module.text, made, home)
-        if imported.found {
-          changed := without_calls(
-            text: imported.text,
-            made: Constructor { ...made, prefix: imported.prefix },
-            own: false,
-          )
-          calls += changed.calls
-          mut texts[index] = SourceModule { ...module, text: changed.text }
-          ()
-        }
-      }
-    }
-    mut lines.push(
-      f"{own.file}: `{named}` is taken out, and {calls} calls of it are written as its literal",
+) -> []TakenOut ! String {
+  texts := package_texts(folder, name, cap disk)!
+  package_name := match texts.get(0) {
+    Some(first) => first.path.package,
+    None => return Ok([]),
+  }
+  written := written_package(
+    SourcePackage { name: package_name, modules: texts },
+  ) except reports {
+    return Err(
+      match reports.get(0) {
+        Some(report) => report.text(),
+        None => "the package cannot be read",
+      },
     )
   }
-  if lines.len() > 0 {
-    for module in texts {
-      match disk.write(path: module.file, text: module.text) {
-        Ok(_) => (),
-        Err(_) => mut lines.push(module.file + ": cannot be written"),
+  package := elaborate_package(
+    written,
+    dependencies,
+    refuse_builders: false,
+  ) except problems {
+    return Err(
+      match problems.get(0) {
+        Some(problem) => problem.message,
+        None => "the package cannot be elaborated",
+      },
+    )
+  }
+  mut modules := package.modules
+  mut taken: []TakenOut = []
+  mut changed: []ModulePath = []
+  for key in functions {
+    program := dependencies + [Package { name: package_name, modules }]
+    made := builder_in(modules, key) or continue
+    mut calls := 0
+    mut next: []PackageModule = []
+    for member in modules {
+      result := without_builder(member, made, program)
+      calls += result.calls
+      if result.module != member.module && !changed.contains(member.path) {
+        mut changed.push(member.path)
+      }
+      mut next.push(PackageModule { path: member.path, module: result.module })
+    }
+    mut name_ := "?"
+    for member in modules {
+      if member.path == key.module {
+        name_ = member.module.names.get(key.id) or "?"
       }
     }
+    modules = next
+    mut taken.push(
+      TakenOut { file: file_of(texts, path: key.module), name: name_, calls },
+    )
   }
-  lines
-}
-
-/// A text changed, and how many places changed.
-type Changed = { text: String, calls: Int }
-
-fn mark_at(tokens: []Token, index: Int) -> String {
-  match tokens.get(index) {
-    Some(token) => match token.kind {
-      Punctuation(text) => text,
-      _ => "",
-    },
-    None => "",
-  }
-}
-
-fn name_at(tokens: []Token, index: Int) -> String {
-  match tokens.get(index) {
-    Some(token) => match token.kind {
-      Identifier(text) => text,
-      _ => "",
-    },
-    None => "",
-  }
-}
-
-fn word_at(tokens: []Token, index: Int) -> String {
-  match tokens.get(index) {
-    Some(token) => match token.kind {
-      Keyword(text) => text,
-      _ => "",
-    },
-    None => "",
-  }
-}
-
-/// Whether the token at an index is a newline or a comment.
-fn blank_at(tokens: []Token, index: Int) -> Bool {
-  match tokens.get(index) {
-    Some(token) => match token.kind {
-      Newline => true,
-      CommentToken(_) => true,
-      DocCommentToken(_) => true,
-      _ => false,
-    },
-    None => false,
-  }
-}
-
-/// The first index from `index` on whose token is no newline or comment.
-fn after(tokens: []Token, index: Int) -> Int {
-  mut at := index
-  while blank_at(tokens, index: at) {
-    at += 1
-  }
-  at
-}
-
-/// The last index up to `index` whose token is no newline or comment.
-fn before(tokens: []Token, index: Int) -> Int {
-  mut at := index
-  while at >= 0 && blank_at(tokens, index: at) {
-    at -= 1
-  }
-  at
-}
-
-fn opens(_mark: String) -> Bool {
-  _mark == "(" || _mark == "[" || _mark == "{"
-}
-
-fn closes(_mark: String) -> Bool {
-  _mark == ")" || _mark == "]" || _mark == "}"
-}
-
-/// The index of the bracket that closes the one at `open`.
-fn closing(tokens: []Token, open: Int) -> Int {
-  mut depth := 0
-  mut at := open
-  while at < tokens.len() {
-    mark := mark_at(tokens, index: at)
-    if opens(mark) {
-      depth += 1
-    } else if closes(mark) {
-      depth -= 1
-      if depth == 0 {
-        return at
-      }
+  program := dependencies + [Package { name: package_name, modules }]
+  for member in modules {
+    if changed.contains(member.path) {
+      file := file_of(texts, path: member.path)
+      disk.write(
+        path: file,
+        text: print_module(
+          module: member,
+          program,
+          settings: default_settings(),
+        ),
+      ) except { return file + ": cannot be written" }
     }
-    at += 1
   }
-  tokens.len()
+  taken
 }
 
-/// The byte offset where the token at an index starts: the text's end past the last.
-fn start_of(text: String, tokens: []Token, index: Int) -> Int {
-  match tokens.get(index) {
-    Some(token) => token.position,
-    None => text.byte_len(),
+/// The file of a module among a package's texts.
+fn file_of(texts: []SourceModule, path: ModulePath) -> String {
+  for source in texts {
+    if source.path == path {
+      return source.file
+    }
   }
+  join(parts: path.path, separator: ".")
 }
 
-/// The function of that name written at a module's top level.
-fn constructor_in(text: String, tokens: []Token, name: String) -> Constructor? {
-  mut depth := 0
-  for at in 0..tokens.len() {
-    mark := mark_at(tokens, index: at)
-    if opens(mark) {
-      depth += 1
-    } else if closes(mark) {
-      depth -= 1
-    } else if depth == 0
-      && word_at(tokens, index: at) == "fn"
-      && name_at(tokens, index: at + 1) == name {
-      return constructor_at(text, tokens, name, at)
+/// The function at a key, when it is a top-level function whose body is a literal of its parameters.
+fn builder_in(modules: []PackageModule, key: Key) -> Builder? {
+  for member in modules {
+    if member.path == key.module {
+      for definition in member.module.definitions {
+        if definition.id == key.id {
+          return builder_of(key, definition)
+        }
+      }
     }
   }
   None
 }
 
-/// The function whose `fn` is the token at `at`.
-fn constructor_at(
-  text: String,
-  tokens: []Token,
-  name: String,
-  at: Int,
-) -> Constructor? {
-  mut open := at + 2
-  if mark_at(tokens, index: open) == "[" {
-    open = closing(tokens, open) + 1
-  }
-  if mark_at(tokens, index: open) != "(" {
-    return None
-  }
-  close := closing(tokens, open)
-  mut parameters: []String = []
-  mut naming := true
-  mut depth := 0
-  for index in open + 1..close {
-    mark := mark_at(tokens, index)
-    if opens(mark) {
-      depth += 1
-    } else if closes(mark) {
-      depth -= 1
-    } else if depth == 0 && mark == ":" {
-      naming = false
-    } else if depth == 0 && mark == "," {
-      naming = true
-    } else if naming && name_at(tokens, index) != "" {
-      mut parameters.push(name_at(tokens, index))
-    }
-  }
-  mut brace := close + 1
-  while brace < tokens.len() && mark_at(tokens, index: brace) != "{" {
-    brace += 1
-  }
-  mut end := closing(tokens, open: brace)
-  if mark_at(tokens, index: after(tokens, index: end + 1)) == "{" {
-    brace = after(tokens, index: end + 1)
-    end = closing(tokens, open: brace)
-  }
-  if end >= tokens.len() {
-    return None
-  }
-  mut first := at
-  mut back := at - 1
-  while back >= 0 {
-    if word_at(tokens, index: back) == "pub" {
-      first = back
-    } else if blank_at(tokens, index: back) {
-      match tokens[back].kind {
-        DocCommentToken(_) => {
-          first = back
-        },
-        Newline => (),
-        _ => break,
+fn builder_of(key: Key, definition: Definition) -> Builder? {
+  match definition.form {
+    Function { type_parameters, parameters, body, .. } => {
+      literal := body_value(body: body?)
+      indices := parameter_indices(nodes(definition))
+      mut binders: Dict[Int, Int] = Dict {}
+      for parameter in parameters {
+        id := parameter.id?
+        mut binders.insert(key: indices.get(id)?, value: id)
       }
-    } else {
-      break
-    }
-    back -= 1
-  }
-  mut next := end + 1
-  while next < tokens.len() && tokens[next].kind is Newline {
-    next += 1
-  }
-  Constructor {
-    name,
-    parameters,
-    body: text.slice(
-      from: start_of(text, tokens, index: brace + 1),
-      to: start_of(text, tokens, index: end),
-    ).trimmed(),
-    built: name_at(tokens, index: after(tokens, index: brace + 1)),
-    built_home: "",
-    prefix: "",
-    from: start_of(text, tokens, index: first),
-    to: start_of(text, tokens, index: next),
+      mut order: []Int = []
+      for part in parts(literal)? {
+        match part.form {
+          Local { binder } => mut order.push(binders.get(binder)?),
+          _ => return None,
+        }
+      }
+      Builder {
+        key,
+        literal,
+        binders,
+        order,
+        generic: type_parameters.len() > 0,
+      }
+    },
+    _ => None,
   }
 }
 
-/// A text with each call of the function written as its literal, and with the function taken out when the text is its own module's. A call inside another call's arguments is found on a later pass.
-fn without_calls(text: String, made: Constructor, own: Bool) -> Changed {
-  mut current := text
-  mut calls := 0
-  mut defined := own
-  mut pass := 0
-  while pass < 64 {
-    tokens := lex(current) except { return Changed { text: current, calls } }
-    place := if defined {
-      constructor_in(text: current, tokens, name: made.name)
+/// A block of one value is that value.
+fn body_value(body: Expression) -> Expression {
+  match body.form {
+    Block { statements, result } => if statements.len() == 0 {
+      result
+    } else {
+      body
+    },
+    _ => body,
+  }
+}
+
+/// The values a literal is built from, in the order of its nodes.
+fn parts(literal: Expression) -> ([]Expression)? {
+  match literal.form {
+    RecordLiteral { base, fields } => if base is None {
+      [field.value for field in fields]
     } else {
       None
-    }
-    mut splices := call_splices(text: current, tokens, made, skip: place)
-    calls += splices.len()
-    match place {
-      Some(found) => mut splices.push(
-        Splice { from: found.from, to: found.to, text: "" },
-      ),
-      None => (),
-    }
-    if splices.len() == 0 {
-      break
-    }
-    current = spliced(text: current, splices)
-    defined = false
-    pass += 1
+    },
+    Construct { value, .. } => match value.form {
+      RecordLiteral { base, fields } => if base is None {
+        [field.value for field in fields]
+      } else {
+        None
+      },
+      Tuple { elements } => elements,
+      _ => Some([value]),
+    },
+    _ => None,
   }
-  Changed { text: current, calls }
 }
 
-/// The calls of the function in a text that are inside no other call of it, each as the splice that writes its literal. The tokens of the definition `skip` are left alone.
-fn call_splices(
-  text: String,
-  tokens: []Token,
-  made: Constructor,
-  skip: Constructor?,
-) -> []Splice {
-  mut splices: []Splice = []
-  mut at := 0
-  while at < tokens.len() {
-    position := start_of(text, tokens, index: at)
-    inside := match skip {
-      Some(found) => position >= found.from && position < found.to,
-      None => false,
+/// A module with each call of the builder written as its literal, the builder taken out of its own module, its import taken out, and the type its literal names imported where a call was written.
+fn without_builder(
+  member: PackageModule,
+  made: Builder,
+  program: []Package,
+) -> Rewritten {
+  mut module := member.module
+  mut definitions: []Definition = []
+  mut calls := 0
+  for definition in member.module.definitions {
+    if member.path == made.key.module && definition.id == made.key.id {
+      continue
     }
-    previous := before(tokens, index: at - 1)
-    if !inside
-      && name_at(tokens, index: at) == made.name
-      && mark_at(tokens, index: at + 1) == "("
-      && word_at(tokens, index: previous) != "fn"
-      && mark_at(tokens, index: previous) != "." {
-      close := closing(tokens, open: at + 1)
-      match literal_of_call(text, tokens, made, open: at + 1, close) {
-        Some(written) => {
-          mut splices.push(
-            Splice {
-              from: position,
-              to: start_of(text, tokens, index: close) + 1,
-              text: written,
-            },
-          )
-          at = close
+    result := rewritten(definition, made)
+    calls += result.calls
+    for steps in result.rounds {
+      module = Module {
+        ...module,
+        local_names: moved_keys(
+          table: module.local_names,
+          definition: definition.id,
+          steps,
+        ),
+        docs: moved_keys(table: module.docs, definition: definition.id, steps),
+        comments: moved_keys(
+          table: module.comments,
+          definition: definition.id,
+          steps,
+        ),
+      }
+    }
+    mut definitions.push(result.definition)
+  }
+  module = Module {
+    ...module,
+    imports: without_import(imports: module.imports, key: made.key),
+    definitions,
+  }
+  if calls > 0 {
+    match made.literal.form {
+      Construct { named, .. } => {
+        module = with_name(
+          module,
+          path: member.path,
+          key: named,
+          name: name_in(program, key: named),
+        )
+      },
+      _ => (),
+    }
+  }
+  Rewritten { module, calls }
+}
+
+/// A definition with each call of the builder written as its literal: the innermost first, one call and those equal to it a round.
+fn rewritten(definition: Definition, made: Builder) -> RewrittenDefinition {
+  mut current := definition
+  mut calls := 0
+  mut rounds: [][]Step = []
+  mut left := node_count_bound(definition)
+  while left > 0 {
+    left -= 1
+    ordered := nodes(current)
+    call := innermost(ordered, made) or break
+    replacement := literal_of(made, call) or break
+    mut ends: []Int = []
+    for index in 0..ordered.len() {
+      if is_same(node: ordered[index], call) {
+        mut ends.push(index)
+      }
+    }
+    steps := steps_of(call, replacement, made, ends)
+    replaced := replaced_in(node: DefinitionNode(current), call, replacement)
+    current = match renumbered(node: replaced, steps) {
+      DefinitionNode(changed) => changed,
+      _ => break,
+    }
+    calls += ends.len()
+    mut rounds.push(steps)
+  }
+  RewrittenDefinition { definition: current, calls, rounds }
+}
+
+/// The most rounds a definition can need: one per node.
+fn node_count_bound(_definition: Definition) -> Int {
+  size(DefinitionNode(_definition))
+}
+
+/// The first call of the builder among a definition's nodes: none of its arguments holds another.
+fn innermost(ordered: []Node, made: Builder) -> Expression? {
+  for node in ordered {
+    match node {
+      ExpressionNode(expression) => if is_call_of(expression, key: made.key) {
+        return expression
+      },
+      _ => (),
+    }
+  }
+  None
+}
+
+fn is_call_of(expression: Expression, key: Key) -> Bool {
+  match expression.form {
+    Call { target, .. } => match target {
+      Static { definition, .. } => definition == key,
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+fn is_same(node: Node, call: Expression) -> Bool {
+  match node {
+    ExpressionNode(expression) => expression == call,
+    _ => false,
+  }
+}
+
+/// The literal a call is: the builder's literal with each parameter's argument in its place, typed as the call is. None when a parameter has no argument.
+fn literal_of(made: Builder, call: Expression) -> Expression? {
+  arguments := match call.form {
+    Call { arguments, .. } => arguments,
+    _ => return None,
+  }
+  mut given: Dict[Int, Expression] = Dict {}
+  for argument in arguments {
+    mut given.insert(key: argument.parameter.id, value: argument.value)
+  }
+  if made.order.any(id -> !given.contains(id)) {
+    return None
+  }
+  filled := match substituted(node: ExpressionNode(made.literal), made, given) {
+    ExpressionNode(expression) => expression,
+    _ => return None,
+  }
+  form := if made.generic {
+    match filled.form {
+      Construct { named, value } => Construct {
+        named,
+        value: Expression { type_: call.type_, form: value.form },
+      },
+      _ => filled.form,
+    }
+  } else {
+    filled.form
+  }
+  Expression { type_: call.type_, form }
+}
+
+/// A node of the literal with each of the builder's parameters replaced by its argument.
+fn substituted(
+  node: Node,
+  made: Builder,
+  given: Dict[Int, Expression],
+) -> Node {
+  match node {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => match made.binders.get(binder) {
+        Some(id) => match given.get(id) {
+          Some(value) => return ExpressionNode(value),
+          None => (),
         },
+        None => (),
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  map_children(node, change: child -> substituted(node: child, made, given))
+}
+
+/// A node with each expression equal to the call replaced by the literal.
+fn replaced_in(node: Node, call, replacement: Expression) -> Node {
+  if is_same(node, call) {
+    return ExpressionNode(replacement)
+  }
+  map_children(
+    node,
+    change: child -> replaced_in(node: child, call, replacement),
+  )
+}
+
+/// The steps of a round whose calls end at the indices `ends`, in order.
+fn steps_of(
+  call, replacement: Expression,
+  made: Builder,
+  ends: []Int,
+) -> []Step {
+  arguments := match call.form {
+    Call { arguments, .. } => arguments,
+    _ => [],
+  }
+  mut counts: Dict[Int, Int] = Dict {}
+  for argument in arguments {
+    mut counts.insert(
+      key: argument.parameter.id,
+      value: size(ExpressionNode(argument.value)),
+    )
+  }
+  mut moves: []Move = []
+  mut from := 0
+  for argument in arguments {
+    count := counts.get(argument.parameter.id) or 0
+    mut to := 0
+    for id in made.order {
+      if id == argument.parameter.id {
+        break
+      }
+      to += counts.get(id) or 0
+    }
+    mut moves.push(Move { from, count, to })
+    from += count
+  }
+  total := size(ExpressionNode(call))
+  delta := size(ExpressionNode(replacement)) - total
+  [Step { start: end - total + 1, end, moves, delta } for end in ends]
+}
+
+/// The index an old index of the definition has after a round, None for a node of a call that is no argument's.
+fn moved(index: Int, steps: []Step) -> Int? {
+  mut shift := 0
+  for step in steps {
+    if index < step.start {
+      return index + shift
+    }
+    if index <= step.end {
+      for shifted in step.moves {
+        offset := index - step.start - shifted.from
+        if offset >= 0 && offset < shifted.count {
+          return step.start + shift + shifted.to + offset
+        }
+      }
+      return None
+    }
+    shift += step.delta
+  }
+  index + shift
+}
+
+/// A node index within the range of node indices.
+fn node_index(_index: Int) -> NodeIndex {
+  if _index < 0 {
+    0
+  } else if _index >= 4294967296 {
+    4294967295
+  } else {
+    _index
+  }
+}
+
+/// A node with each binder index below it moved as a round's steps say.
+fn renumbered(node: Node, steps: []Step) -> Node {
+  changed := map_children(node, change: child -> renumbered(node: child, steps))
+  match changed {
+    ExpressionNode(expression) => match expression.form {
+      Local { binder } => ExpressionNode(
+        Expression {
+          type_: expression.type_,
+          form: Local {
+            binder: node_index(moved(index: binder, steps) or binder),
+          },
+        },
+      ),
+      Call { target, arguments } => match target {
+        Bound { type_parameter, method } => ExpressionNode(
+          Expression {
+            type_: expression.type_,
+            form: Call {
+              target: Bound {
+                type_parameter: node_index(
+                  moved(index: type_parameter, steps) or type_parameter,
+                ),
+                method,
+              },
+              arguments,
+            },
+          },
+        ),
+        _ => changed,
+      },
+      _ => changed,
+    },
+    _ => changed,
+  }
+}
+
+/// A table by node with the nodes of one definition moved as a round's steps say; an entry of a node taken out is dropped.
+fn moved_keys[T](
+  table: Dict[NodeKey, T],
+  definition: Id,
+  steps: []Step,
+) -> Dict[NodeKey, T] {
+  mut kept: Dict[NodeKey, T] = Dict {}
+  for key in table.keys() {
+    value := table.get(key) or continue
+    if key.definition != definition {
+      mut kept.insert(key, value)
+    } else {
+      match moved(index: key.node, steps) {
+        Some(index) => mut kept.insert(
+          key: NodeKey { definition, node: node_index(index) },
+          value,
+        ),
         None => (),
       }
     }
-    at += 1
   }
-  splices
+  kept
 }
 
-/// A text with its splices made; they are in order and don't overlap, but the definition's, which may come anywhere.
-fn spliced(text: String, splices: []Splice) -> String {
-  ordered := splices.sorted_by(
-    (left, right) -> left.from < right.from
-      || left.from == right.from && left.to < right.to,
-  )
-  mut out := ""
-  mut copied := 0
-  for splice in ordered {
-    if splice.from >= copied {
-      out += text.slice(from: copied, to: splice.from) + splice.text
-      copied = splice.to
+/// Imports without the name of the function at `key`; an import left with no name is dropped.
+fn without_import(imports: []Import, key: Key) -> []Import {
+  mut kept: []Import = []
+  for imported in imports {
+    match imported {
+      Names { module, names } => {
+        mut left: []ImportedName = []
+        for entry in names {
+          match entry {
+            ImportedDefinition { key: listed, .. } => if listed != key {
+              mut left.push(entry)
+            },
+            ImportedModule { .. } => mut left.push(entry),
+          }
+        }
+        if left.len() > 0 {
+          mut kept.push(Names { module, names: left })
+        }
+      },
+      WholeModule { .. } => mut kept.push(imported),
     }
   }
-  out + text.slice(from: copied, to: text.byte_len())
+  kept
 }
 
-/// The literal a call is: the function's body with each parameter's argument in its place. None when an argument can't be given its parameter.
-fn literal_of_call(
-  text: String,
-  tokens: []Token,
-  made: Constructor,
-  open, close: Int,
-) -> String? {
-  mut given: Dict[String, String] = Dict {}
-  mut start := open + 1
-  mut depth := 0
-  for at in open + 1..close + 1 {
-    mark := mark_at(tokens, index: at)
-    if at == close || depth == 0 && mark == "," {
-      if after(tokens, index: start) < at
-        && !take_argument(text, tokens, made, from: start, to: at, mut given) {
-        return None
+/// The name of a key, from its module's names.
+fn name_in(program: []Package, key: Key) -> String {
+  for package in program {
+    for member in package.modules {
+      if member.path == key.module {
+        return member.module.names.get(key.id) or ""
       }
-      start = at + 1
-    } else if opens(mark) {
-      depth += 1
-    } else if closes(mark) {
-      depth -= 1
     }
   }
-  if made.parameters.any(parameter -> !given.contains(parameter)) {
-    return None
-  }
-  filled(made, given)
+  ""
 }
 
-/// Gives an argument, the tokens from `from` up to `to`, to its parameter: the one it names, the one a lone name is the name of, or the next one passed without a name. False when there is none.
-fn take_argument(
-  text: String,
-  tokens: []Token,
-  made: Constructor,
-  from, to: Int,
-  mut given: Dict[String, String],
-) -> Bool {
-  first := after(tokens, index: from)
-  second := after(tokens, index: first + 1)
-  label := name_at(tokens, index: first)
-  if label != "" && second < to && mark_at(tokens, index: second) == ":" {
-    if !made.parameters.contains(label) {
-      return false
-    }
-    mut given.insert(
-      key: label,
-      value: text.slice(
-        from: start_of(text, tokens, index: second + 1),
-        to: start_of(text, tokens, index: to),
-      ).trimmed(),
-    )
+/// Whether a module can write a key: its own, core's, imported by name, or of a module it imports.
+fn names_key(module: Module, path: ModulePath, key: Key) -> Bool {
+  if key.module == path || key.module.package == "core" {
     return true
   }
-  value := text.slice(
-    from: start_of(text, tokens, index: first),
-    to: start_of(text, tokens, index: to),
-  ).trimmed()
-  if label != ""
-    && second >= to
-    && !label.starts_with("_")
-    && made.parameters.contains(label)
-    && !given.contains(label) {
-    mut given.insert(key: label, value)
-    return true
-  }
-  for parameter in made.parameters {
-    if parameter.starts_with("_") && !given.contains(parameter) {
-      mut given.insert(key: parameter, value)
-      return true
+  for imported in module.imports {
+    match imported {
+      WholeModule { module: whole, .. } => if whole == key.module {
+        return true
+      },
+      Names { module: from, names } => {
+        for entry in names {
+          match entry {
+            ImportedDefinition { key: listed, .. } => if listed == key {
+              return true
+            },
+            ImportedModule { name, .. } => if key.module.package == from.package
+              && key.module.path == from.path + [name] {
+              return true
+            },
+          }
+        }
+      },
     }
   }
   false
 }
 
-/// The function's body with each parameter's argument written where the parameter is, in parentheses: a field given by the parameter's name alone becomes `name: argument`.
-fn filled(made: Constructor, given: Dict[String, String]) -> String? {
-  tokens := lex(made.body) except { return None }
-  mut out := ""
-  mut copied := 0
-  mut brackets: []String = []
-  for index in 0..tokens.len() {
-    mark := mark_at(tokens, index)
-    if opens(mark) {
-      mut brackets.push(mark)
-    } else if closes(mark) {
-      _ := mut brackets.pop()
-    }
-    parameter := name_at(tokens, index)
-    match given.get(parameter) {
-      Some(value) => {
-        previous := mark_at(tokens, index: before(tokens, index: index - 1))
-        next := mark_at(tokens, index: after(tokens, index: index + 1))
-        field_starts := brackets.last() == Some("{")
-          && (previous == "{" || previous == ",")
-        if field_starts && next == ":" {
-          continue
-        }
-        position := start_of(text: made.body, tokens, index)
-        out += made.body.slice(from: copied, to: position)
-        if field_starts && (next == "," || next == "}") && value != parameter {
-          out += parameter + ": " + value
-        } else {
-          out += value
-        }
-        copied = position + parameter.byte_len()
-      },
-      None => (),
+/// A module that can write the key: it imports the key by name, or its module whole where the module has a name of its own spelled the same.
+fn with_name(
+  module: Module,
+  path: ModulePath,
+  key: Key,
+  name: String,
+) -> Module {
+  if names_key(module, path, key) {
+    return module
+  }
+  taken := module.names.keys().any(id -> (module.names.get(id) or "") == name)
+  if taken {
+    return Module {
+      ...module,
+      imports: module.imports
+        + [WholeModule { module: key.module, alias: None }],
     }
   }
-  "("
-    + made.prefix
-    + out
-    + made.body.slice(from: copied, to: made.body.byte_len())
-    + ")"
-}
-
-/// A `use` line: the module it names, the one name it brings in when written `use module.Name` (a whole module's import reads the same way, its last word as the name), the token indices of the names in its braces, and the token indices of its `use` and of what follows it.
-type Import = {
-  module: String,
-  last: String,
-  entries: []Int,
-  open: Int,
-  first: Int,
-  end: Int,
-}
-
-/// The `use` lines of a text.
-fn imports(tokens: []Token) -> []Import {
-  mut found: []Import = []
-  for at in 0..tokens.len() {
-    if word_at(tokens, index: at) != "use" {
-      continue
-    }
-    mut path: []String = []
-    mut index := at + 1
-    while name_at(tokens, index) != ""
-      && mark_at(tokens, index: index + 1) == "." {
-      mut path.push(name_at(tokens, index))
-      index += 2
-    }
-    if mark_at(tokens, index) == "{" {
-      close := closing(tokens, open: index)
-      mut entries: []Int = []
-      for entry in index + 1..close {
-        if name_at(tokens, index: entry) != "" {
-          mut entries.push(entry)
-        }
-      }
-      mut found.push(
-        Import {
-          module: join(parts: path, separator: "."),
-          last: "",
-          entries,
-          open: index,
-          first: at,
-          end: close + 1,
-        },
-      )
-    } else {
-      mut found.push(
-        Import {
-          module: join(parts: path, separator: "."),
-          last: name_at(tokens, index),
-          entries: [],
-          open: -1,
-          first: at,
-          end: index + 1,
-        },
-      )
-    }
-  }
-  found
-}
-
-/// The whole path a `use` line without braces names.
-fn whole(_import: Import) -> String {
-  if _import.module == "" {
-    _import.last
-  } else {
-    _import.module + "." + _import.last
-  }
-}
-
-/// A text, whether it imported the function, and what it writes before the built name.
-type Imported = { text: String, found: Bool, prefix: String }
-
-/// A text without its import of the function from its module `home`, able to write what the function built: by the bare name where the text has it from the same module or can import it, else as `module.Name`, the module imported whole.
-fn without_import(text: String, made: Constructor, home: String) -> Imported {
-  tokens := lex(text) except {
-    return Imported { text, found: false, prefix: "" }
-  }
-  all := imports(tokens)
-  mut splices: []Splice = []
-  mut at := -1
-  for import_ in all {
-    if import_.last != "" && whole(import_) == home + "." + made.name {
-      at = start_of(text, tokens, index: import_.first)
-      mut splices.push(
-        Splice {
-          from: at,
-          to: start_of(text, tokens, index: import_.end),
-          text: "",
-        },
-      )
-    }
-    if import_.module != home {
-      continue
-    }
-    for entry in import_.entries {
-      if name_at(tokens, index: entry) != made.name {
-        continue
-      }
-      at = start_of(text, tokens, index: import_.first)
-      position := start_of(text, tokens, index: entry)
-      if import_.entries.len() == 1 {
-        mut splices.push(
-          Splice {
-            from: at,
-            to: start_of(text, tokens, index: import_.end),
-            text: "",
-          },
-        )
-      } else if mark_at(tokens, index: entry + 1) == "," {
-        mut splices.push(
-          Splice {
-            from: position,
-            to: start_of(text, tokens, index: after(tokens, index: entry + 2)),
-            text: "",
+  mut imports: []Import = []
+  mut added := false
+  for imported in module.imports {
+    match imported {
+      Names { module: from, names } => if from == key.module && !added {
+        added = true
+        mut imports.push(
+          Names {
+            module: from,
+            names: names + [ImportedDefinition { key, alias: None }],
           },
         )
       } else {
-        mut splices.push(
-          Splice {
-            from: start_of(
-              text,
-              tokens,
-              index: before(tokens, index: entry - 1),
-            ),
-            to: position + made.name.byte_len(),
-            text: "",
-          },
-        )
-      }
+        mut imports.push(imported)
+      },
+      WholeModule { .. } => mut imports.push(imported),
     }
   }
-  if at < 0 {
-    return Imported { text, found: false, prefix: "" }
-  }
-  mut has := false
-  mut list := -1
-  mut has_module := false
-  for import_ in all {
-    if import_.last != "" && whole(import_) == made.built_home {
-      has_module = true
-    }
-    if import_.module != made.built_home {
-      continue
-    }
-    if import_.last == made.built
-      || import_.entries.any(
-        entry -> name_at(tokens, index: entry) == made.built,
-      ) {
-      has = true
-    }
-    if import_.open >= 0 && import_.entries.len() > 1 {
-      list = import_.open
-    }
-  }
-  mut prefix := ""
-  if !has {
-    taken := (0..tokens.len()).any(
-      index -> name_at(tokens, index) == made.built,
+  if !added {
+    mut imports.push(
+      Names {
+        module: key.module,
+        names: [ImportedDefinition { key, alias: None }],
+      },
     )
-    if taken {
-      prefix = made.built_home + "."
-      if !has_module {
-        mut splices.push(
-          Splice { from: at, to: at, text: "use " + made.built_home + "\n" },
-        )
-      }
-    } else if list >= 0 {
-      inside := start_of(text, tokens, index: list) + 1
-      mut splices.push(
-        Splice { from: inside, to: inside, text: made.built + ", " },
-      )
-    } else {
-      mut splices.push(
-        Splice {
-          from: at,
-          to: at,
-          text: "use " + made.built_home + ".{" + made.built + "}\n",
-        },
-      )
-    }
   }
-  Imported { text: spliced(text, splices), found: true, prefix }
+  Module { ...module, imports }
 }
