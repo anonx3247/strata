@@ -2026,7 +2026,7 @@ Every condition the program states or the language implies (section 8 lists them
 - a `requires`, at the call, after the arguments are evaluated;
 - an `ensures`, when the function returns, with each `old e` evaluated when the function was entered;
 - a refinement, where a value is given the refined type: a call's argument, a return, a binding, a field, a conversion;
-- an `assert`, where it is written; an unproven loop `invariant`, before the first pass and after each pass (once `verify` has proven it, it is never checked);
+- an `assert`, where it is written; an unproven loop `invariant`, only in a build with `--check-invariants`, before the first pass and after each pass (by default an invariant serves the proofs of `ensures`, laws and termination, and never runs; once `verify` has proven it, it is never checked);
 - an implicit check (overflow, division by zero, range, a float's finiteness), at the operation.
 
 `assumed` contracts are never checked: they are trusted, and `verify` tests them (section 8).
@@ -3377,7 +3377,7 @@ A rewrite is offered only when expanding the generic or compile-time code gives 
 
 ### 14.5 Building and running
 
-**`build`** compiles the program to an executable, through LLVM. It runs the static rung and the kernel on what changed, which are fast, and leaves out every check they or a cached `verify` proved; every other check stays in the program, run while it runs. Z3 runs only under `verify` and `build --release` (section 8). Goal (user, 2026-12-06): the compiler built cold without Z3 in under 1 s at the least, 100 ms as the target, 10 ms ideally. `--release` adds Z3, link-time optimisation and dead stripping; `--certify` writes the certificate beside it (section 8.8).
+**`build`** compiles the program to an executable, through LLVM. It runs the static rung and the kernel on what changed, which are fast, and leaves out every check they or a cached `verify` proved; every other check stays in the program, run while it runs, but a loop's `invariant`: by default it serves the proofs only, and `--check-invariants` (for development builds) checks each one not proven at run time (user, 2026-12-07). Z3 runs only under `verify` and `build --release` (section 8). Goal (user, 2026-12-06): the compiler built cold without Z3 in under 1 s at the least, 100 ms as the target, 10 ms ideally. `--release` adds Z3, link-time optimisation and dead stripping; `--certify` writes the certificate beside it (section 8.8).
 
 **Optimisations are suggested, not applied** (user, 2026-12-07). The compiler turns the code written into machine code and leaves its algorithm as written, so the binary shipped is the code read.
 - Always on, in `build` and `--release`: locals in registers (`mem2reg`, SROA), instruction selection, register allocation and scheduling, one peephole pass, inlining of tiny and compiler-made functions (`Dup`, `Drop`, wrappers) under a size limit, non-`mut` values marked constant, and no code at all for a proven check. There are no `-O` levels.
