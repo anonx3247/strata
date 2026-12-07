@@ -23,7 +23,7 @@ fn both(_items: List[Document]) -> List[Document] {
 }
 
 fn bind(mut xs: List[Option[Int]], index, bound: Int) {
-  mut xs[index] = Some(bound)
+  xs[index] = Some(bound)
   ()
 }
 
@@ -57,8 +57,8 @@ fn mixed(_word: Int) -> Int {
 }
 
 fn mark(mut store: Store, id: Int) {
-  mut store.marks[id] = true
-  mut store.ids["a"] = id
+  store.marks[id] = true
+  store.ids["a"] = id
   ()
 }
 

@@ -216,7 +216,7 @@ use elaborate.world.{
   TypeEntry,
   MemberEntry,
   FunctionEntry,
-  TraitEntry,
+  ContractEntry,
   ConstantEntry,
   TestEntry,
   LawEntry,
@@ -232,7 +232,7 @@ use elaborate.world.{
   ParameterInfo,
   FunctionInfo,
   FreeFunction,
-  TraitMethod,
+  ContractMethod,
   ImplMethod,
   ImplInfo,
   substitute,
@@ -324,9 +324,9 @@ type MethodChoice = {
   solver: Solver,
 }
 
-/// A trait a type is known to implement, with its type arguments after
-/// `Self`: one a bound names, or one above such a trait.
-type BoundTrait = { trait_: Key, arguments: []Type }
+/// A contract a type is known to implement, with its type arguments after
+/// `Self`: one a bound names, or one above such a contract.
+type BoundContract = { contract_: Key, arguments: []Type }
 
 /// An impl chosen for an operator, a conversion or `Display.text`: the method
 /// that runs, its parameters' keys, its result's type, and the solver after
@@ -389,7 +389,7 @@ pub fn finish_types(mut _state: State) -> []Type {
       depth: 0,
     ) {
       wanted := match obligation.bound {
-        world.TraitBound { trait_: implemented, .. } => _state.world.names.get(
+        world.ContractBound { contract_: implemented, .. } => _state.world.names.get(
           implemented,
         ) or "?",
         world.RecordBound { type_: declared } => show(state: _state, declared),
@@ -403,8 +403,8 @@ pub fn finish_types(mut _state: State) -> []Type {
       )
     }
   }
-  mut _state.obligations = []
-  mut _state.literals = []
+  _state.obligations = []
+  _state.literals = []
   mut place := 0
   for deferred in _state.deferred {
     if place >= _state.targets.len() {
@@ -433,7 +433,7 @@ pub fn finish_types(mut _state: State) -> []Type {
             )
           }
         } else if choices.len() == 0
-          && deferred.method.trait_ == _state.core.equal.trait_ {
+          && deferred.method.contract_ == _state.core.equal.contract_ {
           found = Some(
             SettledTarget {
               definition: deferred.method.method,
@@ -444,7 +444,7 @@ pub fn finish_types(mut _state: State) -> []Type {
             },
           )
         } else {
-          message_3 := f"no one impl of `{_state.world.names.get(deferred.method.trait_) or "?"}` takes `{show(state: _state, declared: operand)}`"
+          message_3 := f"no one impl of `{_state.world.names.get(deferred.method.contract_) or "?"}` takes `{show(state: _state, declared: operand)}`"
           report(
             state: mut _state,
             position: deferred.position,
@@ -473,7 +473,7 @@ pub fn finish_types(mut _state: State) -> []Type {
     mut slots.push(found)
     index += 1
   }
-  mut _state.slots_checked = slots.len()
+  _state.slots_checked = slots.len()
   slots
 }
 
@@ -529,7 +529,7 @@ fn unify(mut state: State, left, right: Type) -> Bool {
     left,
     right,
   ) {
-    mut state.solver = trial
+    state.solver = trial
     true
   } else {
     false
@@ -591,7 +591,7 @@ fn literal_text(value: LiteralNumber, negative: Bool) -> String {
 
 /// Whether a type meets a bound, as far as is known: a type parameter by its
 /// own bounds, a type by an impl, and every type but a function for the
-/// traits with a structural impl. A type not found yet is taken to meet it.
+/// contracts with a structural impl. A type not found yet is taken to meet it.
 fn meets(
   state: State,
   solver: Solver,
@@ -617,29 +617,29 @@ fn meets(
         expected: wanted,
       )
     },
-    world.TraitBound { trait_: implemented, .. } => match subject {
+    world.ContractBound { contract_: implemented, .. } => match subject {
       TypeVariable { .. } => true,
-      TypeGeneric { index } => bound_traits(state, index).any(
-        through -> through.trait_ == implemented,
+      TypeGeneric { index } => bound_contracts(state, index).any(
+        through -> through.contract_ == implemented,
       ),
       TypeFunction { .. } => false,
       _ => {
-        if implemented == state.core.display_text.trait_
-          || implemented == state.core.debug_text.trait_ {
+        if implemented == state.core.display_text.contract_
+          || implemented == state.core.debug_text.contract_ {
           return true
         }
-        if (implemented == state.core.equal.trait_
-          || implemented == state.core.hash.trait_)
+        if (implemented == state.core.equal.contract_
+          || implemented == state.core.hash.contract_)
           && !holds_function(state, solver, declared: subject, seen: []) {
           return true
         }
         match subject {
-          TypeNamed { key, arguments } => if trait_chain(
+          TypeNamed { key, arguments } => if contract_chain(
             state,
             start: key,
             subject,
             arguments,
-          ).any(above -> above.trait_ == implemented) {
+          ).any(above -> above.contract_ == implemented) {
             return true
           },
           _ => (),
@@ -729,32 +729,32 @@ fn fits(mut state: State, actual, expected: Type) -> Bool {
     actual,
     expected,
   ) {
-    mut state.solver = trial
+    state.solver = trial
     true
   } else {
     if trial.cyclic {
-      mut state.solver.cyclic = true
+      state.solver.cyclic = true
     }
     false
   }
 }
 
-/// The traits the type parameter at `index` is known to implement: those its
+/// The contracts the type parameter at `index` is known to implement: those its
 /// bounds name, and those above them.
-fn bound_traits(state: State, index: Int) -> []BoundTrait {
-  mut found: []BoundTrait = []
+fn bound_contracts(state: State, index: Int) -> []BoundContract {
+  mut found: []BoundContract = []
   match state.generics.get(index) {
     Some(generic) => {
       for bound in generic.bounds {
         match bound {
-          world.TraitBound { trait_: implemented, arguments } => {
-            for above in trait_chain(
+          world.ContractBound { contract_: implemented, arguments } => {
+            for above in contract_chain(
               state,
               start: implemented,
               subject: TypeGeneric { index },
               arguments,
             ) {
-              if !found.any(earlier -> earlier.trait_ == above.trait_) {
+              if !found.any(earlier -> earlier.contract_ == above.contract_) {
                 mut found.push(above)
               }
             }
@@ -769,27 +769,27 @@ fn bound_traits(state: State, index: Int) -> []BoundTrait {
   found
 }
 
-/// A trait and the traits above it, the trait first, each with the type
-/// arguments `subject` implements it with: `arguments` for the trait itself,
-/// and for a trait above another those the lower trait writes for it.
-fn trait_chain(
+/// A contract and the contracts above it, the contract first, each with the type
+/// arguments `subject` implements it with: `arguments` for the contract itself,
+/// and for a contract above another those the lower contract writes for it.
+fn contract_chain(
   state: State,
   start: Key,
   subject: Type,
   arguments: []Type,
-) -> []BoundTrait {
-  mut chain := [BoundTrait { trait_: start, arguments }]
+) -> []BoundContract {
+  mut chain := [BoundContract { contract_: start, arguments }]
   mut place := 0
   while place < chain.len() {
     match chain.get(place) {
-      Some(current) => match state.world.traits.get(current.trait_) {
+      Some(current) => match state.world.contracts.get(current.contract_) {
         Some(info) => {
           own := [subject] + current.arguments
-          for parent in info.supertraits {
-            if !chain.any(earlier -> earlier.trait_ == parent.trait_) {
+          for parent in info.supercontracts {
+            if !chain.any(earlier -> earlier.contract_ == parent.contract_) {
               mut chain.push(
-                BoundTrait {
-                  trait_: parent.trait_,
+                BoundContract {
+                  contract_: parent.contract_,
                   arguments: [substitute(
                     declared: written,
                     arguments: own,
@@ -874,7 +874,7 @@ fn bounds_met(
   true
 }
 
-/// The impls of a trait of core whose target is `target` and whose method
+/// The impls of a contract of core whose target is `target` and whose method
 /// takes the operands.
 fn impls_taking(
   state: State,
@@ -887,7 +887,7 @@ fn impls_taking(
     Some(info) => info.name,
     None => return found,
   }
-  for place in state.world.impls_of.get(method.trait_) or [] {
+  for place in state.world.impls_of.get(method.contract_) or [] {
     match state.world.impls.get(place) {
       Some(implementation) => match method_named(
         methods: implementation.methods,
@@ -1410,7 +1410,7 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
       None => refuse(
         mut state,
         position,
-        message: "`Self` is written only in a trait or an impl",
+        message: "`Self` is written only in a contract or an impl",
       ),
     },
     WrittenTupleType { elements } => {
@@ -1608,12 +1608,12 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         return typed
       }
       saved := state.it_type
-      mut state.it_type = Some(typed.type_)
+      state.it_type = Some(typed.type_)
       mark := state.locals.len()
       expected := boolean(state)
       condition := check(mut state, written: predicate, expected)
       leave_scope(mut state, count: mark)
-      mut state.it_type = saved
+      state.it_type = saved
       source := make(
         mut state,
         position,
@@ -1660,7 +1660,7 @@ fn named_type(
   match entry.kind {
     TypeEntry => (),
     MemberEntry => (),
-    TraitEntry => match trait_value_problem(state, key: entry.key) {
+    ContractEntry => match contract_value_problem(state, key: entry.key) {
       Some(reason) => report(mut state, position, message: reason),
       None => (),
     },
@@ -1673,11 +1673,11 @@ fn named_type(
       return failed(mut state, position)
     },
   }
-  wanted := match state.world.traits.get(entry.key) {
-    Some(trait_info) => if items.len() == 0 {
+  wanted := match state.world.contracts.get(entry.key) {
+    Some(contract_info) => if items.len() == 0 {
       0
     } else {
-      trait_info.generics - 1
+      contract_info.generics - 1
     },
     None => generics_of(state, key: entry.key),
   }
@@ -1755,11 +1755,11 @@ fn named_type(
   }
 }
 
-/// Why a trait can't be used as a type: one of its methods has type
+/// Why a contract can't be used as a type: one of its methods has type
 /// parameters of its own, or mentions `Self` other than as its receiver
 /// (SPEC.md 6.6). None when it can.
-fn trait_value_problem(state: State, key: Key) -> String? {
-  info := state.world.traits.get(key)?
+fn contract_value_problem(state: State, key: Key) -> String? {
+  info := state.world.contracts.get(key)?
   for method in info.methods {
     match state.world.functions.get(method.key) {
       Some(method_info) => {
@@ -1853,10 +1853,10 @@ pub fn infer(
 pub fn annotation_type(mut state: State, written: WrittenExpression) -> Type {
   saved_node := state.next_node
   saved_scratch := state.scratch
-  mut state.scratch = true
+  state.scratch = true
   typed := type_node(mut state, written)
-  mut state.scratch = saved_scratch
-  mut state.next_node = saved_node
+  state.scratch = saved_scratch
+  state.next_node = saved_node
   typed.type_
 }
 
@@ -2160,7 +2160,7 @@ fn infer_form(
       match rest_of_errors(written) {
         Some(rewritten) => {
           mut trial := state
-          mut trial.uncovered = []
+          trial.uncovered = []
           _ := matching(
             state: mut trial,
             position,
@@ -2349,12 +2349,12 @@ fn infer_form(
       }
       typed := type_node(mut state, written: mocked)
       mock_has_zeros(mut state, position, declared: typed.type_)
-      is_trait := match top(state, declared: typed.type_) {
-        TypeNamed { key, .. } => state.world.traits.contains(key),
+      is_contract := match top(state, declared: typed.type_) {
+        TypeNamed { key, .. } => state.world.contracts.contains(key),
         _ => false,
       }
-      if !is_trait && !is_never(state, declared: typed.type_) {
-        message_2 := f"`mock` makes a value of a trait, and `{show(state, declared: typed.type_)}` is none"
+      if !is_contract && !is_never(state, declared: typed.type_) {
+        message_2 := f"`mock` makes a value of a contract, and `{show(state, declared: typed.type_)}` is none"
         report(mut state, position, message: message_2)
       }
       Typed {
@@ -2595,10 +2595,10 @@ fn global_value(
       position,
       message: "this names a type where a value is expected (types as values are not built yet)",
     ),
-    TraitEntry => refuse(
+    ContractEntry => refuse(
       mut state,
       position,
-      message: "this names a trait where a value is expected",
+      message: "this names a contract where a value is expected",
     ),
     TestEntry => refuse(mut state, position, message: "a test is not a value"),
     LawEntry => match state.world.functions.get(key) {
@@ -2688,7 +2688,8 @@ fn member_value(
       name: base_name,
     ) is Some(_)) {
       match find_global(mut state, name: base_name) {
-        Some(entry) => if entry.kind == TypeEntry || entry.kind == TraitEntry {
+        Some(entry) => if entry.kind == TypeEntry
+          || entry.kind == ContractEntry {
           match bound_law(state, name, only: entry.key) {
             Some(stated) => return law_value(mut state, position, stated),
             None => (),
@@ -2717,7 +2718,7 @@ fn member_value(
           _ => false,
         }
         if binding.capability && is_record {
-          mut state.used_capabilities = used_before
+          state.used_capabilities = used_before
           mut state.used_fields.push(f"{binding.binder}.{name}")
         }
       },
@@ -2752,7 +2753,7 @@ fn field_access(
               world.RecordBound { type_: declared } => {
                 bounded = declared
               },
-              world.TraitBound { .. } => (),
+              world.ContractBound { .. } => (),
               world.MemberBound { .. } => (),
             }
           }
@@ -2851,7 +2852,7 @@ fn field_access(
     },
     None => (),
   }
-  if state.in_contract {
+  if state.in_clause {
     match ghost_of(mut state, declared: subject.type_, name) {
       Some(model) => return Typed {
         expression: make(
@@ -2891,7 +2892,7 @@ fn distinct_underlying(state: State, wanted: Type) -> Underlying? {
   }
 }
 
-/// The ghost state named `name` of a trait a type is known to implement, its
+/// The ghost state named `name` of a contract a type is known to implement, its
 /// type as that type has it.
 fn ghost_of(
   mut state: State,
@@ -2902,34 +2903,37 @@ fn ghost_of(
   mut candidates: []Key = []
   match subject {
     TypeGeneric { index } => {
-      for through in bound_traits(state, index) {
-        mut candidates.push(through.trait_)
+      for through in bound_contracts(state, index) {
+        mut candidates.push(through.contract_)
       }
     },
     _ => {
-      for trait_info in state.world.traits.values() {
-        if trait_info.models.any(model -> model.name == name)
+      for contract_info in state.world.contracts.values() {
+        if contract_info.models.any(model -> model.name == name)
           && meets(
             state,
             solver: state.solver,
             declared: subject,
-            bound: world.TraitBound { trait_: trait_info.key, arguments: [] },
+            bound: world.ContractBound {
+              contract_: contract_info.key,
+              arguments: [],
+            },
             depth: 0,
           ) {
-          mut candidates.push(trait_info.key)
+          mut candidates.push(contract_info.key)
         }
       }
     },
   }
-  for trait_key in candidates {
-    match state.world.traits.get(trait_key) {
-      Some(trait_info) => {
-        for model in trait_info.models {
+  for contract_key in candidates {
+    match state.world.contracts.get(contract_key) {
+      Some(contract_info) => {
+        for model in contract_info.models {
           if model.name == name {
             mut arguments := [subject]
             for extra in fresh_types(
               mut state,
-              count: trait_info.generics - 1,
+              count: contract_info.generics - 1,
             ) {
               mut arguments.push(extra)
             }
@@ -3126,7 +3130,7 @@ fn apply(
           None => return refuse(
             mut state,
             position,
-            message: "`Self` is written only in a trait or an impl",
+            message: "`Self` is written only in a contract or an impl",
           ),
         },
         WrittenName { name: base_name } => if !(find_local(
@@ -3149,7 +3153,7 @@ fn apply(
           }
           match find_global(mut state, name: base_name) {
             Some(entry) => {
-              if entry.kind == TraitEntry {
+              if entry.kind == ContractEntry {
                 match bound_law(state, name, only: entry.key) {
                   Some(stated) => return apply_entry(
                     mut state,
@@ -3407,13 +3411,13 @@ fn call_function(
             },
             None => (),
           }
-          mut state.argument_lambda = argument.value.form is WrittenLambda { .. }
+          state.argument_lambda = argument.value.form is WrittenLambda { .. }
           checked := check(
             mut state,
             written: argument.value,
             expected: declared,
           )
-          mut state.argument_lambda = false
+          state.argument_lambda = false
           if argument.mark == MarkedMove {
             moved(mut state, position: argument.position, value: argument.value)
           }
@@ -3651,7 +3655,7 @@ pub fn coerce(
     message := f"`{show(state, declared: expected)}` is expected and several of its members accept `{show(state, declared: typed.type_)}`: write the constructor"
     report(mut state, position, message)
   } else if state.solver.cyclic {
-    mut state.solver.cyclic = false
+    state.solver.cyclic = false
     message_2 := f"`{show(state, declared: expected)}` is expected, found `{show(state, declared: typed.type_)}`: a type would contain itself"
     report(mut state, position, message: message_2)
   } else {
@@ -3700,10 +3704,10 @@ fn wrapping_members(state: State, wanted: Type) -> []Wrapping {
   found
 }
 
-/// Whether a type is a capability's (SPEC.md 6.9): a trait under core's
+/// Whether a type is a capability's (SPEC.md 6.9): a contract under core's
 /// `Capability`, a type that implements one, an `Option` or a `Result` of
 /// one, a structural record holding nothing but capabilities, or a type
-/// parameter bounded by such a trait.
+/// parameter bounded by such a contract.
 pub fn is_capability(state: State, declared: Type) -> Bool {
   match top(state, declared) {
     TypeNamed { key, arguments } => {
@@ -3716,7 +3720,7 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
         return true
       }
       for implementation in state.world.impls {
-        match implementation.trait_ {
+        match implementation.contract_ {
           Some(implemented) => if under_capability(state, key: implemented) {
             match implementation.target {
               TypeNamed { key: target_key, .. } => if target_key == key {
@@ -3732,14 +3736,14 @@ pub fn is_capability(state: State, declared: Type) -> Bool {
     },
     TypeRecord { fields, .. } => fields.len() > 0
       && fields.all(field -> is_capability(state, declared: field.type_)),
-    TypeGeneric { index } => bound_traits(state, index).any(
-      bound -> under_capability(state, key: bound.trait_),
+    TypeGeneric { index } => bound_contracts(state, index).any(
+      bound -> under_capability(state, key: bound.contract_),
     ),
     _ => false,
   }
 }
 
-/// Whether a trait is core's `Capability` or under it.
+/// Whether a contract is core's `Capability` or under it.
 pub fn under_capability(state: State, key: Key) -> Bool {
   mut above := [key]
   mut place := 0
@@ -3748,11 +3752,11 @@ pub fn under_capability(state: State, key: Key) -> Bool {
     if current == state.core.capability {
       return true
     }
-    match state.world.traits.get(current) {
+    match state.world.contracts.get(current) {
       Some(info) => {
-        for parent in info.supertraits {
-          if !above.contains(parent.trait_) {
-            mut above.push(parent.trait_)
+        for parent in info.supercontracts {
+          if !above.contains(parent.contract_) {
+            mut above.push(parent.contract_)
           }
         }
       },
@@ -3861,7 +3865,7 @@ fn plan_arguments(
             },
           )
         } else {
-          mut sources[chosen] = written_index
+          sources[chosen] = written_index
           ()
         }
       }
@@ -4296,10 +4300,10 @@ fn apply_entry(
       callee := global_value(mut state, position, entry, expected: None)
       call_value(mut state, position, callee, arguments)
     },
-    TraitEntry => refuse(
+    ContractEntry => refuse(
       mut state,
       position,
-      message: "a trait is not called: name one of its methods",
+      message: "a contract is not called: name one of its methods",
     ),
     TestEntry => refuse(mut state, position, message: "a test is not called"),
     LawEntry => match state.world.functions.get(entry.key) {
@@ -4480,7 +4484,7 @@ fn type_call(
       left: value.type_,
       right: own,
     ) {
-      mut state.solver = trial
+      state.solver = trial
       return Typed { expression: value.expression, type_: own }
     }
     choices := impls_taking(
@@ -4491,7 +4495,7 @@ fn type_call(
     )
     if choices.len() == 1 {
       for choice in choices {
-        mut state.solver = choice.solver
+        state.solver = choice.solver
         written_as := state.core.convert.method
         return call_of(
           mut state,
@@ -4605,7 +4609,7 @@ fn call_of(
 }
 
 /// `name(first, …)` where `name` is a method of the first argument's type
-/// (SPEC.md 5.3), or `Trait.name(first, …)`.
+/// (SPEC.md 5.3), or `Contract.name(first, …)`.
 fn method_as_function(
   mut state: State,
   position: Int,
@@ -4652,7 +4656,7 @@ fn method_as_function(
 }
 
 /// The methods named `name` a value of type `receiver` has: its type's own,
-/// and those of each trait its type implements (of `only`, when given).
+/// and those of each contract its type implements (of `only`, when given).
 fn methods_of(
   mut state: State,
   receiver: Type,
@@ -4667,26 +4671,27 @@ fn methods_of(
         Some(generic) => generic.binder,
         None => 0,
       }
-      for through in bound_traits(state, index) {
-        if (only is None || only == Some(through.trait_)) && found.len() == 0 {
-          match state.world.traits.get(through.trait_) {
-            Some(trait_info) => match method_named(
-              methods: trait_info.methods,
+      for through in bound_contracts(state, index) {
+        if (only is None || only == Some(through.contract_))
+          && found.len() == 0 {
+          match state.world.contracts.get(through.contract_) {
+            Some(contract_info) => match method_named(
+              methods: contract_info.methods,
               name,
             ) {
               Some(method) => match state.world.functions.get(method) {
                 Some(info) => {
                   mut solver := state.solver
-                  of_trait := bound_instantiation(
+                  of_contract := bound_instantiation(
                     mut solver,
-                    info: trait_info,
+                    info: contract_info,
                     subject,
                     through,
                   )
-                  instantiation := of_trait
+                  instantiation := of_contract
                     + fresh_in(
                       mut solver,
-                      count: info.generics - of_trait.len(),
+                      count: info.generics - of_contract.len(),
                     )
                   if binder >= 0 && binder < 4294967296 {
                     mut found.push(
@@ -4709,28 +4714,28 @@ fn methods_of(
       }
       return found
     },
-    TypeNamed { key, arguments } => match state.world.traits.get(key) {
+    TypeNamed { key, arguments } => match state.world.contracts.get(key) {
       Some(_) => {
-        for above in trait_chain(state, start: key, subject, arguments) {
+        for above in contract_chain(state, start: key, subject, arguments) {
           if found.len() == 0 {
-            match state.world.traits.get(above.trait_) {
-              Some(trait_info) => match method_named(
-                methods: trait_info.methods,
+            match state.world.contracts.get(above.contract_) {
+              Some(contract_info) => match method_named(
+                methods: contract_info.methods,
                 name,
               ) {
                 Some(method) => match state.world.functions.get(method) {
                   Some(info) => {
                     mut solver := state.solver
-                    of_trait := bound_instantiation(
+                    of_contract := bound_instantiation(
                       mut solver,
-                      info: trait_info,
+                      info: contract_info,
                       subject,
                       through: above,
                     )
-                    instantiation := of_trait
+                    instantiation := of_contract
                       + fresh_in(
                         mut solver,
-                        count: info.generics - of_trait.len(),
+                        count: info.generics - of_contract.len(),
                       )
                     mut found.push(
                       MethodChoice {
@@ -4796,9 +4801,9 @@ fn methods_of(
       }
     }
   }
-  for trait_method in state.world.trait_methods.get(name) or [] {
-    if only is None || only == Some(trait_method.trait_) {
-      for place in state.world.impls_of.get(trait_method.trait_) or [] {
+  for contract_method in state.world.contract_methods.get(name) or [] {
+    if only is None || only == Some(contract_method.contract_) {
+      for place in state.world.impls_of.get(contract_method.contract_) or [] {
         match state.world.impls.get(place) {
           Some(implementation) => {
             mut solver := state.solver
@@ -4828,7 +4833,7 @@ fn methods_of(
                         instantiation,
                         target: Static {
                           definition: own_method,
-                          written_as: trait_method.method,
+                          written_as: contract_method.method,
                         },
                         solver,
                       },
@@ -4837,7 +4842,7 @@ fn methods_of(
                 },
                 None => (),
               },
-              None => match state.world.functions.get(trait_method.method) {
+              None => match state.world.functions.get(contract_method.method) {
                 Some(info) => {
                   impl_arguments := fresh_in(
                     mut solver,
@@ -4849,25 +4854,25 @@ fn methods_of(
                   )
                   if info.has_body
                     && targets(mut solver, state, receiver: subject, target) {
-                    of_trait := trait_arguments(
+                    of_contract := contract_arguments(
                       mut solver,
                       state,
                       implementation,
                       target,
                       instantiation: impl_arguments,
                     )
-                    instantiation := of_trait
+                    instantiation := of_contract
                       + fresh_in(
                         mut solver,
-                        count: info.generics - of_trait.len(),
+                        count: info.generics - of_contract.len(),
                       )
                     mut found.push(
                       MethodChoice {
                         info,
                         instantiation,
                         target: Static {
-                          definition: trait_method.method,
-                          written_as: trait_method.method,
+                          definition: contract_method.method,
+                          written_as: contract_method.method,
                         },
                         solver,
                       },
@@ -4889,14 +4894,14 @@ fn methods_of(
   found
 }
 
-/// A trait's type arguments for a type known to implement it: the type as
+/// A contract's type arguments for a type known to implement it: the type as
 /// `Self`, then the arguments the bound names, each default, and a variable
 /// for any other.
 fn bound_instantiation(
   mut solver: Solver,
-  info: world.TraitInfo,
+  info: world.ContractInfo,
   subject: Type,
-  through: BoundTrait,
+  through: BoundContract,
 ) -> []Type {
   mut arguments := [subject] + through.arguments
   mut index := arguments.len()
@@ -4913,9 +4918,9 @@ fn bound_instantiation(
   arguments
 }
 
-/// The type arguments an impl gives its trait after `Self`: those written,
+/// The type arguments an impl gives its contract after `Self`: those written,
 /// then each default.
-fn trait_arguments(
+fn contract_arguments(
   mut solver: Solver,
   state: State,
   implementation: ImplInfo,
@@ -4928,8 +4933,8 @@ fn trait_arguments(
       substitute(declared: written_argument, arguments: instantiation),
     )
   }
-  match implementation.trait_ {
-    Some(trait_key) => match state.world.traits.get(trait_key) {
+  match implementation.contract_ {
+    Some(contract_key) => match state.world.contracts.get(contract_key) {
       Some(info) => {
         mut index := arguments.len()
         while index < info.generics {
@@ -4951,7 +4956,7 @@ fn trait_arguments(
 }
 
 /// The methods every type has with no impl written: `Eq.eq`, `Display.text`
-/// and `Debug.debug`, each stored as its trait's own method (SPEC.md 6.6).
+/// and `Debug.debug`, each stored as its contract's own method (SPEC.md 6.6).
 fn structural_methods(
   state: State,
   subject: Type,
@@ -4965,7 +4970,7 @@ fn structural_methods(
     state.core.debug_text,
     state.core.hash,
   ] {
-    if only is None || only == Some(method.trait_) {
+    if only is None || only == Some(method.contract_) {
       match state.world.functions.get(method.method) {
         Some(info) => if info.name == name {
           mut solver := state.solver
@@ -5008,7 +5013,7 @@ fn method_call(
     mut taken: []MethodChoice = []
     for choice in methods_of(mut state, receiver: receiver.type_, name, only) {
       mut trial := state
-      mut trial.solver = choice.solver
+      trial.solver = choice.solver
       _ := call_function(
         state: mut trial,
         position,
@@ -5039,7 +5044,7 @@ fn method_call(
     }
     if taken.len() == 1 {
       for choice in taken {
-        mut state.solver = choice.solver
+        state.solver = choice.solver
         return call_function(
           mut state,
           position,
@@ -5058,16 +5063,16 @@ fn method_call(
     mut homes: []String = []
     for choice in choices {
       match choice.info.home {
-        TraitMethod { trait_: implemented } => mut homes.push(
+        ContractMethod { contract_: implemented } => mut homes.push(
           state.world.names.get(implemented) or "?",
         ),
         ImplMethod { implementation } => {
           mut home := "the type's own"
           for candidate in state.world.impls {
             if candidate.key == implementation {
-              match candidate.trait_ {
-                Some(trait_key) => {
-                  home = state.world.names.get(trait_key) or "?"
+              match candidate.contract_ {
+                Some(contract_key) => {
+                  home = state.world.names.get(contract_key) or "?"
                 },
                 None => (),
               }
@@ -5078,11 +5083,11 @@ fn method_call(
         FreeFunction => (),
       }
     }
-    message := f"`{show(state, declared: receiver.type_)}` has several methods `{name}` ({join(parts: homes, separator: ", ")}): name the trait, `Trait.{name}(…)`"
+    message := f"`{show(state, declared: receiver.type_)}` has several methods `{name}` ({join(parts: homes, separator: ", ")}): name the contract, `Contract.{name}(…)`"
     return refuse(mut state, position, message)
   }
   for choice in choices {
-    mut state.solver = choice.solver
+    state.solver = choice.solver
     if !choice.info.has_self {
       return refuse(
         mut state,
@@ -5123,7 +5128,7 @@ fn method_call(
 }
 
 /// `Display.text(value)`: the type's impl of `Display`, or with none core's
-/// structural one, stored as the trait's own method.
+/// structural one, stored as the contract's own method.
 fn display(
   mut state: State,
   position: Int,
@@ -5158,7 +5163,7 @@ fn display(
   choices := impls_taking(state, method, target: subject, operands: [subject])
   if choices.len() == 1 {
     for choice in choices {
-      mut state.solver = choice.solver
+      state.solver = choice.solver
       return call_of(
         mut state,
         position,
@@ -5182,9 +5187,9 @@ fn display(
   )
 }
 
-/// A call of an operator's trait method on operands already elaborated. The
+/// A call of an operator's contract method on operands already elaborated. The
 /// impl is the one whose target and parameters take the operands; `==` with
-/// no impl is core's structural equality, stored as the trait's own method.
+/// no impl is core's structural equality, stored as the contract's own method.
 /// When every operand is an integer literal of a type not known yet, the impl
 /// is found when the definition is settled.
 fn operator_call(
@@ -5206,25 +5211,27 @@ fn operator_call(
   }
   match top(state, declared: first) {
     TypeGeneric { index } => {
-      for through in bound_traits(state, index) {
-        if through.trait_ == method.trait_ {
-          match state.world.traits.get(through.trait_) {
-            Some(trait_info) => match state.world.functions.get(method.method) {
+      for through in bound_contracts(state, index) {
+        if through.contract_ == method.contract_ {
+          match state.world.contracts.get(through.contract_) {
+            Some(contract_info) => match state.world.functions.get(
+              method.method,
+            ) {
               Some(info) => {
                 binder := match state.generics.get(index) {
                   Some(generic) => generic.binder,
                   None => 0,
                 }
-                of_trait := bound_instantiation(
+                of_contract := bound_instantiation(
                   solver: mut state.solver,
-                  info: trait_info,
+                  info: contract_info,
                   subject: first,
                   through,
                 )
-                instantiation := of_trait
+                instantiation := of_contract
                   + fresh_types(
                     mut state,
-                    count: info.generics - of_trait.len(),
+                    count: info.generics - of_contract.len(),
                   )
                 mut arguments: []Argument = []
                 mut place := 0
@@ -5276,8 +5283,8 @@ fn operator_call(
           }
         }
       }
-      trait_name := state.world.names.get(method.trait_) or "?"
-      message := f"`{show(state, declared: first)}` is a type parameter: this operator needs the bound `{trait_name}` on it"
+      contract_name := state.world.names.get(method.contract_) or "?"
+      message := f"`{show(state, declared: first)}` is a type parameter: this operator needs the bound `{contract_name}` on it"
       return refuse(mut state, position, message)
     },
     _ => (),
@@ -5285,7 +5292,7 @@ fn operator_call(
   choices := impls_taking(state, method, target: first, operands: declared)
   if choices.len() == 1 {
     for choice in choices {
-      mut state.solver = choice.solver
+      state.solver = choice.solver
       return call_of(
         mut state,
         position,
@@ -5297,8 +5304,8 @@ fn operator_call(
       )
     }
   }
-  is_comparison := method.trait_ == state.core.equal.trait_
-    || method.trait_ == state.core.less.trait_
+  is_comparison := method.contract_ == state.core.equal.contract_
+    || method.contract_ == state.core.less.contract_
   if declared.all(operand -> is_open_literal(state, declared: operand)) {
     for other in declared.drop(1) {
       _ := unify(mut state, left: first, right: other)
@@ -5372,7 +5379,7 @@ fn operator_call(
     }
     if preferred.len() == 1 {
       for choice in preferred {
-        mut state.solver = choice.solver
+        state.solver = choice.solver
         return call_of(
           mut state,
           position,
@@ -5385,15 +5392,15 @@ fn operator_call(
       }
     }
   }
-  trait_name := state.world.names.get(method.trait_) or "?"
+  contract_name := state.world.names.get(method.contract_) or "?"
   if choices.len() > 1 {
     return refuse(
       mut state,
       position,
-      message: f"several impls of `{trait_name}` take these operands: write a literal's type, `(3: s64)`",
+      message: f"several impls of `{contract_name}` take these operands: write a literal's type, `(3: s64)`",
     )
   }
-  if method.trait_ == state.core.equal.trait_ {
+  if method.contract_ == state.core.equal.contract_ {
     second := declared.get(1) or first
     if holds_function(state, solver: state.solver, declared: first, seen: [])
       || holds_function(
@@ -5436,7 +5443,7 @@ fn operator_call(
   refuse(
     mut state,
     position,
-    message: f"no impl of `{trait_name}` takes {join(parts: shown, separator: " and ")}",
+    message: f"no impl of `{contract_name}` takes {join(parts: shown, separator: " and ")}",
   )
 }
 
@@ -5505,7 +5512,7 @@ fn holds_function(
   }
 }
 
-/// `Type.name(…)`: a method of a type's own impl or of a trait it implements,
+/// `Type.name(…)`: a method of a type's own impl or of a contract it implements,
 /// called on the type.
 fn static_call(
   mut state: State,
@@ -5517,7 +5524,7 @@ fn static_call(
 ) -> Typed {
   choices := methods_of(mut state, receiver: declared, name, only: None)
   if choices.len() > 1 {
-    message := f"`{show(state, declared)}` has several methods `{name}`: name the trait"
+    message := f"`{show(state, declared)}` has several methods `{name}`: name the contract"
     return refuse(mut state, position, message)
   }
   for choice in choices {
@@ -5531,7 +5538,7 @@ fn static_call(
         arguments,
       )
     }
-    mut state.solver = choice.solver
+    state.solver = choice.solver
     return call_function(
       mut state,
       position,
@@ -5577,7 +5584,7 @@ fn index_key(
   }
 }
 
-/// A written operator: a call of its trait's method, or the record literal
+/// A written operator: a call of its contract's method, or the record literal
 /// of one of core's range types.
 fn operation(
   mut state: State,
@@ -5677,12 +5684,12 @@ fn lambda(
   saved_lambda_scopes := state.lambda_scopes
   saved_lambda_spawns := state.lambda_spawns
   outer_depth := state.lambda_depth
-  mut state.argument_lambda = false
-  mut state.lambda_scopes = state.scopes
-  mut state.lambda_spawns = false
-  mut state.lambda_depth += 1
-  mut state.result = Some(returned)
-  mut state.loops = 0
+  state.argument_lambda = false
+  state.lambda_scopes = state.scopes
+  state.lambda_spawns = false
+  state.lambda_depth += 1
+  state.result = Some(returned)
+  state.loops = 0
   mut nodes: []Parameter = []
   mut declared: []FunctionParameter = []
   for parameter in parameters {
@@ -5789,9 +5796,9 @@ fn lambda(
     },
   }
   leave_scope(mut state, count: mark)
-  mut state.lambda_depth -= 1
-  mut state.result = saved_result
-  mut state.loops = saved_loops
+  state.lambda_depth -= 1
+  state.result = saved_result
+  state.loops = saved_loops
   spawns_outward := state.lambda_spawns
   if spawns_outward && !as_argument {
     report(
@@ -5800,8 +5807,8 @@ fn lambda(
       message: "a lambda that spawns into the scope around it can't leave that scope: it is written as an argument of a call (bound to a name: not built yet)",
     )
   }
-  mut state.lambda_scopes = saved_lambda_scopes
-  mut state.lambda_spawns = saved_lambda_spawns
+  state.lambda_scopes = saved_lambda_scopes
+  state.lambda_spawns = saved_lambda_spawns
     || spawns_outward && outer_depth > 0 && saved_lambda_scopes == state.scopes
   whole := TypeFunction { parameters: declared, result: value.type_ }
   Typed {
@@ -5901,7 +5908,7 @@ fn synthesized(mut state: State, position: Int, declared: Type) -> Expression {
       )
     },
     TypeRefined { source, .. } => {
-      mut state.next_node += walk.size(walk.ExpressionNode(source))
+      state.next_node += walk.size(walk.ExpressionNode(source))
       source
     },
     TypeGeneric { index } => {
@@ -5948,9 +5955,9 @@ fn element_type(mut state: State, position: Int, iterable: Type) -> Type {
   }
   match subject {
     TypeGeneric { index } => {
-      for through in bound_traits(state, index) {
-        if through.trait_ == state.core.iterable
-          || through.trait_ == state.core.iterator {
+      for through in bound_contracts(state, index) {
+        if through.contract_ == state.core.iterable
+          || through.contract_ == state.core.iterator {
           match through.arguments.get(0) {
             Some(element) => return element,
             None => (),
@@ -5980,7 +5987,7 @@ fn element_type(mut state: State, position: Int, iterable: Type) -> Type {
             arguments: instantiation,
           ),
         ) {
-          mut state.solver = trial
+          state.solver = trial
           match implementation.arguments.get(0) {
             Some(element) => return substitute(
               declared: element,
@@ -6029,7 +6036,7 @@ fn block(
   mark := state.locals.len()
   mut stored: []Statement = []
   for statement in statements {
-    mut state.exit_facts = []
+    state.exit_facts = []
     mut stored.push(statement_node(mut state, written: statement))
     is_test := match statement.form {
       WrittenEvaluate { value } => value.form is WrittenIf { .. },
@@ -6040,7 +6047,7 @@ fn block(
         narrow(mut state, fact)
       }
     }
-    mut state.exit_facts = []
+    state.exit_facts = []
   }
   value := match result {
     Some(result_written) => {
@@ -6088,7 +6095,7 @@ fn block(
   }
   duties_met(mut state, mark, position, result)
   leave_scope(mut state, count: mark)
-  mut state.exit_facts = []
+  state.exit_facts = []
   Typed {
     expression: make(
       mut state,
@@ -6114,7 +6121,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         1
       }
       base := state.next_node
-      mut state.next_node = base + size
+      state.next_node = base + size
       mutable := match pattern.form {
         WrittenBinding { mutable: is_mutable, .. } => is_mutable,
         _ => false,
@@ -6181,9 +6188,9 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
           infer(mut state, written: measure, expected: None).expression,
         )
       }
-      mut state.loops += 1
+      state.loops += 1
       looped := infer(mut state, written: body, expected: None)
-      mut state.loops -= 1
+      state.loops -= 1
       require_unit(
         mut state,
         position: body.position,
@@ -6212,7 +6219,7 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         1
       }
       base := state.next_node
-      mut state.next_node = base + size
+      state.next_node = base + size
       source := infer(mut state, written: iterable, expected: None)
       element := match pattern.annotation {
         Some(annotation) => annotation_type(mut state, written: annotation),
@@ -6248,9 +6255,9 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
           infer(mut state, written: measure, expected: None).expression,
         )
       }
-      mut state.loops += 1
+      state.loops += 1
       looped := infer(mut state, written: body, expected: None)
-      mut state.loops -= 1
+      state.loops -= 1
       require_unit(
         mut state,
         position: body.position,
@@ -6457,7 +6464,7 @@ fn late_pattern(
   base, size: Int,
 ) -> Pattern {
   after := state.next_node
-  mut state.next_node = base
+  state.next_node = base
   found := pattern_node(mut state, written, expected: declared, binds: true)
   if state.next_node != base + size && state.problems.len() == 0 {
     report(
@@ -6466,7 +6473,7 @@ fn late_pattern(
       message: "internal: a binding pattern's node count differs from the one reserved for it",
     )
   }
-  mut state.next_node = after
+  state.next_node = after
   found.pattern
 }
 
@@ -7361,13 +7368,6 @@ fn assignment(
     _ => false,
   }
   if nested {
-    if !marked {
-      report(
-        mut state,
-        position,
-        message: "changing part of a value is marked: write `mut` before the assignment",
-      )
-    }
     statements := place_statements(position, place, value, depth: 1)
     return Evaluate {
       value: block(
@@ -7381,13 +7381,6 @@ fn assignment(
   }
   match place.form {
     WrittenName { .. } => {
-      if marked {
-        report(
-          mut state,
-          position,
-          message: "a whole variable is assigned with no `mut` mark",
-        )
-      }
       match root {
         Some(binding) => {
           form: tree.ExpressionForm = if binding.binder >= 0
@@ -7412,13 +7405,6 @@ fn assignment(
       }
     },
     WrittenBracket { base, items } => {
-      if !marked {
-        report(
-          mut state,
-          position,
-          message: "changing an element is marked: write `mut` before the assignment",
-        )
-      }
       subject := infer(mut state, written: base, expected: None)
       key := index_key(mut state, position: place.position, items)
       mut trial := state
@@ -7452,13 +7438,6 @@ fn assignment(
       }
     },
     WrittenMember { base, name } => {
-      if !marked {
-        report(
-          mut state,
-          position,
-          message: "changing a field is marked: write `mut` before the assignment",
-        )
-      }
       subject := infer(mut state, written: base, expected: None)
       target := field_access(mut state, position: place.position, subject, name)
       Assign {
@@ -7784,7 +7763,7 @@ fn conditional(
   }
   leave_scope(mut state, count: mark)
   linear_first := state.linear
-  mut state.linear = linear_before
+  state.linear = linear_before
   for fact in tested.when_false {
     narrow(mut state, fact)
   }
@@ -7829,8 +7808,8 @@ fn conditional(
   if !second_leaves {
     mut linear_ends.push(state.linear)
   }
-  mut state.linear = merged_linear(before: linear_before, ends: linear_ends)
-  mut state.exit_facts = if first_leaves && !second_leaves {
+  state.linear = merged_linear(before: linear_before, ends: linear_ends)
+  state.exit_facts = if first_leaves && !second_leaves {
     tested.when_false
   } else if second_leaves && !first_leaves {
     tested.when_true
@@ -8019,7 +7998,7 @@ fn matching(
   linear_before := state.linear
   mut linear_ends: [][]Linear = []
   for arm in arms {
-    mut state.linear = linear_before
+    state.linear = linear_before
     arm_mark := state.locals.len()
     found := match arm.pattern {
       Some(pattern_written) => {
@@ -8070,10 +8049,10 @@ fn matching(
       Some(condition_written) => {
         saved := state.it_type
         if arm.pattern is None {
-          mut state.it_type = Some(subject.type_)
+          state.it_type = Some(subject.type_)
         }
         tested := condition(mut state, written: condition_written)
-        mut state.it_type = saved
+        state.it_type = saved
         conditions = true
         tested.expression
       },
@@ -8122,7 +8101,7 @@ fn matching(
     }
   }
   leave_scope(mut state, count: mark)
-  mut state.linear = merged_linear(before: linear_before, ends: linear_ends)
+  state.linear = merged_linear(before: linear_before, ends: linear_ends)
   if !is_never(state, declared: subject.type_) {
     match uncovered(
       world_: state.world,
@@ -8152,7 +8131,7 @@ fn matching(
       widen(mut state, branch: arm.body, declared: whole)
     }
   }
-  mut state.exit_facts = []
+  state.exit_facts = []
   Typed {
     expression: make(
       mut state,
@@ -8262,7 +8241,7 @@ fn scope_block(
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
-  mut state.scopes += 1
+  state.scopes += 1
   typed := infer(mut state, written: ending_in_a_statement(body), expected)
   value := match expected {
     Some(wanted) => coerce(
@@ -8274,14 +8253,14 @@ fn scope_block(
     None => typed.expression,
   }
   declared := expected or typed.type_
-  mut state.scopes -= 1
+  state.scopes -= 1
   mut still_lent: []Lent = []
   for entry in state.lent {
     if entry.scopes <= state.scopes {
       mut still_lent.push(entry)
     }
   }
-  mut state.lent = still_lent
+  state.lent = still_lent
   if type_holds(state, declared, key: state.core.task) {
     report(
       mut state,
@@ -8307,16 +8286,16 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   saved_arenas := state.arenas
   returned := variable(mut state)
   saved_around := state.loops_around_task
-  mut state.result = Some(returned)
-  mut state.loops_around_task = state.loops
-  mut state.loops = 0
-  mut state.arenas = 0
-  mut state.task_depth += 1
+  state.result = Some(returned)
+  state.loops_around_task = state.loops
+  state.loops = 0
+  state.arenas = 0
+  state.task_depth += 1
   saved_task := state.current_task
-  mut state.task_serial += 1
-  mut state.current_task = state.task_serial
+  state.task_serial += 1
+  state.current_task = state.task_serial
   given := infer(mut state, written: task, expected: None)
-  mut state.current_task = saved_task
+  state.current_task = saved_task
   typed := if unify(mut state, left: returned, right: given.type_) {
     given
   } else {
@@ -8330,11 +8309,11 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
       type_: returned,
     }
   }
-  mut state.task_depth -= 1
-  mut state.loops_around_task = saved_around
-  mut state.result = saved_result
-  mut state.loops = saved_loops
-  mut state.arenas = saved_arenas
+  state.task_depth -= 1
+  state.loops_around_task = saved_around
+  state.result = saved_result
+  state.loops = saved_loops
+  state.arenas = saved_arenas
   typed
 }
 
@@ -8381,7 +8360,7 @@ fn spawned(
     )
   }
   if state.lambda_depth > 0 && state.scopes == state.lambda_scopes {
-    mut state.lambda_spawns = true
+    state.lambda_spawns = true
   }
   size_type := named(state.core.int)
   place_type := named(state.core.placement)
@@ -8801,7 +8780,7 @@ fn frozen_block(
     )
   }
   leave_scope(mut state, count: mark)
-  mut state.frozen_names = state.frozen_names.take(state.frozen_names.len() - 1)
+  state.frozen_names = state.frozen_names.take(state.frozen_names.len() - 1)
   Typed {
     expression: make(
       mut state,
@@ -8836,8 +8815,8 @@ fn has_duty(state: State, declared: Type) -> Bool {
       state,
       solver: state.solver,
       declared: subject,
-      bound: world.TraitBound {
-        trait_: state.core.resource_close.trait_,
+      bound: world.ContractBound {
+        contract_: state.core.resource_close.contract_,
         arguments: [],
       },
       depth: 0,
@@ -8921,7 +8900,7 @@ fn used_linear(mut state: State, position: Int, binding: LocalBinding) {
       mut changed.push(entry)
     }
   }
-  mut state.linear = changed
+  state.linear = changed
   match problem {
     Some(message) => report(mut state, position, message),
     None => (),
@@ -8938,7 +8917,7 @@ fn give_up(mut state: State, binder, position: Int) {
       mut changed.push(entry)
     }
   }
-  mut state.linear = changed
+  state.linear = changed
 }
 
 /// `move x` (SPEC.md 10.7): `x` is an `Owned` variable, and is not used again.
@@ -9140,7 +9119,7 @@ fn duties_met(
       mut kept.push(entry)
     }
   }
-  mut state.linear = kept
+  state.linear = kept
   for name in open {
     report(
       mut state,
@@ -9189,23 +9168,23 @@ fn duties_at_return(
   }
 }
 
-/// The law named `name` of a trait: of the one given, or of a trait some type parameter in scope is bound by (SPEC.md 8.4: a generic law follows from its bounds' laws).
+/// The law named `name` of a contract: of the one given, or of a contract some type parameter in scope is bound by (SPEC.md 8.4: a generic law follows from its bounds' laws).
 fn bound_law(state: State, name: String, only: Key?) -> Key? {
-  mut traits: []Key = []
+  mut contracts: []Key = []
   match only {
-    Some(key) => mut traits.push(key),
+    Some(key) => mut contracts.push(key),
     None => {
       mut index := 0
       for _ in state.generics {
-        for through in bound_traits(state, index) {
-          mut traits.push(through.trait_)
+        for through in bound_contracts(state, index) {
+          mut contracts.push(through.contract_)
         }
         index += 1
       }
     },
   }
-  for key in traits {
-    match state.world.traits.get(key) {
+  for key in contracts {
+    match state.world.contracts.get(key) {
       Some(info) => match method_named(methods: info.laws, name) {
         Some(stated) => return stated,
         None => (),
@@ -9291,10 +9270,10 @@ fn has_empty_member(state: State, declared: Type) -> Bool {
   })
 }
 
-/// Refuses a do-nothing mock of a trait one of whose methods gives a type with no zero.
+/// Refuses a do-nothing mock of a contract one of whose methods gives a type with no zero.
 fn mock_has_zeros(mut state: State, position: Int, declared: Type) {
   match top(state, declared) {
-    TypeNamed { key, arguments } => match state.world.traits.get(key) {
+    TypeNamed { key, arguments } => match state.world.contracts.get(key) {
       Some(info) => {
         mut instantiation := [top(state, declared)]
         for argument in arguments {
@@ -9331,7 +9310,7 @@ fn mock_has_zeros(mut state: State, position: Int, declared: Type) {
   }
 }
 
-/// A trait's law named as a value in a proof (`simplify by combine_associative`): the law for the type parameter in scope that the trait bounds, when there is one.
+/// A contract's law named as a value in a proof (`simplify by combine_associative`): the law for the type parameter in scope that the contract bounds, when there is one.
 fn law_value(mut state: State, position: Int, stated: Key) -> Typed {
   info := state.world.functions.get(stated) or {
     return refuse(mut state, position, message: "this law is not known")
@@ -9339,10 +9318,10 @@ fn law_value(mut state: State, position: Int, stated: Key) -> Typed {
   mut instantiation: []Type = []
   mut index := 0
   for _ in state.generics {
-    for through in bound_traits(state, index) {
+    for through in bound_contracts(state, index) {
       if instantiation.len() == 0 {
-        match state.world.traits.get(through.trait_) {
-          Some(trait_info) => if trait_info.laws.any(
+        match state.world.contracts.get(through.contract_) {
+          Some(contract_info) => if contract_info.laws.any(
             stated_ -> stated_.key == stated,
           ) {
             mut instantiation.push(TypeGeneric { index })
@@ -9418,8 +9397,8 @@ law resource_duty_met(state: State, declared: Type)
         state,
         solver: state.solver,
         declared: top(state, declared),
-        bound: world.TraitBound {
-          trait_: state.core.resource_close.trait_,
+        bound: world.ContractBound {
+          contract_: state.core.resource_close.contract_,
           arguments: [],
         },
         depth: 0,
@@ -9543,7 +9522,7 @@ fn loop_closed(
       mut kept.push(entry)
     }
   }
-  mut state.linear = kept
+  state.linear = kept
   if closed {
     match iterable.form {
       WrittenName { name } => match find_local(state, name) {
@@ -9567,7 +9546,7 @@ fn stored_outside(mut state: State, position: Int, binding: LocalBinding) {
   }
 }
 
-/// Whether a capability changes state of its own (SPEC.md 6.9): one of the methods of its trait, or of a capability trait its type implements, takes `mut self`.
+/// Whether a capability changes state of its own (SPEC.md 6.9): one of the methods of its contract, or of a capability contract its type implements, takes `mut self`.
 fn changes_own_state(state: State, declared: Type) -> Bool {
   match top(state, declared) {
     TypeNamed { key, arguments } => {
@@ -9576,13 +9555,13 @@ fn changes_own_state(state: State, declared: Type) -> Bool {
           argument -> changes_own_state(state, declared: argument),
         )
       }
-      mut traits := [key]
+      mut contracts := [key]
       for implementation in state.world.impls {
-        match implementation.trait_ {
+        match implementation.contract_ {
           Some(implemented) => match implementation.target {
             TypeNamed { key: target_key, .. } => if target_key == key
-              && !traits.contains(implemented) {
-              mut traits.push(implemented)
+              && !contracts.contains(implemented) {
+              mut contracts.push(implemented)
             },
             _ => (),
           },
@@ -9590,9 +9569,9 @@ fn changes_own_state(state: State, declared: Type) -> Bool {
         }
       }
       mut place := 0
-      while place < traits.len() {
-        current := traits.get(place) or key
-        match state.world.traits.get(current) {
+      while place < contracts.len() {
+        current := contracts.get(place) or key
+        match state.world.contracts.get(current) {
           Some(info) => {
             for method in info.methods {
               match state.world.functions.get(method.key) {
@@ -9605,9 +9584,9 @@ fn changes_own_state(state: State, declared: Type) -> Bool {
                 None => (),
               }
             }
-            for parent in info.supertraits {
-              if !traits.contains(parent.trait_) {
-                mut traits.push(parent.trait_)
+            for parent in info.supercontracts {
+              if !contracts.contains(parent.contract_) {
+                mut contracts.push(parent.contract_)
               }
             }
           },
@@ -9668,7 +9647,7 @@ fn widen(mut state: State, branch: Expression, declared: Type) {
         if is_never(state, declared: own) {
           return
         }
-        mut state.slots[place] = declared
+        state.slots[place] = declared
         ()
       },
       _ => (),

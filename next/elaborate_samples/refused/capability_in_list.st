@@ -1,5 +1,5 @@
 // expect: a list can't hold a capability
-trait Ledger: Capability {
+contract Ledger: Capability {
   fn note(self, _line: String)
 }
 

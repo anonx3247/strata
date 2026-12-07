@@ -1,7 +1,7 @@
 //! The hashes and stamps of SPEC.md section 4.7: SHA-256 kept to 16 bytes,
 //! over a definition's hashed form, which holds ids and keys and no name.
 
-use syntax.tree.{Module, ModulePath, Definition, Trait, Id}
+use syntax.tree.{Module, ModulePath, Definition, Contract, Id}
 use bytes.{write_count, write_bool, write_text}
 use bytes.sha256.hexadecimal
 use bytes.sha256.sha256
@@ -45,7 +45,7 @@ pub fn module_hashes_from(
   for index in 0..known.len() {
     match known.get(index) {
       Some(definition) => {
-        mut places[definition.id] = index
+        places[definition.id] = index
         ()
       },
       None => (),
@@ -224,7 +224,7 @@ pub fn stamp_of(_dependencies: []Hash) -> Hash {
 
 /// The hash of one part of a definition, for a dependency on that part
 /// alone: of the hashed form of the node that declares `id` (a member, a
-/// field, a parameter, a method), or of a trait's model. None when the
+/// field, a parameter, a method), or of a contract's model. None when the
 /// definition's interface declares no such id.
 pub fn part_hash(own: ModulePath, definition: Definition, id: Id) -> Hash? {
   match find_part(node: DefinitionNode(definition), id) {
@@ -238,7 +238,7 @@ pub fn part_hash(own: ModulePath, definition: Definition, id: Id) -> Hash? {
 }
 
 /// The node at or below `node` that declares `id`: the first in postorder.
-/// A trait's model is found as its type.
+/// A contract's model is found as its type.
 fn find_part(node: Node, id: Id) -> Node? {
   for child in interface_children(node) {
     match find_part(node: child, id) {
@@ -248,7 +248,7 @@ fn find_part(node: Node, id: Id) -> Node? {
   }
   match node {
     DefinitionNode(definition) => match definition.form {
-      Trait { models, .. } => {
+      Contract { models, .. } => {
         for model in models {
           if model.id == id {
             return ExpressionNode(model.type_)

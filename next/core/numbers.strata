@@ -76,7 +76,7 @@ pub type Negative = Int where it < 0
 pub type NonZero = Int where it != 0
 
 /// A number made from a value, the same for equal values. Every type has the structural impl; a type's own impl replaces it.
-pub trait Hash: Eq {
+pub contract Hash: Eq {
   /// SPEC.md 8.4 `agrees_with_eq`: equal values have one hash.
   law agrees_with_eq(a, b: Self)
     requires a == b
@@ -110,7 +110,7 @@ pub type ConversionError =
   | OutOfRange
 
 /// `s64(x)`, `Int(x)`, `f64(x)`: the conversion to `Self` from `Source`. `Output` is `Self` when every `Source` fits, and `Result[Self, OutOfRange]` otherwise.
-pub trait Conversion[Source, Output] {
+pub contract Conversion[Source, Output] {
   fn convert(_value: Source) -> Output
 }
 
@@ -2151,7 +2151,7 @@ impl Eq for usize {
 }
 
 /// An integer type: `Int` and the machine integers. Each of its values is an `Int`.
-pub trait Integer {
+pub contract Integer {
   /// The value as an `Int`.
   fn to_int(self) -> Int
 }
@@ -2217,7 +2217,7 @@ impl Integer for usize {
 }
 
 /// A machine integer type, `s8` … `u64` and `usize`: the integers from `minimum()` to `maximum()`, each held in `width()` bits.
-pub trait MachineInteger: Integer + Eq {
+pub contract MachineInteger: Integer + Eq {
   /// Every value is in the type's range.
   law in_range(a: Self)
     holds Self.fits(a.to_int())
@@ -2717,7 +2717,7 @@ pub type f16 = ?primitive
 pub type bf16 = ?primitive
 
 /// A float type, `f16`, `bf16`, `f32`, `f64`: finite values only (SPEC.md 7.3). Each operation gives the exact result rounded to the nearest value of the type, ties to the even one, and panics when that is past `largest()`.
-pub trait Float {
+pub contract Float {
   /// A value's exact number is within the type's range.
   law within_largest(a: Self)
     holds a.to_real().abs() <= Self.largest().to_real()

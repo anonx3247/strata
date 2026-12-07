@@ -11,7 +11,7 @@ law append_associative[T](a, b, c: List[T])
     }
   }
 
-trait Hash: Eq {
+contract Hash: Eq {
   fn hash(self) -> u64
   law agrees_with_eq(a, b: Self)
     requires a == b

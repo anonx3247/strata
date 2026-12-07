@@ -24,22 +24,22 @@ fn main(cap console: Console, cap process: Process) {
       mut cells.push(index)
     }
     for step in 0..steps {
-      mut cells[step % 1000] = cells[step % 1000] + 1
+      cells[step % 1000] = cells[step % 1000] + 1
     }
     console.print(f"set: {cells[0]}")
   }
   if what == "field" {
     mut point := Point { x: 0, y: 0 }
     for step in 0..steps {
-      mut point.x = point.x + step
+      point.x = point.x + step
     }
     console.print(f"field: {point.x}")
   }
   if what == "nested" {
     mut board := Board { cells: [0, 0, 0, 0], origin: Point { x: 0, y: 0 } }
     for step in 0..steps {
-      mut board.origin.x = board.origin.x + 1
-      mut board.cells[step % 4] = step
+      board.origin.x = board.origin.x + 1
+      board.cells[step % 4] = step
     }
     console.print(f"nested: {board.origin.x} {board.cells[3]}")
   }

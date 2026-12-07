@@ -1,14 +1,14 @@
 //! Bounds on type parameters: methods and operators through a bound, generic impls.
 
-trait Priced {
+contract Priced {
   fn price(self) -> Int
 }
 
-trait Named {
+contract Named {
   fn name(self) -> String
 }
 
-trait Labelled: Named {
+contract Labelled: Named {
   fn label(self) -> String {
     self.name() + "!"
   }

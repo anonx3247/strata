@@ -106,9 +106,9 @@ fn long_call(first_argument, second_argument, third_argument: Int) -> Int {
 }
 
 fn update(mut grid: List[List[Int]], mut pair: Pair, row: Int) {
-  mut grid[row] = [1]
-  mut pair.left = 2
-  mut pair.right += 3
+  grid[row] = [1]
+  pair.left = 2
+  pair.right += 3
 }
 
 test clamps_high {
@@ -121,7 +121,7 @@ law clamp_is_idempotent(x, lo, hi: Int)
 
 let limit: Int = 100
 
-trait Made {
+contract Made {
   fn made() -> Self
   fn size(self) -> Int
 }
