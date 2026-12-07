@@ -726,10 +726,7 @@ fn tag_routine() -> Routine {
     end: Branch { condition: small, then: atom, otherwise: block },
     next: atom,
   )
-<<<<<<< .merge_file_UwSHmY
   end_block(mut b, end: ReturnValue(ValueIndex(0)), next: block)
-=======
-  end_block(mut b, end: ReturnValue { value: 0 }, next: block)
   one := constant(mut b, value: 1)
   low := word(
     mut b,
@@ -757,17 +754,13 @@ fn tag_routine() -> Routine {
     mut b,
     operation: WordArithmetic { operator: AndBits, left: halved, right: tags },
   )
-  end_block(mut b, end: ReturnValue { value: held }, next: in_block)
->>>>>>> .merge_file_Zg35x4
+  end_block(mut b, end: ReturnValue(held), next: in_block)
   tag := word(mut b, operation: Load { address: 0, offset: 0 })
   dead := new_block(mut b)
   end_block(mut b, end: ReturnValue(tag), next: dead)
   finish(b)
 }
 
-<<<<<<< .merge_file_UwSHmY
-fn read_variable(mut f: Frame, variable: Variable) -> ValueIndex {
-=======
 /// How a sum's member that wraps one value is held (SPEC.md 10.2).
 type Wrapper =
   /// In a block: the tag, then the value.
@@ -861,7 +854,13 @@ law in_word_keeps_contents(tag, contents: Int)
   holds in_word(tag, contents) / contents_step() % contents_limit() == contents
 
 /// The member of a tag that wraps `value`, held as `held` says.
-fn wrap(mut l: Lowering, mut f: Frame, tag, value: Int, held: Wrapper) -> Int {
+fn wrap(
+  mut l: Lowering,
+  mut f: Frame,
+  tag: Int,
+  value: ValueIndex,
+  held: Wrapper,
+) -> ValueIndex {
   match held {
     InBlock => make_block(mut l, mut f, tag, values: [value]),
     InWord { .. } => {
@@ -897,7 +896,7 @@ fn wrap(mut l: Lowering, mut f: Frame, tag, value: Int, held: Wrapper) -> Int {
 }
 
 /// The value a wrapping member holds, read from the member `whole`.
-fn unwrap(mut f: Frame, whole: Int, held: Wrapper) -> Int {
+fn unwrap(mut f: Frame, whole: ValueIndex, held: Wrapper) -> ValueIndex {
   match held {
     InBlock => word(
       b: mut f.builder,
@@ -930,8 +929,7 @@ fn unwrap(mut f: Frame, whole: Int, held: Wrapper) -> Int {
   }
 }
 
-fn read_variable(mut f: Frame, variable: Variable) -> Int {
->>>>>>> .merge_file_Zg35x4
+fn read_variable(mut f: Frame, variable: Variable) -> ValueIndex {
   match variable {
     SlotVariable { slot } => word(b: mut f.builder, operation: ReadSlot(slot)),
     AddressVariable { slot } => {
@@ -1202,9 +1200,9 @@ fn hash_part(
 fn hash_word(
   mut l: Lowering,
   mut f: Frame,
-  total: Int,
+  total: SlotIndex,
   type_: Expression,
-  loaded: Int,
+  loaded: ValueIndex,
 ) {
   held := typed(mut l, mut f, value: loaded, type_)
   part := hash_value(mut l, mut f, given: type_, value: held)
@@ -1241,7 +1239,7 @@ fn hash_payload(
       }
     },
     _ => {
-      loaded := unwrap(mut f, whole: 0, held)
+      loaded := unwrap(mut f, whole: ValueIndex(0), held)
       hash_word(mut l, mut f, total, type_: payload, loaded)
     },
   }
@@ -1394,17 +1392,8 @@ fn lower_hash_instance(
                 end: Branch { condition: bit, then: here, otherwise: other },
                 next: here,
               )
-<<<<<<< .merge_file_UwSHmY
-              hash_payload(mut l, mut f, total, payload)
-              end_block(b: mut f.builder, end: Jump(other), next: other)
-=======
               hash_payload(mut l, mut f, total, payload, held: shape.held)
-              end_block(
-                b: mut f.builder,
-                end: Jump { block: other },
-                next: other,
-              )
->>>>>>> .merge_file_Zg35x4
+              end_block(b: mut f.builder, end: Jump(other), next: other)
             },
             None => {},
           }
@@ -1800,9 +1789,9 @@ fn add_part_text(
 fn add_word_text(
   mut l: Lowering,
   mut f: Frame,
-  total: Int,
+  total: SlotIndex,
   type_: Expression,
-  loaded: Int,
+  loaded: ValueIndex,
   debug: Bool,
 ) {
   held := typed(mut l, mut f, value: loaded, type_)
@@ -1868,7 +1857,7 @@ fn add_payload_text(
     },
     _ => {
       add_literal(mut l, mut f, total, text: "(")
-      loaded := unwrap(mut f, whole: 0, held)
+      loaded := unwrap(mut f, whole: ValueIndex(0), held)
       add_word_text(mut l, mut f, total, type_: payload, loaded, debug)
       add_literal(mut l, mut f, total, text: ")")
     },
@@ -5935,12 +5924,8 @@ fn lower_inner_pattern(
   mut f: Frame,
   slot: SlotIndex,
   inner: Pattern,
-<<<<<<< .merge_file_UwSHmY
-  fail: BlockIndex,
-=======
   held: Wrapper,
-  fail: Int,
->>>>>>> .merge_file_Zg35x4
+  fail: BlockIndex,
 ) {
   subject := read_slot(mut f, slot)
   loaded := unwrap(mut f, whole: subject, held)
@@ -6710,7 +6695,7 @@ fn compare_payload(
       }
     },
     _ => {
-      first := unwrap(mut f, whole: 0, held)
+      first := unwrap(mut f, whole: ValueIndex(0), held)
       left := typed(mut l, mut f, value: first, type_: payload)
       second := unwrap(mut f, whole: 1, held)
       right := typed(mut l, mut f, value: second, type_: payload)
