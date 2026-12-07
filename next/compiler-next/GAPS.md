@@ -35,7 +35,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
 - **Captures shared by the scope** (10.5): a value a `spawn` captures from outside its scope (bound before the scope began, in the routine the `spawn` is written in; every capture of a `race`'s arm), whose type holds no channel's end, no function, no trait value and no `Owned`, is shared by the scope, uncopied. Any other capture is copied: a value bound inside the scope, and every capture of a `spawn` written in a lambda's body, whose scope is another routine's. Marking a value shared walks its blocks once for a scope.
 - **Arenas** (10.3): built today is the earlier form, not the sealed arena of SPEC 10.3 (user, 2026-12-04, #937). An arena is a heap inside its task's, with the same counting as anywhere: it holds each outer `mut` variable its body names once more while it runs, copies its result and changed outer variables out at its end, and a `return` copies its value out of each arena it leaves. #929 tallies a block in the heap it is in; #947 keeps a failed call's reason out of every heap.
   The sealed arena to build (L3, after L2), one PR each:
-  1. grammar and tree: `arena (a, b, …) { body }`, `Arena { inputs, body }`, printer and round trip; the old `arena { … }` form refused;
+  1. (built) grammar and tree: `arena (a, b, …) { body }`, `Arena { inputs, body }`, printer and round trip; `arena { … }` when there are no inputs;
   2. the checker: the body sees only its inputs (read-only), constants and functions; it refuses an outer assignment, a `Shared` change, a send, a `spawn` that outlives the body, and `return`/`break`/`continue` leaving it, naming each;
   3. lowering: no `Dup` or `Drop` of a block made in the arena (`arena_counts_nothing`); inputs read uncounted; one free of the region at the end;
   4. updates in place by a bit per block, set when made and cleared when a second place takes it (later: held-once proven statically, as outside arenas);
@@ -85,7 +85,7 @@ Open:
 13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
 14. (built) `view` shows a pure function as `pure fn NAME` at level 0, `pure` before its `fn` at level 1, and `"pure": true` with `--json`; the text at level 2 (what `edit` reads) leaves it out.
 15. (built) `assumed` is refused outside capability code (an impl of a capability trait for a concrete type) and externs.
-16. From tasks (L3, listed so they are not lost): a lambda that spawns bound to a name; a lent capability given back at `await` and not only at the scope's end; a use after `close` of a captured sender in the same task.
+16. From tasks (L3, listed so they are not lost): a lent capability given back at `await` and not only at the scope's end; a use after `close` of a captured sender in the same task.
 
 ## Values (6.11, 12)
 

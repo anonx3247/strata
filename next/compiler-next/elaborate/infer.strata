@@ -1965,8 +1965,13 @@ fn infer_form(
       }
     },
     WrittenName { name } => {
+      passed := state.argument_name
+      state.argument_name = false
       match find_local(state, name) {
-        Some(binding) => return local_value(mut state, position, binding),
+        Some(binding) => {
+          spawning_name_used(mut state, position, binding, called: passed)
+          return local_value(mut state, position, binding)
+        },
         None => (),
       }
       match parameter_as_value(mut state, position, name) {
@@ -2398,7 +2403,13 @@ fn infer_form(
     WrittenAwait { tasks } => awaited(mut state, position, tasks),
     WrittenSelect { arms } => selected(mut state, position, arms, expected),
     WrittenRace { arms } => raced(mut state, position, arms, expected),
-    WrittenArena { body } => arena_block(mut state, position, body, expected),
+    WrittenArena { inputs, body } => arena_block(
+      mut state,
+      position,
+      inputs,
+      body,
+      expected,
+    ),
     WrittenFrozen { value, name, body } => frozen_block(
       mut state,
       position,
@@ -3109,6 +3120,12 @@ fn apply(
     WrittenName { name } => {
       match find_local(state, name) {
         Some(binding) => {
+          spawning_name_used(
+            mut state,
+            position: function.position,
+            binding,
+            called: true,
+          )
           callee := local_value(mut state, position: function.position, binding)
           return call_value(mut state, position, callee, arguments)
         },
@@ -3476,12 +3493,14 @@ fn call_function(
             None => (),
           }
           state.argument_lambda = argument.value.form is WrittenLambda { .. }
+          state.argument_name = argument.value.form is WrittenName { .. }
           checked := check(
             mut state,
             written: argument.value,
             expected: declared,
           )
           state.argument_lambda = false
+          state.argument_name = false
           if argument.mark == MarkedMove {
             moved(mut state, position: argument.position, value: argument.value)
           }
@@ -5745,6 +5764,8 @@ fn lambda(
   saved_loops := state.loops
   returned := wanted_result or variable(mut state)
   as_argument := state.argument_lambda
+  as_named := state.named_lambda
+  state.named_lambda = false
   saved_lambda_scopes := state.lambda_scopes
   saved_lambda_spawns := state.lambda_spawns
   outer_depth := state.lambda_depth
@@ -5864,13 +5885,14 @@ fn lambda(
   state.result = saved_result
   state.loops = saved_loops
   spawns_outward := state.lambda_spawns
-  if spawns_outward && !as_argument {
+  if spawns_outward && !as_argument && !as_named {
     report(
       mut state,
       position,
-      message: "a lambda that spawns into the scope around it can't leave that scope: it is written as an argument of a call (bound to a name: not built yet)",
+      message: "a lambda that spawns into the scope around it can't leave that scope: it is written as an argument of a call or bound to a name",
     )
   }
+  state.lambda_spawned = spawns_outward
   state.lambda_scopes = saved_lambda_scopes
   state.lambda_spawns = saved_lambda_spawns
     || spawns_outward && outer_depth > 0 && saved_lambda_scopes == state.scopes
@@ -6190,6 +6212,11 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
         WrittenBinding { mutable: is_mutable, .. } => is_mutable,
         _ => false,
       }
+      named := value.form is WrittenLambda { .. }
+        && pattern.form is WrittenBinding { .. }
+        && !mutable
+      state.named_lambda = named
+      state.lambda_spawned = false
       typed := match pattern.annotation {
         Some(annotation) => {
           declared := annotation_type(mut state, written: annotation)
@@ -6224,6 +6251,13 @@ fn statement_node(mut state: State, written: WrittenStatement) -> Statement {
       locals_before := state.locals.len()
       bound := late_pattern(mut state, written: pattern, declared, base, size)
       hold_linear(mut state, locals_before, value)
+      state.named_lambda = false
+      if named && state.lambda_spawned {
+        for binding in state.locals.drop(locals_before) {
+          mut state.spawning_names.push(binding.binder)
+        }
+      }
+      state.lambda_spawned = false
       Bind { pattern: bound, value: typed.expression }
     },
     WrittenAssign { marked, place, value } => assignment(
@@ -8708,13 +8742,18 @@ fn raced(
   }
 }
 
-/// `arena { body }` (SPEC.md 10.3): the body's value, which leaves by copy.
+/// `arena (a, b) { body }` (SPEC.md 10.3): the body's value, which leaves by copy.
 fn arena_block(
   mut state: State,
   position: Int,
+  inputs: []WrittenExpression,
   body: WrittenExpression,
   expected: Type?,
 ) -> Typed {
+  mut read: []Expression = []
+  for input in inputs {
+    mut read.push(infer(mut state, written: input, expected: None).expression)
+  }
   typed := infer(mut state, written: body, expected)
   value := match expected {
     Some(wanted) => coerce(
@@ -8731,7 +8770,7 @@ fn arena_block(
       mut state,
       position,
       declared,
-      form: tree.Arena { body: value },
+      form: tree.Arena { inputs: read, body: value },
     ),
     type_: declared,
   }
@@ -8888,6 +8927,33 @@ fn has_duty(state: State, declared: Type) -> Bool {
       depth: 0,
     ),
     _ => false,
+  }
+}
+
+/// SPEC.md 9.1: a lambda bound to a name that spawns into the scope around it can't leave that scope, as a handle can't. Its name is only called or given to a call; a lambda that calls it spawns into that scope too; a task can't capture it.
+fn spawning_name_used(
+  mut state: State,
+  position: Int,
+  binding: LocalBinding,
+  called: Bool,
+) {
+  if !state.spawning_names.contains(binding.binder) {
+    return
+  }
+  if binding.task < state.task_depth {
+    report(
+      mut state,
+      position,
+      message: f"a lambda that spawns into the scope around it can't be captured by a task: `{binding.name}` spawns",
+    )
+  } else if !called {
+    report(
+      mut state,
+      position,
+      message: f"a lambda that spawns into the scope around it can't leave that scope: `{binding.name}` is only called or given to a call",
+    )
+  } else if binding.depth < state.lambda_depth {
+    state.lambda_spawns = true
   }
 }
 
