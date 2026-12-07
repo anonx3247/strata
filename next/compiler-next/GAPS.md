@@ -85,7 +85,7 @@ Open:
 13. **A test's concrete capabilities** (`Files` with a temporary folder, `Clock`, `Random`): each is a do-nothing mock.
 14. (built) `view` shows a pure function as `pure fn NAME` at level 0, `pure` before its `fn` at level 1, and `"pure": true` with `--json`; the text at level 2 (what `edit` reads) leaves it out.
 15. (built) `assumed` is refused outside capability code (an impl of a capability trait for a concrete type) and externs.
-16. From tasks (L3, listed so they are not lost): a lambda that spawns bound to a name; a lent capability given back at `await` and not only at the scope's end; a use after `close` of a captured sender in the same task.
+16. From tasks (L3, listed so they are not lost): a lent capability given back at `await` and not only at the scope's end; a use after `close` of a captured sender in the same task.
 
 ## Values (6.11, 12)
 

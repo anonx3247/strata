@@ -72,6 +72,10 @@ pub type State = {
   pub lambda_scopes: Int, // the scopes open where the innermost lambda starts, whether a task was spawned in its body into a scope around it, and whether the lambda at hand is an argument of a call
   pub lambda_spawns: Bool,
   pub argument_lambda: Bool,
+  pub named_lambda: Bool = false, // the lambda at hand is bound to a name, whether the last lambda spawned into a scope around it, the binders of such lambdas, and whether the name at hand is a call's argument
+  pub lambda_spawned: Bool = false,
+  pub spawning_names: []Int = [],
+  pub argument_name: Bool = false,
   pub task_serial: Int, // the task bodies numbered as they are met, the one at hand (0: no task), and the capabilities lent to tasks
   pub current_task: Int,
   pub lent: []Lent,
@@ -274,6 +278,10 @@ pub fn begin_definition(mut state: State, id: Id) {
   state.lambda_scopes = 0
   state.lambda_spawns = false
   state.argument_lambda = false
+  state.named_lambda = false
+  state.lambda_spawned = false
+  state.spawning_names = []
+  state.argument_name = false
   state.task_serial = 0
   state.current_task = 0
   state.lent = []
