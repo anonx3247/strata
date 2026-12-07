@@ -90,6 +90,7 @@ pub type MachineScalar = s8
   | u32
   | s64
   | u64
+  | usize
   | f16
   | bf16
   | f32
