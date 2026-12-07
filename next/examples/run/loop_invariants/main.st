@@ -1,4 +1,4 @@
-//! A loop invariant that is not proven is checked at the loop's head, on entry and after each pass (SPEC.md 8.3): one that holds runs on, one that turns false stops the program.
+//! Built with `--check-invariants`: a loop invariant that is not proven is checked at the loop's head, on entry and after each pass (SPEC.md 8.3): one that holds runs on, one that turns false stops the program. By default no invariant is checked at run time.
 
 use std.io.Console
 

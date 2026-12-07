@@ -66,6 +66,7 @@ fn build_through_llvm(
     output,
     left_out,
     task_stack: task_stack(settings),
+    checks_invariants: options.flags.contains("--check-invariants"),
     cap disk,
     cap process,
   ) {
@@ -128,7 +129,11 @@ fn dump_mir(
   } else {
     proven_checks(packages: loaded.packages, files: loaded.files, cap disk)
   }
-  translated := match lower_program(packages: loaded.packages, left_out) {
+  translated := match lower_program(
+    packages: loaded.packages,
+    left_out,
+    checks_invariants: options.flags.contains("--check-invariants"),
+  ) {
     Ok(found) => found,
     Err(problems) => {
       mut messages: []Report = []
