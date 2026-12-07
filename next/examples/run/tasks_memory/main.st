@@ -32,7 +32,7 @@ fn main(cap console: Console) {
   mut kept: List[String] = []
   mut served := 0
   for request in 0..50 {
-    arena () {
+    arena {
       if request % 7 == 0 {
         continue
       }
@@ -44,7 +44,7 @@ fn main(cap console: Console) {
     }
   }
   console.print(f"served {served}, kept {kept.len()}: {kept[0]}")
-  last: List[Int] = arena () {
+  last: List[Int] = arena {
     made := squares(count: 10)
     [made[9], made[8]]
   }
