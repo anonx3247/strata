@@ -14,8 +14,8 @@ use walk.{Node, StatementNode, ExpressionNode, children, size}
 use command_line.{Options, load_around, failed}
 use planning.{Change, plan}
 use command_edit.{edit_under_lock, seed_of}
-use store.{PackageFiles, read_files}
-use loading.load_files
+use store.PackageFiles
+use current.load_package
 use solver.{find_solver, default_budget}
 use proof_cache.{prover_version, empty_cache}
 use ladder.Settings
@@ -804,14 +804,12 @@ pub fn command(
   around := load_around(options, cap disk, cap process) except messages {
     return failed(messages, cap console)
   }
-  files := read_files(
+  loaded := load_package(
     folder: options.folder,
     name: around.name,
+    dependencies: around.packages,
     cap disk,
-  ) except problem { return failed(messages: [problem], cap console) }
-  loaded := load_files(files, dependencies: around.packages) except messages {
-    return failed(messages, cap console)
-  }
+  ) except messages { return failed(messages, cap console) }
   solver_path := find_solver([], cap disk, cap process) except problem {
     return failed(messages: ["next fix: " + problem], cap console)
   }
@@ -875,7 +873,7 @@ pub fn command(
       place := f"{join(parts: module.path.path, separator: ".")}.{shown}"
       found := search(
         settings,
-        files,
+        files: loaded.files,
         dependencies: around.packages,
         package: loaded.package,
         module,

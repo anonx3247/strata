@@ -2,6 +2,8 @@
 
 use tree
 use tree.{Key, ModulePath, Id, Expression, ParameterMode}
+use bytes.Byte
+use text_hash.text_digest
 
 pub type World = {
   pub modules: []ModulePath,
@@ -65,9 +67,14 @@ pub type Type =
   // a type still to be found by unification
   | TypeVariable { pub index: Int }
 
-pub type RecordField = { pub name: String, pub type_: Type }
+/// A structural record type's field: `id` is the id derived from `name`
+/// (`structural_id`).
+pub type RecordField = { pub id: Id, pub name: String, pub type_: Type }
 
+/// A function type's parameter: `id` is the id derived from `name`
+/// (`structural_id`).
 pub type FunctionParameter = {
+  pub id: Id,
   pub name: String,
   pub type_: Type,
   pub mode: ParameterMode,
@@ -339,6 +346,7 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
       for field in fields {
         mut changed.push(
           RecordField {
+            id: field.id,
             name: field.name,
             type_: substitute(declared: field.type_, arguments),
           },
@@ -357,6 +365,7 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
       for parameter in parameters {
         mut changed.push(
           FunctionParameter {
+            id: parameter.id,
             name: parameter.name,
             type_: substitute(declared: parameter.type_, arguments),
             mode: parameter.mode,
@@ -447,10 +456,8 @@ fn substitute_fields(fields: []FieldInfo, arguments: []Type) -> []FieldInfo {
 }
 
 /// The key of a structural record's field or a function type's parameter:
-/// core's module and a number made from the name alone, the same in every
-/// module. SPEC.md 3.4 asks for the first 4 bytes of the name's SHA-256;
-/// until core has SHA-256 this is FNV-1a over the name's bytes, with the top
-/// bit set so that it is never an id drawn by counting.
+/// core's module and the id derived from the name alone, the same in every
+/// module (SPEC.md 3.4).
 pub fn structural_key(_name: String) -> Key {
   Key {
     module: ModulePath { package: "core", path: [] },
@@ -458,36 +465,81 @@ pub fn structural_key(_name: String) -> Key {
   }
 }
 
-pub fn structural_id(_name: String) -> Id {
-  mut hash := 2166136261
+/// The id derived from a structural field's or a function type's parameter's
+/// name: the first 4 bytes of the name's SHA-256, the next 4 when those are
+/// 0, with the top bit set, which no id drawn by counting has.
+pub fn structural_id(
+  _name: String,
+) -> Id where it >= 2147483648 && it < 4294967296 {
+  mut bytes: []u8 = []
   mut index := 0
   while index < _name.byte_len() {
-    hash = bit_xor_small(value: hash, byte: Int(_name.byte_at(index)))
-    hash = hash * 16777619 % 4294967296
+    mut bytes.push(_name.byte_at(index))
     index += 1
   }
-  2147483648 + hash % 2147483648
+  digest := text_digest(bytes)
+  first := four_bytes(digest, offset: 0)
+  chosen: Int = if first == 0 {
+    four_bytes(digest, offset: 4)
+  } else {
+    first
+  }
+  2147483648 + chosen % 2147483648
 }
 
-/// Exclusive or of a number below 2^32 and a byte.
-fn bit_xor_small(value, byte: Int) -> Int {
-  low := value % 256
-  mut mixed := 0
-  mut bit := 1
-  mut left := low
-  mut right := byte % 256
-  mut count := 0
-  while count < 8 {
-    if left % 2 != right % 2 {
-      mixed += bit
-    }
-    left /= 2
-    right /= 2
-    bit *= 2
-    count += 1
+/// The number the 4 bytes at an offset of a digest spell, the first the
+/// highest.
+fn four_bytes(_digest: []Byte, offset: Int) -> Int where it >= 0 {
+  mut value := 0
+  mut index := offset
+  while index < offset + 4 && index >= 0 && index < _digest.len() {
+    value = value * 256 + _digest[index]
+    index += 1
   }
-  value - low + mixed
+  if value >= 0 {
+    value
+  } else {
+    0
+  }
 }
+
+/// The names table with a derived name under its id, or the other name
+/// already there: two names of one derived id are not both used in a module
+/// (SPEC.md 3.4).
+pub fn with_derived_name(
+  _names: Dict[Id, String],
+  id: Id,
+  name: String,
+) -> Dict[Id, String] ! String
+  ensures match it {
+    Ok(table) => table.get(id) == Some(name),
+    Err(other) => other != name && _names.get(id) == Some(other),
+  } {
+  match _names.get(id) {
+    Some(known) => if known == name {
+      _names
+    } else {
+      known
+    },
+    None => {
+      mut table := _names
+      mut table.insert(key: id, value: name)
+      table
+    },
+  }
+}
+
+/// SPEC.md 3.4: of two different names with one derived id, a module's names
+/// take the first and refuse the second.
+law names_of_one_derived_id_are_refused(
+  names: Dict[Id, String],
+  id: Id,
+  first, second: String,
+  table: Dict[Id, String],
+)
+  requires first != second
+    && with_derived_name(names, id, name: first) == Ok(table)
+  holds with_derived_name(table, id, name: second) == Err(first)
 
 /// Whether two modules are the same.
 pub fn same_module(left, right: ModulePath) -> Bool {
