@@ -171,10 +171,10 @@ fn int_primitive(_method: String) -> IntegerCall? {
 }
 
 /// The decimal text of a natural number given as bytes, least significant first.
-pub fn decimal_of_bytes(_bytes: []Int) -> String {
+pub fn decimal_of_bytes(_bytes: []u8) -> String {
   mut value := 0
   for byte in _bytes.reversed() {
-    value = value * 256 + byte
+    value = value * 256 + Int(byte)
   }
   f"{value}"
 }

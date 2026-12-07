@@ -2504,7 +2504,7 @@ fn eval(
         mut place := bytes.len() - 1
         while place >= 0
           decreases place + 1 {
-          number = number * 256 + bytes[place]
+          number = number * 256 + Int(bytes[place])
           place -= 1
         }
         integer(terms: mut walk.logic.terms, value: number)

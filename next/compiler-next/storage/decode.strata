@@ -377,10 +377,7 @@ fn read_pool(mut _reader: Reader) -> Bool ! DecodeError {
       mut _reader.constants.push(TextConstant(read.value))
     } else if tag == 1 {
       read := read_bytes(bytes: _reader.bytes, at: _reader.at)!
-      mut content: []Int = []
-      for byte in read.value {
-        mut content.push(Int(byte))
-      }
+      content := read.value
       if !is_large(content) {
         return refused(
           reader: _reader,
