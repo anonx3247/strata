@@ -286,6 +286,19 @@ The runtime is a native object linked into each program, so its calls are never 
 ### A larger stack for native `main`
 The JIT runs `main` on a larger stack; a native binary could too, so recursion depth doesn't depend on how a program is run. (Claude, 2026-11-23)
 
+### `ROA` as a type function, a sketch
+SPEC §6.7 makes representation types type functions; this is how the user sketched `ROA` (a record of arrays: one column per field). It takes a list of records whose fields are all lists of primitives and gives a record with a list per field:
+
+```
+type ROA[T: List[K: Record where all(K.fields, f -> f.type == List[P: Primitive])]] = Record {
+  fields: [Field { name: f.name, type_: List[f.type] } for f in K.fields]
+}
+
+type Vec3 = { x, y, z: f32 }
+```
+
+Open: the bound's syntax (a pattern `List[K: …]` inside a bound, `Primitive` now `MachineScalar`), and whether the columns are `[..]T` arrays rather than lists. (user, 2026-12-07)
+
 ## Concurrency
 
 ### A deterministic scheduler for tests
