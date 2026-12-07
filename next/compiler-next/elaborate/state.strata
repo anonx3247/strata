@@ -290,6 +290,33 @@ pub fn report(mut state: State, position: Int, message: String) {
   mut state.problems.push(value)
 }
 
+/// Puts a structural field's or a function type's parameter's name in the
+/// module's names under its derived id, and gives that id (SPEC.md 3.4).
+pub fn remember_structural(
+  mut state: State,
+  position: Int,
+  name: String,
+) -> Id {
+  id := structural_id(name)
+  remember_derived(mut state, position, id, name)
+  id
+}
+
+/// Puts a name in the module's names under the id derived from it. A second
+/// name of the same id is a problem naming both (SPEC.md 3.4).
+pub fn remember_derived(mut state: State, position: Int, id: Id, name: String) {
+  match with_derived_name(state.names, id, name) {
+    Ok(table) => {
+      mut state.names = table
+    },
+    Err(other) => report(
+      mut state,
+      position,
+      message: f"`{name}` and `{other}` get the same structural id: rename one",
+    ),
+  }
+}
+
 /// Draws the next id of the module and gives it its name.
 pub fn draw_id(mut state: State, name: String) -> Id {
   drawn := state.next_id
@@ -815,32 +842,5 @@ pub fn require_no_leading_underscore(
       position,
       message: f"{what} is named with a leading `_`, which marks a positional parameter and nothing else: `{name.slice(from: 1, to: name.byte_len())}`, or `{name.slice(from: 1, to: name.byte_len())}_` when that is a keyword",
     )
-  }
-}
-
-/// Puts a structural field's or a function type's parameter's name in the
-/// module's names under its derived id, and gives that id (SPEC.md 3.4).
-pub fn remember_structural(
-  mut state: State,
-  position: Int,
-  name: String,
-) -> Id {
-  id := structural_id(name)
-  remember_derived(mut state, position, id, name)
-  id
-}
-
-/// Puts a name in the module's names under the id derived from it. A second
-/// name of the same id is a problem naming both (SPEC.md 3.4).
-pub fn remember_derived(mut state: State, position: Int, id: Id, name: String) {
-  match with_derived_name(state.names, id, name) {
-    Ok(table) => {
-      mut state.names = table
-    },
-    Err(other) => report(
-      mut state,
-      position,
-      message: f"`{name}` and `{other}` get the same structural id: rename one",
-    ),
   }
 }
