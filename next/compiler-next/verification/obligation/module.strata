@@ -107,7 +107,7 @@ pub fn is_vacuity_check(_kind: ObligationKind) -> Bool {
 
 /// Whether a kind's proof also needs the function to end (SPEC.md 8.1, "correctness is total").
 pub fn needs_the_end(_kind: ObligationKind) -> Bool {
-  _kind is EnsuresAtReturn
+  _kind is EnsuresAtReturn || _kind is LawHolds
 }
 
 /// A kind as `verify` prints it.
@@ -159,14 +159,6 @@ pub fn vacuity_finding(kind: ObligationKind, verdict: Verdict) -> String? {
   }
 }
 
-/// A vacuity check finds something only when it is proven: its goal follows from what says nothing.
-law an_unproven_vacuity_check_finds_nothing(
-  kind: ObligationKind,
-  verdict: Verdict,
-)
-  requires !(verdict is Proven { .. })
-  holds vacuity_finding(kind, verdict) == None
-
 /// A body is read only once its termination is proven.
 law unproven_bodies_stay_closed(callee: String, wanted: Bool)
   holds callee_origin(callee, termination: NotProven, wanted)
@@ -179,6 +171,10 @@ law ensures_needs_the_end(verdict: Verdict)
     verdict,
     ends: false,
   ) is Proven { .. })
+
+/// A law proven from functions not known to end is proven if they end: a law never runs, so nothing else stands for their contracts.
+law a_law_needs_the_end(verdict: Verdict)
+  holds !(final_verdict(kind: LawHolds, verdict, ends: false) is Proven { .. })
 
 /// A kind as the proof cache keeps it: its number and what it names.
 pub fn kind_code(_kind: ObligationKind) -> (Int, String) {
@@ -251,3 +247,11 @@ pub fn kind_from(number: Int, named: String) -> ObligationKind? {
 law kind_codes_round_trip(kind: ObligationKind)
   holds kind_from(number: kind_code(kind).0, named: kind_code(kind).1)
     == Some(kind)
+
+/// A vacuity check finds something only when it is proven: its goal follows from what says nothing.
+law an_unproven_vacuity_check_finds_nothing(
+  kind: ObligationKind,
+  verdict: Verdict,
+)
+  requires !(verdict is Proven { .. })
+  holds vacuity_finding(kind, verdict) == None
