@@ -1,6 +1,7 @@
 //! Lowering: a program of stored packages to the mid-level IR. Each function is compiled for the types it is used with; every value is a word; a record, a tuple and a member with contents are blocks whose first word is a tag; an atom is its tag.
 
 use tree.{
+  Extern,
   Module,
   ModulePath,
   Key,
@@ -191,7 +192,7 @@ use lower_layout.{
   FunctionLayout,
   Interface,
   PlacedType,
-  interfaces,
+  callable_interfaces,
   function_layouts,
   constant_value_start,
   impl_type_parameters,
@@ -822,8 +823,64 @@ fn request_function(
   )
 }
 
+/// Calls the C function `symbol` with the words `values`; through a helper thread when it `waits` (SPEC.md 9.13), the arguments in a block the caller holds meanwhile.
+fn call_foreign(
+  mut l: Lowering,
+  mut f: Frame,
+  symbol: String,
+  waits: Bool,
+  values: []Int,
+) -> Int {
+  if !waits {
+    return foreign_call(mut l, mut f, symbol, arguments: values)
+  }
+  block := allocate(mut l, mut f, words: values.len())
+  mut offset := 0
+  for value in values {
+    effect(b: mut f.builder, operation: Store { address: block, offset, value })
+    offset += 1
+  }
+  held := word(b: mut f.builder, operation: Take { value: block })
+  set_kind(b: mut f.builder, value: held, kind: leaf_kind(mut l))
+  declare_foreign(mut l, symbol, parameters: values.len())
+  function := word(
+    b: mut f.builder,
+    operation: FunctionAddress { function: symbol },
+  )
+  count := constant(b: mut f.builder, value: values.len())
+  foreign_call(
+    mut l,
+    mut f,
+    symbol: "strata_blocking_call",
+    arguments: [function, held, count],
+  )
+}
+
+/// Whether an extern checks anything at run time (SPEC.md 11.1): a `requires` or a refined parameter at each call; a non-`pure` one's `ensures` and refined result after it.
+fn foreign_checks(l: Lowering, home: Home) -> Bool {
+  match home.top.form {
+    Extern { pure_, parameters, result, contracts, .. } => parameters.any(
+      parameter -> refines(l, declared: parameter.type_),
+    )
+      || contracts.any(
+        contract -> !contract.assumed_
+          && (contract.form is Requires || !pure_ && contract.form is Ensures),
+      )
+      || !pure_ && refines(l, declared: result),
+    _ => false,
+  }
+}
+
+/// Whether a function's `ensures` and result are trusted, not checked: a `pure` extern's (SPEC.md 11.1).
+fn trusts_its_result(_home: Home) -> Bool {
+  match _home.top.form {
+    Extern { pure_, .. } => pure_,
+    _ => false,
+  }
+}
+
 fn interface_at(_home: Home) -> Interface? {
-  interfaces(_home.top).get(_home.method)
+  callable_interfaces(_home.top).get(_home.method)
 }
 
 fn layout_at(_home: Home) -> FunctionLayout? {
@@ -4594,36 +4651,19 @@ fn lower_call(
             arguments,
           ),
         },
-        ForeignEntry { symbol, waits, .. } => {
+        ForeignEntry { symbol, waits, home, trusted, .. } => if !trusted
+          && foreign_checks(l, home) {
+          lower_function_call(
+            mut l,
+            mut f,
+            expression,
+            key: definition,
+            home,
+            arguments,
+          )
+        } else {
           values := lower_arguments(mut l, mut f, arguments)
-          if waits {
-            // the arguments in a block the caller holds while a helper thread makes the call (SPEC.md 9.13)
-            block := allocate(mut l, mut f, words: values.len())
-            mut offset := 0
-            for value in values {
-              effect(
-                b: mut f.builder,
-                operation: Store { address: block, offset, value },
-              )
-              offset += 1
-            }
-            held := word(b: mut f.builder, operation: Take { value: block })
-            set_kind(b: mut f.builder, value: held, kind: leaf_kind(mut l))
-            declare_foreign(mut l, symbol, parameters: values.len())
-            function := word(
-              b: mut f.builder,
-              operation: FunctionAddress { function: symbol },
-            )
-            count := constant(b: mut f.builder, value: values.len())
-            foreign_call(
-              mut l,
-              mut f,
-              symbol: "strata_blocking_call",
-              arguments: [function, held, count],
-            )
-          } else {
-            foreign_call(mut l, mut f, symbol, arguments: values)
-          }
+          call_foreign(mut l, mut f, symbol, waits, values)
         },
         PrimitiveEntry { name } => {
           mut subject := unknown_type()
@@ -6260,17 +6300,31 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
       result := lower_expression(mut l, mut f, expression: body)
       finish_frame(mut l, mut f, value: result)
     },
-    None => {
-      report(mut l, message: "a function with no body")
-      zero := constant(b: mut f.builder, value: 0)
-      finish_frame(mut l, mut f, value: zero)
+    None => match instance.home.top.form {
+      Extern { blocking_, parameters, .. } => {
+        mut values: []Int = []
+        for index in 0..parameters.len() {
+          mut values.push(index)
+        }
+        symbol := name_of(
+          index: l.index,
+          key: Key { module: instance.home.module, id: instance.home.top.id },
+        )
+        result := call_foreign(mut l, mut f, symbol, waits: blocking_, values)
+        finish_frame(mut l, mut f, value: result)
+      },
+      _ => {
+        report(mut l, message: "a function with no body")
+        zero := constant(b: mut f.builder, value: 0)
+        finish_frame(mut l, mut f, value: zero)
+      },
     },
   }
   position = 0
   for contract in interface.contracts {
     match contract.form {
       Ensures { condition } => {
-        if !contract.assumed_ {
+        if !contract.assumed_ && !trusts_its_result(instance.home) {
           mut l.next = layout.contracts.get(position) or 0
           mut f.it_slot = f.result_slot
           mut f.it_kind = f.builder.result_kind
@@ -6289,14 +6343,16 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
   result_slot := f.result_slot
   result_text := f"the result of `{instance.name}`"
     + check_tag(l, check: f"{l.function} result")
-  check_refinement(
-    mut l,
-    mut f,
-    declared: interface.result,
-    start: layout.result,
-    slot: result_slot,
-    what: result_text,
-  )
+  if !trusts_its_result(instance.home) {
+    check_refinement(
+      mut l,
+      mut f,
+      declared: interface.result,
+      start: layout.result,
+      slot: result_slot,
+      what: result_text,
+    )
+  }
   return_frame(mut l, mut f)
 }
 
