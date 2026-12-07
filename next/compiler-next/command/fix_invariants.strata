@@ -1,0 +1,981 @@
+//! `next fix FOLDER --invariants [NAME] [--dry-run]` (SPEC.md 8.3, 14.4): searches the `while` loops of the functions whose checks the code alone does not prove for invariants that prove more, and writes those it finds into the function as `invariant` clauses, through an edit. `verify` and `build` never search.
+//! The candidates are read off the loop's text: its condition's comparisons made non-strict, and each variable its body assigns compared with 0, with what it was bound to before the loop, and with the other variables assigned. All are written into a copy of the definition. Those not proven on entry and after a pass are left out, again until each one left is proven with the others as facts. Then each one left is dropped while the function proves as much without it.
+
+use std.io.Console
+use std.fs.Files
+use std.process.Process
+use syntax.tree.{Key, Definition, Module, Function, While}
+use syntax.program.{Package, PackageModule}
+use syntax.token.{Token, Keyword, Punctuation, Identifier, Newline}
+use syntax.lex.lex
+use print.print_definition
+use print.settings.default_settings
+use syntax.walk.{Node, StatementNode, ExpressionNode, children, size}
+use command.line.{Options, load_around, failed}
+use package.planning.{Change, plan}
+use command.edit.{edit_under_lock, seed_of}
+use storage.store.PackageFiles
+use package.current.load_package
+use verification.smt.solver.{find_solver, default_budget}
+use verification.proof_cache.{prover_version, empty_cache}
+use verification.ladder.Settings
+use verification.smt.verdict.Proven
+use verification.obligation.{
+  InvariantOnEntry,
+  InvariantAfterPass,
+  is_vacuity_check,
+}
+use verification.run.{Line, verify_stated}
+use verification.obligation.walk.{
+  Walk,
+  Placed,
+  start_walk,
+  walk_function,
+  provable,
+  body_start,
+}
+use backend.lower.index.name_of
+
+/// A `while` loop in a definition's text: the byte offset of its body's `{`, its condition as written, how many `invariant` clauses it has, and the candidates to try. A `loop` takes no clause: it has no candidate.
+type Loop = {
+  brace: Int,
+  condition: String,
+  written: Int,
+  candidates: []String,
+}
+
+/// A candidate written into the text given to the edit: its line there, its loop and its place among the loop's candidates.
+type Written = { line: Int, loop_: Int, place: Int }
+
+/// What a search found for one definition: the clauses to write, by loop.
+type Search = {
+  kept: [][]String,
+  proven_before: Int,
+  proven_after: Int,
+  note: String?,
+}
+
+/// Whether a byte is a space, a tab or a line's end.
+fn is_blank(_byte: Int) -> Bool {
+  _byte == 32 || _byte == 9 || _byte == 10
+}
+
+/// A text without the blanks at its ends.
+fn without_blanks(_text: String) -> String {
+  mut from := 0
+  mut to := _text.byte_len()
+  while from < to && is_blank(Int(_text.byte_at(from))) {
+    from += 1
+  }
+  while to > from && is_blank(Int(_text.byte_at(to - 1))) {
+    to -= 1
+  }
+  _text.slice(from, to)
+}
+
+/// The text from one token to the start of another.
+fn between(text: String, tokens: []Token, from, to: Int) -> String {
+  first := match tokens.get(from) {
+    Some(token) => token.position,
+    None => text.byte_len(),
+  }
+  last := match tokens.get(to) {
+    Some(token) => token.position,
+    None => text.byte_len(),
+  }
+  if first >= last {
+    return ""
+  }
+  without_blanks(text.slice(from: first, to: last))
+}
+
+/// A token's punctuation, or the empty text.
+fn mark_of(_token: Token) -> String {
+  match _token.kind {
+    Punctuation(mark) => mark,
+    _ => "",
+  }
+}
+
+/// A token's keyword, or the empty text.
+fn word_of_token(_token: Token) -> String {
+  match _token.kind {
+    Keyword(word) => word,
+    _ => "",
+  }
+}
+
+/// A token's name when it is an identifier, or the empty text.
+fn name_of_token(_token: Token) -> String {
+  match _token.kind {
+    Identifier(name) => name,
+    _ => "",
+  }
+}
+
+/// How a bracket changes the depth: 1 for `(` and `[`, -1 for `)` and `]`.
+fn depth_step(_mark: String) -> Int {
+  if _mark == "(" || _mark == "[" {
+    1
+  } else if _mark == ")" || _mark == "]" {
+    -1
+  } else {
+    0
+  }
+}
+
+/// Adds a candidate once.
+fn add_candidate(mut found: []String, candidate: String) {
+  if !found.contains(candidate) && found.len() < 16 {
+    mut found.push(candidate)
+  }
+}
+
+/// The candidates a condition gives: for each part joined by `&&` that is one comparison, the comparison made non-strict, which still holds when the loop ends. The condition is the tokens from `from` up to `to`.
+fn condition_candidates(
+  text: String,
+  tokens: []Token,
+  from, to: Int,
+  mut found: []String,
+) {
+  mut start := from
+  mut at := from
+  mut depth := 0
+  while at <= to {
+    mark := match tokens.get(at) {
+      Some(token) => mark_of(token),
+      None => "",
+    }
+    if at == to || depth == 0 && mark == "&&" {
+      comparison_candidates(text, tokens, from: start, to: at, mut found)
+      start = at + 1
+    }
+    depth += depth_step(mark)
+    at += 1
+  }
+}
+
+/// The candidates of one part of a condition, the tokens from `from` up to `to`.
+fn comparison_candidates(
+  text: String,
+  tokens: []Token,
+  from, to: Int,
+  mut found: []String,
+) {
+  mut depth := 0
+  mut operator := ""
+  mut place := -1
+  mut plain := true
+  mut at := from
+  while at < to {
+    mark := match tokens.get(at) {
+      Some(token) => mark_of(token),
+      None => "",
+    }
+    if depth == 0 {
+      if mark == "||" || mark == "==>" || mark == "<=>" || mark == "==" {
+        plain = false
+      }
+      if mark == "<"
+        || mark == "<="
+        || mark == ">"
+        || mark == ">="
+        || mark == "!=" {
+        if place >= 0 {
+          plain = false
+        }
+        operator = mark
+        place = at
+      }
+    }
+    depth += depth_step(mark)
+    at += 1
+  }
+  if !plain || place < 0 {
+    return
+  }
+  left := between(text, tokens, from, to: place)
+  right := between(text, tokens, from: place + 1, to)
+  if left == "" || right == "" {
+    return
+  }
+  if operator == "<" {
+    add_candidate(mut found, candidate: f"{left} <= {right}")
+  } else if operator == "<=" {
+    add_candidate(mut found, candidate: f"{left} <= {right} + 1")
+  } else if operator == ">" {
+    add_candidate(mut found, candidate: f"{left} >= {right}")
+  } else if operator == ">=" {
+    add_candidate(mut found, candidate: f"{left} >= {right} - 1")
+  } else {
+    add_candidate(mut found, candidate: f"{left} <= {right}")
+    add_candidate(mut found, candidate: f"{left} >= {right}")
+  }
+}
+
+/// Whether a punctuation assigns: `=` and the operators that change a variable.
+fn assigns(_mark: String) -> Bool {
+  _mark == "="
+    || _mark == "+="
+    || _mark == "-="
+    || _mark == "*="
+    || _mark == "/="
+    || _mark == "%="
+}
+
+/// The variables a loop's body assigns whole, in the order met. The body's `{` is the token at `brace`.
+fn assigned_in(tokens: []Token, brace: Int) -> []String {
+  mut names: []String = []
+  mut depth := 1
+  mut at := brace + 1
+  while at < tokens.len() && depth > 0 {
+    mark := match tokens.get(at) {
+      Some(token) => mark_of(token),
+      None => "",
+    }
+    if mark == "{" {
+      depth += 1
+    } else if mark == "}" {
+      depth -= 1
+    }
+    name := match tokens.get(at) {
+      Some(token) => name_of_token(token),
+      None => "",
+    }
+    after := match tokens.get(at + 1) {
+      Some(token) => mark_of(token),
+      None => "",
+    }
+    starts := match tokens.get(at - 1) {
+      Some(token) => token.kind is Newline || mark_of(token) == "{",
+      None => false,
+    }
+    if name != "" && starts && assigns(after) && !names.contains(name) {
+      mut names.push(name)
+    }
+    at += 1
+  }
+  names
+}
+
+/// What a variable was bound to by the nearest `mut name := value` or `mut name: T = value` before the token at `before`, when the value is short; else the empty text.
+fn bound_before(
+  text: String,
+  tokens: []Token,
+  before: Int,
+  name: String,
+) -> String {
+  mut at := before - 1
+  while at >= 1 {
+    is_binding := match (tokens.get(at - 1), tokens.get(at)) {
+      (Some(first), Some(second)) => word_of_token(first) == "mut"
+        && name_of_token(second) == name,
+      _ => false,
+    }
+    if is_binding {
+      mut value := -1
+      mut end := at + 1
+      while end < before {
+        match tokens.get(end) {
+          Some(token) => {
+            if token.kind is Newline {
+              break
+            }
+            if value < 0 && (mark_of(token) == ":=" || mark_of(token) == "=") {
+              value = end + 1
+            }
+          },
+          None => break,
+        }
+        end += 1
+      }
+      if value >= 0 && end > value && end - value <= 6 {
+        return between(text, tokens, from: value, to: end)
+      }
+      return ""
+    }
+    at -= 1
+  }
+  ""
+}
+
+/// The loops of a definition's text, in the order written: one for each `while` and each `loop`.
+fn loops_in(text: String, tokens: []Token) -> []Loop {
+  mut loops: []Loop = []
+  mut at := 0
+  while at < tokens.len() {
+    word := match tokens.get(at) {
+      Some(token) => word_of_token(token),
+      None => "",
+    }
+    if word == "loop" {
+      mut loops.push(
+        Loop { brace: -1, condition: "", written: 0, candidates: [] },
+      )
+    } else if word == "while" {
+      mut depth := 0
+      mut end := at + 1
+      mut clause := -1
+      mut written := 0
+      mut brace := -1
+      while end < tokens.len() && brace < 0 {
+        match tokens.get(end) {
+          Some(token) => {
+            mark := mark_of(token)
+            inner := word_of_token(token)
+            if depth == 0 && mark == "{" {
+              brace = end
+            } else {
+              if depth == 0 && (inner == "invariant" || inner == "decreases") {
+                if clause < 0 {
+                  clause = end
+                }
+                if inner == "invariant" {
+                  written += 1
+                }
+              }
+              depth += depth_step(mark)
+              end += 1
+            }
+          },
+          None => break,
+        }
+      }
+      if brace < 0 {
+        mut loops.push(
+          Loop { brace: -1, condition: "", written: 0, candidates: [] },
+        )
+      } else {
+        condition_end := if clause < 0 {
+          brace
+        } else {
+          clause
+        }
+        mut candidates: []String = []
+        condition_candidates(
+          text,
+          tokens,
+          from: at + 1,
+          to: condition_end,
+          found: mut candidates,
+        )
+        names := assigned_in(tokens, brace)
+        for name in names {
+          add_candidate(found: mut candidates, candidate: f"{name} >= 0")
+          bound := bound_before(text, tokens, before: at, name)
+          if bound != "" && bound != "0" {
+            add_candidate(
+              found: mut candidates,
+              candidate: f"{name} >= {bound}",
+            )
+            add_candidate(
+              found: mut candidates,
+              candidate: f"{name} <= {bound}",
+            )
+          }
+        }
+        for name in names.take(3) {
+          for other in names.take(3) {
+            if name != other {
+              add_candidate(
+                found: mut candidates,
+                candidate: f"{name} <= {other}",
+              )
+            }
+          }
+        }
+        position := match tokens.get(brace) {
+          Some(token) => token.position,
+          None => -1,
+        }
+        mut loops.push(
+          Loop {
+            brace: position,
+            condition: between(text, tokens, from: at + 1, to: condition_end),
+            written,
+            candidates,
+          },
+        )
+      }
+    }
+    at += 1
+  }
+  loops
+}
+
+/// How many lines end before a byte offset of a text.
+fn lines_before(text: String, offset: Int) -> Int {
+  mut count := 0
+  mut at := 0
+  while at < offset && at < text.byte_len() {
+    if Int(text.byte_at(at)) == 10 {
+      count += 1
+    }
+    at += 1
+  }
+  count
+}
+
+/// A definition's text with clauses added to its loops: `chosen` holds each loop's, written before the body's `{`, one a line. Also where each was written.
+fn with_clauses(
+  text: String,
+  loops: []Loop,
+  chosen: [][]String,
+) -> (String, []Written) {
+  mut made := ""
+  mut cursor := 0
+  mut written: []Written = []
+  mut line := 1
+  mut number := 0
+  for found in loops {
+    clauses := chosen.get(number) or []
+    if found.brace >= cursor && clauses.len() > 0 {
+      piece := text.slice(from: cursor, to: found.brace)
+      made += piece
+      line += lines_before(text: piece, offset: piece.byte_len())
+      mut place := 0
+      for clause in clauses {
+        made = made + "\n    invariant " + clause
+        line += 1
+        mut written.push(Written { line, loop_: number, place })
+        place += 1
+      }
+      made += " "
+      cursor = found.brace
+    }
+    number += 1
+  }
+  made += text.slice(from: cursor, to: text.byte_len())
+  (made, written)
+}
+
+/// The line a refusal names in the text given, `<input>:LINE:COLUMN: …`; 0 for any other message.
+fn refused_line(_message: String) -> Int {
+  if !_message.starts_with("<input>:") {
+    return 0
+  }
+  mut value := 0
+  mut at := 8
+  while at < _message.byte_len() {
+    byte := Int(_message.byte_at(at))
+    if byte < 48 || byte > 57 {
+      return value
+    }
+    value = value * 10 + byte - 48
+    at += 1
+  }
+  value
+}
+
+/// The nodes of each loop's `invariant` clauses under a node whose first node is `start`, the loops in the order written.
+fn invariant_nodes(node: Node, start: Int, mut found: [][]Int) {
+  match node {
+    StatementNode(statement) => match statement {
+      While { condition, invariants, .. } => {
+        mut at := start + size(ExpressionNode(condition))
+        mut nodes: []Int = []
+        for clause in invariants {
+          at += size(ExpressionNode(clause))
+          mut nodes.push(at - 1)
+        }
+        mut found.push(nodes)
+      },
+      _ => (),
+    },
+    _ => (),
+  }
+  mut next := start
+  for child in children(node) {
+    invariant_nodes(node: child, start: next, mut found)
+    next += size(child)
+  }
+}
+
+/// Whether a line's obligation is proven.
+fn is_proven(_line: Line) -> Bool {
+  _line.outcome.verdict is Proven { .. }
+}
+
+/// Whether a line is an invariant's: on entry or after a pass.
+fn is_invariant(_line: Line) -> Bool {
+  _line.kind is InvariantOnEntry || _line.kind is InvariantAfterPass
+}
+
+/// Each obligation of a function up the ladder, with no cache.
+fn decided(
+  settings: Settings,
+  mut walk: Walk,
+  placed: Placed,
+  cap process: Process,
+) -> []Line {
+  walk_function(mut walk, placed)
+  mut cache := empty_cache(prover_version())
+  stated := walk.stated
+  verify_stated(
+    settings,
+    terms: mut walk.logic.terms,
+    mut cache,
+    stated,
+    cap process,
+  )
+}
+
+/// The functions tried with some invariant clauses left out: how many of their other obligations are proven, and the nodes among `candidates` whose invariant is not.
+fn tried(
+  settings: Settings,
+  mut walk: Walk,
+  functions: []Placed,
+  skipped: Set[Int],
+  candidates: []Int,
+  cap process: Process,
+) -> (Int, []Int) {
+  mut walk.skipped = skipped
+  mut proven := 0
+  mut failing: []Int = []
+  for placed in functions {
+    for line in decided(settings, mut walk, placed, cap process) {
+      if is_invariant(line) {
+        if !is_proven(line)
+          && candidates.contains(line.node)
+          && !failing.contains(line.node) {
+          mut failing.push(line.node)
+        }
+      } else if is_proven(line) && !is_vacuity_check(line.kind) {
+        proven += 1
+      }
+    }
+  }
+  (proven, failing)
+}
+
+/// The functions of a top-level definition among those with something to prove: the one `selector` names, or all of them.
+fn functions_of(
+  walk: Walk,
+  package: Package,
+  module: PackageModule,
+  top: Definition,
+  selector: String,
+) -> []Placed {
+  mut found: []Placed = []
+  for placed in provable(walk, package) {
+    if placed.module == module.path && placed.top.id == top.id {
+      name := name_of(
+        index: walk.logic.index,
+        key: Key { module: placed.module, id: placed.function.id },
+      )
+      if selector == "" || selector == name {
+        mut found.push(placed)
+      }
+    }
+  }
+  found
+}
+
+/// Searches one top-level definition's loops. `text` is the definition as printed, `loops` its loops.
+fn search(
+  settings: Settings,
+  files: PackageFiles,
+  dependencies: []Package,
+  package: Package,
+  module: PackageModule,
+  top: Definition,
+  selector, seed, text: String,
+  loops: []Loop,
+  cap process: Process,
+) -> Search {
+  mut chosen := [found.candidates for found in loops]
+  nothing := Search { kept: [], proven_before: 0, proven_after: 0, note: None }
+  mut tries := 0
+  mut made: Module? = None
+  mut refusal := ""
+  while tries < 4 && made is None {
+    (given, written) := with_clauses(text, loops, chosen)
+    match plan(
+      files,
+      changes: [Change { module: module.path, text: given, removals: [] }],
+      also: [],
+      dependencies,
+      seed,
+    ) {
+      Ok(planned) => {
+        for stored in planned.modules {
+          if stored.path == module.path {
+            made = Some(stored.module)
+          }
+        }
+        if made is None {
+          tries = 4
+        }
+      },
+      Err(messages) => {
+        mut dropped := 0
+        mut fewer: [][]String = []
+        mut number := 0
+        for clauses in chosen {
+          mut left: []String = []
+          mut place := 0
+          for clause in clauses {
+            mut refused := false
+            for message in messages {
+              line := refused_line(message)
+              for item in written {
+                if item.line == line
+                  && item.loop_ == number
+                  && item.place == place {
+                  refused = true
+                }
+              }
+            }
+            if refused {
+              dropped += 1
+            } else {
+              mut left.push(clause)
+            }
+            place += 1
+          }
+          mut fewer.push(left)
+          number += 1
+        }
+        refusal = messages.get(0) or ""
+        if dropped == 0 {
+          tries = 4
+        }
+        chosen = fewer
+      },
+    }
+    tries += 1
+  }
+  changed := made or {
+    return Search {
+      ...nothing,
+      note: "its candidates were refused: " + refusal,
+    }
+  }
+  mut modules: []PackageModule = []
+  for member in package.modules {
+    if member.path == module.path {
+      mut modules.push(PackageModule { path: member.path, module: changed })
+    } else {
+      mut modules.push(member)
+    }
+  }
+  tried_package := Package { name: package.name, modules }
+  mut position := -1
+  mut index := 0
+  for definition in module.module.definitions {
+    if definition.id == top.id {
+      position = index
+    }
+    index += 1
+  }
+  if changed.definitions.len() != module.module.definitions.len() {
+    return Search {
+      ...nothing,
+      note: "its module's definitions were not found again",
+    }
+  }
+  with_candidates := changed.definitions.get(position) or {
+    return Search { ...nothing, note: "its definition was not found again" }
+  }
+  mut walk := start_walk(
+    packages: dependencies + [tried_package],
+    hashing: false,
+  )
+  changed_module := PackageModule { path: module.path, module: changed }
+  mut nodes: [][]Int = []
+  for placed in functions_of(
+    walk,
+    package: tried_package,
+    module: changed_module,
+    top: with_candidates,
+    selector: "",
+  ) {
+    match placed.function.form {
+      Function { body, .. } => match body {
+        Some(code) => invariant_nodes(
+          node: ExpressionNode(code),
+          start: body_start(placed),
+          found: mut nodes,
+        ),
+        None => (),
+      },
+      _ => (),
+    }
+  }
+  if nodes.len() != loops.len() {
+    return Search { ...nothing, note: "its loops were not found again" }
+  }
+  mut candidates: []Int = []
+  mut number := 0
+  for found in loops {
+    clauses := chosen.get(number) or []
+    held := nodes.get(number) or []
+    if held.len() != found.written + clauses.len() {
+      return Search { ...nothing, note: "its clauses were not found again" }
+    }
+    for node in held.drop(found.written) {
+      mut candidates.push(node)
+    }
+    number += 1
+  }
+  functions := looping(
+    functions_of(
+      walk,
+      package: tried_package,
+      module: changed_module,
+      top: with_candidates,
+      selector,
+    ),
+  )
+  mut every: Set[Int] = Set {}
+  for node in candidates {
+    mut every.insert(node)
+  }
+  (before, _) := tried(
+    settings,
+    mut walk,
+    functions,
+    skipped: every,
+    candidates,
+    cap process,
+  )
+  mut skipped: Set[Int] = Set {}
+  mut settled := false
+  mut after := before
+  while !settled {
+    (proven, failing) := tried(
+      settings,
+      mut walk,
+      functions,
+      skipped,
+      candidates,
+      cap process,
+    )
+    after = proven
+    settled = failing.len() == 0
+    for node in failing {
+      mut skipped.insert(node)
+    }
+  }
+  if after <= before {
+    return Search { ...nothing, proven_before: before, proven_after: before }
+  }
+  for node in candidates {
+    if !skipped.contains(node) {
+      mut without := skipped
+      mut without.insert(node)
+      (proven, failing) := tried(
+        settings,
+        mut walk,
+        functions,
+        skipped: without,
+        candidates,
+        cap process,
+      )
+      if proven >= after && failing.len() == 0 {
+        skipped = without
+      }
+    }
+  }
+  mut kept: [][]String = []
+  number = 0
+  for found in loops {
+    clauses := chosen.get(number) or []
+    held := (nodes.get(number) or []).drop(found.written)
+    mut left: []String = []
+    mut place := 0
+    for clause in clauses {
+      node := held.get(place) or -1
+      if node >= 0 && !skipped.contains(node) {
+        mut left.push(clause)
+      }
+      place += 1
+    }
+    mut kept.push(left)
+    number += 1
+  }
+  Search { kept, proven_before: before, proven_after: after, note: None }
+}
+
+/// `next fix FOLDER --invariants [NAME] [--dry-run]`: the invariants found for the functions named NAME, or for every function, written into the package; with `--dry-run` they are only said. The exit code is 0 unless the package can't be read or an edit is refused.
+pub fn command(
+  options: Options,
+  cap console: Console,
+  cap disk: Files,
+  cap process: Process,
+) -> Int {
+  around := load_around(options, cap disk, cap process) except messages {
+    return failed(messages, cap console)
+  }
+  loaded := load_package(
+    folder: options.folder,
+    name: around.name,
+    dependencies: around.packages,
+    cap disk,
+  ) except messages { return failed(messages, cap console) }
+  solver_path := find_solver([], cap disk, cap process) except problem {
+    return failed(messages: ["next fix: " + problem], cap console)
+  }
+  settings := Settings {
+    solver: solver_path,
+    budget: default_budget(),
+    prover: prover_version(),
+    only: None,
+  }
+  selector := options.extras.get(0) or ""
+  seed := seed_of(given: options.values.get("--seed"), cap process)
+  dry := options.flags.contains("--dry-run")
+  trace := options.flags.contains("--trace")
+  mut walk := start_walk(
+    packages: around.packages + [loaded.package],
+    hashing: false,
+  )
+  mut clauses_written := 0
+  mut exit := 0
+  for module in loaded.package.modules {
+    for top in module.module.definitions {
+      functions := functions_of(
+        walk,
+        package: loaded.package,
+        module,
+        top,
+        selector,
+      )
+      if functions.len() == 0 {
+        continue
+      }
+      text := print_definition(
+        module,
+        program: around.packages + [loaded.package],
+        settings: default_settings(),
+        definition: top,
+      )
+      tokens := lex(text) except continue
+      loops := loops_in(text, tokens)
+      if !loops.any(each -> each.candidates.len() > 0) {
+        continue
+      }
+      mut open := false
+      for placed in looping(functions) {
+        for line in decided(settings, mut walk, placed, cap process) {
+          if !is_proven(line) && !is_vacuity_check(line.kind) {
+            open = true
+          }
+        }
+      }
+      if !open {
+        continue
+      }
+      shown := match top.form {
+        Function { .. } => name_of(
+          index: walk.logic.index,
+          key: Key { module: module.path, id: top.id },
+        ),
+        _ => f"impl#{top.id}",
+      }
+      place := f"{join(parts: module.path.path, separator: ".")}.{shown}"
+      found := search(
+        settings,
+        files: loaded.files,
+        dependencies: around.packages,
+        package: loaded.package,
+        module,
+        top,
+        selector,
+        seed,
+        text,
+        loops,
+        cap process,
+      )
+      if trace {
+        for each in loops {
+          console.print(
+            f"tried: {place}: `while {each.condition}`: {join(parts: each.candidates, separator: "; ")}",
+          )
+        }
+        console.print(
+          f"tried: {place}: {found.proven_before} checks proven without, {found.proven_after} with",
+        )
+      }
+      match found.note {
+        Some(note) => console.print(f"not searched: {place}: {note}"),
+        None => (),
+      }
+      if !found.kept.any(each -> each.len() > 0) {
+        continue
+      }
+      (given, _) := with_clauses(text, loops, chosen: found.kept)
+      mut refused: String? = None
+      if !dry {
+        match edit_under_lock(
+          folder: options.folder,
+          name: around.name,
+          changes: [Change { module: module.path, text: given, removals: [] }],
+          dependencies: around.packages,
+          seed,
+          removing_text: false,
+          cap disk,
+          cap process,
+        ) {
+          Ok(_) => (),
+          Err(messages) => {
+            refused = Some(messages.get(0) or "the edit was refused")
+          },
+        }
+      }
+      match refused {
+        Some(problem) => {
+          console.print(f"not written: {place}: {problem}")
+          exit = 1
+        },
+        None => {
+          mut number := 0
+          for clauses in found.kept {
+            condition := match loops.get(number) {
+              Some(loop_) => loop_.condition,
+              None => "",
+            }
+            for clause in clauses {
+              console.print(
+                f"fixed: in `{place}`: added `invariant {clause}` to `while {condition}` ({found.proven_after - found.proven_before} more checks proven)",
+              )
+              clauses_written += 1
+            }
+            number += 1
+          }
+        },
+      }
+    }
+  }
+  if dry {
+    console.print(
+      f"{clauses_written} invariants found, none written (--dry-run)",
+    )
+  } else {
+    console.print(f"{clauses_written} invariants written")
+  }
+  exit
+}
+
+/// The functions among these whose body holds a `while` or a `loop`.
+fn looping(_functions: []Placed) -> []Placed {
+  mut found: []Placed = []
+  for placed in _functions {
+    mut nodes: [][]Int = []
+    match placed.function.form {
+      Function { body, .. } => match body {
+        Some(code) => invariant_nodes(
+          node: ExpressionNode(code),
+          start: 0,
+          found: mut nodes,
+        ),
+        None => (),
+      },
+      _ => (),
+    }
+    if nodes.len() > 0 {
+      mut found.push(placed)
+    }
+  }
+  found
+}
