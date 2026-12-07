@@ -500,7 +500,8 @@ record_type = "{" [ field { "," field } ] [ "," ".." ] "}" ;
 field       = { doc_comment } [ "pub" ] identifier ":" type [ "=" expression ] ;
 function_type = "(" [ function_param { "," function_param } ] ")" "->" type ;
 function_param = [ "mut" | "cap" ] [ identifier ":" ] type ;
-bound       = named_type ;
+bound       = bound_member { "|" bound_member } ;
+bound_member = named_type | "(" type ")" ;
 type_value  = type | member { member } [ "with" record_type ] | expression ;
 member      = "|" identifier [ "(" type { "," type } ")" | record_type ] ;
 ```
