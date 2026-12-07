@@ -85,7 +85,7 @@ pub fn key_text(_key: Key) -> String {
 }
 
 /// Tags below this are atoms held as the tag itself; a value at or above it is the address of a block whose first word is its tag.
-pub fn tag_limit() -> Int {
+pub fn tag_limit() -> Int where it == 1048576 {
   1048576
 }
 

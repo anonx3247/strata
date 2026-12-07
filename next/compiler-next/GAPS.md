@@ -145,6 +145,20 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - Other forms whose type only an annotation settles (a literal of a type that is not the default, an empty list) are not covered by this rule: none was seen to lose its meaning, and none is tested.
 - The contracts of `print_expressions.operand` and the law `looser_operand_is_parenthesized` are not proven: `verify` gives `unknown: not encoded` for them (a `mut` argument after a call, forms the encoder does not read: `value`, `matches`; a parameter with refined parts), here and before this change. The premise added for the kept annotation is checked only when the tests run.
 
+# L4: layout, to build
+
+- **A general niche rule in `wrapper_of`** (`lower.strata`). A sum's member that wraps a value is held as the value itself whenever the payload's type has a word it can never be, and that word stands for the other member: an odd word, a pointer, a value out of a refinement's range. Built so far: a machine integer of at most 32 bits, held in the member's word beside the tag. Not built: a pointer payload held as the pointer (the shared `strata$tag` would have to know the static type, since it would read the payload's own tag), and refined integers. Exceptions: payloads that use every bit pattern (`s64`, `u64`, `Int`), and nested options, which need two different `None`s.
+- **A refined integer held in the smallest width its range needs.** `Int where 0 <= it < 10` as a `u8`, or as 4 bits in a `Packed` record or an array. `a + b` on refined values gives an `Int`. Where a refined result is expected, the operation is refused unless the bound is proven: nothing is refined back for free. Narrow arithmetic applies only where the result's range is known from proven bounds (an interval for each expression); anywhere else it is ordinary `Int` arithmetic. The type's out-of-range values give an option over it a niche for free.
+- A `distinct` type that wraps a narrow integer is still a block: its word is reached as a field's place (`field_place`) in the reads, writes and `mut` paths.
+
+# L7: backend passes, to build
+
+Measured on the compiler building `examples/run/hello` (main at e47e9659): 13.0M blocks, 366 MB allocated.
+
+- **Inlining of small core routines.** 5.35M of the 5.88M `Some` values built come from `List.get` (`core:collections.get`): 4.09M at `u32`, 0.68M at `u8`, 0.58M at `Int`. Inlined into a caller that tests the result at once (`xs.get(i) or d`, `match xs.get(i)`), the `Option` is a bounds test and a branch and is never built. The layout above removes the allocation for `u32` and `u8`; `Int` (0.58M), `String` (0.24M) and other pointers (0.28M) still allocate.
+- **`collections.copied`** is the largest allocator by bytes: 49 MB at `u8` and 39 MB at `Int` (88 MB of 366 MB), then 15 MB at `u32`.
+- The runtime's big-`Int` results (`add_numbers`, `int_of_wide`) are 1.3M blocks.
+
 # Coarser than the spec
 
 - `proven_removed` (8.11) is stated as the spec writes it (`proven_checks.proven_removed`) and does not hold of `proven_checks`, which is coarser: a check is left out only when every obligation kept for its node is proven, its definition's code hash and the hashes its proofs read still stand, and no loop invariant of its function is open. So a proven obligation's check can stay in the compiled code; no check that is not proven is left out (`checks_removed_only_when_proven`).
