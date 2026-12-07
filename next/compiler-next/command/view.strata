@@ -37,6 +37,7 @@ use command.line.{
   settings_of,
   same_folder,
   beside,
+  report_problems,
 }
 use storage.files.package_name
 use storage.store.module_file
@@ -447,7 +448,7 @@ pub fn command(
     }
   }
   loaded := load(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   match options.values.get("--split") {
     Some(folder) => return split_view(

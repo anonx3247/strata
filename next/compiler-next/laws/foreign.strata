@@ -1,6 +1,6 @@
 //! The checked laws of foreign code (SPEC.md 11.2, 11.4), stated over what the compiler is still to build for it: notes, handles and `CString`. Each function not built is a hole.
 
-use syntax.tree.{Definition, Expression, Key}
+use syntax.tree.{Definition, Expression}
 use syntax.program.Package
 
 /// The signature a library declares for a symbol, as text.
@@ -28,22 +28,6 @@ law notes_agree(note: Definition, library: String)
   requires replaces(note, library)
   holds foreign_signature(note)
     == declared_signature(library, symbol: symbol(note))
-
-/// Whether a run of `verify` on these packages runs a definition.
-pub fn verify_runs(packages: []Package, function: Key) -> Bool {
-  ?verify_runs
-}
-
-/// Whether a key names an extern, and whether that extern is `pure`.
-pub fn extern_purity(packages: []Package, function: Key) -> Bool? {
-  ?extern_purity
-}
-
-/// SPEC.md 11.4 `fuzz_only_pure`: `verify` runs no extern that isn't pure.
-law fuzz_only_pure(packages: []Package, function: Key)
-  requires verify_runs(packages, function)
-    && extern_purity(packages, function) is Some(_)
-  holds extern_purity(packages, function) == Some(true)
 
 /// Whether a type is a foreign object's handle.
 pub fn is_foreign_handle(_declared: Expression) -> Bool {

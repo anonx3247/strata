@@ -490,7 +490,7 @@ integration test an_edit_keeps_ids_draws_new_ones_and_reports_removals(
     cap disk,
   ) except messages {
     for message in messages {
-      console.print(message)
+      console.print(message.text())
     }
     assert false
     return
@@ -644,7 +644,7 @@ integration test a_stamp_that_holds_stands_and_a_changed_interface_checks_its_us
     cap disk,
   ) except messages {
     for message in messages {
-      console.print(message)
+      console.print(message.text())
     }
     assert false
     return
@@ -712,7 +712,7 @@ integration test an_unfold_depends_on_the_body_and_a_plain_call_on_the_interface
     Ok(_) => (),
     Err(messages) => {
       for message in messages {
-        console.print(message)
+        console.print(message.text())
       }
     },
   }

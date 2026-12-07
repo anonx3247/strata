@@ -218,9 +218,6 @@ use syntax.tree.{
   Plain,
   Mutable,
   Capability,
-  DoesNothing,
-  Ghost,
-  Generated,
   ParameterMode,
   AtComptime,
   Procedure,
@@ -1077,23 +1074,12 @@ fn parse_race(mut _p: Parser) -> WrittenExpression ! ParseError {
   expression(position, form: WrittenRace { arms })
 }
 
-/// `mock T`, `mock T with Ghost`, `mock T with Generated`.
+/// `mock T`.
 fn parse_mock(mut _p: Parser) -> WrittenExpression ! ParseError {
   position := here(_p)
   advance(mut _p)
   mocked := parse_type(mut _p)!
-  mut behaviour := DoesNothing
-  if accept_keyword(p: mut _p, text: "with") {
-    if at_identifier(p: _p, text: "Ghost") {
-      behaviour = Ghost
-    } else if at_identifier(p: _p, text: "Generated") {
-      behaviour = Generated
-    } else {
-      return unexpected(p: _p, expected: "`Ghost` or `Generated`")
-    }
-    advance(mut _p)
-  }
-  expression(position, form: WrittenMock { mocked, behaviour })
+  expression(position, form: WrittenMock { mocked })
 }
 
 /// `( )`, `(e)`, `(e: T)`, a tuple.
