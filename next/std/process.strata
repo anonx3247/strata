@@ -16,6 +16,7 @@ use core.runtime.{
   runtime_run_output,
   runtime_run_errors,
   runtime_last_error,
+  runtime_program_identity,
 }
 use io.IoError
 
@@ -90,6 +91,11 @@ impl Process for SystemProcess {
     _ := runtime_run_limit(int_word(milliseconds))
     started(program, arguments, input)
   }
+}
+
+/// The running program's identity: two builds of one program have the same, two different programs almost never do. A cache written by one program is told apart from another's by it.
+pub fn program_identity() -> s64 {
+  runtime_program_identity()
 }
 
 /// Whether an error of `run_within` says the program was stopped at its time limit.

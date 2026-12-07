@@ -1238,6 +1238,13 @@ word strata_hash_mix(word hash, word value) {
   return (word)(mixed & 0x7FFFFFFFFFFFFFFFull);
 }
 
+// The program's identity, a hash of its LLVM text that the compiler writes
+// beside it (`@strata_program_identity_value`); 0 for a program built by a
+// compiler that writes none.
+__attribute__((weak)) const word strata_program_identity_value = 0;
+
+word strata_program_identity(void) { return strata_program_identity_value; }
+
 word strata_text_hash(word text) {
   uint64_t hash = 1469598103934665603ull;
   for (word at = 0; at < text_length(text); at++) hash = (hash ^ (unsigned char)text_bytes(text)[at]) * 1099511628211ull;

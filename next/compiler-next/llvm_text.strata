@@ -442,5 +442,21 @@ pub fn llvm_text(_program: Program) -> String {
   mut lines.push("  ret i32 %status")
   mut lines.push("}")
   mut lines.push("")
-  join(parts: lines, separator: "\n")
+  text := join(parts: lines, separator: "\n")
+  identity := text_identity(text)
+  text + f"@strata_program_identity_value = constant i64 {identity}\n"
+}
+
+/// A hash of a text's bytes, the same for the same text: two polynomial hashes modulo primes near 2^30, side by side.
+fn text_identity(_text: String) -> Int {
+  mut low := 0
+  mut high := 0
+  mut at := 0
+  while at < _text.byte_len() {
+    byte := Int(_text.byte_at(at))
+    low = (low * 257 + byte) % 1000000007
+    high = (high * 263 + byte) % 998244353
+    at += 1
+  }
+  high * 1073741824 + low
 }
