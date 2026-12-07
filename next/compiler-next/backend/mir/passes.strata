@@ -1,0 +1,62 @@
+//! The backend's passes in the order they run, from one place: each takes a program at one stage and gives it at the next (`mir_stages`), and changes no result (`mir_model`).
+
+use backend.mir.Program
+use backend.mir.stages.{
+  Stage,
+  TranslatedStage,
+  CountedStage,
+  TranslatedProgram,
+  at_stage,
+}
+use backend.mir.model.{World, Ignored, run, agree}
+use backend.mir.count.counted_program
+
+/// The names of the passes, in the order they run. `translate` is the first: the stored tree to a program.
+pub fn pass_names() -> []String {
+  ["translate", "insert_counts"]
+}
+
+/// The stage of a program after the pass named `pass`.
+pub fn stage_after(pass: String) -> Stage {
+  if pass == "translate" {
+    TranslatedStage
+  } else {
+    CountedStage
+  }
+}
+
+/// A translated program after each pass up to the one named `pass`, in order. A name that is no pass's gives the program after the last.
+pub fn program_after(translated: TranslatedProgram, pass: String) -> Program {
+  if pass == "translate" {
+    return translated
+  }
+  counted_program(translated)
+}
+
+/// No pass changes a result: the program after any pass and the translated program agree.
+law pass_keeps_results(
+  translated: TranslatedProgram,
+  pass: String,
+  world: World,
+  steps: Int where it >= 0,
+)
+  requires pass_names().contains(pass)
+  holds agree(
+    first: run(
+      program: program_after(translated, pass),
+      world,
+      counts: Ignored,
+      steps,
+    ),
+    second: run(program: translated, world, counts: Ignored, steps),
+  )
+  by ?proof_of_pass_keeps_results
+
+/// Each pass gives the stage it says.
+law pass_reaches_stage(translated: TranslatedProgram, pass: String)
+  requires pass_names().contains(pass)
+  holds at_stage(
+    program: program_after(translated, pass),
+    stage: stage_after(pass),
+  )
+  by ?proof_of_pass_reaches_stage
