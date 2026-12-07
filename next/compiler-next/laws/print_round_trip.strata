@@ -1,0 +1,328 @@
+//! The round-trip laws of SPEC.md section 2.11, run over core and the samples that elaborate: printing a stored module and reading the text back gives the same stored module, and prints the same text.
+
+use std.fs.Files
+use syntax.failures.none_failed
+use syntax.tree.{Module, Definition}
+use syntax.program.{Package, PackageModule}
+use syntax.walk.{Node, DefinitionNode}
+use laws.elaborate.{
+  Source,
+  sources_in,
+  elaborate_sources,
+  stored_core as core_as_stored,
+}
+use print.settings.{Settings, default_settings, nodes_in_order}
+use print.print_module
+
+/// What the laws find wrong for each text of a folder, each a package of
+/// one module read against core. With `only_read`, a text
+/// that does not elaborate is passed over.
+fn folder_failures(
+  folder: String,
+  only_read: Bool,
+  cap disk: Files,
+) -> []String {
+  folder_failures_under(
+    folder,
+    only_read,
+    settings: default_settings(),
+    cap disk,
+  )
+}
+
+/// The same under a reader's settings.
+fn folder_failures_under(
+  folder: String,
+  only_read: Bool,
+  settings: Settings,
+  cap disk: Files,
+) -> []String {
+  mut failures: []String = []
+  match stored_core(cap disk) {
+    Some(core) => {
+      for source in sources_in(folder, cap disk) {
+        for line in round_trip_failures(
+          name: "samples",
+          sources: [source],
+          dependencies: [core],
+          settings,
+        ) {
+          if !(only_read && line.contains("does not elaborate")) {
+            mut failures.push(line)
+          }
+        }
+      }
+    },
+    None => mut failures.push("core does not elaborate"),
+  }
+  failures
+}
+
+/// The stored core.
+fn stored_core(cap disk: Files) -> Package? {
+  match core_as_stored(cap disk) {
+    Ok(core) => core,
+    Err(_) => None,
+  }
+}
+
+/// What the laws find wrong for a package's texts, one line each; empty
+/// when both hold for every module. `stored_round_trip`: the printed text of
+/// each stored module elaborates to the same module (ids are drawn in the
+/// order of the text, which printing keeps). `printing_is_stable`: that
+/// module prints the same text.
+pub fn round_trip_failures(
+  name: String,
+  sources: []Source,
+  dependencies: []Package,
+  settings: Settings,
+) -> []String {
+  stored := elaborate_sources(name, sources, dependencies) except lines {
+    return [f"{name} does not elaborate: {lines.get(0) or ""}"]
+  }
+  mut texts: []Source = []
+  for module in stored.modules {
+    mut texts.push(
+      Source {
+        path: module.path.path,
+        text: print_module(module, program: dependencies + [stored], settings),
+      },
+    )
+  }
+  again := elaborate_sources(name, sources: texts, dependencies) except lines {
+    mut refused: []String = []
+    for line in lines.take(12) {
+      mut refused.push(f"{name}: the printed text is refused: {line}")
+    }
+    for line in lines.take(3) {
+      refused += context_of(texts, problem: line)
+    }
+    return refused
+  }
+  mut failures: []String = []
+  for module in stored.modules {
+    title := name + "." + join(parts: module.path.path, separator: ".")
+    match module_at(package: again, wanted: module) {
+      Some(read_back) => {
+        if read_back.module != module.module {
+          mut failures.push(
+            f"{title}: stored_round_trip fails: {first_difference(first: module.module, second: read_back.module)}",
+          )
+        }
+        first := print_module(
+          module,
+          program: dependencies + [stored],
+          settings,
+        )
+        second := print_module(
+          module: read_back,
+          program: dependencies + [again],
+          settings,
+        )
+        if first != second {
+          mut failures.push(
+            f"{title}: printing_is_stable fails: {first_line_difference(first, second)}",
+          )
+        }
+      },
+      None => mut failures.push(f"{title}: missing after reading back"),
+    }
+  }
+  failures
+}
+
+/// The printed line a problem's `module:line:column: message` names.
+fn context_of(texts: []Source, problem: String) -> []String {
+  parts := problem.split(":")
+  module := parts.get(0) or ""
+  line := (parts.get(1) or "").parse_int() or 0
+  for source in texts {
+    if join(parts: source.path, separator: ".") == module {
+      lines := source.text.split("\n")
+      return [f"    {line}| {lines.get(line - 1) or ""}"]
+    }
+  }
+  []
+}
+
+/// The module of a package at another module's path.
+fn module_at(package: Package, wanted: PackageModule) -> PackageModule? {
+  for module in package.modules {
+    if module.path == wanted.path {
+      return module
+    }
+  }
+  None
+}
+
+/// Where two modules first differ.
+fn first_difference(first, second: Module) -> String {
+  if first.doc != second.doc {
+    return "the module docs differ"
+  }
+  if first.imports != second.imports {
+    return f"the imports differ: {clipped(first.imports.debug())} / {clipped(second.imports.debug())}"
+  }
+  if first.definitions.len() != second.definitions.len() {
+    return f"{first.definitions.len()} definitions became {second.definitions.len()}"
+  }
+  mut index := 0
+  for definition in first.definitions {
+    match second.definitions.get(index) {
+      Some(other) => if definition != other {
+        name := first.names.get(definition.id) or "an impl"
+        return f"in `{name}` (definition {index}): {first_node_difference(first: definition, second: other)}"
+      },
+      None => (),
+    }
+    index += 1
+  }
+  if first.names != second.names {
+    return f"the names differ: {clipped(first.names.debug())} / {clipped(second.names.debug())}"
+  }
+  if first.local_names != second.local_names {
+    return f"the local names differ: {clipped(first.local_names.debug())} / {clipped(second.local_names.debug())}"
+  }
+  if first.docs != second.docs {
+    return f"the docs differ: {clipped(first.docs.debug())} / {clipped(second.docs.debug())}"
+  }
+  if first.comments != second.comments {
+    return f"the comments differ: {clipped(first.comments.debug())} / {clipped(second.comments.debug())}"
+  }
+  "no difference found"
+}
+
+/// A text's first 600 bytes.
+fn clipped(_text: String) -> String {
+  if _text.byte_len() <= 900 {
+    _text
+  } else {
+    _text.slice(from: 0, to: 900) + "…"
+  }
+}
+
+/// The first node, in the order of the indices, where two definitions
+/// differ.
+fn first_node_difference(first, second: Definition) -> String {
+  ours := nodes_in_order(first)
+  theirs := nodes_in_order(second)
+  mut index := 0
+  for node in ours {
+    match theirs.get(index) {
+      Some(other) => if node != other && !is_definition(node) {
+        return f"node {index} of {ours.len()} / {theirs.len()}: {clipped(node.debug())} / {clipped(other.debug())}"
+      },
+      None => return f"node {index} is missing after reading back: {clipped(node.debug())}",
+    }
+    index += 1
+  }
+  f"{ours.len()} nodes became {theirs.len()}"
+}
+
+fn is_definition(_node: Node) -> Bool {
+  match _node {
+    DefinitionNode(_) => true,
+    _ => false,
+  }
+}
+
+/// The first line two texts differ at.
+fn first_line_difference(first, second: String) -> String {
+  ours := first.split("\n")
+  theirs := second.split("\n")
+  mut index := 0
+  for line in ours {
+    other := theirs.get(index) or "(no line)"
+    if line != other {
+      return f"line {index + 1}: `{line}` / `{other}`"
+    }
+    index += 1
+  }
+  f"{ours.len()} lines became {theirs.len()}"
+}
+
+/// the round-trip laws hold for the accepted samples
+integration test the_round_trip_laws_hold_for_the_accepted_samples(
+  cap disk: Files,
+) {
+  failures := folder_failures(
+    folder: "../elaborate_samples/accepted",
+    only_read: false,
+    cap disk,
+  )
+  none_failed(failures)
+}
+
+/// the round-trip laws hold for the printer's samples
+integration test the_round_trip_laws_hold_for_the_printers_samples(
+  cap disk: Files,
+) {
+  failures := folder_failures(
+    folder: "../examples/print",
+    only_read: false,
+    cap disk,
+  )
+  none_failed(failures)
+}
+
+/// the round-trip laws hold for the spec's samples that elaborate
+integration test the_round_trip_laws_hold_for_the_specs_samples_that_elaborate(
+  cap disk: Files,
+) {
+  failures := folder_failures(folder: "../examples", only_read: true, cap disk)
+  none_failed(failures)
+}
+
+/// the round-trip laws hold under the short notations, raw strings and a narrow line
+integration test the_round_trip_laws_hold_under_the_short_notations_raw_strings_and_a_narrow_line(
+  cap disk: Files,
+) {
+  settings := Settings {
+    ...default_settings(),
+    short_option: true,
+    short_list: true,
+    short_result: true,
+    raw_strings: true,
+    indentation: 4,
+    width: 40,
+  }
+  mut failures := folder_failures_under(
+    folder: "../examples/print",
+    only_read: false,
+    settings,
+    cap disk,
+  )
+  failures += folder_failures_under(
+    folder: "../elaborate_samples/accepted",
+    only_read: false,
+    settings,
+    cap disk,
+  )
+  none_failed(failures)
+}
+
+/// the round-trip laws hold with every type written
+integration test the_round_trip_laws_hold_with_every_type_written(
+  cap disk: Files,
+) {
+  settings := Settings {
+    ...default_settings(),
+    short_option: false,
+    short_list: false,
+    short_result: false,
+    types: true,
+  }
+  mut failures := folder_failures_under(
+    folder: "../examples/print",
+    only_read: false,
+    settings,
+    cap disk,
+  )
+  failures += folder_failures_under(
+    folder: "../elaborate_samples/accepted",
+    only_read: false,
+    settings,
+    cap disk,
+  )
+  none_failed(failures)
+}
