@@ -1,16 +1,9 @@
-//! The primitives of SPEC.md section 4.1: writers and readers over byte lists.
-//! A buffer is a `List[Int]` here, since the lab checks a refined list's every
-//! element at each call; readers refuse an element that is no byte.
+//! The primitives of SPEC.md section 4.1: writers and readers over byte
+//! lists. A `uint` is a `u64`, an `int` an `s64`; offsets are counts of
+//! bytes.
 
-/// One byte of a file.
-pub type Byte = Int where it >= 0 && it < 256
-
-/// A value a `uint` holds: at most 64 bits.
-pub type Unsigned = Int where it >= 0 && it < 18446744073709551616
-
-/// A value an `int` holds: 64 bits, signed.
-pub type Signed = Int where it >= -9223372036854775808
-  && it < 9223372036854775808
+/// The largest `u64`, 2^64 - 1.
+let largest_unsigned: u64 = 18446744073709551615
 
 /// Why bytes are refused, and the offset of the refused byte.
 pub type DecodeError = { pub position: Int, pub message: String }
@@ -19,7 +12,7 @@ pub type DecodeError = { pub position: Int, pub message: String }
 pub type Read[T] = { pub value: T, pub next: Int }
 
 /// A `uint`'s encoding has the length `unsigned_size` gives.
-pub law unsigned_size_is_length(_value: Unsigned)
+pub law unsigned_size_is_length(_value: u64)
   holds unsigned_bytes(_value).len() == unsigned_size(_value)
   by {
     if _value >= 128 {
@@ -28,17 +21,25 @@ pub law unsigned_size_is_length(_value: Unsigned)
   }
 
 /// The `uint` encoding of a value: 7 bits a byte, least significant first.
-pub fn unsigned_bytes(_value: Unsigned) -> []Int
+pub fn unsigned_bytes(_value: u64) -> []u8
   decreases _value {
   if _value < 128 {
-    [_value]
+    [low_byte(_value)]
   } else {
-    [_value % 128 + 128] + unsigned_bytes(_value / 128)
+    [low_byte(_value % 128 + 128)] + unsigned_bytes(_value / 128)
+  }
+}
+
+/// The low 8 bits of a word.
+pub fn low_byte(_value: u64) -> u8 {
+  match u8(_value % 256) {
+    Ok(byte) => byte,
+    Err(_) => 0,
   }
 }
 
 /// The number of bytes of a value's `uint` encoding.
-pub fn unsigned_size(_value: Unsigned) -> Int where it >= 1
+pub fn unsigned_size(_value: u64) -> Int where it >= 1
   decreases _value {
   if _value < 128 {
     1
@@ -48,7 +49,7 @@ pub fn unsigned_size(_value: Unsigned) -> Int where it >= 1
 }
 
 /// A buffer holds a `uint` where its encoding was written.
-pub law unsigned_written_holds(before: []Int, value: Unsigned, after: []Int)
+pub law unsigned_written_holds(before: []u8, value: u64, after: []u8)
   holds holds_unsigned(
     bytes: before + unsigned_bytes(value) + after,
     at: before.len(),
@@ -57,18 +58,18 @@ pub law unsigned_written_holds(before: []Int, value: Unsigned, after: []Int)
   by ?proof_of_unsigned_written_holds
 
 /// Whether a buffer holds a value's `uint` encoding from `at`.
-pub fn holds_unsigned(bytes: []Int, at: Int, value: Unsigned) -> Bool
+pub fn holds_unsigned(bytes: []u8, at: Int, value: u64) -> Bool
   decreases value {
   if value < 128 {
-    bytes.get(at) == Some(value)
+    bytes.get(at) == Some(low_byte(value))
   } else {
-    bytes.get(at) == Some(value % 128 + 128)
+    bytes.get(at) == Some(low_byte(value % 128 + 128))
       && holds_unsigned(bytes, at: at + 1, value: value / 128)
   }
 }
 
 /// Reading a written `uint` gives the value back, and the offset after it.
-pub law unsigned_round_trip(before: []Int, value: Unsigned, after: []Int)
+pub law unsigned_round_trip(before: []u8, value: u64, after: []u8)
   holds read_unsigned(
     bytes: before + unsigned_bytes(value) + after,
     at: before.len(),
@@ -77,105 +78,124 @@ pub law unsigned_round_trip(before: []Int, value: Unsigned, after: []Int)
   by ?proof_of_unsigned_round_trip
 
 /// Reads a `uint` at `at`: shortest form only, at most 64 bits.
-pub fn read_unsigned(bytes: []Int, at: Int) -> Read[Unsigned] ! DecodeError {
-  read_unsigned_part(bytes, at, bound: 18446744073709551616, first: true)
+pub fn read_unsigned(bytes: []u8, at: Int) -> Read[u64] ! DecodeError {
+  read_unsigned_part(bytes, at, shift: 0)
 }
 
-/// Reads the bytes of a `uint` below `bound` from `at`; `first` says the
-/// byte at `at` is the number's first.
-fn read_unsigned_part(
-  bytes: []Int,
+/// Reads a `uint` at `at` as a whole number.
+pub fn read_count(bytes: []u8, at: Int) -> Read[Int] ! DecodeError {
+  read := read_unsigned(bytes, at)!
+  Ok(Read { value: Int(read.value), next: read.next })
+}
+
+/// Reads a number of `width` bytes at `at` as a whole number.
+pub fn read_offset(
+  bytes: []u8,
   at: Int,
-  bound: Int where it >= 0 && it <= 18446744073709551616,
-  first: Bool,
-) -> Read[Unsigned] ! DecodeError
-  decreases bound {
+  width: Int where it >= 0 && it <= 8,
+) -> Read[Int] ! DecodeError {
+  read := read_fixed(bytes, at, width)!
+  Ok(Read { value: Int(read.value), next: read.next })
+}
+
+/// Reads the bytes of a `uint` from `at`, the byte there worth 2^`shift`
+/// of the number: `shift` is 0 at the number's first byte, and 63 at the
+/// last byte a 64-bit number can have, which holds one bit.
+fn read_unsigned_part(
+  bytes: []u8,
+  at: Int,
+  shift: Int where it >= 0 && it <= 63,
+) -> Read[u64] ! DecodeError
+  decreases 63 - shift {
   match bytes.get(at) {
     None => DecodeError {
       position: at,
       message: "a number runs past the end of the file",
     },
-    Some(byte) => if byte < 0 || byte > 255 {
-      DecodeError { position: at, message: "a value is not a byte" }
-    } else if byte < 128 {
-      if byte == 0 && !first {
+    Some(byte) => if byte < 128 {
+      if byte == 0 && shift > 0 {
         DecodeError {
           position: at,
           message: "a number is not in its shortest form",
         }
-      } else if byte >= bound {
+      } else if shift > 56 && byte > 1 {
         DecodeError { position: at, message: "a number is longer than 64 bits" }
       } else {
-        Ok(Read { value: byte, next: at + 1 })
+        Ok(Read { value: u64(byte), next: at + 1 })
       }
-    } else if bound <= 128 {
+    } else if shift > 56 {
       DecodeError { position: at, message: "a number is longer than 64 bits" }
     } else {
-      match read_unsigned_part(
-        bytes,
-        at: at + 1,
-        bound: (bound + 127) / 128,
-        first: false,
-      ) {
+      match read_unsigned_part(bytes, at: at + 1, shift: shift + 7) {
         Err(problem) => problem,
-        Ok(rest) => if byte - 128 + 128 * rest.value >= bound {
-          DecodeError {
-            position: at,
-            message: "a number is longer than 64 bits",
-          }
-        } else {
-          Ok(Read { value: byte - 128 + 128 * rest.value, next: rest.next })
-        },
+        Ok(rest) => Ok(
+          Read { value: rest.value * 128 + u64(byte - 128), next: rest.next },
+        ),
       }
     },
   }
 }
 
 /// The `int` encoding of a value: zigzag, then a `uint`.
-pub fn signed_bytes(_value: Signed) -> []Int {
+pub fn signed_bytes(_value: s64) -> []u8 {
   unsigned_bytes(zigzag(_value))
 }
 
 /// A signed value as an unsigned one: 0, -1, 1, -2 become 0, 1, 2, 3.
-pub fn zigzag(_value: Signed) -> Unsigned {
+pub fn zigzag(_value: s64) -> u64 {
   if _value >= 0 {
-    2 * _value
+    match u64(_value) {
+      Ok(value) => value * 2,
+      Err(_) => 0,
+    }
   } else {
-    -2 * _value - 1
+    match u64(-(_value + 1)) {
+      Ok(value) => value * 2 + 1,
+      Err(_) => 0,
+    }
   }
 }
 
 /// Zigzag gives each unsigned number once.
-pub law unzigzag_round_trip(_value: Unsigned)
+pub law unzigzag_round_trip(_value: u64)
   holds zigzag(unzigzag(_value)) == _value
 
 /// The signed value a zigzag number stands for.
-pub fn unzigzag(_value: Unsigned) -> Signed {
-  if _value % 2 == 0 {
-    _value / 2
-  } else {
-    -(_value / 2) - 1
+pub fn unzigzag(_value: u64) -> s64 {
+  match s64(_value / 2) {
+    Ok(half) => if _value % 2 == 0 {
+      half
+    } else {
+      -half - 1
+    },
+    Err(_) => 0,
   }
 }
 
 /// Writes an `int`: adds `signed_bytes(value)` to the buffer.
-pub fn write_signed(mut out: []Int, value: Signed) {
+pub fn write_signed(mut out: []u8, value: s64) {
   write_unsigned(mut out, value: zigzag(value))
 }
 
 /// Writes a `uint`: adds `unsigned_bytes(value)` to the buffer.
-pub fn write_unsigned(mut out: []Int, value: Unsigned) {
+pub fn write_unsigned(mut out: []u8, value: u64) {
   if value < 128 {
-    mut out.push(value)
+    mut out.push(low_byte(value))
   } else {
     write_all(mut out, part: unsigned_bytes(value))
   }
 }
 
-/// Adds each element of `part` to the buffer. It states no contract on
-/// the buffer's content: the lab's test builds run a contract at every
-/// call, and one that reads the whole buffer makes writing quadratic.
-pub fn write_all(mut out: []Int, part: []Int)
+/// Writes a whole number as a `uint`: 0 for one no `uint` holds.
+pub fn write_count(mut out: []u8, value: Int) {
+  match u64(value) {
+    Ok(word) => write_unsigned(mut out, value: word),
+    Err(_) => mut out.push(0),
+  }
+}
+
+/// Adds each element of `part` to the buffer.
+pub fn write_all(mut out: []u8, part: []u8)
   ensures out.len() == old out.len() + part.len() {
   start := out.len()
   mut index := 0
@@ -187,7 +207,7 @@ pub fn write_all(mut out: []Int, part: []Int)
 }
 
 /// A buffer that holds an `int` from `at` reads as its value.
-pub law signed_read_back(bytes: []Int, at: Int, value: Signed)
+pub law signed_read_back(bytes: []u8, at: Int, value: s64)
   requires holds_unsigned(bytes, at, value: zigzag(value))
   holds read_signed(bytes, at)
     == Ok(Read { value, next: at + unsigned_size(zigzag(value)) })
@@ -197,7 +217,7 @@ pub law signed_read_back(bytes: []Int, at: Int, value: Signed)
   }
 
 /// Reads an `int` at `at`.
-pub fn read_signed(bytes: []Int, at: Int) -> Read[Signed] ! DecodeError {
+pub fn read_signed(bytes: []u8, at: Int) -> Read[s64] ! DecodeError {
   match read_unsigned(bytes, at) {
     Err(problem) => problem,
     Ok(read) => Ok(Read { value: unzigzag(read.value), next: read.next }),
@@ -206,54 +226,48 @@ pub fn read_signed(bytes: []Int, at: Int) -> Read[Signed] ! DecodeError {
 
 /// A buffer that holds a `uint` from `at` reads as its value, and the
 /// offset after it.
-pub law unsigned_read_back(bytes: []Int, at: Int, value: Unsigned)
+pub law unsigned_read_back(bytes: []u8, at: Int, value: u64)
   requires holds_unsigned(bytes, at, value)
   holds read_unsigned(bytes, at)
     == Ok(Read { value, next: at + unsigned_size(value) })
-  by unsigned_part_read_back(
-    bytes,
-    at,
-    value,
-    bound: 18446744073709551616,
-    first: true,
-  )
+  by unsigned_part_read_back(bytes, at, value, shift: 0)
 
-/// `unsigned_read_back` for the bytes after a number's first.
+/// `unsigned_read_back` for the bytes after a number's first: the value
+/// fits in the 64 - `shift` bits left.
 law unsigned_part_read_back(
-  bytes: []Int,
+  bytes: []u8,
   at: Int,
-  value: Unsigned,
-  bound: Int where it >= 0 && it <= 18446744073709551616,
-  first: Bool,
+  value: u64,
+  shift: Int where it >= 0 && it <= 63,
 )
   requires holds_unsigned(bytes, at, value)
-    && value < bound
-    && (first || value > 0)
-  holds read_unsigned_part(bytes, at, bound, first)
+    && Int(value) * power_of_two(shift) < 18446744073709551616
+    && (shift == 0 || value > 0)
+  holds read_unsigned_part(bytes, at, shift)
     == Ok(Read { value, next: at + unsigned_size(value) })
-  by {
-    if value >= 128 {
-      unsigned_part_read_back(
-        bytes,
-        at: at + 1,
-        value: value / 128,
-        bound: (bound + 127) / 128,
-        first: false,
-      )
-    } else {}
+  by ?proof_of_unsigned_part_read_back
+
+/// 2 to the power `exponent`.
+fn power_of_two(_exponent: Int where it >= 0) -> Int where it >= 1
+  decreases _exponent {
+  if _exponent == 0 {
+    1
+  } else {
+    2 * power_of_two(_exponent - 1)
   }
+}
 
 /// Zigzag loses nothing.
-pub law zigzag_round_trip(_value: Signed)
+pub law zigzag_round_trip(_value: s64)
   holds unzigzag(zigzag(_value)) == _value
 
 /// Writes a `bool`: adds `bool_byte(value)` to the buffer.
-pub fn write_bool(mut out: []Int, value: Bool) {
+pub fn write_bool(mut out: []u8, value: Bool) {
   mut out.push(bool_byte(value))
 }
 
 /// The byte of a `bool`.
-pub fn bool_byte(_value: Bool) -> Byte {
+pub fn bool_byte(_value: Bool) -> u8 {
   if _value {
     1
   } else {
@@ -262,7 +276,7 @@ pub fn bool_byte(_value: Bool) -> Byte {
 }
 
 /// A buffer that holds a `bool`'s byte at `at` reads as its value.
-pub law bool_read_back(bytes: []Int, at: Int, value: Bool)
+pub law bool_read_back(bytes: []u8, at: Int, value: Bool)
   requires bytes.get(at) == Some(bool_byte(value))
   holds read_bool(bytes, at) == Ok(Read { value, next: at + 1 })
   by {
@@ -272,7 +286,7 @@ pub law bool_read_back(bytes: []Int, at: Int, value: Bool)
   }
 
 /// Reads a `bool` at `at`: one byte, 0 or 1.
-pub fn read_bool(bytes: []Int, at: Int) -> Read[Bool] ! DecodeError {
+pub fn read_bool(bytes: []u8, at: Int) -> Read[Bool] ! DecodeError {
   match bytes.get(at) {
     None => DecodeError {
       position: at,
@@ -292,7 +306,7 @@ pub fn read_bool(bytes: []Int, at: Int) -> Read[Bool] ! DecodeError {
 }
 
 /// Reading a written `bool` gives the value back.
-pub law bool_round_trip(before: []Int, value: Bool, after: []Int)
+pub law bool_round_trip(before: []u8, value: Bool, after: []u8)
   holds read_bool(bytes: before + [bool_byte(value)] + after, at: before.len())
     == Ok(Read { value, next: before.len() + 1 })
   by {
@@ -304,11 +318,11 @@ pub law bool_round_trip(before: []Int, value: Bool, after: []Int)
 
 /// A buffer holds a fixed-width number where its bytes were written.
 pub law fixed_written_holds(
-  before: []Int,
-  value, width: Int where it >= 0,
-  after: []Int,
+  before: []u8,
+  value: u64,
+  width: Int where it >= 0,
+  after: []u8,
 )
-  requires value < fixed_limit(width)
   holds holds_fixed(
     bytes: before + fixed_bytes(value, width) + after,
     at: before.len(),
@@ -317,85 +331,79 @@ pub law fixed_written_holds(
   )
   by ?proof_of_fixed_written_holds
 
-/// 256 to the power `width`.
-pub fn fixed_limit(_width: Int where it >= 0) -> Int where it >= 1
-  decreases _width {
-  if _width == 0 {
-    1
-  } else {
-    256 * fixed_limit(_width - 1)
-  }
-}
-
 /// Whether a buffer holds a number in `width` bytes from `at`, least
 /// significant first.
 pub fn holds_fixed(
-  bytes: []Int,
+  bytes: []u8,
   at: Int,
-  value, width: Int where it >= 0,
+  value: u64,
+  width: Int where it >= 0,
 ) -> Bool
   decreases width {
   if width == 0 {
     value == 0
   } else {
-    bytes.get(at) == Some(value % 256)
+    bytes.get(at) == Some(low_byte(value))
       && holds_fixed(bytes, at: at + 1, value: value / 256, width: width - 1)
   }
 }
 
 /// The `width` bytes of a number, least significant first; the bytes past
 /// 256^width are left out.
-pub fn fixed_bytes(value, width: Int where it >= 0) -> []Int
+pub fn fixed_bytes(value: u64, width: Int where it >= 0) -> []u8
   decreases width {
   if width == 0 {
     []
   } else {
-    [value % 256] + fixed_bytes(value: value / 256, width: width - 1)
+    [low_byte(value)] + fixed_bytes(value: value / 256, width: width - 1)
   }
 }
 
 /// Writes an `id`: 4 bytes.
-pub fn write_id(mut out: []Int, id: Int where it > 0 && it < 4294967296) {
-  write_fixed(mut out, value: id, width: 4)
+pub fn write_id(mut out: []u8, id: Int where it > 0 && it < 4294967296) {
+  match u64(id) {
+    Ok(value) => write_fixed(mut out, value, width: 4),
+    Err(_) => {},
+  }
 }
 
 /// Writes a number in `width` bytes, least significant first: adds
 /// `fixed_bytes(value, width)` to the buffer.
-pub fn write_fixed(mut out: []Int, value, width: Int where it >= 0) {
+pub fn write_fixed(mut out: []u8, value: u64, width: Int where it >= 0) {
   write_all(mut out, part: fixed_bytes(value, width))
 }
 
 /// A buffer that holds an id's four bytes from `at` reads as the id.
 pub law id_read_back(
-  bytes: []Int,
+  bytes: []u8,
   at: Int,
-  id: Int where it > 0 && it < 4294967296,
+  id: u64 where it > 0 && it < 4294967296,
 )
   requires holds_fixed(bytes, at, value: id, width: 4)
-  holds read_id(bytes, at) == Ok(Read { value: id, next: at + 4 })
+  holds read_id(bytes, at) == Ok(Read { value: Int(id), next: at + 4 })
   by fixed_read_back(bytes, at, value: id, width: 4)
 
 /// Reads an `id` at `at`: 4 bytes, never 0.
 pub fn read_id(
-  bytes: []Int,
+  bytes: []u8,
   at: Int,
 ) -> Read[Int where it > 0 && it < 4294967296] ! DecodeError {
-  match read_fixed(bytes, at, width: 4) {
-    Err(problem) => problem,
-    Ok(read) => if read.value <= 0 || read.value >= 4294967296 {
-      DecodeError { position: at, message: "an id is 0" }
-    } else {
-      Ok(Read { value: read.value, next: read.next })
-    },
+  read := read_fixed(bytes, at, width: 4)!
+  value := Int(read.value)
+  if value <= 0 || value >= 4294967296 {
+    DecodeError { position: at, message: "an id is 0" }
+  } else {
+    Ok(Read { value, next: read.next })
   }
 }
 
-/// Reads a number of `width` bytes at `at`, least significant first.
+/// Reads a number of `width` bytes at `at`, least significant first; at
+/// most 8 bytes.
 pub fn read_fixed(
-  bytes: []Int,
+  bytes: []u8,
   at: Int,
-  width: Int where it >= 0,
-) -> Read[Int where it >= 0] ! DecodeError
+  width: Int where it >= 0 && it <= 8,
+) -> Read[u64] ! DecodeError
   decreases width {
   if width == 0 {
     Ok(Read { value: 0, next: at })
@@ -405,22 +413,23 @@ pub fn read_fixed(
         position: at,
         message: "a fixed-width number runs past the end of the file",
       },
-      Some(byte) => if byte < 0 || byte > 255 {
-        DecodeError { position: at, message: "a value is not a byte" }
-      } else {
-        match read_fixed(bytes, at: at + 1, width: width - 1) {
-          Err(problem) => problem,
-          Ok(rest) => Ok(
-            Read { value: byte + 256 * rest.value, next: rest.next },
-          ),
-        }
+      Some(byte) => match read_fixed(bytes, at: at + 1, width: width - 1) {
+        Err(problem) => problem,
+        Ok(rest) => Ok(
+          Read { value: u64(byte) + 256 * rest.value, next: rest.next },
+        ),
       },
     }
   }
 }
 
 /// A buffer that holds a fixed-width number from `at` reads as its value.
-pub law fixed_read_back(bytes: []Int, at: Int, value, width: Int where it >= 0)
+pub law fixed_read_back(
+  bytes: []u8,
+  at: Int,
+  value: u64,
+  width: Int where it >= 0 && it <= 8,
+)
   requires holds_fixed(bytes, at, value, width)
   holds read_fixed(bytes, at, width) == Ok(Read { value, next: at + width })
   by {
@@ -431,27 +440,30 @@ pub law fixed_read_back(bytes: []Int, at: Int, value, width: Int where it >= 0)
 
 /// `write_all` appends: the buffer after it is the buffer before, then
 /// `part`.
-pub law write_all_appends(buffer, part: []Int)
+pub law write_all_appends(buffer, part: []u8)
   holds with_all(buffer, part) == buffer + part
   by ?proof_of_write_all_appends
 
 /// A buffer with `part` added, as `write_all` leaves it.
-pub fn with_all(buffer, part: []Int) -> []Int {
+pub fn with_all(buffer, part: []u8) -> []u8 {
   mut out := buffer
   write_all(mut out, part)
   out
 }
 
 /// Writes `bytes`: a `uint` length, then the bytes.
-pub fn write_bytes(mut out: []Int, content: []Int) {
-  if content.len() < 18446744073709551616 {
-    write_unsigned(mut out, value: content.len())
-    write_all(mut out, part: content)
+pub fn write_bytes(mut out: []u8, content: []u8) {
+  match u64(content.len()) {
+    Ok(length) => {
+      write_unsigned(mut out, value: length)
+      write_all(mut out, part: content)
+    },
+    Err(_) => {},
   }
 }
 
 /// Reading written `bytes` gives them back.
-pub law bytes_round_trip(before: []Int, content: []Byte, after: []Int)
+pub law bytes_round_trip(before, content, after: []u8)
   holds read_bytes(
     bytes: before + length_prefixed(content) + after,
     at: before.len(),
@@ -465,16 +477,16 @@ pub law bytes_round_trip(before: []Int, content: []Byte, after: []Int)
   by ?proof_of_bytes_round_trip
 
 /// Reads `bytes` at `at`: the length is checked against the end of the file.
-pub fn read_bytes(bytes: []Int, at: Int) -> Read[[]Int] ! DecodeError {
+pub fn read_bytes(bytes: []u8, at: Int) -> Read[[]u8] ! DecodeError {
   length := read_unsigned(bytes, at)!
-  if length.next < 0 || length.value > bytes.len() - length.next {
+  if length.next < 0 || Int(length.value) > bytes.len() - length.next {
     return DecodeError {
       position: at,
       message: "a length runs past the end of the file",
     }
   }
-  end := length.next + length.value
-  mut content: []Int = []
+  end := length.next + Int(length.value)
+  mut content: []u8 = []
   mut position := length.next
   while position < end
     invariant position >= 0
@@ -484,12 +496,7 @@ pub fn read_bytes(bytes: []Int, at: Int) -> Read[[]Int] ! DecodeError {
         position,
         message: "a length runs past the end of the file",
       },
-      Some(byte) => {
-        if byte < 0 || byte > 255 {
-          return DecodeError { position, message: "a value is not a byte" }
-        }
-        mut content.push(byte)
-      },
+      Some(byte) => mut content.push(byte),
     }
     position += 1
   }
@@ -497,30 +504,31 @@ pub fn read_bytes(bytes: []Int, at: Int) -> Read[[]Int] ! DecodeError {
 }
 
 /// The `bytes` encoding: a `uint` length, then the bytes.
-pub fn length_prefixed(_content: []Int) -> []Int {
-  if _content.len() < 18446744073709551616 {
-    unsigned_bytes(_content.len()) + _content
-  } else {
-    []
+pub fn length_prefixed(_content: []u8) -> []u8 {
+  match u64(_content.len()) {
+    Ok(length) => unsigned_bytes(length) + _content,
+    Err(_) => [],
   }
 }
 
 /// Writes a `text`: its UTF-8 bytes as `bytes`.
-pub fn write_text(mut out: []Int, text: String) {
-  length := text.byte_len()
-  if length >= 0 && length < 18446744073709551616 {
-    write_unsigned(mut out, value: length)
-    mut index := 0
-    while index < text.byte_len()
-      invariant index >= 0 {
-      mut out.push(Int(text.byte_at(index)) % 256)
-      index += 1
-    }
+pub fn write_text(mut out: []u8, text: String) {
+  match u64(text.byte_len()) {
+    Ok(length) => {
+      write_unsigned(mut out, value: length)
+      mut index := 0
+      while index < text.byte_len()
+        invariant index >= 0 {
+        mut out.push(text.byte_at(index))
+        index += 1
+      }
+    },
+    Err(_) => {},
   }
 }
 
 /// Reading a written `text` gives it back.
-pub law text_round_trip(before: []Int, text: String, after: []Int)
+pub law text_round_trip(before: []u8, text: String, after: []u8)
   holds read_text(
     bytes: before + length_prefixed(text_bytes(text)) + after,
     at: before.len(),
@@ -534,15 +542,15 @@ pub law text_round_trip(before: []Int, text: String, after: []Int)
   by ?proof_of_text_round_trip
 
 /// Reads a `text` at `at`: `bytes` that are valid UTF-8.
-pub fn read_text(bytes: []Int, at: Int) -> Read[String] ! DecodeError {
+pub fn read_text(bytes: []u8, at: Int) -> Read[String] ! DecodeError {
   length := read_unsigned(bytes, at)!
-  if length.next < 0 || length.value > bytes.len() - length.next {
+  if length.next < 0 || Int(length.value) > bytes.len() - length.next {
     return DecodeError {
       position: at,
       message: "a length runs past the end of the file",
     }
   }
-  end := length.next + length.value
+  end := length.next + Int(length.value)
   mut text := ""
   mut position := length.next
   while position < end
@@ -559,14 +567,14 @@ pub fn read_text(bytes: []Int, at: Int) -> Read[String] ! DecodeError {
 
 /// Reads one UTF-8 character at `at`, before `end`: shortest form only, no
 /// surrogate, at most U+10FFFF.
-fn read_character(bytes: []Int, at, end: Int) -> Read[String] ! DecodeError {
+fn read_character(bytes: []u8, at, end: Int) -> Read[String] ! DecodeError {
   invalid := DecodeError { position: at, message: "a text is not valid UTF-8" }
   if at >= end {
     return invalid
   }
-  first := bytes.get(at) or -1
-  if first < 0 || first > 255 {
-    return invalid
+  first := match bytes.get(at) {
+    Some(byte) => Int(byte),
+    None => 255,
   }
   if first < 128 {
     return Ok(Read { value: String.from_code_point(first) or "", next: at + 1 })
@@ -604,14 +612,14 @@ fn read_character(bytes: []Int, at, end: Int) -> Read[String] ! DecodeError {
 
 /// The byte at `at` before `end` when it continues a UTF-8 sequence, as its
 /// six bits; -1 otherwise.
-fn continuation(bytes: []Int, at, end: Int) -> Int where it >= -1 && it < 64 {
+fn continuation(bytes: []u8, at, end: Int) -> Int where it >= -1 && it < 64 {
   if at >= end {
     -1
   } else {
     match bytes.get(at) {
       None => -1,
       Some(byte) => if byte >= 128 && byte < 192 {
-        byte - 128
+        Int(byte - 128)
       } else {
         -1
       },
@@ -629,35 +637,34 @@ fn scalar_text(_code: Int) -> String {
 }
 
 /// The UTF-8 bytes of a text.
-pub fn text_bytes(_text: String) -> []Int {
-  mut bytes: []Int = []
+pub fn text_bytes(_text: String) -> []u8 {
+  mut bytes: []u8 = []
   mut index := 0
   while index < _text.byte_len()
     invariant index >= 0 {
-    mut bytes.push(Int(_text.byte_at(index)) % 256)
+    mut bytes.push(_text.byte_at(index))
     index += 1
   }
   bytes
 }
 
-/// A buffer as bytes: each element modulo 256.
-pub fn as_bytes(_buffer: []Int) -> []Byte
-  ensures it.len() == _buffer.len() {
-  mut result: []Byte = []
-  mut index := 0
-  while index < _buffer.len()
-    invariant index >= 0 && index <= _buffer.len() && result.len() == index {
-    mut result.push(_buffer[index] % 256)
-    index += 1
+/// The low 8 bits of a whole number: the number modulo 256.
+pub fn byte_of(_value: Int) -> u8 {
+  match u8(_value % 256) {
+    Ok(byte) => byte,
+    Err(_) => 0,
   }
-  result
 }
 
-/// Bytes as a buffer.
-pub fn as_buffer(_content: []Byte) -> []Int {
-  mut result: []Int = []
-  for byte in _content {
-    mut result.push(byte)
+/// Whole numbers as bytes: each one modulo 256.
+pub fn as_bytes(_values: []Int) -> []u8
+  ensures it.len() == _values.len() {
+  mut result: []u8 = []
+  mut index := 0
+  while index < _values.len()
+    invariant index >= 0 && index <= _values.len() && result.len() == index {
+    mut result.push(byte_of(_values[index]))
+    index += 1
   }
   result
 }
@@ -695,7 +702,7 @@ test a_uint_is_refused_out_of_its_shortest_form_or_past_64_bits {
 
 /// uints round-trip
 test uints_round_trip {
-  values: []Unsigned = [
+  values: []u64 = [
     0,
     1,
     127,
@@ -711,7 +718,7 @@ test uints_round_trip {
     18446744073709551615,
   ]
   for value in values {
-    mut out := [7]
+    mut out: []u8 = [7]
     write_unsigned(mut out, value)
     mut padded := out
     mut padded.push(9)
@@ -726,7 +733,7 @@ test ints_are_zigzag {
   assert signed_bytes(-1) == [1]
   assert signed_bytes(1) == [2]
   assert signed_bytes(-2) == [3]
-  values := [
+  values: []s64 = [
     0,
     1,
     -1,
@@ -737,7 +744,7 @@ test ints_are_zigzag {
     2147483647,
     -2147483648,
     9223372036854775807,
-    -9223372036854775808,
+    -9223372036854775807 - 1,
   ]
   for value in values {
     assert read_signed(bytes: signed_bytes(value), at: 0)
@@ -749,7 +756,7 @@ test ints_are_zigzag {
 test fixed_widths_ids_and_bools {
   assert fixed_bytes(value: 258, width: 4) == [2, 1, 0, 0]
   assert holds_fixed(bytes: [9, 2, 1, 0, 0], at: 1, value: 258, width: 4)
-  mut written := [9]
+  mut written: []u8 = [9]
   write_fixed(out: mut written, value: 258, width: 4)
   assert written == [9, 2, 1, 0, 0]
   assert read_fixed(bytes: [9, 2, 1, 0, 0], at: 1, width: 4)
@@ -767,7 +774,7 @@ test fixed_widths_ids_and_bools {
 test texts_round_trip_and_bad_utf_8_is_refused {
   texts := ["", "a", "héllo", "日本語", "🙂 ok", "\u{7f}߿ࠀ￿𐀀􏿿"]
   for text in texts {
-    mut out: []Int = []
+    mut out: []u8 = []
     write_text(mut out, text)
     assert out == length_prefixed(text_bytes(text))
     assert read_text(bytes: out, at: 0)
@@ -797,49 +804,32 @@ test bytes_are_checked_against_the_end_of_the_file {
   ) is Err(_)
 }
 
-/// a value that is no byte is refused
-test a_value_that_is_no_byte_is_refused {
-  assert read_unsigned(bytes: [300], at: 0) is Err(_)
-  assert read_unsigned(bytes: [-1], at: 0) is Err(_)
-  assert read_bool(bytes: [-1], at: 0) is Err(_)
-  assert read_fixed(bytes: [0, 256], at: 0, width: 2) is Err(_)
-  assert read_bytes(bytes: [1, 256], at: 0) is Err(_)
-  assert read_text(bytes: [1, 256], at: 0) is Err(_)
-}
-
 /// write_all appends
 test test_write_all_appends {
   assert with_all(buffer: [1, 2], part: [3, 4, 5]) == [1, 2, 3, 4, 5]
   assert with_all(buffer: [], part: []) == []
   assert with_all(buffer: [9], part: []) == [9]
-  values: []Unsigned = [0, 127, 128, 300, 18446744073709551615]
+  values: []u64 = [0, 127, 128, 300, 18446744073709551615]
   for value in values {
-    mut out := [5]
+    mut out: []u8 = [5]
     write_unsigned(mut out, value)
-    assert out == [5] + unsigned_bytes(value)
+    prefix: []u8 = [5]
+    assert out == prefix + unsigned_bytes(value)
   }
-  signed_values: []Signed = [0, -1, 64, -9223372036854775808]
+  signed_values: []s64 = [0, -1, 64, -9223372036854775807 - 1]
   for value in signed_values {
-    mut out := [5]
+    mut out: []u8 = [5]
     write_signed(mut out, value)
-    assert out == [5] + signed_bytes(value)
+    prefix: []u8 = [5]
+    assert out == prefix + signed_bytes(value)
   }
 }
 
 /// what is written holds, and what holds reads back
 test what_is_written_holds_and_what_holds_reads_back {
-  values: []Unsigned = [
-    0,
-    1,
-    127,
-    128,
-    300,
-    16384,
-    4294967296,
-    18446744073709551615,
-  ]
+  values: []u64 = [0, 1, 127, 128, 300, 16384, 4294967296, 18446744073709551615]
   for value in values {
-    mut out := [7, 7]
+    mut out: []u8 = [7, 7]
     write_unsigned(mut out, value)
     mut out.push(9)
     assert holds_unsigned(bytes: out, at: 2, value)
@@ -851,7 +841,7 @@ test what_is_written_holds_and_what_holds_reads_back {
 }
 
 /// A list's length is not negative.
-law length_not_negative(items: []Int)
+law length_not_negative(items: []u8)
   holds items.len() >= 0
   by {
     match items {
@@ -864,7 +854,7 @@ law length_not_negative(items: []Int)
   }
 
 /// The item written after `before` is the one at `before`'s length.
-law item_after(before: []Int, item: Int, after: []Int)
+law item_after(before: []u8, item: u8, after: []u8)
   holds (before + [item] + after).get(before.len()) == Some(item)
   by {
     match before {

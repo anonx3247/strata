@@ -1,6 +1,7 @@
 //! Stored modules made from a seed, of every node form, for the tests of
 //! the binary format.
 
+use bytes.byte_of
 use syntax.tree.{
   Definition,
   Function,
@@ -118,9 +119,6 @@ use syntax.tree.{
   Rust,
   Python,
   TypeScript,
-  DoesNothing,
-  Ghost,
-  Generated,
   Arithmetic,
   Nonlinear,
   Bits,
@@ -142,7 +140,6 @@ use syntax.tree.{
   ModelValue,
   LawProof,
 }
-use bytes.Byte
 use storage.nodes.definition_node_count
 use storage.file_layout.{
   Hash,
@@ -645,15 +642,7 @@ fn random_form(mut source: Generator, depth: Int) -> ExpressionForm {
       body: random_expression(mut source, depth: below),
     }
   } else if which == 35 {
-    kind := pick(mut source, bound: 3)
-    behaviour := if kind == 0 {
-      DoesNothing
-    } else if kind == 1 {
-      Ghost
-    } else {
-      Generated
-    }
-    Mock { mocked: random_expression(mut source, depth: below), behaviour }
+    Mock { mocked: random_expression(mut source, depth: below) }
   } else if which == 36 {
     Old { value: random_expression(mut source, depth: below) }
   } else if which == 37 {
@@ -1274,11 +1263,11 @@ pub fn stored_with(
 
 /// A hash that follows from the generator.
 fn random_hash(mut _source: Generator) -> Hash {
-  mut hash: []Byte = []
+  mut hash: []u8 = []
   mut index := 0
   while index < 16
     invariant index >= 0 && index <= 16 && hash.len() == index {
-    mut hash.push(pick(source: mut _source, bound: 256) % 256)
+    mut hash.push(byte_of(pick(source: mut _source, bound: 256)))
     index += 1
   }
   hash
