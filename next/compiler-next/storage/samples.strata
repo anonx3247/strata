@@ -1,6 +1,7 @@
 //! Stored modules made from a seed, of every node form, for the tests of
 //! the binary format.
 
+use bytes.byte_of
 use syntax.tree.{
   Definition,
   Function,
@@ -139,7 +140,6 @@ use syntax.tree.{
   ModelValue,
   LawProof,
 }
-use bytes.Byte
 use storage.nodes.definition_node_count
 use storage.file_layout.{
   Hash,
@@ -1263,11 +1263,11 @@ pub fn stored_with(
 
 /// A hash that follows from the generator.
 fn random_hash(mut _source: Generator) -> Hash {
-  mut hash: []Byte = []
+  mut hash: []u8 = []
   mut index := 0
   while index < 16
     invariant index >= 0 && index <= 16 && hash.len() == index {
-    mut hash.push(pick(source: mut _source, bound: 256) % 256)
+    mut hash.push(byte_of(pick(source: mut _source, bound: 256)))
     index += 1
   }
   hash
