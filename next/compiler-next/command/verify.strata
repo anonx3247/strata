@@ -111,7 +111,8 @@ use verification.obligation.walk.{
   proof_is_auto,
 }
 use storage.store.PackageFiles
-use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz, sealed_functions}
+use verification.fuzz.run.{Target, RanClean, CaseFailed, fuzz}
+use elaborate.purity.sealed_functions
 
 /// The milliseconds since 1970, asked of `perl`. 0 when it can't be asked.
 fn milliseconds(cap process: Process) -> Int {

@@ -1,21 +1,6 @@
 use std.fs.Files
 use std.process.Process
-use syntax.tree.{
-  Module,
-  Definition,
-  ModulePath,
-  Key,
-  Id,
-  Function,
-  Extern,
-  Static,
-  Capability,
-  Call,
-  Spawn,
-  Await,
-  Select,
-  Race,
-}
+use syntax.tree.{Module, Definition, ModulePath}
 use syntax.program.{Package, PackageModule, Report, Located, Unplaced}
 use print.settings.{Settings, default_settings}
 use package.planning.{Change, plan}
@@ -35,9 +20,6 @@ use verification.obligation.{
   NotTied,
 }
 use verification.fuzz.cases.{Driver, driver}
-use syntax.walk
-use syntax.walk.{Node, DefinitionNode, ExpressionNode}
-use syntax.number.nodes
 
 /// A function to fuzz: its key and its name in reports, where it is, and whether it is an extern.
 pub type Target = {
@@ -519,146 +501,4 @@ pub fn fuzz(
     }
   }
   found
-}
-
-/// What is known of one function: whether it reaches outside by itself, and the definitions it calls.
-type Reach = { key: Key, impure: Bool, calls: []Key }
-
-/// The functions a run of which stays inside the program: the pure ones (`purity.pure_functions`), but the runtime's declarations for memory, integers and texts (core's `runtime`) count as pure, though they are not declared so. Fuzzing runs these and no other (SPEC.md 11.1).
-pub fn sealed_functions(_packages: []Package) -> []Key {
-  reaching_nothing(packages: _packages, trusting: true)
-}
-
-/// Whether a declaration of core's `runtime`, by its name, reads and writes the program's own memory only.
-fn stays_inside(_name: String) -> Bool {
-  _name.starts_with("strata_integer_")
-    || _name.starts_with("strata_text_")
-    || _name.starts_with("strata_int_")
-    || _name.starts_with("strata_load")
-    || _name.starts_with("strata_store")
-    || _name.starts_with("strata_copy_")
-    || _name.starts_with("strata_arena_")
-    || _name == "strata_allocate"
-    || _name == "strata_free"
-    || _name == "strata_freeze"
-    || _name == "strata_frozen_value"
-    || _name == "strata_frozen_end"
-    || _name == "strata_hash_mix"
-    || _name == "strata_panic"
-    || _name == "strata_fail"
-    || _name == "strata_utf8_fault"
-}
-
-/// The functions that reach nothing outside; `trusting` counts the runtime's own memory declarations as pure.
-fn reaching_nothing(packages: []Package, trusting: Bool) -> []Key {
-  mut reaches: []Reach = []
-  mut externs: []Key = []
-  for package in packages {
-    for module in package.modules {
-      for definition in module.module.definitions {
-        reach_of(
-          path: module.path,
-          definition,
-          names: module.module.names,
-          trusting,
-          mut reaches,
-          mut externs,
-        )
-      }
-    }
-  }
-  mut impure := externs
-  for reach in reaches {
-    if reach.impure {
-      mut impure.push(reach.key)
-    }
-  }
-  mut changed := true
-  while changed {
-    changed = false
-    for reach in reaches {
-      if !impure.contains(reach.key)
-        && reach.calls.any(called -> impure.contains(called)) {
-        mut impure.push(reach.key)
-        changed = true
-      }
-    }
-  }
-  mut pure_keys: []Key = []
-  for reach in reaches {
-    if !impure.contains(reach.key) {
-      mut pure_keys.push(reach.key)
-    }
-  }
-  pure_keys
-}
-
-fn reach_of(
-  path: ModulePath,
-  definition: Definition,
-  names: Dict[Id, String],
-  trusting: Bool,
-  mut reaches: []Reach,
-  mut externs: []Key,
-) {
-  for node in nodes(definition) {
-    match node {
-      DefinitionNode(inner) => match inner.form {
-        Function { parameters, body, .. } => {
-          mut impure := parameters.any(
-            parameter -> parameter.mode == Capability,
-          )
-          mut calls: []Key = []
-          match body {
-            Some(expression) => {
-              scan(node: ExpressionNode(expression), mut calls, mut impure)
-            },
-            None => (),
-          }
-          mut reaches.push(
-            Reach { key: Key { module: path, id: inner.id }, impure, calls },
-          )
-        },
-        Extern { pure_: is_pure, .. } => if !is_pure
-          && !(trusting
-            && path.package == "core"
-            && path.path == ["runtime"]
-            && stays_inside(names.get(inner.id) or "")) {
-          mut externs.push(Key { module: path, id: inner.id })
-        },
-        _ => (),
-      },
-      _ => (),
-    }
-  }
-}
-
-fn scan(node: Node, mut calls: []Key, mut impure: Bool) {
-  match node {
-    ExpressionNode(expression) => match expression.form {
-      Call { target, .. } => match target {
-        Static { definition, .. } => if !calls.contains(definition) {
-          mut calls.push(definition)
-        },
-        _ => (),
-      },
-      Spawn { .. } => {
-        impure = true
-      },
-      Await { .. } => {
-        impure = true
-      },
-      Select { .. } => {
-        impure = true
-      },
-      Race { .. } => {
-        impure = true
-      },
-      _ => (),
-    },
-    _ => (),
-  }
-  for child in walk.children(node) {
-    scan(node: child, mut calls, mut impure)
-  }
 }

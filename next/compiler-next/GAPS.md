@@ -135,7 +135,7 @@ Every law SPEC.md names is stated in the code under its name (`grep -rw 'law NAM
 - `command_laws.rename_keeps_proofs` (8.11): `verdict_in`, by a definition's key; the proof cache names a definition by its name today.
 - `command_laws.presentation_only`, `command_laws.picker_given_up` (14.7): colour, paging and pickers are not built.
 - `run_laws` (6.12, 7.8, 8.11, 10.8, 11.4): `values_have_their_types`, `narrowing_holds`, `pure_is_deterministic`, `values_never_change`, `floats_stay_finite`, `in_place`, `proven_holds`, `memory_invisible`, `released_once`, `send_respected`, and the prover's soundness, `proven_is_true` and `proven_if_it_ends_is_true`. They are about runs, and the model of evaluation (`Run`, `value_at`, `run_on`, `condition_holds`, ...) is holes.
-- `foreign_laws` (11.2, 11.4): `notes_agree`, `fuzz_only_pure`, `handles_are_capabilities`, `cstrings_hold_no_nul`, `versions_agree`. Foreign notes, handles, `CString` and std's SQLite are not built.
+- `foreign_laws` (11.2, 11.4): `notes_agree`, `handles_are_capabilities`, `cstrings_hold_no_nul`, `versions_agree`. Foreign notes, handles, `CString` and std's SQLite are not built.
 - In core, over `run_model`'s primitives (`?primitive`, never filled: they are the model): `memory.weak_never_keeps` (`Weak` is built late) and the size half of `memory.freezing_keeps_values`.
 
 ## Open after the kept annotation

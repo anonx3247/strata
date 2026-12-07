@@ -42,7 +42,7 @@ use command.line.{
 use storage.files.package_name
 use storage.store.module_file
 use package.current.fresh_module
-use verification.fuzz.run.sealed_functions
+use elaborate.purity.sealed_functions
 
 /// What a selector names: a package, one module of it, or one definition
 /// of a module.

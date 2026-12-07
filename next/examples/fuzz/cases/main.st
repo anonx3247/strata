@@ -93,5 +93,23 @@ fn slow(_colour: Colour, n: Natural) -> Int {
   half(n: amount_of(_colour) * amount_of(_colour) + passes)
 }
 
+extern c fn getpid() -> s32
+
+/// A number, after asking the system something: not pure, so never run.
+fn outside(n: Int) -> Int
+  ensures it == n {
+  if getpid() > 0 {
+    n
+  } else {
+    0
+  }
+}
+
+/// Reaches `outside` through a local that holds it: never run either.
+fn through_a_local(xs: []Int, i: Int) -> Int {
+  held := outside
+  held(n: i) + xs[i]
+}
+
 fn main() {
 }
