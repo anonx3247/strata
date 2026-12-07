@@ -918,7 +918,10 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
     elements: [first, TypeNamed { key: keys.option, arguments: [second] }],
   }
   wanted := TypeTuple {
-    elements: [machine_integer, TypeNamed { key: keys.option, arguments: [text] }],
+    elements: [
+      machine_integer,
+      TypeNamed { key: keys.option, arguments: [text] },
+    ],
   }
   match unified(solver, world, core: keys, left: pair, right: wanted) {
     Some(after) => {
@@ -945,9 +948,21 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
     left: list_of_first,
     right: TypeNamed { key: keys.list, arguments: [list_of_first] },
   ) is None
-  assert unified(solver, world, core: keys, left: machine_integer, right: text) is None
+  assert unified(
+    solver,
+    world,
+    core: keys,
+    left: machine_integer,
+    right: text,
+  ) is None
   assert unified(solver, world, core: keys, left: number, right: text) is None
-  assert unified(solver, world, core: keys, left: number, right: machine_integer) is Some(_)
+  assert unified(
+    solver,
+    world,
+    core: keys,
+    left: number,
+    right: machine_integer,
+  ) is Some(_)
   match unified(solver, world, core: keys, left: number, right: first) {
     Some(after) => {
       assert unified(

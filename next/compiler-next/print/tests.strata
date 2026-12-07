@@ -862,8 +862,18 @@ test types_records_sums_with_shared_fields_refinements {
       value: node(
         RecordType {
           fields: [
-            Field { id: 101, public: false, type_: machine_integer, default: number(0) },
-            Field { id: 102, public: true, type_: machine_integer, default: None },
+            Field {
+              id: 101,
+              public: false,
+              type_: machine_integer,
+              default: number(0),
+            },
+            Field {
+              id: 102,
+              public: true,
+              type_: machine_integer,
+              default: None,
+            },
           ],
           open: false,
         },
@@ -933,7 +943,12 @@ test types_records_sums_with_shared_fields_refinements {
         TypeApplication {
           generic: core_type(8),
           arguments: [
-            node(TypeApplication { generic: core_type(14), arguments: [machine_integer] }),
+            node(
+              TypeApplication {
+                generic: core_type(14),
+                arguments: [machine_integer],
+              },
+            ),
           ],
         },
       ),
