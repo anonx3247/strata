@@ -58,6 +58,7 @@ use syntax.program.{
 use elaborate.world.{
   World,
   empty_world,
+  MemberBound,
   Entry,
   EntryKind,
   TypeEntry,
@@ -1571,43 +1572,21 @@ fn package_problems(
         && left.contract_ == right.contract_
         && works_hold(works, path: right.module) {
         mut solver := types.empty_solver()
-        mut left_arguments: []Type = []
-        mut count := 0
-        while count < left.generics {
-          mut left_arguments.push(types.fresh(mut solver, integer: false))
-          count += 1
-        }
-        mut right_arguments: []Type = []
-        count = 0
-        while count < right.generics {
-          mut right_arguments.push(types.fresh(mut solver, integer: false))
-          count += 1
-        }
-        mut same := types.unify(
-          mut solver,
-          world,
-          core,
-          left: substitute(declared: left.target, arguments: left_arguments),
-          right: substitute(declared: right.target, arguments: right_arguments),
+        left_instances := member_instances(mut solver, implementation: left)
+        right_instances := member_instances(mut solver, implementation: right)
+        same := left_instances.any(
+          left_arguments -> right_instances.any(
+            right_arguments -> instances_meet(
+              solver,
+              world,
+              core,
+              left,
+              right,
+              left_arguments,
+              right_arguments,
+            ),
+          ),
         )
-        if same && left.arguments.len() == right.arguments.len() {
-          mut place := 0
-          for argument in left.arguments {
-            other := right.arguments.get(place) or argument
-            if same {
-              same = types.unify(
-                mut solver,
-                world,
-                core,
-                left: substitute(declared: argument, arguments: left_arguments),
-                right: substitute(declared: other, arguments: right_arguments),
-              )
-            }
-            place += 1
-          }
-        } else if same {
-          same = false
-        }
         if same {
           contract_name := implemented_name(world, implementation: right)
           mut problems.push(
@@ -1977,6 +1956,80 @@ fn method_name_clashes(
     first += 1
   }
   problems
+}
+
+/// The type arguments an impl stands for, expanded before coherence is checked (SPEC.md 6.7): a type parameter bound by a sum takes each of its members, every combination of them, and any other a fresh variable.
+fn member_instances(
+  mut solver: types.Solver,
+  implementation: ImplInfo,
+) -> [][]Type {
+  mut instances: [][]Type = [[]]
+  mut index := 0
+  while index < implementation.generics {
+    mut choices: []Type = []
+    for bound in implementation.bounds.get(index) or [] {
+      match bound {
+        MemberBound { members } => {
+          if choices.len() == 0 {
+            choices = members
+          }
+        },
+        _ => (),
+      }
+    }
+    if choices.len() == 0 {
+      mut choices.push(types.fresh(mut solver, integer: false))
+    }
+    mut longer: [][]Type = []
+    for instance in instances {
+      for choice in choices {
+        mut extended := instance
+        mut extended.push(choice)
+        mut longer.push(extended)
+      }
+    }
+    instances = longer
+    index += 1
+  }
+  instances
+}
+
+/// Whether two impls, each with its type arguments, apply to one type: their targets and their contracts' arguments unify.
+fn instances_meet(
+  solver: types.Solver,
+  world: World,
+  core: CoreKeys,
+  left, right: ImplInfo,
+  left_arguments, right_arguments: []Type,
+) -> Bool {
+  if left.arguments.len() != right.arguments.len() {
+    return false
+  }
+  mut trial := solver
+  if !types.unify(
+    solver: mut trial,
+    world,
+    core,
+    left: substitute(declared: left.target, arguments: left_arguments),
+    right: substitute(declared: right.target, arguments: right_arguments),
+  ) {
+    return false
+  }
+  mut place := 0
+  for argument in left.arguments {
+    other := right.arguments.get(place) or argument
+    if !types.unify(
+      solver: mut trial,
+      world,
+      core,
+      left: substitute(declared: argument, arguments: left_arguments),
+      right: substitute(declared: other, arguments: right_arguments),
+    ) {
+      return false
+    }
+    place += 1
+  }
+  true
 }
 
 /// Whether two impls' targets can be one type, their type parameters free.
