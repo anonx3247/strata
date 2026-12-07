@@ -2,6 +2,7 @@
 
 use syntax.tree.{
   Definition,
+  Extern,
   Expression,
   Parameter,
   TypeParameter,
@@ -188,6 +189,22 @@ fn test_layout(_parameters: []Parameter) -> FunctionLayout {
 }
 
 /// The layout of each function a definition holds, in the order of `interfaces`.
+/// The interfaces of a definition's functions, an `extern`'s with no body among them.
+pub fn callable_interfaces(_top: Definition) -> []Interface {
+  match _top.form {
+    Extern { parameters, result, contracts, .. } => [
+      Interface {
+        type_parameters: [],
+        parameters,
+        result,
+        contracts,
+        body: None,
+      },
+    ],
+    _ => interfaces(_top),
+  }
+}
+
 pub fn function_layouts(_top: Definition) -> []FunctionLayout {
   match _top.form {
     Test { parameters, .. } => {
@@ -245,7 +262,7 @@ pub fn function_layouts(_top: Definition) -> []FunctionLayout {
     },
     _ => {},
   }
-  found := interfaces(_top)
+  found := callable_interfaces(_top)
   for interface in found {
     next = lay_interface(interface, outer, start: next, layouts: mut drafts)
   }
