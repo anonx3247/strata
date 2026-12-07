@@ -201,7 +201,7 @@ pub fn command(
   if options.command == "build" {
     match loaded.packages.last() {
       Some(own) => {
-        for line in unused_members(own) {
+        for line in unused_members(stored: own) {
           console.print_error(f"warning: {line}")
         }
       },

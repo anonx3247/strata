@@ -198,7 +198,7 @@ pub fn run_check(
             + "}",
         )
       } else {
-        for line in unused_members(current.loaded.package) {
+        for line in unused_members(stored: current.loaded.package) {
           console.print(f"warning: {line}")
         }
         console.print(
