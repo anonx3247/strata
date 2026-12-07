@@ -277,6 +277,14 @@ pub fn failed(messages: []String, cap console: Console) -> Int {
   1
 }
 
+/// Prints the problems on standard error; the exit code of a failure.
+pub fn report_problems(problems: []Report, cap console: Console) -> Int {
+  for problem in problems {
+    console.print_error(problem.text())
+  }
+  1
+}
+
 pub fn usage() -> String {
   join(
     parts: [
@@ -726,12 +734,4 @@ fn at_least(written: String?, least: Int) -> Int? {
   } else {
     None
   }
-}
-
-/// Prints the problems on standard error; the exit code of a failure.
-pub fn report_problems(problems: []Report, cap console: Console) -> Int {
-  for problem in problems {
-    console.print_error(problem.text())
-  }
-  1
 }
