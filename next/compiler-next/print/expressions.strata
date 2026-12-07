@@ -94,9 +94,6 @@ use syntax.tree.{
   Bits,
   Compute,
   Auto,
-  DoesNothing,
-  Ghost,
-  Generated,
   Debug,
 }
 use syntax.walk.{ParameterNode, FieldNode, SelectArmNode, RaceArmNode, size}
@@ -1114,7 +1111,7 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       ],
     ),
     SelfValue => Words("self"),
-    Mock { mocked, behaviour } => Sequence(
+    Mock { mocked } => Sequence(
       [
         Words("mock "),
         type_operand(
@@ -1122,13 +1119,6 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
           part: placed(written: mocked, start: part.start),
           place: of_type(place),
           limit: 0,
-        ),
-        Words(
-          match behaviour {
-            DoesNothing => "",
-            Ghost => " with Ghost",
-            Generated => " with Generated",
-          },
         ),
       ],
     ),

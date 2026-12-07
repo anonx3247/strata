@@ -5,7 +5,7 @@ use std.fs.Files
 use std.process.{Process, Finished}
 use std.io.IoError
 use backend.build_tests_llvm
-use command.line.{Options, LoadedProgram, load, failed}
+use command.line.{Options, LoadedProgram, load, failed, report_problems}
 use backend.llvm.link.program_path
 use command.edit.json_text
 
@@ -36,7 +36,7 @@ fn run_tests_llvm(
     output,
     cap disk,
     cap process,
-  ) except messages { return failed(messages, cap console) }
+  ) except messages { return report_problems(problems: messages, cap console) }
   seeds := drawn_seeds(
     given: options.values.get("--seed"),
     cap process,
@@ -184,7 +184,7 @@ pub fn command(
   cap process: Process,
 ) -> Int {
   loaded := load(options, cap disk, cap process) except messages {
-    return failed(messages, cap console)
+    return report_problems(problems: messages, cap console)
   }
   run_tests_llvm(options, loaded, cap console, cap disk, cap process)
 }

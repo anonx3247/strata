@@ -10,6 +10,11 @@ use syntax.program.{
   Package,
   PackageModule,
   Problem,
+  Report,
+  Located,
+  Unplaced,
+  ProblemKind,
+  Other,
 }
 use storage.files.{SourcePackage, SourceModule}
 use syntax.lex.{lex, line_column}
@@ -56,12 +61,12 @@ pub type Stamps = {
 pub fn load_files(
   files: PackageFiles,
   dependencies: []Package,
-) -> Loaded ! []String {
+) -> Loaded ! []Report {
   source := SourcePackage { name: files.name, modules: files.texts }
   stored := restored(files)
   written := written_package(source)!
   elaborated := elaborate_among(written, stored, dependencies) except problems {
-    mut messages: []String = []
+    mut messages: []Report = []
     for found in problems {
       mut messages.push(problem_text(source, problem: found))
     }
@@ -115,8 +120,8 @@ pub fn paths_of(_modules: []PackageModule) -> []ModulePath {
 
 /// A package's texts lexed and parsed, or the problems found, each at its
 /// place.
-pub fn written_package(_source: SourcePackage) -> WrittenPackage ! []String {
-  mut messages: []String = []
+pub fn written_package(_source: SourcePackage) -> WrittenPackage ! []Report {
+  mut messages: []Report = []
   mut modules: []WrittenPackageModule = []
   for module in _source.modules {
     match written_module(module.text) {
@@ -321,30 +326,40 @@ pub fn settled_package(
   Settled { modules, removed }
 }
 
-/// `file:line:column: message` for a byte offset of a module's text.
-pub fn located(module: SourceModule, position: Int, message: String) -> String {
+/// The report of a message at a byte offset of a module's text.
+pub fn located(
+  module: SourceModule,
+  position: Int,
+  message: String,
+  kind: ProblemKind = Other,
+) -> Report {
   place := line_column(text: module.text, position)
-  module.file
-    + ":"
-    + place.line.text()
-    + ":"
-    + place.column.text()
-    + ": "
-    + message
+  Located {
+    file: module.file,
+    line: place.line,
+    column: place.column,
+    message,
+    kind,
+  }
 }
 
 /// A problem as a message at its place in its module's file.
-pub fn problem_text(source: SourcePackage, problem: Problem) -> String {
+pub fn problem_text(source: SourcePackage, problem: Problem) -> Report {
   for module in source.modules {
     if module.path == problem.module {
       return located(
         module,
         position: problem.position,
         message: problem.message,
+        kind: problem.kind,
       )
     }
   }
-  join(parts: problem.module.path, separator: ".") + ": " + problem.message
+  Unplaced {
+    message: join(parts: problem.module.path, separator: ".")
+      + ": "
+      + problem.message,
+  }
 }
 
 /// Nothing computed yet, over these packages' modules.

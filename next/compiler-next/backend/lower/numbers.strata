@@ -1,4 +1,4 @@
-//! The integers' primitives: what each of core's `?primitive` integer operations lowers to, a call of the C runtime that checks the type's range.
+//! The integers' primitives: what each of core's `?primitive` integer operations lowers to: inline code for a machine integer type, a call of the C runtime for `Int` and for `pow`.
 
 /// A machine integer type: its width in bits and whether it is signed (1) or not (0).
 pub type IntegerKind = { pub width: Int, pub signed: Int }
@@ -29,6 +29,8 @@ pub fn integer_kind(_name: String) -> IntegerKind? {
 pub type IntegerCall =
   /// A call of the runtime's `symbol` with the operands, swapped or not, then `constants`.
   | RuntimeCall { pub symbol: String, pub swapped: Bool, pub constants: []Int }
+  /// The method `method` of a machine integer type, as inline code.
+  | InlineOperation { pub method: String, pub width: Int, pub signed: Int }
   /// The operand itself: a conversion every value fits.
   | SameWord
   /// A conversion that gives `Ok` of the operand when it fits the type, and `Err(OutOfRange)` otherwise.
@@ -38,10 +40,6 @@ pub type IntegerCall =
 
 fn sized(symbol: String, kind: IntegerKind) -> IntegerCall? {
   RuntimeCall { symbol, swapped: false, constants: [kind.width, kind.signed] }
-}
-
-fn compared(symbol: String, swapped: Bool, kind: IntegerKind) -> IntegerCall? {
-  RuntimeCall { symbol, swapped, constants: [kind.signed] }
 }
 
 fn plain(_symbol: String) -> IntegerCall? {
@@ -84,55 +82,41 @@ pub fn integer_primitive(_name: String) -> IntegerCall? {
     return int_primitive(method)
   }
   kind := integer_kind(parts.get(1) or "")?
-  if method == "add" {
-    sized(symbol: "strata_integer_add", kind)
-  } else if method == "sub" {
-    sized(symbol: "strata_integer_sub", kind)
-  } else if method == "mul" {
-    sized(symbol: "strata_integer_mul", kind)
-  } else if method == "div" {
-    sized(symbol: "strata_integer_div", kind)
-  } else if method == "rem" {
-    sized(symbol: "strata_integer_rem", kind)
-  } else if method == "pow" {
+  if method == "pow" {
     sized(symbol: "strata_integer_pow", kind)
-  } else if method == "neg" {
-    sized(symbol: "strata_integer_neg", kind)
-  } else if method == "shl" {
-    sized(symbol: "strata_integer_shl", kind)
-  } else if method == "shr" {
-    sized(symbol: "strata_integer_shr", kind)
-  } else if method == "abs" {
-    sized(symbol: "strata_integer_abs", kind)
-  } else if method == "wrapping_add" {
-    sized(symbol: "strata_integer_wrapping_add", kind)
-  } else if method == "wrapping_sub" {
-    sized(symbol: "strata_integer_wrapping_sub", kind)
-  } else if method == "wrapping_mul" {
-    sized(symbol: "strata_integer_wrapping_mul", kind)
-  } else if method == "bit_and" {
-    plain("strata_integer_and")
-  } else if method == "bit_or" {
-    plain("strata_integer_or")
-  } else if method == "bit_xor" {
-    plain("strata_integer_xor")
-  } else if method == "eq" {
-    plain("strata_equal_words")
-  } else if method == "lt" {
-    compared(symbol: "strata_integer_less", swapped: false, kind)
-  } else if method == "le" {
-    compared(symbol: "strata_integer_less_or_equal", swapped: false, kind)
-  } else if method == "gt" {
-    compared(symbol: "strata_integer_less", swapped: true, kind)
-  } else if method == "ge" {
-    compared(symbol: "strata_integer_less_or_equal", swapped: true, kind)
-  } else if method == "min" {
-    compared(symbol: "strata_integer_min", swapped: false, kind)
-  } else if method == "max" {
-    compared(symbol: "strata_integer_max", swapped: false, kind)
+  } else if inline_methods().contains(method) {
+    InlineOperation { method, width: kind.width, signed: kind.signed }
   } else {
     None
   }
+}
+
+/// The methods of a machine integer type that lower to inline code.
+fn inline_methods() -> []String {
+  [
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "rem",
+    "neg",
+    "abs",
+    "shl",
+    "shr",
+    "wrapping_add",
+    "wrapping_sub",
+    "wrapping_mul",
+    "bit_and",
+    "bit_or",
+    "bit_xor",
+    "eq",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "min",
+    "max",
+  ]
 }
 
 fn swapped(_symbol: String) -> IntegerCall? {

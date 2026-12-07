@@ -473,7 +473,7 @@ extern c blocking fn sqlite3_step(statement: Statement) -> s32
 - `derive Tr for` before a definition derives `Tr` for it: the contract's module provides `fn derived(T: Type) -> Impl` (section 6.7), which `edit` runs and stores the impl it gives, shown as the `derive` line. std derives `Json`, `Toml` and `CommandLine`; any contract may provide one. Core's `Eq`, `Hash`, `Debug` and `Display` are built in and `Ord` has no impl outside core (section 6.6), so none of them is derived: `derive` of one is refused. The impl stores the derive it came from (`Impl.derived`), and the printer writes the `derive Tr for` line back above the type instead of the impl.
 - **Derives with exceptions.** `derive Tr for T { Member { … } => … }` keeps the arms written by hand, and `derived` fills in the members not written. The stored impl records which arms were written by hand. The printer writes the `derive` line with those arms and nothing else. A call that reaches a hand-written arm, or an impl that isn't the derived one, is marked by `view` and the editor, so the exceptions stay visible.
 - Repeated code is turned into an abstraction, never hidden by a view: text is the source, and there is no reader setting to fold code with (`fix --generalize`, section 14.3).
-- **Ghost state.** A contract may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. A mock runs its contract's ghost state (section 6.10). `ghost` is the one keyword for it: `model` is an ordinary name.
+- **Ghost state.** A contract may declare `ghost name: T`, state its implementations represent differently (a ledger's balances), and each impl gives it: `ghost name = e`. Contracts and laws may read ghost state; code may not. `ghost` is the one keyword for it: `model` is an ordinary name.
 - **Contract-level `ensures`** states a rule every `mut` method of the contract keeps, those an impl adds included: `ensures len(self.balances) >= old len(self.balances)`. A contract's `ghost` declarations and its own `ensures` come before its laws and methods; `parse` refuses one written after a method.
 - **Laws.** `law name(params) requires … holds … by …`, with `requires` and `by` optional. `holds` takes an expression, or a block of statements ending in one (so `mut` methods can be stated without `old`). At the top level a law is a theorem, proven once; a generic one (`law agrees[T: Eq + Hash](a, b: T) requires a == b holds a.hash() == b.hash()`) must follow from its bounds' laws. In a contract, a law is an obligation every impl meets, by the prover or by `law name by …` in the impl. A contract-level invariant is a law over `Self`.
 - **Proofs.** `by` takes a single step (`by arithmetic`, `by auto`, `by simplify by append_assoc`, `by other_law(a, b)`) or a block holding a whole proof (`by { match xs { … } }`). Section 8.4 gives the steps, and section 8.9 the nodes.
@@ -568,7 +568,7 @@ primary      = literal | identifier | "self" | "Self" | "it" | hole
              | "old" postfix | "await" postfix | "where" expression
              | spawn | "scope" block | select | race
              | "arena" "(" identifier { "," identifier } [ "," ] ")" [ "size" postfix ] block | "frozen" "(" identifier { "," identifier } [ "," ] ")" block
-             | "mock" type [ "with" ( "Ghost" | "Generated" ) ] ;
+             | "mock" type ;
 literal      = number | string | raw_string | f_string | "true" | "false" ;
 tuple        = "(" ")" | "(" expression "," expression { "," expression } [ "," ] ")" ;
 list         = "[" [ expression { "," expression } [ "," ] ] "]" ;
@@ -1040,7 +1040,7 @@ type Expression =
   // `self` where no parameter declares it: a contract's own `ensures`, an impl's ghost value
   | SelfValue
   // tests
-  | Mock { contract_: Expression, behaviour: MockBehaviour }
+  | Mock { contract_: Expression }
   // contracts and compile time
   | Old { value: Expression }
   | Comptime { value: Expression }
@@ -1070,7 +1070,6 @@ type Target =
 
 type Argument = { parameter: Key, value: Expression }
 type FieldValue = { field: Key, value: Expression }
-type MockBehaviour = | DoesNothing | Ghost | Generated
 type SelectArm = { operation: Expression, binding: Option[Pattern], body: Expression }
 type RaceArm = { supervised_: Bool, task: Expression, binding: Option[Pattern], body: Expression }
 ```
@@ -1397,7 +1396,7 @@ Node = tag:uint  flags:uint  fields
   - an `s32`: an `int`;
   - a `u32` (`TupleElement.index`): a `uint`;
   - a `Bool`: nothing here, its bit is in `flags`;
-  - a sum with no fields (`ParameterMode`, `Variance`, `ForeignLanguage`, `MockBehaviour`): a `uint`, its member's position from 0;
+  - a sum with no fields (`ParameterMode`, `Variance`, `ForeignLanguage`): a `uint`, its member's position from 0;
   - a record that isn't a node (`Argument`, `FieldValue`, `FieldPattern`, `ModelDeclaration`, `ModelValue`): its fields in order, by these same rules, except that its `Bool`s are each a `bool` and an `Option` of a non-node an `option`, since it has no `flags`. `Argument.parameter` is a key: the callee's parameter, an index in the id table;
   - a `Target`: its member's position from 0, then that member's fields by these same rules.
 - A decoder keeps a stack of nodes. Reading a node, it takes its children off the stack, the last child first, and refuses a child of the wrong type. A count of children is checked against the stack, not the bytes left. After a definition's interface, the stack holds the definition alone. After each body, it holds that body's root alone.
@@ -1866,7 +1865,7 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 - A lambda captures the values of the variables it uses when it is made. A `mut` variable it uses is read then, and the lambda can't assign it: changes go through a `mut` parameter.
 - **Capabilities and tasks.** A `spawn` may use the capabilities in scope, each passed with its mark. It isn't a `mut` capture: the task gets the capability as a capture shared by the scope (section 10.5), which the spawned task never counts, so no count is ever changed from two threads.
   - A capability whose methods change no Strata state of its own (std's: their state is the operating system's or the runtime's, and each call is one request to it) may be given to several tasks at once.
-  - A capability whose methods change state of its own (a `mock … with Ghost`, a program's own capability with fields it writes) is lent to one task at a time: while a task of the scope holds it, no other task and not the spawner may use it, until that task is awaited. `edit` checks it. A capability changes state of its own when one of its methods takes `mut self`, which its contract's signatures say, so a capability known only by its contract is judged the same way.
+  - A capability whose methods change state of its own (a program's own capability with fields it writes) is lent to one task at a time: while a task of the scope holds it, no other task and not the spawner may use it, until that task is awaited. `edit` checks it. A capability changes state of its own when one of its methods takes `mut self`, which its contract's signatures say, so a capability known only by its contract is judged the same way.
 - **Capabilities inside a module** (user, 2026-12-06). A private function's capability parameters may be left unwritten: `elaborate` works them out from its body (the capabilities its calls need, to a fixed point over the module's private functions) and adds them, and a call from one function of the module to a private one passes the caller's capability of each type with no mark written. If the caller holds two capabilities of one type, the call names the one it passes. The stored tree has every parameter and argument; only the text leaves them out, and `view --types` shows them. A `pub` function's signature writes every capability it takes, and every call to a function of another module, or to a `pub` function, writes its marks as below. A package whose `strata.toml` sets `explicit_capabilities = true` writes them everywhere, and the printer writes them all.
 - **Marks.** A capability parameter is declared `cap name: T`, and is passed in place, as a `mut` parameter is (`cap` implies `mut`). A call passing one writes `cap x`; a call passing a `mut` parameter writes `mut x`. The marks are not stored: they are the callee's parameter modes. The printer writes them wherever the rule above asks, and `edit` refuses text that leaves out one it asks for or writes a wrong one. This holds for every call, through a bound or a contract value too: `mut x.push(v)` where `x: T` and `T: Stack` asks the mark, since `Stack.push` takes `mut self`. A method called on a capability (`console.print(…)`) needs no mark on its receiver: the receiver's type says it is one.
 - **Capability code** is the methods of an impl of a capability contract for a concrete type (std's `Console`, a binding's library): the one place a program meets the outside world, and the only place `assumed` may be written (section 8.1).
@@ -1877,7 +1876,6 @@ type Patch[T: Record] = Record { fields: [Field { name: f.name, type_: Change[f.
 ### 6.10 Mocks
 
 - `mock T`, in a test, makes a value implementing the contract `T` whose methods do nothing: each returns `()`, `None`, `Ok(())` for a `Result[(), E]`, the `Err` of its error type's do-nothing member for any other `Result` (the one the type names, else the first whose fields all have zeros), or the zero of its result type (numbers 0, `false`, `""`, empty collections, records of their defaults and zeros). A method whose result has no zero (a sum outside `Err`, a contract, a type parameter, a function, a refinement the zero doesn't meet) is an error naming it.
-- `mock T with Ghost` simulates `T`'s ghost state: it holds each ghost value, starts from its zero, and each method gives the result and the next ghost values its `ensures` determine; a method whose `ensures` don't determine them is an error naming it. `mock T with Generated` gives, for each call, a generated result meeting the method's `ensures`. `Ghost`, `Generated` and `DoesNothing` are `MockBehaviour`'s atoms, not keywords. A test reads a ghost mock's ghost state as fields of the mock (`console.written`), which only tests may do.
 - A test's capability parameters get a do-nothing mock of their type, unless the type is a concrete capability the runtime gives tests (`Files` gets a temporary folder, `Clock` a `VirtualClock`, `Random` a `SeededRandom`: section 13.1; a folder).
 - Each do-nothing method's contracts and the contract's laws are proven at the mock (section 8). One that fails is an error naming the method and the clause.
 
@@ -2353,7 +2351,7 @@ total := scope {
 
 - `scope { body }` runs its body, then waits until every task spawned in it has ended. Its value is the body's.
 - `spawn e` starts a task that evaluates `e`, and gives its handle, a `Task[T]` where `T` is `e`'s type. A `spawn` must be written inside a `scope` block of the same function, a lambda's body included, so a task never outlives the call that started its scope. A helper that sets up a long-lived task (an actor, a pool) returns its parts, and its caller writes the `spawn` (section 9.6).
-- A task has its own stack (section 9.10), of the program's size or the one a spawn asks for: `spawn(stack: mebibytes(64)) search(tree)` (section 2.6). Where it runs is the runtime's choice, or the one a spawn asks for with `on:` (section 9.9).
+- A task has its own stack (section 9.10), of the program's size or the one a spawn asks for: `spawn(stack: stack_size_from_mebibytes(64)) search(tree)` (section 2.6). Where it runs is the runtime's choice, or the one a spawn asks for with `on:` (section 9.9).
 - `await h` waits for the task and gives its value. `await` on a tuple or a list of handles waits for all of them and gives a tuple or list of their values, in the same order.
 - A handle can't leave its scope: it can't be returned from it, stored in a value made outside it, or captured by another task. A task never awaited still runs to its end before its scope ends, and its value is dropped.
 - A spawned expression is a body of its own. `return`, `!` and `?` in it end the task with that value; `break` and `continue` can't leave it.
@@ -2512,7 +2510,7 @@ The runtime is the part of a program that runs tasks and waits. It is C (`runtim
 
 ```strata
 scope {
-  parts := chunks(items, count: carriers())
+  parts := chunks(items, count: carrier_count())
   tasks := [spawn(on: Carrier(i)) part.map(transform) for (i, part) in parts.enumerate()]
   await tasks
 }
@@ -2530,15 +2528,15 @@ type Placement =
 
 - `Anywhere`, the default: the carrier with the fewest tasks living on it (ready, running or parked) when the task starts, the spawner's own on a tie. A carrier not started yet has none.
 - `Here`: the spawner's carrier. Tasks that mostly talk to each other ask for it: a round trip between two tasks on one carrier costs about 0.2 µs, between two carriers 9 to 13 µs on macOS under load (about 4 µs on a quiet machine, up to 160 µs in a Linux VM). A task that answers one request and ends, such as std.http's handler, is spawned `Here`.
-- `Carrier(i)`: carrier `i` modulo `carriers()`, the number of carriers. `Carrier(0)` is the program's main thread. `map_parallel` cuts its list into `carriers()` parts and places part `i` on carrier `i`.
+- `Carrier(i)`: carrier `i` modulo `carrier_count()`, the number of carriers. `Carrier(0)` is the program's main thread. `map_parallel` cuts its list into `carrier_count()` parts and places part `i` on carrier `i`.
 - `OwnThread`: a new OS thread that runs only this task. Every call the task makes runs in place on that thread, `blocking` ones included (section 9.13). It is for a C library that both waits and keeps state per thread, such as an embedded interpreter: an actor serving it is spawned `on: OwnThread`. Such a task costs a thread. A `Here` spawn from an `OwnThread` task is placed as `Anywhere`.
-- The options combine (`spawn(on: Here, stack: mebibytes(1))`), and `supervised spawn(on: p) e` takes them too.
+- The options combine (`spawn(on: Here, stack: stack_size_from_mebibytes(1))`), and `supervised spawn(on: p) e` takes them too.
 - Once placed, a task never moves. Under `strata test`, every task runs on the test's one carrier, so that the seed alone decides the order (section 9.7), except an `OwnThread` task, which keeps its thread: what it receives and sends crosses the carrier in the order the seed gives.
 
 ### 9.10 Stacks
 
 - A task's stack is reserved with `mmap` and a guard page below it. Pages are committed only when touched, so an idle task costs one page (16 KB on Apple silicon) and about 1 KB of records.
-- Its size is the program's (`task_stack` under `[run]` in `strata.toml`, in bytes or as `"8 MiB"`, 8 MiB by default; the environment variable `STRATA_TASK_STACK` overrides it) or the spawn's (`spawn(stack: mebibytes(64))`). It costs address space, and memory only as deep as the task goes. It never grows or moves: frames can't be moved while C may hold pointers into them.
+- Its size is the program's (`task_stack` under `[run]` in `strata.toml`, in bytes or as `"8 MiB"`, 8 MiB by default; the environment variable `STRATA_TASK_STACK` overrides it) or the spawn's (`spawn(stack: stack_size_from_mebibytes(64))`). It costs address space, and memory only as deep as the task goes. It never grows or moves: frames can't be moved while C may hold pointers into them.
 - A touch of the guard page is a stack overflow: the signal is taken on the carrier's own signal stack and becomes a panic of the task (section 9.2).
 - Up to 256 freed stacks are kept per carrier for reuse.
 - Switching tasks saves and restores the registers a call must keep: a short assembly routine per architecture. On x86-64 it also saves MXCSR and the x87 control word, which the System V ABI makes callee-saved. It doesn't use `ucontext`. Only stacks of the program's size are kept for reuse.
@@ -2659,7 +2657,7 @@ law seed_replays(test_case: Test where replayable(it), seed: u64)
 // a task placed on a carrier runs there for its whole life
 law placement_kept(run: Run, t: TaskId, c: u32, at: Time)
   requires placed(run, t) == Carrier(c)
-  holds carrier_at(run, t, at) == c % carriers()
+  holds carrier_at(run, t, at) == c % carrier_count()
 
 // an OwnThread task shares its thread with no other task
 law own_thread_alone(run: Run, t: TaskId where placed(run, it) == OwnThread, u: TaskId, at: Time)
@@ -3188,7 +3186,7 @@ contract Hash: Eq {
 ### 12.8 Tasks and channels
 
 - `Task[T]`, the handle `spawn` gives (section 9.1); `Panic`, what a supervised task's `await` gives on a panic, with its message and trace.
-- `Placement` and `carriers()` (section 9.9).
+- `Placement` and `carrier_count()` (section 9.9).
 - `channel()` and `channel(capacity: n)`, `Sender[T]` with `send` and `close`, `Receiver[T]` with `recv`, `NoReceiver`, and `Reply[T]` (section 9.3).
 - A `select`'s `clock.after(d)` arm gives a core `Deadline = { at: s64 }`, a time on its clock in nanoseconds, which the runtime waits on; so core never names std's `Clock`.
 
@@ -3251,7 +3249,7 @@ std is the package above core that programs import by `use std.…`. It is writt
 
 | capability | gives | in tests |
 |---|---|---|
-| `Console` | standard input, output and error; `print` (section 6.9) | a do-nothing mock, or `mock Console with Ghost`, which keeps what was written |
+| `Console` | standard input, output and error; `print` (section 6.9) | a do-nothing mock |
 | `Files` | files and folders | a temporary folder |
 | `Net` | TCP connections and listeners | a mock |
 | `Clock` | the time, sleeps, `after` | `VirtualClock` (section 9.7) |
