@@ -272,6 +272,7 @@ use elaborate.state.{
   Linear,
   Lent,
   require_no_leading_underscore,
+  require_not_built_in,
   State,
   LocalBinding,
   Fact,
@@ -7242,6 +7243,7 @@ fn binding_pattern(
     form: Binding { mutable },
   )
   require_no_leading_underscore(mut state, position, what: "a variable", name)
+  require_not_built_in(mut state, position, what: "a variable", name)
   bind_local(
     mut state,
     position,

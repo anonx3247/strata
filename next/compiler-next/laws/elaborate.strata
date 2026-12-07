@@ -403,7 +403,7 @@ pub fn core_world(_core: Package) -> World {
 /// atoms, options and results with their members, a list, a tuple, a sum
 /// written in place.
 fn sample_types(_keys: CoreKeys) -> []Type {
-  s64 := plain(
+  machine_integer := plain(
     (_keys.integers.get(6) or builtin_keys.IntegerType {
       key: _keys.bool,
       signed: true,
@@ -412,26 +412,26 @@ fn sample_types(_keys: CoreKeys) -> []Type {
   )
   text := plain(_keys.string)
   [
-    s64,
+    machine_integer,
     text,
     plain(_keys.never),
     plain(_keys.bool),
     plain(_keys.true_atom),
     plain(_keys.false_atom),
-    TypeNamed { key: _keys.option, arguments: [s64] },
-    TypeNamed { key: _keys.some, arguments: [s64] },
-    TypeNamed { key: _keys.none, arguments: [s64] },
+    TypeNamed { key: _keys.option, arguments: [machine_integer] },
+    TypeNamed { key: _keys.some, arguments: [machine_integer] },
+    TypeNamed { key: _keys.none, arguments: [machine_integer] },
     TypeNamed { key: _keys.option, arguments: [text] },
-    TypeNamed { key: _keys.result, arguments: [s64, text] },
-    TypeNamed { key: _keys.ok, arguments: [s64, text] },
-    TypeNamed { key: _keys.err, arguments: [s64, text] },
-    TypeNamed { key: _keys.list, arguments: [s64] },
-    TypeTuple { elements: [s64, text] },
+    TypeNamed { key: _keys.result, arguments: [machine_integer, text] },
+    TypeNamed { key: _keys.ok, arguments: [machine_integer, text] },
+    TypeNamed { key: _keys.err, arguments: [machine_integer, text] },
+    TypeNamed { key: _keys.list, arguments: [machine_integer] },
+    TypeTuple { elements: [machine_integer, text] },
     TypeTuple { elements: [] },
     TypeSum {
       members: [
         plain(_keys.true_atom),
-        TypeNamed { key: _keys.none, arguments: [s64] },
+        TypeNamed { key: _keys.none, arguments: [machine_integer] },
       ],
     },
     TypeSum { members: [plain(_keys.true_atom), plain(_keys.false_atom)] },
@@ -911,20 +911,23 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
   first := fresh(mut solver, integer: false)
   second := fresh(mut solver, integer: false)
   number := fresh(mut solver, integer: true)
-  s64 := sample_types(keys).get(0) or plain(keys.bool)
+  machine_integer := sample_types(keys).get(0) or plain(keys.bool)
   text := plain(keys.string)
   list_of_first := TypeNamed { key: keys.list, arguments: [first] }
   pair := TypeTuple {
     elements: [first, TypeNamed { key: keys.option, arguments: [second] }],
   }
   wanted := TypeTuple {
-    elements: [s64, TypeNamed { key: keys.option, arguments: [text] }],
+    elements: [
+      machine_integer,
+      TypeNamed { key: keys.option, arguments: [text] },
+    ],
   }
   match unified(solver, world, core: keys, left: pair, right: wanted) {
     Some(after) => {
       assert settled(solver: after, declared: pair)
         == settled(solver: after, declared: wanted)
-      assert settled(solver: after, declared: first) == s64
+      assert settled(solver: after, declared: first) == machine_integer
       assert settled(solver: after, declared: second) == text
     },
     None => {
@@ -945,9 +948,21 @@ integration test a_unifier_unifies_and_the_occurs_check_refuses_a_type_that_hold
     left: list_of_first,
     right: TypeNamed { key: keys.list, arguments: [list_of_first] },
   ) is None
-  assert unified(solver, world, core: keys, left: s64, right: text) is None
+  assert unified(
+    solver,
+    world,
+    core: keys,
+    left: machine_integer,
+    right: text,
+  ) is None
   assert unified(solver, world, core: keys, left: number, right: text) is None
-  assert unified(solver, world, core: keys, left: number, right: s64) is Some(_)
+  assert unified(
+    solver,
+    world,
+    core: keys,
+    left: number,
+    right: machine_integer,
+  ) is Some(_)
   match unified(solver, world, core: keys, left: number, right: first) {
     Some(after) => {
       assert unified(
