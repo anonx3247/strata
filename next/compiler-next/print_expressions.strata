@@ -961,6 +961,8 @@ fn plain_form(site: Site, part: Placed, place: Place) -> Document {
       mut parts.push(Words("spawn"))
       if options.len() > 0 {
         mut parts.push(listed(opening: "(", items: options, closing: ")"))
+      } else if site.settings.types || task.form is Tuple { .. } {
+        mut parts.push(Words("()"))
       }
       mut parts.push(Words(" "))
       spawned_task := operand(

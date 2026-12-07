@@ -982,7 +982,9 @@ fn parse_spawn(mut _p: Parser) -> WrittenExpression ! ParseError {
       if !at_punctuation(p: _p, text: ":") {
         return ParseError {
           position: at,
-          message: "expected the spawn option `stack` or `on` after `spawn(`, found `" + option + "`: a task in parentheses is written `spawn { … }`",
+          message: "expected the spawn option `stack` or `on` after `spawn(`, found `"
+            + option
+            + "`: a task in parentheses is written `spawn { … }`",
         }
       }
       pass_punctuation(p: mut _p, text_: ":")!
