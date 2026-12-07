@@ -70,7 +70,8 @@ in_form() {
   local out="$root/next/target/form" package
   rm -rf "$out" && mkdir -p "$out" || return 1
   for package in core std compiler-next; do
-    mkdir "$out/$package" && cp "$root/next/$package"/*.strata "$out/$package/" || return 1
+    mkdir "$out/$package" || return 1
+    (cd "$root/next/$package" && find . -name '*.strata' -not -path '*/.*/*' | cpio -pdm --quiet "$out/$package") || return 1
     [ ! -f "$root/next/$package/strata.toml" ] || cp "$root/next/$package/strata.toml" "$out/$package/" || return 1
     run "$cap" 900 "$next" check "$out/$package" --core "$out/core" --std "$out/std" || { echo "run: next fix next/$package"; return 1; }
   done
