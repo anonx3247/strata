@@ -867,8 +867,8 @@ fn call_foreign(
   mut f: Frame,
   symbol: String,
   waits: Bool,
-  values: []Int,
-) -> Int {
+  values: []ValueIndex,
+) -> ValueIndex {
   if !waits {
     return foreign_call(mut l, mut f, symbol, arguments: values)
   }
@@ -881,10 +881,7 @@ fn call_foreign(
   held := word(b: mut f.builder, operation: Take(block))
   set_kind(b: mut f.builder, value: held, kind: leaf_kind(mut l))
   declare_foreign(mut l, symbol, parameters: values.len())
-  function := word(
-    b: mut f.builder,
-    operation: FunctionAddress(symbol),
-  )
+  function := word(b: mut f.builder, operation: FunctionAddress(symbol))
   count := constant(b: mut f.builder, value: values.len())
   foreign_call(
     mut l,
@@ -6813,9 +6810,9 @@ fn lower_function_instance(mut l: Lowering, instance: Instance) {
     },
     None => match instance.home.top.form {
       Extern { blocking_, parameters, .. } => {
-        mut values: []Int = []
+        mut values: []ValueIndex = []
         for index in 0..parameters.len() {
-          mut values.push(index)
+          mut values.push(ValueIndex(index))
         }
         symbol := name_of(
           index: l.index,
