@@ -18,7 +18,6 @@ use bytes.{
   write_bytes,
   write_id,
   write_all,
-  as_bytes,
 }
 use syntax.walk.{DefinitionNode, ExpressionNode}
 use storage.nodes.bodies
@@ -200,7 +199,7 @@ pub fn encode_buffer(
       },
       NumberConstant(content) => {
         mut pool.push(1)
-        write_bytes(out: mut pool, content: as_bytes(content))
+        write_bytes(out: mut pool, content)
       },
     }
   }
