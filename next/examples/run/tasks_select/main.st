@@ -1,7 +1,7 @@
 //! `select` (SPEC.md 9.4): a receive, a send and a clock's `after`, on a virtual clock so that the timers take no real time.
 
 use std.io.Console
-use std.time.{Clock, virtual_clock, ms}
+use std.time.{Clock, VirtualClock, ms}
 
 fn slow(out: Sender[Int], cap clock: Clock) {
   mut clock.sleep(ms(50))
@@ -9,7 +9,7 @@ fn slow(out: Sender[Int], cap clock: Clock) {
 }
 
 fn main(cap console: Console) {
-  clock := virtual_clock()
+  clock := VirtualClock.start()
   scope {
     (jobs_tx, jobs_rx) := channel()
     (results_tx, results_rx) := channel(capacity: 1)

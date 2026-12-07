@@ -1,0 +1,7 @@
+int keys same order: true
+int values same order: true
+text keys same order: true
+record set same order: true
+sum set same order: true
+list set same order: true
+lookups: 17 42 true 3

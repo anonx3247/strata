@@ -46,10 +46,12 @@ impl Clock for SystemClock {
 pub type VirtualClock =
   | TheVirtualClock
 
-/// Makes the run's clock virtual, and gives it.
-pub fn virtual_clock() -> VirtualClock {
-  _ := runtime_time_virtual()
-  TheVirtualClock
+impl VirtualClock {
+  /// Makes the run's clock virtual, and gives it.
+  pub fn start() -> VirtualClock {
+    _ := runtime_time_virtual()
+    TheVirtualClock
+  }
 }
 
 impl Clock for VirtualClock {

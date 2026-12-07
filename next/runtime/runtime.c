@@ -883,6 +883,43 @@ word strata_store_byte(word address, word offset, word value) { ((unsigned char 
 word strata_copy_bytes(word to, word from, word count) { memmove((char *)to, (char *)from, (size_t)count); return 0; }
 word strata_copy_words(word to, word from, word count) { memmove((char *)to, (char *)from, (size_t)count * 8); return 0; }
 
+// A dict's table (core.collections): its room, how many slots are filled,
+// then room + slack slots, each 0 or a place plus 1. A list's buffer: its
+// count, its room, then its items. A hash's first slot rises with the hash.
+static word table_start(word hash, word room) { return hash / (INT64_MAX / room + 1); }
+
+// The first slot from a hash's start that is empty or whose key's hash is not
+// below `hash`, or room + slack when there is none.
+word strata_table_seek(word table, word hashes, word hash, word slack) {
+  const word *slots = (const word *)table, *held_hashes = (const word *)hashes + 2;
+  word end = slots[0] + slack;
+  for (word at = table_start(hash, slots[0]); at < end; at++) {
+    word held = slots[at + 2];
+    if (held == 0 || held_hashes[held - 1] >= hash) return at;
+  }
+  return end;
+}
+
+// The first empty slot from `at`, or room + slack when there is none.
+word strata_table_free(word table, word at, word slack) {
+  const word *slots = (const word *)table;
+  word end = slots[0] + slack;
+  while (at < end && slots[at + 2] != 0) at++;
+  return at;
+}
+
+// Writes into `out` the words of the items whose places the table holds, in
+// the order of its slots; how many it wrote.
+word strata_table_gather(word table, word slack, word items, word out) {
+  const word *slots = (const word *)table, *held_items = (const word *)items + 2;
+  word *written = (word *)out, count = 0, end = slots[0] + slack;
+  for (word at = 0; at < end; at++) {
+    word held = slots[at + 2];
+    if (held != 0) written[count++] = held_items[held - 1];
+  }
+  return count;
+}
+
 // Writes `length` bytes at `address` to a descriptor; the count written, or -1.
 word strata_write(word descriptor, word address, word length) {
   if (descriptor == 1) return (word)fwrite((char *)address, 1, (size_t)length, stdout);

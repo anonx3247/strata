@@ -49,8 +49,8 @@ pub fn hash_of[T](_value: T) -> s64 {
   ?primitive
 }
 
-/// The structural order of two values of a type: -1, 0 or 1, and 0 only for values whose parts are all equal. The backend makes it from the values' type, beside `hash_of`.
-pub fn order_of[T](left, right: T) -> s64 {
+/// The structural order of two values of a type: `Equal` only for values whose parts are all equal. The backend makes it from the values' type, beside `hash_of`.
+pub fn order_of[T](left, right: T) -> Ordering {
   ?primitive
 }
 
@@ -958,4 +958,29 @@ extern c fn strata_run_limit(_milliseconds: s64) -> s64
 /// The longest the next program may run, in milliseconds, before it is stopped and `runtime_run` gives -2; 0 for no limit.
 pub fn runtime_run_limit(_milliseconds: s64) -> s64 {
   strata_run_limit(_milliseconds)
+}
+
+extern c fn strata_table_seek(
+  table, hashes, hash, slack: s64,
+) -> s64 where it >= 0
+
+/// The first slot of a dict's table from a hash's start that is empty or whose key's hash is not below `hash`, or the table's end.
+pub fn runtime_table_seek(table, hashes, hash, slack: s64) -> s64 {
+  strata_table_seek(table, hashes, hash, slack)
+}
+
+extern c fn strata_table_free(table, at, slack: s64) -> s64 where it >= 0
+
+/// The first empty slot of a dict's table from `at`, or the table's end.
+pub fn runtime_table_free(table, at, slack: s64) -> s64 {
+  strata_table_free(table, at, slack)
+}
+
+extern c fn strata_table_gather(
+  table, slack, items, out: s64,
+) -> s64 where it >= 0
+
+/// Writes into `out` the words of the items whose places a dict's table holds, in the order of its slots; how many it wrote.
+pub fn runtime_table_gather(table, slack, items, out: s64) -> s64 {
+  strata_table_gather(table, slack, items, out)
 }
