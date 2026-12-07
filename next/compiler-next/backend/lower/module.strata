@@ -4945,6 +4945,493 @@ fn lower_primitive(
   }
 }
 
+/// The method `method` of the machine integer type of `width` bits, signed or not, as inline code (SPEC.md 7.3): a result outside the type panics, as does a division by zero, unless the obligation of that check is proven (SPEC.md 7.6). A shift by the width or more gives 0, or all sign bits for `shr` of a signed number; division is Euclidean.
+fn lower_integer(
+  mut l: Lowering,
+  mut f: Frame,
+  method: String,
+  width: Int,
+  signed: Bool,
+  values: []ValueIndex,
+) -> ValueIndex {
+  left := values.get(0) or ValueIndex(0)
+  right := values.get(1) or ValueIndex(0)
+  ranged := !l.left_out.contains(f"{l.function} range {l.next}")
+  zero := constant(b: mut f.builder, value: 0)
+  if method == "add" || method == "sub" || method == "mul" || method == "neg" {
+    first := if method == "neg" {
+      zero
+    } else {
+      left
+    }
+    second := if method == "neg" {
+      left
+    } else {
+      right
+    }
+    operator: ArithmeticOperator = if method == "add" {
+      WrappingAdd
+    } else if method == "mul" {
+      WrappingMultiply
+    } else {
+      WrappingSubtract
+    }
+    result := operate(mut f, operator, left: first, right: second)
+    if ranged {
+      outside := if width < 64 {
+        outside_width(mut f, value: result, width, signed)
+      } else {
+        checked: OverflowOperator = if method == "add" {
+          AddOverflows
+        } else if method == "mul" {
+          MultiplyOverflows
+        } else {
+          SubtractOverflows
+        }
+        emit(
+          b: mut f.builder,
+          gives: Bit,
+          operation: Overflows {
+            operator: checked,
+            signed,
+            left: first,
+            right: second,
+          },
+        )
+      }
+      return overflow_stop(mut l, mut f, outside, carried: result)
+    }
+    return result
+  }
+  if method == "div" || method == "rem" {
+    return divide(
+      mut l,
+      mut f,
+      method,
+      width,
+      signed,
+      dividend: left,
+      divided_by: right,
+      ranged,
+    )
+  }
+  if method == "abs" {
+    if !signed {
+      return left
+    }
+    shift := constant(b: mut f.builder, value: 63)
+    sign := operate(mut f, operator: ShiftRightSigned, left, right: shift)
+    flipped := operate(mut f, operator: XorBits, left, right: sign)
+    result := operate(
+      mut f,
+      operator: WrappingSubtract,
+      left: flipped,
+      right: sign,
+    )
+    if ranged {
+      outside := if width < 64 {
+        outside_width(mut f, value: result, width, signed)
+      } else {
+        compare(mut f, comparison: LessSigned, left: result, right: zero)
+      }
+      return overflow_stop(mut l, mut f, outside, carried: result)
+    }
+    return result
+  }
+  if method == "wrapping_add"
+    || method == "wrapping_sub"
+    || method == "wrapping_mul" {
+    operator: ArithmeticOperator = if method == "wrapping_add" {
+      WrappingAdd
+    } else if method == "wrapping_mul" {
+      WrappingMultiply
+    } else {
+      WrappingSubtract
+    }
+    whole := operate(mut f, operator, left, right)
+    return narrowed(mut f, value: whole, width, signed)
+  }
+  if method == "bit_and" || method == "bit_or" || method == "bit_xor" {
+    operator: ArithmeticOperator = if method == "bit_and" {
+      AndBits
+    } else if method == "bit_or" {
+      OrBits
+    } else {
+      XorBits
+    }
+    return operate(mut f, operator, left, right)
+  }
+  if method == "shl" || method == "shr" {
+    return shift(mut f, method, width, signed, value: left, count: right)
+  }
+  less: Comparison = if signed {
+    LessSigned
+  } else {
+    LessUnsigned
+  }
+  at_most: Comparison = if signed {
+    LessOrEqualSigned
+  } else {
+    LessOrEqualUnsigned
+  }
+  if method == "min" || method == "max" {
+    below := compare(mut f, comparison: less, left, right)
+    chosen := word(b: mut f.builder, operation: BitWord(below))
+    mask := operate(
+      mut f,
+      operator: WrappingSubtract,
+      left: zero,
+      right: chosen,
+    )
+    different := operate(mut f, operator: XorBits, left, right)
+    picked := operate(mut f, operator: AndBits, left: different, right: mask)
+    kept_side := if method == "min" {
+      right
+    } else {
+      left
+    }
+    return operate(mut f, operator: XorBits, left: kept_side, right: picked)
+  }
+  bit := if method == "eq" {
+    compare(mut f, comparison: Equal, left, right)
+  } else if method == "lt" {
+    compare(mut f, comparison: less, left, right)
+  } else if method == "le" {
+    compare(mut f, comparison: at_most, left, right)
+  } else if method == "gt" {
+    compare(mut f, comparison: less, left: right, right: left)
+  } else {
+    compare(mut f, comparison: at_most, left: right, right: left)
+  }
+  word(b: mut f.builder, operation: BitWord(bit))
+}
+
+/// `div` or `rem` of a machine integer type, Euclidean: the remainder is never negative.
+fn divide(
+  mut l: Lowering,
+  mut f: Frame,
+  method: String,
+  width: Int,
+  signed: Bool,
+  dividend, divided_by: ValueIndex,
+  ranged: Bool,
+) -> ValueIndex {
+  mut operands := [dividend, divided_by]
+  if !l.left_out.contains(f"{l.function} divisor {l.next}") {
+    nothing := constant(b: mut f.builder, value: 0)
+    is_zero := compare(
+      mut f,
+      comparison: Equal,
+      left: divided_by,
+      right: nothing,
+    )
+    site: String? = if l.located {
+      divisor_site(function: l.function, node: l.next)
+    } else {
+      None
+    }
+    operands = stop_when(
+      mut l,
+      mut f,
+      failing: is_zero,
+      message: "a division by zero",
+      site,
+      carried: operands,
+    )
+  }
+  minus_one := constant(b: mut f.builder, value: -1)
+  if signed && method == "div" && width == 64 && ranged {
+    first_operand := operands.get(0) or dividend
+    second_operand := operands.get(1) or divided_by
+    least := constant(b: mut f.builder, value: -9223372036854775807 - 1)
+    at_least := compare(
+      mut f,
+      comparison: Equal,
+      left: first_operand,
+      right: least,
+    )
+    at_minus_one := compare(
+      mut f,
+      comparison: Equal,
+      left: second_operand,
+      right: minus_one,
+    )
+    first := word(b: mut f.builder, operation: BitWord(at_least))
+    second := word(b: mut f.builder, operation: BitWord(at_minus_one))
+    both := operate(mut f, operator: AndBits, left: first, right: second)
+    outside := truth(b: mut f.builder, word: both)
+    operands = stop_when(
+      mut l,
+      mut f,
+      failing: outside,
+      message: "an integer operation overflows its type",
+      site: None,
+      carried: operands,
+    )
+  }
+  left := operands.get(0) or dividend
+  right := operands.get(1) or divided_by
+  zero := constant(b: mut f.builder, value: 0)
+  if !signed {
+    quotient := operate(mut f, operator: DivideUnsigned, left, right)
+    if method == "div" {
+      return quotient
+    }
+    product := operate(mut f, operator: WrappingMultiply, left: quotient, right)
+    return operate(mut f, operator: WrappingSubtract, left, right: product)
+  }
+  one := constant(b: mut f.builder, value: 1)
+  negative_one := constant(b: mut f.builder, value: -1)
+  divisor := if method == "rem" {
+    by_minus_one := compare(
+      mut f,
+      comparison: Equal,
+      left: right,
+      right: negative_one,
+    )
+    flag := word(b: mut f.builder, operation: BitWord(by_minus_one))
+    twice := operate(mut f, operator: WrappingAdd, left: flag, right: flag)
+    operate(mut f, operator: WrappingAdd, left: right, right: twice)
+  } else {
+    right
+  }
+  quotient := operate(mut f, operator: DivideSigned, left, right: divisor)
+  product := operate(
+    mut f,
+    operator: WrappingMultiply,
+    left: quotient,
+    right: divisor,
+  )
+  remainder := operate(mut f, operator: WrappingSubtract, left, right: product)
+  below := compare(mut f, comparison: LessSigned, left: remainder, right: zero)
+  negative := word(b: mut f.builder, operation: BitWord(below))
+  above := compare(mut f, comparison: LessSigned, left: zero, right: divisor)
+  positive := word(b: mut f.builder, operation: BitWord(above))
+  doubled := operate(
+    mut f,
+    operator: WrappingAdd,
+    left: positive,
+    right: positive,
+  )
+  sign := operate(mut f, operator: WrappingSubtract, left: doubled, right: one)
+  if method == "rem" {
+    magnitude := operate(
+      mut f,
+      operator: WrappingMultiply,
+      left: divisor,
+      right: sign,
+    )
+    added := operate(
+      mut f,
+      operator: WrappingMultiply,
+      left: negative,
+      right: magnitude,
+    )
+    return operate(mut f, operator: WrappingAdd, left: remainder, right: added)
+  }
+  step := operate(
+    mut f,
+    operator: WrappingMultiply,
+    left: negative,
+    right: sign,
+  )
+  result := operate(
+    mut f,
+    operator: WrappingSubtract,
+    left: quotient,
+    right: step,
+  )
+  if ranged && width < 64 {
+    outside := outside_width(mut f, value: result, width, signed)
+    return overflow_stop(mut l, mut f, outside, carried: result)
+  }
+  result
+}
+
+/// `shl` or `shr` of a machine integer type: the bits shifted out are dropped, and a count outside `0..width` gives 0, or all sign bits for `shr` of a signed number.
+fn shift(
+  mut f: Frame,
+  method: String,
+  width: Int,
+  signed: Bool,
+  value, count: ValueIndex,
+) -> ValueIndex {
+  zero := constant(b: mut f.builder, value: 0)
+  low := constant(b: mut f.builder, value: 63)
+  if method == "shr" && signed {
+    words := constant(b: mut f.builder, value: 64)
+    within := compare(
+      mut f,
+      comparison: LessUnsigned,
+      left: count,
+      right: words,
+    )
+    flag := word(b: mut f.builder, operation: BitWord(within))
+    one := constant(b: mut f.builder, value: 1)
+    beyond := operate(mut f, operator: WrappingSubtract, left: flag, right: one)
+    widened := operate(mut f, operator: OrBits, left: count, right: beyond)
+    clamped := operate(mut f, operator: AndBits, left: widened, right: low)
+    return operate(
+      mut f,
+      operator: ShiftRightSigned,
+      left: value,
+      right: clamped,
+    )
+  }
+  limit := constant(b: mut f.builder, value: width)
+  within := compare(mut f, comparison: LessUnsigned, left: count, right: limit)
+  flag := word(b: mut f.builder, operation: BitWord(within))
+  mask := operate(mut f, operator: WrappingSubtract, left: zero, right: flag)
+  amount := operate(mut f, operator: AndBits, left: count, right: low)
+  shifted := if method == "shl" {
+    whole := operate(mut f, operator: ShiftLeft, left: value, right: amount)
+    narrowed(mut f, value: whole, width, signed)
+  } else {
+    operate(mut f, operator: ShiftRightUnsigned, left: value, right: amount)
+  }
+  operate(mut f, operator: AndBits, left: shifted, right: mask)
+}
+
+/// The low `width` bits of a word as a value of the type: sign-extended when it is signed.
+fn narrowed(
+  mut f: Frame,
+  value: ValueIndex,
+  width: Int,
+  signed: Bool,
+) -> ValueIndex {
+  if width >= 64 {
+    return value
+  }
+  if signed {
+    places := constant(b: mut f.builder, value: 64 - width)
+    raised := operate(mut f, operator: ShiftLeft, left: value, right: places)
+    operate(mut f, operator: ShiftRightSigned, left: raised, right: places)
+  } else {
+    mask := constant(b: mut f.builder, value: 2 ** width - 1)
+    operate(mut f, operator: AndBits, left: value, right: mask)
+  }
+}
+
+/// The bit that says an exact integer held in a word, of width less than 64, is outside the type of `width` bits.
+fn outside_width(
+  mut f: Frame,
+  value: ValueIndex,
+  width: Int,
+  signed: Bool,
+) -> ValueIndex {
+  limit := constant(b: mut f.builder, value: 2 ** width)
+  moved := if signed {
+    half := constant(b: mut f.builder, value: 2 ** (width - 1))
+    operate(mut f, operator: WrappingAdd, left: value, right: half)
+  } else {
+    value
+  }
+  compare(mut f, comparison: LessOrEqualUnsigned, left: limit, right: moved)
+}
+
+/// The bit that says an integer of a type, signed or not, fits the type of `width` bits, signed or not.
+fn fits(
+  mut f: Frame,
+  value: ValueIndex,
+  from_signed: Bool,
+  width: Int,
+  signed: Bool,
+) -> ValueIndex {
+  zero := constant(b: mut f.builder, value: 0)
+  if width >= 64 {
+    return if signed == from_signed {
+      compare(mut f, comparison: Equal, left: zero, right: zero)
+    } else {
+      compare(mut f, comparison: LessOrEqualSigned, left: zero, right: value)
+    }
+  }
+  if signed && !from_signed {
+    limit := constant(b: mut f.builder, value: 2 ** (width - 1))
+    return compare(mut f, comparison: LessUnsigned, left: value, right: limit)
+  }
+  outside := outside_width(mut f, value, width, signed)
+  outside_word := word(b: mut f.builder, operation: BitWord(outside))
+  compare(mut f, comparison: Equal, left: outside_word, right: zero)
+}
+
+fn operate(
+  mut f: Frame,
+  operator: ArithmeticOperator,
+  left, right: ValueIndex,
+) -> ValueIndex {
+  word(b: mut f.builder, operation: WordArithmetic { operator, left, right })
+}
+
+fn compare(
+  mut f: Frame,
+  comparison: Comparison,
+  left, right: ValueIndex,
+) -> ValueIndex {
+  emit(
+    b: mut f.builder,
+    gives: Bit,
+    operation: Compare { comparison, left, right },
+  )
+}
+
+/// Panics with an integer overflow's message when the bit `outside` is set.
+fn overflow_stop(
+  mut l: Lowering,
+  mut f: Frame,
+  outside, carried: ValueIndex,
+) -> ValueIndex {
+  kept_values := stop_when(
+    mut l,
+    mut f,
+    failing: outside,
+    message: "an integer operation overflows its type",
+    site: None,
+    carried: [carried],
+  )
+  kept_values.get(0) or carried
+}
+
+/// Panics with `message` when the bit `failing` is set, after showing the site of a build for fuzzing; the words `carried`, read again in the block that goes on.
+fn stop_when(
+  mut l: Lowering,
+  mut f: Frame,
+  failing: ValueIndex,
+  message: String,
+  site: String?,
+  carried: []ValueIndex,
+) -> []ValueIndex {
+  mut slots: []SlotIndex = []
+  for value in carried {
+    mut slots.push(kept(mut f, value))
+  }
+  stopped := new_block(mut f.builder)
+  ok := new_block(mut f.builder)
+  end_block(
+    b: mut f.builder,
+    end: Branch { condition: failing, then: stopped, otherwise: ok },
+    next: stopped,
+  )
+  match site {
+    Some(text) => {
+      noted := text_address(mut l, mut f, text)
+      _ := foreign_call(
+        mut l,
+        mut f,
+        symbol: "strata_site_show",
+        arguments: [noted],
+      )
+    },
+    None => {},
+  }
+  panic(mut l, mut f, message)
+  end_block(b: mut f.builder, end: Unreachable, next: ok)
+  mut values: []ValueIndex = []
+  for slot in slots {
+    mut values.push(read_slot(mut f, slot))
+  }
+  values
+}
+
 /// Whether a C function of the runtime gives an `Int` the caller holds.
 fn gives_int(_symbol: String) -> Bool {
   _symbol == "strata_int_add"
@@ -8506,491 +8993,4 @@ fn hashed_by_runtime(l: Lowering, type_: Expression) -> Bool {
 /// What a division notes for its divisor's check, in a build for fuzzing: the dividing function's key and the division's node.
 fn divisor_site(function: String, node: Int) -> String {
   f"{function} divisor {node}"
-}
-
-/// The method `method` of the machine integer type of `width` bits, signed or not, as inline code (SPEC.md 7.3): a result outside the type panics, as does a division by zero, unless the obligation of that check is proven (SPEC.md 7.6). A shift by the width or more gives 0, or all sign bits for `shr` of a signed number; division is Euclidean.
-fn lower_integer(
-  mut l: Lowering,
-  mut f: Frame,
-  method: String,
-  width: Int,
-  signed: Bool,
-  values: []ValueIndex,
-) -> ValueIndex {
-  left := values.get(0) or ValueIndex(0)
-  right := values.get(1) or ValueIndex(0)
-  ranged := !l.left_out.contains(f"{l.function} range {l.next}")
-  zero := constant(b: mut f.builder, value: 0)
-  if method == "add" || method == "sub" || method == "mul" || method == "neg" {
-    first := if method == "neg" {
-      zero
-    } else {
-      left
-    }
-    second := if method == "neg" {
-      left
-    } else {
-      right
-    }
-    operator: ArithmeticOperator = if method == "add" {
-      WrappingAdd
-    } else if method == "mul" {
-      WrappingMultiply
-    } else {
-      WrappingSubtract
-    }
-    result := operate(mut f, operator, left: first, right: second)
-    if ranged {
-      outside := if width < 64 {
-        outside_width(mut f, value: result, width, signed)
-      } else {
-        checked: OverflowOperator = if method == "add" {
-          AddOverflows
-        } else if method == "mul" {
-          MultiplyOverflows
-        } else {
-          SubtractOverflows
-        }
-        emit(
-          b: mut f.builder,
-          gives: Bit,
-          operation: Overflows {
-            operator: checked,
-            signed,
-            left: first,
-            right: second,
-          },
-        )
-      }
-      return overflow_stop(mut l, mut f, outside, carried: result)
-    }
-    return result
-  }
-  if method == "div" || method == "rem" {
-    return divide(
-      mut l,
-      mut f,
-      method,
-      width,
-      signed,
-      dividend: left,
-      divided_by: right,
-      ranged,
-    )
-  }
-  if method == "abs" {
-    if !signed {
-      return left
-    }
-    shift := constant(b: mut f.builder, value: 63)
-    sign := operate(mut f, operator: ShiftRightSigned, left, right: shift)
-    flipped := operate(mut f, operator: XorBits, left, right: sign)
-    result := operate(
-      mut f,
-      operator: WrappingSubtract,
-      left: flipped,
-      right: sign,
-    )
-    if ranged {
-      outside := if width < 64 {
-        outside_width(mut f, value: result, width, signed)
-      } else {
-        compare(mut f, comparison: LessSigned, left: result, right: zero)
-      }
-      return overflow_stop(mut l, mut f, outside, carried: result)
-    }
-    return result
-  }
-  if method == "wrapping_add"
-    || method == "wrapping_sub"
-    || method == "wrapping_mul" {
-    operator: ArithmeticOperator = if method == "wrapping_add" {
-      WrappingAdd
-    } else if method == "wrapping_mul" {
-      WrappingMultiply
-    } else {
-      WrappingSubtract
-    }
-    whole := operate(mut f, operator, left, right)
-    return narrowed(mut f, value: whole, width, signed)
-  }
-  if method == "bit_and" || method == "bit_or" || method == "bit_xor" {
-    operator: ArithmeticOperator = if method == "bit_and" {
-      AndBits
-    } else if method == "bit_or" {
-      OrBits
-    } else {
-      XorBits
-    }
-    return operate(mut f, operator, left, right)
-  }
-  if method == "shl" || method == "shr" {
-    return shift(mut f, method, width, signed, value: left, count: right)
-  }
-  less: Comparison = if signed {
-    LessSigned
-  } else {
-    LessUnsigned
-  }
-  at_most: Comparison = if signed {
-    LessOrEqualSigned
-  } else {
-    LessOrEqualUnsigned
-  }
-  if method == "min" || method == "max" {
-    below := compare(mut f, comparison: less, left, right)
-    chosen := word(b: mut f.builder, operation: BitWord(below))
-    mask := operate(
-      mut f,
-      operator: WrappingSubtract,
-      left: zero,
-      right: chosen,
-    )
-    different := operate(mut f, operator: XorBits, left, right)
-    picked := operate(mut f, operator: AndBits, left: different, right: mask)
-    kept_side := if method == "min" {
-      right
-    } else {
-      left
-    }
-    return operate(mut f, operator: XorBits, left: kept_side, right: picked)
-  }
-  bit := if method == "eq" {
-    compare(mut f, comparison: Equal, left, right)
-  } else if method == "lt" {
-    compare(mut f, comparison: less, left, right)
-  } else if method == "le" {
-    compare(mut f, comparison: at_most, left, right)
-  } else if method == "gt" {
-    compare(mut f, comparison: less, left: right, right: left)
-  } else {
-    compare(mut f, comparison: at_most, left: right, right: left)
-  }
-  word(b: mut f.builder, operation: BitWord(bit))
-}
-
-/// `div` or `rem` of a machine integer type, Euclidean: the remainder is never negative.
-fn divide(
-  mut l: Lowering,
-  mut f: Frame,
-  method: String,
-  width: Int,
-  signed: Bool,
-  dividend, divided_by: ValueIndex,
-  ranged: Bool,
-) -> ValueIndex {
-  mut operands := [dividend, divided_by]
-  if !l.left_out.contains(f"{l.function} divisor {l.next}") {
-    nothing := constant(b: mut f.builder, value: 0)
-    is_zero := compare(
-      mut f,
-      comparison: Equal,
-      left: divided_by,
-      right: nothing,
-    )
-    site: String? = if l.located {
-      divisor_site(function: l.function, node: l.next)
-    } else {
-      None
-    }
-    operands = stop_when(
-      mut l,
-      mut f,
-      failing: is_zero,
-      message: "a division by zero",
-      site,
-      carried: operands,
-    )
-  }
-  minus_one := constant(b: mut f.builder, value: -1)
-  if signed && method == "div" && width == 64 && ranged {
-    first_operand := operands.get(0) or dividend
-    second_operand := operands.get(1) or divided_by
-    least := constant(b: mut f.builder, value: -9223372036854775807 - 1)
-    at_least := compare(
-      mut f,
-      comparison: Equal,
-      left: first_operand,
-      right: least,
-    )
-    at_minus_one := compare(
-      mut f,
-      comparison: Equal,
-      left: second_operand,
-      right: minus_one,
-    )
-    first := word(b: mut f.builder, operation: BitWord(at_least))
-    second := word(b: mut f.builder, operation: BitWord(at_minus_one))
-    both := operate(mut f, operator: AndBits, left: first, right: second)
-    outside := truth(b: mut f.builder, word: both)
-    operands = stop_when(
-      mut l,
-      mut f,
-      failing: outside,
-      message: "an integer operation overflows its type",
-      site: None,
-      carried: operands,
-    )
-  }
-  left := operands.get(0) or dividend
-  right := operands.get(1) or divided_by
-  zero := constant(b: mut f.builder, value: 0)
-  if !signed {
-    quotient := operate(mut f, operator: DivideUnsigned, left, right)
-    if method == "div" {
-      return quotient
-    }
-    product := operate(mut f, operator: WrappingMultiply, left: quotient, right)
-    return operate(mut f, operator: WrappingSubtract, left, right: product)
-  }
-  one := constant(b: mut f.builder, value: 1)
-  negative_one := constant(b: mut f.builder, value: -1)
-  divisor := if method == "rem" {
-    by_minus_one := compare(
-      mut f,
-      comparison: Equal,
-      left: right,
-      right: negative_one,
-    )
-    flag := word(b: mut f.builder, operation: BitWord(by_minus_one))
-    twice := operate(mut f, operator: WrappingAdd, left: flag, right: flag)
-    operate(mut f, operator: WrappingAdd, left: right, right: twice)
-  } else {
-    right
-  }
-  quotient := operate(mut f, operator: DivideSigned, left, right: divisor)
-  product := operate(
-    mut f,
-    operator: WrappingMultiply,
-    left: quotient,
-    right: divisor,
-  )
-  remainder := operate(mut f, operator: WrappingSubtract, left, right: product)
-  below := compare(mut f, comparison: LessSigned, left: remainder, right: zero)
-  negative := word(b: mut f.builder, operation: BitWord(below))
-  above := compare(mut f, comparison: LessSigned, left: zero, right: divisor)
-  positive := word(b: mut f.builder, operation: BitWord(above))
-  doubled := operate(
-    mut f,
-    operator: WrappingAdd,
-    left: positive,
-    right: positive,
-  )
-  sign := operate(mut f, operator: WrappingSubtract, left: doubled, right: one)
-  if method == "rem" {
-    magnitude := operate(
-      mut f,
-      operator: WrappingMultiply,
-      left: divisor,
-      right: sign,
-    )
-    added := operate(
-      mut f,
-      operator: WrappingMultiply,
-      left: negative,
-      right: magnitude,
-    )
-    return operate(mut f, operator: WrappingAdd, left: remainder, right: added)
-  }
-  step := operate(
-    mut f,
-    operator: WrappingMultiply,
-    left: negative,
-    right: sign,
-  )
-  result := operate(
-    mut f,
-    operator: WrappingSubtract,
-    left: quotient,
-    right: step,
-  )
-  if ranged && width < 64 {
-    outside := outside_width(mut f, value: result, width, signed)
-    return overflow_stop(mut l, mut f, outside, carried: result)
-  }
-  result
-}
-
-/// `shl` or `shr` of a machine integer type: the bits shifted out are dropped, and a count outside `0..width` gives 0, or all sign bits for `shr` of a signed number.
-fn shift(
-  mut f: Frame,
-  method: String,
-  width: Int,
-  signed: Bool,
-  value, count: ValueIndex,
-) -> ValueIndex {
-  zero := constant(b: mut f.builder, value: 0)
-  low := constant(b: mut f.builder, value: 63)
-  if method == "shr" && signed {
-    words := constant(b: mut f.builder, value: 64)
-    within := compare(
-      mut f,
-      comparison: LessUnsigned,
-      left: count,
-      right: words,
-    )
-    flag := word(b: mut f.builder, operation: BitWord(within))
-    one := constant(b: mut f.builder, value: 1)
-    beyond := operate(mut f, operator: WrappingSubtract, left: flag, right: one)
-    widened := operate(mut f, operator: OrBits, left: count, right: beyond)
-    clamped := operate(mut f, operator: AndBits, left: widened, right: low)
-    return operate(
-      mut f,
-      operator: ShiftRightSigned,
-      left: value,
-      right: clamped,
-    )
-  }
-  limit := constant(b: mut f.builder, value: width)
-  within := compare(mut f, comparison: LessUnsigned, left: count, right: limit)
-  flag := word(b: mut f.builder, operation: BitWord(within))
-  mask := operate(mut f, operator: WrappingSubtract, left: zero, right: flag)
-  amount := operate(mut f, operator: AndBits, left: count, right: low)
-  shifted := if method == "shl" {
-    whole := operate(mut f, operator: ShiftLeft, left: value, right: amount)
-    narrowed(mut f, value: whole, width, signed)
-  } else {
-    operate(mut f, operator: ShiftRightUnsigned, left: value, right: amount)
-  }
-  operate(mut f, operator: AndBits, left: shifted, right: mask)
-}
-
-/// The low `width` bits of a word as a value of the type: sign-extended when it is signed.
-fn narrowed(
-  mut f: Frame,
-  value: ValueIndex,
-  width: Int,
-  signed: Bool,
-) -> ValueIndex {
-  if width >= 64 {
-    return value
-  }
-  if signed {
-    places := constant(b: mut f.builder, value: 64 - width)
-    raised := operate(mut f, operator: ShiftLeft, left: value, right: places)
-    operate(mut f, operator: ShiftRightSigned, left: raised, right: places)
-  } else {
-    mask := constant(b: mut f.builder, value: 2 ** width - 1)
-    operate(mut f, operator: AndBits, left: value, right: mask)
-  }
-}
-
-/// The bit that says an exact integer held in a word, of width less than 64, is outside the type of `width` bits.
-fn outside_width(
-  mut f: Frame,
-  value: ValueIndex,
-  width: Int,
-  signed: Bool,
-) -> ValueIndex {
-  limit := constant(b: mut f.builder, value: 2 ** width)
-  moved := if signed {
-    half := constant(b: mut f.builder, value: 2 ** (width - 1))
-    operate(mut f, operator: WrappingAdd, left: value, right: half)
-  } else {
-    value
-  }
-  compare(mut f, comparison: LessOrEqualUnsigned, left: limit, right: moved)
-}
-
-/// The bit that says an integer of a type, signed or not, fits the type of `width` bits, signed or not.
-fn fits(
-  mut f: Frame,
-  value: ValueIndex,
-  from_signed: Bool,
-  width: Int,
-  signed: Bool,
-) -> ValueIndex {
-  zero := constant(b: mut f.builder, value: 0)
-  if width >= 64 {
-    return if signed == from_signed {
-      compare(mut f, comparison: Equal, left: zero, right: zero)
-    } else {
-      compare(mut f, comparison: LessOrEqualSigned, left: zero, right: value)
-    }
-  }
-  if signed && !from_signed {
-    limit := constant(b: mut f.builder, value: 2 ** (width - 1))
-    return compare(mut f, comparison: LessUnsigned, left: value, right: limit)
-  }
-  outside := outside_width(mut f, value, width, signed)
-  outside_word := word(b: mut f.builder, operation: BitWord(outside))
-  compare(mut f, comparison: Equal, left: outside_word, right: zero)
-}
-
-fn operate(
-  mut f: Frame,
-  operator: ArithmeticOperator,
-  left, right: ValueIndex,
-) -> ValueIndex {
-  word(b: mut f.builder, operation: WordArithmetic { operator, left, right })
-}
-
-fn compare(
-  mut f: Frame,
-  comparison: Comparison,
-  left, right: ValueIndex,
-) -> ValueIndex {
-  emit(
-    b: mut f.builder,
-    gives: Bit,
-    operation: Compare { comparison, left, right },
-  )
-}
-
-/// Panics with an integer overflow's message when the bit `outside` is set.
-fn overflow_stop(
-  mut l: Lowering,
-  mut f: Frame,
-  outside, carried: ValueIndex,
-) -> ValueIndex {
-  kept_values := stop_when(
-    mut l,
-    mut f,
-    failing: outside,
-    message: "an integer operation overflows its type",
-    site: None,
-    carried: [carried],
-  )
-  kept_values.get(0) or carried
-}
-
-/// Panics with `message` when the bit `failing` is set, after showing the site of a build for fuzzing; the words `carried`, read again in the block that goes on.
-fn stop_when(
-  mut l: Lowering,
-  mut f: Frame,
-  failing: ValueIndex,
-  message: String,
-  site: String?,
-  carried: []ValueIndex,
-) -> []ValueIndex {
-  mut slots: []SlotIndex = []
-  for value in carried {
-    mut slots.push(kept(mut f, value))
-  }
-  stopped := new_block(mut f.builder)
-  ok := new_block(mut f.builder)
-  end_block(
-    b: mut f.builder,
-    end: Branch { condition: failing, then: stopped, otherwise: ok },
-    next: stopped,
-  )
-  match site {
-    Some(text) => {
-      noted := text_address(mut l, mut f, text)
-      _ := foreign_call(
-        mut l,
-        mut f,
-        symbol: "strata_site_show",
-        arguments: [noted],
-      )
-    },
-    None => {},
-  }
-  panic(mut l, mut f, message)
-  end_block(b: mut f.builder, end: Unreachable, next: ok)
-  mut values: []ValueIndex = []
-  for slot in slots {
-    mut values.push(read_slot(mut f, slot))
-  }
-  values
 }
