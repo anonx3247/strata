@@ -1,5 +1,5 @@
 // expect: has no method `described`
-trait Described {
+contract Described {
   fn described(self) -> String
 }
 impl[T: Ord] Described for T {

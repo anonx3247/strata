@@ -13,7 +13,7 @@ pub type ObligationKind =
   | InvariantOnEntry
   | InvariantAfterPass
   | LawHolds
-  | TraitLawAtImpl { pub stated: String }
+  | ContractLawAtImpl { pub stated: String }
   | MockContract { pub method: String }
   | IntegerInRange
   | DivisorNotZero
@@ -120,7 +120,7 @@ pub fn kind_text(_kind: ObligationKind) -> String {
     InvariantOnEntry => "invariant on entry",
     InvariantAfterPass => "invariant after a pass",
     LawHolds => "law",
-    TraitLawAtImpl { stated } => f"trait law {stated}",
+    ContractLawAtImpl { stated } => f"contract law {stated}",
     MockContract { method } => f"mock's {method}",
     IntegerInRange => "integer in range",
     DivisorNotZero => "divisor not zero",
@@ -190,7 +190,7 @@ pub fn kind_code(_kind: ObligationKind) -> (Int, String) {
     InvariantOnEntry => (4, ""),
     InvariantAfterPass => (5, ""),
     LawHolds => (6, ""),
-    TraitLawAtImpl { stated } => (7, stated),
+    ContractLawAtImpl { stated } => (7, stated),
     MockContract { method } => (8, method),
     IntegerInRange => (9, ""),
     DivisorNotZero => (10, ""),
@@ -221,7 +221,7 @@ pub fn kind_from(number: Int, named: String) -> ObligationKind? {
   } else if number == 6 {
     LawHolds
   } else if number == 7 {
-    TraitLawAtImpl { stated: named }
+    ContractLawAtImpl { stated: named }
   } else if number == 8 {
     MockContract { method: named }
   } else if number == 9 {

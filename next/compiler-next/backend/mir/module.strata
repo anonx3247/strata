@@ -76,12 +76,6 @@ pub type ArithmeticOperator =
   | DivideSigned
   | DivideUnsigned
 
-/// An operation whose exact result an `Overflows` asks about.
-pub type OverflowOperator =
-  | AddOverflows
-  | SubtractOverflows
-  | MultiplyOverflows
-
 pub type Comparison =
   | Equal
   | NotEqual
@@ -594,7 +588,7 @@ fn held_at_starts(_routine: Routine) -> []Dict[SlotIndex, Bool] {
           }
         }
         if grew {
-          mut starts[target.value] = known
+          starts[target.value] = known
           changed = true
         }
       }
@@ -912,3 +906,9 @@ law routines_balance(program: Program where well_formed(it), routine: Routine)
     keeping: keeping_routines(program),
     routine,
   )
+
+/// An operation whose exact result an `Overflows` asks about.
+pub type OverflowOperator =
+  | AddOverflows
+  | SubtractOverflows
+  | MultiplyOverflows

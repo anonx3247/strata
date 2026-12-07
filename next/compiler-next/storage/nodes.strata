@@ -7,7 +7,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Test,
   Conflict,
@@ -26,7 +26,7 @@ use syntax.tree.{
   Calc,
   NamedPattern,
   RecordPattern,
-  Contract,
+  Clause,
   Static,
   Bound,
   Dynamic,
@@ -45,7 +45,7 @@ use syntax.walk.{
   ParameterNode,
   TypeParameterNode,
   FieldNode,
-  ContractNode,
+  ClauseNode,
   children,
 }
 
@@ -53,7 +53,7 @@ use syntax.walk.{
 pub fn declared_ids(_node: Node) -> []Id {
   match _node {
     DefinitionNode(definition) => match definition.form {
-      Trait { models, .. } => {
+      Contract { models, .. } => {
         mut ids := [definition.id]
         for model in models {
           mut ids.push(model.id)
@@ -226,9 +226,9 @@ fn definition_children(_definition: Definition) -> []Node {
       add_type_parameters(mut nodes, parameters: type_parameters)
       mut nodes.push(ExpressionNode(value))
     },
-    Trait { type_parameters, supertraits, models, contracts, laws, methods } => {
+    Contract { type_parameters, supercontracts, models, contracts, laws, methods } => {
       add_type_parameters(mut nodes, parameters: type_parameters)
-      add_expressions(mut nodes, expressions: supertraits)
+      add_expressions(mut nodes, expressions: supercontracts)
       for model in models {
         mut nodes.push(ExpressionNode(model.type_))
       }
@@ -236,7 +236,7 @@ fn definition_children(_definition: Definition) -> []Node {
       add_definitions(mut nodes, definitions: laws)
       add_definitions(mut nodes, definitions: methods)
     },
-    Impl { type_parameters, trait_: implemented, target, models, methods, .. } => {
+    Impl { type_parameters, contract_: implemented, target, models, methods, .. } => {
       add_type_parameters(mut nodes, parameters: type_parameters)
       add_optional(mut nodes, expression: implemented)
       mut nodes.push(ExpressionNode(target))
@@ -279,9 +279,9 @@ fn add_parameters(mut nodes: []Node, parameters: []Parameter) {
 }
 
 /// Adds each contract as a node.
-fn add_contracts(mut nodes: []Node, contracts: []Contract) {
-  for contract in contracts {
-    mut nodes.push(ContractNode(contract))
+fn add_contracts(mut nodes: []Node, contracts: []Clause) {
+  for clause in contracts {
+    mut nodes.push(ClauseNode(clause))
   }
 }
 
@@ -327,7 +327,7 @@ pub fn node_count(_node: Node) -> Int where it >= 1 {
 
 /// A definition's bodies, in the order of the functions that have them:
 /// a function's or a test's body, a law's proof, an impl's proofs of its
-/// trait's laws.
+/// contract's laws.
 pub fn bodies(_definition: Definition) -> []Expression {
   mut found: []Expression = []
   add_bodies(mut found, definition: _definition)
@@ -340,7 +340,7 @@ fn add_bodies(mut found: []Expression, definition: Definition) {
     Function { body, .. } => add_body(mut found, body),
     Test { body, .. } => mut found.push(body),
     Law { proof, .. } => add_body(mut found, body: proof),
-    Trait { laws, methods, .. } => {
+    Contract { laws, methods, .. } => {
       for stated in laws {
         add_bodies(mut found, definition: stated)
       }

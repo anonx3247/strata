@@ -9,7 +9,7 @@ use syntax.tree.{
   Function,
   Extern,
   TypeDefinition,
-  Trait,
+  Contract,
   Impl,
   Expression,
   Parameter,
@@ -17,7 +17,7 @@ use syntax.tree.{
   Mutable,
   Capability,
   AtComptime,
-  Contract,
+  Clause,
   Requires,
   Ensures,
   Integer,
@@ -70,11 +70,7 @@ pub type Bounds = { pub low: Int?, pub high: Int?, pub apart: []Int }
 pub type Driver = { pub name: String, pub text: String, pub cases: []String }
 
 /// A function's parameters, result and contracts, read from its definition.
-type Head = {
-  parameters: []Parameter,
-  result: Expression,
-  contracts: []Contract,
-}
+type Head = { parameters: []Parameter, result: Expression, contracts: []Clause }
 
 /// Where a type is generated: the record or member a record type builds, its module, the bounds an integer takes, and how deep in named types.
 type Place = { named: Key?, home: ModulePath, bounds: Bounds, depth: Int }
@@ -672,7 +668,8 @@ fn context_of(program: []Package) -> Context {
               None => (),
             }
           },
-          Trait { methods, .. } => if package.name == "core" && name == "Neg" {
+          Contract { methods, .. } => if package.name == "core"
+            && name == "Neg" {
             for method in methods {
               if member.module.names.get(method.id) == Some("neg") {
                 negate = Some(Key { module: member.path, id: method.id })
@@ -688,8 +685,8 @@ fn context_of(program: []Package) -> Context {
     for member in package.modules {
       for definition in member.module.definitions {
         match definition.form {
-          Impl { trait_, target, methods, .. } => {
-            implemented := match trait_ {
+          Impl { contract_, target, methods, .. } => {
+            implemented := match contract_ {
               Some(written) => global_key(written),
               None => None,
             }
@@ -1207,8 +1204,8 @@ fn meets_text(
   name: String,
 ) -> String? {
   mut conditions: []Expression = []
-  for contract in head.contracts {
-    match contract.form {
+  for clause in head.contracts {
+    match clause.form {
       Requires { condition } => mut conditions.push(condition),
       _ => (),
     }
@@ -1247,11 +1244,11 @@ fn meets_text(
 }
 
 /// The `ensures` among contracts.
-fn promised(_contracts: []Contract) -> []Contract {
-  mut kept: []Contract = []
-  for contract in _contracts {
-    if contract.form is Ensures {
-      mut kept.push(contract)
+fn promised(_contracts: []Clause) -> []Clause {
+  mut kept: []Clause = []
+  for clause in _contracts {
+    if clause.form is Ensures {
+      mut kept.push(clause)
     }
   }
   kept

@@ -171,8 +171,8 @@ fn statements(mut grid: List[List[s64]], mut p: Point, xs: List[s64]) {
   total *= c
   total /= d
   total %= 7
-  mut grid[0][1] = total
-  mut p.x += 1.0
+  grid[0][1] = total
+  p.x += 1.0
   loop {
     if total > 10 {
       break
@@ -255,7 +255,7 @@ fn memory(big: Table) -> s64 {
   }
 }
 
-trait Area {
+contract Area {
   /// The area, in square units.
   fn area(self) -> f64
   fn describe(self) -> String {
@@ -263,7 +263,7 @@ trait Area {
   }
 }
 
-trait Ledger: Eq + Debug {
+contract Ledger: Eq + Debug {
   /// What each account holds.
   ghost balances: Dict[Account, s64]
   ensures len(self.balances) >= old len(self.balances)
@@ -286,7 +286,7 @@ impl Summary for Item
 impl[T: Eq] Ledger for Bank[T] {
   ghost balances = self.accounts
   fn deposit(mut self, account: Account, amount: s64) {
-    mut self.accounts[account] += amount
+    self.accounts[account] += amount
   }
   law total_kept by auto
 }

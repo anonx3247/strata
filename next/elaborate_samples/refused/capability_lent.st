@@ -1,5 +1,5 @@
 // expect: `ledger` is lent to a task
-trait Ledger: Capability {
+contract Ledger: Capability {
   fn add(mut self, _amount: Int)
 }
 

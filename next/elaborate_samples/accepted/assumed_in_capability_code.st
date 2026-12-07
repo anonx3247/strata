@@ -1,6 +1,6 @@
-//! `assumed` in capability code: an impl of a capability trait for a concrete type.
+//! `assumed` in capability code: an impl of a capability contract for a concrete type.
 
-trait Clock: Capability {
+contract Clock: Capability {
   fn now(self) -> Int
 }
 
