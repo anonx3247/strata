@@ -109,6 +109,14 @@ Each layer lists what it adds, by SPEC.md section; nothing else exists yet.
 
 - **Built late** (sections 10.6, 13.3): `Shared[T]` and `Weak[T]`; `Random` and `SeededRandom`; streaming HTTP bodies; std's `lemmas` moved into core; `example` definitions (section 2.3), mostly in std, written once the rest is built.
 - Flat and interned trees; LLVM, lld and Z3 in process; parallel passes; content-addressed caches.
+- **A fast lexer** (text is the source now, so every command lexes; after xnacly's "Fast lexer strategies", 2025: arena 1.6×, slices 1.4×, deferred numbers 2.8×, mmap 6–35×, about 600–850 MB/s). Today's `next/compiler-next/lex.strata` is the reference specification; the fast one is proven equal to it (`law fast_agrees(b: Bytes) holds fast_lex(b) == lex(b)`), so the lexer's laws carry over. Measured on the compiler's own sources, instructions as a median of repeated runs, before and after each step:
+  1. tokens as windows (start, end) into the source, text cut only where needed (today `ascii_text` appends one character at a time);
+  2. keywords by a `match` on length and first byte, or a hash taken while scanning (today `keywords().contains` builds and scans a list per word);
+  3. the source as `[..]u8`, not `[]Int`; files read into `[..]u8`, mapped later;
+  4. identifiers interned while scanning, ids shared by the resolver, the checker and the solver's terms;
+  5. a 256-entry table of character classes, a constant;
+  6. numbers converted in `elaborate`, the lexer keeping the window;
+  7. later: an arena for the tokens, SIMD to skip spaces and comments.
 
 ## Tried in the rebuild
 
