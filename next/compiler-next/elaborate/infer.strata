@@ -209,6 +209,7 @@ use elaborate.world.{
   TypeFunction,
   TypeRefined,
   TypeGeneric,
+  TypeValue,
   TypeVariable,
   RecordField,
   FunctionParameter,
@@ -511,6 +512,7 @@ fn default_literals(mut state: State, declared: Type) {
       default_literals(mut state, declared: result)
     },
     TypeRefined { base, .. } => default_literals(mut state, declared: base),
+    TypeValue { .. } => (),
     TypeGeneric { .. } => (),
     TypeVariable { index } => if state.solver.integer.get(index) or false {
       right := named(state.core.int)
@@ -1102,6 +1104,7 @@ pub fn close_unknowns(mut state: State, declared: Type) {
       close_unknowns(mut state, declared: result)
     },
     TypeRefined { base, .. } => close_unknowns(mut state, declared: base),
+    TypeValue { .. } => (),
     TypeGeneric { .. } => (),
     TypeVariable { index } => {
       right := never(state)
@@ -1686,10 +1689,29 @@ pub fn type_node(mut state: State, written: WrittenExpression) -> Typed {
         type_: TypeRefined { base: typed.type_, source },
       }
     },
+    WrittenInteger { value } => match value {
+      Small(number) => {
+        literal_type := TypeNamed { key: state.core.int, arguments: [] }
+        Typed {
+          expression: make(
+            mut state,
+            position,
+            declared: literal_type,
+            form: Integer { value },
+          ),
+          type_: TypeValue { value: number },
+        }
+      },
+      Large(_) => refuse(
+        mut state,
+        position,
+        message: "a value argument is too large for any value parameter's type",
+      ),
+    },
     _ => refuse(
       mut state,
       position,
-      message: "a type is expected here (type functions and value arguments are not built yet)",
+      message: "a type is expected here (type functions and value arguments other than integers are not built yet)",
     ),
   }
 }
@@ -1860,6 +1882,7 @@ fn mentions_self(_declared: Type) -> Bool {
     )
       || mentions_self(result),
     TypeRefined { base, .. } => mentions_self(base),
+    TypeValue { .. } => false,
     TypeGeneric { index } => index == 0,
     TypeVariable { .. } => false,
   }
@@ -6011,6 +6034,15 @@ fn synthesized(mut state: State, position: Int, declared: Type) -> Expression {
       state.next_node += walk.size(walk.ExpressionNode(source))
       source
     },
+    TypeValue { value } => {
+      literal_type := TypeNamed { key: state.core.int, arguments: [] }
+      make(
+        mut state,
+        position,
+        declared: literal_type,
+        form: Integer { value: Small(value) },
+      )
+    },
     TypeGeneric { index } => {
       if state.self_generic && index == 0 {
         return make(mut state, position, declared: kind, form: SelfType)
@@ -8344,6 +8376,7 @@ fn holds_key(state: State, declared: Type, key: Key, mut seen: []Key) -> Bool {
     },
     TypeFunction { .. } => false,
     TypeRefined { base, .. } => holds_key(state, declared: base, key, mut seen),
+    TypeValue { .. } => false,
     TypeGeneric { .. } => false,
     TypeVariable { .. } => false,
   }

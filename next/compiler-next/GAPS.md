@@ -74,6 +74,7 @@ Open:
 9. **A law's proof in an impl** (`law name by …`) is reported as not built.
 10. (built) The underscore rule (5.6): a leading `_` is refused on a field, a variable, a function, a constant, a law, a test, a module and a package.
 11. **An impl over a type parameter bound by a named sum, in core** (`impl[T: FixedWidth] Add for T`, with `type FixedWidth = s8 | … | usize` in numbers.strata) is not read into core's world: `read_definition` fails with "a type that names a local which is no type parameter" for each such impl. The same bound written inline (`T: s8 | u8 | …`) reads, and so does a named sum bound in a user package. Elaborate reports every read failure of both passes.
+12. **Value parameters** (6.7): an integer value parameter (`type Padded[width: u8 where it <= 16]`) is declared, applied (`Padded[4]`), compared (`Padded[4]` is not `Padded[8]`) and passed through a generic function. Not yet: a value argument is not checked against the parameter's type and refinement (`Padded[20]` is accepted), defaults, optional value parameters, atom and tuple value parameters, arithmetic in types (`[n + m]T`), `_` for a value argument, and `where` on value parameters.
 
 ## Capabilities and mocks (6.9, 6.10)
 

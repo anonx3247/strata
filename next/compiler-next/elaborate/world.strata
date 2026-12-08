@@ -66,6 +66,8 @@ pub type Type =
   | TypeRefined { pub base: Type, pub source: Expression }
   // the type parameter at `index` among those of the definition being read: an impl's or contract's first, then the method's own
   | TypeGeneric { pub index: Int }
+  // a value parameter's argument known while compiling: the `8` of `Signed[8]` (SPEC.md 6.7)
+  | TypeValue { pub value: Int }
   // a type still to be found by unification
   | TypeVariable { pub index: Int }
 
@@ -455,6 +457,7 @@ pub fn substitute(declared: Type, arguments: []Type) -> Type {
       source,
     },
     TypeGeneric { index } => arguments.get(index) or declared,
+    TypeValue { .. } => declared,
     TypeVariable { .. } => declared,
   }
 }

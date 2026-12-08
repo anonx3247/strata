@@ -43,6 +43,7 @@ use parse.cursor.{
   statement_operator,
 }
 use syntax.written.{
+  is_value_parameter_name,
   ParseError,
   WrittenExpression,
   WrittenName,
@@ -1570,7 +1571,10 @@ pub fn parse_type_parameters(
     position := here(_p)
     given := expect_identifier(p: mut _p, what: "a type parameter's name")!
     mut bounds: []WrittenExpression = []
-    if accept_punctuation(p: mut _p, text: ":") {
+    if is_value_parameter_name(given) {
+      pass_punctuation(p: mut _p, text_: ":")!
+      mut bounds.push(parse_type(mut _p)!)
+    } else if accept_punctuation(p: mut _p, text: ":") {
       mut bounds.push(parse_bound(mut _p)!)
       while accept_punctuation(p: mut _p, text: "+") {
         mut bounds.push(parse_bound(mut _p)!)

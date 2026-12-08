@@ -20,6 +20,9 @@ use syntax.tree.{
   Global,
   Local,
   SelfType,
+  Integer,
+  Small,
+  Large,
   RecordType,
   TupleType,
   Named,
@@ -44,6 +47,7 @@ use elaborate.world.{
   TypeFunction,
   TypeRefined,
   TypeGeneric,
+  TypeValue,
   RecordField,
   FunctionParameter,
   Entry,
@@ -649,6 +653,10 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
         index += 1
       }
       "a type that names a local which is no type parameter"
+    },
+    Integer { value } => match value {
+      Small(number) => TypeValue { value: number },
+      Large(_) => "a value argument too large for any value parameter",
     },
     SelfType => match context.self_type {
       Some(declared) => declared,
