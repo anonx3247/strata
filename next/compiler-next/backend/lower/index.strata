@@ -22,6 +22,8 @@ use syntax.tree.{
   Hole,
   Block,
   Refinement,
+  Integer,
+  Small,
 }
 use syntax.program.Package
 
@@ -156,6 +158,29 @@ fn add_function(
   mut index.entries.insert(key: key_text(key), value: entry)
 }
 
+/// A type definition as the backend lowers it: core's `usize`, a `distinct` type over `Unsigned[64]` (SPEC.md 7.3), is a primitive word as the machine integers are, never a wrapper.
+fn as_lowered(
+  core: Bool,
+  source: Module,
+  definition: Definition,
+) -> Definition {
+  if !core || (source.names.get(definition.id) or "") != "usize" {
+    return definition
+  }
+  match definition.form {
+    TypeDefinition { type_parameters, value, .. } => Definition {
+      id: definition.id,
+      public: definition.public,
+      form: TypeDefinition {
+        distinct_: false,
+        type_parameters,
+        value: Expression { type_: value.type_, form: Hole { choices: [] } },
+      },
+    },
+    _ => definition,
+  }
+}
+
 /// Indexes a type definition under its key with a fresh tag, and each member and atom of a sum under its own key and name.
 fn add_type(
   mut index: Index,
@@ -169,7 +194,11 @@ fn add_type(
   core := path.package == "core"
   mut index.entries.insert(
     key: key_text(key),
-    value: TypeEntry { module: path, definition, tag: next_tag(mut tags) },
+    value: TypeEntry {
+      module: path,
+      definition: as_lowered(core, source, definition),
+      tag: next_tag(mut tags),
+    },
   )
   match type_.form {
     SumType { members } => {
@@ -233,10 +262,7 @@ fn add_impl(
   definition: Definition,
 ) {
   mut by_name: Dict[String, Key] = Dict {}
-  target_name := match head_key(target) {
-    Some(found) => index.names.get(key_text(found)) or "",
-    None => "",
-  }
+  target_name := type_name(index, type_: target)
   mut prefix := "." + target_name + "."
   match contract_ {
     Some(implemented) => {
@@ -250,11 +276,8 @@ fn add_impl(
           TypeApplication { arguments, .. } => {
             mut heads: []String = []
             for argument in arguments {
-              match head_key(argument) {
-                Some(found) => {
-                  mut heads.push(index.names.get(key_text(found)) or "")
-                },
-                None => {},
+              if head_key(argument) is Some(_) {
+                mut heads.push(type_name(index, type_: argument))
               }
             }
             prefix = "Conversion."
@@ -473,6 +496,76 @@ pub fn core_key(index: Index, module, name: String) -> Key? {
 
 pub fn entry_of(index: Index, key: Key) -> Entry? {
   index.entries.get(key_text(key))
+}
+
+/// The name `sN`, `uN` or `usize` of the machine integer type of core a type is: `Signed[N]` or `Unsigned[N]` with its width written, or `usize`, refined or not.
+pub fn integer_name(index: Index, type_: Expression) -> String? {
+  match type_.form {
+    Global { key } => if key.module.package == "core"
+      && name_of(index, key) == "usize" {
+      "usize"
+    } else {
+      None
+    },
+    TypeApplication { generic, arguments } => {
+      key := head_key(generic)?
+      if key.module.package != "core" {
+        return None
+      }
+      name := name_of(index, key)
+      prefix := if name == "Signed" {
+        "s"
+      } else if name == "Unsigned" {
+        "u"
+      } else {
+        return None
+      }
+      match arguments.get(0) {
+        Some(argument) => match argument.form {
+          Integer { value: Small(width) } => prefix + f"{width}",
+          _ => None,
+        },
+        None => None,
+      }
+    },
+    Refinement { base, .. } => integer_name(index, type_: base),
+    _ => None,
+  }
+}
+
+/// The name a type goes by in a primitive's name: `s8` for `Signed[8]`, else its head's name (`Signed` for `Signed[n]`, `List` for `List[T]`).
+pub fn type_name(index: Index, type_: Expression) -> String {
+  match integer_name(index, type_) {
+    Some(spelled) => spelled,
+    None => match head_key(type_) {
+      Some(found) => index.names.get(key_text(found)) or "",
+      None => "",
+    },
+  }
+}
+
+/// The name of a primitive of an impl for `Signed[n]` or `Unsigned[n]` (`Add.Signed.add`, `.Unsigned.min`) with the type `subject` of its call in its place: `Add.s8.add`. Any other name is as written.
+pub fn primitive_for_subject(
+  index: Index,
+  written: String,
+  subject: Expression,
+) -> String {
+  parts := written.split(".")
+  if parts.len() != 3 {
+    return written
+  }
+  generic := parts.get(1) or ""
+  if generic != "Signed" && generic != "Unsigned" {
+    return written
+  }
+  match integer_name(index, type_: subject) {
+    Some(spelled) => (parts.get(0) or "")
+      + "."
+      + spelled
+      + "."
+      + (parts.get(2) or ""),
+    None => written,
+  }
 }
 
 pub fn name_of(index: Index, key: Key) -> String {

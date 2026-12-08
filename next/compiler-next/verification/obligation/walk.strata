@@ -43,6 +43,7 @@ use syntax.tree.{
   Old,
   Break,
   Refinement,
+  TypeApplication,
   ListLiteral,
   Static,
   Mutable,
@@ -445,9 +446,15 @@ fn holds_refined_parts(walk: Walk, node: Node, mut seen: []String) -> Bool {
 fn part_is_refined(walk: Walk, node: Node, mut seen: []String) -> Bool {
   match node {
     ExpressionNode(expression) => match expression.form {
+      TypeApplication { .. } => if machine_integer(
+        index: walk.logic.index,
+        type_: expression,
+      ) is Some(_) {
+        return true
+      },
       Global { key } => if machine_integer(
         index: walk.logic.index,
-        key,
+        type_: expression,
       ) is Some(_) {
         return true
       } else {
@@ -1034,6 +1041,42 @@ fn frame_for(
   }
 }
 
+/// That a value is in the range of a machine integer type, as a claim of `type_claims`.
+fn range_claim(
+  mut walk: Walk,
+  kind: IntegerKind,
+  value: Int,
+) -> (Origin, Int, Bool) {
+  (least, most) := integer_range(kind)
+  low := integer(terms: mut walk.logic.terms, value: least)
+  high := integer(terms: mut walk.logic.terms, value: most)
+  above := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.LessEqual,
+    arguments: [low, value],
+  ) except walk.yes
+  below := apply(
+    terms: mut walk.logic.terms,
+    operator: smt_terms.LessEqual,
+    arguments: [value, high],
+  ) except walk.yes
+  (
+    EncodingAxiom {
+      axiom: concat([
+        "range of ",
+        if kind.signed == 1 {
+          "s"
+        } else {
+          "u"
+        }.text(),
+        kind.width.text(),
+      ]),
+    },
+    both(mut walk, left: above, right: below),
+    true,
+  )
+}
+
 /// What a type says of a value: a machine integer's range, a named refinement's predicate, and a refinement written in place when its start is known. Each as a term with the origin it would have as a fact and whether it is a range.
 fn type_claims(
   mut walk: Walk,
@@ -1064,29 +1107,19 @@ fn type_claims(
         )
       }
     },
+    TypeApplication { .. } => match machine_integer(
+      index: walk.logic.index,
+      type_,
+    ) {
+      Some(kind) => {
+        mut claims.push(range_claim(mut walk, kind, value))
+      },
+      None => (),
+    },
     Global { key } => {
-      match machine_integer(index: walk.logic.index, key) {
+      match machine_integer(index: walk.logic.index, type_) {
         Some(kind) => {
-          (least, most) := integer_range(kind)
-          low := integer(terms: mut walk.logic.terms, value: least)
-          high := integer(terms: mut walk.logic.terms, value: most)
-          above := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.LessEqual,
-            arguments: [low, value],
-          ) except walk.yes
-          below := apply(
-            terms: mut walk.logic.terms,
-            operator: smt_terms.LessEqual,
-            arguments: [value, high],
-          ) except walk.yes
-          mut claims.push(
-            (
-              EncodingAxiom { axiom: "range of " + key_text(key) },
-              both(mut walk, left: above, right: below),
-              true,
-            ),
-          )
+          mut claims.push(range_claim(mut walk, kind, value))
         },
         None => match type_definition_of(index: walk.logic.index, key) {
           Some(definition) => match definition.form {
@@ -1796,7 +1829,10 @@ fn integer_operator(_name: String) -> (Operator, Bool)? {
     return None
   }
   kind := parts[1]
-  if kind != "Int" && integer_kind(kind) is None {
+  if kind != "Int"
+    && kind != "Signed"
+    && kind != "Unsigned"
+    && integer_kind(kind) is None {
     return None
   }
   method := parts[2]
@@ -2504,10 +2540,7 @@ fn applied(
 
 /// The machine integer type of an expression, when it has one. A word holds a value of a signed type, or of an unsigned one under 64 bits, as itself: `word_of` from such a type to `s64`, and `value_of` to `s64`, are the value.
 fn machine_integer_of(walk: Walk, expression: Expression) -> IntegerKind? {
-  machine_integer(
-    index: walk.logic.index,
-    key: head_key(unrefined(expression.type_?))?,
-  )
+  machine_integer(index: walk.logic.index, type_: unrefined(expression.type_?))
 }
 
 /// A term that holds where the frame's guard does.

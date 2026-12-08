@@ -10,6 +10,8 @@ use syntax.tree.{
   Field,
   TypeDefinition,
   Local,
+  Integer,
+  Small,
   Global,
   TypeApplication,
   TupleType,
@@ -184,6 +186,7 @@ pub fn type_key_naming(_type: Expression, key_name: (Key) -> String) -> String {
     },
     Refinement { base, .. } => type_key_naming(base, key_name),
     Local { binder } => f"parameter{binder}",
+    Integer { value: Small(number) } => f"{number}",
     _ => "unknown",
   }
 }

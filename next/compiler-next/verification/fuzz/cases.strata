@@ -1,5 +1,6 @@
 //! Fuzzing's cases (SPEC.md 8.2): values generated from a function's elaborated parameter types and refinements, each a literal tree, and the tests that run the function on them, written by the printer.
 
+use syntax.sugar.integer_spelling
 use syntax.tree.{
   Module,
   node_index,
@@ -247,26 +248,56 @@ fn made_each(
   (values, guards)
 }
 
+/// The name `sN` or `uN` of a type `Signed[N]` or `Unsigned[N]` with its width written.
+fn spelled_integer(context: Context, type_: Expression) -> String? {
+  match type_.form {
+    TypeApplication { generic, arguments } => {
+      prefix := match generic.form {
+        Global { key } => {
+          name := context.names.get(key) or ""
+          if name == "Signed" {
+            "s"
+          } else if name == "Unsigned" {
+            "u"
+          } else {
+            return None
+          }
+        },
+        _ => return None,
+      }
+      match arguments.get(0) {
+        Some(argument) => match argument.form {
+          Integer { value: Small(width) } => prefix + f"{width}",
+          _ => None,
+        },
+        None => None,
+      }
+    },
+    _ => None,
+  }
+}
+
 /// The range of a machine integer type, or `None` for another name. The 64-bit ones stop at 2^62.
 fn machine_range(_name: String) -> Bounds? {
-  if _name == "s8" {
-    Bounds { low: -128, high: 127, apart: [] }
-  } else if _name == "u8" {
-    Bounds { low: 0, high: 255, apart: [] }
-  } else if _name == "s16" {
-    Bounds { low: -32768, high: 32767, apart: [] }
-  } else if _name == "u16" {
-    Bounds { low: 0, high: 65535, apart: [] }
-  } else if _name == "s32" {
-    Bounds { low: -2147483648, high: 2147483647, apart: [] }
-  } else if _name == "u32" {
-    Bounds { low: 0, high: 4294967295, apart: [] }
-  } else if _name == "s64" {
-    Bounds { low: -4611686018427387904, high: 4611686018427387904, apart: [] }
-  } else if _name == "u64" || _name == "usize" {
-    Bounds { low: 0, high: 4611686018427387904, apart: [] }
+  if _name == "usize" {
+    return Bounds { low: 0, high: 4611686018427387904, apart: [] }
+  }
+  spelling := integer_spelling(_name)?
+  if spelling.width > 64 {
+    return None
+  }
+  if spelling.width == 64 {
+    return if spelling.signed {
+      Bounds { low: -4611686018427387904, high: 4611686018427387904, apart: [] }
+    } else {
+      Bounds { low: 0, high: 4611686018427387904, apart: [] }
+    }
+  }
+  half := 2 ** (spelling.width - 1)
+  if spelling.signed {
+    Bounds { low: -half, high: half - 1, apart: [] }
   } else {
-    None
+    Bounds { low: 0, high: 2 * half - 1, apart: [] }
   }
 }
 
@@ -433,6 +464,9 @@ fn made(
     TypeApplication { generic, arguments } => {
       key := global_key(generic) or {
         return "no generator for a type of this form"
+      }
+      if spelled_integer(context, type_) is Some(_) {
+        return named_value(context, key, type_, place, mut state)
       }
       applied(context, key, arguments, type_, place, mut state)
     },
@@ -695,7 +729,7 @@ fn context_of(program: []Package) -> Context {
               Some(key) => names.get(key) == Some("Neg"),
               None => false,
             }
-            match global_key(target) {
+            match applied_key(target) {
               Some(numeric) => if is_negation {
                 for method in methods {
                   match method.form {
@@ -750,6 +784,14 @@ fn member_ids(_value: Expression) -> []Int {
 }
 
 /// The key an expression names, when it is a name.
+/// The key of the type a type names, through a type application: `Signed` for `Signed[8]`.
+fn applied_key(_written: Expression) -> Key? {
+  match _written.form {
+    TypeApplication { generic, .. } => applied_key(generic),
+    _ => global_key(_written),
+  }
+}
+
 fn global_key(_written: Expression) -> Key? {
   match _written.form {
     Global { key } => key,
@@ -882,7 +924,7 @@ fn integer(
     return Expression { type_: type_, form: Integer { value: Small(number) } }
   }
   negation := context.negations.get(
-    global_key(type_) or { return "a number type with no `Neg`" },
+    applied_key(type_) or { return "a number type with no `Neg`" },
   ) or { return "a number type with no `Neg`" }
   Expression {
     type_: type_,
@@ -945,7 +987,8 @@ fn named_value(
   place: Place,
   mut state: State,
 ) -> Made ! String {
-  name := context.names.get(key) or ""
+  plain_name := context.names.get(key) or ""
+  name := spelled_integer(context, type_) or plain_name
   if name == "Int" {
     number := whole(mut state, bounds: place.bounds)
     return Made { value: integer(context, number, type_)!, guards: [] }

@@ -1,6 +1,6 @@
 //! The builders of sugar: one per sugar form of SPEC.md section 2, each giving the core form its table states.
 
-use syntax.tree.{ParameterMode, Plain, Mutable}
+use syntax.tree.{ParameterMode, Plain, Mutable, Small}
 use syntax.written.{
   WrittenExpression,
   WrittenExpressionForm,
@@ -43,6 +43,8 @@ use syntax.written.{
   CoreOption,
   CoreList,
   CoreResult,
+  CoreSigned,
+  CoreUnsigned,
   WrittenParameter,
   WrittenStatement,
   WrittenStatementForm,
@@ -162,6 +164,79 @@ pub fn expression(
 pub fn name(position: usize, text: String) -> WrittenExpression
   ensures it.form == (WrittenName { name: text }) {
   expression(position, form: WrittenName { name: text })
+}
+
+/// A machine integer type as `sN` or `uN` spells it (SPEC.md 7.3): signed or not, and its width.
+pub type IntegerSpelling = {
+  pub signed: Bool,
+  pub width: Int where 1 <= it <= 128,
+}
+
+/// The machine integer type a name spells: `s37` is `Signed[37]` and `u8` is `Unsigned[8]`, for widths 1 to 128 written with no leading zero.
+pub fn integer_spelling(_name: String) -> IntegerSpelling? {
+  length := _name.byte_len()
+  if length < 2 || length > 4 {
+    return None
+  }
+  first := Int(_name.byte_at(0))
+  if first != 115 && first != 117 {
+    return None
+  }
+  if Int(_name.byte_at(1)) == 48 {
+    return None
+  }
+  mut width := 0
+  mut index: usize = 1
+  while index < length {
+    digit := Int(_name.byte_at(index)) - 48
+    if digit < 0 || digit > 9 {
+      return None
+    }
+    width = width * 10 + digit
+    index += 1
+  }
+  if width < 1 || width > 128 {
+    return None
+  }
+  IntegerSpelling { signed: first == 115, width }
+}
+
+/// The text `sN` or `uN` that spells a machine integer type.
+pub fn integer_spelled(spelling: IntegerSpelling) -> String {
+  if spelling.signed {
+    "s"
+  } else {
+    "u"
+  }
+    + f"{spelling.width}"
+}
+
+/// A name as written: `s37` and `u8` are their core forms `Signed[37]` and `Unsigned[8]` (SPEC.md 7.3); any other name is itself.
+pub fn name_or_integer(position: usize, text: String) -> WrittenExpression {
+  match integer_spelling(text) {
+    Some(spelling) => expression(
+      position,
+      form: WrittenBracket {
+        base: expression(
+          position,
+          form: WrittenCore {
+            item: if spelling.signed {
+              CoreSigned
+            } else {
+              CoreUnsigned
+            },
+          },
+        ),
+        items: [
+          expression(
+            position,
+            form: WrittenInteger { value: Small(spelling.width) },
+          ),
+        ],
+      },
+    ),
+    None => name(position, text),
+  }
 }
 
 /// The name of the binder a handler's core form gives the error.

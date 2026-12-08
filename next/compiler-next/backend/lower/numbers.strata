@@ -1,28 +1,30 @@
 //! The integers' primitives: what each of core's `?primitive` integer operations lowers to: inline code for a machine integer type, a call of the C runtime for `Int` and for `pow`.
 
+use syntax.sugar.integer_spelling
+
 /// A machine integer type: its width in bits and whether it is signed (1) or not (0).
 pub type IntegerKind = { pub width: usize, pub signed: usize }
 
-/// The machine integer type core names `name`. `Int` is none: it has any size, and the runtime holds it its own way.
+/// The machine integer type core spells `name`: `s8`, `u37`, `usize`. `Int` is none: it has any size, and the runtime holds it its own way. Widths above 64 are not lowered yet.
 pub fn integer_kind(_name: String) -> IntegerKind? {
-  if _name == "s64" {
-    IntegerKind { width: 64, signed: 1 }
-  } else if _name == "u64" || _name == "usize" {
-    IntegerKind { width: 64, signed: 0 }
-  } else if _name == "s32" {
-    IntegerKind { width: 32, signed: 1 }
-  } else if _name == "u32" {
-    IntegerKind { width: 32, signed: 0 }
-  } else if _name == "s16" {
-    IntegerKind { width: 16, signed: 1 }
-  } else if _name == "u16" {
-    IntegerKind { width: 16, signed: 0 }
-  } else if _name == "s8" {
-    IntegerKind { width: 8, signed: 1 }
-  } else if _name == "u8" {
-    IntegerKind { width: 8, signed: 0 }
-  } else {
-    None
+  if _name == "usize" {
+    return IntegerKind { width: 64, signed: 0 }
+  }
+  spelling := integer_spelling(_name)?
+  if spelling.width > 64 {
+    return None
+  }
+  width := match usize(spelling.width) {
+    Ok(converted) => converted,
+    Err(_) => return None,
+  }
+  IntegerKind {
+    width,
+    signed: if spelling.signed {
+      1
+    } else {
+      0
+    },
   }
 }
 

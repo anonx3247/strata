@@ -211,6 +211,8 @@ pub type CoreItem =
   | CoreRangeInclusive
   | CoreRangeTo
   | CoreRangeFrom
+  | CoreSigned
+  | CoreUnsigned
 
 /// A parameter; `declared` is None for `self` and for a lambda's parameter
 /// with no type.

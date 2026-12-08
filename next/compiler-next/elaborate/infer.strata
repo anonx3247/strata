@@ -1,5 +1,6 @@
 //! Types for expressions (SPEC.md 6.4 to 6.11): each written expression, statement, pattern and type becomes its stored node, checked against the type its place expects or inferred from its parts.
 
+use syntax.sugar.{integer_spelling, name_or_integer}
 use syntax.tree
 use elaborate.types
 use elaborate.world
@@ -167,6 +168,8 @@ use syntax.written.{
   CoreRangeInclusive,
   CoreRangeTo,
   CoreRangeFrom,
+  CoreSigned,
+  CoreUnsigned,
   WrittenParameter,
   WrittenFieldValue,
   WrittenFieldGiven,
@@ -249,6 +252,7 @@ use elaborate.builtin_keys.{
   OperatorMethod,
   IntegerType,
   integer_type,
+  integer_of_width,
   is_number,
   operator_method,
   range_literal,
@@ -365,19 +369,19 @@ type PatternResult = { pattern: Pattern, shape: Shape, matched: Type }
 pub fn finish_types(mut _state: State) -> []Type {
   for pending in _state.literals {
     default_literals(state: mut _state, declared: pending.type_)
-    match top(state: _state, declared: pending.type_) {
-      TypeNamed { key, .. } => match integer_type(core: _state.core, key) {
-        Some(integer) => if !literal_fits(
-          integer,
-          value: pending.value,
-          negative: pending.negative,
-        ) {
-          message := f"`{literal_text(value: pending.value, negative: pending.negative)}` does not fit `{show(state: _state, declared: pending.type_)}`"
-          report(state: mut _state, position: pending.position, message)
-        },
-        None => (),
+    match integer_type(
+      core: _state.core,
+      declared: top(state: _state, declared: pending.type_),
+    ) {
+      Some(integer) => if !literal_fits(
+        integer,
+        value: pending.value,
+        negative: pending.negative,
+      ) {
+        message := f"`{literal_text(value: pending.value, negative: pending.negative)}` does not fit `{show(state: _state, declared: pending.type_)}`"
+        report(state: mut _state, position: pending.position, message)
       },
-      _ => (),
+      None => (),
     }
   }
   for slot in _state.slots {
@@ -571,9 +575,9 @@ pub fn literal_fits(
   }
 }
 
-fn two_to(_bits: usize) -> Int {
+fn two_to(_bits: Int) -> Int {
   mut power := 1
-  mut count: usize = 0
+  mut count := 0
   while count < _bits {
     power *= 2
     count += 1
@@ -1203,7 +1207,10 @@ fn literal(
   mut declared: Type? = None
   match expected {
     Some(wanted) => match top(state, declared: wanted) {
-      TypeNamed { key, .. } => match integer_type(core: state.core, key) {
+      TypeNamed { key, .. } => match integer_type(
+        core: state.core,
+        declared: top(state, declared: wanted),
+      ) {
         Some(integer) => {
           if !literal_fits(integer, value, negative) {
             message := f"`{literal_text(value, negative)}` does not fit `{show(state, declared: wanted)}`"
@@ -1390,6 +1397,16 @@ fn core_entry(state: State, item: CoreItem) -> Entry {
     },
     CoreRangeFrom => Entry {
       key: state.core.range_from_type,
+      public: true,
+      kind: TypeEntry,
+    },
+    CoreSigned => Entry {
+      key: state.core.signed_integer,
+      public: true,
+      kind: TypeEntry,
+    },
+    CoreUnsigned => Entry {
+      key: state.core.unsigned_integer,
       public: true,
       kind: TypeEntry,
     },
@@ -3314,6 +3331,20 @@ fn apply(
             None => (),
           }
         },
+        WrittenBracket { .. } => match spelled_integer_type(
+          state,
+          written: base,
+        ) {
+          Some(denoted) => return static_call(
+            mut state,
+            position,
+            declared: denoted,
+            name,
+            call_mark,
+            arguments,
+          ),
+          None => (),
+        },
         _ => (),
       }
       receiver := infer(mut state, written: base, expected: None)
@@ -3327,10 +3358,47 @@ fn apply(
         arguments,
       )
     },
+    WrittenBracket { .. } => {
+      match spelled_integer_type(state, written: function) {
+        Some(denoted) => match denoted {
+          TypeNamed { key, .. } => return type_call(
+            mut state,
+            position,
+            key,
+            arguments,
+            expected: denoted,
+          ),
+          _ => (),
+        },
+        None => (),
+      }
+      callee := infer(mut state, written: function, expected: None)
+      call_value(mut state, position, callee, arguments)
+    },
     _ => {
       callee := infer(mut state, written: function, expected: None)
       call_value(mut state, position, callee, arguments)
     },
+  }
+}
+
+/// The type `sN` or `uN` spells, written as `Signed[N]` or `Unsigned[N]` of core (SPEC.md 7.3), read with no node made.
+fn spelled_integer_type(state: State, written: WrittenExpression) -> Type? {
+  match written.form {
+    WrittenBracket { base, items } => match (base.form, items.get(0)) {
+      (WrittenCore { item }, Some(width)) => match width.form {
+        WrittenInteger { value: Small(count) } => if item == CoreSigned {
+          integer_of_width(core: state.core, signed: true, width: count)
+        } else if item == CoreUnsigned {
+          integer_of_width(core: state.core, signed: false, width: count)
+        } else {
+          None
+        },
+        _ => None,
+      },
+      _ => None,
+    },
+    _ => None,
   }
 }
 
@@ -4601,7 +4669,9 @@ fn type_call(
     None => fresh_types(mut state, count: info.generics),
   }
   own := TypeNamed { key, arguments: instantiation }
-  if is_number(core: state.core, key) {
+  if is_number(core: state.core, declared: own)
+    || key == state.core.signed_integer
+    || key == state.core.unsigned_integer {
     if arguments.len() != 1 {
       return refuse(
         mut state,
@@ -6668,6 +6738,22 @@ fn pattern_node(
     },
     WrittenBinding { name, mutable } => {
       if !binds && !(find_local(state, name) is Some(_)) {
+        match integer_spelling(name) {
+          Some(_) => {
+            typed := type_node(
+              mut state,
+              written: name_or_integer(position, text: name),
+            )
+            return tested_pattern(
+              mut state,
+              position,
+              tested: typed.type_,
+              node: typed.expression,
+              expected,
+            )
+          },
+          None => (),
+        }
         match find_global(mut state, name) {
           Some(entry) => {
             is_atom := match state.world.members.get(entry.key) {
@@ -6687,7 +6773,17 @@ fn pattern_node(
               )
             }
             if entry.kind == MemberEntry || entry.kind == TypeEntry {
-              return type_pattern(mut state, position, key: entry.key, expected)
+              count := generics_of(state, key: entry.key)
+              arguments := match state.world.members.get(entry.key) {
+                Some(member) => member_arguments(
+                  mut state,
+                  member,
+                  expected: expected,
+                ),
+                None => fresh_types(mut state, count),
+              }
+              tested := TypeNamed { key: entry.key, arguments }
+              return type_pattern(mut state, position, tested, expected)
             }
           },
           None => (),
@@ -7320,20 +7416,11 @@ fn coerce_pattern_value(
 fn type_pattern(
   mut state: State,
   position: usize,
-  key: Key,
-  expected: Type,
+  tested, expected: Type,
 ) -> PatternResult {
-  arguments := match state.world.members.get(key) {
-    Some(member) => member_arguments(mut state, member, expected: expected),
-    None => {
-      count := generics_of(state, key)
-      fresh_types(mut state, count)
-    },
-  }
-  tested := TypeNamed { key, arguments }
-  if !fits(mut state, actual: tested, expected) {
-    message := f"`{show(state, declared: tested)}` is not among the types of `{show(state, declared: expected)}`"
-    report(mut state, position, message)
+  key := match tested {
+    TypeNamed { key, .. } => key,
+    _ => no_key(),
   }
   declared_value := type_of_types(state)
   node := make(
@@ -7342,6 +7429,21 @@ fn type_pattern(
     declared: declared_value,
     form: Global { key },
   )
+  tested_pattern(mut state, position, tested, node, expected)
+}
+
+/// The pattern that tests a value is of the type `tested`, written as `node`.
+fn tested_pattern(
+  mut state: State,
+  position: usize,
+  tested: Type,
+  node: Expression,
+  expected: Type,
+) -> PatternResult {
+  if !fits(mut state, actual: tested, expected) {
+    message := f"`{show(state, declared: tested)}` is not among the types of `{show(state, declared: expected)}`"
+    report(mut state, position, message)
+  }
   pattern := make_pattern(
     mut state,
     position,
@@ -9647,7 +9749,9 @@ fn has_zero(state: State, declared: Type, depth: Int) -> Bool {
         || key == keys.list
         || key == keys.dict
         || key == keys.set
-        || is_number(core: keys, key) {
+        || is_number(core: keys, declared: whole)
+        || key == keys.signed_integer
+        || key == keys.unsigned_integer {
         return true
       }
       if key == keys.result {

@@ -2263,7 +2263,10 @@ fn check_impl(
 fn crosses(state: State, declared: Type, is_result: Bool) -> Bool {
   match types.head(solver: state.solver, world: state.world, declared) {
     TypeNamed { key, arguments } => {
-      if integer_type(core: state.core, key) is Some(_)
+      if integer_type(
+        core: state.core,
+        declared: types.head(solver: state.solver, world: state.world, declared),
+      ) is Some(_)
         || state.core.floats.contains(key)
         || key == state.core.bool {
         return true

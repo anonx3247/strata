@@ -1,5 +1,6 @@
 //! Type equality, subtyping and unification (SPEC.md 6.2, 6.4), and the stored expression of a type.
 
+use syntax.sugar.{IntegerSpelling, integer_spelled}
 use syntax.tree
 use syntax.tree.{
   Key,
@@ -266,8 +267,10 @@ fn bind(mut solver: Solver, core: CoreKeys, index: usize, bound: Type) -> Bool {
         match bound {
           TypeNamed { key, .. } => {
             if is_integer
-              && integer_type(core, key) is None
-              && key != core.int {
+              && integer_type(core, declared: bound) is None
+              && key != core.int
+              && key != core.signed_integer
+              && key != core.unsigned_integer {
               return false
             }
             if is_decimal && key != core.real && !core.floats.contains(key) {
@@ -1201,6 +1204,16 @@ pub fn type_text(world: World, generics: []String, declared: Type) -> String {
   match declared {
     TypeNamed { key, arguments } => {
       name := world.names.get(key) or "?"
+      spelled := key.module.package == "core"
+        && (name == "Signed" || name == "Unsigned")
+      match (spelled, arguments.get(0)) {
+        (true, Some(TypeValue { value })) => if value >= 1 && value <= 128 {
+          return integer_spelled(
+            spelling: IntegerSpelling { signed: name == "Signed", width: value },
+          )
+        },
+        _ => (),
+      }
       if arguments.len() == 0 {
         name
       } else {

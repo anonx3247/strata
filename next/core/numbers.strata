@@ -31,32 +31,14 @@ pub type Int = ?primitive
 /// The exact rationals: `numerator / denominator` in lowest terms.
 pub type Real = { numerator: Int, denominator: Positive }
 
-/// The integers from -2^7 to 2^7 - 1.
-pub type s8 = ?primitive
+/// The signed machine integers of width `n`: from -2^(n-1) to 2^(n-1) - 1. `s37` spells `Signed[37]` (SPEC.md 7.3).
+pub type Signed[n: (u8 where 1 <= it <= 128)] = ?primitive
 
-/// The integers from 0 to 2^8 - 1.
-pub type u8 = ?primitive
+/// The unsigned machine integers of width `n`: from 0 to 2^n - 1. `u8` spells `Unsigned[8]` (SPEC.md 7.3).
+pub type Unsigned[n: (u8 where 1 <= it <= 128)] = ?primitive
 
-/// The integers from -2^15 to 2^15 - 1.
-pub type s16 = ?primitive
-
-/// The integers from 0 to 2^16 - 1.
-pub type u16 = ?primitive
-
-/// The integers from -2^31 to 2^31 - 1.
-pub type s32 = ?primitive
-
-/// The integers from 0 to 2^32 - 1.
-pub type u32 = ?primitive
-
-/// The integers from -2^63 to 2^63 - 1.
-pub type s64 = ?primitive
-
-/// The integers from 0 to 2^64 - 1.
-pub type u64 = ?primitive
-
-/// The integers from 0 to 2^64 - 1, the target's word size: sizes, lengths and indexes. A type distinct from `u64`.
-pub type usize = ?primitive
+/// The integers from 0 to 2^64 - 1, the target's word size: sizes, lengths and indexes. Its impls are `Unsigned[64]`'s, one line each.
+pub distinct type usize = u64
 
 /// The finite 32-bit floats.
 pub type f32 = ?primitive
@@ -430,760 +412,228 @@ impl Ord for f64 {
   }
 }
 
-impl Add for s8 {
-  fn add(self, other: s8) -> s8 {
+impl[n: u8] Add for Signed[n] {
+  fn add(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Sub for s8 {
-  fn sub(self, other: s8) -> s8 {
+impl[n: u8] Sub for Signed[n] {
+  fn sub(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Mul for s8 {
-  fn mul(self, other: s8) -> s8 {
+impl[n: u8] Mul for Signed[n] {
+  fn mul(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Div for s8 {
-  fn div(self, other: s8) -> s8 {
+impl[n: u8] Div for Signed[n] {
+  fn div(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Rem for s8 {
-  fn rem(self, other: s8) -> s8 {
+impl[n: u8] Rem for Signed[n] {
+  fn rem(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Pow for s8 {
-  fn pow(self, other: s8) -> s8 {
+impl[n: u8] Pow for Signed[n] {
+  fn pow(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl BitAnd for s8 {
-  fn bit_and(self, other: s8) -> s8 {
+impl[n: u8] BitAnd for Signed[n] {
+  fn bit_and(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl BitOr for s8 {
-  fn bit_or(self, other: s8) -> s8 {
+impl[n: u8] BitOr for Signed[n] {
+  fn bit_or(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl BitXor for s8 {
-  fn bit_xor(self, other: s8) -> s8 {
+impl[n: u8] BitXor for Signed[n] {
+  fn bit_xor(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Shl for s8 {
-  fn shl(self, other: s8) -> s8 {
+impl[n: u8] Shl for Signed[n] {
+  fn shl(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Shr for s8 {
-  fn shr(self, other: s8) -> s8 {
+impl[n: u8] Shr for Signed[n] {
+  fn shr(self, other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Neg for s8 {
-  fn neg(self) -> s8 {
+impl[n: u8] Neg for Signed[n] {
+  fn neg(self) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Ord for s8 {
-  fn lt(self, other: s8) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: s8) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: s8) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: s8) -> Bool {
+impl[n: u8] Eq for Signed[n] {
+  fn eq(self, other: Signed[n]) -> Bool {
     ?primitive
   }
 }
 
-impl s8 {
+impl[n: u8] Ord for Signed[n] {
+  fn lt(self, other: Signed[n]) -> Bool {
+    ?primitive
+  }
+  fn le(self, other: Signed[n]) -> Bool {
+    ?primitive
+  }
+  fn gt(self, other: Signed[n]) -> Bool {
+    ?primitive
+  }
+  fn ge(self, other: Signed[n]) -> Bool {
+    ?primitive
+  }
+}
+
+impl[n: u8] Signed[n] {
   /// `+` that keeps the low bits of a result out of range.
-  pub fn wrapping_add(self, _other: s8) -> s8 {
+  pub fn wrapping_add(self, _other: Signed[n]) -> Signed[n] {
     ?primitive
   }
   /// `-` that keeps the low bits of a result out of range.
-  pub fn wrapping_sub(self, _other: s8) -> s8 {
+  pub fn wrapping_sub(self, _other: Signed[n]) -> Signed[n] {
     ?primitive
   }
   /// `*` that keeps the low bits of a result out of range.
-  pub fn wrapping_mul(self, _other: s8) -> s8 {
+  pub fn wrapping_mul(self, _other: Signed[n]) -> Signed[n] {
     ?primitive
   }
   /// The smaller of two.
-  pub fn min(self, _other: s8) -> s8 {
+  pub fn min(self, _other: Signed[n]) -> Signed[n] {
     ?primitive
   }
   /// The larger of two.
-  pub fn max(self, _other: s8) -> s8 {
+  pub fn max(self, _other: Signed[n]) -> Signed[n] {
     ?primitive
   }
 }
 
-impl Add for u8 {
-  fn add(self, other: u8) -> u8 {
+impl[n: u8] Add for Unsigned[n] {
+  fn add(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Sub for u8 {
-  fn sub(self, other: u8) -> u8 {
+impl[n: u8] Sub for Unsigned[n] {
+  fn sub(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Mul for u8 {
-  fn mul(self, other: u8) -> u8 {
+impl[n: u8] Mul for Unsigned[n] {
+  fn mul(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Div for u8 {
-  fn div(self, other: u8) -> u8 {
+impl[n: u8] Div for Unsigned[n] {
+  fn div(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Rem for u8 {
-  fn rem(self, other: u8) -> u8 {
+impl[n: u8] Rem for Unsigned[n] {
+  fn rem(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Pow for u8 {
-  fn pow(self, other: u8) -> u8 {
+impl[n: u8] Pow for Unsigned[n] {
+  fn pow(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl BitAnd for u8 {
-  fn bit_and(self, other: u8) -> u8 {
+impl[n: u8] BitAnd for Unsigned[n] {
+  fn bit_and(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl BitOr for u8 {
-  fn bit_or(self, other: u8) -> u8 {
+impl[n: u8] BitOr for Unsigned[n] {
+  fn bit_or(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl BitXor for u8 {
-  fn bit_xor(self, other: u8) -> u8 {
+impl[n: u8] BitXor for Unsigned[n] {
+  fn bit_xor(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Shl for u8 {
-  fn shl(self, other: u8) -> u8 {
+impl[n: u8] Shl for Unsigned[n] {
+  fn shl(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Shr for u8 {
-  fn shr(self, other: u8) -> u8 {
+impl[n: u8] Shr for Unsigned[n] {
+  fn shr(self, other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
 
-impl Ord for u8 {
-  fn lt(self, other: u8) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: u8) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: u8) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: u8) -> Bool {
+impl[n: u8] Eq for Unsigned[n] {
+  fn eq(self, other: Unsigned[n]) -> Bool {
     ?primitive
   }
 }
 
-impl u8 {
+impl[n: u8] Ord for Unsigned[n] {
+  fn lt(self, other: Unsigned[n]) -> Bool {
+    ?primitive
+  }
+  fn le(self, other: Unsigned[n]) -> Bool {
+    ?primitive
+  }
+  fn gt(self, other: Unsigned[n]) -> Bool {
+    ?primitive
+  }
+  fn ge(self, other: Unsigned[n]) -> Bool {
+    ?primitive
+  }
+}
+
+impl[n: u8] Unsigned[n] {
   /// `+` that keeps the low bits of a result out of range.
-  pub fn wrapping_add(self, _other: u8) -> u8 {
+  pub fn wrapping_add(self, _other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
   /// `-` that keeps the low bits of a result out of range.
-  pub fn wrapping_sub(self, _other: u8) -> u8 {
+  pub fn wrapping_sub(self, _other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
   /// `*` that keeps the low bits of a result out of range.
-  pub fn wrapping_mul(self, _other: u8) -> u8 {
+  pub fn wrapping_mul(self, _other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
   /// The smaller of two.
-  pub fn min(self, _other: u8) -> u8 {
+  pub fn min(self, _other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
   /// The larger of two.
-  pub fn max(self, _other: u8) -> u8 {
-    ?primitive
-  }
-}
-
-impl Add for s16 {
-  fn add(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Sub for s16 {
-  fn sub(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Mul for s16 {
-  fn mul(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Div for s16 {
-  fn div(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Rem for s16 {
-  fn rem(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Pow for s16 {
-  fn pow(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl BitAnd for s16 {
-  fn bit_and(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl BitOr for s16 {
-  fn bit_or(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl BitXor for s16 {
-  fn bit_xor(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Shl for s16 {
-  fn shl(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Shr for s16 {
-  fn shr(self, other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Neg for s16 {
-  fn neg(self) -> s16 {
-    ?primitive
-  }
-}
-
-impl Ord for s16 {
-  fn lt(self, other: s16) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: s16) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: s16) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: s16) -> Bool {
-    ?primitive
-  }
-}
-
-impl s16 {
-  /// `+` that keeps the low bits of a result out of range.
-  pub fn wrapping_add(self, _other: s16) -> s16 {
-    ?primitive
-  }
-  /// `-` that keeps the low bits of a result out of range.
-  pub fn wrapping_sub(self, _other: s16) -> s16 {
-    ?primitive
-  }
-  /// `*` that keeps the low bits of a result out of range.
-  pub fn wrapping_mul(self, _other: s16) -> s16 {
-    ?primitive
-  }
-  /// The smaller of two.
-  pub fn min(self, _other: s16) -> s16 {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: s16) -> s16 {
-    ?primitive
-  }
-}
-
-impl Add for u16 {
-  fn add(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Sub for u16 {
-  fn sub(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Mul for u16 {
-  fn mul(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Div for u16 {
-  fn div(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Rem for u16 {
-  fn rem(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Pow for u16 {
-  fn pow(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl BitAnd for u16 {
-  fn bit_and(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl BitOr for u16 {
-  fn bit_or(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl BitXor for u16 {
-  fn bit_xor(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Shl for u16 {
-  fn shl(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Shr for u16 {
-  fn shr(self, other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Ord for u16 {
-  fn lt(self, other: u16) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: u16) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: u16) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: u16) -> Bool {
-    ?primitive
-  }
-}
-
-impl u16 {
-  /// `+` that keeps the low bits of a result out of range.
-  pub fn wrapping_add(self, _other: u16) -> u16 {
-    ?primitive
-  }
-  /// `-` that keeps the low bits of a result out of range.
-  pub fn wrapping_sub(self, _other: u16) -> u16 {
-    ?primitive
-  }
-  /// `*` that keeps the low bits of a result out of range.
-  pub fn wrapping_mul(self, _other: u16) -> u16 {
-    ?primitive
-  }
-  /// The smaller of two.
-  pub fn min(self, _other: u16) -> u16 {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: u16) -> u16 {
-    ?primitive
-  }
-}
-
-impl Add for s32 {
-  fn add(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Sub for s32 {
-  fn sub(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Mul for s32 {
-  fn mul(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Div for s32 {
-  fn div(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Rem for s32 {
-  fn rem(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Pow for s32 {
-  fn pow(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl BitAnd for s32 {
-  fn bit_and(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl BitOr for s32 {
-  fn bit_or(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl BitXor for s32 {
-  fn bit_xor(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Shl for s32 {
-  fn shl(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Shr for s32 {
-  fn shr(self, other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Neg for s32 {
-  fn neg(self) -> s32 {
-    ?primitive
-  }
-}
-
-impl Ord for s32 {
-  fn lt(self, other: s32) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: s32) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: s32) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: s32) -> Bool {
-    ?primitive
-  }
-}
-
-impl s32 {
-  /// `+` that keeps the low bits of a result out of range.
-  pub fn wrapping_add(self, _other: s32) -> s32 {
-    ?primitive
-  }
-  /// `-` that keeps the low bits of a result out of range.
-  pub fn wrapping_sub(self, _other: s32) -> s32 {
-    ?primitive
-  }
-  /// `*` that keeps the low bits of a result out of range.
-  pub fn wrapping_mul(self, _other: s32) -> s32 {
-    ?primitive
-  }
-  /// The smaller of two.
-  pub fn min(self, _other: s32) -> s32 {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: s32) -> s32 {
-    ?primitive
-  }
-}
-
-impl Add for u32 {
-  fn add(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Sub for u32 {
-  fn sub(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Mul for u32 {
-  fn mul(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Div for u32 {
-  fn div(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Rem for u32 {
-  fn rem(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Pow for u32 {
-  fn pow(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl BitAnd for u32 {
-  fn bit_and(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl BitOr for u32 {
-  fn bit_or(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl BitXor for u32 {
-  fn bit_xor(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Shl for u32 {
-  fn shl(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Shr for u32 {
-  fn shr(self, other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Ord for u32 {
-  fn lt(self, other: u32) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: u32) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: u32) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: u32) -> Bool {
-    ?primitive
-  }
-}
-
-impl u32 {
-  /// `+` that keeps the low bits of a result out of range.
-  pub fn wrapping_add(self, _other: u32) -> u32 {
-    ?primitive
-  }
-  /// `-` that keeps the low bits of a result out of range.
-  pub fn wrapping_sub(self, _other: u32) -> u32 {
-    ?primitive
-  }
-  /// `*` that keeps the low bits of a result out of range.
-  pub fn wrapping_mul(self, _other: u32) -> u32 {
-    ?primitive
-  }
-  /// The smaller of two.
-  pub fn min(self, _other: u32) -> u32 {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: u32) -> u32 {
-    ?primitive
-  }
-}
-
-impl Add for s64 {
-  fn add(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Sub for s64 {
-  fn sub(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Mul for s64 {
-  fn mul(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Div for s64 {
-  fn div(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Rem for s64 {
-  fn rem(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Pow for s64 {
-  fn pow(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl BitAnd for s64 {
-  fn bit_and(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl BitOr for s64 {
-  fn bit_or(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl BitXor for s64 {
-  fn bit_xor(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Shl for s64 {
-  fn shl(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Shr for s64 {
-  fn shr(self, other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Neg for s64 {
-  fn neg(self) -> s64 {
-    ?primitive
-  }
-}
-
-impl Ord for s64 {
-  fn lt(self, other: s64) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: s64) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: s64) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: s64) -> Bool {
-    ?primitive
-  }
-}
-
-impl s64 {
-  /// `+` that keeps the low bits of a result out of range.
-  pub fn wrapping_add(self, _other: s64) -> s64 {
-    ?primitive
-  }
-  /// `-` that keeps the low bits of a result out of range.
-  pub fn wrapping_sub(self, _other: s64) -> s64 {
-    ?primitive
-  }
-  /// `*` that keeps the low bits of a result out of range.
-  pub fn wrapping_mul(self, _other: s64) -> s64 {
-    ?primitive
-  }
-  /// The smaller of two.
-  pub fn min(self, _other: s64) -> s64 {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: s64) -> s64 {
-    ?primitive
-  }
-}
-
-impl Add for u64 {
-  fn add(self, other: u64) -> u64 {
+  pub fn max(self, _other: Unsigned[n]) -> Unsigned[n] {
     ?primitive
   }
 }
@@ -1194,20 +644,8 @@ impl Add for usize {
   }
 }
 
-impl Sub for u64 {
-  fn sub(self, other: u64) -> u64 {
-    ?primitive
-  }
-}
-
 impl Sub for usize {
   fn sub(self, other: usize) -> usize {
-    ?primitive
-  }
-}
-
-impl Mul for u64 {
-  fn mul(self, other: u64) -> u64 {
     ?primitive
   }
 }
@@ -1218,20 +656,8 @@ impl Mul for usize {
   }
 }
 
-impl Div for u64 {
-  fn div(self, other: u64) -> u64 {
-    ?primitive
-  }
-}
-
 impl Div for usize {
   fn div(self, other: usize) -> usize {
-    ?primitive
-  }
-}
-
-impl Rem for u64 {
-  fn rem(self, other: u64) -> u64 {
     ?primitive
   }
 }
@@ -1242,20 +668,8 @@ impl Rem for usize {
   }
 }
 
-impl Pow for u64 {
-  fn pow(self, other: u64) -> u64 {
-    ?primitive
-  }
-}
-
 impl Pow for usize {
   fn pow(self, other: usize) -> usize {
-    ?primitive
-  }
-}
-
-impl BitAnd for u64 {
-  fn bit_and(self, other: u64) -> u64 {
     ?primitive
   }
 }
@@ -1266,20 +680,8 @@ impl BitAnd for usize {
   }
 }
 
-impl BitOr for u64 {
-  fn bit_or(self, other: u64) -> u64 {
-    ?primitive
-  }
-}
-
 impl BitOr for usize {
   fn bit_or(self, other: usize) -> usize {
-    ?primitive
-  }
-}
-
-impl BitXor for u64 {
-  fn bit_xor(self, other: u64) -> u64 {
     ?primitive
   }
 }
@@ -1290,41 +692,14 @@ impl BitXor for usize {
   }
 }
 
-impl Shl for u64 {
-  fn shl(self, other: u64) -> u64 {
-    ?primitive
-  }
-}
-
 impl Shl for usize {
   fn shl(self, other: usize) -> usize {
     ?primitive
   }
 }
 
-impl Shr for u64 {
-  fn shr(self, other: u64) -> u64 {
-    ?primitive
-  }
-}
-
 impl Shr for usize {
   fn shr(self, other: usize) -> usize {
-    ?primitive
-  }
-}
-
-impl Ord for u64 {
-  fn lt(self, other: u64) -> Bool {
-    ?primitive
-  }
-  fn le(self, other: u64) -> Bool {
-    ?primitive
-  }
-  fn gt(self, other: u64) -> Bool {
-    ?primitive
-  }
-  fn ge(self, other: u64) -> Bool {
     ?primitive
   }
 }
@@ -1340,29 +715,6 @@ impl Ord for usize {
     ?primitive
   }
   fn ge(self, other: usize) -> Bool {
-    ?primitive
-  }
-}
-
-impl u64 {
-  /// `+` that keeps the low bits of a result out of range.
-  pub fn wrapping_add(self, _other: u64) -> u64 {
-    ?primitive
-  }
-  /// `-` that keeps the low bits of a result out of range.
-  pub fn wrapping_sub(self, _other: u64) -> u64 {
-    ?primitive
-  }
-  /// `*` that keeps the low bits of a result out of range.
-  pub fn wrapping_mul(self, _other: u64) -> u64 {
-    ?primitive
-  }
-  /// The smaller of two.
-  pub fn min(self, _other: u64) -> u64 {
-    ?primitive
-  }
-  /// The larger of two.
-  pub fn max(self, _other: u64) -> u64 {
     ?primitive
   }
 }
@@ -2093,54 +1445,6 @@ impl Conversion[Real, f32 ! OutOfRange] for f32 {
 
 impl Eq for Int {
   fn eq(self, other: Int) -> Bool {
-    ?primitive
-  }
-}
-
-impl Eq for s8 {
-  fn eq(self, other: s8) -> Bool {
-    ?primitive
-  }
-}
-
-impl Eq for u8 {
-  fn eq(self, other: u8) -> Bool {
-    ?primitive
-  }
-}
-
-impl Eq for s16 {
-  fn eq(self, other: s16) -> Bool {
-    ?primitive
-  }
-}
-
-impl Eq for u16 {
-  fn eq(self, other: u16) -> Bool {
-    ?primitive
-  }
-}
-
-impl Eq for s32 {
-  fn eq(self, other: s32) -> Bool {
-    ?primitive
-  }
-}
-
-impl Eq for u32 {
-  fn eq(self, other: u32) -> Bool {
-    ?primitive
-  }
-}
-
-impl Eq for s64 {
-  fn eq(self, other: s64) -> Bool {
-    ?primitive
-  }
-}
-
-impl Eq for u64 {
-  fn eq(self, other: u64) -> Bool {
     ?primitive
   }
 }

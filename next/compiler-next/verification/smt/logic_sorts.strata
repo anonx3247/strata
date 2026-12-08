@@ -13,6 +13,7 @@ use syntax.tree.{
   Named,
   Atom,
   Hole,
+  Refinement,
 }
 use backend.lower.index.{
   Index,
@@ -22,8 +23,8 @@ use backend.lower.index.{
   entry_of,
   key_text,
   core_key,
-  name_of,
   head_key,
+  integer_name,
 }
 use backend.lower.types.{unrefined, substituted, type_key, type_arguments}
 use backend.lower.layout.type_definition_parameters
@@ -108,12 +109,12 @@ pub fn find_logic_keys(_index: Index) -> LogicKeys {
   }
 }
 
-/// The machine integer type a key names, when it names one.
-pub fn machine_integer(index: Index, key: Key) -> IntegerKind? {
-  if key.module.package != "core" {
+/// The machine integer type a type is, when it is one: `Signed[n]` or `Unsigned[n]` with its width written, or `usize`; a refinement of one is not.
+pub fn machine_integer(index: Index, type_: Expression) -> IntegerKind? {
+  if type_.form is (Refinement { .. }) {
     return None
   }
-  integer_kind(name_of(index, key))
+  integer_kind(integer_name(index, type_)?)
 }
 
 /// The least and the greatest value of a machine integer type.
@@ -240,7 +241,11 @@ fn named_sort(
     return BooleanSort
   }
   if Some(key) == logic.keys.int
-    || machine_integer(index: logic.index, key) is Some(_) {
+    || machine_integer(index: logic.index, type_: whole) is Some(_)
+    || Some(key)
+      == core_key(index: logic.index, module: "numbers", name: "Signed")
+    || Some(key)
+      == core_key(index: logic.index, module: "numbers", name: "Unsigned") {
     return IntegerSort
   }
   if Some(key) == logic.keys.string {
