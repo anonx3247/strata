@@ -1,0 +1,13 @@
+0,0 Some(origin)
+3,4 None
+none
+true false true
+3 true true
+[Some("origin"), None]
+square 2x2
+no square
+square 5x5
+true true
+known 3,4
+unknown
+at 5,6
