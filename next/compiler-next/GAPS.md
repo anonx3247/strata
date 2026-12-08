@@ -45,7 +45,7 @@ Tasks (SPEC.md 9, 10.3 to 10.5) run through `next/runtime/tasks.c` and the lower
   The write barrier measured on 2026-12-04 (0.9% more instructions and 15% more code for the compiler; 15% fewer instructions for a program filling lists in arenas) is not needed: a sealed arena stores nothing outside.
 - **Frozen** (10.4): the form to build is `frozen (a, b, …) { body }` (#941), the checker refusing a frozen name that leaves the block; the runtime copy-out at the block's end stays only as a safety net until then.
 - **`Owned`** (10.7, to try): `send(move x)` of an `Owned` whose value is one block with memory of its own (64 words or more, holding no other value) moves the block with no copy; anything else is copied. The counting pass does not know `move`.
-- **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. `strata_descriptor_wait` (kqueue) has no caller in std yet, and there is no `getaddrinfo`.
+- **Helper threads** run `extern c blocking fn` calls, a file's read and write, a program run by `Process.run` and `read_line`. std's `net` waits on sockets through `strata_descriptor_wait` (kqueue) and calls `getaddrinfo` and `connect` as `extern c blocking fn`s. It is IPv4 only; a failed `connect` or `accept` gives no reason, since `errno` is not readable from Strata (`__error` is a name Strata refuses).
 - **Resources** other than a channel's ends are not closed when a task is stopped (std has none that stay open yet).
 - **Under a seed** an `OwnThread` task runs on the one carrier. `next test` sets no seed: `STRATA_SEED` does.
 - **A stall's place** (`--stalls`) is the routine running when the stall ended, not the calls when it was first seen, and has no spawn site.

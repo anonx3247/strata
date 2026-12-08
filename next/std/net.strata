@@ -1,0 +1,444 @@
+//! TCP connections and listeners, and name lookup (SPEC.md 13.1), over the C library. A read, a write or an accept waits through the carrier's poller, and a lookup or a connect runs on a helper thread (SPEC.md 9.13), so a task waiting on the network frees its carrier.
+
+use core.runtime.{
+  word_of,
+  owned_of,
+  int_of,
+  int_word,
+  runtime_allocate,
+  runtime_free,
+  runtime_load,
+  runtime_store,
+  runtime_load_byte,
+  runtime_store_byte,
+  runtime_copy_bytes,
+  runtime_text_new,
+  runtime_text_address,
+  runtime_text_length,
+  runtime_descriptor_wait,
+}
+use core.channel.Deadline
+use io.IoError
+
+/// An IPv4 address: its four bytes, the first the highest.
+pub type Address = { pub bytes: s64 where 0 <= it < 4294967296 }
+
+/// An open TCP connection.
+pub type Connection = { pub descriptor: s64 where it >= 0 }
+
+/// A socket listening for connections, and the port it listens on.
+pub type Listener = { pub descriptor: s64 where it >= 0, pub port: Int }
+
+/// TCP connections and listeners.
+pub contract Net: Capability {
+  /// The IPv4 addresses of a host name, or of an address written as text.
+  fn lookup(self, _host: String) -> []Address ! IoError
+  /// A connection to a port of a host.
+  fn connect(self, host: String, port: Int) -> Connection ! IoError
+  /// A listener on a port of a host's address; port 0 asks for any free port.
+  fn listen(self, host: String, port: Int) -> Listener ! IoError
+  /// The next connection a listener gets, waiting at most until a deadline.
+  fn accept(self, listener: Listener, until: Deadline?) -> Connection ! IoError
+  /// The next bytes a connection gets, at most `most`, waiting at most until a deadline: empty at the connection's end.
+  fn read(
+    self,
+    connection: Connection,
+    most: Int,
+    until: Deadline?,
+  ) -> String ! IoError
+  /// Sends a text whole, waiting at most until a deadline.
+  fn write(
+    self,
+    connection: Connection,
+    text: String,
+    until: Deadline?,
+  ) -> () ! IoError
+  /// Closes a connection.
+  fn close(self, _connection: Connection)
+  /// Closes a listener.
+  fn close_listener(self, _listener: Listener)
+}
+
+/// The network of the machine, which the runtime gives `main`.
+pub type SystemNet =
+  | TheSystemNet
+
+extern c blocking fn getaddrinfo(node, service, hints, result: s64) -> s32
+
+extern c fn freeaddrinfo(_list: s64) -> s64
+
+extern c fn socket(domain, kind, protocol: s64) -> s32
+
+extern c fn setsockopt(descriptor, level, name, value, length: s64) -> s32
+
+extern c blocking fn connect(descriptor, address, length: s64) -> s32
+
+extern c fn bind(descriptor, address, length: s64) -> s32
+
+extern c fn listen(descriptor, backlog: s64) -> s32
+
+extern c fn getsockname(descriptor, address, length: s64) -> s32
+
+extern c fn accept(descriptor, address, length: s64) -> s32
+
+extern c fn getsockopt(descriptor, level, name, value, length: s64) -> s32
+
+extern c fn recv(descriptor, buffer, length, flags: s64) -> s64
+
+extern c fn send(descriptor, buffer, length, flags: s64) -> s64
+
+extern c fn close(_descriptor: s64) -> s32
+
+extern c fn strerror(_code: s64) -> s64
+
+extern c fn strlen(_text: s64) -> s64
+
+/// Flags and options of the BSD socket interface, as macOS numbers them.
+let address_family_ipv4: s64 = 2
+
+let stream_socket: s64 = 1
+
+let socket_level: s64 = 65535
+
+let reuse_address: s64 = 4
+
+let no_sigpipe: s64 = 4130
+
+let socket_error: s64 = 4103
+
+let do_not_wait: s64 = 128
+
+/// The error a socket has pending, as an `IoError` saying what failed, or `None` when it has none.
+fn socket_failure(descriptor: s64, doing: String) -> IoError? {
+  value := runtime_allocate(1)
+  _ := runtime_store(address: value, offset: 0, value: 0)
+  length := runtime_allocate(1)
+  _ := runtime_store(address: length, offset: 0, value: 4)
+  _ := getsockopt(
+    descriptor,
+    level: socket_level,
+    name: socket_error,
+    value,
+    length,
+  )
+  code := runtime_load_byte(address: value, offset: 0)
+    + runtime_load_byte(address: value, offset: 1) * 256
+  _ := runtime_free(value)
+  _ := runtime_free(length)
+  if code == 0 {
+    None
+  } else {
+    IoError {
+      code: int_of(code),
+      message: f"{doing}: {text_at(strerror(code))}",
+    }
+  }
+}
+
+/// The text a C string at an address holds.
+fn text_at(_address: s64) -> String {
+  if _address == 0 {
+    return ""
+  }
+  length := strlen(_address)
+  made := runtime_text_new(length)
+  _ := runtime_copy_bytes(
+    to: runtime_text_address(made),
+    from: _address,
+    count: length,
+  )
+  owned_of(made)
+}
+
+/// A text as a C string in a raw block the caller frees.
+fn c_string(_text: String) -> s64 {
+  length := runtime_text_length(word_of(_text))
+  block := runtime_allocate(length / 8 + 1)
+  _ := runtime_copy_bytes(
+    to: block,
+    from: runtime_text_address(word_of(_text)),
+    count: length,
+  )
+  _ := runtime_store_byte(address: block, offset: length, value: 0)
+  block
+}
+
+/// A `sockaddr_in` for an address and a port, in a raw block of two words the caller frees.
+fn socket_address(address: Address, port: Int) -> s64 {
+  block := runtime_allocate(2)
+  _ := runtime_store(address: block, offset: 0, value: 0)
+  _ := runtime_store(address: block, offset: 1, value: 0)
+  number := int_word(port)
+  _ := runtime_store_byte(address: block, offset: 0, value: 16)
+  _ := runtime_store_byte(address: block, offset: 1, value: 2)
+  _ := runtime_store_byte(address: block, offset: 2, value: number / 256 % 256)
+  _ := runtime_store_byte(address: block, offset: 3, value: number % 256)
+  _ := runtime_store_byte(
+    address: block,
+    offset: 4,
+    value: address.bytes / 16777216 % 256,
+  )
+  _ := runtime_store_byte(
+    address: block,
+    offset: 5,
+    value: address.bytes / 65536 % 256,
+  )
+  _ := runtime_store_byte(
+    address: block,
+    offset: 6,
+    value: address.bytes / 256 % 256,
+  )
+  _ := runtime_store_byte(address: block, offset: 7, value: address.bytes % 256)
+  block
+}
+
+/// The deadline as the runtime's time, -1 for none.
+fn until_time(_until: Deadline?) -> s64 {
+  match _until {
+    Some(deadline) => deadline.at,
+    None => -1,
+  }
+}
+
+/// The error of a wait whose deadline passed.
+fn timed_out(_doing: String) -> IoError {
+  IoError { code: 60, message: f"{_doing}: the deadline passed" }
+}
+
+/// A new TCP socket that never raises SIGPIPE.
+fn new_socket() -> s64 ! IoError {
+  descriptor := s64(
+    socket(domain: address_family_ipv4, kind: stream_socket, protocol: 0),
+  )
+  if descriptor < 0 {
+    return IoError { code: 24, message: "socket: no socket could be made" }
+  }
+  one := runtime_allocate(1)
+  _ := runtime_store(address: one, offset: 0, value: 1)
+  _ := setsockopt(
+    descriptor,
+    level: socket_level,
+    name: no_sigpipe,
+    value: one,
+    length: 4,
+  )
+  _ := runtime_free(one)
+  descriptor
+}
+
+impl Net for SystemNet {
+  fn lookup(self, _host: String) -> []Address ! IoError {
+    hints := runtime_allocate(6)
+    mut at: s64 = 0
+    while at < 6 {
+      _ := runtime_store(address: hints, offset: at, value: 0)
+      at += 1
+    }
+    _ := runtime_store_byte(address: hints, offset: 4, value: 2)
+    _ := runtime_store_byte(address: hints, offset: 8, value: 1)
+    found := runtime_allocate(1)
+    _ := runtime_store(address: found, offset: 0, value: 0)
+    name := c_string(_host)
+    code := s64(getaddrinfo(node: name, service: 0, hints, result: found))
+    list := runtime_load(address: found, offset: 0)
+    _ := runtime_free(name)
+    _ := runtime_free(hints)
+    _ := runtime_free(found)
+    if code != 0 {
+      return IoError { code: int_of(code), message: f"no address for {_host}" }
+    }
+    mut addresses: []Address = []
+    mut entry := list
+    while entry != 0 {
+      socket_address := runtime_load(address: entry, offset: 4)
+      if socket_address != 0 {
+        mut bytes: s64 = 0
+        mut place: s64 = 4
+        while place < 8 {
+          bytes = bytes * 256
+            + runtime_load_byte(address: socket_address, offset: place)
+          place += 1
+        }
+        mut addresses.push(Address { bytes })
+      }
+      entry = runtime_load(address: entry, offset: 5)
+    }
+    if list != 0 {
+      _ := freeaddrinfo(list)
+    }
+    if addresses.len() == 0 {
+      return IoError { code: 8, message: f"no address for {_host}" }
+    }
+    addresses
+  }
+  fn connect(self, host: String, port: Int) -> Connection ! IoError {
+    addresses := self.lookup(host)!
+    descriptor := new_socket()!
+    target := socket_address(address: addresses[0], port)
+    code := s64(connect(descriptor, address: target, length: 16))
+    _ := runtime_free(target)
+    if code != 0 {
+      _ := close(descriptor)
+      return IoError {
+        code: 61,
+        message: f"could not connect to {host} port {port}",
+      }
+    }
+    Connection { descriptor }
+  }
+  fn listen(self, host: String, port: Int) -> Listener ! IoError {
+    addresses := self.lookup(host)!
+    descriptor := new_socket()!
+    one := runtime_allocate(1)
+    _ := runtime_store(address: one, offset: 0, value: 1)
+    _ := setsockopt(
+      descriptor,
+      level: socket_level,
+      name: reuse_address,
+      value: one,
+      length: 4,
+    )
+    _ := runtime_free(one)
+    place := socket_address(address: addresses[0], port)
+    if bind(descriptor, address: place, length: 16) != 0
+      || listen(descriptor, backlog: 128) != 0 {
+      failure := IoError {
+        code: 48,
+        message: f"could not listen on {host} port {port}",
+      }
+      _ := runtime_free(place)
+      _ := close(descriptor)
+      return failure
+    }
+    length := runtime_allocate(1)
+    _ := runtime_store(address: length, offset: 0, value: 16)
+    _ := getsockname(descriptor, address: place, length)
+    given := runtime_load_byte(address: place, offset: 2) * 256
+      + runtime_load_byte(address: place, offset: 3)
+    _ := runtime_free(length)
+    _ := runtime_free(place)
+    Listener { descriptor, port: int_of(given) }
+  }
+  fn accept(
+    self,
+    listener: Listener,
+    until: Deadline?,
+  ) -> Connection ! IoError {
+    if runtime_descriptor_wait(
+      descriptor: listener.descriptor,
+      writing: 0,
+      until: until_time(until),
+    )
+      == 0 {
+      return timed_out("accept")
+    }
+    descriptor := s64(
+      accept(descriptor: listener.descriptor, address: 0, length: 0),
+    )
+    if descriptor < 0 {
+      return IoError {
+        code: 53,
+        message: "accept: no connection could be taken",
+      }
+    }
+    one := runtime_allocate(1)
+    _ := runtime_store(address: one, offset: 0, value: 1)
+    _ := setsockopt(
+      descriptor,
+      level: socket_level,
+      name: no_sigpipe,
+      value: one,
+      length: 4,
+    )
+    _ := runtime_free(one)
+    Connection { descriptor }
+  }
+  fn read(
+    self,
+    connection: Connection,
+    most: Int,
+    until: Deadline?,
+  ) -> String ! IoError {
+    room := if int_word(most) > 0 {
+      int_word(most)
+    } else {
+      1
+    }
+    buffer := runtime_allocate(room / 8 + 1)
+    mut count: s64 = -1
+    while count < 0 {
+      if runtime_descriptor_wait(
+        descriptor: connection.descriptor,
+        writing: 0,
+        until: until_time(until),
+      )
+        == 0 {
+        _ := runtime_free(buffer)
+        return timed_out("read")
+      }
+      count = recv(
+        descriptor: connection.descriptor,
+        buffer,
+        length: room,
+        flags: do_not_wait,
+      )
+      if count < 0 {
+        match socket_failure(descriptor: connection.descriptor, doing: "read") {
+          Some(failure) => {
+            _ := runtime_free(buffer)
+            return failure
+          },
+          None => {},
+        }
+      }
+    }
+    made := runtime_text_new(count)
+    _ := runtime_copy_bytes(to: runtime_text_address(made), from: buffer, count)
+    _ := runtime_free(buffer)
+    text_: String = owned_of(made)
+    text_
+  }
+  fn write(
+    self,
+    connection: Connection,
+    text: String,
+    until: Deadline?,
+  ) -> () ! IoError {
+    length := runtime_text_length(word_of(text))
+    mut sent: s64 = 0
+    while sent < length {
+      count := send(
+        descriptor: connection.descriptor,
+        buffer: runtime_text_address(word_of(text)) + sent,
+        length: length - sent,
+        flags: do_not_wait,
+      )
+      if count >= 0 {
+        sent += count
+      } else {
+        match socket_failure(
+          descriptor: connection.descriptor,
+          doing: "write",
+        ) {
+          Some(failure) => return failure,
+          None => {},
+        }
+        if runtime_descriptor_wait(
+          descriptor: connection.descriptor,
+          writing: 1,
+          until: until_time(until),
+        )
+          == 0 {
+          return timed_out("write")
+        }
+      }
+    }
+    ()
+  }
+  fn close(self, _connection: Connection) {
+    _ := close(_connection.descriptor)
+  }
+  fn close_listener(self, _listener: Listener) {
+    _ := close(_listener.descriptor)
+  }
+}
