@@ -27,6 +27,6 @@ pub fn grown(mut xs: []Int)
 }
 
 fn main() {
-  mut xs := [larger(a: 1, b: 2), counted(text: "ab"), clamped(n: 3)]
+  mut xs := [larger(a: 1, b: 2), counted(text: "ab").to_int(), clamped(n: 3)]
   grown(mut xs)
 }

@@ -44,7 +44,7 @@ fn main(cap console: Console) {
     }
     length := arena (names, rounds) {
       label := f"{names[0]} {names[1]} {rounds}"
-      label.byte_len()
+      label.byte_len().to_int()
     }
     mut lengths.push(length)
   }
