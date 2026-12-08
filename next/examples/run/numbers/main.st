@@ -31,4 +31,5 @@ fn main(cap console: Console) {
   word: u32 = 0x80000001
   negative: s8 = -127
   console.print(f"{word.rotate_left(1)} {word.rotate_right(1)} {negative.rotate_left(1)} {most.rotate_left(13)} {byte.rotate_left(4)} {byte.rotate_right(12)}")
+  console.print(f"{min("pear", "apple")} {max("pear", "apple")} {min(3, -big)} {max(byte, 7)}")
 }
