@@ -43,6 +43,7 @@ use syntax.tree.{
   Refinement,
   TypeApplication,
   Hole,
+  AnyValue,
   LiteralNumber,
   Small,
   Large,
@@ -213,6 +214,7 @@ use elaborate.world.{
   TypeRefined,
   TypeGeneric,
   TypeValue,
+  TypeAnyValue,
   TypeVariable,
   RecordField,
   FunctionParameter,
@@ -248,6 +250,7 @@ use elaborate.world.{
   structural_id,
   no_key,
 }
+use elaborate.value_arguments.{allows, is_value_type}
 use elaborate.builtin_keys.{
   OperatorMethod,
   IntegerType,
@@ -517,6 +520,7 @@ fn default_literals(mut state: State, declared: Type) {
     },
     TypeRefined { base, .. } => default_literals(mut state, declared: base),
     TypeValue { .. } => (),
+    TypeAnyValue => (),
     TypeGeneric { .. } => (),
     TypeVariable { index } => if state.solver.integer.get(index) or false {
       right := named(state.core.int)
@@ -1109,6 +1113,7 @@ pub fn close_unknowns(mut state: State, declared: Type) {
     },
     TypeRefined { base, .. } => close_unknowns(mut state, declared: base),
     TypeValue { .. } => (),
+    TypeAnyValue => (),
     TypeGeneric { .. } => (),
     TypeVariable { index } => {
       right := never(state)
@@ -1801,10 +1806,18 @@ fn named_type(
       type_: TypeNamed { key: entry.key, arguments: [] },
     }
   }
+  parameter_types := match state.world.types.get(entry.key) {
+    Some(info) => info.parameter_types,
+    None => [],
+  }
   mut nodes: []Expression = []
   mut arguments: []Type = []
   for item in items {
-    typed := type_node(mut state, written: item)
+    typed := value_argument(
+      mut state,
+      written: item,
+      parameter_type: parameter_types.get(nodes.len()),
+    )
     mut nodes.push(typed.expression)
     mut arguments.push(typed.type_)
   }
@@ -1859,6 +1872,64 @@ fn named_type(
   }
 }
 
+/// A type argument, or a value argument checked against its value parameter's type `parameter_type` when that is known: `_` for every value the type allows (SPEC.md 6.7).
+fn value_argument(
+  mut state: State,
+  written: WrittenExpression,
+  parameter_type: Type?,
+) -> Typed {
+  position := written.position
+  wildcard := match written.form {
+    WrittenName { name } => name == "_",
+    _ => false,
+  }
+  value_parameter := match parameter_type {
+    Some(declared) => is_value_type(core: state.core, declared),
+    None => false,
+  }
+  if wildcard {
+    if parameter_type is Some(_) && !value_parameter {
+      return refuse(
+        mut state,
+        position,
+        message: "`_` stands for a value argument, never for a type",
+      )
+    }
+    literal_type := TypeNamed { key: state.core.int, arguments: [] }
+    return Typed {
+      expression: make(
+        mut state,
+        position,
+        declared: literal_type,
+        form: AnyValue,
+      ),
+      type_: TypeAnyValue,
+    }
+  }
+  typed := type_node(mut state, written)
+  match (typed.type_, parameter_type) {
+    (TypeValue { value }, Some(declared)) => if !value_parameter {
+      report(
+        mut state,
+        position,
+        message: f"`{value}` is a value, and a type is expected here",
+      )
+    } else if !allows(world: state.world, core: state.core, declared, value) {
+      message := f"`{value}` is not a value of the parameter's type `{show(state, declared)}`"
+      report(mut state, position, message)
+    },
+    (TypeValue { .. }, None) => (),
+    (TypeGeneric { .. }, _) => (),
+    (TypeVariable { .. }, _) => (),
+    (_, Some(declared)) => if value_parameter {
+      message := f"a value of type `{show(state, declared)}` is expected here"
+      report(mut state, position, message)
+    },
+    _ => (),
+  }
+  typed
+}
+
 /// Why a contract can't be used as a type: one of its methods has type
 /// parameters of its own, or mentions `Self` other than as its receiver
 /// (SPEC.md 6.6). None when it can.
@@ -1904,6 +1975,7 @@ fn mentions_self(_declared: Type) -> Bool {
       || mentions_self(result),
     TypeRefined { base, .. } => mentions_self(base),
     TypeValue { .. } => false,
+    TypeAnyValue => false,
     TypeGeneric { index } => index == 0,
     TypeVariable { .. } => false,
   }
@@ -2062,7 +2134,11 @@ fn infer_form(
           None => refuse(
             mut state,
             position,
-            message: f"no `{name}` is in scope",
+            message: if name == "_" {
+              "`_` stands for a value only in a pipe step, or for a value argument in a type (`Signed[_]`)"
+            } else {
+              f"no `{name}` is in scope"
+            },
           ),
         },
       }
@@ -6137,6 +6213,10 @@ fn synthesized(
         form: Integer { value: Small(value) },
       )
     },
+    TypeAnyValue => {
+      literal_type := TypeNamed { key: state.core.int, arguments: [] }
+      make(mut state, position, declared: literal_type, form: AnyValue)
+    },
     TypeGeneric { index } => {
       if state.self_generic && index == 0 {
         return make(mut state, position, declared: kind, form: SelfType)
@@ -8504,6 +8584,7 @@ fn holds_key(state: State, declared: Type, key: Key, mut seen: []Key) -> Bool {
     TypeFunction { .. } => false,
     TypeRefined { base, .. } => holds_key(state, declared: base, key, mut seen),
     TypeValue { .. } => false,
+    TypeAnyValue => false,
     TypeGeneric { .. } => false,
     TypeVariable { .. } => false,
   }

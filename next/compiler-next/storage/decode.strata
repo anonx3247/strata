@@ -50,6 +50,7 @@ use syntax.tree.{
   It,
   Move,
   SelfValue,
+  AnyValue,
   Mock,
   Old,
   Comptime,
@@ -961,7 +962,7 @@ fn read_node(mut _reader: Reader) -> Bool ! DecodeError {
   if tag <= 8 {
     definition := read_definition(reader: mut _reader, tag)!
     mut _reader.stack.push(DefinitionNode(definition))
-  } else if tag >= 16 && tag <= 63 {
+  } else if tag >= 16 && tag <= 63 || tag == 79 {
     flags := if tag == 25 || tag == 32 || tag == 43 || tag == 59 {
       take_flags(reader: mut _reader, bits_: 1)!
     } else if tag == 53 {
@@ -1766,6 +1767,9 @@ fn read_expression(
   if tag == 63 {
     value := pop_expression(mut reader)!
     return Move { value }
+  }
+  if tag == 79 {
+    return AnyValue
   }
   refused(reader, message: "a node has an unknown tag")
 }

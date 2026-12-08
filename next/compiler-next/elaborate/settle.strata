@@ -28,6 +28,7 @@ use elaborate.world.{
   TypeRefined,
   TypeGeneric,
   TypeValue,
+  TypeAnyValue,
   TypeVariable,
   RecordField,
   FunctionParameter,
@@ -217,6 +218,7 @@ pub fn settle_type(context: SettleContext, declared: Type) -> Type {
       source: settle_expression(context, expression: source),
     },
     TypeValue { value } => TypeValue { value },
+    TypeAnyValue => TypeAnyValue,
     TypeGeneric { index } => TypeGeneric { index },
     TypeVariable { index } => TypeVariable { index },
   }

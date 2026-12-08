@@ -50,6 +50,7 @@ use syntax.tree.{
   It,
   Move,
   SelfValue,
+  AnyValue,
   Mock,
   Old,
   Comptime,
@@ -660,6 +661,7 @@ fn write_expression(mut writer: Writer, expression: Expression) {
     It => put_head(mut writer, tag, typed),
     Move { .. } => put_head(mut writer, tag, typed),
     SelfValue => put_head(mut writer, tag, typed),
+    AnyValue => put_head(mut writer, tag, typed),
   }
 }
 
@@ -714,6 +716,7 @@ pub fn expression_tag(_form: ExpressionForm) -> usize {
     It => 61,
     SelfValue => 62,
     Move { .. } => 63,
+    AnyValue => 79,
   }
 }
 

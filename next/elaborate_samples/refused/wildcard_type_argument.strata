@@ -1,0 +1,4 @@
+// expect: `_` stands for a value argument, never for a type
+type Box[T] = { item: T }
+
+type Boxes = Box[_] | Int

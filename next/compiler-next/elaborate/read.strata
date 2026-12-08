@@ -32,6 +32,7 @@ use syntax.tree.{
   Refinement,
   TypeApplication,
   Hole,
+  AnyValue,
   Parameter,
   Field,
   TypeParameter,
@@ -48,6 +49,7 @@ use elaborate.world.{
   TypeRefined,
   TypeGeneric,
   TypeValue,
+  TypeAnyValue,
   RecordField,
   FunctionParameter,
   Entry,
@@ -321,8 +323,12 @@ fn read_definition(
         },
       }
       mut variances: []tree.Variance = []
+      mut parameter_types: []Type = []
       for parameter in type_parameters {
         mut variances.push(parameter.variance)
+        mut parameter_types.push(
+          stored_type(context: base, expression: parameter.type_)!,
+        )
       }
       mut world.types.insert(
         key,
@@ -338,6 +344,7 @@ fn read_definition(
               binders: all_binders.slice(from: 0, to: generics.to_int()),
             },
           )!,
+          parameter_types,
           distinct_: is_distinct,
           shape,
         },
@@ -657,6 +664,7 @@ fn stored_type(context: ReadContext, expression: Expression) -> Type ! String {
       }
       "a type that names a local which is no type parameter"
     },
+    AnyValue => TypeAnyValue,
     Integer { value } => match value {
       Small(number) => TypeValue { value: number },
       Large(_) => "a value argument too large for any value parameter",

@@ -3,6 +3,7 @@
 use syntax.sugar.{IntegerSpelling, integer_spelled}
 use syntax.tree.{
   Integer,
+  AnyValue,
   Small,
   Module,
   ModulePath,
@@ -58,6 +59,7 @@ use elaborate.world.{
   TypeRefined,
   TypeGeneric,
   TypeValue,
+  TypeAnyValue,
   TypeVariable,
 }
 use elaborate.read.{read_names, read_module}
@@ -855,6 +857,7 @@ pub fn closed_type(_written: Expression) -> Type? {
       TypeRefined { base: inner, source: _written }
     },
     Integer { value: Small(number) } => TypeValue { value: number },
+    AnyValue => TypeAnyValue,
     _ => None,
   }
 }
@@ -904,6 +907,7 @@ pub fn is_closed(_declared: Type) -> Bool {
       is_closed(result)
     },
     TypeValue { .. } => true,
+    TypeAnyValue => true,
     TypeGeneric { .. } => false,
     TypeVariable { .. } => false,
   }
