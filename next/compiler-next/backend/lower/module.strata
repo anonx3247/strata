@@ -1005,31 +1005,6 @@ fn int_constant(mut f: Frame, value: Int) -> ValueIndex {
   constant(b: mut f.builder, value: value * 2 + 1)
 }
 
-/// The number of items of a list, as the word of a small `Int`: `length` is core's `List.len`, which gives a `usize`.
-fn list_count(mut f: Frame, length: String, list: ValueIndex) -> ValueIndex {
-  count := word(
-    b: mut f.builder,
-    operation: CallNamed { function: length, arguments: [list] },
-  )
-  doubled := word(
-    b: mut f.builder,
-    operation: WordArithmetic {
-      operator: WrappingAdd,
-      left: count,
-      right: count,
-    },
-  )
-  one := constant(b: mut f.builder, value: 1)
-  word(
-    b: mut f.builder,
-    operation: WordArithmetic {
-      operator: WrappingAdd,
-      left: doubled,
-      right: one,
-    },
-  )
-}
-
 /// A value kept in a new slot, for use after the open block has changed.
 fn kept(mut f: Frame, value: ValueIndex) -> SlotIndex {
   slot := new_slot(mut f.builder)
@@ -1385,9 +1360,12 @@ fn lower_hash_instance(
       name: "List.item",
       arguments: element,
     )
-    count := list_count(mut f, length, list: 0)
+    count := word(
+      b: mut f.builder,
+      operation: CallNamed { function: length, arguments: [0] },
+    )
     limit := kept(mut f, value: count)
-    zero := int_constant(mut f, value: 0)
+    zero := constant(b: mut f.builder, value: 0)
     counter := kept(mut f, value: zero)
     head := new_block(mut f.builder)
     inside := new_block(mut f.builder)
@@ -1398,7 +1376,7 @@ fn lower_hash_instance(
     more := emit(
       b: mut f.builder,
       gives: Bit,
-      operation: Compare { comparison: LessSigned, left: now, right: bound },
+      operation: Compare { comparison: LessUnsigned, left: now, right: bound },
     )
     end_block(
       b: mut f.builder,
@@ -1422,7 +1400,7 @@ fn lower_hash_instance(
     )
     effect(b: mut f.builder, operation: WriteSlot { slot: total, value: mixed })
     again := read_slot(mut f, slot: counter)
-    one := constant(b: mut f.builder, value: 2)
+    one := constant(b: mut f.builder, value: 1)
     next := word(
       b: mut f.builder,
       operation: WordArithmetic {
@@ -6248,14 +6226,17 @@ fn lower_pattern(
         arguments: element,
       )
       subject := read_slot(mut f, slot)
-      count := list_count(mut f, length, list: subject)
-      wanted := int_constant(mut f, value: elements.len().to_int())
+      count := word(
+        b: mut f.builder,
+        operation: CallNamed { function: length, arguments: [subject] },
+      )
+      wanted := constant(b: mut f.builder, value: elements.len().to_int())
       fits := if rest is Some {
         emit(
           b: mut f.builder,
           gives: Bit,
           operation: Compare {
-            comparison: LessOrEqualSigned,
+            comparison: LessOrEqualUnsigned,
             left: wanted,
             right: count,
           },
@@ -6271,7 +6252,7 @@ fn lower_pattern(
       mut position := 0
       for inner in elements {
         whole := read_slot(mut f, slot)
-        at := int_constant(mut f, value: position)
+        at := constant(b: mut f.builder, value: position)
         lent_item := word(
           b: mut f.builder,
           operation: CallNamed { function: item, arguments: [whole, at] },
@@ -6290,8 +6271,11 @@ fn lower_pattern(
             arguments: element,
           )
           whole := read_slot(mut f, slot)
-          from := int_constant(mut f, value: elements.len().to_int())
-          to := list_count(mut f, length, list: whole)
+          from := constant(b: mut f.builder, value: elements.len().to_int())
+          to := word(
+            b: mut f.builder,
+            operation: CallNamed { function: length, arguments: [whole] },
+          )
           held := word(
             b: mut f.builder,
             operation: CallNamed {
@@ -6807,13 +6791,16 @@ fn lower_for(
       name: "List.item",
       arguments: element,
     )
-    step = 2
-    zero := int_constant(mut f, value: 0)
+    step = 1
+    zero := constant(b: mut f.builder, value: 0)
     effect(
       b: mut f.builder,
       operation: WriteSlot { slot: counter, value: zero },
     )
-    count := list_count(mut f, length, list: items)
+    count := word(
+      b: mut f.builder,
+      operation: CallNamed { function: length, arguments: [items] },
+    )
     effect(b: mut f.builder, operation: WriteSlot { slot: limit, value: count })
   } else if same_key(
     left: head_of,
@@ -6878,7 +6865,15 @@ fn lower_for(
   more := emit(
     b: mut f.builder,
     gives: Bit,
-    operation: Compare { comparison: LessSigned, left: now, right: bound },
+    operation: Compare {
+      comparison: if list {
+        LessUnsigned
+      } else {
+        LessSigned
+      },
+      left: now,
+      right: bound,
+    },
   )
   end_block(
     b: mut f.builder,
@@ -9423,17 +9418,23 @@ fn lower_order_instance(
       name: "List.item",
       arguments: element,
     )
-    count := list_count(mut f, length, list: 0)
-    other_count := list_count(mut f, length, list: 1)
+    count := word(
+      b: mut f.builder,
+      operation: CallNamed { function: length, arguments: [0] },
+    )
+    other_count := word(
+      b: mut f.builder,
+      operation: CallNamed { function: length, arguments: [1] },
+    )
     limit := kept(mut f, value: count)
     lengths := foreign_call(
       mut l,
       mut f,
-      symbol: "strata_int_order",
+      symbol: "strata_word_order",
       arguments: [count, other_count],
     )
     unless_same_order(mut f, order: lengths)
-    zero := int_constant(mut f, value: 0)
+    zero := constant(b: mut f.builder, value: 0)
     counter := kept(mut f, value: zero)
     head := new_block(mut f.builder)
     inside := new_block(mut f.builder)
@@ -9444,7 +9445,7 @@ fn lower_order_instance(
     more := emit(
       b: mut f.builder,
       gives: Bit,
-      operation: Compare { comparison: LessSigned, left: now, right: bound },
+      operation: Compare { comparison: LessUnsigned, left: now, right: bound },
     )
     end_block(
       b: mut f.builder,
@@ -9466,7 +9467,7 @@ fn lower_order_instance(
     order := order_value(mut l, mut f, given: item_type, left, right)
     unless_same_order(mut f, order)
     again := read_slot(mut f, slot: counter)
-    one := constant(b: mut f.builder, value: 2)
+    one := constant(b: mut f.builder, value: 1)
     next := word(
       b: mut f.builder,
       operation: WordArithmetic {

@@ -207,9 +207,9 @@ impl[T] Finite for []T {
 
 impl[T] []T {
   /// The item at an index inside the list.
-  pub fn item(self, _index: Int where 0 <= it) -> T
-    requires _index < self.len().to_int() {
-    index_ := int_word(_index)
+  pub fn item(self, _index: usize) -> T
+    requires _index < self.len() {
+    index_: s64 = word_of(_index)
     runtime_load(address: word_of(self.buffer), offset: index_ + header_words)
       |> value_of
       |> lent
@@ -482,20 +482,20 @@ impl[T] []T {
   }
   /// The first `count` items, or all of them when there are fewer.
   pub fn take[I: Integer](self, _count: I) -> []T {
-    self.slice(from: 0, to: _count.to_int())
+    self.slice(from: 0, to: index_within(_count.to_int()))
   }
   /// The items after the first `count`.
   pub fn drop[I: Integer](self, _count: I) -> []T {
-    self.slice(from: _count.to_int(), to: self.len().to_int())
+    self.slice(from: index_within(_count.to_int()), to: self.len())
   }
   /// The items from `from` up to `to`, both kept inside the list.
-  pub fn slice(self, from, to: Int) -> []T {
-    mut from_ := int_word(from)
-    mut to_ := int_word(to)
+  pub fn slice(self, from, to: usize) -> []T {
+    mut from_: s64 = word_of(from)
+    mut to_: s64 = word_of(to)
     if from_ < 0 {
       from_ = 0
     }
-    if to_ > self.length {
+    if to_ < 0 || to_ > self.length {
       to_ = self.length
     }
     mut made: []T = empty_list()
@@ -550,12 +550,15 @@ impl[T] []T {
 
 impl[I: Integer, T] Index[Range[I], []T] for []T {
   fn at(self, key: Range[I]) -> []T {
-    self.slice(from: key.start.to_int(), to: key.end.to_int())
+    self.slice(
+      from: index_within(key.start.to_int()),
+      to: index_within(key.end.to_int()),
+    )
   }
   fn set(mut self, key: Range[I], value: []T) {
-    self = self.slice(from: 0, to: key.start.to_int())
+    self = self.slice(from: 0, to: index_within(key.start.to_int()))
       + value
-      + self.slice(from: key.end.to_int(), to: self.len().to_int())
+      + self.slice(from: index_within(key.end.to_int()), to: self.len())
   }
 }
 
@@ -716,7 +719,7 @@ impl[T] Eq for []T {
     }
     mut at: usize = 0
     for item in self {
-      if !same_value(left: item, right: other.item(at.to_int())) {
+      if !same_value(left: item, right: other.item(at)) {
         return false
       }
       at += 1
@@ -735,8 +738,8 @@ impl[K, V] Eq for Dict[K, V] {
       match other.place(key) {
         Some(place) => {
           if !same_value(
-            left: self.held_values.item(at.to_int()),
-            right: other.held_values.item(place.to_int()),
+            left: self.held_values.item(at),
+            right: other.held_values.item(place),
           ) {
             return false
           }
@@ -793,13 +796,26 @@ impl[I: Integer + Ord] Range[I] {
   }
 }
 
+/// An index from an `Int`: 0 for a negative one, the largest signed word for a larger one.
+fn index_within(_value: Int) -> usize
+  ensures _value < 0 || _value > 9223372036854775807 || it.to_int() == _value
+  ensures _value >= 0 || it == 0 {
+  if _value < 0 {
+    0
+  } else if _value > 9223372036854775807 {
+    9223372036854775807
+  } else {
+    value_of(int_word(_value))
+  }
+}
+
 /// The words a list's buffer holds before its items: the count, then the room.
 let header_words: s64 = 2
 
 impl[I: Integer, T] Index[I, T] for []T {
   fn at(self, key: I where 0 <= it.to_int()) -> T
     requires key.to_int() < self.len().to_int() {
-    lent(self.item(key.to_int()))
+    lent(self.item(index_within(key.to_int())))
   }
   fn set(mut self, key: I where 0 <= it.to_int(), value: T)
     requires key.to_int() < self.len().to_int() {

@@ -335,7 +335,7 @@ fn read_definition(
           bounds: bounds_of(
             ReadContext {
               ...base,
-              binders: all_binders.slice(from: 0, to: generics.to_int()),
+              binders: all_binders.slice(from: 0, to: generics),
             },
           )!,
           distinct_: is_distinct,
@@ -347,7 +347,7 @@ fn read_definition(
       generics := type_parameters.len()
       context := ReadContext {
         ...base,
-        binders: all_binders.slice(from: 0, to: generics.to_int()),
+        binders: all_binders.slice(from: 0, to: generics),
         self_type: TypeGeneric { index: 0 },
       }
       mut defaults: []Type? = []
@@ -397,11 +397,8 @@ fn read_definition(
         match function_info(
           context: ReadContext {
             ...context,
-            binders: all_binders.slice(from: 0, to: generics.to_int())
-              + all_binders.slice(
-                from: start.to_int(),
-                to: (start + own).to_int(),
-              ),
+            binders: all_binders.slice(from: 0, to: generics)
+              + all_binders.slice(from: start, to: start + own),
           },
           definition: stated,
           home: FreeFunction,
@@ -442,7 +439,7 @@ fn read_definition(
       generics := type_parameters.len()
       outer := ReadContext {
         ...base,
-        binders: all_binders.slice(from: 0, to: generics.to_int()),
+        binders: all_binders.slice(from: 0, to: generics),
       }
       target_type := stored_type(context: outer, expression: target)!
       context := ReadContext { ...outer, self_type: target_type }
@@ -821,8 +818,8 @@ fn read_methods(
   mut read: []MethodName = []
   for method in methods {
     own := type_parameter_count(method)
-    binders := all_binders.slice(from: 0, to: outer.to_int())
-      + all_binders.slice(from: cursor.to_int(), to: (cursor + own).to_int())
+    binders := all_binders.slice(from: 0, to: outer)
+      + all_binders.slice(from: cursor, to: cursor + own)
     cursor += own
     match function_info(
       context: ReadContext { ...context, binders },
