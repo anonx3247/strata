@@ -131,6 +131,7 @@ use elaborate.state.{
 use elaborate.infer.{
   Typed,
   hold_replies,
+  hold_parameters,
   type_node,
   check,
   infer,
@@ -2363,6 +2364,7 @@ pub fn bodies(mut state: State, declared: Declared) -> Definition {
     state.locals = job.locals
     state.linear = []
     hold_replies(mut state, locals_before: 0)
+    hold_parameters(mut state)
     state.result = Some(job.result)
     state.lambda_depth = 0
     state.loops = 0

@@ -1,0 +1,12 @@
+// expect: `tx` is used after its `close`
+fn f() -> Int {
+  (tx, rx) := channel()
+  scope {
+    spawn {
+      tx.close()
+      _ := tx.send(1)
+    }
+    ()
+  }
+  rx.recv() or 0
+}

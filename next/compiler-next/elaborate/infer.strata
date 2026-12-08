@@ -8456,7 +8456,15 @@ fn task_body(mut state: State, task: WrittenExpression) -> Typed {
   saved_task := state.current_task
   state.task_serial += 1
   state.current_task = state.task_serial
+  hold_task_copies(mut state)
   given := infer(mut state, written: task, expected: None)
+  mut outside: []Linear = []
+  for entry in state.linear {
+    if entry.copy_in != state.current_task {
+      mut outside.push(entry)
+    }
+  }
+  state.linear = outside
   state.current_task = saved_task
   typed := if unify(mut state, left: returned, right: given.type_) {
     given
@@ -9198,10 +9206,13 @@ fn used_linear(mut state: State, position: Int, binding: LocalBinding) {
   mut changed: []Linear = []
   mut problem: String? = None
   for entry in state.linear {
-    if entry.binder == binding.binder {
+    if entry.binder == binding.binder
+      && (entry.copy_in <= 0 || entry.copy_in == state.current_task) {
       match entry.gone {
         Some(_) => {
-          problem = if entry.duty {
+          problem = if entry.copy_in != 0 {
+            Some(f"`{entry.name}` is used after its `close`")
+          } else if entry.duty {
             Some(
               f"`{entry.name}` is used after it was closed or given to a task",
             )
@@ -9239,11 +9250,67 @@ fn used_linear(mut state: State, position: Int, binding: LocalBinding) {
   }
 }
 
+/// Marks the task at hand's copy of a captured variable as closed at a place.
+fn close_copy(mut state: State, binder, position: Int) {
+  mut changed: []Linear = []
+  for entry in state.linear {
+    if entry.binder == binder
+      && entry.copy_in == state.current_task
+      && entry.gone is None {
+      mut changed.push(Linear { ...entry, gone: position })
+    } else {
+      mut changed.push(entry)
+    }
+  }
+  state.linear = changed
+}
+
+/// Starts following, in a task's body, its copy of each captured variable with a duty: used after its `close` is refused.
+fn hold_task_copies(mut state: State) {
+  mut copies: []Linear = []
+  for entry in state.linear {
+    if entry.duty && entry.copy_in == 0 {
+      mut copies.push(
+        Linear {
+          ...entry,
+          duty: false,
+          gone: None,
+          loops: 0,
+          given: false,
+          copy_in: state.current_task,
+        },
+      )
+    }
+  }
+  state.linear += copies
+}
+
+/// Starts following the parameters with a duty a body was given: borrowed, used after its `close` is refused.
+pub fn hold_parameters(mut state: State) {
+  mut place := 0
+  for binding in state.locals {
+    if has_duty(state, declared: binding.type_) {
+      mut state.linear.push(
+        Linear {
+          binder: binding.binder,
+          name: binding.name,
+          duty: false,
+          gone: None,
+          loops: state.loops,
+          local: place,
+          copy_in: -1,
+        },
+      )
+    }
+    place += 1
+  }
+}
+
 /// Marks a followed variable as given up at a place.
 fn give_up(mut state: State, binder, position: Int) {
   mut changed: []Linear = []
   for entry in state.linear {
-    if entry.binder == binder && entry.gone is None {
+    if entry.binder == binder && entry.gone is None && entry.copy_in <= 0 {
       mut changed.push(Linear { ...entry, gone: position })
     } else {
       mut changed.push(entry)
@@ -9315,7 +9382,9 @@ fn after_call(
   if closes {
     match values.get(0) {
       Some(first) => match first.value.form {
-        Local { binder } => if !is_task_copy(state, binder) {
+        Local { binder } => if is_task_copy(state, binder) {
+          close_copy(mut state, binder, position)
+        } else {
           give_up(mut state, binder, position)
         },
         _ => (),

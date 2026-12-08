@@ -1,0 +1,5 @@
+// expect: `out` is used after its `close`
+fn worker(out: Sender[Int]) {
+  out.close()
+  _ := out.send(1)
+}

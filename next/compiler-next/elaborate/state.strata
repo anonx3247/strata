@@ -100,6 +100,7 @@ pub type Linear = {
   pub local: Int,
   pub given: Bool = false, // its last use was a task's capture, outside any loop of this block: the task has it
   pub answered: Bool = false, // a `Reply`, given up by its `send`
+  pub copy_in: Int = 0, // 0: the variable itself; a task's number: that task's copy of a captured variable; -1: a parameter, borrowed. A copy is given up by its `close` alone (SPEC.md 9.3).
 }
 
 /// The names a module sees (SPEC.md 5.3): its own, its imports', and core's.
