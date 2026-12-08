@@ -125,7 +125,8 @@ fn area(s: Shape) -> f64 {
 <pre class="strata">type Event =
   | Click { x, y: s32 }
   | Key { code: u32 }
-  | Resize { width, height: u32 } with { at: Time }
+  | Resize { width, height: u32 }
+  with { at: Time }
 
 fn when(event: Event) -&gt; Time {
   event.at
