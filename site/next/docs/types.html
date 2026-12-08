@@ -83,7 +83,9 @@ fn norm(x, y: f64) -> f64 {
 }
 
 norm(...p) // spreads out to norm(x: p.x, y: p.y)</pre>
-<p>But both of the above functions would fail however as <code>Point</code>'s <code>x</code> variable is private.</p>
+<p>Outside the module, given a <code>Point</code> value, the call</p>
+<pre class="strata">p.x</pre>
+<p>would fail however, as the value is private. <code>p.y</code> would work as it remains public.</p>
 <p>This means it can only be read within a method on a contract, but it cannot be read
 directly like <code>p.x</code>.</p>
 
