@@ -1094,7 +1094,6 @@ pub fn command(
             ],
             dependencies: around.packages,
             seed,
-            removing_text: false,
             cap disk,
             cap process,
           ) {

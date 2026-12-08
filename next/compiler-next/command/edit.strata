@@ -25,7 +25,7 @@ use storage.store.{
 use command.line.{Options, load_around, mistaken, report_problems}
 use package.current.load_current
 use command.edit_module.edit_module
-use package.planning.{Change, Planned, plan, dotted, is_changed}
+use package.planning.{Change, Planned, plan, dotted}
 
 /// Edits the package in `folder`: plans the changes in memory, then writes
 /// every module file of the plan, all of them or none. A plan that does
@@ -38,43 +38,24 @@ pub fn edit(
   seed: String,
   cap disk: Files,
 ) -> Planned ! []Report {
-  edit_once(
-    folder,
-    name,
-    changes,
-    dependencies,
-    seed,
-    removing_text: false,
-    cap disk,
-  )
+  edit_once(folder, name, changes, dependencies, seed, cap disk)
 }
 
 /// `edit` under the package's lock (SPEC.md 14.3): one runs at a time in a
-/// package, so what one reads is what its plan changes. With
-/// `removing_text`, the same write removes the text file of each module
-/// changed: a module still text becomes its module file alone.
+/// package, so what one reads is what its plan changes.
 pub fn edit_under_lock(
   folder: String,
   name: String?,
   changes: []Change,
   dependencies: []Package,
   seed: String,
-  removing_text: Bool,
   cap disk: Files,
   cap process: Process,
 ) -> Planned ! []Report {
   lock := lock_package(folder, cap disk, cap process) except problem {
     return Err([Unplaced { message: problem }])
   }
-  done := edit_once(
-    folder,
-    name,
-    changes,
-    dependencies,
-    seed,
-    removing_text,
-    cap disk,
-  )
+  done := edit_once(folder, name, changes, dependencies, seed, cap disk)
   unlock_package(lock, cap disk, cap process)
   done
 }
@@ -88,10 +69,9 @@ fn edit_once(
   changes: []Change,
   dependencies: []Package,
   seed: String,
-  removing_text: Bool,
   cap disk: Files,
 ) -> Planned ! []Report {
-  if changes.len() == 1 && !removing_text {
+  if changes.len() == 1 {
     match changes.get(0) {
       Some(change) => match edit_module(
         folder,
@@ -119,16 +99,7 @@ fn edit_once(
       },
     )
   }
-  mut removed: []String = []
-  if removing_text {
-    for source in files.texts {
-      if source.file.ends_with(".st")
-        && is_changed(changes, path: source.path) {
-        mut removed.push(source.file)
-      }
-    }
-  }
-  write_texts(folder, texts, removed, cap disk) except problem {
+  write_texts(folder, texts, removed: [], cap disk) except problem {
     return Err([Unplaced { message: problem }])
   }
   for stored in planned.modules {
@@ -359,7 +330,6 @@ pub fn run_edit(
     changes: [change],
     dependencies,
     seed,
-    removing_text: false,
     cap disk,
     cap process,
   )
