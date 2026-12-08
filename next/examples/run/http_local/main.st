@@ -21,8 +21,8 @@ fn broken(_request: Request) -> Response {
 fn main(cap console: Console, cap net: Net, cap clock: Clock) {
   listener := match net.listen(host: "127.0.0.1", port: 0) {
     Ok(made) => made,
-    Err(problem) => {
-      console.print(problem.message)
+    Err(_) => {
+      console.print("no listener")
       return
     },
   }
@@ -41,14 +41,14 @@ fn main(cap console: Console, cap net: Net, cap clock: Clock) {
     for path in ["/", "/missing", "/broken"] {
       match get(host: "127.0.0.1", port, path, until, cap net) {
         Ok(response) => console.print(f"GET {path}: {response.status} {response.body}"),
-        Err(problem) => console.print(f"GET {path}: {problem.message}"),
+        Err(_) => console.print(f"GET {path}: no response"),
       }
     }
     for body in ["short", "a body longer than sixteen bytes"] {
       sent := Request { method: "POST", path: "/echo", headers: [], body }
       match request(host: "127.0.0.1", port, request: sent, until, cap net) {
         Ok(response) => console.print(f"POST /echo: {response.status} {response.body}"),
-        Err(problem) => console.print(f"POST /echo: {problem.message}"),
+        Err(_) => console.print("POST /echo: no response"),
       }
     }
     console.print(f"the server served {await server} connections")
